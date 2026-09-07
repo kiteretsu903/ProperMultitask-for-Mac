@@ -15,17 +15,19 @@ import TaskbarCore
     let workArea = WorkAreaController()
     var displays: [DisplayState] = []
     var windows: [TrackedWindow] = []
-    private var appIcons: [TaskbarAppIdentity:NSImage] = [:]
+    private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     private var handlingSpaceChange = false
     var windowOrder = TaskbarOrder()
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
     var parked: [WindowIdentity: ParkedWindow] = [:]
     var panels: [UInt32: BarPanel] = [:]
+    let preparedDesktopBars: Bool
+    let desktopPanelCache = DesktopPanelCache()
     var activeSpaces: [String: UInt64] = [:]
     private let readActiveSpaces: () -> [String: ActiveSpace]
     private(set) var pendingSpaceTransitions: [UInt32:ActiveSpace.Kind] = [:]
-    private var nativeFullscreenSpaces: [UInt32:UInt64] = [:]
+    private(set) var nativeFullscreenSpaces: [UInt32:UInt64] = [:]
     private(set) var spaceRevision: UInt64 = 0
     private(set) var lastSpaceTransition: [String: Any] = [:]
     var busy = false
@@ -51,8 +53,9 @@ import TaskbarCore
     var localMouseMonitor: Any?
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
-         readActiveSpaces: (() -> [String: ActiveSpace])? = nil) {
+         readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false) {
         self.stateDirectory = stateDirectory
+        self.preparedDesktopBars = preparedDesktopBars
         // Own the lightweight query on the main thread independently of the AX
         // service, including its lazily resolved private symbols.
         let spaceAPI = PrivateWindowAPI()
@@ -145,6 +148,7 @@ import TaskbarCore
     func activeSpaceDidChange() {
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
+        desktopPanelCache.cancelPreparation()
         DesktopTimingTrace.record("notification.begin",revision: spaceRevision+1)
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
@@ -194,6 +198,7 @@ import TaskbarCore
             let key = next[display.uuid] != nil ? display.uuid : (display.geometry.id == CGMainDisplayID() ? "Main" : display.uuid)
             guard let id = next[key] else { continue }
             let state = states[key].flatMap { $0.id == id ? $0 : nil }
+            if state?.kind == .desktop { desktopPanelCache.desktops[display.geometry.id,default: []].insert(id) }
             if activeSpace(for: display) != id {
                 pendingSpaceTransitions[display.geometry.id] = state?.kind ?? .unknown
                 nativeFullscreenSpaces[display.geometry.id] = state?.kind == .fullscreen ? id : nil
@@ -252,6 +257,13 @@ import TaskbarCore
         // previous Space. Reject it as a whole before any state or window actions.
         guard revision == spaceRevision else { return false }
         DesktopTimingTrace.record("scan.accepted",revision: revision)
+        if let catalog = result.desktopSpaces {
+            for display in displays {
+                if let ids = catalog[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? catalog["Main"] : nil) {
+                    desktopPanelCache.desktops[display.geometry.id] = ids
+                }
+            }
+        }
         appIcons.merge(result.appIcons,uniquingKeysWith: { _,new in new })
         let appsByPID = Dictionary(grouping: result.appIcons.keys,by: \.pid)
         appIcons = appIcons.filter { key,_ in result.runningPIDs.contains(key.pid) &&
@@ -287,6 +299,13 @@ import TaskbarCore
         windowOrder.reconcile(next.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) })
         if windowOrder != previousOrder { persistWindowOrder() }
         updateSpaceDestinations(nextSpaces,states: result.spaceStates)
+        if result.fullscreenSurfaces != nil {
+            for display in displays {
+                if let space = activeSpace(for: display), desktopPanelCache.desktops[display.geometry.id]?.contains(space) == true {
+                    desktopPanelCache.confirmed.insert(DesktopPanelKey(display: display.geometry.id,space: space))
+                }
+            }
+        }
         // An inconclusive server scan must not release an unclassified transition.
         pendingSpaceTransitions = pendingSpaceTransitions.filter { $0.value == .unknown && result.fullscreenSurfaces == nil }
         updateFullscreen(result)
@@ -336,11 +355,14 @@ import TaskbarCore
         activeSpaces[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? activeSpaces["Main"] : nil)
     }
     func windows(on display: DisplayState) -> [TrackedWindow] {
+        windows(on: display,space: activeSpace(for: display))
+    }
+    func windows(on display: DisplayState, space: UInt64?) -> [TrackedWindow] {
         let visible = windows.filter { window in
             let p = parked[window.identity]
             let owner = p?.displayID ?? Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
             return owner == display.geometry.id && SpaceFilter.includes(windowSpaces: p?.spaces ?? window.spaces,
-                activeSpace: activeSpace(for: display), allSpaces: settings.allSpaces)
+                activeSpace: space, allSpaces: settings.allSpaces)
         }
         let byToken = Dictionary(uniqueKeysWithValues: visible.map { ($0.token,$0) })
         return windowOrder.arranged(visible.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },groupByApp: settings.groupItemsByApp)
@@ -390,194 +412,239 @@ import TaskbarCore
         }
         return destination.markerX
     }
+    func makePanel(display: DisplayState) -> BarPanel {
+        let p = BarPanel(display: display)
+        p.background.contextMenuProvider = { [weak self] in self?.taskbarContextMenu() }
+        p.background.reorderDestination = { [weak self,weak p] source,x,commit in
+            guard let self, let p else { return nil }
+            return self.reorder(source,on: p,at: x,commit: commit)
+        }
+        p.presentationSettled = { [weak self] in
+            self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
+        }
+        p.shelfButton.clicked = { [weak self,weak p] in
+            guard let self, let p else { return }
+            self.shelf.toggle(at: self.screenRect(p.shelfButton),on: display.screen,style: self.settings.style)
+        }
+        p.gear.clicked = { [weak self] in self?.showSettings() }
+        p.rescue.clicked = { [weak self] in Task { await self?.restoreAll(); self?.refresh() } }
+        return p
+    }
     func rebuildPanels() {
         shelf.dismiss(.taskbarRebuild)
+        desktopPanelCache.removeAll()
         panels.values.forEach { $0.stopPresentation() }; panels.removeAll(); fullscreenReveal.removeAll()
-        for display in displays {
-            let p = BarPanel(display: display)
-            p.background.contextMenuProvider = { [weak self] in self?.taskbarContextMenu() }
-            p.background.reorderDestination = { [weak self,weak p] source,x,commit in
-                guard let self, let p else { return nil }
-                return self.reorder(source,on: p,at: x,commit: commit)
-            }
-            p.presentationSettled = { [weak self] in self?.updateMousePassthrough(); self?.writeStatus() }
-            p.shelfButton.clicked = { [weak self,weak p] in
-                guard let self, let p else { return }
-                self.shelf.toggle(at: self.screenRect(p.shelfButton),on: display.screen,style: self.settings.style)
-            }
-            p.gear.clicked = { [weak self] in self?.showSettings() }
-            p.rescue.clicked = { [weak self] in Task { await self?.restoreAll(); self?.refresh() } }
-            panels[display.geometry.id] = p
-        }
+        for display in displays { panels[display.geometry.id] = makePanel(display: display) }
         updateFullscreenReveal(renderChanges: false)
         render()
     }
+    func canPrepareDesktopPanels() -> Bool {
+        guard !handlingSpaceChange, reorderDisplayID == nil, !trackingMenu,
+              !panels.values.contains(where: { $0.desktopArrivalPending || $0.isSliding }) else { return false }
+        let latest = readActiveSpaces()
+        return displays.allSatisfy { display in
+            let state = latest[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? latest["Main"] : nil)
+            return state?.id == activeSpace(for: display) && state?.kind != .unknown
+        }
+    }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {
-        let style = settings.style
-        let metrics = style.metrics
-        let scale = style.size.scale
         for display in displays {
             if let displayIDs, !displayIDs.contains(display.geometry.id) { continue }
-            guard let panel = panels[display.geometry.id] else { continue }
-            // Keep the outgoing control tree untouched until the destination is
-            // classified. Fullscreen hiding below also runs before any slot changes.
-            if pendingSpaceTransitions[display.geometry.id] == .unknown {
-                panel.ignoresMouseEvents = true; continue
-            }
-            let fullscreen = fullscreenHiddenDisplays.contains(display.geometry.id)
-            let enteringFullscreen = fullscreen && !panel.fullscreenActive
-            defer { panel.fullscreenActive = fullscreen }
-            let previousPositions = panel.layoutPositions()
-            let nextSpace = activeSpace(for: display)
-            let spaceChanged = panel.renderedSpace != nil && nextSpace != nil && panel.renderedSpace != nextSpace
-            defer { if let nextSpace { panel.renderedSpace = nextSpace } }
-            let canAnimate = panel.isVisible &&
-                panel.targetPresented && !panel.isSliding && reorderDisplayID == nil
-            let animateCenter = settings.alignment == .center && canAnimate && !spaceChanged && !panel.desktopArrivalPending
-            if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
-            panel.experimentalLiveBlur = settings.experimentalLiveBlur
-            panel.configureFrame(display: display,height: metrics.barHeight)
-            let current = windows(on: display)
-            if shouldHideBar(on: display.geometry.id) {
-                if hoverDisplayID == display.geometry.id { hover?.cancel(); hover = nil; hoverDisplayID = nil }
-                preview.hide(on: display.geometry.id)
-                panel.setPresented(false,fadeOut: enteringFullscreen); continue
-            }
-            if panel.desktopArrivalPending && current.isEmpty &&
-                pendingSpaceTransitions[display.geometry.id] == .desktop {
-                // A newly visited desktop may not have entered the retained
-                // inventory yet. Do not show a launcher-only placeholder.
-                // A fresh scan releases this even for a truly empty desktop.
-                DesktopTimingTrace.record("arrival.awaiting-inventory",panel: panel,revision: spaceRevision)
+            if preparedDesktopBars, let space = activeSpace(for: display),
+               nativeFullscreenSpaces[display.geometry.id] != space,
+               desktopPanelCache.desktops[display.geometry.id]?.contains(space) != true {
+                panels[display.geometry.id]?.ignoresMouseEvents = true
                 continue
             }
-            panel.background.configure(style)
-            // Keep controls alive across inventory refreshes so a scan cannot discard
-            // the button between mouse-down and mouse-up (or cancel its hover).
-            let previous = panel.buttons
-            let reusable = Dictionary(uniqueKeysWithValues: previous.compactMap { b -> (String,TaskButton)? in
-                let key = b.accessibilityIdentifier(); return key.isEmpty ? nil : (key,b)
-            })
-            panel.buttons.removeAll()
-            let buttonY = metrics.controlY, buttonHeight = metrics.controlHeight, gap = metrics.spacing
-            panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: buttonHeight,height: buttonHeight)
-            panel.shelfButton.selected = shelf.occupied && shelf.displayID == display.geometry.id
-            let shelfSpace = buttonHeight+gap
-            panel.gear.frame = NSRect(x: panel.frame.width-metrics.utilityInset,y: buttonY,width: buttonHeight,height: buttonHeight)
-            panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
-            panel.rescue.isHidden = parked.isEmpty
-            let preferredWidths = Dictionary(uniqueKeysWithValues: current.map { window in
-                (window.token,TaskButton.titleWidth(window.title.isEmpty ? window.appName : window.title,
-                    parked: parked[window.identity] != nil || window.minimized || window.appHidden) + (scale > 1 ? 2 : 0))
-            })
-            let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
-                                             available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,previousGroups: panel.groups,compactWidth: 54,spacing: gap/scale,preferredWidths: preferredWidths,maximumWidth: settings.maximumButtonWidth,groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
-                                             mergedWidths: Dictionary(grouping: current,by: \.bundleID).mapValues { members in
-                                                 let countWidth = members.count > 1 ? WindowCountView.width(for: members.count) : 0
-                                                 return settings.showMergedAppName
-                                                     ? TaskButton.titleWidth(members[0].appName) + 4 + (countWidth > 0 ? countWidth + 8 : 0) + (scale > 1 ? 2 : 0)
-                                                     : 20 + 20 + (countWidth > 0 ? 6 + countWidth : 0)
-                                             })
-            panel.groups = layout.collapsedApps
-            var x = metrics.leadingInset+shelfSpace
-            for (i,item) in layout.items.enumerated() {
-                let members = item.windows.compactMap { token in current.first { $0.token == token } }
-                guard let window = members.first else { continue }
-                let merged = layout.collapsedApps.contains(window.bundleID)
-                let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
-                let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
-                b.icon = appIcons[TaskbarAppIdentity(window.identity)]
-                b.text = merged ? window.appName : (window.title.isEmpty ? window.appName : window.title); b.count = members.count
-                b.isMergedApp = merged
-                b.compactContent = merged ? !settings.showMergedAppName : layout.compact
-                b.reorderItem = item
-                b.groupsReorderPreview = settings.groupItemsByApp
-                b.reorderStarted = { [weak self] in
-                    guard let self else { return }
-                    self.reorderDisplayID = display.geometry.id
-                    self.hover?.cancel(); self.hover = nil; self.preview.hide()
-                    self.updateMousePassthrough()
-                }
-                b.reorderEnded = { [weak self] in
-                    guard let self else { return }
-                    self.reorderDisplayID = nil
-                    self.panels.values.forEach { $0.background.clearReorderMarker() }
-                    self.updateMousePassthrough()
-                }
-                b.selected = members.contains { $0.focused && parked[$0.identity] == nil }
-                b.parked = members.allSatisfy { parked[$0.identity] != nil || $0.minimized || $0.appHidden }
-                b.setAccessibilityLabel(members.count > 1 ? "\(window.appName), \(members.count) windows" : "\(window.appName): \(b.text)")
-                b.setAccessibilityIdentifier(key)
-                b.toolTip = members.count > 1 ? "\(members.count) \(window.appName) windows" : b.text
-                b.clicked = { [weak self,weak b] in
-                    guard let self, let b else { return }
-                    if members.count > 1 { self.showPreview(members,button: b,display: display) }
-                    else { self.select(window,anchor: self.screenRect(b)) }
-                }
-                b.enter = { [weak self,weak b] in
-                    guard let self, !self.shelf.occupied, self.settings.previews, NSEvent.pressedMouseButtons == 0 else { return }; self.hover?.cancel()
-                    let work = DispatchWorkItem { [weak self,weak b] in
-                        guard let self, let b, NSEvent.pressedMouseButtons == 0, b.window?.isVisible == true, !self.shouldHideBar(on: display.geometry.id) else { return }; self.showPreview(members,button: b,display: display)
-                    }
-                    self.hover = work; self.hoverDisplayID = display.geometry.id
-                    let delay = self.preview.panel == nil ? 0.3 : 0.06
-                    DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
-                }
-                b.leave = { [weak self] in self?.hover?.cancel(); self?.schedulePreviewDismiss() }
-                b.fileDragEntered = { [weak self] in
-                    self?.hover?.cancel(); self?.hover = nil; self?.preview.hide()
-                }
-                b.fileDragActivate = members.count == 1 ? { [weak self] in
-                    guard let self, !self.shouldHideBar(on: display.geometry.id),
-                          let target = self.windows.first(where: { $0.identity == window.identity }) else { return }
-                    self.preview.hide(); self.activate(target)
-                } : nil
-                b.context = { [weak self] in self?.contextMenu(window) ?? NSMenu() }
-                if b.superview == nil { panel.background.controls.addSubview(b) }
-                b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
-            }
-            if !layout.overflow.isEmpty {
-                let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
-                b.frame = NSRect(x: x,y: buttonY,width: 36*scale,height: buttonHeight)
-                b.icon = NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
-                b.setAccessibilityLabel("More windows")
-                let ids = Set(layout.overflow.flatMap(\.windows)); let overflowWindows = current.filter { ids.contains($0.token) }
-                b.clicked = { [weak self,weak b] in guard let self, let b else { return }; self.showPreview(overflowWindows,button: b,display: display) }
-                if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
-            }
-            if current.isEmpty && !AXIsProcessTrusted() {
-                let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
-                b.icon = NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
-                b.text = "Allow \(WindowControlPermission.name) to show your windows"
-                b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
-                    width: min(TaskButton.titleWidth(b.text)*scale,settings.maximumButtonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
-                b.clicked = { [weak self] in self?.showSettings() }
-                if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
-            }
-            let aligned = [panel.shelfButton] + panel.buttons
-            if let first = aligned.first, let last = aligned.last {
-                let contentWidth = last.frame.maxX-first.frame.minX
-                let trailing = (parked.isEmpty ? metrics.utilityInset : metrics.rescueInset)+gap
-                let origin = settings.alignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
-                                                      leading: metrics.leadingInset,trailing: trailing)
-                let offset = origin-first.frame.minX
-                for button in aligned { button.frame.origin.x += offset }
-            }
-            shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id)
-            (panel.buttons + [panel.shelfButton,panel.gear,panel.rescue]).forEach { $0.applyStyle(style) }
-            previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
-            DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
-            if !fullscreen { panel.desktopPresentationSpace = nextSpace }
-            panel.configureFullscreenAccess(fullscreen)
-            // The ordered drawing transaction owns destination preparation.
-            // Keep the window transparent through that barrier; a second hidden
-            // drawing pass here adds a WindowServer wait without releasing it.
-            panel.setPresented(true)
-            if let frames = reorderFrom[display.geometry.id] { panel.animateReorder(from: frames) }
-            else if animateCenter { panel.animateCenteredLayout(from: previousPositions) }
+            let leavingFullscreen = selectDesktopPanel(on: display)
+            guard let panel = panels[display.geometry.id] else { continue }
+            renderPanel(panel,on: display,space: activeSpace(for: display),
+                        leavingFullscreen: leavingFullscreen,reorderFrom: reorderFrom[display.geometry.id])
         }
         updateMousePassthrough()
         settingsWindow?.updateStatus()
+        scheduleDesktopPreparation()
+    }
+    func renderPanel(_ panel: BarPanel, on display: DisplayState, space: UInt64?,
+                     preparing: Bool = false, leavingFullscreen: Bool = false,
+                     reorderFrom: [String:NSRect]? = nil) {
+        let style = settings.style
+        let metrics = style.metrics
+        let scale = style.size.scale
+        if !preparing, let space {
+            desktopPanelCache.contents[DesktopPanelKey(display: display.geometry.id,space: space)] = nil
+        }
+        // Keep the outgoing control tree untouched until the destination is
+        // classified. Fullscreen hiding below also runs before any slot changes.
+        if !preparing && pendingSpaceTransitions[display.geometry.id] == .unknown {
+            panel.ignoresMouseEvents = true; return
+        }
+        if preparedDesktopBars && !preparing && panel.fullscreenActive &&
+            pendingSpaceTransitions[display.geometry.id] == .desktop && !leavingFullscreen {
+            // A retained custom-fullscreen desktop needs fresh classification.
+            panel.ignoresMouseEvents = true
+            panel.setPresented(false,animated: false)
+            return
+        }
+        let fullscreen = !preparing && fullscreenHiddenDisplays.contains(display.geometry.id)
+        let enteringFullscreen = fullscreen && !panel.fullscreenActive
+        defer { panel.fullscreenActive = fullscreen }
+        let previousPositions = panel.layoutPositions()
+        let nextSpace = space
+        let spaceChanged = panel.renderedSpace != nil && nextSpace != nil && panel.renderedSpace != nextSpace
+        defer { if let nextSpace { panel.renderedSpace = nextSpace } }
+        let canAnimate = !preparing && panel.isVisible &&
+            panel.targetPresented && !panel.isSliding && reorderDisplayID == nil
+        let animateCenter = settings.alignment == .center && canAnimate && !spaceChanged && !panel.desktopArrivalPending
+        if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
+        panel.experimentalLiveBlur = settings.experimentalLiveBlur
+        panel.configureFrame(display: display,height: metrics.barHeight)
+        let current = windows(on: display,space: space)
+        if !preparing && shouldHideBar(on: display.geometry.id) {
+            if hoverDisplayID == display.geometry.id { hover?.cancel(); hover = nil; hoverDisplayID = nil }
+            preview.hide(on: display.geometry.id)
+            panel.setPresented(false,fadeOut: enteringFullscreen); return
+        }
+        if !preparing && panel.desktopArrivalPending && current.isEmpty &&
+            pendingSpaceTransitions[display.geometry.id] == .desktop {
+            // A newly visited desktop may not have entered the retained
+            // inventory yet. Do not show a launcher-only placeholder.
+            // A fresh scan releases this even for a truly empty desktop.
+            DesktopTimingTrace.record("arrival.awaiting-inventory",panel: panel,revision: spaceRevision)
+            return
+        }
+        panel.background.configure(style)
+        // Keep controls alive across inventory refreshes so a scan cannot discard
+        // the button between mouse-down and mouse-up (or cancel its hover).
+        let previous = panel.buttons
+        let reusable = Dictionary(uniqueKeysWithValues: previous.compactMap { b -> (String,TaskButton)? in
+            let key = b.accessibilityIdentifier(); return key.isEmpty ? nil : (key,b)
+        })
+        panel.buttons.removeAll()
+        let buttonY = metrics.controlY, buttonHeight = metrics.controlHeight, gap = metrics.spacing
+        panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: buttonHeight,height: buttonHeight)
+        panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
+        let shelfSpace = buttonHeight+gap
+        panel.gear.frame = NSRect(x: panel.frame.width-metrics.utilityInset,y: buttonY,width: buttonHeight,height: buttonHeight)
+        panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
+        panel.rescue.isHidden = parked.isEmpty
+        let preferredWidths = Dictionary(uniqueKeysWithValues: current.map { window in
+            (window.token,TaskButton.titleWidth(window.title.isEmpty ? window.appName : window.title,
+                parked: parked[window.identity] != nil || window.minimized || window.appHidden) + (scale > 1 ? 2 : 0))
+        })
+        let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
+                                         available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,previousGroups: panel.groups,compactWidth: 54,spacing: gap/scale,preferredWidths: preferredWidths,maximumWidth: settings.maximumButtonWidth,groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
+                                         mergedWidths: Dictionary(grouping: current,by: \.bundleID).mapValues { members in
+                                             let countWidth = members.count > 1 ? WindowCountView.width(for: members.count) : 0
+                                             return settings.showMergedAppName
+                                                 ? TaskButton.titleWidth(members[0].appName) + 4 + (countWidth > 0 ? countWidth + 8 : 0) + (scale > 1 ? 2 : 0)
+                                                 : 20 + 20 + (countWidth > 0 ? 6 + countWidth : 0)
+                                         })
+        panel.groups = layout.collapsedApps
+        var x = metrics.leadingInset+shelfSpace
+        for (i,item) in layout.items.enumerated() {
+            let members = item.windows.compactMap { token in current.first { $0.token == token } }
+            guard let window = members.first else { continue }
+            let merged = layout.collapsedApps.contains(window.bundleID)
+            let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
+            let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
+            b.icon = appIcons[TaskbarAppIdentity(window.identity)]
+            b.text = merged ? window.appName : (window.title.isEmpty ? window.appName : window.title); b.count = members.count
+            b.isMergedApp = merged
+            b.compactContent = merged ? !settings.showMergedAppName : layout.compact
+            b.reorderItem = item
+            b.groupsReorderPreview = settings.groupItemsByApp
+            b.reorderStarted = { [weak self] in
+                guard let self else { return }
+                self.reorderDisplayID = display.geometry.id
+                self.hover?.cancel(); self.hover = nil; self.preview.hide()
+                self.updateMousePassthrough()
+            }
+            b.reorderEnded = { [weak self] in
+                guard let self else { return }
+                self.reorderDisplayID = nil
+                self.panels.values.forEach { $0.background.clearReorderMarker() }
+                self.updateMousePassthrough()
+            }
+            b.selected = members.contains { $0.focused && parked[$0.identity] == nil }
+            b.parked = members.allSatisfy { parked[$0.identity] != nil || $0.minimized || $0.appHidden }
+            b.setAccessibilityLabel(members.count > 1 ? "\(window.appName), \(members.count) windows" : "\(window.appName): \(b.text)")
+            b.setAccessibilityIdentifier(key)
+            b.toolTip = members.count > 1 ? "\(members.count) \(window.appName) windows" : b.text
+            b.clicked = { [weak self,weak b] in
+                guard let self, let b else { return }
+                if members.count > 1 { self.showPreview(members,button: b,display: display) }
+                else { self.select(window,anchor: self.screenRect(b)) }
+            }
+            b.enter = { [weak self,weak b] in
+                guard let self, !self.shelf.occupied, self.settings.previews, NSEvent.pressedMouseButtons == 0 else { return }; self.hover?.cancel()
+                let work = DispatchWorkItem { [weak self,weak b] in
+                    guard let self, let b, NSEvent.pressedMouseButtons == 0, b.window?.isVisible == true, !self.shouldHideBar(on: display.geometry.id) else { return }; self.showPreview(members,button: b,display: display)
+                }
+                self.hover = work; self.hoverDisplayID = display.geometry.id
+                let delay = self.preview.panel == nil ? 0.3 : 0.06
+                DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
+            }
+            b.leave = { [weak self] in self?.hover?.cancel(); self?.schedulePreviewDismiss() }
+            b.fileDragEntered = { [weak self] in
+                self?.hover?.cancel(); self?.hover = nil; self?.preview.hide()
+            }
+            b.fileDragActivate = members.count == 1 ? { [weak self] in
+                guard let self, !self.shouldHideBar(on: display.geometry.id),
+                      let target = self.windows.first(where: { $0.identity == window.identity }) else { return }
+                self.preview.hide(); self.activate(target)
+            } : nil
+            b.context = { [weak self] in self?.contextMenu(window) ?? NSMenu() }
+            if b.superview == nil { panel.background.controls.addSubview(b) }
+            b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
+        }
+        if !layout.overflow.isEmpty {
+            let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
+            b.frame = NSRect(x: x,y: buttonY,width: 36*scale,height: buttonHeight)
+            b.icon = NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
+            b.setAccessibilityLabel("More windows")
+            let ids = Set(layout.overflow.flatMap(\.windows)); let overflowWindows = current.filter { ids.contains($0.token) }
+            b.clicked = { [weak self,weak b] in guard let self, let b else { return }; self.showPreview(overflowWindows,button: b,display: display) }
+            if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
+        }
+        if current.isEmpty && !AXIsProcessTrusted() {
+            let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
+            b.icon = NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
+            b.text = "Allow \(WindowControlPermission.name) to show your windows"
+            b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
+                width: min(TaskButton.titleWidth(b.text)*scale,settings.maximumButtonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
+            b.clicked = { [weak self] in self?.showSettings() }
+            if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
+        }
+        let aligned = [panel.shelfButton] + panel.buttons
+        if let first = aligned.first, let last = aligned.last {
+            let contentWidth = last.frame.maxX-first.frame.minX
+            let trailing = (parked.isEmpty ? metrics.utilityInset : metrics.rescueInset)+gap
+            let origin = settings.alignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
+                                                  leading: metrics.leadingInset,trailing: trailing)
+            let offset = origin-first.frame.minX
+            for button in aligned { button.frame.origin.x += offset }
+        }
+        if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
+        (panel.buttons + [panel.shelfButton,panel.gear,panel.rescue]).forEach { $0.applyStyle(style) }
+        previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
+        DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
+        if !fullscreen { panel.desktopPresentationSpace = nextSpace }
+        panel.configureFullscreenAccess(fullscreen)
+        // The ordered drawing transaction owns destination preparation.
+        // Keep the window transparent through that barrier; a second hidden
+        // drawing pass here adds a WindowServer wait without releasing it.
+        if preparing {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.contentView?.displayIfNeeded()
+            CATransaction.flush()
+            DesktopTimingTrace.record("cache.prepared",panel: panel,revision: spaceRevision)
+            return
+        }
+        if leavingFullscreen { panel.setPresented(false,animated: false) }
+        panel.setPresented(true,animated: !panel.desktopArrivalPending)
+        if let frames = reorderFrom { panel.animateReorder(from: frames) }
+        else if animateCenter { panel.animateCenteredLayout(from: previousPositions) }
     }
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }
@@ -812,6 +879,9 @@ import TaskbarCore
                 "windowIDs":windows(on: $0).map { $0.identity.windowID }] as [String:Any] },
             "windows": windows.map { ["id":$0.identity.windowID,"pid":$0.identity.pid,"title":$0.title,"frame":NSStringFromRect($0.frame),
                 "parked":parked[$0.identity] != nil,"focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
+            "preparedDesktopBars":preparedDesktopBars,
+            "preparedDesktopPanelCount":desktopPanelCache.panels.count,
+            "preparedDesktopPanels":desktopPanelCache.status(),
             "autoHideTaskbar":settings.autoHideTaskbar,
             "keepTaskbarSpaceClear":settings.keepTaskbarSpaceClear,
             "rectangleCompatibility":rectangle.enabled,"rectangleRestartRequired":rectangle.needsRestart,

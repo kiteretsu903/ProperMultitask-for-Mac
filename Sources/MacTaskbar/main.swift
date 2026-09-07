@@ -34,7 +34,8 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isE2E = arguments.contains("--e2e")
         controller = TaskbarController(stateDirectory: directory,e2e: isE2E,
-            settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (argument("--work-area-proof") == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof)
+            settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (argument("--work-area-proof") == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
+            preparedDesktopBars: arguments.contains("--prepared-desktop-bars"))
         if isE2E { controller.service.onlyPID = -1 }
         if shelfProof {
             controller.service.onlyPID = -1

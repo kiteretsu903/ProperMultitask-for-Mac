@@ -94,6 +94,23 @@ final class PrivateWindowAPI {
               let rows = getDisplays(connection())?.takeRetainedValue() as? [[String: Any]] else { return [:] }
         return Self.decodeActiveSpaces(rows)
     }
+    func desktopSpaceIDs() -> [String:Set<UInt64>]? {
+        guard let connection, let getDisplays,
+              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String:Any]] else { return nil }
+        return Self.decodeDesktopSpaces(rows)
+    }
+    static func decodeDesktopSpaces(_ rows: [[String:Any]]) -> [String:Set<UInt64>] {
+        var result: [String:Set<UInt64>] = [:]
+        for row in rows {
+            guard let display = row["Display Identifier"] as? String,
+                  let entries = row["Spaces"] as? [[String:Any]] else { continue }
+            result[display] = Set(entries.compactMap { entry in
+                guard (entry["type"] as? NSNumber)?.intValue == 0 else { return nil }
+                return (entry["id64"] as? NSNumber)?.uint64Value
+            })
+        }
+        return result
+    }
     static func decodeActiveSpaces(_ rows: [[String:Any]]) -> [String:ActiveSpace] {
         var result: [String: ActiveSpace] = [:]
         for row in rows {
@@ -190,6 +207,7 @@ struct WindowScan {
     var presentingPID: Int32?
     var spaceStates: [String:ActiveSpace] = [:]
     var appIcons: [TaskbarAppIdentity:NSImage] = [:]
+    var desktopSpaces: [String:Set<UInt64>]? = nil
 }
 
 struct DisplayState {
@@ -317,7 +335,8 @@ final class WindowService {
             let spaceStates = PrivateWindowAPI.shared.activeSpaceStates()
             let result = WindowScan(windows: all, successfulPIDs: successful, runningPIDs: pids, activeSpaces: spaceStates.mapValues(\.id),confirmedClosed: closed,serverWindowIDs: serverIDs,
                                     fullscreenSurfaces: surfaces, frontPID: frontPID,
-                                    presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons)
+                                    presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
+                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs())
             DispatchQueue.main.async {
                 self.updateObservers(apps.map(\.processIdentifier), windows: observed)
                 completion(result)

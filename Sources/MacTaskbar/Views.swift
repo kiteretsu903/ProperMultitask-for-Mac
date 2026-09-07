@@ -688,6 +688,12 @@ final class BarPanel: NSPanel {
     func stopPresentation() {
         stopMotion(); orderOut(nil)
     }
+    func resetDesktopInteraction() {
+        background.clearReorderMarker()
+        for button in buttons + [shelfButton,gear,rescue] {
+            button.endFileDrag(); button.hovered = false; button.highlight(false)
+        }
+    }
     private func stopMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
