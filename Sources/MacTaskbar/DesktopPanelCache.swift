@@ -17,12 +17,13 @@ struct DesktopPanelContent: Equatable {
     let mergeMode: AppMergeMode
     let showAppNames: Bool
     let liveBlur: Bool
+    let autoHide: Bool
     let contrast: Bool
     let accent: CGColor
 }
 
-/// Inactive panels stay ordered out at zero opacity. They never present a cached
-/// surface before the controller receives and checks the destination desktop.
+/// Inactive panels stay at zero opacity. A verified ordinary-desktop surface can
+/// remain ordered; opacity is never released before the controller checks arrival.
 @MainActor final class DesktopPanelCache {
     var panels: [DesktopPanelKey:BarPanel] = [:]
     var fullscreen: [UInt32:BarPanel] = [:]
@@ -53,6 +54,7 @@ struct DesktopPanelContent: Equatable {
         panels.sorted { ($0.key.display,$0.key.space) < ($1.key.display,$1.key.space) }.map { key,panel in
             ["display":key.display,"space":key.space,"window":panel.windowNumber,
              "visible":panel.isVisible,"alpha":panel.alphaValue,"pending":panel.desktopArrivalPending,
+             "ignoresMouseEvents":panel.ignoresMouseEvents,
              "buttons":panel.buttons.map { $0.accessibilityIdentifier() }]
         }
     }
@@ -90,6 +92,7 @@ extension TaskbarController {
                 }
                 cache.panels[key] = panel
             }
+            panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
         }
         guard panel !== previous else { return false }
         let leavingFullscreen = previous.fullscreenActive && !nativeFullscreen
@@ -133,7 +136,7 @@ extension TaskbarController {
             let panel = cache.retiring.removeFirst()
             guard !panels.values.contains(where: { $0 === panel }) else { continue }
             if cache.panels.values.contains(where: { $0 === panel }) {
-                panel.prepareDesktopChange()
+                panel.parkDesktopSurface()
                 panel.resetDesktopInteraction()
             } else { panel.setPresented(false,animated: false) }
             return true
@@ -160,7 +163,8 @@ extension TaskbarController {
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,maximumWidth: settings.maximumButtonWidth,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
-                    liveBlur: settings.experimentalLiveBlur,contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+                    liveBlur: settings.experimentalLiveBlur,autoHide: settings.autoHideTaskbar,
+                    contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                     accent: NSColor.controlAccentColor.cgColor)
                 guard cache.contents[key] != snapshot else { continue }
                 let panel: BarPanel
@@ -175,9 +179,12 @@ extension TaskbarController {
                     cache.panels[key] = panel
                 }
                 guard !panels.values.contains(where: { $0 === panel }) else { continue }
-                if panel.isVisible || !panel.desktopArrivalPending { panel.prepareDesktopChange() }
+                panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
+                if !panel.keepsDesktopSurfaceReady && panel.isVisible { panel.prepareDesktopChange() }
+                else if panel.alphaValue != 0 || !panel.desktopArrivalPending { panel.parkDesktopSurface() }
                 panel.resetDesktopInteraction()
                 renderPanel(panel,on: display,space: space,preparing: true)
+                panel.warmDesktopSurface()
                 cache.contents[key] = snapshot
                 return true
             }

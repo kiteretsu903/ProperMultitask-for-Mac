@@ -74,7 +74,8 @@ final class DesktopPanelCacheTests: XCTestCase {
             XCTAssertEqual(outgoing.desktopPresentationSpace,original)
             XCTAssertFalse(prepared.isVisible,"The actual Space never changed, so the final destination guard must reject ordering")
             drain(c)
-            XCTAssertFalse(outgoing.isVisible); XCTAssertEqual(outgoing.alphaValue,0)
+            XCTAssertEqual(outgoing.alphaValue,0)
+            XCTAssertTrue(outgoing.ignoresMouseEvents,"A retained ordered surface must remain transparent and inert")
             snapshot.state = ActiveSpace(id: original,kind: .desktop)
             c.activeSpaceDidChange()
             XCTAssertTrue(c.panels[display.geometry.id] === outgoing)
@@ -154,6 +155,45 @@ final class DesktopPanelCacheTests: XCTestCase {
             XCTAssertTrue(c.panels[display.geometry.id] === desktop)
             XCTAssertFalse(desktop.targetPresented); XCTAssertFalse(desktop.isVisible)
             XCTAssertTrue(desktop.fullscreenActive)
+        }
+    }
+
+    @MainActor func testChangingOneDesktopPreservesTheOtherDisplaysActivePanel() throws {
+        try withController { c,display,snapshot,other in
+            let states = PrivateWindowAPI.shared.activeSpaceStates()
+            guard let peer = DisplayState.read().first(where: { $0.geometry.id != display.geometry.id && states[$0.uuid]?.kind == .desktop }),
+                  let peerSpace = states[peer.uuid]?.id else { throw XCTSkip("Requires a second ordinary native display") }
+            c.displays.append(peer); c.activeSpaces[peer.uuid] = peerSpace
+            c.desktopPanelCache.desktops[peer.geometry.id] = [peerSpace]
+            c.panels[peer.geometry.id] = c.makePanel(display: peer)
+            c.windows = [window(1,space: snapshot.state.id,display: display),window(2,space: other,display: display),
+                         window(3,space: peerSpace,display: peer)]
+            c.render(); drain(c)
+            let unchanged = try XCTUnwrap(c.panels[peer.geometry.id])
+            let control = try XCTUnwrap(unchanged.buttons.first), frame = control.frame
+            snapshot.state = ActiveSpace(id: other,kind: .desktop); c.activeSpaceDidChange()
+            XCTAssertTrue(c.panels[peer.geometry.id] === unchanged)
+            XCTAssertTrue(unchanged.buttons.first === control); XCTAssertEqual(control.frame,frame)
+            XCTAssertEqual(unchanged.desktopPresentationSpace,peerSpace)
+            XCTAssertFalse(unchanged.desktopArrivalPending)
+            XCTAssertEqual(unchanged.alphaValue,1)
+        }
+    }
+
+    @MainActor func testHiddenRetainedBarRetriesThroughTheTransparencyBarrier() throws {
+        try withController { c,display,snapshot,_ in
+            c.windows = [window(1,space: snapshot.state.id,display: display)]; c.render()
+            let panel = try XCTUnwrap(c.panels[display.geometry.id])
+            // A late destination/membership rejection uses this same stop state.
+            panel.stopPresentation()
+            XCTAssertFalse(panel.isVisible); XCTAssertFalse(panel.desktopArrivalPending)
+            XCTAssertTrue(panel.targetPresented)
+            c.render()
+            XCTAssertTrue(panel.isVisible); XCTAssertTrue(panel.desktopArrivalPending)
+            XCTAssertEqual(panel.alphaValue,0,"A retry must not bypass ordered drawing")
+            CATransaction.flush(); RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            XCTAssertTrue(panel.isVisible); XCTAssertFalse(panel.desktopArrivalPending)
+            XCTAssertEqual(panel.alphaValue,1)
         }
     }
 

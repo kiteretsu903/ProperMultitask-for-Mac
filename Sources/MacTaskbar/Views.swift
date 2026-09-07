@@ -306,7 +306,9 @@ private final class ReorderMarker: NSView {
 final class BarPanel: NSPanel {
     private let readPresentationSpace: () -> ActiveSpace?
     private let attachDesktopSpace: (Int, UInt64?) -> Void
+    private let readDesktopMembership: (Int) -> [UInt64]?
     var desktopPresentationSpace: UInt64?
+    var keepsDesktopSurfaceReady = false
     private(set) var desktopArrivalPending = false
     private var desktopArrivalGeneration = 0
     private var desktopArrivalScheduled = false
@@ -392,6 +394,48 @@ final class BarPanel: NSPanel {
         DesktopTimingTrace.record("prepare.after-order-out",panel: self)
     }
 
+    private var hasPreparedMembership: Bool {
+        guard let space = desktopPresentationSpace, let membership = readDesktopMembership(windowNumber) else { return false }
+        return Set(membership) == [space]
+    }
+
+    func parkDesktopSurface() {
+        guard keepsDesktopSurfaceReady, isVisible, hasPreparedMembership,
+              !allowsFullscreenPresentation, !fullscreenActive else { prepareDesktopChange(); return }
+        desktopArrivalGeneration += 1
+        desktopArrivalPending = true; desktopArrivalScheduled = false
+        ignoresMouseEvents = true
+        alphaValue = 0
+        CATransaction.flush()
+        stopMotion()
+        DesktopTimingTrace.record("cache.surface-parked",panel: self)
+    }
+
+    /// Order only this transparent panel onto its verified ordinary desktop.
+    /// This never uses moveToActiveSpace and never activates another desktop.
+    func warmDesktopSurface() {
+        guard keepsDesktopSurfaceReady, desktopArrivalPending, alphaValue == 0,
+              targetPresented, !fullscreenActive, !allowsFullscreenPresentation,
+              let space = desktopPresentationSpace else { return }
+        attachDesktopSpace(windowNumber,space)
+        guard hasPreparedMembership else { return }
+        if !isVisible { super.orderFrontRegardless() }
+        attachDesktopSpace(windowNumber,space)
+        guard hasPreparedMembership else { hide(nil,preservingDesktopArrival: true); return }
+        scheduleSwipeBackdropUpdate()
+        DesktopTimingTrace.record("cache.surface-ready",panel: self)
+    }
+
+    private func presentReadyDesktopSurface() -> Bool {
+        guard keepsDesktopSurfaceReady, isVisible, desktopArrivalPending,
+              !allowsFullscreenPresentation, let space = desktopPresentationSpace,
+              readPresentationSpace() == ActiveSpace(id: space,kind: .desktop),
+              hasPreparedMembership else { return false }
+        DesktopTimingTrace.record("cache.surface-arrival",panel: self)
+        commitDesktopArrival()
+        return true
+    }
+
     // Ordering a window and committing its layer tree are separate operations.
     // Keep WindowServer opacity at zero through an ordered drawing transaction,
     // rather than trusting an offscreen displayIfNeeded/flush to replace its image.
@@ -410,7 +454,8 @@ final class BarPanel: NSPanel {
                           self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
                     guard let prepared = self.desktopPresentationSpace,
                           self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop),
-                          !self.allowsFullscreenPresentation else {
+                          !self.allowsFullscreenPresentation,
+                          !self.keepsDesktopSurfaceReady || self.hasPreparedMembership else {
                         self.orderOut(nil); return
                     }
                     DesktopTimingTrace.record("arrival.draw.completed",panel: self)
@@ -472,7 +517,8 @@ final class BarPanel: NSPanel {
     var displayID: UInt32
     init(display: DisplayState, readPresentationSpace: (() -> ActiveSpace?)? = nil,
          attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
-         attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil) {
+         attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil,
+         readDesktopMembership: ((Int) -> [UInt64]?)? = nil) {
         displayID = display.geometry.id
         let spaceAPI = PrivateWindowAPI()
         self.readPresentationSpace = readPresentationSpace ?? {
@@ -483,6 +529,7 @@ final class BarPanel: NSPanel {
             spaceAPI.attachToDesktopSpace(windowNumber: windowNumber,space: space,display: display.uuid,
                                            main: display.geometry.id == CGMainDisplayID())
         }
+        self.readDesktopMembership = readDesktopMembership ?? { spaceAPI.spaces(UInt32($0)) }
         self.attachFullscreenSpace = attachFullscreenSpace ?? { windowNumber, space in
             spaceAPI.attachToFullscreenSpace(windowNumber: windowNumber,space: space)
         }
@@ -541,7 +588,7 @@ final class BarPanel: NSPanel {
             }
         }
         // AppKit can retain isVisible after an order-out/fullscreen cycle while
-        // WindowServer leaves this all-Spaces panel on an inactive desktop.
+        // WindowServer leaves this panel on an inactive desktop.
         // Re-register only when detached; ordinary renders do not reorder it.
         let detached = !isOnActiveSpace
         let behavior = collectionBehavior
@@ -617,6 +664,7 @@ final class BarPanel: NSPanel {
     }
     func setPresented(_ visible: Bool, animated: Bool = true, fadeOut: Bool = false) {
         guard visible != targetPresented || !hasPresented || (fadeOut && !visible && motionActive && !isFadingFullscreen) else {
+            if visible && presentReadyDesktopSurface() { return }
             if visible && (!isVisible || !isOnActiveSpace) { orderFrontRegardless() }
             return
         }
@@ -629,7 +677,9 @@ final class BarPanel: NSPanel {
         guard animated, !first, let layer = background.layer,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             applySlide()
-            if visible { orderFrontRegardless() } else { orderOut(nil) }
+            if visible {
+                if !presentReadyDesktopSurface() { orderFrontRegardless() }
+            } else { orderOut(nil) }
             return
         }
         if !visible && fadeOut {

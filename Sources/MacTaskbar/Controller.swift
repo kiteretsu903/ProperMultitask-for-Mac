@@ -631,6 +631,12 @@ import TaskbarCore
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !fullscreen { panel.desktopPresentationSpace = nextSpace }
         panel.configureFullscreenAccess(fullscreen)
+        if preparedDesktopBars && !preparing && !fullscreen && !leavingFullscreen &&
+            panel.renderedSpace != nil && !panel.isVisible && !panel.desktopArrivalPending && panel.targetPresented {
+            // A rejected membership/destination check may have ordered out a
+            // retained bar. Its next attempt still needs the drawing barrier.
+            panel.prepareDesktopChange()
+        }
         // The ordered drawing transaction owns destination preparation.
         // Keep the window transparent through that barrier; a second hidden
         // drawing pass here adds a WindowServer wait without releasing it.
