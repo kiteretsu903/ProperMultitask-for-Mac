@@ -1,0 +1,87 @@
+import Foundation
+
+/// Epochs are independent: navigation cannot accidentally complete a presentation.
+public struct ShelfIntent: Equatable, Sendable {
+    public enum Lifecycle: Sendable { case stopped, running, stopping }
+    public private(set) var lifecycle: Lifecycle = .stopped
+    public private(set) var generation: UInt64 = 0
+    public private(set) var presentationEpoch: UInt64 = 0
+    public private(set) var navigationEpoch: UInt64 = 0
+    public private(set) var wantsVisible = false
+    public private(set) var occupied = false
+    public private(set) var display: UInt32?
+    public var rootPage = 0
+    public var rootFocus: String?
+    public var folder: String?
+    public var focus: String?
+    public var query = ""
+    public var page = 0
+    public var target = 0
+    public var offset = 0.0
+    public private(set) var gesture: UInt64?
+    public private(set) var gestureStart = 0
+    public var drag: UUID?
+    public var armed: String?
+    public private(set) var launch: UUID?
+    private var searchOrigin: Bookmark?
+    private struct Bookmark: Equatable, Sendable { let folder: String?; let page: Int; let focus: String? }
+    public init() {}
+    public mutating func start() { guard lifecycle == .stopped else { return }; generation &+= 1; lifecycle = .running }
+    public mutating func toggle(display id: UInt32) {
+        guard lifecycle == .running else { return }
+        let opening = !wantsVisible || display != id
+        if !occupied && opening { query = ""; folder = nil; page = rootPage; target = page; offset = Double(page); focus = rootFocus; searchOrigin = nil }
+        wantsVisible = opening; occupied = true; display = id; presentationEpoch &+= 1
+        cancelPointer(); launch = nil
+    }
+    public mutating func dismiss(immediate: Bool) {
+        wantsVisible = false; presentationEpoch &+= 1; cancelPointer(); launch = nil
+        if immediate { occupied = false; display = nil }
+    }
+    @discardableResult public mutating func presented(epoch: UInt64) -> Bool {
+        guard epoch == presentationEpoch else { return false }
+        if !wantsVisible { occupied = false; display = nil }
+        return true
+    }
+    public mutating func beginStop() { dismiss(immediate: true); lifecycle = .stopping; generation &+= 1 }
+    public mutating func finishStop() { lifecycle = .stopped }
+    public mutating func cancelPointer() { drag = nil; armed = nil; gesture = nil; navigationEpoch &+= 1 }
+    public mutating func navigate(to value: Int, pages: Int, visual: Double) {
+        armed = nil; gesture = nil; navigationEpoch &+= 1; offset = visual; target = max(0,min(max(0,pages-1),value))
+    }
+    public mutating func settle(epoch: UInt64) {
+        guard epoch == navigationEpoch else { return }
+        page = target; offset = Double(page)
+        if folder == nil && query.isEmpty { rootPage = page; rootFocus = focus }
+    }
+    public mutating func beginGesture(visual: Double) -> UInt64 {
+        armed = nil; navigationEpoch &+= 1; gesture = navigationEpoch; gestureStart = page; offset = visual; return navigationEpoch
+    }
+    public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int) {
+        guard gesture == token else { return }; offset = min(Double(max(0,pages-1)),max(0,value))
+    }
+    public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int) {
+        guard gesture == token else { return }
+        let distance = offset-Double(gestureStart)
+        let destination: Int
+        if cancelled { destination = gestureStart }
+        else if abs(velocity) >= 0.6 { destination = velocity > 0 ? Int(floor(offset))+1 : Int(ceil(offset))-1 }
+        else if abs(distance) >= 0.25 { destination = Int((offset + (distance > 0 ? 0.25 : -0.25)).rounded()) }
+        else { destination = gestureStart }
+        navigate(to: destination,pages: pages,visual: offset)
+    }
+    public mutating func search(_ text: String) {
+        cancelPointer()
+        if query.isEmpty && !text.isEmpty { searchOrigin = Bookmark(folder: folder,page: page,focus: focus) }
+        query = text
+        if text.isEmpty, let origin = searchOrigin { folder = origin.folder; page = origin.page; focus = origin.focus; searchOrigin = nil }
+        else { page = 0; focus = nil }
+        target = page; offset = Double(page)
+    }
+    public mutating func openFolder(_ id: String) {
+        cancelPointer(); rootPage = page; rootFocus = focus; folder = id; page = 0; target = 0; offset = 0; focus = nil
+    }
+    public mutating func back() { cancelPointer(); folder = nil; page = rootPage; target = page; offset = Double(page); focus = rootFocus }
+    public mutating func beginLaunch() -> UUID? { guard wantsVisible, launch == nil else { return nil }; let id = UUID(); launch = id; return id }
+    public mutating func finishLaunch(_ id: UUID) -> Bool { guard launch == id, wantsVisible else { return false }; launch = nil; return true }
+}

@@ -1,0 +1,35 @@
+import Foundation
+
+/// Equal-height previews with aspect-based widths, wrapped to the display.
+public struct PreviewLayout {
+    public static let defaultHeight: Double = 180
+    public static let heightRange = 120.0...320.0
+    public static func normalizedHeight(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultHeight }
+        return (min(heightRange.upperBound,max(heightRange.lowerBound,value))/10).rounded()*10
+    }
+    public let imageHeight: Double
+    public let frames: [CGRect]
+    public let size: CGSize
+
+    public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
+        let maxWidth = max(248,availableWidth-16)
+        imageHeight = min(Self.normalizedHeight(height),max(40,availableHeight-72))
+        let cardHeight = imageHeight+56
+        var rows: [[CGRect]] = [[]]
+        var x = 0.0
+        for size in windowSizes {
+            let ratio = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0
+                ? size.width/size.height : 16.0/9
+            let width = min(maxWidth,max(248,(imageHeight*ratio).rounded()+16))
+            if x > 0 && x+width > maxWidth { rows.append([]); x = 0 }
+            rows[rows.count-1].append(CGRect(x: x,y: 0,width: width,height: cardHeight))
+            x += width+8
+        }
+        let contentHeight = Double(rows.count)*(cardHeight+8)
+        frames = rows.enumerated().flatMap { row,items in
+            items.map { $0.offsetBy(dx: 4,dy: contentHeight-Double(row+1)*(cardHeight+8)+4) }
+        }
+        size = CGSize(width: (frames.map(\.maxX).max() ?? 4)+12,height: contentHeight+8)
+    }
+}

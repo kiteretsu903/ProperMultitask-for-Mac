@@ -53,23 +53,86 @@ enum Recovery {
 }
 
 final class Settings {
+    var shelfConfiguration: ShelfConfiguration {
+        get { ShelfConfiguration(columns: defaults.object(forKey: "shelfColumns") as? Int ?? 8,
+                                 rows: defaults.object(forKey: "shelfRows") as? Int ?? 5,
+                                 width: defaults.object(forKey: "shelfWidth") as? Double ?? 1000,
+                                 height: defaults.object(forKey: "shelfHeight") as? Double ?? 720) }
+        set {
+            defaults.set(newValue.columns,forKey: "shelfColumns"); defaults.set(newValue.rows,forKey: "shelfRows")
+            defaults.set(newValue.width,forKey: "shelfWidth"); defaults.set(newValue.height,forKey: "shelfHeight"); changed?()
+        }
+    }
+    var alignment: TaskbarAlignment {
+        get { defaults.string(forKey: "alignment").flatMap(TaskbarAlignment.init(rawValue:)) ?? .center }
+        set { defaults.set(newValue.rawValue,forKey: "alignment"); changed?() }
+    }
+    var barSize: TaskbarSize {
+        get { TaskbarSize(rawValue: defaults.object(forKey: "barSize") as? Int ?? TaskbarSize.s.rawValue) ?? .s }
+        set { defaults.set(newValue.rawValue,forKey: "barSize"); changed?() }
+    }
     let defaults: UserDefaults
     var changed: (() -> Void)?
     init(suite: String? = nil) { defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
+    var experimentalLiveBlur: Bool {
+        get { defaults.bool(forKey: "experimentalLiveBlur") }
+        set { defaults.set(newValue,forKey: "experimentalLiveBlur"); changed?() }
+    }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var theme: String { get { defaults.string(forKey: "theme") ?? "system" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
-    // Standard blur only. Liquid Glass density belongs to the system and ignores this value.
+    // The flat style retains an optional tint; frosted capsules have no added tint.
     var backgroundOpacity: Double { get { defaults.object(forKey: "backgroundOpacity") as? Double ?? 0 } set { defaults.set(min(1,max(0,newValue)), forKey: "backgroundOpacity"); changed?() } }
-    var liquidGlass: Bool {
-        get {
-            if #available(macOS 26.0, *) { return defaults.object(forKey: "liquidGlass") as? Bool ?? true }
-            return false
-        }
-        set { defaults.set(newValue,forKey: "liquidGlass"); changed?() }
+    var frosted: Bool {
+        get { defaults.object(forKey: "frosted") as? Bool ?? defaults.object(forKey: "liquidGlass") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "frosted"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
+    static let maximumWidthRange = 80.0...400.0
+    var maximumButtonWidth: Double {
+        get { min(Self.maximumWidthRange.upperBound,max(Self.maximumWidthRange.lowerBound,defaults.object(forKey: "maximumButtonWidth") as? Double ?? 164)) }
+        set { defaults.set(min(Self.maximumWidthRange.upperBound,max(Self.maximumWidthRange.lowerBound,newValue)),forKey: "maximumButtonWidth"); changed?() }
+    }
+    var autoHideTaskbar: Bool {
+        get { defaults.bool(forKey: "autoHideTaskbar") }
+        set { defaults.set(newValue,forKey: "autoHideTaskbar"); changed?() }
+    }
+    var previewHeight: Double {
+        get { PreviewLayout.normalizedHeight(defaults.object(forKey: "previewHeight") as? Double ?? PreviewLayout.defaultHeight) }
+        set { defaults.set(PreviewLayout.normalizedHeight(newValue),forKey: "previewHeight"); changed?() }
+    }
+    var floatingCapsuleGap: Double {
+        get {
+            let value = defaults.object(forKey: "floatingCapsuleGap") as? Double ?? TaskbarSpacing.defaultCapsuleGap
+            return value.isFinite ? min(TaskbarSpacing.maximumCapsuleGap,max(0,value)).rounded() : TaskbarSpacing.defaultCapsuleGap
+        }
+        set {
+            let value = newValue.isFinite ? min(TaskbarSpacing.maximumCapsuleGap,max(0,newValue)).rounded() : TaskbarSpacing.defaultCapsuleGap
+            defaults.set(value,forKey: "floatingCapsuleGap"); changed?()
+        }
+    }
+    var floatingGap: Double {
+        get { let value = defaults.object(forKey: "floatingGap") as? Double ?? TaskbarSpacing.defaultGap; return value.isFinite ? min(24,max(0,value)) : TaskbarSpacing.defaultGap }
+        set { defaults.set(newValue.isFinite ? min(24,max(0,newValue)) : TaskbarSpacing.defaultGap,forKey: "floatingGap"); changed?() }
+    }
+    var keepTaskbarSpaceClear: Bool {
+        get { defaults.bool(forKey: "keepTaskbarSpaceClear") }
+        set { defaults.set(newValue,forKey: "keepTaskbarSpaceClear"); changed?() }
+    }
+    var fullscreenRevealDelay: Double {
+        get { FullscreenReveal.boundedDelay(defaults.object(forKey: "fullscreenRevealDelay") as? Double ?? FullscreenReveal.defaultDelay) }
+        set { defaults.set(FullscreenReveal.boundedDelay(newValue),forKey: "fullscreenRevealDelay"); changed?() }
+    }
     var cornerAnimation: Bool { get { defaults.object(forKey: "cornerAnimation") as? Bool ?? true } set { defaults.set(newValue, forKey: "cornerAnimation"); changed?() } }
     var previews: Bool { get { defaults.object(forKey: "previews") as? Bool ?? true } set { defaults.set(newValue, forKey: "previews"); changed?() } }
+    var groupItemsByApp: Bool { get { defaults.object(forKey: "groupItemsByApp") as? Bool ?? true } set { defaults.set(newValue,forKey: "groupItemsByApp"); changed?() } }
+    var mergeMode: AppMergeMode {
+        get { defaults.string(forKey: "mergeMode").flatMap(AppMergeMode.init(rawValue:)) ?? .whenFull }
+        set { defaults.set(newValue.rawValue,forKey: "mergeMode"); changed?() }
+    }
+    var showMergedAppName: Bool {
+        get { defaults.object(forKey: "showMergedAppName") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "showMergedAppName"); changed?() }
+    }
     var dark: Bool {
         theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }

@@ -31,7 +31,14 @@ import TaskbarCore
             if AXIsProcessTrusted() && self.controller.snapshots.permitted {
                 self.running = true; self.timer?.invalidate()
                 Task {
-                    if CommandLine.arguments.contains("--material-probe") { await self.runMaterialProbe() }
+                    if #available(macOS 26.0, *), CommandLine.arguments.contains("--verify-sdr-only") {
+                        self.stage = "running"; self.report()
+                        let ready = await self.wait { self.controller.windows.count == 3 }
+                        self.check("Independent fixture ready for SDR verification",ready)
+                        if ready { await self.verifySDROutput() }
+                        self.stage = self.checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"
+                        self.report(); self.controller.writeStatus()
+                    } else if CommandLine.arguments.contains("--material-probe") { await self.runMaterialProbe() }
                     else { await self.run() }
                 }
             } else { self.controller.writeStatus(); self.report() }
@@ -87,11 +94,61 @@ import TaskbarCore
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
-            let config = SCStreamConfiguration(); config.width = display.width; config.height = display.height; config.showsCursor = false
+            let scale = NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
+            })?.backingScaleFactor ?? 1
+            let config = SCStreamConfiguration(); if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
+            config.width = Int(CGFloat(display.width)*scale); config.height = Int(CGFloat(display.height)*scale)
+            config.showsCursor = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display,excludingWindows: []),configuration: config)
             let rep = NSBitmapImageRep(cgImage: image)
             try rep.representation(using: .png,properties: [:])?.write(to: folder.appendingPathComponent(name+".png"))
         } catch { check("Screenshot \(name)",false,detail: error.localizedDescription) }
+    }
+    func appearanceBrightness(_ rect: NSRect) async throws -> Double {
+        let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
+            throw NSError(domain: "Missing appearance display",code: 1)
+        }
+        let config = SCStreamConfiguration()
+        if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
+        config.sourceRect = NSRect(x: rect.minX-display.frame.minX,
+                                   y: DisplayState.primaryHeight-rect.maxY-display.frame.minY,
+                                   width: rect.width,height: rect.height)
+        config.width = Int(rect.width*2); config.height = Int(rect.height*2); config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display,excludingWindows: []),configuration: config)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        var sum = 0.0
+        for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+            guard let color = bitmap.colorAt(x: x,y: y)?.usingColorSpace(.sRGB) else {
+                throw NSError(domain: "Appearance pixel conversion",code: 2)
+            }
+            sum += (color.redComponent+color.greenComponent+color.blueComponent)/3
+        } }
+        return sum/Double(bitmap.pixelsWide*bitmap.pixelsHigh)
+    }
+    func verifyFloatingBackdrop(_ name: String) async {
+        let previousTheme = controller.settings.theme
+        controller.settings.theme = "white"
+        defer { controller.settings.theme = previousTheme }
+        guard let panel = controller.panels[CGMainDisplayID()], let button = panel.buttons.first else {
+            check(name+" backdrop measurement",false,detail: "Missing floating button"); return
+        }
+        let rect = controller.screenRect(button)
+        // Empty space between the label and right edge, away from the rim.
+        let sample = NSRect(x: rect.maxX-8,y: rect.midY-4,width: 4,height: 8)
+        let reference = NSRect(x: panel.frame.midX,y: panel.frame.minY+90,width: 8,height: 8)
+        do {
+            command(["materialProbe":true,"solidWhite":true]); await pause(0.6)
+            let white = try await appearanceBrightness(sample), whiteReference = try await appearanceBrightness(reference)
+            await screenshot(name+"-white")
+            command(["materialProbe":true,"solidBlack":true]); await pause(0.6)
+            let black = try await appearanceBrightness(sample), blackReference = try await appearanceBrightness(reference)
+            await screenshot(name+"-black")
+            check(name+" visibly responds to the backdrop",whiteReference > 0.95 && blackReference < 0.05 && white-black > 0.04,
+                  detail: String(format: "Capsule white %.4f / black %.4f; exposed reference %.4f / %.4f",white,black,whiteReference,blackReference))
+        } catch { check(name+" backdrop measurement",false,detail: error.localizedDescription) }
+        command(["materialProbe":false]); await pause(0.4)
     }
     func run() async {
         stage = "running"; report()
@@ -100,26 +157,25 @@ import TaskbarCore
         check("Discover three windows in a separate process",discovered)
         guard discovered, let first = controller.windows.first, let sibling = controller.windows.dropFirst().first,
               let original = frame(first.identity.windowID), let siblingOriginal = frame(sibling.identity.windowID) else { stage = "failed"; report(); return }
-        let expectedHeight = BarMetrics.standardHeight
-        let expectedControlHeight: CGFloat = controller.settings.liquidGlass ? 26 : 32
+        let expectedHeight = CGFloat(38)
+        let expectedControlHeight: CGFloat = 32
         check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
         check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
         check("Separate labeled buttons",controller.panels.values.flatMap(\.buttons).filter { $0.accessibilityIdentifier().hasPrefix("window-") }.count == 3)
         check("Continuous bar is the default layout",!controller.settings.floatingCapsules)
-        if #available(macOS 27.0, *), controller.settings.liquidGlass {
-            check("Native interactive glass is enabled on every capsule",controller.panels.values.flatMap(\.buttons).allSatisfy(\.hasInteractiveGlass))
-        }
+        check("Frosted capsules use standard material and image views default to SDR",NSImageView.defaultPreferredImageDynamicRange == .standard && controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
         _ = await controller.action(sibling.identity,"focus")
         let ready = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
         check("Sibling is focused before activation click",ready)
         await click(controller.anchor(for: first),refreshDuringPress: true)
         let focused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
-        check("Real click survives inventory refresh and activates the selected window",focused)
+        check("Real click survives inventory refresh and activates the selected window",focused,detail: "Target \(first.identity.windowID), focused \(controller.windows.filter(\.focused).map { $0.identity.windowID }), front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), busy \(controller.busy), notice \(controller.notice)")
         await screenshot("01-taskbar")
         await hover(controller.anchor(for: first)); await pause(1.5)
         check("Hover opens a preview panel",controller.preview.panel?.isVisible == true)
         check("Preview has a real captured image",controller.snapshots.cached(first.identity) != nil)
         await screenshot("02-preview")
+        await verifyPreviewActions(first)
         if !CommandLine.arguments.contains("--appearance-only") {
         controller.preview.hide()
         await click(controller.anchor(for: first)); await pause(1)
@@ -178,7 +234,13 @@ import TaskbarCore
                 let effectRect = controller.screenRect(settings.effect)
                 var segment = effectRect; segment.size.width /= 2
                 await click(segment); await pause()
-                check("Native settings switches both displays to standard blur and persists",!controller.settings.liquidGlass && !Settings(suite: "app.mactaskbar.e2e").liquidGlass && controller.panels.values.allSatisfy { !$0.background.liquidGlass && $0.buttons.allSatisfy { !$0.liquidGlass } && $0.background.materialOpacity == 0 && $0.background.effectAlpha == 1 })
+                check("Native settings switches both displays to standard blur and persists",!controller.settings.frosted && !Settings(suite: "app.mactaskbar.e2e").frosted && controller.panels.values.allSatisfy { !$0.background.frosted && $0.buttons.allSatisfy { !$0.frosted && $0.hasRoundedSurface } && $0.background.materialOpacity == 0 && $0.background.effectAlpha == 1 })
+                _ = await controller.action(sibling.identity,"focus")
+                _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
+                await click(controller.anchor(for: first),refreshDuringPress: true)
+                let standardFocused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
+                check("Standard rounded button activates its window through a real held click",standardFocused)
+                settings.show(); await pause()
                 await screenshot("06-standard-blur")
                 var opacityHit = controller.screenRect(settings.opacity)
                 opacityHit.origin.x += opacityHit.width * 0.25; opacityHit.size.width = 1
@@ -188,19 +250,19 @@ import TaskbarCore
                 if #available(macOS 26.0, *) {
                     segment.origin.x += segment.width
                     await click(segment); await pause()
-                    check("Native settings switches both displays to Liquid Glass and persists",controller.settings.liquidGlass && Settings(suite: "app.mactaskbar.e2e").liquidGlass && controller.panels.values.allSatisfy { $0.background.liquidGlass && $0.background.materialOpacity == nil && $0.background.glassUsesSystemOpacity && $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.alphaValue == 1 && $0.liquidGlass && $0.hasGlassSurface && $0.glassUsesSystemOpacity } })
-                    check("Liquid Glass exposes no app opacity controls",settings.opacity.isHidden && !settings.opacity.isEnabled && settings.opacityLabel.isHidden && settings.amount.isHidden && !settings.systemGlassNote.isHidden)
+                    check("Native settings switches both displays to Frosted and persists",controller.settings.frosted && Settings(suite: "app.mactaskbar.e2e").frosted && controller.panels.values.allSatisfy { $0.background.frosted && $0.background.materialOpacity == nil && $0.background.usesNativeFrost && $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.alphaValue == 1 && $0.frosted && $0.hasFrostSurface && $0.usesNativeFrost } })
+                    check("Frosted exposes no app opacity controls",settings.opacity.isHidden && !settings.opacity.isEnabled && settings.opacityLabel.isHidden && settings.amount.isHidden && !settings.frostNote.isHidden)
                     // Returning to standard blur must retain that mode's own preference.
                     segment.origin.x -= segment.width
                     await click(segment); await pause()
                     check("Returning to standard blur restores its saved tint control",!settings.opacity.isHidden && settings.opacity.isEnabled && abs(settings.opacity.doubleValue/100-savedBlurOpacity) < 0.001)
                     segment.origin.x += segment.width
                     await click(segment); await pause()
-                    await screenshot("07-liquid-glass")
+                    await screenshot("07-frosted")
                     var layoutHit = controller.screenRect(settings.layout); layoutHit.size.width /= 2
                     layoutHit.origin.x += layoutHit.width
                     await click(layoutHit); await pause()
-                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == BarMetrics.glassHeight && $0.background.hasGlassContainer && $0.buttons.allSatisfy { $0.frame.minY == BarMetrics.shadowInset && $0.frame.height == 32 } })
+                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == CGFloat(38) && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == CGFloat(3) && $0.frame.height == 32 } })
                     settings.window.orderOut(nil)
                     command(["materialProbe":true]); await pause(0.8)
                     if let panel = controller.panels[CGMainDisplayID()] {
@@ -211,7 +273,61 @@ import TaskbarCore
                         let clicks = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
                         check("Floating layout gaps deliver real clicks to the external window",clicks > 0)
                     }
+                    command(["materialProbe":true,"solidWhite":true]); await pause(0.4)
+                    await screenshot("10-floating-white-background")
                     command(["materialProbe":false]); await pause(0.4)
+                    await verifyFloatingBackdrop("11-floating-frosted")
+                    settings.show(); await pause()
+                    segment.origin.x -= segment.width
+                    await click(segment); await pause()
+                    check("Switching floating capsules to Standard retains layout on both displays",!controller.settings.frosted && controller.settings.floatingCapsules && !settings.layout.isHidden && controller.panels.values.allSatisfy {
+                        $0.frame.height == CGFloat(38) && $0.buttons.allSatisfy { $0.floating && !$0.frosted && $0.hasFrostSurface }
+                    })
+                    controller.settings.backgroundOpacity = 0
+                    settings.window.orderOut(nil); await pause()
+                    await verifyFloatingBackdrop("12-floating-standard-zero-tint")
+                    _ = await controller.action(sibling.identity,"focus")
+                    _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
+                    await click(controller.anchor(for: first),refreshDuringPress: true)
+                    let floatingFocused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
+                    check("Standard floating capsule activates through a real held click",floatingFocused)
+                    if let panel = controller.panels[CGMainDisplayID()] {
+                        command(["materialProbe":true]); await pause(0.6)
+                        let before = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
+                        await screenshot("13-floating-standard-blur")
+                        await click(NSRect(x: panel.frame.midX,y: panel.frame.minY+24,width: 1,height: 1)); await pause(0.4)
+                        let after = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
+                        check("Standard floating gaps deliver real clicks to the external window",after > before,detail: "Fixture clicks before \(before), after \(after)")
+                    }
+                    command(["materialProbe":false]); await pause(0.4)
+                    let tintTheme = controller.settings.theme
+                    controller.settings.theme = "white"
+                    settings.show(); await pause()
+                    var tintHit = controller.screenRect(settings.opacity)
+                    tintHit.origin.x = tintHit.maxX-4; tintHit.size.width = 1
+                    await click(tintHit); await pause()
+                    check("Standard floating tint is adjustable and persists through its visible slider",controller.settings.backgroundOpacity > 0.95 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == controller.settings.backgroundOpacity)
+                    settings.window.orderOut(nil)
+                    command(["materialProbe":true,"solidBlack":true]); await pause(0.6)
+                    // Creating the external probe can obscure the taskbar until
+                    // its next render. Give both tint samples the same z-order;
+                    // the zero-tint settings change below already renders it.
+                    controller.render(); await pause(0.2)
+                    if let button = controller.panels[CGMainDisplayID()]?.buttons.first {
+                        let rect = controller.screenRect(button)
+                        let sample = NSRect(x: rect.maxX-8,y: rect.midY-4,width: 4,height: 8)
+                        do {
+                            await screenshot("15-floating-tint-max")
+                            let tinted = try await appearanceBrightness(sample)
+                            controller.settings.backgroundOpacity = 0; await pause(0.4)
+                            let untinted = try await appearanceBrightness(sample)
+                            check("Standard floating tint visibly changes the capsule face",tinted-untinted > 0.10,
+                                  detail: String(format: "White tint %.4f / zero tint %.4f over black",tinted,untinted)+"; theme \(controller.settings.theme), sample \(sample)")
+                        } catch { check("Standard floating tint measurement",false,detail: error.localizedDescription) }
+                    }
+                    command(["materialProbe":false]); await pause(0.4)
+                    controller.settings.theme = tintTheme
+                    controller.settings.backgroundOpacity = savedBlurOpacity
                     settings.show(); await pause()
                     layoutHit.origin.x -= layoutHit.width
                     await click(layoutHit); await pause()
@@ -226,6 +342,8 @@ import TaskbarCore
                 settings.window.orderOut(nil)
             }
         }
+        if #available(macOS 26.0, *), CommandLine.arguments.contains("--verify-sdr") { await verifySDROutput() }
+        await verifyAppIconRendering()
         command(["add":min(38,Int((controller.displays.first?.geometry.frame.width ?? 1400)/100)+3)])
         let crowded = await wait(15) { self.controller.panels.values.contains { $0.buttons.contains { $0.count > 1 } } }
         check("Crowding automatically groups same-app windows",crowded)
@@ -233,11 +351,11 @@ import TaskbarCore
             await click(controller.screenRect(button)); await pause(1)
             check("Grouped button opens window chooser",controller.preview.panel?.isVisible == true)
             await screenshot("05-grouped")
-            var previewContent = controller.preview.panel?.contentView
-            if #available(macOS 26.0, *), let glass = previewContent as? NSGlassEffectView { previewContent = glass.contentView }
-            let scroll = previewContent?.subviews.first as? NSScrollView
-            let card = scroll?.documentView?.subviews.compactMap { $0 as? PreviewCard }.first { $0.label.stringValue == first.title }
-            if let card { await click(controller.screenRect(card.close)); await pause() }
+            let card = controller.preview.cards.first { $0.identity == first.identity }
+            if let card {
+                card.scrollToVisible(card.bounds); await pause(0.3)
+                await click(controller.screenRect(card.actions.close)); await pause()
+            }
             else { check("Locate selected window close button in grouped preview",false) }
         }
         let removed = await wait(8) { !self.controller.windows.contains { $0.identity == first.identity } }
@@ -245,6 +363,8 @@ import TaskbarCore
         if CommandLine.arguments.contains("--prepare-recovery"), let window = controller.windows.first {
             await controller.park(window,anchor: controller.anchor(for: window))
             check("Fixture window parked for independent recovery test",controller.parked[window.identity] != nil,detail: controller.notice)
+        } else {
+            await verifyPreviewQuit()
         }
         stage = checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"
         report()
@@ -259,7 +379,7 @@ import TaskbarCore
         controller.settings.theme = "white"
         for glass in [false,true] {
             if glass { if #available(macOS 26.0, *) {} else { continue } }
-            controller.settings.liquidGlass = glass
+            controller.settings.frosted = glass
             for opacity in (glass ? [0.85] : [0.85,1.0]) {
                 controller.settings.backgroundOpacity = opacity
                 await pause(1)

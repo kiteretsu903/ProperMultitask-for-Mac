@@ -1,0 +1,219 @@
+import AppKit
+import TaskbarCore
+
+struct ShelfApplication: Codable, Sendable {
+    let id: String
+    let name: String
+    let url: URL
+    let alternatives: [URL]
+    let revision: String
+    let keys: [String]
+}
+
+actor ApplicationIndex {
+    private var last: [ShelfApplication] = []
+    private let cache: URL
+    private let scanRoots: [URL]?
+    init(directory: URL, roots: [URL]? = nil) { cache = directory.appendingPathComponent("shelf-catalogue.json"); scanRoots = roots }
+    func cached() -> [ShelfApplication] {
+        if let saved = try? JSONDecoder().decode([ShelfApplication].self,from: Data(contentsOf: cache)),
+           Set(saved.map(\.id)).count == saved.count,
+           saved.allSatisfy({ !$0.id.isEmpty && $0.url.isFileURL }) { last = saved }
+        return last
+    }
+    func scan() -> [ShelfApplication] {
+        let fm = FileManager.default
+        let roots = scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
+                     URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+        var candidates: [String:[(String,URL,String,[String])]] = [:]
+        var failed = false
+        for root in roots where fm.fileExists(atPath: root.path) {
+            guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isDirectoryKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
+            for case let url as URL in iterator {
+                if Task.isCancelled { return last }
+                if url.pathExtension.lowercased() == "app" {
+                    iterator.skipDescendants()
+                    guard let bundle = Bundle(url: url.resolvingSymlinksInPath()), let executable = bundle.executableURL,
+                          fm.isExecutableFile(atPath: executable.path),
+                          (bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? NSNumber)?.boolValue != true else { continue }
+                    let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+                    // New ID-less bundles use an absolute canonical file URL, prefixed to avoid bundle-ID collisions.
+                    let id = bundle.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "path:"+canonical.absoluteString
+                    let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
+                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+                    let revision = "\(modified):\(bundle.object(forInfoDictionaryKey: "CFBundleVersion") ?? "")"
+                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize)))
+                } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
+            }
+        }
+        if failed { return last }
+        let result = candidates.map { id, values -> ShelfApplication in
+            let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
+            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3)
+        }.sorted { a,b in let order = a.name.localizedStandardCompare(b.name); return order == .orderedSame ? a.id < b.id : order == .orderedAscending }
+        if !failed {
+            last = result
+            if let data = try? JSONEncoder().encode(result) { try? data.write(to: cache,options: .atomic) }
+        }
+        return result
+    }
+}
+
+/// All catalogue artwork stays resident; two workers feed a bounded preparation queue.
+@MainActor final class ArtworkQueue {
+    struct Key: Hashable, Codable, Sendable { let id: String; let revision: String; let pixels: Int }
+    private struct Request { let key: Key; let url: URL }
+    private struct Prepared { let request: Request; let image: CGImage?; let current: Bool; let diskHit: Bool }
+    private let prepareImage: @Sendable (URL,Int) -> CGImage?
+    private let disk: ShelfIconStore?
+    private let workers: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility; return q }()
+    private var cache: [Key:CGImage] = [:]
+    private var latest: [String:CGImage] = [:]
+    private var catalogue: [ShelfApplication] = []
+    private var pending: [Request] = []
+    private var active = Set<Key>()
+    private var failures: [Key:TimeInterval] = [:]
+    private var ready: [Prepared] = []
+    private var delivering = false
+    private var stopped = false
+    private var wanted = Set<Key>()
+    private var desired: [Request] = []
+    private var diskHits = 0
+    private var preparedCount = 0
+    var delivered: ((Set<Key>) -> Void)?
+    var bytes: Int { latest.values.reduce(0) { $0+$1.bytesPerRow*$1.height } }
+    var diagnostics: [String:Int] { ["active":active.count,"pending":pending.count,"cacheBytes":bytes,
+        "cacheEntries":latest.count,"catalogueEntries":catalogue.count,"diskHits":diskHits,"prepared":preparedCount] }
+    init(directory: URL? = nil, prepare: @escaping @Sendable (URL,Int) -> CGImage? = { url,pixels in ArtworkQueue.prepare(url,pixels: pixels) }) {
+        prepareImage = prepare; disk = directory.map(ShelfIconStore.init)
+    }
+    // One 128-pixel rendition covers the 56-point artwork on standard and Retina
+    // displays. Moving between screens never invalidates an already decoded icon.
+    func key(_ app: ShelfApplication, scale: CGFloat) -> Key {
+        Key(id: app.id,revision: app.revision+"|"+app.url.absoluteString,pixels: 128)
+    }
+    func image(_ key: Key) -> CGImage? { cache[key] ?? latest[key.id] }
+    func preload(_ applications: [ShelfApplication]) {
+        catalogue = applications
+        let ids = Set(applications.map(\.id))
+        cache = cache.filter { ids.contains($0.key.id) }; latest = latest.filter { ids.contains($0.key) }
+        failures = failures.filter { ids.contains($0.key.id) }
+        request([],scale: 2)
+    }
+    func request(_ applications: [ShelfApplication], scale: CGFloat) {
+        stopped = false
+        var seen = Set<Key>()
+        desired = (applications+catalogue).compactMap { app in
+            let key = key(app,scale: scale)
+            return seen.insert(key).inserted ? Request(key: key,url: app.url) : nil
+        }
+        wanted = Set(desired.map(\.key))
+        refillPending(); pump()
+    }
+    private func refillPending() {
+        let readyKeys = Set(ready.filter(\.current).map { $0.request.key })
+        pending = Array(desired.filter { request in
+            guard cache[request.key] == nil, !active.contains(request.key), !readyKeys.contains(request.key) else { return false }
+            return failures[request.key].map { Date.timeIntervalSinceReferenceDate-$0 >= 30 } ?? true
+        }.prefix(96))
+    }
+    // Hiding the panel has no effect on cache ownership or background warming.
+    func hide() {}
+    func stop() { stopped = true; desired.removeAll(); wanted.removeAll(); pending.removeAll(); ready.removeAll() }
+    private func pump() {
+        while !stopped && active.count < 2,
+              let index = pending.firstIndex(where: { request in !active.contains(where: { $0.id == request.key.id }) }) {
+            let request = pending.remove(at: index); active.insert(request.key)
+            let prepare = prepareImage, disk = disk, needsFallback = latest[request.key.id] == nil
+            workers.addOperation { [weak self] in
+                let cached = disk?.load(request.key,current: true)
+                if cached == nil, needsFallback, let fallback = disk?.load(request.key,current: false) {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, !self.stopped else { return }
+                        self.ready.append(Prepared(request: request,image: fallback,current: false,diskHit: true)); self.scheduleDelivery()
+                    }
+                }
+                let image = cached ?? autoreleasepool { prepare(request.url,request.key.pixels) }
+                if cached == nil, let image { disk?.save(image,key: request.key) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.active.remove(request.key)
+                    guard !self.stopped else { return }
+                    self.ready.append(Prepared(request: request,image: image,current: true,diskHit: cached != nil))
+                    self.scheduleDelivery(); self.pump()
+                }
+            }
+        }
+    }
+    private func scheduleDelivery() {
+        guard !delivering else { return }; delivering = true
+        DispatchQueue.main.async { [weak self] in self?.deliver() }
+    }
+    private func deliver() {
+        let start = ProcessInfo.processInfo.systemUptime
+        var changed = Set<Key>()
+        while !ready.isEmpty && ProcessInfo.processInfo.systemUptime-start < 0.002 {
+            let result = ready.removeFirst(), key = result.request.key
+            guard wanted.contains(where: { $0.id == key.id }) else { continue }
+            if let image = result.image {
+                if result.current && wanted.contains(key) {
+                    cache = cache.filter { $0.key.id != key.id }
+                    cache[key] = image; latest[key.id] = image
+                    if result.diskHit { diskHits += 1 } else { preparedCount += 1 }
+                    changed.insert(key)
+                } else if latest[key.id] == nil {
+                    latest[key.id] = image; changed.insert(key)
+                }
+            } else { failures[key] = Date.timeIntervalSinceReferenceDate }
+        }
+        delivering = false
+        if !changed.isEmpty { delivered?(changed) }
+        refillPending(); pump()
+        if !ready.isEmpty { scheduleDelivery() }
+    }
+    nonisolated static func prepare(_ url: URL, pixels: Int) -> CGImage? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil,width: pixels,height: pixels,bitsPerComponent: 8,bytesPerRow: pixels*4,space: space,bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context,flipped: false)
+        icon.draw(in: NSRect(x: 0,y: 0,width: pixels,height: pixels),from: .zero,operation: .copy,fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+}
+
+@MainActor final class ShelfMetrics {
+    private var samples: [String:[Double]] = [:]
+    private var counts: [String:Int] = [:]
+    private var maxima: [String:Double] = [:]
+    let enabled: Bool
+    init(enabled: Bool) { self.enabled = enabled }
+    func record(_ name: String, since start: TimeInterval) {
+        guard enabled else { return }; counts[name,default: 0] += 1
+        var values = samples[name,default: []]; if values.count == 1024 { values.removeFirst() }
+        let elapsed = (ProcessInfo.processInfo.systemUptime-start)*1000
+        maxima[name] = max(maxima[name] ?? 0,elapsed)
+        values.append(elapsed); samples[name] = values
+    }
+    var snapshot: [String:Any] {
+        var output: [String:Any] = [:]
+        for (name,values) in samples { let sorted = values.sorted(); output[name] = ["count": counts[name] ?? 0,"retained":sorted.count,"p95Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.95))],"p50Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.5))],"p99Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.99))],"maxMilliseconds":maxima[name] ?? 0] as [String:Any] }
+        return output
+    }
+}
+
+/// The window's public display link follows the display on cross-screen transfers.
+/// Callbacks measure scheduled main-loop work, never rendered frames or photons.
+@MainActor final class ShelfDisplayPulse: NSObject {
+    private var link: CADisplayLink?
+    private let callback: (CADisplayLink) -> Void
+    init(window: NSWindow, callback: @escaping (CADisplayLink) -> Void) {
+        self.callback = callback; super.init()
+        let link = window.displayLink(target: self,selector: #selector(tick(_:)))
+        self.link = link; link.add(to: .main,forMode: .common)
+    }
+    @objc private func tick(_ link: CADisplayLink) { callback(link) }
+    func invalidate() { link?.invalidate(); link = nil }
+}

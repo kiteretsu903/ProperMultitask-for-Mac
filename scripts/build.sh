@@ -3,8 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
-swift build --disable-sandbox --cache-path .build/cache -c debug
-build_dir="$(swift build --disable-sandbox --show-bin-path)"
+taskbar_build_configuration="${MAC_TASKBAR_BUILD_CONFIGURATION:-release}"
+case "$taskbar_build_configuration" in
+    debug|release) ;;
+    *) echo "MAC_TASKBAR_BUILD_CONFIGURATION must be debug or release" >&2; exit 1 ;;
+esac
+swift build --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
+build_dir="$(swift build --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
 mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Taskbar Fixture.app/Contents/MacOS'
 cp "$build_dir/MacTaskbar" 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new'
 mv 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new' 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar'

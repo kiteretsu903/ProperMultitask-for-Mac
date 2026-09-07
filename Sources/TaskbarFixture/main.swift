@@ -24,6 +24,8 @@ final class Canvas: NSView {
 }
 
 final class MaterialPattern: NSView {
+    var solidWhite = false
+    var solidBlack = false
     var clicks = 0
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -31,6 +33,8 @@ final class MaterialPattern: NSView {
         try? String(clicks).write(to: stateURL.appendingPathComponent("material-probe-clicks.txt"),atomically: true,encoding: .utf8)
     }
     override func draw(_ dirtyRect: NSRect) {
+        if solidWhite { NSColor.white.setFill(); bounds.fill(); return }
+        if solidBlack { NSColor.black.setFill(); bounds.fill(); return }
         for x in stride(from: 0, to: Int(bounds.width), by: 4) {
             let period = x < 900 ? 8 : 64
             (x % period < period/2 ? NSColor.black : .white).setFill()
@@ -47,7 +51,11 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         let menu = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Quit Taskbar Fixture",action: #selector(NSApplication.terminate(_:)),keyEquivalent: "q")
-        appItem.submenu = appMenu; menu.addItem(appItem); NSApp.mainMenu = menu
+        appItem.submenu = appMenu; menu.addItem(appItem)
+        let fileItem = NSMenuItem(); let fileMenu = NSMenu(title: "File")
+        let newWindow = NSMenuItem(title: "New Window",action: #selector(createFromMenu),keyEquivalent: "n")
+        newWindow.target = self; fileMenu.addItem(newWindow); fileItem.submenu = fileMenu; menu.addItem(fileItem)
+        NSApp.mainMenu = menu
         for _ in 0..<3 { create() }
         NSApp.activate(ignoringOtherApps: true)
         timer = Timer.scheduledTimer(withTimeInterval: 0.2,repeats: true) { [weak self] _ in self?.tick() }
@@ -62,6 +70,11 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
         let canvas = Canvas(index: i); window.contentView = canvas
         window.makeKeyAndOrderFront(nil); windows.append(window)
     }
+    @objc func createFromMenu() { create(); tick() }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        try? "normal quit".write(to: stateURL.appendingPathComponent("quit-observed.txt"),atomically: true,encoding: .utf8)
+        return .terminateNow
+    }
     func tick() {
         let command = stateURL.appendingPathComponent("fixture-command.json")
         if let data = try? Data(contentsOf: command), let json = try? JSONSerialization.jsonObject(with: data) as? [String:Any] {
@@ -74,7 +87,17 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
                 if enabled, let screen = NSScreen.screens.first {
                     let w = NSWindow(contentRect: NSRect(x: screen.frame.minX,y: screen.frame.minY,width: screen.frame.width,height: 160),styleMask: .borderless,backing: .buffered,defer: false)
                     w.isReleasedWhenClosed = false; w.title = "Taskbar Material Probe"
-                    w.contentView = MaterialPattern(); w.level = .floating
+                    let pattern = MaterialPattern(); pattern.solidWhite = json["solidWhite"] as? Bool == true
+                    pattern.solidBlack = json["solidBlack"] as? Bool == true
+                    try? "0".write(to: stateURL.appendingPathComponent("material-probe-clicks.txt"),atomically: true,encoding: .utf8)
+                    w.contentView = pattern; w.level = .floating
+                    if #available(macOS 26.0, *), json["hdr"] as? Bool == true {
+                        pattern.wantsLayer = true
+                        let hdr = CALayer(); hdr.frame = NSRect(x: 0,y: 0,width: screen.frame.width,height: 160)
+                        hdr.preferredDynamicRange = .high; hdr.contentsHeadroom = 2
+                        hdr.backgroundColor = NSColor(red: 1,green: 1,blue: 1,alpha: 1,linearExposure: 2).cgColor
+                        pattern.layer?.addSublayer(hdr)
+                    }
                     w.orderFrontRegardless(); materialProbe = w
                 }
             }

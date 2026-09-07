@@ -1,406 +1,706 @@
 import AppKit
 import TaskbarCore
 
-enum BarMetrics {
-    static let standardHeight: CGFloat = 32
-    static let glassControlHeight: CGFloat = 32
-    static let shadowInset: CGFloat = 8
-    static let glassHeight = glassControlHeight + 2*shadowInset
-    static let glassSpacing: CGFloat = 8
-}
-
-// A narrow specular accent above the native material. AppKit owns refraction and
-// density; this supplies the requested brighter rim on nonactivating panels.
-private final class CapsuleEdgeHighlight: NSView {
-    var dark = false { didSet { needsDisplay = true } }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-              bounds.height > 2 else { return }
-        let outer = bounds.insetBy(dx: 0.5,dy: 0.5)
-        let inner = outer.insetBy(dx: 1,dy: 1)
-        let rim = NSBezierPath(roundedRect: outer,xRadius: outer.height/2,yRadius: outer.height/2)
-        rim.append(NSBezierPath(roundedRect: inner,xRadius: inner.height/2,yRadius: inner.height/2))
-        rim.windingRule = .evenOdd
-        // Light catches the upper-left and lower-right arcs; the middle fades out.
-        let bright = NSColor.white.withAlphaComponent(dark ? 0.55 : 0.85)
-        let faint = NSColor.white.withAlphaComponent(0.03)
-        let returnLight = NSColor.white.withAlphaComponent(dark ? 0.35 : 0.55)
-        NSGradient(colorsAndLocations: (bright,0),(faint,0.38),(faint,0.62),(returnLight,1))?
-            .draw(in: rim,angle: -45)
+final class TaskButton: NSButton, NSDraggingSource {
+    static let reorderType = NSPasteboard.PasteboardType("app.mactaskbar.window-order")
+    var reorderItem: LayoutItem?
+    var groupsReorderPreview = true
+    private(set) var draggedItem: LayoutItem?
+    var reorderStarted: (() -> Void)?
+    var reorderEnded: (() -> Void)?
+    private struct ReorderPreview {
+        let frame: NSRect // Source-button coordinates, preserving the pointer anchor.
+        let image: NSImage
     }
-}
-
-@available(macOS 26.0, *)
-private final class ControlGlassSurface: NSGlassEffectView {
-    let iconView = NSImageView()
-    let label = NSTextField(labelWithString: "")
-    let edgeHighlight = CapsuleEdgeHighlight()
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        clipsToBounds = false
-        style = .regular
-        // Public macOS 27 API, dynamically dispatched because the installed SDK is 26.
-        // Keep the regular native material on 26; do not emulate refraction or highlights.
-        if #available(macOS 27.0, *) {
-            let setter = NSSelectorFromString("setEffectIsInteractive:")
-            if responds(to: setter) {
-                typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-                unsafeBitCast(method(for: setter),to: Setter.self)(self,setter,true)
-            }
-        }
-        let content = NSView(frame: bounds); contentView = content
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        label.font = .systemFont(ofSize: 12,weight: .medium)
-        label.lineBreakMode = .byTruncatingTail; label.maximumNumberOfLines = 1
-        content.addSubview(iconView); content.addSubview(label)
-        edgeHighlight.setAccessibilityElement(false)
-        content.addSubview(edgeHighlight)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    // The parent NSButton owns interaction and accessibility; decorative children
-    // must not swallow clicks, hover tracking, or expose duplicate controls.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    func update(button: TaskButton) {
-        frame = button.bounds; cornerRadius = bounds.height/2
-        edgeHighlight.frame = bounds; edgeHighlight.dark = button.dark
-        appearance = NSAppearance(named: button.dark ? .darkAqua : .aqua)
-        // Leave material density entirely to macOS (26 clear/tinted, 27 slider).
-        // Selection/press feedback belongs to the foreground, not a glass tint override.
-        tintColor = nil
-        iconView.image = button.icon; iconView.contentTintColor = button.isHighlighted ? .controlAccentColor : .labelColor
-        let title = bounds.width > 70 ? (button.parked ? "↓ " : "") + button.text : (button.count > 1 ? String(button.count) : "")
-        label.stringValue = title
-        label.font = .systemFont(ofSize: 12,weight: button.selected ? .semibold : .medium)
-        label.textColor = button.parked ? .secondaryLabelColor : (button.selected || button.isHighlighted ? .controlAccentColor : .labelColor)
-        label.isHidden = title.isEmpty
-        if bounds.width > 70 {
-            iconView.frame = NSRect(x: 10,y: (bounds.height-16)/2,width: 16,height: 16)
-            label.frame = NSRect(x: 32,y: (bounds.height-17)/2,width: max(0,bounds.width-42),height: 17)
-        } else {
-            let textWidth = title.isEmpty ? 0 : label.intrinsicContentSize.width
-            let width = 16 + (title.isEmpty ? 0 : 4 + textWidth)
-            let x = (bounds.width-width)/2
-            iconView.frame = NSRect(x: x,y: (bounds.height-16)/2,width: 16,height: 16)
-            label.frame = NSRect(x: x+20,y: (bounds.height-17)/2,width: textWidth,height: 17)
-        }
-    }
-}
-
-final class TaskButton: NSButton {
+    private var singleReorderPreview: ReorderPreview?
+    private var groupReorderPreview: ReorderPreview?
+    private var reorderSession: NSDraggingSession?
+    private var showingGroupReorderPreview = false
     var icon: NSImage?
     var text = ""
     var count = 1
+    var isMergedApp = false
+    var compactContent = false
+    private static let titleWidths: NSCache<NSString,NSNumber> = {
+        let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
+    }()
+    static func titleWidth(_ text: String, parked: Bool = false) -> CGFloat {
+        // Use the heavier selected font so focus changes do not resize the capsule.
+        let title = (parked ? "↓ " : "") + text
+        if let width = titleWidths.object(forKey: title as NSString) { return CGFloat(width.doubleValue) }
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12,weight: .semibold)
+        // NSTextField intrinsic width omits the cell's horizontal text padding.
+        let width = ceil(label.cell!.cellSize.width) + 42
+        titleWidths.setObject(NSNumber(value: Double(width)),forKey: title as NSString)
+        return width
+    }
     var selected = false
     var parked = false
-    var dark = true
     var hovered = false
-    private(set) var liquidGlass = false
-    private var glassSurface: NSView?
+    private(set) var style = TaskbarStyle()
+    var floating: Bool { style.layout.isFloating }
+    var frosted: Bool { style.effect == .frosted }
+    private var controlSurface: ControlSurface?
     var clicked: (() -> Void)?
     var enter: (() -> Void)?
     var leave: (() -> Void)?
+    var fileDragEntered: (() -> Void)?
+    var fileDragActivate: (() -> Void)? {
+        didSet {
+            if fileDragActivate == nil { unregisterDraggedTypes(); endFileDrag() }
+            else if oldValue == nil { registerForDraggedTypes([.fileURL]) }
+        }
+    }
+    private var fileDragHover = FileDragHover()
+    private(set) var fileDragActive = false
     var context: (() -> NSMenu)?
     private var tracking: NSTrackingArea?
     init() {
         super.init(frame: .zero)
         clipsToBounds = false
         isBordered = false; bezelStyle = .regularSquare; focusRingType = .none
+        setButtonType(.momentaryPushIn)
         target = self; action = #selector(invoke)
         setAccessibilityRole(.button)
     }
     required init?(coder: NSCoder) { fatalError() }
-    func applyStyle(liquidGlass requested: Bool) {
-        var glass = false
-        if #available(macOS 26.0, *) { glass = requested }
-        if liquidGlass != glass {
-            setButtonType(.momentaryPushIn)
-            liquidGlass = glass
+    func applyStyle(_ style: TaskbarStyle) {
+        self.style = style
+        isBordered = false; title = ""; image = nil
+        if controlSurface == nil {
+            let surface = ControlSurface(frame: bounds)
+            surface.setAccessibilityElement(false); addSubview(surface); controlSurface = surface
         }
-        if #available(macOS 26.0, *), glass {
-            isBordered = false; title = ""; image = nil
-            if glassSurface == nil {
-                let surface = ControlGlassSurface(frame: bounds)
-                surface.setAccessibilityElement(false)
-                addSubview(surface); glassSurface = surface
-            }
-            (glassSurface as? ControlGlassSurface)?.update(button: self)
-        } else {
-            glassSurface?.removeFromSuperview(); glassSurface = nil
-            isBordered = false; bezelStyle = .regularSquare
-            image = nil; title = ""; state = .off; bezelColor = nil; appearance = nil
-        }
+        controlSurface?.update(button: self)
         needsDisplay = true
     }
-    var hasGlassSurface: Bool { glassSurface?.superview === self }
-    var glassUsesSystemOpacity: Bool {
-        if #available(macOS 26.0, *), let glass = glassSurface as? NSGlassEffectView {
-            return glass.tintColor == nil && glass.alphaValue == 1 && glass.style == .regular
-        }
-        return false
-    }
-    var hasInteractiveGlass: Bool {
-        guard let surface = glassSurface else { return false }
-        let getter = NSSelectorFromString("effectIsInteractive")
-        guard surface.responds(to: getter) else { return false }
-        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        return unsafeBitCast(surface.method(for: getter),to: Getter.self)(surface,getter)
+    var hasFrostSurface: Bool { controlSurface?.usesNativeFrost == true }
+    var usesNativeFrost: Bool { frosted && hasFrostSurface }
+    var hasRoundedSurface: Bool { controlSurface?.superview === self }
+    var iconRect: NSRect? {
+        guard let icon = controlSurface?.iconView, let window else { return nil }
+        return window.convertToScreen(icon.convert(icon.bounds,to: nil))
     }
     override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        if #available(macOS 26.0, *), liquidGlass { (glassSurface as? ControlGlassSurface)?.update(button: self) }
+        super.highlight(flag); controlSurface?.update(button: self)
     }
     @objc private func invoke() { clicked?() }
+    override func mouseDown(with event: NSEvent) {
+        guard (window as? BarPanel)?.isSettlingLayout != true else { return }
+        guard reorderItem != nil else { super.mouseDown(with: event); return }
+        // NSButton normally consumes mouseDragged in its own tracking loop.
+        // Keep ordinary click-on-release semantics until a deliberate movement.
+        let origin = event.locationInWindow
+        highlight(true)
+        defer { highlight(false) }
+        while let next = NSApp.nextEvent(matching: [.leftMouseDragged,.leftMouseUp],
+                                          until: .distantFuture,inMode: .eventTracking,dequeue: true) {
+            let inside = bounds.contains(convert(next.locationInWindow,from: nil))
+            if next.type == .leftMouseUp {
+                if inside { clicked?() }
+                return
+            }
+            highlight(inside)
+            if hypot(next.locationInWindow.x-origin.x,next.locationInWindow.y-origin.y) >= 5 {
+                guard let item = reorderItem else { return }
+                draggedItem = item
+                highlight(false); hovered = false; controlSurface?.update(button: self)
+                reorderStarted?()
+                let pasteboardItem = NSPasteboardItem()
+                pasteboardItem.setString(item.app,forType: Self.reorderType)
+                let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+                prepareReorderPreviews(app: item.app)
+                let preview = singleReorderPreview!
+                draggingItem.setDraggingFrame(preview.frame,contents: preview.image)
+                let session = beginDraggingSession(with: [draggingItem],event: next,source: self)
+                reorderSession = session
+                session.draggingFormation = .none
+                session.animatesToStartingPositionsOnCancelOrFail = true
+                return
+            }
+        }
+    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        reorderSession = nil; singleReorderPreview = nil; groupReorderPreview = nil
+        draggedItem = nil; reorderEnded?()
+    }
+    private func prepareReorderPreviews(app: String) {
+        func snapshot(_ view: NSView, rect: NSRect) -> NSImage {
+            let image = NSImage(size: rect.size)
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) {
+                view.cacheDisplay(in: rect,to: bitmap); image.addRepresentation(bitmap)
+            }
+            return image
+        }
+        let single = ReorderPreview(frame: bounds,image: snapshot(self,rect: bounds))
+        singleReorderPreview = single; groupReorderPreview = single
+        showingGroupReorderPreview = false
+        guard groupsReorderPreview, let parent = superview else { return }
+        let peers = parent.subviews.compactMap { $0 as? TaskButton }.filter {
+            !$0.isHidden && $0.reorderItem?.app == app
+        }
+        guard peers.count > 1 else { return }
+        let groupFrame = peers.reduce(NSRect.null) { $0.union($1.frame) }
+        // Same-app controls are contiguous. Capture their complete strip, with
+        // the original widths and gaps, instead of only the grabbed capsule.
+        let canvas = convert(groupFrame,from: parent)
+        groupReorderPreview = ReorderPreview(frame: canvas,
+                                            image: snapshot(parent,rect: groupFrame))
+        // Both previews share one fixed canvas. Resizing the drag frame from a
+        // full strip to one capsule makes AppKit squeeze all app items together.
+        // Swap only the contents, leaving the grabbed item at its original offset.
+        let slot = single.frame.offsetBy(dx: -canvas.minX,dy: -canvas.minY)
+        let padded = NSImage(size: canvas.size,flipped: false) { _ in
+            single.image.draw(in: slot,from: .zero,operation: .sourceOver,fraction: 1)
+            return true
+        }
+        singleReorderPreview = ReorderPreview(frame: canvas,image: padded)
+    }
+    func showGroupReorderPreview(_ requested: Bool) {
+        let showGroup = requested && groupsReorderPreview
+        guard showGroup != showingGroupReorderPreview, let session = reorderSession,
+              let single = singleReorderPreview, let group = groupReorderPreview else { return }
+        let next = showGroup ? group : single
+        showingGroupReorderPreview = showGroup
+        session.enumerateDraggingItems(options: [],for: self,classes: [NSPasteboardItem.self],searchOptions: [:]) { item,_,_ in
+            item.setDraggingFrame(item.draggingFrame,contents: next.image)
+        }
+    }
+    func reorderPreviewOffset() -> NSPoint? {
+        guard let session = reorderSession, let parent = superview,
+              let preview = showingGroupReorderPreview ? groupReorderPreview : singleReorderPreview else { return nil }
+        let original = convert(preview.frame,to: parent)
+        var offset: NSPoint?
+        session.enumerateDraggingItems(options: [],for: parent,classes: [NSPasteboardItem.self],searchOptions: [:]) { item,_,_ in
+            offset = NSPoint(x: item.draggingFrame.minX-original.minX,y: item.draggingFrame.minY-original.minY)
+        }
+        return offset
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
         tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited,.activeAlways,.inVisibleRect], owner: self)
         addTrackingArea(tracking!)
     }
-    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovered = true; applyStyle(liquidGlass: liquidGlass); enter?() }
-    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovered = false; applyStyle(liquidGlass: liquidGlass); leave?() }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovered = true; controlSurface?.update(button: self); enter?() }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovered = false; controlSurface?.update(button: self); leave?() }
     override func rightMouseDown(with event: NSEvent) { if let menu = context?() { NSMenu.popUpContextMenu(menu, with: event, for: self) } }
-    override func draw(_ dirtyRect: NSRect) {
-        if liquidGlass { return }
-        let ink = dark ? NSColor.white : .black
-        if hovered || selected {
-            ink.withAlphaComponent(selected ? 0.16 : 0.09).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 2), xRadius: 4, yRadius: 4).fill()
-        }
-        if selected {
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: NSRect(x: 7,y: 0,width: bounds.width-14,height: 2), xRadius: 1,yRadius: 1).fill()
-        } else if parked {
-            ink.withAlphaComponent(0.55).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 9,y: 1,width: 14,height: 2), xRadius: 1,yRadius: 1).fill()
-        }
-        icon?.draw(in: NSRect(x: 8,y: 8,width: 16,height: 16), from: .zero, operation: .sourceOver, fraction: parked ? 0.65 : 1)
-        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        let shadow = NSShadow(); shadow.shadowColor = (dark ? NSColor.black : .white).withAlphaComponent(0.7); shadow.shadowBlurRadius = 2
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: selected ? .medium : .regular),
-            .foregroundColor: ink.withAlphaComponent(parked ? 0.7 : 1), .paragraphStyle: paragraph, .shadow: shadow]
-        if bounds.width > 70 { text.draw(in: NSRect(x: 31,y: 8,width: bounds.width-38,height: 16), withAttributes: attributes) }
-        else if count > 1 { "\(count)".draw(in: NSRect(x: 26,y: 10,width: 14,height: 13), withAttributes: [.font: NSFont.systemFont(ofSize: 9,weight: .semibold), .foregroundColor: ink]) }
+    static func containsFiles(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
-}
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard fileDragActivate != nil, Self.containsFiles(sender.draggingPasteboard) else { return [] }
+        fileDragActive = true
+        fileDragHover.enter(at: ProcessInfo.processInfo.systemUptime)
+        hovered = true; controlSurface?.update(button: self)
+        fileDragEntered?()
+        // This is a spring-loaded activation target, not a file drop destination.
+        return []
+    }
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard fileDragActive, window?.isVisible == true, !isHidden,
+              bounds.contains(convert(sender.draggingLocation, from: nil)),
+              Self.containsFiles(sender.draggingPasteboard) else { endFileDrag(); return [] }
+        if fileDragHover.update(at: ProcessInfo.processInfo.systemUptime) { fileDragActivate?() }
+        return []
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { endFileDrag() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { endFileDrag() }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { endFileDrag() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    func endFileDrag() {
+        fileDragHover.cancel()
+        guard fileDragActive else { return }
+        fileDragActive = false; hovered = false; controlSurface?.update(button: self)
+    }
+    override func draw(_ dirtyRect: NSRect) {}
 
-private final class MaterialTint: NSView {
-    var color = NSColor.clear { didSet { needsDisplay = true } }
-    override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
 }
 
 final class TaskbarBackground: NSView {
+    var reorderDestination: ((TaskButton,CGFloat,Bool) -> CGFloat?)?
+    private let insertionMarker = ReorderMarker()
+    func clearReorderMarker() { insertionMarker.isHidden = true }
+    private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
+        guard let source = sender.draggingSource as? TaskButton, source.window === window,
+              source.draggedItem != nil,
+              sender.draggingPasteboard.availableType(from: [TaskButton.reorderType]) != nil,
+              sender.draggingSourceOperationMask.contains(.move),
+              let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
+            clearReorderMarker(); return []
+        }
+        insertionMarker.frame = NSRect(x: max(0,min(bounds.width-3,x-1.5)),y: 6,width: 3,height: max(0,bounds.height-12))
+        insertionMarker.isHidden = commit
+        return .move
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateReorder(sender,commit: false) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateReorder(sender,commit: false) }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        (sender?.draggingSource as? TaskButton)?.showGroupReorderPreview(true)
+        clearReorderMarker()
+    }
+    override func draggingEnded(_ sender: NSDraggingInfo) { clearReorderMarker() }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: false) == .move }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: true) == .move }
+    var contextMenuProvider: (() -> NSMenu?)?
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = contextMenuProvider?() else { super.rightMouseDown(with: event); return }
+        NSMenu.popUpContextMenu(menu,with: event,for: self)
+    }
     let controls = NSView()
-    private var backdrop: NSView?
-    private var tint: MaterialTint?
-    private(set) var liquidGlass = false
-    private(set) var materialOpacity: CGFloat?
-    private var dark = true
+    private let backdrop = MaterialSurface()
+    private var style = TaskbarStyle()
     private var solid = false
-    private var floating = false
+    var frosted: Bool { style.effect == .frosted }
+    var materialOpacity: CGFloat? { style.effect.allowsTint ? style.tintOpacity : nil }
     override init(frame: NSRect) {
         super.init(frame: frame)
         clipsToBounds = false; controls.clipsToBounds = false
+        backdrop.autoresizingMask = [.width,.height]
         controls.autoresizingMask = [.width,.height]
-        addSubview(controls)
+        addSubview(backdrop); addSubview(controls)
+        insertionMarker.isHidden = true; insertionMarker.setAccessibilityElement(false)
+        addSubview(insertionMarker)
+        registerForDraggedTypes([TaskButton.reorderType])
     }
     required init?(coder: NSCoder) { fatalError() }
-    func configure(dark: Bool, opacity: Double, liquidGlass: Bool, floating: Bool = false) {
-        self.dark = dark
-        var useGlass = false
-        if #available(macOS 26.0, *) { useGlass = liquidGlass }
-        materialOpacity = useGlass ? nil : opacity
-        // Native Glass adapts its own accessibility rendering too.
-        solid = !useGlass && NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        if backdrop == nil || self.liquidGlass != useGlass || self.floating != floating {
-            controls.removeFromSuperview()
-            backdrop?.removeFromSuperview()
-            tint = nil
-            let effect: NSView
-            if #available(macOS 26.0, *), useGlass {
-                // One glass plane: the capsules themselves. A material-free container
-                // batches their lighting/shadows without adding glass beneath glass.
-                let container = NSGlassEffectContainerView(frame: bounds)
-                container.spacing = 0; container.clipsToBounds = false
-                container.contentView = controls
-                if floating { effect = container }
-                else {
-                    let strip = NSGlassEffectView(frame: bounds)
-                    strip.style = .regular; strip.tintColor = nil
-                    strip.contentView = container
-                    effect = strip
-                }
-            } else {
-                let blur = NSVisualEffectView(frame: bounds)
-                blur.material = .menu
-                blur.blendingMode = .behindWindow; blur.state = .active
-                let tintView = MaterialTint(frame: bounds)
-                tintView.autoresizingMask = [.width,.height]; blur.addSubview(tintView)
-                tint = tintView
-                effect = blur
-            }
-            effect.autoresizingMask = [.width,.height]
-            addSubview(effect,positioned: .below,relativeTo: nil)
-            backdrop = effect; self.liquidGlass = useGlass; self.floating = floating
-            if !useGlass { addSubview(controls) }
-        }
-        controls.frame = bounds
-        backdrop?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        // Never fade an effect view: that mixes the original sharp desktop back
-        // into the filtered result. Density belongs to tint, not compositing alpha.
-        backdrop?.alphaValue = 1
-        let color = (dark ? NSColor.black : .white).withAlphaComponent(opacity)
-        tint?.color = color
-        backdrop?.isHidden = solid
+    func configure(_ style: TaskbarStyle) {
+        self.style = style
+        solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        controls.frame = bounds; backdrop.frame = bounds
+        if let material = style.barMaterial { backdrop.material = material }
+        backdrop.appearance = style.appearance; backdrop.tintColor = style.tintColor
+        // Density belongs to the native material and optional tint. Fading the
+        // effect view would blend the unfiltered desktop back into the blur.
+        backdrop.alphaValue = 1
+        backdrop.isHidden = solid || style.barMaterial == nil
         needsDisplay = true
     }
-    var effectAlpha: CGFloat { backdrop?.alphaValue ?? 0 }
-    var glassUsesSystemOpacity: Bool {
-        if #available(macOS 26.0, *), let container = glassContainer {
-            let strip = backdrop as? NSGlassEffectView
-            return (strip == nil || (strip?.tintColor == nil && strip?.alphaValue == 1)) && container.contentView === controls && container.alphaValue == 1 &&
-                controls.subviews.compactMap { $0 as? TaskButton }.allSatisfy(\.glassUsesSystemOpacity)
-        }
-        return false
+    var effectAlpha: CGFloat { backdrop.alphaValue }
+    var usesNativeFrost: Bool {
+        frosted && effectAlpha == 1 && controls.subviews.compactMap { $0 as? TaskButton }.allSatisfy(\.usesNativeFrost)
     }
-    var hasGlassContainer: Bool {
-        if #available(macOS 26.0, *) { return glassContainer != nil }
-        return false
-    }
-    @available(macOS 26.0, *) private var glassContainer: NSGlassEffectContainerView? {
-        (backdrop as? NSGlassEffectContainerView) ?? ((backdrop as? NSGlassEffectView)?.contentView as? NSGlassEffectContainerView)
-    }
+    var hasFrostControls: Bool { controls.superview === self && frosted }
     override func draw(_ dirtyRect: NSRect) {
-        if solid { (dark ? NSColor.black : .white).setFill(); bounds.fill() }
+        if solid && !style.layout.isFloating { (style.dark ? NSColor.black : .white).setFill(); bounds.fill() }
+    }
+}
+
+private final class ReorderMarker: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: bounds,xRadius: 1.5,yRadius: 1.5).fill()
     }
 }
 
 final class BarPanel: NSPanel {
+    private let readPresentationSpace: () -> ActiveSpace?
+    private let attachDesktopSpace: (Int, UInt64?) -> Void
+    var desktopPresentationSpace: UInt64?
+    private(set) var desktopArrivalPending = false
+    private var desktopArrivalGeneration = 0
+    private var desktopArrivalScheduled = false
+    private let attachFullscreenSpace: (Int, UInt64) -> Void
+    private(set) var allowsFullscreenPresentation = false
     let background = TaskbarBackground()
+    private let viewport = NSView()
+    private var motionActive = false
+    private var motionGeneration = 0
+    private var restingProgress = 0.0
+    private var motionStart = 0.0
+    private var motionOpacityStart: Float = 1
+    private(set) var isFadingFullscreen = false
+    var fullscreenActive = false
+    var presentationSettled: (() -> Void)?
+    private var hasPresented = false
+    private(set) var targetPresented = true
+    private(set) var spaceAttachmentRepairs = 0
+    var hiddenProgress: Double {
+        guard motionActive else { return restingProgress }
+        if isFadingFullscreen { return motionStart }
+        guard let translation = background.layer?.presentation()?.value(forKeyPath: "transform.translation.y") as? NSNumber else { return motionStart }
+        return min(1,max(0,-translation.doubleValue/Double(frame.height+6)))
+    }
+    var isSliding: Bool { motionActive }
+    private(set) var isSettlingLayout = false
+    var renderedSpace: UInt64?
+    private var reorderMotionGeneration = 0
+
+    struct LayoutPosition {
+        let target: NSRect
+        let visible: NSRect
+    }
+
+    func layoutPositions() -> [String:LayoutPosition] {
+        Dictionary(uniqueKeysWithValues: ([shelfButton]+buttons).map { button in
+            let transform = button.layer?.presentation()?.transform ?? CATransform3DIdentity
+            return (button.accessibilityIdentifier(),LayoutPosition(target: button.frame,
+                visible: button.frame.offsetBy(dx: transform.m41,dy: transform.m42)))
+        })
+    }
+
+    func animateCenteredLayout(from positions: [String:LayoutPosition]) {
+        // An unchanged inventory refresh must not restart an in-flight animation.
+        // Retarget changed slots from their on-screen positions, not the old destinations.
+        let anchor = positions[shelfButton.accessibilityIdentifier()]
+        let origins = Dictionary(uniqueKeysWithValues: ([shelfButton]+buttons).compactMap { button -> (String,NSRect)? in
+            let key = button.accessibilityIdentifier()
+            if let old = positions[key] {
+                guard old.target.origin != button.frame.origin else { return nil }
+                return (key,old.visible)
+            }
+            // Newly inserted controls inherit the persistent Launchpad anchor's
+            // visible displacement, including an interrupted inventory change.
+            guard let anchor else { return nil }
+            return (key,button.frame.offsetBy(dx: anchor.visible.minX-shelfButton.frame.minX,
+                                              dy: anchor.visible.minY-shelfButton.frame.minY))
+        })
+        // Fluent's fast-out, slow-in curve: responsive departure and a soft stop,
+        // without the oscillation of an underdamped spring.
+        animateLayout(from: origins,duration: 0.25,
+                      timing: CAMediaTimingFunction(controlPoints: 0,0,0,1))
+    }
+
+    func animateReorder(from frames: [String:NSRect]) {
+        animateLayout(from: frames,duration: 0.18,
+                      timing: CAMediaTimingFunction(controlPoints: 0.16,1,0.3,1))
+    }
+
+    func prepareDesktopChange() {
+        DesktopTimingTrace.record("prepare.begin",panel: self)
+        // Protect the outgoing image before AppKit can change visibility or
+        // Space tags. orderOut itself may wait on WindowServer transactions.
+        desktopArrivalGeneration += 1
+        desktopArrivalPending = true; desktopArrivalScheduled = false
+        ignoresMouseEvents = true
+        alphaValue = 0
+        DesktopTimingTrace.record("prepare.before-zero-flush",panel: self)
+        CATransaction.flush()
+        DesktopTimingTrace.record("prepare.zero-committed",panel: self)
+        stopMotion()
+        hide(nil,preservingDesktopArrival: true)
+        DesktopTimingTrace.record("prepare.after-order-out",panel: self)
+    }
+
+    // Ordering a window and committing its layer tree are separate operations.
+    // Keep WindowServer opacity at zero through an ordered drawing transaction,
+    // rather than trusting an offscreen displayIfNeeded/flush to replace its image.
+    private func commitDesktopArrival() {
+        guard desktopArrivalPending, !desktopArrivalScheduled else { return }
+        desktopArrivalScheduled = true
+        let generation = desktopArrivalGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.desktopArrivalGeneration == generation,
+                  self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
+            DesktopTimingTrace.record("arrival.draw.begin",panel: self)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            CATransaction.setCompletionBlock { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.desktopArrivalGeneration == generation,
+                          self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
+                    guard let prepared = self.desktopPresentationSpace,
+                          self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop),
+                          !self.allowsFullscreenPresentation else {
+                        self.orderOut(nil); return
+                    }
+                    DesktopTimingTrace.record("arrival.draw.completed",panel: self)
+                    self.desktopArrivalPending = false; self.desktopArrivalScheduled = false
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    self.background.layer?.opacity = 1
+                    CATransaction.commit(); CATransaction.flush()
+                    self.alphaValue = 1
+                    DesktopTimingTrace.record("arrival.opacity-released",panel: self)
+                    self.presentationSettled?()
+                }
+            }
+            self.background.layer?.opacity = 0
+            self.contentView?.layoutSubtreeIfNeeded()
+            self.display()
+            CATransaction.commit(); CATransaction.flush()
+        }
+    }
+
+    private func animateLayout(from frames: [String:NSRect], duration: CFTimeInterval,
+                               timing: CAMediaTimingFunction) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let moving = ([shelfButton]+buttons).compactMap { button -> (TaskButton,NSRect)? in
+            guard let old = frames[button.accessibilityIdentifier()] else { return nil }
+            guard abs(old.minX-button.frame.minX) > 0.5 || abs(old.minY-button.frame.minY) > 0.5 else {
+                // A rapid change can put the destination exactly under the moving
+                // button. Discard the old translation instead of letting it jump away.
+                button.layer?.removeAnimation(forKey: "reorder-settle")
+                return nil
+            }
+            return (button,old)
+        }
+        guard !moving.isEmpty else { return }
+        reorderMotionGeneration += 1
+        let generation = reorderMotionGeneration
+        isSettlingLayout = true; ignoresMouseEvents = false
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.reorderMotionGeneration == generation else { return }
+            self.isSettlingLayout = false; self.presentationSettled?()
+        }
+        for (button,old) in moving {
+            button.wantsLayer = true
+            let motion = CABasicAnimation(keyPath: "transform")
+            motion.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(old.minX-button.frame.minX,old.minY-button.frame.minY,0))
+            motion.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            motion.duration = duration
+            motion.timingFunction = timing
+            button.layer?.add(motion,forKey: "reorder-settle")
+        }
+        CATransaction.commit()
+    }
+
+    let shelfButton = TaskButton()
     let gear = TaskButton()
     let rescue = TaskButton()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
     var displayID: UInt32
-    init(display: DisplayState) {
+    init(display: DisplayState, readPresentationSpace: (() -> ActiveSpace?)? = nil,
+         attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
+         attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil) {
         displayID = display.geometry.id
+        let spaceAPI = PrivateWindowAPI()
+        self.readPresentationSpace = readPresentationSpace ?? {
+            let states = spaceAPI.activeSpaceStates()
+            return states[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? states["Main"] : nil)
+        }
+        self.attachDesktopSpace = attachDesktopSpace ?? { windowNumber, space in
+            spaceAPI.attachToDesktopSpace(windowNumber: windowNumber,space: space,display: display.uuid,
+                                           main: display.geometry.id == CGMainDisplayID())
+        }
+        self.attachFullscreenSpace = attachFullscreenSpace ?? { windowNumber, space in
+            spaceAPI.attachToFullscreenSpace(windowNumber: windowNumber,space: space)
+        }
         super.init(contentRect: NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,height: 32),
                    styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
         title = "Mac Taskbar"; identifier = NSUserInterfaceItemIdentifier("taskbar-\(displayID)")
         level = .statusBar; isOpaque = false; backgroundColor = .clear; hasShadow = false
         hidesOnDeactivate = false; isFloatingPanel = true; becomesKeyOnlyIfNeeded = true
-        collectionBehavior = [.canJoinAllSpaces,.stationary,.ignoresCycle]
+        // Explicitly opt out of joining other apps' fullscreen Spaces. Merely
+        // omitting fullScreenAuxiliary is insufficient for some floating panels.
+        collectionBehavior = [.stationary,.ignoresCycle,.fullScreenPrimary]
         isMovable = false; animationBehavior = .none
-        background.frame = NSRect(origin: .zero,size: frame.size); contentView = background
+        viewport.frame = NSRect(origin: .zero,size: frame.size)
+        viewport.wantsLayer = true; viewport.layer?.masksToBounds = true; viewport.clipsToBounds = true
+        background.frame = viewport.bounds; background.wantsLayer = true
+        viewport.addSubview(background); contentView = viewport
+        background.controls.wantsLayer = true
+        shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Shelf")
+        shelfButton.setAccessibilityLabel("App Shelf"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
+        shelfButton.toolTip = "App Shelf"
+        background.controls.addSubview(shelfButton)
         gear.icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
         gear.setAccessibilityLabel("Taskbar settings"); gear.identifier = NSUserInterfaceItemIdentifier("taskbar-settings")
         rescue.icon = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Restore all parked windows")
         rescue.setAccessibilityLabel("Restore all parked windows")
         background.controls.addSubview(gear); background.controls.addSubview(rescue)
     }
-    func configureFrame(display: DisplayState, floating: Bool) {
+    var experimentalLiveBlur = false {
+        didSet { if oldValue != experimentalLiveBlur { scheduleSwipeBackdropUpdate() } }
+    }
+    private var swipeBackdropApplied = false
+    private var backdropUpdatePending = false
+    private func scheduleSwipeBackdropUpdate() {
+        guard (experimentalLiveBlur || swipeBackdropApplied), !backdropUpdatePending else { return }
+        backdropUpdatePending = true
+        // Apply after AppKit's window setup/resize has completed, without polling.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.backdropUpdatePending = false
+            if PrivateWindowAPI.shared.setSwipeBackdrop(windowNumber: self.windowNumber, enabled: self.experimentalLiveBlur) {
+                self.swipeBackdropApplied = self.experimentalLiveBlur
+            }
+        }
+    }
+    override func orderFrontRegardless() {
+        DesktopTimingTrace.record("order-front.begin",panel: self)
+        // Desktop attachment recovery must not pull a still-desktop-classified
+        // bar into a fullscreen Space before the controller receives its event.
+        let destination = readPresentationSpace()
+        if !allowsFullscreenPresentation {
+            if destination?.kind == .fullscreen { return }
+            if let prepared = desktopPresentationSpace {
+                guard destination == ActiveSpace(id: prepared,kind: .desktop) else { return }
+            } else if destination?.kind == .desktop {
+                desktopPresentationSpace = destination?.id
+            }
+        }
+        // AppKit can retain isVisible after an order-out/fullscreen cycle while
+        // WindowServer leaves this all-Spaces panel on an inactive desktop.
+        // Re-register only when detached; ordinary renders do not reorder it.
+        let detached = !isOnActiveSpace
+        let behavior = collectionBehavior
+        if detached {
+            collectionBehavior = behavior.subtracting(.canJoinAllSpaces).union(.moveToActiveSpace)
+            spaceAttachmentRepairs += 1
+        }
+        DesktopTimingTrace.record("order-front.before-super",panel: self)
+        super.orderFrontRegardless()
+        DesktopTimingTrace.record("order-front.after-super",panel: self)
+        if detached { collectionBehavior = behavior }
+        if allowsFullscreenPresentation, let space = readPresentationSpace(), space.kind == .fullscreen {
+            attachFullscreenSpace(windowNumber,space.id)
+        } else if !allowsFullscreenPresentation { attachDesktopSpace(windowNumber,desktopPresentationSpace) }
+        scheduleSwipeBackdropUpdate()
+        commitDesktopArrival()
+        DesktopTimingTrace.record("order-front.end",panel: self)
+    }
+    func configureFullscreenAccess(_ allowed: Bool) {
+        guard allowed != allowsFullscreenPresentation else { return }
+        allowsFullscreenPresentation = allowed
+        let base = collectionBehavior.subtracting([.canJoinAllSpaces,.fullScreenPrimary,.fullScreenAuxiliary,.fullScreenNone,.canJoinAllApplications])
+        collectionBehavior = base.union(allowed ? [.canJoinAllSpaces,.fullScreenAuxiliary,.canJoinAllApplications] : .fullScreenPrimary)
+        if !allowed { attachDesktopSpace(windowNumber,desktopPresentationSpace) }
+    }
+    override func orderOut(_ sender: Any?) {
+        hide(sender,preservingDesktopArrival: false)
+    }
+    private func hide(_ sender: Any?, preservingDesktopArrival: Bool) {
+        DesktopTimingTrace.record("order-out.begin",panel: self)
+        super.orderOut(sender)
+        DesktopTimingTrace.record("order-out.after-super",panel: self)
+        if !preservingDesktopArrival {
+            desktopArrivalGeneration += 1
+            desktopArrivalPending = false; desktopArrivalScheduled = false
+            if alphaValue != 1 {
+                // A cancelled arrival is still transparent. Commit ordering out
+                // before restoring opacity for a later fullscreen/auto-hide reveal.
+                CATransaction.flush()
+                alphaValue = 1
+            }
+        }
+        configureFullscreenAccess(false)
+    }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        scheduleSwipeBackdropUpdate()
+    }
+    func configureFrame(display: DisplayState, height: CGFloat) {
         let target = NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,
-                            height: floating ? BarMetrics.glassHeight : BarMetrics.standardHeight)
-        if frame != target { setFrame(target,display: true); background.frame = NSRect(origin: .zero,size: target.size) }
-        // Let the window server draw its native shadow, with transparent space around
-        // the capsule silhouettes. No custom shadow color, radius, or border stroke.
-        hasShadow = floating
+                            height: height)
+        if frame != target {
+            if motionActive { cancelSlide(); restingProgress = targetPresented ? 0 : 1 }
+            setFrame(target,display: true); viewport.frame = NSRect(origin: .zero,size: target.size)
+            background.setFrameSize(target.size); applySlide()
+        }
+        // Per-control shadows keep the floating edge quiet; the default panel
+        // shadow adds a second, much darker contour around the silhouettes.
+        hasShadow = false
+    }
+    private func applySlide() {
+        // The compositor translates content inside a clipped, stationary window,
+        // so it cannot leak onto an adjacent display below this one.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        background.layer?.transform = CATransform3DMakeTranslation(0,-(frame.height+6)*restingProgress,0)
+        background.layer?.opacity = 1
+        CATransaction.commit()
+    }
+    private func cancelSlide() {
+        motionGeneration += 1; motionActive = false; isFadingFullscreen = false
+        background.layer?.removeAnimation(forKey: "fullscreen-swipe")
+        background.layer?.removeAnimation(forKey: "fullscreen-fade")
+    }
+    func setPresented(_ visible: Bool, animated: Bool = true, fadeOut: Bool = false) {
+        guard visible != targetPresented || !hasPresented || (fadeOut && !visible && motionActive && !isFadingFullscreen) else {
+            if visible && (!isVisible || !isOnActiveSpace) { orderFrontRegardless() }
+            return
+        }
+        let first = !hasPresented, start = hiddenProgress
+        let opacity = background.layer?.presentation()?.opacity ?? (motionActive ? motionOpacityStart : (background.layer?.opacity ?? 1))
+        hasPresented = true; targetPresented = visible
+        cancelSlide()
+        let target = visible ? 0.0 : 1.0
+        restingProgress = target
+        guard animated, !first, let layer = background.layer,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            applySlide()
+            if visible { orderFrontRegardless() } else { orderOut(nil) }
+            return
+        }
+        if !visible && fadeOut {
+            ignoresMouseEvents = true
+            motionStart = start; motionOpacityStart = opacity; motionActive = true; isFadingFullscreen = true
+            let generation = motionGeneration
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = opacity; fade.toValue = 0; fade.duration = 0.12
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, self.motionGeneration == generation else { return }
+                self.motionActive = false; self.isFadingFullscreen = false
+                self.orderOut(nil)
+                // Reset while offscreen so the existing upward reveal is ready.
+                self.applySlide(); self.presentationSettled?()
+            }
+            layer.transform = CATransform3DMakeTranslation(0,-(frame.height+6)*start,0)
+            layer.opacity = 0
+            layer.add(fade,forKey: "fullscreen-fade")
+            CATransaction.commit()
+            return
+        }
+        let duration = (visible ? 0.13 : 0.15) * max(0.25, abs(target-start))
+        ignoresMouseEvents = true
+        if visible || !isVisible { orderFrontRegardless() }
+        motionStart = start; motionOpacityStart = opacity; motionActive = true
+        let generation = motionGeneration, distance = Double(frame.height+6)
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        animation.values = (0...60).map { step in
+            NSNumber(value: -distance*(start+(target-start)*FullscreenSwipe.eased(Double(step)/60,revealing: visible)))
+        }
+        animation.duration = duration
+        animation.calculationMode = .linear
+        // Core Animation interpolates these values at the display's refresh rate.
+        // Reversals start at the current presentation position, not the model endpoint.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.motionGeneration == generation else { return }
+            self.motionActive = false
+            if !self.targetPresented { self.orderOut(nil) }
+            self.presentationSettled?()
+        }
+        layer.transform = CATransform3DMakeTranslation(0,-distance*target,0)
+        layer.opacity = 1
+        if visible && opacity < 1 {
+            // A reversal before fade completion resumes at the current position
+            // and opacity; a completed fullscreen exit keeps the normal slide.
+            let restore = CABasicAnimation(keyPath: "opacity")
+            restore.fromValue = opacity; restore.toValue = 1; restore.duration = duration
+            layer.add(restore,forKey: "fullscreen-fade")
+        }
+        layer.add(animation,forKey: "fullscreen-swipe")
+        CATransaction.commit()
+    }
+    func stopPresentation() {
+        stopMotion(); orderOut(nil)
+    }
+    private func stopMotion() {
+        reorderMotionGeneration += 1; isSettlingLayout = false
+        background.controls.layer?.removeAnimation(forKey: kCATransition)
+        ([shelfButton]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
+        cancelSlide()
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [gear,rescue]).contains { b in
+        (buttons + [shelfButton,gear,rescue]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-}
-
-final class PreviewCard: NSView {
-    let image = NSImageView()
-    let label = NSTextField(labelWithString: "")
-    let badge = NSTextField(labelWithString: "")
-    let select = NSButton()
-    let close = NSButton()
-    var choose: (() -> Void)?
-    var dismissWindow: (() -> Void)?
-    init(title: String, status: String, liquidGlass: Bool = false, dark: Bool = true) {
-        super.init(frame: NSRect(x: 0,y: 0,width: 232,height: 178))
-        wantsLayer = true; layer?.cornerRadius = liquidGlass ? 14 : 8
-        layer?.backgroundColor = (liquidGlass && !dark ? NSColor.black : .white).withAlphaComponent(0.07).cgColor
-        image.frame = NSRect(x: 8,y: 34,width: 216,height: 136); image.imageScaling = .scaleProportionallyUpOrDown
-        label.frame = NSRect(x: 10,y: 9,width: 186,height: 18); label.stringValue = title
-        label.font = .systemFont(ofSize: liquidGlass ? 12 : 11,weight: liquidGlass ? .medium : .regular)
-        label.textColor = liquidGlass ? .labelColor : .white; label.lineBreakMode = .byTruncatingTail
-        badge.frame = NSRect(x: 12,y: 88,width: 208,height: 30); badge.stringValue = status
-        badge.font = .systemFont(ofSize: 11); badge.textColor = liquidGlass ? .secondaryLabelColor : .lightGray; badge.alignment = .center
-        select.frame = bounds; select.isTransparent = true; select.target = self; select.action = #selector(chosen)
-        select.setAccessibilityLabel("Activate \(title)")
-        close.frame = NSRect(x: 200,y: 5,width: 26,height: 25); close.bezelStyle = .inline
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close \(title)")
-        close.contentTintColor = .white; close.target = self; close.action = #selector(closed)
-        if #available(macOS 26.0, *), liquidGlass {
-            // The chooser already owns the glass surface; its close glyph is content.
-            close.bezelStyle = .circular; close.controlSize = .small; close.isBordered = false
-            close.borderShape = .circle
-            close.contentTintColor = .labelColor; close.tintProminence = .none
-        }
-        close.setAccessibilityLabel("Close \(title)")
-        addSubview(image); addSubview(badge); addSubview(label); addSubview(select); addSubview(close)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    @objc private func chosen() { choose?() }
-    @objc private func closed() { dismissWindow?() }
-}
-
-@MainActor final class PreviewController {
-    private(set) var panel: NSPanel?
-    private var generation = UUID()
-    func hide() { panel?.orderOut(nil); panel = nil; generation = UUID() }
-    var containsMouse: Bool { panel?.frame.contains(NSEvent.mouseLocation) ?? false }
-    func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
-              parked: Set<WindowIdentity>, liquidGlass: Bool, dark: Bool,
-              choose: @escaping (TrackedWindow) -> Void, close: @escaping (TrackedWindow) -> Void) {
-        hide(); guard !windows.isEmpty else { return }
-        let token = generation
-        let columns = min(windows.count, max(1, Int((screen.visibleFrame.width-24)/240)))
-        let rows = Int(ceil(Double(windows.count)/Double(columns)))
-        let width = CGFloat(columns)*240+8
-        let height = min(CGFloat(rows)*186+8, screen.visibleFrame.height-80)
-        let p = NSPanel(contentRect: NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8),
-                                           y: anchor.maxY+8,width: width,height: height),
-                        styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
-        p.title = "Window previews"; p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
-        p.appearance = NSAppearance(named: liquidGlass && !dark ? .aqua : .darkAqua)
-        p.hasShadow = true; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
-        let root = NSView(frame: NSRect(origin: .zero,size: p.frame.size))
-        if #available(macOS 26.0, *), liquidGlass {
-            let glass = NSGlassEffectView(frame: root.bounds)
-            glass.cornerRadius = 20; glass.style = .regular; glass.contentView = root
-            p.contentView = glass
-        } else {
-            root.wantsLayer = true
-            root.layer?.backgroundColor = NSColor(calibratedWhite: 0.09,alpha: 0.98).cgColor; root.layer?.cornerRadius = 12
-            p.contentView = root
-        }
-        let scroll = NSScrollView(frame: root.bounds.insetBy(dx: 4,dy: 4)); scroll.drawsBackground = false
-        scroll.hasVerticalScroller = CGFloat(rows)*186 > height; scroll.autohidesScrollers = true
-        let document = NSView(frame: NSRect(x: 0,y: 0,width: width-8,height: CGFloat(rows)*186))
-        for (i, window) in windows.enumerated() {
-            let card = PreviewCard(title: window.title, status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",liquidGlass: liquidGlass,dark: dark)
-            card.frame.origin = CGPoint(x: CGFloat(i % columns)*240+4,y: CGFloat(rows-1-i/columns)*186+4)
-            card.choose = { [weak self] in self?.hide(); choose(window) }
-            card.dismissWindow = { [weak self] in self?.hide(); close(window) }
-            document.addSubview(card)
-            Task {
-                let image = parked.contains(window.identity) ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
-                guard self.generation == token else { return }
-                card.image.image = image; card.badge.isHidden = image != nil
-            }
-        }
-        scroll.documentView = document; root.addSubview(scroll)
-        panel = p; p.orderFrontRegardless()
-    }
 }
 
 @MainActor final class WindowAnimation {

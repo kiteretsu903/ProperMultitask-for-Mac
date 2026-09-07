@@ -11,6 +11,7 @@ let package = Package(
         .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore"],
                           linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ScreenCaptureKit")]),
         .executableTarget(name: "TaskbarFixture"),
-        .testTarget(name: "TaskbarCoreTests", dependencies: ["TaskbarCore"])
+        .testTarget(name: "TaskbarCoreTests", dependencies: ["TaskbarCore"]),
+        .testTarget(name: "ShelfRuntimeTests", dependencies: ["MacTaskbar", "TaskbarCore"])
     ]
 )

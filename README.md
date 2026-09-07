@@ -1,44 +1,59 @@
 # Mac Taskbar
 
-A small native macOS taskbar with a button for each window. Swift + AppKit, macOS 14 or later.
+A native macOS taskbar with a button for each window, snapshot previews, and a bar on each independent display. Swift + AppKit; deployment target macOS 14+.
 
-The default bar is 32 points high, with a native black/white background. Window buttons remain separate until crowded; same-app windows then group, with an overflow chooser if needed. Each independent display has its own bar. Liquid Glass is the default on macOS 26+; Settings → Effect switches between Liquid Glass and standard macOS blur. Liquid Glass mode uses native glass window capsules and circular utility controls. Its default is the continuous 32-point bar; Settings → Glass layout also offers optional Floating capsules (32-point controls with 8-point surrounding clearance). macOS 27 enables Apple’s native interactive glass feedback. Standard blur retains the compact Windows-style controls. Older macOS versions use standard blur. Liquid Glass opacity is managed entirely by macOS, including the system Clear/Tinted preference on macOS 26 and the system slider on macOS 27. There is no app opacity control in Liquid Glass mode. Standard blur retains its own Tint opacity slider, defaulting to 0%. Native effect views stay at full alpha; icons and text remain fully opaque. Settings switch between current and all desktops. Hover previews use cached ScreenCaptureKit snapshots.
+**Status:** local development prototype. Standard macOS materials and SDR artwork are used; native Liquid Glass was removed after HDR measurements. The latest test run passed **138 tests**, including launcher service and persistence checks. The **92-check** appearance/interaction run predates the recent preview changes; those changes have separate build, Settings and component-render checks. See [verification scope](docs/VERIFICATION.md); this is not a public release or a certification of all apps/macOS versions.
 
-## Build and run locally
+## Implemented
 
-Requires Xcode's Swift toolchain:
+- [App Shelf](docs/LAUNCHER.md): a compact launcher before the first window capsule, with horizontal pages, folders, search and native app launching.
+
+- Left or Center alignment for window capsules; Center is the default on each display, with a 250 ms glide as existing items relocate when windows appear or disappear.
+- Shared capsule sizes and outer margins, with separately adjustable spacing between floating capsules. Standard blur and Frosted work with either choice.
+- Window buttons fit their titles up to a shared maximum width (Settings: 80–400 pt, default 164 pt) in either layout.
+- Separate window buttons until crowded, then same-app grouping and overflow.
+- Current-desktop filtering by default, with an all-desktops toggle.
+- Original native blur by default; optional [experimental live blur across desktops](docs/PRODUCT.md#desktop-switch-background) on macOS 27+ (private API, off by default).
+- Snapshot previews with window-title capsules, flexible widths and a shared adjustable image height (120–320 pt; default 180).
+- Compact colored Quit, Close, Minimize and New Window controls; enabled symbols appear on group hover.
+- Eased opening/collapse and smooth sliding between already-open previews.
+- Experimental selected-window corner parking toward the taskbar, with recovery safeguards.
+
+![Current preview components at rest, rendered with synthetic window content](docs/assets/preview-compact-idle.png)
+
+Production-component render using synthetic content. [Symbols revealed on hover](docs/assets/preview-compact-hover.png). This is a rendering check, not a live-window capture.
+
+## Build and run
+
+From the repository root, with Xcode's Swift toolchain installed:
 
 ```sh
 bash scripts/build.sh
 open 'dist/Mac Taskbar.app'
 ```
 
-Grant Accessibility to **Mac Taskbar** in System Settings → Privacy & Security → Accessibility (called **Device Control and Data Access** on this macOS 27 test system). Screen Recording enables snapshot previews and corner animations. The app has a settings button at the right of every bar and a menu-bar item with a recovery action.
+Accessibility enables window control. Screen Recording enables snapshots and corner animations. Open Settings from the taskbar gear or menu-bar item to grant permissions and change appearance.
 
-These are local development builds, not a public release. The build script uses an available Apple Development identity to preserve permissions across rebuilds; otherwise it falls back to ad-hoc signing, which can require reauthorization. Set `MAC_TASKBAR_SIGN_IDENTITY` to choose a specific signing identity (or `-` for ad-hoc).
+The build script uses an available Apple Development signing identity to help preserve permissions across rebuilds, falling back to ad-hoc signing if none is available. Set `MAC_TASKBAR_SIGN_IDENTITY` to select an identity. These debug bundles are not notarized release artifacts.
 
-## Corner hiding experiment
+## Documentation
 
-Click a window's button to activate it. Click the active window again to park it at a lower screen corner while animating a snapshot into its button. Click again to restore it. Only the selected window is moved; sibling windows are not hidden. The app saves recovery information before moving anything and restores parked windows on quit, display changes, and next launch. A watchdog attempts recovery if the taskbar crashes.
+Start with the [documentation index](docs/README.md).
 
-macOS may leave a narrow edge visible at the corner. Windows that cannot be parked safely must be restored instead. Without capture permission or a safe corner, the app uses native minimization. The yellow minimize button and Command-M retain native macOS animation. Full-screen windows do not use corner parking.
+| Document | Purpose |
+| --- | --- |
+| [Product](docs/PRODUCT.md) | Features, defaults, interactions and known limits |
+| [Design decisions](docs/DESIGN.md) | Rationale, alternatives, visual and motion specifications |
+| [Architecture](docs/ARCHITECTURE.md) | Code ownership, data flow and state |
+| [Verification](docs/VERIFICATION.md) | Evidence, coverage gaps and reproduction commands |
+| [SDR/HDR](docs/HDR.md) | Rendering requirement and measurement limits |
+| [GitHub references](docs/GITHUB_REFERENCES.md) | Upstream projects and their role in the implementation/research |
+| [History](docs/history/README.md) | Superseded experiments and iteration notes |
 
-The bar overlays the bottom edge. It does not change Dock preferences or resize maximized applications automatically. Experimental Space queries use private APIs with defensive fallback. Unknown membership remains accessible instead of removing the window.
+Component reuse, exact revisions and notices: [THIRD_PARTY.md](THIRD_PARTY.md). License: [GPL-3.0-only](LICENSE).
 
-## Verification
+Optional **Keep maximized and tiled windows clear** in Settings corrects detected fill/zoom/snap size changes. Position-only moves can overlap the bar. It defaults off and pauses during auto-hide/fullscreen. See the [Apple/GitHub research and live maximize tests](docs/RESERVED_WORK_AREA_RESEARCH.md).
 
-```sh
-swift test --disable-sandbox --cache-path .build/cache
-mkdir -p .artifacts/e2e
-open 'dist/Mac Taskbar.app' --args --e2e --state-dir "$PWD/.artifacts/e2e"
-```
+Optional **Rectangle compatibility** sets Rectangle’s bottom gap before its tiling/maximize actions. It backs up the existing gap, preserves outside edits, and matches the current bar height while enabled. Auto-hide or disabling compatibility restores the saved baseline. Gap-affecting changes save immediately. Clicking **Done** or the Settings close button offers **Restart Rectangle** or **Later** when an update is pending; **Restart Rectangle…** remains available within Settings.
 
-The native E2E mode opens a separate **Taskbar Fixture** app. It filters the taskbar to those fixture windows, supplies real mouse clicks and hover events, and compares results with frames reported independently by the fixture process. Tests begin after both permissions are available. Results and screenshot evidence are written to `.artifacts/e2e/`. Close the E2E taskbar before launching the normal app.
-
-Recovery can also be requested using the same signed executable:
-
-```sh
-'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar' --recover --state-dir "$PWD/.artifacts/e2e"
-```
-
-See [the design and research record](docs/DESIGN.md), [verification results and limits](docs/VERIFICATION.md), and [third-party attribution](THIRD_PARTY.md). License: GPL-3.0-only.
+**Outer margins** sets equal top, bottom, left and right gaps (0–24 pt, default 3) in both modes. **Between capsules** independently sets floating capsule spacing (0–16 pt in 1-point steps, default 5). Both are independent of bar size. Changing between-capsule spacing or switching layouts preserves capsule size and the reserved work area. Changing size or outer margins can require Rectangle’s explicit restart action.

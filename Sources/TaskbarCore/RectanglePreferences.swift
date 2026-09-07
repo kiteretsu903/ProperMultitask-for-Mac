@@ -1,0 +1,43 @@
+import Foundation
+import CoreFoundation
+
+public struct RectanglePreferences: RectangleGapPreferences {
+    public static let domain = "com.knollsoft.Rectangle"
+    public static let key = "screenEdgeGapBottom"
+    let domain: String
+    public init(domain: String = Self.domain) { self.domain = domain }
+    private func synchronize() throws {
+        guard CFPreferencesSynchronize(domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) else {
+            throw NSError(domain: "RectangleCompatibility",code: 1,userInfo: [NSLocalizedDescriptionKey: "Could not synchronize Rectangle preferences. Try again."])
+        }
+    }
+    public func read() throws -> RectangleGapValue {
+        try synchronize()
+        guard let value = CFPreferencesCopyValue(Self.key as CFString,domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) else { return RectangleGapValue() }
+        return RectangleGapValue(data: try PropertyListSerialization.data(fromPropertyList: ["value": value],format: .binary,options: 0))
+    }
+    public func write(_ value: RectangleGapValue) throws {
+        let object: Any?
+        if let data = value.data {
+            let dict = try PropertyListSerialization.propertyList(from: data,format: nil) as? [String: Any]
+            guard let stored = dict?["value"] else { throw RectangleGapError.invalidGap }
+            object = stored
+        } else { object = nil }
+        CFPreferencesSetValue(Self.key as CFString,object as CFPropertyList?,domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
+        try synchronize()
+    }
+    public var mainScreenOnly: Bool {
+        (CFPreferencesCopyValue("screenEdgeGapsOnMainScreenOnly" as CFString,domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) as? NSNumber)?.boolValue == true
+    }
+}
+
+public struct RectangleJournal: RectangleGapJournal {
+    let url: URL
+    public init(url: URL) { self.url = url }
+    public func load() throws -> RectangleGapState? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(RectangleGapState.self,from: Data(contentsOf: url))
+    }
+    public func save(_ state: RectangleGapState) throws { try JSONEncoder().encode(state).write(to: url,options: .atomic) }
+}
+
