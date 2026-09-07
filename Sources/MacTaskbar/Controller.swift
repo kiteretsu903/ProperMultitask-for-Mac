@@ -569,13 +569,9 @@ import TaskbarCore
             DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
             if !fullscreen { panel.desktopPresentationSpace = nextSpace }
             panel.configureFullscreenAccess(fullscreen)
-            // Prepare the destination tree. The panel remains transparent while
-            // ordered drawing commits, then appears immediately without an old snapshot.
-            if spaceChanged && !fullscreen {
-                panel.contentView?.layoutSubtreeIfNeeded()
-                panel.contentView?.displayIfNeeded()
-                CATransaction.flush()
-            }
+            // The ordered drawing transaction owns destination preparation.
+            // Keep the window transparent through that barrier; a second hidden
+            // drawing pass here adds a WindowServer wait without releasing it.
             panel.setPresented(true)
             if let frames = reorderFrom[display.geometry.id] { panel.animateReorder(from: frames) }
             else if animateCenter { panel.animateCenteredLayout(from: previousPositions) }
