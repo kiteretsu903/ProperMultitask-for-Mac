@@ -47,6 +47,10 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
     private var alignment: TaskbarAlignment = .center
     private var pageMotion: ShelfPageMotion?
     private var opacity = 0.0
+    private(set) var revealProgress = 0.0
+    private var revealFrame = NSRect.zero
+    private var revealEnvelope = NSRect.zero
+    private var revealHost: ShelfRevealHost?
     func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment) {
         guard value != configuration || self.alignment != alignment else { return }
         if occupied { dismiss(.settings) }
@@ -113,7 +117,10 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             guard let self else { return }; canvas?.style(currentStyle)
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 visibilityTimer?.invalidate(); visibilityTimer = nil; canvas?.cancelContentMotion()
-                if intent.wantsVisible { opacity = 1; panel?.alphaValue = 1 } else { finishClose(epoch: intent.presentationEpoch) }
+                if intent.wantsVisible {
+                    revealProgress = 1; settleReveal()
+                    _ = intent.presented(epoch: intent.presentationEpoch)
+                } else { finishClose(epoch: intent.presentationEpoch) }
                 pageTimer?.invalidate(); pageTimer = nil; intent.settle(epoch: intent.navigationEpoch); syncNavigation()
             }
         }
@@ -157,7 +164,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-        let wasOccupied = occupied
+        let wasOccupied = occupied, sameDisplay = displayID == id
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         intent.toggle(display: id); opener = anchor; currentStyle = style
@@ -165,9 +172,21 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             makePanel()
             if !wasOccupied { canvas?.search.stringValue = ""; launchError = nil }
             publishPresence()
-            panel?.setFrame(Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment),display: true)
+            let destination = Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment)
+            let prepareLayout = !wasOccupied || !sameDisplay || destination != revealFrame
+            revealFrame = destination
+            revealHost?.logicalSize = revealFrame.size
+            // Prepare one full-size layout before exposing the icon-sized surface.
+            if prepareLayout {
+                panel?.alphaValue = 0
+                panel?.setFrame(revealFrame,display: false)
+                revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
+            }
             canvas?.style(style); project()
-            if !wasOccupied { opacity = 0; panel?.alphaValue = 0 }
+            canvas?.layoutSubtreeIfNeeded()
+            if !wasOccupied || !sameDisplay { revealProgress = 0 }
+            revealEnvelope = revealFrame.union(ShelfReveal.frame(progress: 0,anchor: opener,destination: revealFrame))
+            applyReveal(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch()
             installVisibleSession()
         }
@@ -197,7 +216,8 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         p.animationBehavior = .none; p.isMovable = false
         let c = ShelfCanvas(frame: NSRect(origin: .zero,size: p.frame.size)); c.autoresizingMask = [.width,.height]
         c.configuration = configuration
-        p.contentView = c; p.setAccessibilityLabel("App Shelf"); panel = p; canvas = c
+        let host = ShelfRevealHost(canvas: c); host.autoresizingMask = [.width,.height]
+        p.contentView = host; p.setAccessibilityLabel("App Shelf"); panel = p; canvas = c; revealHost = host
         c.activate = { [weak self] in self?.activate($0) }
         c.activateFocused = { [weak self] in self?.activateFocused() }
         c.queryChanged = { [weak self] in self?.query($0) }
@@ -247,17 +267,20 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         canvas?.cancelRename(); renameID = nil
         queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
-        if immediate { visibilityTimer?.invalidate(); visibilityTimer = nil; panel?.orderOut(nil); opacity = 0; endVisibleSession(); publishPresence() }
+        if immediate { visibilityTimer?.invalidate(); visibilityTimer = nil; panel?.orderOut(nil); opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence() }
         else { animateVisibility() }
     }
     private func animateVisibility() {
         visibilityTimer?.invalidate(); visibilityTimer = nil
-        let epoch = intent.presentationEpoch, from = opacity, to = intent.wantsVisible ? 1.0 : 0.0
+        guard let panel else { return }
+        let epoch = intent.presentationEpoch, from = revealProgress, to = intent.wantsVisible ? 1.0 : 0.0
         let start = ProcessInfo.processInfo.systemUptime
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let duration = reduced ? 0.06 : max(0.04,abs(to-from)*(to == 1 ? 0.16 : 0.12))
+        revealEnvelope = revealFrame.union(ShelfReveal.frame(progress: 0,anchor: opener,destination: revealFrame))
+        applyReveal(reduced: reduced)
+        let duration = reduced ? 0.06 : max(0.08,abs(to-from)*(to == 1 ? 0.36 : 0.22))
         var previousCallback: TimeInterval?
-        let timer = ShelfDisplayPulse(window: panel!) { [weak self] _ in
+        let timer = ShelfDisplayPulse(window: panel) { [weak self] _ in
             guard let self, self.intent.presentationEpoch == epoch else { return }
             let callbackStart = ProcessInfo.processInfo.systemUptime
             if self.metrics.enabled {
@@ -266,28 +289,49 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             }
             defer { self.metrics.record("visibilityFrameWork",since: callbackStart) }
             let progress = min(1,(callbackStart-start)/duration)
-            self.opacity = from+(to-from)*(1-pow(1-progress,3)); self.panel?.alphaValue = self.opacity
+            let eased = reduced ? progress : ShelfReveal.ease(progress)
+            self.revealProgress = from+(to-from)*eased
+            self.applyReveal(reduced: reduced)
             if progress == 1 {
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
-                if to == 0 { self.finishClose(epoch: epoch) } else { _ = self.intent.presented(epoch: epoch) }
+                if to == 0 { self.finishClose(epoch: epoch) } else {
+                    self.settleReveal(); _ = self.intent.presented(epoch: epoch)
+                }
             }
         }
         visibilityTimer = timer
     }
+    private func applyReveal(reduced: Bool) {
+        guard let panel else { return }
+        let frame = reduced ? revealFrame : ShelfReveal.frame(progress: revealProgress,anchor: opener,destination: revealFrame)
+        let envelope = reduced ? revealFrame : revealEnvelope
+        if panel.frame != envelope { panel.setFrame(envelope,display: false) }
+        revealHost?.present(NSRect(x: frame.minX-envelope.minX,y: envelope.maxY-frame.maxY,width: frame.width,height: frame.height))
+        opacity = reduced ? revealProgress : min(1,revealProgress/0.35)
+        panel.alphaValue = opacity
+    }
+    private func settleReveal() {
+        // Once settled, restore exact native hit testing and the normal window bounds.
+        panel?.setFrame(revealFrame,display: false)
+        revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
+        opacity = 1; panel?.alphaValue = 1
+    }
     private func finishClose(epoch: UInt64) {
         guard intent.presented(epoch: epoch), !intent.wantsVisible else { return }
-        panel?.orderOut(nil); opacity = 0; endVisibleSession(); publishPresence()
+        panel?.orderOut(nil); opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence()
     }
     private func installVisibleSession() {
         guard localMonitor == nil else { return }
         let mask: NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if event.window === self.panel || event.window?.parent === self.panel { return }
-                if event.window?.level.rawValue ?? 0 >= NSWindow.Level.popUpMenu.rawValue { return }
+            let consumed = MainActor.assumeIsolated {
+                guard let self else { return false }
+                if self.handleCoveredOpener(event) { return true }
+                if event.window === self.panel || event.window?.parent === self.panel { return false }
+                if event.window?.level.rawValue ?? 0 >= NSWindow.Level.popUpMenu.rawValue { return false }
                 self.outsideClick(event,source: "local")
-            }; return event
+                return false
+            }; return consumed ? nil : event
         }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in MainActor.assumeIsolated { self?.outsideClick(event,source: "global") } }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -303,6 +347,17 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             let timer = Timer(timeInterval: 1,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.flushDiagnostics() } }
             diagnosticsTimer = timer; RunLoop.main.add(timer,forMode: .common)
         }
+    }
+    // The temporary animation envelope overlaps the opener. Keep repeated physical
+    // clicks on that icon working even while this window covers the taskbar button.
+    @discardableResult func handleCoveredOpener(_ event: NSEvent) -> Bool {
+        guard occupied, event.type == .leftMouseDown, let panel, event.window === panel,
+              opener.contains(panel.convertPoint(toScreen: event.locationInWindow)),
+              let screen = NSScreen.screens.first(where: {
+                  ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+              }) else { return false }
+        toggle(at: opener,on: screen,style: currentStyle)
+        return true
     }
     private func outsideClick(_ event: NSEvent, source: String) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
