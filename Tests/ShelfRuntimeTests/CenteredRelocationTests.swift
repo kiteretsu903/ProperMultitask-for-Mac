@@ -39,7 +39,7 @@ final class CenteredRelocationTests: XCTestCase {
             for control in [panel.shelfButton]+panel.buttons {
                 XCTAssertEqual(try translation(control),displacement,accuracy: 0.01)
             }
-            XCTAssertNil(panel.gear.layer?.animation(forKey: "reorder-settle"))
+            XCTAssertNil(panel.rescue.layer?.animation(forKey: "reorder-settle"))
         }
     }
 

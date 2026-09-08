@@ -59,7 +59,7 @@ import CoreImage
                     controller.settings.floatingCapsules = floating; await pause(0.4)
                     let name = "SDR \(dark ? "dark" : "light") \(floating ? "floating" : "continuous")"
                     record(name+" capsule over external HDR",try await peakLuminance(controller.screenRect(button),capsule: true))
-                    record(name+" utility over external HDR",try await peakLuminance(controller.screenRect(panel.gear),capsule: true))
+                    record(name+" launcher over external HDR",try await peakLuminance(controller.screenRect(panel.shelfButton),capsule: true))
                     if !floating {
                         record(name+" backing strip over external HDR",try await peakLuminance(NSRect(x: panel.frame.midX,y: panel.frame.minY+2,width: 40,height: panel.frame.height-4)))
                     }
@@ -85,7 +85,7 @@ import CoreImage
                     controller.settings.floatingCapsules = floating; await pause(0.4)
                     let name = "SDR Standard \(dark ? "dark" : "light") \(floating ? "floating" : "continuous")"
                     record(name+" rounded control over external HDR",try await peakLuminance(controller.screenRect(button),capsule: true))
-                    record(name+" utility over external HDR",try await peakLuminance(controller.screenRect(panel.gear),capsule: true))
+                    record(name+" launcher over external HDR",try await peakLuminance(controller.screenRect(panel.shelfButton),capsule: true))
                     if !floating {
                         record(name+" backing strip over external HDR",try await peakLuminance(NSRect(x: panel.frame.midX,y: panel.frame.minY+2,width: 40,height: panel.frame.height-4)))
                     }

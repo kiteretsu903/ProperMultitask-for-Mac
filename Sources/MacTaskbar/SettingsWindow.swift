@@ -229,7 +229,7 @@ import TaskbarCore
         alignment.frame = NSRect(x: 165,y: alignmentY+4,width: 330,height: 26)
         alignment.target = self; alignment.action = #selector(changeAlignment)
         alignment.setAccessibilityLabel("Taskbar alignment")
-        alignment.toolTip = "Align window capsules to the left or center of each display. Settings and recovery controls stay on the right."
+        alignment.toolTip = "Align window capsules to the left or center of each display. The recovery control stays on the right when needed."
         content.addSubview(alignment)
         let shelfY = alignmentY-6
         for view in content.subviews where view.frame.minY >= shelfY { view.frame.origin.y += 44 }

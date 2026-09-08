@@ -89,10 +89,9 @@ final class TaskbarSpacingTests: XCTestCase {
             XCTAssertEqual(floating.controlHeight,compact.controlHeight)
             XCTAssertEqual(floating.controlY,3)
             XCTAssertEqual(floating.leadingInset,3)
-            XCTAssertEqual(floating.utilityInset-floating.controlHeight,3)
-            XCTAssertEqual(floating.rescueInset-floating.utilityInset-floating.controlHeight,8)
+            XCTAssertEqual(floating.rescueInset-floating.controlHeight,3)
             XCTAssertEqual(floating.trailingSpace(hasRescue: true),3+floating.rescueInset+8)
-            XCTAssertEqual(floating.trailingSpace(hasRescue: false),3+floating.utilityInset+8)
+            XCTAssertEqual(floating.trailingSpace(hasRescue: false),6)
         }
     }
     func testSharedCapsuleInsetsAreEqualAtEverySize() {
@@ -102,9 +101,8 @@ final class TaskbarSpacingTests: XCTestCase {
                 XCTAssertEqual(m.controlY,gap)
                 XCTAssertEqual(m.barHeight-m.controlY-m.controlHeight,gap)
                 XCTAssertEqual(m.leadingInset,gap)
-                XCTAssertEqual(m.utilityInset-m.controlHeight,gap)
+                XCTAssertEqual(m.rescueInset-m.controlHeight,gap)
                 XCTAssertEqual(m.spacing,gap)
-                XCTAssertEqual(m.rescueInset-m.utilityInset-m.controlHeight,gap)
             }
         }
     }

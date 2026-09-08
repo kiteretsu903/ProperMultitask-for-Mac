@@ -10,9 +10,45 @@ struct ShelfTileContent {
     var artwork: [CGImage] = []
 }
 
+final class ShelfSearchEditor: NSTextView {
+    var revealsCaret = false { didSet { needsDisplay = true } }
+    override func mouseDown(with event: NSEvent) {
+        revealsCaret = true
+        super.mouseDown(with: event)
+    }
+    override var shouldDrawInsertionPoint: Bool { revealsCaret && super.shouldDrawInsertionPoint }
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        if revealsCaret { super.drawInsertionPoint(in: rect,color: color,turnedOn: flag) }
+    }
+}
+
+final class ShelfSearchField: NSSearchField {
+    let editor = ShelfSearchEditor()
+    override func accessibilityPerformPress() -> Bool {
+        editor.revealsCaret = true
+        guard window?.makeFirstResponder(self) == true else { return false }
+        return true
+    }
+    override func mouseDown(with event: NSEvent) {
+        editor.revealsCaret = true
+        super.mouseDown(with: event)
+    }
+    override func becomeFirstResponder() -> Bool {
+        if let direction = window?.keyViewSelectionDirection, direction != .directSelection { editor.revealsCaret = true }
+        return super.becomeFirstResponder()
+    }
+}
+
 final class ShelfPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        if let search = object as? ShelfSearchField {
+            search.editor.isFieldEditor = true
+            return search.editor
+        }
+        return super.fieldEditor(createFlag,for: object)
+    }
 }
 
 final class ShelfPageLayout: NSCollectionViewLayout {
@@ -192,7 +228,8 @@ final class ShelfCell: NSCollectionViewItem {
     static let dragType = NSPasteboard.PasteboardType("app.mactaskbar.shelf.identity")
     static let nonceType = NSPasteboard.PasteboardType("app.mactaskbar.shelf.nonce")
     let material = MaterialSurface()
-    let search = NSSearchField()
+    let search = ShelfSearchField()
+    let settingsButton = NSButton()
     let rootBackdrop = ShelfRootBackdrop()
     let folderSurface = NSView()
     let heading = NSButton(title: "",target: nil,action: nil)
@@ -239,6 +276,7 @@ final class ShelfCell: NSCollectionViewItem {
     var renameEvent: ((String) -> Void)?
     var retryAction: (() -> Void)?
     var geometryChanged: (() -> Void)?
+    var openSettings: (() -> Void)?
     private var hoverIdentity: String?
     private var hoverStart = 0.0
     private var armedTarget: String?
@@ -262,6 +300,12 @@ final class ShelfCell: NSCollectionViewItem {
         search.placeholderString = "Search"; search.delegate = self; search.focusRingType = .none
         search.setAccessibilityIdentifier("shelf-search"); search.setAccessibilityLabel("Search apps")
         search.sendsSearchStringImmediately = true
+        settingsButton.image = NSImage(systemSymbolName: "gearshape",accessibilityDescription: "Taskbar settings")
+        settingsButton.isBordered = false; settingsButton.imagePosition = .imageOnly
+        settingsButton.imageScaling = .scaleProportionallyDown
+        settingsButton.toolTip = "Taskbar settings"
+        settingsButton.setAccessibilityIdentifier("shelf-settings"); settingsButton.setAccessibilityLabel("Taskbar settings")
+        settingsButton.target = self; settingsButton.action = #selector(showSettings)
         heading.font = .systemFont(ofSize: 16,weight: .semibold)
         heading.isBordered = false; heading.target = self; heading.action = #selector(renamePressed)
         heading.setAccessibilityHelp("Rename folder")
@@ -283,7 +327,7 @@ final class ShelfCell: NSCollectionViewItem {
         retry.target = self; retry.action = #selector(retryPressed)
         empty.alignment = .center; empty.textColor = .secondaryLabelColor
         marker.wantsLayer = true; marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor; marker.isHidden = true; marker.setAccessibilityElement(false)
-        [material,rootBackdrop,folderSurface,search,heading,rename,scroll,errorLabel,retry,empty,marker].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,search,settingsButton,heading,rename,scroll,errorLabel,retry,empty,marker].forEach { addSubview($0) }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -291,8 +335,9 @@ final class ShelfCell: NSCollectionViewItem {
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
-        let searchWidth = min(260,max(80,bounds.width-48))
+        let searchWidth = min(260,max(80,bounds.width-120))
         search.frame = NSRect(x: (bounds.width-searchWidth)/2,y: 22,width: searchWidth,height: 28)
+        settingsButton.frame = NSRect(x: search.frame.maxX+8,y: search.frame.minY,width: 28,height: 28)
         let folderWidth = max(120,bounds.width-80)
         let folderColumns = max(1,min(configuration.columns,Int((folderWidth-32)/72)))
         let folderRows = max(1,min(3,(items.count+folderColumns-1)/folderColumns))
@@ -481,7 +526,11 @@ final class ShelfCell: NSCollectionViewItem {
         let index = event.keyCode == 115 ? 0 : event.keyCode == 119 ? items.count-1 : max(0,min(items.count-1,current+step))
         select(items[index].id); navigate?(pageLayout.page(for: index)); return true
     }
-    func focusSearch() { keyboardFocusVisible = false; window?.makeFirstResponder(search); search.selectText(nil) }
+    @objc private func showSettings() { openSettings?() }
+    func focusSearch(explicit: Bool = true) {
+        keyboardFocusVisible = false; search.editor.revealsCaret = explicit
+        window?.makeFirstResponder(search); search.selectText(nil)
+    }
     var composing: Bool { (window?.firstResponder as? NSTextView)?.hasMarkedText() == true }
     func controlTextDidChange(_ obj: Notification) {
         guard obj.object as? NSSearchField === search, !composing else { return }; queryChanged?(search.stringValue)

@@ -9,6 +9,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
 
 @MainActor final class ShelfPortal {
     var onPresenceChange: ((ShelfPresence) -> Void)?
+    var onSettings: (() -> Void)?
     private(set) var intent = ShelfIntent()
     private(set) var panel: ShelfPanel?
     private(set) var canvas: ShelfCanvas?
@@ -187,7 +188,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             if !wasOccupied || !sameDisplay { revealProgress = 0 }
             revealEnvelope = revealFrame.union(ShelfReveal.frame(progress: 0,anchor: opener,destination: revealFrame))
             applyReveal(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch()
+            panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit: false)
             installVisibleSession()
         }
         animateVisibility()
@@ -219,6 +220,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         let host = ShelfRevealHost(canvas: c); host.autoresizingMask = [.width,.height]
         p.contentView = host; p.setAccessibilityLabel("App Shelf"); panel = p; canvas = c; revealHost = host
         c.activate = { [weak self] in self?.activate($0) }
+        c.openSettings = { [weak self] in self?.onSettings?() }
         c.activateFocused = { [weak self] in self?.activateFocused() }
         c.queryChanged = { [weak self] in self?.query($0) }
         c.navigate = { [weak self] in self?.navigate($0) }

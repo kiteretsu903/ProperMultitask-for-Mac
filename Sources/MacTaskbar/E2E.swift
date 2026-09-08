@@ -228,8 +228,9 @@ import TaskbarCore
         }
         }
         if let panel = controller.panels.values.first {
-            await click(controller.screenRect(panel.gear)); await pause()
-            check("Gear opens settings",controller.settingsWindow?.window.isVisible == true)
+            await click(controller.screenRect(panel.shelfButton)); await pause()
+            if let button = controller.shelf.canvas?.settingsButton { await click(controller.screenRect(button)); await pause() }
+            check("Launchpad gear opens settings",controller.settingsWindow?.window.isVisible == true)
             if let settings = controller.settingsWindow {
                 let effectRect = controller.screenRect(settings.effect)
                 var segment = effectRect; segment.size.width /= 2

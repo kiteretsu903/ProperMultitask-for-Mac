@@ -77,6 +77,7 @@ import TaskbarCore
         }
     }
     func start() {
+        shelf.onSettings = { [weak self] in self?.showSettings() }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
@@ -496,7 +497,6 @@ import TaskbarCore
             guard let self, let p else { return }
             self.shelf.toggle(at: self.screenRect(p.shelfButton),on: display.screen,style: self.settings.style)
         }
-        p.gear.clicked = { [weak self] in self?.showSettings() }
         p.rescue.clicked = { [weak self] in Task { await self?.restoreAll(); self?.refresh() } }
         return p
     }
@@ -615,7 +615,6 @@ import TaskbarCore
         panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: buttonHeight,height: buttonHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
         let shelfSpace = buttonHeight+gap
-        panel.gear.frame = NSRect(x: panel.frame.width-metrics.utilityInset,y: buttonY,width: buttonHeight,height: buttonHeight)
         panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
         panel.rescue.isHidden = parked.isEmpty
         let preferredWidths = Dictionary(uniqueKeysWithValues: current.map { window in
@@ -709,14 +708,14 @@ import TaskbarCore
         let aligned = [panel.shelfButton] + panel.buttons
         if let first = aligned.first, let last = aligned.last {
             let contentWidth = last.frame.maxX-first.frame.minX
-            let trailing = (parked.isEmpty ? metrics.utilityInset : metrics.rescueInset)+gap
+            let trailing = metrics.trailingInset(hasRescue: !parked.isEmpty)
             let origin = settings.alignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
                                                   leading: metrics.leadingInset,trailing: trailing)
             let offset = origin-first.frame.minX
             for button in aligned { button.frame.origin.x += offset }
         }
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
-        (panel.buttons + [panel.shelfButton,panel.gear,panel.rescue]).forEach { $0.applyStyle(style) }
+        (panel.buttons + [panel.shelfButton,panel.rescue]).forEach { $0.applyStyle(style) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
@@ -798,7 +797,7 @@ import TaskbarCore
             return
         }
         let pressed = NSEvent.pressedMouseButtons != 0
-        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton,$0.gear,$0.rescue] }
+        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton,$0.rescue] }
         if !pressed { controls.forEach { $0.endFileDrag() } }
         if pressed {
             guard !controls.contains(where: { $0.isHighlighted }),

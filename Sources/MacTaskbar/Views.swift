@@ -358,8 +358,8 @@ final class BarPanel: NSPanel {
     }
 
     func contentAppearance() -> [ContentAppearance] {
-        ([shelfButton]+buttons+[gear,rescue]).map {
-            ContentAppearance(id: $0 === gear ? "utility-settings" : ($0 === rescue ? "utility-rescue" : $0.accessibilityIdentifier()),frame: $0.frame,
+        ([shelfButton]+buttons+[rescue]).map {
+            ContentAppearance(id: $0 === rescue ? "utility-rescue" : $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
                 merged: $0.isMergedApp,compact: $0.compactContent,parked: $0.parked,hidden: $0.isHidden)
         }
@@ -591,7 +591,6 @@ final class BarPanel: NSPanel {
     }
 
     let shelfButton = TaskButton()
-    let gear = TaskButton()
     let rescue = TaskButton()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
@@ -637,11 +636,9 @@ final class BarPanel: NSPanel {
         shelfButton.setAccessibilityLabel("App Shelf"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
         shelfButton.toolTip = "App Shelf"
         background.controls.addSubview(shelfButton)
-        gear.icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")
-        gear.setAccessibilityLabel("Taskbar settings"); gear.identifier = NSUserInterfaceItemIdentifier("taskbar-settings")
         rescue.icon = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Restore all parked windows")
         rescue.setAccessibilityLabel("Restore all parked windows")
-        background.controls.addSubview(gear); background.controls.addSubview(rescue)
+        background.controls.addSubview(rescue)
     }
     var experimentalLiveBlur = false {
         didSet { if oldValue != experimentalLiveBlur { scheduleSwipeBackdropUpdate() } }
@@ -835,7 +832,7 @@ final class BarPanel: NSPanel {
     }
     func resetDesktopInteraction() {
         background.clearReorderMarker()
-        for button in buttons + [shelfButton,gear,rescue] {
+        for button in buttons + [shelfButton,rescue] {
             button.endFileDrag(); button.hovered = false; button.highlight(false)
         }
     }
@@ -849,7 +846,7 @@ final class BarPanel: NSPanel {
         cancelSlide()
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [shelfButton,gear,rescue]).contains { b in
+        (buttons + [shelfButton,rescue]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }
