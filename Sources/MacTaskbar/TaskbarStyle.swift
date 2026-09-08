@@ -27,6 +27,7 @@ enum TaskbarLayout: Int, CaseIterable {
 // Resolve effect and layout once. All taskbar controls consume this same style;
 // their edge, content and interaction implementations do not branch by mode.
 struct TaskbarStyle: Equatable {
+    static let panelCornerRadius: CGFloat = 24
     var effect: TaskbarEffect = .frosted
     var layout: TaskbarLayout = .continuous
     var dark = true

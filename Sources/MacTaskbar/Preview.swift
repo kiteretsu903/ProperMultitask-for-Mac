@@ -194,9 +194,9 @@ private final class PreviewChrome: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        surface.frame = bounds; surface.setShape(radius: 24)
+        surface.frame = bounds; surface.setShape(radius: TaskbarStyle.panelCornerRadius)
         scroll.frame = bounds.insetBy(dx: 4,dy: 4)
-        edge.update(size: bounds.size,radius: 24,continuous: true,dark: style.dark,scale: window?.backingScaleFactor ?? 2)
+        edge.update(size: bounds.size,radius: TaskbarStyle.panelCornerRadius,continuous: true,dark: style.dark,scale: window?.backingScaleFactor ?? 2)
     }
 }
 

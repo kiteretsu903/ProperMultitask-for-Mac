@@ -5,6 +5,8 @@ public struct ShelfConfiguration: Equatable, Sendable {
     public var rows: Int
     public var width: Double
     public var height: Double
+    // Read existing rectangular preferences without rewriting them on launch.
+    public var side: Double { min(width,height) }
     public init(columns: Int = 8, rows: Int = 5, width: Double = 1000, height: Double = 720) {
         self.columns = min(12,max(6,columns)); self.rows = min(7,max(4,rows))
         self.width = width.isFinite ? min(1440,max(760,width)) : 1000

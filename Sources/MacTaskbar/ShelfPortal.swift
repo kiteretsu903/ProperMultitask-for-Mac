@@ -198,14 +198,13 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
     }
     static func frame(anchor: NSRect, visible: NSRect, configuration: ShelfConfiguration = .init(), alignment: TaskbarAlignment = .center) -> NSRect {
         let safe = visible.insetBy(dx: min(12,visible.width/8),dy: min(12,visible.height/8))
-        let width = min(configuration.width,max(1,safe.width))
         let above = max(0,safe.maxY-(anchor.maxY+8)), below = max(0,anchor.minY-8-safe.minY)
-        let useAbove = above >= configuration.height || above >= below
+        let useAbove = above >= configuration.side || above >= below
         let region = max(above,below)
-        let height = min(configuration.height,max(min(310,safe.height),region))
-        let y = useAbove ? anchor.maxY+8 : anchor.minY-8-height
-        let x = alignment == .center ? safe.midX-width/2 : anchor.minX
-        return NSRect(x: min(max(safe.minX,x),safe.maxX-width),y: min(max(safe.minY,y),safe.maxY-height),width: width,height: min(height,safe.height))
+        let side = max(1,min(configuration.side,safe.width,safe.height,region))
+        let y = useAbove ? anchor.maxY+8 : anchor.minY-8-side
+        let x = alignment == .center ? safe.midX-side/2 : anchor.minX
+        return NSRect(x: min(max(safe.minX,x),safe.maxX-side),y: min(max(safe.minY,y),safe.maxY-side),width: side,height: side)
     }
     private func makePanel() {
         guard panel == nil else { return }
