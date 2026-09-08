@@ -58,7 +58,7 @@ final class PersistentDesktopTests: XCTestCase {
         }
     }
 
-    @MainActor func testAutoHideChangeCancelsPendingInactivePublication() throws {
+    @MainActor func testAutoHideCancelsPublicationAndPersistenceCanResume() throws {
         let (display,_,other) = try desktops()
         let panel = BarPanel(display: display)
         defer { panel.stopPresentation() }
@@ -69,6 +69,14 @@ final class PersistentDesktopTests: XCTestCase {
         panel.prepareDesktopChange()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
         XCTAssertFalse(panel.isVisible); XCTAssertEqual(panel.alphaValue,0)
+        panel.setPresented(false,animated: false)
+        panel.keepsDesktopSurfaceReady = true; panel.keepsDesktopSurfaceVisible = true
+        let resumed = expectation(description: "Previously hidden desktop resumes persistence")
+        panel.presentationSettled = { panel.presentationSettled = nil; resumed.fulfill() }
+        panel.prepareDesktopChange(); panel.warmDesktopSurface()
+        wait(for: [resumed],timeout: 2)
+        XCTAssertTrue(panel.hasPersistentDesktopSurface)
+        XCTAssertEqual(panel.hiddenProgress,0)
     }
 
     @MainActor func testEmptyDesktopsPersistAndReconcileWithoutAnArrivalBarrier() throws {
@@ -96,6 +104,13 @@ final class PersistentDesktopTests: XCTestCase {
         wait(for: [published],timeout: 2)
         XCTAssertTrue(inactive.hasPersistentDesktopSurface)
         XCTAssertTrue(inactive.buttons.isEmpty)
+        // A rejected publication must retry even with an unchanged snapshot.
+        inactive.orderOut(nil)
+        let retried = expectation(description: "Unchanged inactive bar republished")
+        inactive.presentationSettled = { inactive.presentationSettled = nil; retried.fulfill() }
+        XCTAssertTrue(c.prepareNextDesktopPanel())
+        wait(for: [retried],timeout: 2)
+        XCTAssertTrue(inactive.hasPersistentDesktopSurface)
         c.windows = [TrackedWindow(identity: .init(pid: 42,launched: 1,windowID: 2),appName: "Fixture",
             bundleID: "test.fixture",title: "Created on inactive desktop",frame: display.geometry.frame.insetBy(dx: 100,dy: 100),
             spaces: [other],minimized: false,fullScreen: false,appHidden: false,focused: false,nativeFullscreen: false)]

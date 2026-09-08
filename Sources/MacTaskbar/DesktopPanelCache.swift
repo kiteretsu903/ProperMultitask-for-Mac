@@ -28,6 +28,7 @@ struct DesktopPanelContent: Equatable {
     var panels: [DesktopPanelKey:BarPanel] = [:]
     var fullscreen: [UInt32:BarPanel] = [:]
     var contents: [DesktopPanelKey:DesktopPanelContent] = [:]
+    var publicationAttempts: [DesktopPanelKey:Int] = [:]
     var desktops: [UInt32:Set<UInt64>] = [:]
     var confirmed = Set<DesktopPanelKey>()
     var retiring: [BarPanel] = []
@@ -48,6 +49,7 @@ struct DesktopPanelContent: Equatable {
         cancelPreparation()
         (Array(panels.values)+Array(fullscreen.values)+retiring).forEach { $0.stopPresentation() }
         panels.removeAll(); fullscreen.removeAll(); contents.removeAll()
+        publicationAttempts.removeAll()
         desktops.removeAll(); confirmed.removeAll(); retiring.removeAll()
     }
     func status() -> [[String:Any]] {
@@ -55,6 +57,7 @@ struct DesktopPanelContent: Equatable {
             ["display":key.display,"space":key.space,"window":panel.windowNumber,
              "visible":panel.isVisible,"alpha":panel.alphaValue,"pending":panel.desktopArrivalPending,
              "persistent":panel.keepsDesktopSurfaceVisible,
+             "targetPresented":panel.targetPresented,"fullscreen":panel.fullscreenActive,
              "ignoresMouseEvents":panel.ignoresMouseEvents,
              "buttons":panel.buttons.map { $0.accessibilityIdentifier() }]
         }
@@ -151,6 +154,7 @@ extension TaskbarController {
             !displays.contains(where: { $0.geometry.id == key.display }) {
             guard !panels.values.contains(where: { $0 === panel }) else { continue }
             panel.stopPresentation(); cache.panels[key] = nil; cache.contents[key] = nil
+            cache.publicationAttempts[key] = nil
             cache.confirmed.remove(key)
             return true
         }
@@ -159,7 +163,8 @@ extension TaskbarController {
                 guard space != activeSpace(for: display) else { continue }
                 let key = DesktopPanelKey(display: display.geometry.id,space: space)
                 let current = windows(on: display,space: space)
-                // Empty first visits still need discovery. Known custom fullscreen
+                // The transparent variant waits for empty-desktop discovery;
+                // persistence also prepares empty desktops. Known custom fullscreen
                 // desktops stay hidden until their next active scan classifies them.
                 guard persistentDesktopBars || !current.isEmpty || cache.confirmed.contains(key) || cache.panels[key] != nil,
                       cache.panels[key]?.fullscreenActive != true else { continue }
@@ -170,7 +175,19 @@ extension TaskbarController {
                     liveBlur: settings.experimentalLiveBlur,autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                     accent: NSColor.controlAccentColor.cgColor)
-                guard cache.contents[key] != snapshot else { continue }
+                let changed = cache.contents[key] != snapshot
+                // AppKit can migrate a newly ordered window during its first
+                // drawing transaction. A rejected publication needs another
+                // attachment attempt even when its controls have not changed.
+                // Bound retries for the same snapshot if the OS keeps refusing.
+                let existing = cache.panels[key]
+                let retry = persistentDesktopBars && !settings.autoHideTaskbar &&
+                    existing?.targetPresented == true &&
+                    (existing?.desktopArrivalPending == false || existing?.isVisible == false) &&
+                    existing?.hasPersistentDesktopSurface == false &&
+                    cache.publicationAttempts[key,default: 0] < 3
+                guard changed || retry else { continue }
+                if changed { cache.publicationAttempts[key] = 0 }
                 let panel: BarPanel
                 if let existing = cache.panels[key] { panel = existing }
                 else {
@@ -189,6 +206,9 @@ extension TaskbarController {
                 else if panel.alphaValue != 0 || !panel.desktopArrivalPending { panel.parkDesktopSurface() }
                 panel.resetDesktopInteraction()
                 renderPanel(panel,on: display,space: space,preparing: true)
+                if panel.keepsDesktopSurfaceVisible && panel.desktopArrivalPending {
+                    cache.publicationAttempts[key,default: 0] += 1
+                }
                 panel.warmDesktopSurface()
                 cache.contents[key] = snapshot
                 return true

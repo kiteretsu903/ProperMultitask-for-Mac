@@ -433,6 +433,12 @@ final class BarPanel: NSPanel {
     /// Order only this transparent panel onto its verified ordinary desktop.
     /// This never uses moveToActiveSpace and never activates another desktop.
     func warmDesktopSurface() {
+        if keepsDesktopSurfaceVisible, desktopArrivalPending, alphaValue == 0,
+           !targetPresented, !fullscreenActive, !allowsFullscreenPresentation {
+            // An inactive desktop may have been hidden by auto-hide before
+            // persistence was enabled again. Reset its offscreen position too.
+            targetPresented = true; restingProgress = 0; applySlide()
+        }
         guard keepsDesktopSurfaceReady, desktopArrivalPending, alphaValue == 0,
               targetPresented, !fullscreenActive, !allowsFullscreenPresentation,
               let space = desktopPresentationSpace else { return }
@@ -473,11 +479,13 @@ final class BarPanel: NSPanel {
                     guard let self, self.desktopArrivalGeneration == generation,
                           self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
                     guard let prepared = self.desktopPresentationSpace,
-                          (allowInactive ? self.keepsDesktopSurfaceVisible && self.hasOrdinaryPreparedMembership :
+                          (allowInactive ? self.keepsDesktopSurfaceVisible && !self.fullscreenActive && self.hasOrdinaryPreparedMembership :
                             self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop)),
                           !self.allowsFullscreenPresentation,
                           !self.keepsDesktopSurfaceReady || self.hasPreparedMembership else {
-                        self.orderOut(nil); return
+                        self.orderOut(nil)
+                        if allowInactive { self.presentationSettled?() }
+                        return
                     }
                     DesktopTimingTrace.record("arrival.draw.completed",panel: self)
                     self.desktopArrivalPending = false; self.desktopArrivalScheduled = false
