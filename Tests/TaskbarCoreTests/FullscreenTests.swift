@@ -75,6 +75,16 @@ final class FullscreenTests: XCTestCase {
         observe([window(native: nil)],time: 1.4); XCTAssertTrue(detector.hiddenDisplays.isEmpty)
         observe([window(native: nil)],time: 2); XCTAssertTrue(detector.hiddenDisplays.isEmpty)
     }
+    func testUnknownCustomStructureUsesUncertaintyGraceAndCannotConfirm() {
+        confirm()
+        var unknown = window(); unknown.customStructure = nil
+        observe([unknown],time: 0.5)
+        XCTAssertEqual(detector.hiddenDisplays,[1],"A failed structure read is not an ordinary-window result")
+        observe([unknown],time: 1.4)
+        XCTAssertTrue(detector.hiddenDisplays.isEmpty,"Existing uncertainty grace remains bounded")
+        detector.reset(); observe([unknown],time: 2); observe([unknown],time: 3)
+        XCTAssertTrue(detector.hiddenDisplays.isEmpty,"Missing structure must not establish new fullscreen evidence")
+    }
     func testServerFailureExpiresAndDoesNotNewlyHideBlockedWindow() {
         confirm()
         observe([window()],time: 0.6,surfaces: nil); XCTAssertEqual(detector.hiddenDisplays,[1])

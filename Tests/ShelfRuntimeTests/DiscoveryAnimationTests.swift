@@ -89,6 +89,59 @@ final class DiscoveryAnimationTests: XCTestCase {
         }
     }
 
+    @MainActor func testFailedAppDiscoveryFadesLaterWithoutChangingUnrelatedLocalMotion() throws {
+        try withController { c,display,space in
+            XCTAssertTrue(c.acceptScan(scan([1],display: display,space: space),spaceRevision: c.spaceRevision))
+            let panel = try XCTUnwrap(c.panels[display.geometry.id])
+            c.activeSpaces[display.uuid] = space.id+100_000
+            c.activeSpaceDidChange(); c.debounce?.cancel()
+            var partial = scan([1],display: display,space: space)
+            partial.runningPIDs = [42,43]; partial.serverWindowIDs = [1,2]
+            XCTAssertTrue(c.acceptScan(partial,spaceRevision: c.spaceRevision))
+            XCTAssertFalse(c.desktopDiscoveryPending.contains(display.geometry.id))
+
+            // App 42 opens a local window while app 43's discovery is unresolved.
+            var local = scan([1,3],display: display,space: space)
+            local.runningPIDs = [42,43]; local.serverWindowIDs = [1,2,3]
+            XCTAssertTrue(c.acceptScan(local,spaceRevision: c.spaceRevision))
+            XCTAssertNotNil(panel.shelfButton.layer?.animation(forKey: "reorder-settle"))
+            XCTAssertNil(panel.background.controls.layer?.animation(forKey: kCATransition))
+
+            var delayed = local
+            var found = try XCTUnwrap(scan([2],display: display,space: space).windows.first)
+            found.identity = .init(pid: 43,launched: 1,windowID: 2)
+            delayed.windows.append(found); delayed.successfulPIDs = [42,43]
+            XCTAssertTrue(c.acceptScan(delayed,spaceRevision: c.spaceRevision))
+            try assertFade(panel)
+
+            // Once app 43 succeeds, its genuinely new windows use local motion.
+            found.identity = .init(pid: 43,launched: 1,windowID: 4); found.title = "New local window"
+            delayed.windows.append(found); delayed.serverWindowIDs = [1,2,3,4]
+            XCTAssertTrue(c.acceptScan(delayed,spaceRevision: c.spaceRevision))
+            XCTAssertNotNil(panel.shelfButton.layer?.animation(forKey: "reorder-settle"))
+            XCTAssertNil(panel.background.controls.layer?.animation(forKey: kCATransition))
+        }
+    }
+
+    @MainActor func testMembershipDelayedDiscoveryFadesAfterSuccessfulAXScan() throws {
+        try withController { c,display,space in
+            XCTAssertTrue(c.acceptScan(scan([1],display: display,space: space),spaceRevision: c.spaceRevision))
+            let panel = try XCTUnwrap(c.panels[display.geometry.id])
+            c.activeSpaces[display.uuid] = space.id+100_000
+            c.activeSpaceDidChange(); c.debounce?.cancel()
+            var unknown = scan([1,2],display: display,space: space)
+            unknown.windows[1].spaces = []
+            XCTAssertTrue(c.acceptScan(unknown,spaceRevision: c.spaceRevision))
+            XCTAssertFalse(c.desktopDiscoveryPending.contains(display.geometry.id))
+            XCTAssertEqual(panel.buttons.map { $0.accessibilityIdentifier() },["window-1"])
+            XCTAssertTrue(c.acceptScan(scan([1,2],display: display,space: space),spaceRevision: c.spaceRevision))
+            try assertFade(panel)
+            XCTAssertTrue(c.acceptScan(scan([1,2,3],display: display,space: space),spaceRevision: c.spaceRevision))
+            XCTAssertNotNil(panel.shelfButton.layer?.animation(forKey: "reorder-settle"))
+            XCTAssertNil(panel.background.controls.layer?.animation(forKey: kCATransition))
+        }
+    }
+
     @MainActor func testBackgroundRemovalCrossfadesWithoutHidingPersistentBar() throws {
         try withController { c,display,space in
             XCTAssertTrue(c.acceptScan(scan([1,2],display: display,space: space),spaceRevision: c.spaceRevision))

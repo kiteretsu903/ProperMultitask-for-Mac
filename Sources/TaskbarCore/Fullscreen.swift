@@ -6,9 +6,9 @@ public struct FullscreenWindow {
     public var identity: WindowIdentity
     public var frame: CGRect
     public var native: Bool?
-    public var customStructure: Bool
+    public var customStructure: Bool?
     public var eligible: Bool
-    public init(identity: WindowIdentity, frame: CGRect, native: Bool?, customStructure: Bool, eligible: Bool) {
+    public init(identity: WindowIdentity, frame: CGRect, native: Bool?, customStructure: Bool?, eligible: Bool) {
         self.identity = identity; self.frame = frame; self.native = native
         self.customStructure = customStructure; self.eligible = eligible
     }
@@ -36,6 +36,7 @@ public struct FullscreenDetector {
     private var states: [WindowIdentity: State] = [:]
     public private(set) var hiddenDisplays = Set<UInt32>()
     public private(set) var fullscreenWindows = Set<WindowIdentity>()
+    public private(set) var unconfirmedDisplays = Set<UInt32>()
     public private(set) var reasons: [UInt32: String] = [:]
     public private(set) var needsFollowup = false
     public private(set) var followupInterval: TimeInterval = 1
@@ -49,7 +50,8 @@ public struct FullscreenDetector {
         let previousHidden = hiddenDisplays
         var next: [WindowIdentity: State] = [:]
         let fresh = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity, $0) })
-        hiddenDisplays = []; fullscreenWindows = []; reasons = [:]; needsFollowup = false; followupInterval = 1
+        hiddenDisplays = []; fullscreenWindows = []; unconfirmedDisplays = []
+        reasons = [:]; needsFollowup = false; followupInterval = 1
         for id in Set(fresh.keys).union(states.keys) where runningPIDs.contains(id.pid) && !closed.contains(id) {
             let w = fresh[id]
             let previous = states[id]
@@ -57,7 +59,7 @@ public struct FullscreenDetector {
             // A successful server query proves absence even when AX is temporarily unavailable.
             if surfaces != nil && surfaceIndex == nil { continue }
             if w?.eligible == false { continue }
-            let uncertain = surfaces == nil || w?.native == nil
+            let uncertain = surfaces == nil || w?.native == nil || (w?.native == false && w?.customStructure == nil)
             var state: State
             if uncertain {
                 // Never confirm from missing evidence; expire prior confirmation after one second.
@@ -73,7 +75,7 @@ public struct FullscreenDetector {
                     // Native fullscreen is authoritative and deliberately bypasses full-display geometry.
                     state = State(window: w, display: display, since: now, lastValid: now, confirmed: true, native: true)
                 } else {
-                    guard w.customStructure, Self.covers(w.frame, display.frame),
+                    guard w.customStructure == true, Self.covers(w.frame, display.frame),
                           let index = surfaceIndex, let surfaces,
                           Self.covers(surfaces[index].frame, display.frame) else { continue }
                     let supported = presentingPID == id.pid
@@ -89,7 +91,7 @@ public struct FullscreenDetector {
                 }
             }
             next[id] = state
-            guard state.confirmed else { continue }
+            guard state.confirmed else { unconfirmedDisplays.insert(state.display.id); continue }
             fullscreenWindows.insert(id)
             let blocked: Bool
             if let surfaces, let index = surfaceIndex {

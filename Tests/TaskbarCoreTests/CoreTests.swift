@@ -49,8 +49,11 @@ final class CoreTests: XCTestCase {
         let restored = Geometry.restoredFrame(CGRect(x: 2000,y: 200,width: 800,height: 600),preferredID: 2,displays: [main])
         XCTAssertTrue(main.frame.contains(CGPoint(x: restored.midX,y: restored.minY+12)))
     }
-    func testUnknownSpacesRemainAccessible() {
-        XCTAssertTrue(SpaceFilter.includes(windowSpaces: [],activeSpace: 3,allSpaces: false))
+    func testUnknownSpacesRequireExplicitAllSpacesMode() {
+        XCTAssertFalse(SpaceFilter.includes(windowSpaces: [],activeSpace: 3,allSpaces: false))
+        XCTAssertFalse(SpaceFilter.includes(windowSpaces: [3],activeSpace: nil,allSpaces: false))
+        XCTAssertTrue(SpaceFilter.includes(windowSpaces: [],activeSpace: 3,allSpaces: true))
+        XCTAssertTrue(SpaceFilter.includes(windowSpaces: [],activeSpace: nil,allSpaces: true))
         XCTAssertFalse(SpaceFilter.includes(windowSpaces: [2],activeSpace: 3,allSpaces: false))
         XCTAssertTrue(SpaceFilter.includes(windowSpaces: [2],activeSpace: 3,allSpaces: true))
         XCTAssertTrue(SpaceFilter.includes(windowSpaces: [2,3],activeSpace: 3,allSpaces: false))

@@ -510,14 +510,20 @@ final class BarPanel: NSPanel {
         desktopArrivalScheduled = true
         let generation = desktopArrivalGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.desktopArrivalGeneration == generation,
-                  self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
+            guard let self, self.desktopArrivalGeneration == generation else { return }
+            guard self.desktopArrivalPending, self.isVisible, self.targetPresented else {
+                self.desktopArrivalScheduled = false
+                return
+            }
             DesktopTimingTrace.record("arrival.draw.begin",panel: self)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             CATransaction.setCompletionBlock { [weak self] in
                 DispatchQueue.main.async {
-                    guard let self, self.desktopArrivalGeneration == generation,
-                          self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
+                    guard let self, self.desktopArrivalGeneration == generation else { return }
+                    guard self.desktopArrivalPending, self.isVisible, self.targetPresented else {
+                        self.desktopArrivalScheduled = false
+                        return
+                    }
                     guard let prepared = self.desktopPresentationSpace,
                           (allowInactive ? self.keepsDesktopSurfaceVisible && !self.fullscreenActive && self.hasOrdinaryPreparedMembership :
                             self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop)),
@@ -743,6 +749,15 @@ final class BarPanel: NSPanel {
         background.layer?.removeAnimation(forKey: "fullscreen-fade")
     }
     func setPresented(_ visible: Bool, animated: Bool = true, fadeOut: Bool = false) {
+        // A hidden/preparing surface has no visible image to animate out. Finish
+        // cancellation even when its target was already hidden; otherwise a
+        // pending arrival can block publication on this and other displays.
+        if !visible && desktopArrivalPending {
+            hasPresented = true; targetPresented = false
+            stopMotion(); restingProgress = 1
+            orderOut(nil); applySlide()
+            return
+        }
         guard visible != targetPresented || !hasPresented || (fadeOut && !visible && motionActive && !isFadingFullscreen) else {
             if visible && presentReadyDesktopSurface() { return }
             if visible && (!isVisible || !isOnActiveSpace) { orderFrontRegardless() }

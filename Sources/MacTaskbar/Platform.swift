@@ -136,10 +136,11 @@ enum AX {
         guard let v = value(e, attribute), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return unsafeBitCast(v, to: AXUIElement.self)
     }
-    static func absent(_ e: AXUIElement, _ attr: String) -> Bool {
+    static func absent(_ e: AXUIElement, _ attr: String) -> Bool? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(e, attr as CFString, &value)
-        return error == .attributeUnsupported || error == .noValue || (error == .success && value == nil)
+        if error == .attributeUnsupported || error == .noValue { return true }
+        return error == .success ? value == nil : nil
     }
     static func bool(_ e: AXUIElement, _ attr: String) -> Bool { (value(e, attr) as? NSNumber)?.boolValue ?? false }
     static func frame(_ e: AXUIElement) -> CGRect? {
@@ -191,7 +192,7 @@ struct TrackedWindow: Equatable {
     var appHidden: Bool
     var focused: Bool
     var nativeFullscreen: Bool? = nil
-    var customFullscreenStructure = false
+    var customFullscreenStructure: Bool? = false
     var standardWindow = false
     var token: String { identity.token }
 }
@@ -296,9 +297,14 @@ final class WindowService {
                         successful.remove(pid); continue
                     }
                     guard frame.width >= 80, frame.height >= 50 else { continue }
-                    let subrole = AX.value(w, kAXSubroleAttribute) as? String ?? ""
+                    let readSubrole = AX.value(w, kAXSubroleAttribute) as? String
+                    let subrole = readSubrole ?? ""
                     let customApp = FullscreenCompatibility.customApps.contains(app.bundleIdentifier ?? "")
                     guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole || subrole.isEmpty || (customApp && subrole == "AXUnknown") else { continue }
+                    let customStructure: Bool? = customApp ? readSubrole.flatMap {
+                        $0 == "AXUnknown" ? AX.absent(w,kAXCloseButtonAttribute) : false
+                    } : false
+                    if customStructure == nil { successful.remove(pid) }
                     let native = (AX.value(w, "AXFullScreen") as? NSNumber)?.boolValue
                     let identity = WindowIdentity(pid: pid, launched: app.launchDate?.timeIntervalSince1970 ?? 0, windowID: id)
                     self.elements[identity] = w
@@ -309,7 +315,7 @@ final class WindowService {
                                              fullScreen: native == true, appHidden: app.isHidden,
                                              focused: frontPID == pid && focused == id,
                                              nativeFullscreen: native,
-                                             customFullscreenStructure: customApp && subrole == "AXUnknown" && AX.absent(w,kAXCloseButtonAttribute),
+                                             customFullscreenStructure: customStructure,
                                              standardWindow: subrole == kAXStandardWindowSubrole))
                 }
             }

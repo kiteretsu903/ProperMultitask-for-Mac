@@ -66,7 +66,7 @@ final class WorkAreaPermit: @unchecked Sendable {
         for w in windows {
             guard actions.shouldCorrect(w.identity,frame: w.frame,now: ProcessInfo.processInfo.systemUptime),
                   w.standardWindow, w.nativeFullscreen == false, !w.fullScreen,
-                  !w.customFullscreenStructure, !w.minimized, !w.appHidden,
+                  w.customFullscreenStructure == false, !w.minimized, !w.appHidden,
                   c.parked[w.identity] == nil,
                   let owner = Geometry.owner(of: w.frame,displays: c.displays.map(\.geometry)),
                   let display = c.displays.first(where: { $0.geometry.id == owner.id }),

@@ -161,7 +161,8 @@ public enum LayoutEngine {
 
 public enum SpaceFilter {
     public static func includes(windowSpaces: [UInt64], activeSpace: UInt64?, allSpaces: Bool) -> Bool {
-        // Unknown membership must never strand a recoverable window.
-        allSpaces || windowSpaces.isEmpty || activeSpace == nil || windowSpaces.contains(activeSpace!)
+        // Missing evidence is not membership in every desktop. Explicit all-Spaces
+        // mode and the separate recovery controls remain available.
+        allSpaces || activeSpace.map { windowSpaces.contains($0) } == true
     }
 }

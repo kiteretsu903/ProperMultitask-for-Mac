@@ -29,6 +29,8 @@ import TaskbarCore
     private let readActiveSpaces: () -> [String: ActiveSpace]
     private(set) var pendingSpaceTransitions: [UInt32:ActiveSpace.Kind] = [:]
     private(set) var desktopDiscoveryPending = Set<UInt32>()
+    private var deferredDesktopDiscovery: [UInt32:Set<Int32>] = [:]
+    private var deferredDiscoveryUpdates = Set<UInt32>()
     private(set) var nativeFullscreenSpaces: [UInt32:UInt64] = [:]
     private(set) var spaceRevision: UInt64 = 0
     private(set) var lastSpaceTransition: [String: Any] = [:]
@@ -205,6 +207,7 @@ import TaskbarCore
             if state?.kind == .desktop { desktopPanelCache.desktops[display.geometry.id,default: []].insert(id) }
             if activeSpace(for: display) != id {
                 desktopDiscoveryPending.insert(display.geometry.id)
+                deferredDesktopDiscovery[display.geometry.id] = nil
                 pendingSpaceTransitions[display.geometry.id] = state?.kind ?? .unknown
                 nativeFullscreenSpaces[display.geometry.id] = state?.kind == .fullscreen ? id : nil
             } else if let state, state.kind != .unknown {
@@ -261,6 +264,7 @@ import TaskbarCore
         // The scan may contain focus, geometry and fullscreen evidence from the
         // previous Space. Reject it as a whole before any state or window actions.
         guard revision == spaceRevision else { return false }
+        let previousByIdentity = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0) })
         DesktopTimingTrace.record("scan.accepted",revision: revision)
         if let catalog = result.desktopSpaces {
             for display in displays {
@@ -279,6 +283,7 @@ import TaskbarCore
             if result.confirmedClosed.contains(old.identity) { parked[old.identity] = nil; continue }
             if var new = incoming[old.identity] {
                 if new.spaces.isEmpty { new.spaces = old.spaces }
+                if new.customFullscreenStructure == nil { new.customFullscreenStructure = old.customFullscreenStructure }
                 missing[old.identity] = nil
                 next.append(new)
             } else if result.runningPIDs.contains(old.identity.pid) {
@@ -304,6 +309,24 @@ import TaskbarCore
         windowOrder.reconcile(next.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) })
         if windowOrder != previousOrder { persistWindowOrder() }
         updateSpaceDestinations(nextSpaces,states: result.spaceStates)
+        let nextByIdentity = Dictionary(uniqueKeysWithValues: next.map { ($0.identity,$0) })
+        let changedWindows = (Array(previousByIdentity.values)+next).filter {
+            previousByIdentity[$0.identity] != nextByIdentity[$0.identity]
+        }
+        // An AX failure may defer one app's discovery beyond the first Space
+        // scan. Scope its later changes to the affected display and app, so an
+        // unrelated local insertion still keeps the normal relocation animation.
+        deferredDiscoveryUpdates = Set(displays.compactMap { display in
+            let pids = deferredDesktopDiscovery[display.geometry.id] ?? []
+            return changedWindows.contains { window in
+                let owner = parked[window.identity]?.displayID ?? Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
+                let membershipDiscovered = previousByIdentity[window.identity]?.spaces.isEmpty == true &&
+                    nextByIdentity[window.identity]?.spaces.isEmpty == false
+                return (pids.contains(window.identity.pid) || membershipDiscovered) && owner == display.geometry.id &&
+                    SpaceFilter.includes(windowSpaces: window.spaces,activeSpace: activeSpace(for: display),allSpaces: settings.allSpaces)
+            } ? display.geometry.id : nil
+        })
+        defer { deferredDiscoveryUpdates.removeAll() }
         if result.fullscreenSurfaces != nil {
             for display in displays {
                 if let space = activeSpace(for: display), desktopPanelCache.desktops[display.geometry.id]?.contains(space) == true {
@@ -311,9 +334,38 @@ import TaskbarCore
                 }
             }
         }
-        // An inconclusive server scan must not release an unclassified transition.
-        pendingSpaceTransitions = pendingSpaceTransitions.filter { $0.value == .unknown && result.fullscreenSurfaces == nil }
         updateFullscreen(result)
+        // Classifying the Space as ordinary does not classify a custom fullscreen
+        // presentation inside it. Keep a known custom bar withheld through failed
+        // server/AX reads and the detector's confirmation interval.
+        pendingSpaceTransitions = pendingSpaceTransitions.filter { id,kind in
+            guard let surfaces = result.fullscreenSurfaces else { return true }
+            guard kind == .desktop, let display = displays.first(where: { $0.geometry.id == id }),
+                  let space = activeSpace(for: display) else { return false }
+            // A scan may discover the switch before its notification selects the
+            // active panel. Consult the destination cache, not the outgoing bar.
+            let destination = preparedDesktopBars ? desktopPanelCache.panels[.init(display: id,space: space)] : panels[id]
+            guard destination?.fullscreenActive == true else { return false }
+            if fullscreenDetector.unconfirmedDisplays.contains(id) { return true }
+            return windows(on: display).contains { window in
+                window.customFullscreenStructure == true &&
+                    surfaces.contains(where: { $0.id == window.identity.windowID && $0.pid == window.identity.pid }) &&
+                    (incoming[window.identity]?.nativeFullscreen == nil || incoming[window.identity]?.customFullscreenStructure == nil ||
+                     incoming[window.identity]?.spaces.isEmpty != false ||
+                     !result.successfulPIDs.contains(window.identity.pid))
+            }
+        }
+        updateFullscreenReveal(renderChanges: false)
+        fullscreenFollowup?.cancel(); fullscreenFollowup = nil
+        if fullscreenDetector.needsFollowup || !pendingSpaceTransitions.isEmpty {
+            // A retained custom bar must get another classification attempt even
+            // when an inconclusive scan could not recreate the detector's state.
+            let delay = pendingSpaceTransitions.isEmpty ? fullscreenDetector.followupInterval :
+                min(0.5,fullscreenDetector.followupInterval)
+            let work = DispatchWorkItem { [weak self] in self?.refresh(fullscreenCheck: true) }
+            fullscreenFollowup = work
+            DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
+        }
         workArea.schedule(self,freshWindows: result.windows)
         if !busy {
             // A user's manual move out of the corner takes precedence over the recovery record.
@@ -337,7 +389,11 @@ import TaskbarCore
                 let state = result.spaceStates[display.uuid] ??
                     (display.geometry.id == CGMainDisplayID() ? result.spaceStates["Main"] : nil)
                 if state?.id == activeSpace(for: display), state?.kind != .unknown {
-                    desktopDiscoveryPending.remove(display.geometry.id)
+                    let id = display.geometry.id
+                    let waiting = desktopDiscoveryPending.remove(id) != nil ? result.runningPIDs :
+                        (deferredDesktopDiscovery[id] ?? [])
+                    let unresolved = waiting.intersection(result.runningPIDs).subtracting(result.successfulPIDs)
+                    deferredDesktopDiscovery[id] = unresolved.isEmpty ? nil : unresolved
                 }
             }
         }
@@ -345,10 +401,15 @@ import TaskbarCore
         return true
     }
     func updateFullscreen(_ result: WindowScan) {
+        let retainedSpaces = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0.spaces) })
         let evidence = result.windows.map { w in
             let display = Geometry.owner(of: w.frame, displays: displays.map(\.geometry))
                 .flatMap { owner in displays.first { $0.geometry.id == owner.id } }
-            let onActiveSpace = display.map { SpaceFilter.includes(windowSpaces: w.spaces,
+            // Reconciliation preserves known membership during a failed query.
+            // Use that same projection here instead of treating a failure as
+            // proof that an established fullscreen window left this desktop.
+            let spaces = w.spaces.isEmpty ? (retainedSpaces[w.identity] ?? []) : w.spaces
+            let onActiveSpace = display.map { SpaceFilter.includes(windowSpaces: spaces,
                 activeSpace: activeSpace(for: $0), allSpaces: false) } ?? false
             return FullscreenWindow(identity: w.identity, frame: w.frame, native: w.nativeFullscreen,
                 customStructure: w.customFullscreenStructure,
@@ -359,14 +420,6 @@ import TaskbarCore
             successfulPIDs: result.successfulPIDs, closed: result.confirmedClosed,
             presentingPID: result.presentingPID, frontPID: result.frontPID,
             now: ProcessInfo.processInfo.systemUptime)
-        updateFullscreenReveal(renderChanges: false)
-        fullscreenFollowup?.cancel()
-        if fullscreenDetector.needsFollowup {
-            // Confirm transitions promptly and recheck ordering while custom fullscreen persists.
-            let work = DispatchWorkItem { [weak self] in self?.refresh(fullscreenCheck: true) }
-            fullscreenFollowup = work
-            DispatchQueue.main.asyncAfter(deadline: .now()+fullscreenDetector.followupInterval, execute: work)
-        }
     }
     func activeSpace(for display: DisplayState) -> UInt64? {
         activeSpaces[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? activeSpaces["Main"] : nil)
@@ -451,6 +504,7 @@ import TaskbarCore
         shelf.dismiss(.taskbarRebuild)
         desktopPanelCache.removeAll()
         desktopDiscoveryPending.removeAll()
+        deferredDesktopDiscovery.removeAll(); deferredDiscoveryUpdates.removeAll()
         panels.values.forEach { $0.stopPresentation() }; panels.removeAll(); fullscreenReveal.removeAll()
         for display in displays { panels[display.geometry.id] = makePanel(display: display) }
         updateFullscreenReveal(renderChanges: false)
@@ -470,7 +524,14 @@ import TaskbarCore
             // Applying auto-hide also hides the inactive desktops immediately.
             for panel in desktopPanelCache.panels.values where panel.keepsDesktopSurfaceVisible {
                 panel.keepsDesktopSurfaceVisible = false; panel.keepsDesktopSurfaceReady = false
-                panel.prepareDesktopChange()
+                if panels.values.contains(where: { $0 === panel }) {
+                    // Published active panels keep the normal reversible hide
+                    // animation. Invalidate only an unfinished inactive draw.
+                    if panel.desktopArrivalPending { panel.prepareDesktopChange() }
+                } else {
+                    panel.setPresented(false,animated: false)
+                    panel.resetDesktopInteraction()
+                }
             }
         }
         for display in displays {
@@ -505,13 +566,14 @@ import TaskbarCore
             panel.ignoresMouseEvents = true; return
         }
         if preparedDesktopBars && !preparing && panel.fullscreenActive &&
-            pendingSpaceTransitions[display.geometry.id] == .desktop && !leavingFullscreen {
+            pendingSpaceTransitions[display.geometry.id] == .desktop {
             // A retained custom-fullscreen desktop needs fresh classification.
             panel.ignoresMouseEvents = true
             panel.setPresented(false,animated: false)
             return
         }
         let fullscreen = !preparing && fullscreenHiddenDisplays.contains(display.geometry.id)
+        let nativeFullscreen = nativeFullscreenSpaces[display.geometry.id] == space && space != nil
         let enteringFullscreen = fullscreen && !panel.fullscreenActive
         defer { panel.fullscreenActive = fullscreen }
         let previousPositions = panel.layoutPositions()
@@ -521,7 +583,8 @@ import TaskbarCore
         defer { if let nextSpace { panel.renderedSpace = nextSpace } }
         let canAnimate = panel.isVisible && panel.alphaValue == 1 &&
             panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending && reorderDisplayID == nil
-        let discoveryUpdate = preparing || spaceChanged || desktopDiscoveryPending.contains(display.geometry.id)
+        let discoveryUpdate = preparing || spaceChanged || desktopDiscoveryPending.contains(display.geometry.id) ||
+            deferredDiscoveryUpdates.contains(display.geometry.id)
         let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
         panel.experimentalLiveBlur = settings.experimentalLiveBlur
@@ -656,8 +719,10 @@ import TaskbarCore
         (panel.buttons + [panel.shelfButton,panel.gear,panel.rescue]).forEach { $0.applyStyle(style) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
-        if !fullscreen { panel.desktopPresentationSpace = nextSpace }
-        panel.configureFullscreenAccess(fullscreen)
+        if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
+        // Custom fullscreen lives in an ordinary desktop. Its own panel can be
+        // revealed there without borrowing the native overlay's all-Spaces flags.
+        panel.configureFullscreenAccess(fullscreen && nativeFullscreen)
         // Artwork replacements fade even if they arrive in a later scan. A new
         // local item is not an artwork replacement and retains its normal motion.
         let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
@@ -747,10 +812,18 @@ import TaskbarCore
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
     func anchor(for window: TrackedWindow) -> NSRect {
-        for panel in panels.values {
-            if let button = panel.buttons.first(where: { $0.accessibilityIdentifier() == "window-\(window.identity.windowID)" || $0.accessibilityIdentifier() == "group-\(window.bundleID)" }) { return screenRect(button) }
+        let record = parked[window.identity]
+        let geometry = displays.map(\.geometry)
+        let preferred = record?.displayID ?? Geometry.owner(of: window.frame,displays: geometry)?.id
+        let fallback = Geometry.owner(of: record?.original ?? window.frame,displays: geometry)?.id
+        let display = displays.first { $0.geometry.id == preferred } ??
+            displays.first { $0.geometry.id == fallback } ?? displays.first
+        guard let display, let panel = panels[display.geometry.id] else {
+            return NSRect(x: display?.screen.frame.minX ?? 0,y: display?.screen.frame.minY ?? 0,width: 32,height: 32)
         }
-        return panels.values.first?.frame ?? NSRect(x: 0,y: 0,width: 32,height: 32)
+        let button = panel.buttons.first { $0.accessibilityIdentifier() == "window-\(window.identity.windowID)" } ??
+            panel.buttons.first { $0.accessibilityIdentifier() == "group-\(window.bundleID)" }
+        return screenRect(button ?? panel.shelfButton)
     }
     func showPreview(_ windows: [TrackedWindow], button: TaskButton, display: DisplayState) {
         guard !shelf.occupied else { return }
