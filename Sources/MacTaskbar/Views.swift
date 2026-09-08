@@ -309,6 +309,8 @@ final class BarPanel: NSPanel {
     private let readDesktopMembership: (Int) -> [UInt64]?
     var desktopPresentationSpace: UInt64?
     var keepsDesktopSurfaceReady = false
+    var keepsDesktopSurfaceVisible = false
+    private let readOrdinaryDesktopSpaces: () -> Set<UInt64>?
     private(set) var desktopArrivalPending = false
     private var desktopArrivalGeneration = 0
     private var desktopArrivalScheduled = false
@@ -399,7 +401,24 @@ final class BarPanel: NSPanel {
         return Set(membership) == [space]
     }
 
+    private var hasOrdinaryPreparedMembership: Bool {
+        guard let space = desktopPresentationSpace,
+              readOrdinaryDesktopSpaces()?.contains(space) == true else { return false }
+        return hasPreparedMembership
+    }
+
+    var hasPersistentDesktopSurface: Bool {
+        keepsDesktopSurfaceVisible && isVisible && alphaValue == 1 && !desktopArrivalPending &&
+            targetPresented && !fullscreenActive && !allowsFullscreenPresentation && hasOrdinaryPreparedMembership
+    }
+
     func parkDesktopSurface() {
+        if hasPersistentDesktopSurface {
+            ignoresMouseEvents = true
+            stopMotion()
+            DesktopTimingTrace.record("cache.surface-retained",panel: self)
+            return
+        }
         guard keepsDesktopSurfaceReady, isVisible, hasPreparedMembership,
               !allowsFullscreenPresentation, !fullscreenActive else { prepareDesktopChange(); return }
         desktopArrivalGeneration += 1
@@ -424,6 +443,7 @@ final class BarPanel: NSPanel {
         guard hasPreparedMembership else { hide(nil,preservingDesktopArrival: true); return }
         scheduleSwipeBackdropUpdate()
         DesktopTimingTrace.record("cache.surface-ready",panel: self)
+        if keepsDesktopSurfaceVisible { commitDesktopArrival(allowInactive: true) }
     }
 
     private func presentReadyDesktopSurface() -> Bool {
@@ -439,7 +459,7 @@ final class BarPanel: NSPanel {
     // Ordering a window and committing its layer tree are separate operations.
     // Keep WindowServer opacity at zero through an ordered drawing transaction,
     // rather than trusting an offscreen displayIfNeeded/flush to replace its image.
-    private func commitDesktopArrival() {
+    private func commitDesktopArrival(allowInactive: Bool = false) {
         guard desktopArrivalPending, !desktopArrivalScheduled else { return }
         desktopArrivalScheduled = true
         let generation = desktopArrivalGeneration
@@ -453,7 +473,8 @@ final class BarPanel: NSPanel {
                     guard let self, self.desktopArrivalGeneration == generation,
                           self.desktopArrivalPending, self.isVisible, self.targetPresented else { return }
                     guard let prepared = self.desktopPresentationSpace,
-                          self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop),
+                          (allowInactive ? self.keepsDesktopSurfaceVisible && self.hasOrdinaryPreparedMembership :
+                            self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop)),
                           !self.allowsFullscreenPresentation,
                           !self.keepsDesktopSurfaceReady || self.hasPreparedMembership else {
                         self.orderOut(nil); return
@@ -464,6 +485,11 @@ final class BarPanel: NSPanel {
                     self.background.layer?.opacity = 1
                     CATransaction.commit(); CATransaction.flush()
                     self.alphaValue = 1
+                    if allowInactive {
+                        self.hasPresented = true
+                        CATransaction.flush()
+                        DesktopTimingTrace.record("cache.surface-published",panel: self)
+                    }
                     DesktopTimingTrace.record("arrival.opacity-released",panel: self)
                     self.presentationSettled?()
                 }
@@ -518,7 +544,8 @@ final class BarPanel: NSPanel {
     init(display: DisplayState, readPresentationSpace: (() -> ActiveSpace?)? = nil,
          attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
          attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil,
-         readDesktopMembership: ((Int) -> [UInt64]?)? = nil) {
+         readDesktopMembership: ((Int) -> [UInt64]?)? = nil,
+         readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil) {
         displayID = display.geometry.id
         let spaceAPI = PrivateWindowAPI()
         self.readPresentationSpace = readPresentationSpace ?? {
@@ -530,6 +557,10 @@ final class BarPanel: NSPanel {
                                            main: display.geometry.id == CGMainDisplayID())
         }
         self.readDesktopMembership = readDesktopMembership ?? { spaceAPI.spaces(UInt32($0)) }
+        self.readOrdinaryDesktopSpaces = readOrdinaryDesktopSpaces ?? {
+            let catalog = spaceAPI.desktopSpaceIDs()
+            return catalog?[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? catalog?["Main"] : nil)
+        }
         self.attachFullscreenSpace = attachFullscreenSpace ?? { windowNumber, space in
             spaceAPI.attachToFullscreenSpace(windowNumber: windowNumber,space: space)
         }

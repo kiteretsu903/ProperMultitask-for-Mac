@@ -23,6 +23,7 @@ import TaskbarCore
     var parked: [WindowIdentity: ParkedWindow] = [:]
     var panels: [UInt32: BarPanel] = [:]
     let preparedDesktopBars: Bool
+    let persistentDesktopBars: Bool
     let desktopPanelCache = DesktopPanelCache()
     var activeSpaces: [String: UInt64] = [:]
     private let readActiveSpaces: () -> [String: ActiveSpace]
@@ -53,9 +54,11 @@ import TaskbarCore
     var localMouseMonitor: Any?
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
-         readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false) {
+         readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
+         persistentDesktopBars: Bool = false) {
         self.stateDirectory = stateDirectory
-        self.preparedDesktopBars = preparedDesktopBars
+        self.preparedDesktopBars = preparedDesktopBars || persistentDesktopBars
+        self.persistentDesktopBars = persistentDesktopBars
         // Own the lightweight query on the main thread independently of the AX
         // service, including its lazily resolved private symbols.
         let spaceAPI = PrivateWindowAPI()
@@ -448,6 +451,13 @@ import TaskbarCore
         }
     }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {
+        if persistentDesktopBars && settings.autoHideTaskbar {
+            // Applying auto-hide also hides the inactive desktops immediately.
+            for panel in desktopPanelCache.panels.values where panel.keepsDesktopSurfaceVisible {
+                panel.keepsDesktopSurfaceVisible = false; panel.keepsDesktopSurfaceReady = false
+                panel.prepareDesktopChange()
+            }
+        }
         for display in displays {
             if let displayIDs, !displayIDs.contains(display.geometry.id) { continue }
             if preparedDesktopBars, let space = activeSpace(for: display),
@@ -505,7 +515,7 @@ import TaskbarCore
             preview.hide(on: display.geometry.id)
             panel.setPresented(false,fadeOut: enteringFullscreen); return
         }
-        if !preparing && panel.desktopArrivalPending && current.isEmpty &&
+        if !persistentDesktopBars && !preparing && panel.desktopArrivalPending && current.isEmpty &&
             pendingSpaceTransitions[display.geometry.id] == .desktop {
             // A newly visited desktop may not have entered the retained
             // inventory yet. Do not show a launcher-only placeholder.
@@ -887,6 +897,7 @@ import TaskbarCore
                 "parked":parked[$0.identity] != nil,"focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
             "preparedDesktopBars":preparedDesktopBars,
             "preparedDesktopPanelCount":desktopPanelCache.panels.count,
+            "persistentDesktopBars":persistentDesktopBars,
             "preparedDesktopPanels":desktopPanelCache.status(),
             "autoHideTaskbar":settings.autoHideTaskbar,
             "keepTaskbarSpaceClear":settings.keepTaskbarSpaceClear,

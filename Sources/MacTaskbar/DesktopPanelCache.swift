@@ -22,8 +22,8 @@ struct DesktopPanelContent: Equatable {
     let accent: CGColor
 }
 
-/// Inactive panels stay at zero opacity. A verified ordinary-desktop surface can
-/// remain ordered; opacity is never released before the controller checks arrival.
+/// Prepared mode keeps inactive panels transparent. Persistent mode publishes
+/// verified surfaces on their own ordinary desktops before the user visits them.
 @MainActor final class DesktopPanelCache {
     var panels: [DesktopPanelKey:BarPanel] = [:]
     var fullscreen: [UInt32:BarPanel] = [:]
@@ -54,6 +54,7 @@ struct DesktopPanelContent: Equatable {
         panels.sorted { ($0.key.display,$0.key.space) < ($1.key.display,$1.key.space) }.map { key,panel in
             ["display":key.display,"space":key.space,"window":panel.windowNumber,
              "visible":panel.isVisible,"alpha":panel.alphaValue,"pending":panel.desktopArrivalPending,
+             "persistent":panel.keepsDesktopSurfaceVisible,
              "ignoresMouseEvents":panel.ignoresMouseEvents,
              "buttons":panel.buttons.map { $0.accessibilityIdentifier() }]
         }
@@ -93,6 +94,7 @@ extension TaskbarController {
                 cache.panels[key] = panel
             }
             panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
+            panel.keepsDesktopSurfaceVisible = persistentDesktopBars && !settings.autoHideTaskbar
         }
         guard panel !== previous else { return false }
         let leavingFullscreen = previous.fullscreenActive && !nativeFullscreen
@@ -104,7 +106,9 @@ extension TaskbarController {
         cache.retire(previous)
         panels[display.geometry.id] = panel
         DesktopTimingTrace.record("cache.activated",panel: panel,revision: spaceRevision)
-        return leavingFullscreen
+        // An already visible desktop bar arrives with its desktop. Replaying an
+        // exit slide would hide it after it has already appeared in the swipe.
+        return leavingFullscreen && !panel.hasPersistentDesktopSurface
     }
 
     func scheduleDesktopPreparation(delay: TimeInterval = 0.2) {
@@ -157,7 +161,7 @@ extension TaskbarController {
                 let current = windows(on: display,space: space)
                 // Empty first visits still need discovery. Known custom fullscreen
                 // desktops stay hidden until their next active scan classifies them.
-                guard !current.isEmpty || cache.confirmed.contains(key) || cache.panels[key] != nil,
+                guard persistentDesktopBars || !current.isEmpty || cache.confirmed.contains(key) || cache.panels[key] != nil,
                       cache.panels[key]?.fullscreenActive != true else { continue }
                 let snapshot = DesktopPanelContent(windows: current,parked: Set(parked.keys),
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
@@ -180,6 +184,7 @@ extension TaskbarController {
                 }
                 guard !panels.values.contains(where: { $0 === panel }) else { continue }
                 panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
+                panel.keepsDesktopSurfaceVisible = persistentDesktopBars && !settings.autoHideTaskbar
                 if !panel.keepsDesktopSurfaceReady && panel.isVisible { panel.prepareDesktopChange() }
                 else if panel.alphaValue != 0 || !panel.desktopArrivalPending { panel.parkDesktopSurface() }
                 panel.resetDesktopInteraction()
