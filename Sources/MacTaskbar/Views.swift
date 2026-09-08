@@ -345,6 +345,46 @@ final class BarPanel: NSPanel {
         let visible: NSRect
     }
 
+    struct ContentAppearance: Equatable {
+        let id: String
+        let frame: NSRect
+        let icon: ObjectIdentifier?
+        let text: String
+        let count: Int
+        let merged: Bool
+        let compact: Bool
+        let parked: Bool
+        let hidden: Bool
+    }
+
+    func contentAppearance() -> [ContentAppearance] {
+        ([shelfButton]+buttons+[gear,rescue]).map {
+            ContentAppearance(id: $0 === gear ? "utility-settings" : ($0 === rescue ? "utility-rescue" : $0.accessibilityIdentifier()),frame: $0.frame,
+                icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
+                merged: $0.isMergedApp,compact: $0.compactContent,parked: $0.parked,hidden: $0.isHidden)
+        }
+    }
+
+    func hasArtworkReplacement(since previous: [ContentAppearance]) -> Bool {
+        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id,$0) })
+        return contentAppearance().contains { item in
+            old[item.id].map { $0.icon != item.icon } ?? false
+        }
+    }
+
+    func animateContentUpdate(from previous: [ContentAppearance]) {
+        guard previous != contentAppearance(),
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        cancelLayoutMotion()
+        let fade = CATransition()
+        fade.type = .fade; fade.duration = 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        // Fade only this desktop's old/new controls. The persistent window and
+        // continuous background stay fully visible throughout discovery.
+        background.controls.layer?.add(fade,forKey: kCATransition)
+        DesktopTimingTrace.record("content.crossfade",panel: self)
+    }
+
     func layoutPositions() -> [String:LayoutPosition] {
         Dictionary(uniqueKeysWithValues: ([shelfButton]+buttons).map { button in
             let transform = button.layer?.presentation()?.transform ?? CATransform3DIdentity
@@ -523,6 +563,7 @@ final class BarPanel: NSPanel {
             return (button,old)
         }
         guard !moving.isEmpty else { return }
+        background.controls.layer?.removeAnimation(forKey: kCATransition)
         reorderMotionGeneration += 1
         let generation = reorderMotionGeneration
         isSettlingLayout = true; ignoresMouseEvents = false
@@ -783,10 +824,13 @@ final class BarPanel: NSPanel {
             button.endFileDrag(); button.hovered = false; button.highlight(false)
         }
     }
-    private func stopMotion() {
+    private func cancelLayoutMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
         ([shelfButton]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
+    }
+    private func stopMotion() {
+        cancelLayoutMotion()
         cancelSlide()
     }
     func containsControl(at point: NSPoint) -> Bool {

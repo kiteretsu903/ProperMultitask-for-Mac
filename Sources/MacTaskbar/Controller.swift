@@ -28,6 +28,7 @@ import TaskbarCore
     var activeSpaces: [String: UInt64] = [:]
     private let readActiveSpaces: () -> [String: ActiveSpace]
     private(set) var pendingSpaceTransitions: [UInt32:ActiveSpace.Kind] = [:]
+    private(set) var desktopDiscoveryPending = Set<UInt32>()
     private(set) var nativeFullscreenSpaces: [UInt32:UInt64] = [:]
     private(set) var spaceRevision: UInt64 = 0
     private(set) var lastSpaceTransition: [String: Any] = [:]
@@ -203,6 +204,7 @@ import TaskbarCore
             let state = states[key].flatMap { $0.id == id ? $0 : nil }
             if state?.kind == .desktop { desktopPanelCache.desktops[display.geometry.id,default: []].insert(id) }
             if activeSpace(for: display) != id {
+                desktopDiscoveryPending.insert(display.geometry.id)
                 pendingSpaceTransitions[display.geometry.id] = state?.kind ?? .unknown
                 nativeFullscreenSpaces[display.geometry.id] = state?.kind == .fullscreen ? id : nil
             } else if let state, state.kind != .unknown {
@@ -327,6 +329,18 @@ import TaskbarCore
         if !fullscreenCheck || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays || oldSpaceTransitions != pendingSpaceTransitions {
             render()
         }
+        // Keep the switch's discovery context through its first fresh render.
+        // Clearing fullscreen classification above must not turn these arrivals
+        // into an ordinary current-desktop insertion animation.
+        if result.fullscreenSurfaces != nil {
+            for display in displays {
+                let state = result.spaceStates[display.uuid] ??
+                    (display.geometry.id == CGMainDisplayID() ? result.spaceStates["Main"] : nil)
+                if state?.id == activeSpace(for: display), state?.kind != .unknown {
+                    desktopDiscoveryPending.remove(display.geometry.id)
+                }
+            }
+        }
         writeStatus()
         return true
     }
@@ -436,6 +450,7 @@ import TaskbarCore
     func rebuildPanels() {
         shelf.dismiss(.taskbarRebuild)
         desktopPanelCache.removeAll()
+        desktopDiscoveryPending.removeAll()
         panels.values.forEach { $0.stopPresentation() }; panels.removeAll(); fullscreenReveal.removeAll()
         for display in displays { panels[display.geometry.id] = makePanel(display: display) }
         updateFullscreenReveal(renderChanges: false)
@@ -500,12 +515,14 @@ import TaskbarCore
         let enteringFullscreen = fullscreen && !panel.fullscreenActive
         defer { panel.fullscreenActive = fullscreen }
         let previousPositions = panel.layoutPositions()
+        let previousAppearance = panel.contentAppearance()
         let nextSpace = space
         let spaceChanged = panel.renderedSpace != nil && nextSpace != nil && panel.renderedSpace != nextSpace
         defer { if let nextSpace { panel.renderedSpace = nextSpace } }
-        let canAnimate = !preparing && panel.isVisible &&
-            panel.targetPresented && !panel.isSliding && reorderDisplayID == nil
-        let animateCenter = settings.alignment == .center && canAnimate && !spaceChanged && !panel.desktopArrivalPending
+        let canAnimate = panel.isVisible && panel.alphaValue == 1 &&
+            panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending && reorderDisplayID == nil
+        let discoveryUpdate = preparing || spaceChanged || desktopDiscoveryPending.contains(display.geometry.id)
+        let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
         panel.experimentalLiveBlur = settings.experimentalLiveBlur
         panel.configureFrame(display: display,height: metrics.barHeight)
@@ -611,7 +628,7 @@ import TaskbarCore
         if !layout.overflow.isEmpty {
             let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
             b.frame = NSRect(x: x,y: buttonY,width: 36*scale,height: buttonHeight)
-            b.icon = NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
+            b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
             b.setAccessibilityLabel("More windows")
             let ids = Set(layout.overflow.flatMap(\.windows)); let overflowWindows = current.filter { ids.contains($0.token) }
             b.clicked = { [weak self,weak b] in guard let self, let b else { return }; self.showPreview(overflowWindows,button: b,display: display) }
@@ -619,7 +636,7 @@ import TaskbarCore
         }
         if current.isEmpty && !AXIsProcessTrusted() {
             let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
-            b.icon = NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
+            b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
             b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
                 width: min(TaskButton.titleWidth(b.text)*scale,settings.maximumButtonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
@@ -641,6 +658,11 @@ import TaskbarCore
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !fullscreen { panel.desktopPresentationSpace = nextSpace }
         panel.configureFullscreenAccess(fullscreen)
+        // Artwork replacements fade even if they arrive in a later scan. A new
+        // local item is not an artwork replacement and retains its normal motion.
+        let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
+            (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
+        if fadeContent { panel.animateContentUpdate(from: previousAppearance) }
         if preparedDesktopBars && !preparing && !fullscreen && !leavingFullscreen &&
             panel.renderedSpace != nil && !panel.isVisible && !panel.desktopArrivalPending && panel.targetPresented {
             // A rejected membership/destination check may have ordered out a
@@ -660,7 +682,7 @@ import TaskbarCore
         if leavingFullscreen { panel.setPresented(false,animated: false) }
         panel.setPresented(true,animated: !panel.desktopArrivalPending)
         if let frames = reorderFrom { panel.animateReorder(from: frames) }
-        else if animateCenter { panel.animateCenteredLayout(from: previousPositions) }
+        else if animateCenter && !fadeContent { panel.animateCenteredLayout(from: previousPositions) }
     }
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }
