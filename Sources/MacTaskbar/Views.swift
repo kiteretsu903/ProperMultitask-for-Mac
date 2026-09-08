@@ -394,7 +394,7 @@ final class BarPanel: NSPanel {
         })
     }
 
-    func animateCenteredLayout(from positions: [String:LayoutPosition]) {
+    func animateCenteredLayout(from positions: [String:LayoutPosition], titleResize: Bool = false) {
         // An unchanged inventory refresh must not restart an in-flight animation.
         // Retarget changed slots from their on-screen positions, not the old destinations.
         let anchor = positions[shelfButton.accessibilityIdentifier()]
@@ -412,8 +412,9 @@ final class BarPanel: NSPanel {
         })
         // Fluent's fast-out, slow-in curve: responsive departure and a soft stop,
         // without the oscillation of an underdamped spring.
-        animateLayout(from: origins,duration: 0.25,
-                      timing: CAMediaTimingFunction(controlPoints: 0,0,0,1))
+        animateLayout(from: origins,duration: titleResize ? 0.12 : 0.25,
+                      timing: titleResize ? CAMediaTimingFunction(name: .easeInEaseOut) :
+                        CAMediaTimingFunction(controlPoints: 0,0,0,1))
     }
 
     func animateReorder(from frames: [String:NSRect]) {
@@ -591,6 +592,7 @@ final class BarPanel: NSPanel {
         CATransaction.commit()
     }
 
+    let titleLayout = TitleLayoutState()
     let shelfButton = TaskButton()
     let rescue = TaskButton()
     var buttons: [TaskButton] = []
@@ -830,9 +832,10 @@ final class BarPanel: NSPanel {
         CATransaction.commit()
     }
     func stopPresentation() {
-        stopMotion(); orderOut(nil)
+        titleLayout.cancel(); stopMotion(); orderOut(nil)
     }
     func resetDesktopInteraction() {
+        titleLayout.cancel()
         background.clearReorderMarker()
         for button in buttons + [shelfButton,rescue] {
             button.endFileDrag(); button.hovered = false; button.highlight(false)
