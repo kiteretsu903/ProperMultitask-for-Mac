@@ -11,17 +11,28 @@ enum ShelfReveal {
                              y: anchor.midY+(destination.midY-anchor.midY)*p)
         return NSRect(x: center.x-size.width/2,y: center.y-size.height/2,width: size.width,height: size.height)
     }
-    // Cubic-bezier(.16, 1, .3, 1): decisive departure, long gentle landing, no overshoot.
-    static func ease(_ fraction: Double) -> Double {
-        let x = min(1,max(0,fraction))
-        if x == 0 || x == 1 { return x }
-        var low = 0.0, high = 1.0
-        for _ in 0..<18 {
-            let t = (low+high)/2, u = 1-t
-            let sample = 3*u*u*t*0.16+3*u*t*t*0.3+t*t*t
-            if sample < x { low = t } else { high = t }
+    /// Critically damped, display-paced motion with continuous velocity on reversal.
+    struct Motion {
+        var position: Double
+        var velocity: Double = 0
+        let target: Double
+        // Opening gets a longer landing; closing remains responsive.
+        private var omega: Double { target == 1 ? 24 : 30 }
+        mutating func advance(seconds: Double) {
+            let time = max(0,seconds), displacement = position-target
+            let coefficient = velocity+omega*displacement, decay = exp(-omega*time)
+            position = target+(displacement+coefficient*time)*decay
+            velocity = (velocity-omega*coefficient*time)*decay
+            // Keep the rendered surface inside its fixed envelope on rapid reversals.
+            if position < 0 || position > 1 {
+                position = min(1,max(0,position)); velocity = 0
+            }
         }
-        return 1-pow(1-(low+high)/2,3)
+        var settled: Bool { abs(position-target) < 0.0005 && abs(velocity) < 0.01 }
+    }
+    static func opacity(progress: Double) -> Double {
+        let t = min(1,max(0,progress/0.35))
+        return t*t*(3-2*t)
     }
 }
 
