@@ -12,7 +12,7 @@ final class ShelfRevealTests: XCTestCase {
             XCTAssertEqual(seed.width,anchor.width,accuracy: 0.0001)
             var prior = 0.0
             for fraction in stride(from: 0.0,through: 1.0,by: 0.01) {
-                let p = fraction
+                let p = ShelfReveal.ease(fraction)
                 XCTAssertGreaterThanOrEqual(p,prior); XCTAssertLessThanOrEqual(p,1)
                 let frame = ShelfReveal.frame(progress: p,anchor: anchor,destination: destination)
                 XCTAssertEqual(frame.width/frame.height,destination.width/destination.height,accuracy: 0.0001)
@@ -20,39 +20,6 @@ final class ShelfRevealTests: XCTestCase {
             }
             XCTAssertEqual(ShelfReveal.frame(progress: 1,anchor: anchor,destination: destination),destination)
         }
-    }
-    func testSmoothMotionIsMonotonicAndIndependentOfRefreshRate() {
-        for target in [0.0,1.0] {
-            var endpoints: [Double] = []
-            for hz in [60.0,120.0] {
-                var motion = ShelfReveal.Motion(position: 1-target,target: target)
-                var previous = motion.position
-                for _ in 0..<Int(hz/2) {
-                    motion.advance(seconds: 1/hz)
-                    XCTAssertTrue((0...1).contains(motion.position))
-                    XCTAssertGreaterThanOrEqual((motion.position-previous)*(2*target-1),0)
-                    previous = motion.position
-                }
-                XCTAssertTrue(motion.settled)
-                endpoints.append(motion.position)
-            }
-            XCTAssertEqual(endpoints[0],endpoints[1],accuracy: 0.0000001)
-        }
-    }
-    func testInterruptedMotionCarriesVelocityAndSettlesWithoutOvershoot() {
-        var motion = ShelfReveal.Motion(position: 0,target: 1)
-        motion.advance(seconds: 0.06)
-        let before = motion
-        motion = ShelfReveal.Motion(position: motion.position,velocity: motion.velocity,target: 0)
-        XCTAssertEqual(motion.position,before.position)
-        XCTAssertEqual(motion.velocity,before.velocity)
-        motion.advance(seconds: 0.001)
-        XCTAssertGreaterThan(motion.position,before.position,"Reversal first brakes the existing motion")
-        for _ in 0..<60 { motion.advance(seconds: 1.0/120) }
-        XCTAssertTrue(motion.settled)
-        XCTAssertGreaterThanOrEqual(motion.position,0)
-        XCTAssertEqual(ShelfReveal.opacity(progress: 0),0)
-        XCTAssertEqual(ShelfReveal.opacity(progress: 1),1)
     }
     @MainActor func testScalingPreservesGridCapacityAndNativeControlGeometry() {
         _ = NSApplication.shared

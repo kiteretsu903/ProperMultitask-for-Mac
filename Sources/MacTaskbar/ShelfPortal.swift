@@ -43,7 +43,6 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
     private var opener = NSRect.zero
     private var currentStyle = TaskbarStyle()
     private var visibilityTimer: ShelfDisplayPulse?
-    private var revealMotion: ShelfReveal.Motion?
     private var pageTimer: ShelfDisplayPulse?
     private var configuration = ShelfConfiguration()
     private var alignment: TaskbarAlignment = .center
@@ -118,7 +117,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         observe(workspace,NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
             guard let self else { return }; canvas?.style(currentStyle)
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                visibilityTimer?.invalidate(); visibilityTimer = nil; revealMotion = nil; canvas?.cancelContentMotion()
+                visibilityTimer?.invalidate(); visibilityTimer = nil; canvas?.cancelContentMotion()
                 if intent.wantsVisible {
                     revealProgress = 1; settleReveal()
                     _ = intent.presented(epoch: intent.presentationEpoch)
@@ -186,7 +185,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             }
             canvas?.style(style); project()
             canvas?.layoutSubtreeIfNeeded()
-            if !wasOccupied || !sameDisplay { revealProgress = 0; revealMotion = nil }
+            if !wasOccupied || !sameDisplay { revealProgress = 0 }
             revealEnvelope = revealFrame.union(ShelfReveal.frame(progress: 0,anchor: opener,destination: revealFrame))
             applyReveal(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit: false)
@@ -281,8 +280,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         revealEnvelope = revealFrame.union(ShelfReveal.frame(progress: 0,anchor: opener,destination: revealFrame))
         applyReveal(reduced: reduced)
-        revealMotion = reduced ? nil : ShelfReveal.Motion(position: from,velocity: revealMotion?.velocity ?? 0,target: to)
-        var lastTick = start
+        let duration = reduced ? 0.06 : max(0.08,abs(to-from)*(to == 1 ? 0.36 : 0.22))
         var previousCallback: TimeInterval?
         let timer = ShelfDisplayPulse(window: panel) { [weak self] _ in
             guard let self, self.intent.presentationEpoch == epoch else { return }
@@ -292,21 +290,11 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
                 previousCallback = callbackStart
             }
             defer { self.metrics.record("visibilityFrameWork",since: callbackStart) }
-            let finished: Bool
-            if reduced {
-                let fraction = min(1,(callbackStart-start)/0.06)
-                self.revealProgress = from+(to-from)*fraction
-                finished = fraction == 1
-            } else {
-                self.revealMotion?.advance(seconds: callbackStart-lastTick)
-                guard let motion = self.revealMotion else { return }
-                self.revealProgress = motion.position
-                finished = motion.settled
-            }
-            lastTick = callbackStart
-            if finished { self.revealProgress = to; self.revealMotion = nil }
+            let progress = min(1,(callbackStart-start)/duration)
+            let eased = reduced ? progress : ShelfReveal.ease(progress)
+            self.revealProgress = from+(to-from)*eased
             self.applyReveal(reduced: reduced)
-            if finished {
+            if progress == 1 {
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
                     self.settleReveal(); _ = self.intent.presented(epoch: epoch)
@@ -321,7 +309,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         let envelope = reduced ? revealFrame : revealEnvelope
         if panel.frame != envelope { panel.setFrame(envelope,display: false) }
         revealHost?.present(NSRect(x: frame.minX-envelope.minX,y: envelope.maxY-frame.maxY,width: frame.width,height: frame.height))
-        opacity = reduced ? revealProgress : ShelfReveal.opacity(progress: revealProgress)
+        opacity = reduced ? revealProgress : min(1,revealProgress/0.35)
         panel.alphaValue = opacity
     }
     private func settleReveal() {
@@ -380,7 +368,6 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         dismiss(.outsideInteraction)
     }
     private func endVisibleSession() {
-        revealMotion = nil
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
