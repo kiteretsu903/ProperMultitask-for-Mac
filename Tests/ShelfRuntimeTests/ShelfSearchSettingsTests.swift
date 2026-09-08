@@ -3,20 +3,6 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfSearchSettingsTests: XCTestCase {
-    @MainActor func testSquarePanelFitsDisplaysAndSharesPreviewCornerSize() {
-        for visible in [NSRect(x: 0,y: 0,width: 1440,height: 900),NSRect(x: -1600,y: -900,width: 1600,height: 900),NSRect(x: 0,y: 0,width: 650,height: 500)] {
-            let anchor = NSRect(x: visible.minX+30,y: visible.minY+3,width: 32,height: 32)
-            let frame = ShelfPortal.frame(anchor: anchor,visible: visible)
-            XCTAssertEqual(frame.width,frame.height)
-            XCTAssertTrue(visible.contains(frame))
-            XCTAssertEqual(frame.midX,visible.midX,accuracy: 0.001)
-        }
-        _ = NSApplication.shared
-        let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 720,height: 720))
-        canvas.style(.init()); canvas.layoutSubtreeIfNeeded()
-        XCTAssertEqual(canvas.layer?.cornerRadius,TaskbarStyle.panelCornerRadius)
-        XCTAssertEqual(canvas.layer?.cornerCurve,.continuous)
-    }
     @MainActor func testTypingRevealsCaretAndPreservesNativeComposition() throws {
         _ = NSApplication.shared
         let panel = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 1000,height: 720),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)

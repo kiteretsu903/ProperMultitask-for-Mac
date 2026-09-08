@@ -346,7 +346,7 @@ final class ShelfCell: NSCollectionViewItem {
         super.layout()
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
-        material.frame = bounds; material.setShape(radius: TaskbarStyle.panelCornerRadius)
+        material.frame = bounds; material.setShape(radius: 18)
         let searchWidth = min(260,max(80,bounds.width-120))
         search.frame = NSRect(x: (bounds.width-searchWidth)/2,y: 22,width: searchWidth,height: 28)
         settingsButton.frame = NSRect(x: search.frame.maxX+8,y: search.frame.minY,width: 28,height: 28)
@@ -382,8 +382,7 @@ final class ShelfCell: NSCollectionViewItem {
         let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         material.isHidden = opaque
         layer?.backgroundColor = opaque ? NSColor.windowBackgroundColor.cgColor : NSColor.clear.cgColor
-        layer?.cornerRadius = TaskbarStyle.panelCornerRadius; layer?.cornerCurve = .continuous
-        layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 0.5
+        layer?.cornerRadius = 18; layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 0.5
         layer?.borderColor = NSColor.separatorColor.cgColor
     }
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?) {

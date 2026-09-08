@@ -128,6 +128,7 @@ final class ControlSurface: NSView {
         let count: Int
         let merged: Bool
         let compact: Bool
+        let roundedSquare: Bool
         let selected: Bool
         let parked: Bool
         let hovered: Bool
@@ -167,7 +168,7 @@ final class ControlSurface: NSView {
         let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let state = ContentState(bounds: button.bounds,style: button.style,
             icon: button.icon.map(ObjectIdentifier.init),template: button.icon?.isTemplate == true,
-            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,
+            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,
             selected: button.selected,parked: button.parked,hovered: button.hovered,pressed: button.isHighlighted,
             scale: backingScale,contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             accent: NSColor.controlAccentColor.cgColor)
@@ -175,8 +176,8 @@ final class ControlSurface: NSView {
         frame = button.bounds
         let style = button.style
         bounds = NSRect(x: 0,y: 0,width: button.bounds.width/style.size.scale,height: button.bounds.height/style.size.scale)
-        let circular = abs(bounds.width-bounds.height) < 2
-        let radius = style.layout.cornerRadius(for: bounds.size)
+        let circular = !button.roundedSquare && abs(bounds.width-bounds.height) < 2
+        let radius = style.layout.cornerRadius(for: bounds.size,roundedSquare: button.roundedSquare)
         appearance = style.appearance
         CATransaction.begin(); CATransaction.setDisableActions(true)
         softShadow.frame = bounds; softShadow.isHidden = style.shadowOpacity == 0

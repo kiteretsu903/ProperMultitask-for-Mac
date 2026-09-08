@@ -21,6 +21,7 @@ final class TaskButton: NSButton, NSDraggingSource {
     var count = 1
     var isMergedApp = false
     var compactContent = false
+    var roundedSquare = false
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
@@ -635,6 +636,7 @@ final class BarPanel: NSPanel {
         shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Shelf")
         shelfButton.setAccessibilityLabel("App Shelf"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
         shelfButton.toolTip = "App Shelf"
+        shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
         rescue.icon = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Restore all parked windows")
         rescue.setAccessibilityLabel("Restore all parked windows")

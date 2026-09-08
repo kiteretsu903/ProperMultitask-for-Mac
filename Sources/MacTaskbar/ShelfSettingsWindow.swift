@@ -12,11 +12,11 @@ import TaskbarCore
         super.init()
         window.title = "Launchpad Settings"; window.isReleasedWhenClosed = false; window.center()
         let content = NSView(frame: NSRect(x: 0,y: 0,width: 510,height: 360)); window.contentView = content
-        let description = NSTextField(wrappingLabelWithString: "Choose the square panel size and apps per page. The grid fits smaller displays automatically.")
+        let description = NSTextField(wrappingLabelWithString: "Choose the panel size and apps per page. The grid fits smaller displays automatically.")
         description.frame = NSRect(x: 24,y: 293,width: 462,height: 42); content.addSubview(description)
-        let labels = ["Columns", "Rows", "Panel size"]
-        let ranges: [(Double,Double)] = [(6,12),(4,7),(570,1000)]
-        for index in 0..<3 {
+        let labels = ["Columns", "Rows", "Panel width", "Panel height"]
+        let ranges: [(Double,Double)] = [(6,12),(4,7),(760,1440),(570,1000)]
+        for index in 0..<4 {
             let y = CGFloat(247-index*44)
             let label = NSTextField(labelWithString: labels[index]); label.frame = NSRect(x: 24,y: y+3,width: 110,height: 20); content.addSubview(label)
             let slider = NSSlider(value: 0,minValue: ranges[index].0,maxValue: ranges[index].1,target: self,action: #selector(change(_:)))
@@ -35,12 +35,11 @@ import TaskbarCore
     func show() { refresh(); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
     private func refresh() {
         let value = settings.shelfConfiguration
-        let values = [Double(value.columns),Double(value.rows),value.side]
-        for i in 0..<3 { sliders[i].doubleValue = values[i]; amounts[i].stringValue = "\(Int(values[i]))"+(i > 1 ? " pt" : "") }
+        let values = [Double(value.columns),Double(value.rows),value.width,value.height]
+        for i in 0..<4 { sliders[i].doubleValue = values[i]; amounts[i].stringValue = "\(Int(values[i]))"+(i > 1 ? " pt" : "") }
     }
     @objc private func change(_ sender: NSSlider) {
-        let side = (sliders[2].doubleValue/10).rounded()*10
-        settings.shelfConfiguration = ShelfConfiguration(columns: Int(sliders[0].doubleValue.rounded()),rows: Int(sliders[1].doubleValue.rounded()),width: side,height: side)
+        settings.shelfConfiguration = ShelfConfiguration(columns: Int(sliders[0].doubleValue.rounded()),rows: Int(sliders[1].doubleValue.rounded()),width: (sliders[2].doubleValue/10).rounded()*10,height: (sliders[3].doubleValue/10).rounded()*10)
         refresh()
     }
     @objc private func reset() { settings.shelfConfiguration = .init(); refresh() }
