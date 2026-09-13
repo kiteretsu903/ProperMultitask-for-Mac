@@ -2,11 +2,11 @@ import XCTest
 @testable import TaskbarCore
 
 final class CoreTests: XCTestCase {
-    func testMergeModesAndNamedMergedWidths() {
+    func testMergeModesKeepUniformWidths() {
         let items = [LayoutItem(app: "A",windows: ["a1"]),LayoutItem(app: "A",windows: ["a2"]),LayoutItem(app: "B",windows: ["b1"])]
-        let always = LayoutEngine.layout(items,available: 800,mergeMode: .always,mergedWidths: ["A":140,"B":120])
+        let always = LayoutEngine.layout(items,available: 800,mergeMode: .always)
         XCTAssertEqual(always.items,[.init(app: "A",windows: ["a1","a2"]),.init(app: "B",windows: ["b1"])])
-        XCTAssertEqual(always.widths,[140,120])
+        XCTAssertEqual(always.widths,[164,164])
         XCTAssertEqual(always.collapsedApps,["A","B"])
         let roomy = LayoutEngine.layout(items,available: 800,mergeMode: .whenFull)
         XCTAssertEqual(roomy.items,items)
@@ -64,7 +64,7 @@ final class CoreTests: XCTestCase {
     }
     func testGroupsOnlyEnoughAppsAndPreservesWindowOrder() {
         let input = [LayoutItem(app: "a",windows: ["1"]),LayoutItem(app: "b",windows: ["2"]),LayoutItem(app: "a",windows: ["3"]),LayoutItem(app: "a",windows: ["4"])]
-        let layout = LayoutEngine.layout(input,available: 240)
+        let layout = LayoutEngine.layout(input,available: 400)
         XCTAssertEqual(layout.items,[LayoutItem(app: "a",windows: ["1","3","4"]),LayoutItem(app: "b",windows: ["2"])])
         XCTAssertTrue(layout.overflow.isEmpty)
     }
@@ -72,47 +72,26 @@ final class CoreTests: XCTestCase {
         let input = (0..<50).map { LayoutItem(app: "\($0)",windows: ["\($0)"]) }
         let layout = LayoutEngine.layout(input,available: 800)
         XCTAssertEqual((layout.items+layout.overflow).flatMap(\.windows),input.flatMap(\.windows))
-        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*3+42,800)
+        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*3+36,800)
     }
     func testHysteresisAvoidsRepeatedGroupSwitching() {
         let input = (0..<3).map { LayoutItem(app: "a",windows: ["\($0)"]) }
         XCTAssertEqual(LayoutEngine.layout(input,available: 330,previousGroups: ["a"]).items.count,1)
-        XCTAssertEqual(LayoutEngine.layout(input,available: 500,previousGroups: ["a"]).items.count,3)
+        XCTAssertEqual(LayoutEngine.layout(input,available: 700,previousGroups: ["a"]).items.count,3)
     }
     func testSpacedGlassCapsulesFitIncludingOverflow() {
         let input = (0..<50).map { LayoutItem(app: "\($0)",windows: ["\($0)"]) }
-        let layout = LayoutEngine.layout(input,available: 800,compactWidth: 54,spacing: 8)
+        let layout = LayoutEngine.layout(input,available: 800,spacing: 8)
         XCTAssertEqual((layout.items+layout.overflow).flatMap(\.windows),input.flatMap(\.windows))
-        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*8+54,800)
+        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*8+36,800)
     }
-    func testContentWidthsStayNaturalUntilMaximumInEitherLayout() {
-        let items = [LayoutItem(app: "a",windows: ["short"]),LayoutItem(app: "b",windows: ["long"])]
-        for gap: CGFloat in [3,8] {
-            let widths: [String: CGFloat] = ["short": 58,"long": 300]
-            XCTAssertEqual(LayoutEngine.layout(items,available: 1000,spacing: gap,preferredWidths: widths,maximumWidth: 180).widths,[58,180])
-            XCTAssertEqual(LayoutEngine.layout(items,available: 1000,spacing: gap,preferredWidths: widths,maximumWidth: 240).widths,[58,240])
-        }
-    }
-    func testShortTitlesDoNotTriggerUnnecessaryGrouping() {
-        let items = (0..<3).map { LayoutItem(app: "a",windows: ["\($0)"]) }
-        let layout = LayoutEngine.layout(items,available: 210,preferredWidths: ["0": 58,"1": 58,"2": 58])
-        XCTAssertEqual(layout.items,items)
-        XCTAssertEqual(layout.widths,[58,58,58])
-        XCTAssertFalse(layout.compact)
-    }
-    func testCrowdingShrinksLongTitlesWithoutStretchingShortOnes() {
-        let items = [LayoutItem(app: "a",windows: ["short"]),LayoutItem(app: "b",windows: ["long"])]
-        let layout = LayoutEngine.layout(items,available: 210,preferredWidths: ["short": 58,"long": 300],maximumWidth: 300)
-        XCTAssertEqual(layout.widths,[58,146])
-        XCTAssertTrue(layout.overflow.isEmpty)
-    }
-    func testSmallMaximumStillFitsCrowdedLayoutWithoutLosingWindows() {
+    func testSmallFixedWidthStillOverflowsWithoutLosingWindows() {
         let items = (0..<25).map { LayoutItem(app: "\($0)",windows: ["\($0)"]) }
-        let layout = LayoutEngine.layout(items,available: 300,compactWidth: 54,spacing: 8,maximumWidth: 80)
-        XCTAssertTrue(layout.compact)
-        XCTAssertTrue(layout.widths.allSatisfy { $0 <= 80 })
+        let layout = LayoutEngine.layout(items,available: 300,spacing: 8,buttonWidth: 80)
+        XCTAssertFalse(layout.compact)
+        XCTAssertTrue(layout.widths.allSatisfy { $0 == 80 })
         XCTAssertEqual((layout.items+layout.overflow).flatMap(\.windows),items.flatMap(\.windows))
-        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*8+54,300)
+        XCTAssertLessThanOrEqual(layout.widths.reduce(0,+)+CGFloat(layout.items.count)*8+36,300)
     }
     func testWindowIdentityIncludesProcessLaunchTime() {
         XCTAssertNotEqual(WindowIdentity(pid: 12,launched: 100,windowID: 42),WindowIdentity(pid: 12,launched: 200,windowID: 42))

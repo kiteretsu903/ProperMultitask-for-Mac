@@ -17,8 +17,9 @@ public struct ShelfPageMotion: Sendable {
     public var position: Double
     public var velocity: Double
     public var target: Double
-    public init(position: Double, velocity: Double = 0, target: Double) {
-        self.position = position; self.velocity = velocity; self.target = target
+    public var bounds: ClosedRange<Double>?
+    public init(position: Double, velocity: Double = 0, target: Double, bounds: ClosedRange<Double>? = nil) {
+        self.position = position; self.velocity = velocity; self.target = target; self.bounds = bounds
     }
     public mutating func advance(seconds: Double) {
         let time = min(0.05,max(0,seconds)), omega = 20.0
@@ -26,6 +27,9 @@ public struct ShelfPageMotion: Sendable {
         let decay = exp(-omega*time)
         position = target+(displacement+coefficient*time)*decay
         velocity = (velocity-omega*coefficient*time)*decay
+        if let bounds, !bounds.contains(position) {
+            position = min(bounds.upperBound,max(bounds.lowerBound,position)); velocity = 0
+        }
     }
     public var settled: Bool { abs(position-target) < 0.0005 && abs(velocity) < 0.01 }
 }

@@ -87,10 +87,11 @@ final class Settings {
         set { defaults.set(newValue,forKey: "frosted"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
-    static let maximumWidthRange = 80.0...400.0
-    var maximumButtonWidth: Double {
-        get { min(Self.maximumWidthRange.upperBound,max(Self.maximumWidthRange.lowerBound,defaults.object(forKey: "maximumButtonWidth") as? Double ?? 164)) }
-        set { defaults.set(min(Self.maximumWidthRange.upperBound,max(Self.maximumWidthRange.lowerBound,newValue)),forKey: "maximumButtonWidth"); changed?() }
+    // Reuse the saved width preference from the former content-fitting layout.
+    static let buttonWidthRange = 80.0...400.0
+    var buttonWidth: Double {
+        get { min(Self.buttonWidthRange.upperBound,max(Self.buttonWidthRange.lowerBound,defaults.object(forKey: "maximumButtonWidth") as? Double ?? 164)) }
+        set { defaults.set(min(Self.buttonWidthRange.upperBound,max(Self.buttonWidthRange.lowerBound,newValue)),forKey: "maximumButtonWidth"); changed?() }
     }
     var autoHideTaskbar: Bool {
         get { defaults.bool(forKey: "autoHideTaskbar") }

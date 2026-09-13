@@ -55,18 +55,24 @@ public struct ShelfIntent: Equatable, Sendable {
         if folder == nil && query.isEmpty { rootPage = page; rootFocus = focus }
     }
     public mutating func beginGesture(visual: Double) -> UInt64 {
-        armed = nil; navigationEpoch &+= 1; gesture = navigationEpoch; gestureStart = page; offset = visual; return navigationEpoch
+        armed = nil; navigationEpoch &+= 1; gesture = navigationEpoch; gestureStart = max(0,Int(visual.rounded())); offset = visual; return navigationEpoch
+    }
+    public func gestureBounds(pages: Int) -> ClosedRange<Double> {
+        let last = max(0,pages-1), origin = min(last,gestureStart)
+        return Double(max(0,origin-1))...Double(min(last,origin+1))
     }
     public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int) {
-        guard gesture == token else { return }; offset = min(Double(max(0,pages-1)),max(0,value))
+        guard gesture == token else { return }
+        let bounds = gestureBounds(pages: pages)
+        offset = min(bounds.upperBound,max(bounds.lowerBound,value))
     }
     public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int) {
         guard gesture == token else { return }
         let distance = offset-Double(gestureStart)
         let destination: Int
         if cancelled { destination = gestureStart }
-        else if abs(velocity) >= 0.6 { destination = velocity > 0 ? Int(floor(offset))+1 : Int(ceil(offset))-1 }
-        else if abs(distance) >= 0.25 { destination = Int((offset + (distance > 0 ? 0.25 : -0.25)).rounded()) }
+        else if abs(velocity) >= 0.6 { destination = gestureStart+(velocity > 0 ? 1 : -1) }
+        else if abs(distance) >= 0.25 { destination = gestureStart+(distance > 0 ? 1 : -1) }
         else { destination = gestureStart }
         navigate(to: destination,pages: pages,visual: offset)
     }

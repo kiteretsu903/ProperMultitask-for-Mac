@@ -105,16 +105,12 @@ public enum AppMergeMode: String, CaseIterable {
     }
 }
 public enum LayoutEngine {
-    public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], compactWidth: CGFloat = 42, spacing: CGFloat = 3, preferredWidths: [String: CGFloat] = [:], maximumWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull, mergedWidths: [String:CGFloat] = [:]) -> BarLayout {
-        let minimum: CGFloat = 100, compact = compactWidth, gap = spacing
-        let maximum = max(compact,maximumWidth)
+    public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull) -> BarLayout {
+        let width = buttonWidth.isFinite ? max(1,buttonWidth) : 164
+        let gap = max(0,spacing), room = max(0,available)
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
         var groups = mode == .always ? Set(input.map(\.app)) :
             (mode == .whenFull ? previousGroups.intersection(Set(input.map(\.app))) : [])
-        func preferred(_ item: LayoutItem) -> CGFloat {
-            groups.contains(item.app) && (item.windows.count > 1 || mode == .always) ? min(maximum,max(compact,mergedWidths[item.app] ?? compact)) : min(maximum,max(0,preferredWidths[item.windows.first ?? ""] ?? 164))
-        }
-        func lowerBound(_ item: LayoutItem) -> CGFloat { min(minimum,preferred(item)) }
         func make(_ groups: Set<String>) -> [LayoutItem] {
             var result: [LayoutItem] = []
             for item in input {
@@ -124,38 +120,17 @@ public enum LayoutEngine {
             }
             return result
         }
-        func minWidth(_ items: [LayoutItem]) -> CGFloat { items.reduce(0) { $0 + lowerBound($1) + gap } }
-        // Hysteresis: expand only when the entire ungrouped list fits with a spare button.
-        if mode == .whenFull && minWidth(input) + minimum <= available { groups.removeAll() }
-        let candidates = Dictionary(grouping: input, by: \.app).filter { $0.value.count > 1 }
+        func required(_ count: Int) -> CGFloat { CGFloat(count)*(width+gap) }
+        // Keep a spare slot before expanding existing groups, avoiding churn.
+        if mode == .whenFull && required(input.count+1) <= room { groups.removeAll() }
+        let candidates = Dictionary(grouping: input,by: \.app).filter { $0.value.count > 1 }
             .sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }
-        for c in candidates where mode == .whenFull && minWidth(make(groups)) > available { groups.insert(c.key) }
+        for candidate in candidates where mode == .whenFull && required(make(groups).count) > room { groups.insert(candidate.key) }
         let items = make(groups)
-        var shown = items, overflow: [LayoutItem] = []
-        if minWidth(items) > available {
-            var used: CGFloat = 0, widths: [CGFloat] = []
-            for item in items {
-                let width = groups.contains(item.app) ? min(minimum,preferred(item)) : compact
-                guard used+width+gap <= max(0,available-compact) else { break }
-                widths.append(width); used += width+gap
-            }
-            shown = Array(items.prefix(widths.count)); overflow = Array(items.dropFirst(widths.count))
-            return BarLayout(items: shown, overflow: overflow, widths: widths, collapsedApps: groups, compact: true)
-        }
-        // Keep short titles at their natural width. Share pressure only among
-        // titles that can still shrink, before falling back to grouping/overflow.
-        var widths = shown.map(preferred)
-        var excess = widths.reduce(0,+) + CGFloat(shown.count)*gap - available
-        var flexible = shown.indices.filter { widths[$0] > lowerBound(shown[$0]) }
-        while excess > 0.01 && !flexible.isEmpty {
-            let share = excess / CGFloat(flexible.count)
-            for i in flexible {
-                let reduction = min(share,widths[i]-lowerBound(shown[i]))
-                widths[i] -= reduction; excess -= reduction
-            }
-            flexible = flexible.filter { widths[$0] > lowerBound(shown[$0]) + 0.01 }
-        }
-        return BarLayout(items: shown, overflow: [], widths: widths, collapsedApps: groups)
+        let count = required(items.count) <= room ? items.count :
+            min(items.count,max(0,Int(floor(max(0,room-36)/(width+gap)))))
+        return BarLayout(items: Array(items.prefix(count)),overflow: Array(items.dropFirst(count)),
+                         widths: Array(repeating: width,count: count),collapsedApps: groups)
     }
 }
 

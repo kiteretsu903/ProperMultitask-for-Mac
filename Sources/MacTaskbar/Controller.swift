@@ -617,32 +617,10 @@ import TaskbarCore
         let shelfSpace = buttonHeight+gap
         panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
         panel.rescue.isHidden = parked.isEmpty
-        let titleSamples = Dictionary(uniqueKeysWithValues: current.map { window in
-            let title = window.title.isEmpty ? window.appName : window.title
-            let width = TaskButton.titleWidth(title,parked: parked[window.identity] != nil || window.minimized || window.appHidden) + (scale > 1 ? 2 : 0)
-            return (window.token,TitleWidthStabilizer.Sample(title: title,width: min(settings.maximumButtonWidth,width)))
-        })
-        let widthContext = TitleLayoutState.Context(space: space,
-            items: current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
-            parked: Set(current.filter { parked[$0.identity] != nil || $0.minimized || $0.appHidden }.map(\.token)),
-            appNames: current.map(\.appName),style: style,panelWidth: panel.frame.width,
-            maximumWidth: settings.maximumButtonWidth,alignment: settings.alignment,
-            groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName)
-        let titleWidths = panel.titleLayout.update(titleSamples,context: widthContext,
-            immediate: discoveryUpdate || leavingFullscreen || reorderFrom != nil) { [weak self,weak panel] in
-                guard let self, let panel, self.panels[display.geometry.id] === panel,
-                      self.activeSpace(for: display) == space else { return }
-                self.render(only: [display.geometry.id]); self.writeStatus()
-            }
-        let preferredWidths = titleWidths.widths
         let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
-                                         available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,previousGroups: panel.groups,compactWidth: 54,spacing: gap/scale,preferredWidths: preferredWidths,maximumWidth: settings.maximumButtonWidth,groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
-                                         mergedWidths: Dictionary(grouping: current,by: \.bundleID).mapValues { members in
-                                             let countWidth = members.count > 1 ? WindowCountView.width(for: members.count) : 0
-                                             return settings.showMergedAppName
-                                                 ? TaskButton.titleWidth(members[0].appName) + 4 + (countWidth > 0 ? countWidth + 8 : 0) + (scale > 1 ? 2 : 0)
-                                                 : 20 + 20 + (countWidth > 0 ? 6 + countWidth : 0)
-                                         })
+            available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,
+            previousGroups: panel.groups,spacing: gap/scale,buttonWidth: settings.buttonWidth,
+            groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode)
         panel.groups = layout.collapsedApps
         var x = metrics.leadingInset+shelfSpace
         for (i,item) in layout.items.enumerated() {
@@ -715,7 +693,7 @@ import TaskbarCore
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
             b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
-                width: min(TaskButton.titleWidth(b.text)*scale,settings.maximumButtonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
+                width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
             b.clicked = { [weak self] in self?.showSettings() }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
@@ -760,13 +738,7 @@ import TaskbarCore
         if leavingFullscreen { panel.setPresented(false,animated: false) }
         panel.setPresented(true,animated: !panel.desktopArrivalPending)
         if let frames = reorderFrom { panel.animateReorder(from: frames) }
-        else if !fadeContent {
-            let sameControls = previousAppearance.filter { $0.id != "utility-rescue" }.map(\.id) ==
-                ([panel.shelfButton]+panel.buttons).map { $0.accessibilityIdentifier() }
-            if titleWidths.resized && sameControls && canAnimate && !discoveryUpdate {
-                panel.animateCenteredLayout(from: previousPositions,titleResize: true)
-            } else if animateCenter { panel.animateCenteredLayout(from: previousPositions) }
-        }
+        else if animateCenter && !fadeContent { panel.animateCenteredLayout(from: previousPositions) }
     }
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }

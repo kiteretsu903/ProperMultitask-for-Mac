@@ -29,7 +29,7 @@ import TaskbarCore
     let layoutLabel = NSTextField(labelWithString: "Layout")
     let layout = NSSegmentedControl(labels: TaskbarLayout.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
     let barSize = NSSegmentedControl(labels: TaskbarSize.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
-    let maximumWidth = NSSlider(value: 164,minValue: Settings.maximumWidthRange.lowerBound,maxValue: Settings.maximumWidthRange.upperBound,target: nil,action: nil)
+    let buttonWidth = NSSlider(value: 164,minValue: Settings.buttonWidthRange.lowerBound,maxValue: Settings.buttonWidthRange.upperBound,target: nil,action: nil)
     let floatingGap = NSSlider(value: TaskbarSpacing.defaultGap,minValue: 0,maxValue: 24,target: nil,action: nil)
     let floatingGapAmount = NSTextField(labelWithString: "3 pt")
     let capsuleGap = NSSlider(value: TaskbarSpacing.defaultCapsuleGap,minValue: 0,maxValue: TaskbarSpacing.maximumCapsuleGap,target: nil,action: nil)
@@ -38,7 +38,7 @@ import TaskbarCore
     let previewHeightAmount = NSTextField(labelWithString: "180 pt")
     let fullscreenRevealDelay = NSSlider(value: FullscreenReveal.defaultDelay,minValue: 0,maxValue: 3,target: nil,action: nil)
     let fullscreenRevealAmount = NSTextField(labelWithString: String(format: "%.1f s",FullscreenReveal.defaultDelay))
-    let maximumWidthAmount = NSTextField(labelWithString: "164 pt")
+    let buttonWidthAmount = NSTextField(labelWithString: "164 pt")
     let amount = NSTextField(labelWithString: "0%")
     let opacityLabel = NSTextField(wrappingLabelWithString: "Tint opacity")
     let frostNote = NSTextField(labelWithString: "Native macOS frost with SDR rendering.")
@@ -112,16 +112,16 @@ import TaskbarCore
         layout.target = self; layout.action = #selector(changeLayout)
         layout.setAccessibilityLabel("Taskbar layout"); content.addSubview(layout)
         for view in content.subviews where view.frame.minY >= 255 { view.frame.origin.y += 60 }
-        label("Maximum width",y: 277,width: 130)
-        maximumWidth.frame = NSRect(x: 165,y: 287,width: 255,height: 24)
-        maximumWidth.target = self; maximumWidth.action = #selector(changeMaximumWidth)
-        maximumWidth.isContinuous = true
-        maximumWidth.setAccessibilityLabel("Maximum capsule width")
-        maximumWidth.toolTip = "Buttons fit their titles up to this width in either layout."
-        content.addSubview(maximumWidth)
-        maximumWidthAmount.frame = NSRect(x: 438,y: 290,width: 68,height: 18)
-        content.addSubview(maximumWidthAmount)
-        label("Short titles use less space. Long titles are truncated to fit.",y: 249,size: 11)
+        label("Button width",y: 277,width: 130)
+        buttonWidth.frame = NSRect(x: 165,y: 287,width: 255,height: 24)
+        buttonWidth.target = self; buttonWidth.action = #selector(changeButtonWidth)
+        buttonWidth.isContinuous = true
+        buttonWidth.setAccessibilityLabel("Fixed capsule width")
+        buttonWidth.toolTip = "All window and app-group buttons use this width in either layout. Long titles are truncated."
+        content.addSubview(buttonWidth)
+        buttonWidthAmount.frame = NSRect(x: 438,y: 290,width: 68,height: 18)
+        content.addSubview(buttonWidthAmount)
+        label("All window buttons have equal width. Long titles are truncated.",y: 249,size: 11)
         for view in content.subviews where view.frame.minY >= 249 { view.frame.origin.y += 70 }
         label("Reveal delay",y: 268,width: 130)
         fullscreenRevealDelay.frame = NSRect(x: 165,y: 278,width: 255,height: 24)
@@ -190,7 +190,7 @@ import TaskbarCore
         rectangleRestart.bezelStyle = .rounded
         rectangleRestart.target = self; rectangleRestart.action = #selector(restartRectangle)
         content.addSubview(rectangleRestart)
-        let floatingY = maximumWidth.frame.minY-38
+        let floatingY = buttonWidth.frame.minY-38
         for view in content.subviews where view.frame.minY >= floatingY { view.frame.origin.y += 88 }
         label("Outer margins",y: floatingY+38,width: 130)
         floatingGap.frame = NSRect(x: 165,y: floatingY+48,width: 255,height: 24)
@@ -266,8 +266,8 @@ import TaskbarCore
         theme.selectItem(at: ["system","black","white"].firstIndex(of: c.settings.theme) ?? 0)
         fullscreenRevealDelay.doubleValue = c.settings.fullscreenRevealDelay
         fullscreenRevealAmount.stringValue = "\(Int((c.settings.fullscreenRevealDelay*1000).rounded())) ms"
-        maximumWidth.doubleValue = c.settings.maximumButtonWidth
-        maximumWidthAmount.stringValue = "\(Int(c.settings.maximumButtonWidth)) pt"
+        buttonWidth.doubleValue = c.settings.buttonWidth
+        buttonWidthAmount.stringValue = "\(Int(c.settings.buttonWidth)) pt"
         previewHeight.doubleValue = c.settings.previewHeight
         previewHeightAmount.stringValue = "\(Int(previewHeight.doubleValue)) pt"
         floatingGap.doubleValue = c.settings.floatingGap
@@ -354,7 +354,7 @@ import TaskbarCore
     @objc func changeBarSize() {
         if let size = TaskbarSize(rawValue: barSize.selectedSegment) { controller?.settings.barSize = size }
     }
-    @objc func changeMaximumWidth() { controller?.settings.maximumButtonWidth = maximumWidth.doubleValue.rounded() }
+    @objc func changeButtonWidth() { controller?.settings.buttonWidth = buttonWidth.doubleValue.rounded() }
     @objc func changeLiveBlur() { controller?.settings.experimentalLiveBlur = liveBlurToggle.state == .on }
     @objc func changeSpaces() { controller?.settings.allSpaces = spaceToggle.state == .on }
     @objc func changeGrouping() { controller?.setGroupItemsByApp(groupToggle.state == .on) }

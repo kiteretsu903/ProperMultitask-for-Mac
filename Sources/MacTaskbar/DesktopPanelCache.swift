@@ -12,7 +12,7 @@ struct DesktopPanelContent: Equatable {
     let icons: [ObjectIdentifier?]
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
-    let maximumWidth: Double
+    let buttonWidth: Double
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
@@ -170,7 +170,7 @@ extension TaskbarController {
                       cache.panels[key]?.fullscreenActive != true else { continue }
                 let snapshot = DesktopPanelContent(windows: current,parked: Set(parked.keys),
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
-                    style: settings.style,alignment: settings.alignment,maximumWidth: settings.maximumButtonWidth,
+                    style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     liveBlur: settings.experimentalLiveBlur,autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,

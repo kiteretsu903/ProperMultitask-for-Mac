@@ -467,6 +467,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         guard intent.wantsVisible, let canvas else { return }
         pageTimer?.invalidate(); pageTimer = nil; gestureToken = nil; acceptsMomentum = false
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
+        pageMotion?.bounds = nil
         animatePage()
     }
     private func animatePage() {
@@ -485,7 +486,7 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
         if abs(to-from) < 0.001 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             pageMotion = nil; intent.settle(epoch: epoch); syncNavigation(); deliverArtwork(); return
         }
-        pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to)
+        pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to,bounds: pageMotion?.bounds)
         var lastTick = ProcessInfo.processInfo.systemUptime
         var previousCallback: TimeInterval?
         let timer = ShelfDisplayPulse(window: panel!) { [weak self] _ in
@@ -543,7 +544,8 @@ enum ShelfDismissal { case outsideInteraction, escape, settings, taskbarRebuild,
             let first = gestureSamples.first ?? (now,intent.offset)
             let velocity = now-first.0 > 0.005 ? (intent.offset-first.1)/(now-first.0) : 0
             intent.endGesture(token,velocity: gestureLocked ? velocity : 0,cancelled: event.phase.contains(.cancelled) || !gestureLocked,pages: canvas.pages)
-            pageMotion = ShelfPageMotion(position: intent.offset,velocity: gestureLocked && !event.phase.contains(.cancelled) ? min(6,max(-6,velocity)) : 0,target: Double(intent.target))
+            pageMotion = ShelfPageMotion(position: intent.offset,velocity: gestureLocked && !event.phase.contains(.cancelled) ? min(6,max(-6,velocity)) : 0,target: Double(intent.target),
+                bounds: intent.gestureBounds(pages: canvas.pages))
             gestureToken = nil; animatePage()
         }
     }
