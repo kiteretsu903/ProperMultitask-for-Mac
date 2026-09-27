@@ -22,10 +22,10 @@ extension E2ERunner {
         reference.image = icon; reference.imageScaling = .scaleProportionallyUpOrDown; root.addSubview(reference)
         defer { p.orderOut(nil) }
         do {
-            for frosted in [false,true] {
+            for floating in [false,true] {
                 for dark in [false,true] {
                     button.selected = true
-                    button.applyStyle(TaskbarStyle(effect: frosted ? .frosted : .standardBlur,dark: dark)); p.orderFrontRegardless(); await pause(0.2)
+                    button.applyStyle(TaskbarStyle(layout: floating ? .floating : .continuous,dark: dark)); p.orderFrontRegardless(); await pause(0.2)
                     guard let rect = button.iconRect else { throw NSError(domain: "Missing icon rectangle",code: 1) }
                     let cg = NSRect(x: rect.minX,y: DisplayState.primaryHeight-rect.maxY,width: rect.width,height: rect.height)
                     let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly: true)
@@ -51,9 +51,9 @@ extension E2ERunner {
                     let correct = upright && actual.count == 4 && zip(actual,expected).allSatisfy { c,e in
                         abs(c.redComponent-e.redComponent) < 0.04 && abs(c.greenComponent-e.greenComponent) < 0.04 && abs(c.blueComponent-e.blueComponent) < 0.04
                     }
-                    let name = "\(frosted ? "Frosted" : "Standard") \(dark ? "dark" : "light") app icons retain color and upright orientation"
+                    let name = "\(floating ? "Floating" : "Continuous") \(dark ? "dark" : "light") app icons retain color and upright orientation"
                     check(name,correct,detail: actual.map { String(format: "%.2f,%.2f,%.2f",$0.redComponent,$0.greenComponent,$0.blueComponent) }.joined(separator: "; "))
-                    try bitmap.representation(using: .png,properties: [:])?.write(to: folder.appendingPathComponent("icon-\(frosted)-\(dark).png"))
+                    try bitmap.representation(using: .png,properties: [:])?.write(to: folder.appendingPathComponent("icon-\(floating)-\(dark).png"))
                 }
             }
         } catch { check("Complete native icon color/orientation verification",false,detail: error.localizedDescription) }

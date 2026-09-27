@@ -34,6 +34,7 @@ final class ShelfServiceTests: XCTestCase {
         let index = ApplicationIndex(directory: directory,roots: [invalidRoot])
         let cached = await index.cached(); XCTAssertEqual(cached.map(\.id),["cached"])
         let scan = await index.scan(); XCTAssertEqual(scan.map(\.id),["cached"])
+        let complete = await index.lastScanComplete; XCTAssertFalse(complete)
     }
     func testDiscoveryIncludesAccessoryAppsButExcludesBackgroundAndNonexecutables() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -43,7 +44,7 @@ final class ShelfServiceTests: XCTestCase {
             let app = directory.appendingPathComponent(id+".app/Contents")
             let binary = app.appendingPathComponent("MacOS/main")
             try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(),withIntermediateDirectories: true)
-            let info: [String:Any] = ["CFBundleIdentifier":"test."+id,"CFBundleName":id,"CFBundlePackageType":"APPL","CFBundleExecutable":"main","LSUIElement":accessory,"LSBackgroundOnly":background]
+            let info: [String:Any] = ["CFBundleIdentifier":"test."+id,"CFBundleName":id,"CFBundlePackageType":"APPL","CFBundleExecutable":"main","LSUIElement":accessory,"LSBackgroundOnly":background,"LSApplicationCategoryType":"public.app-category.utilities"]
             try PropertyListSerialization.data(fromPropertyList: info,format: .xml,options: 0).write(to: app.appendingPathComponent("Info.plist"))
             if executable {
                 try Data("fixture executable, never run".utf8).write(to: binary)
@@ -53,6 +54,7 @@ final class ShelfServiceTests: XCTestCase {
         let index = ApplicationIndex(directory: directory,roots: [directory])
         let apps = await index.scan()
         XCTAssertEqual(Set(apps.map(\.id)),Set(["test.ordinary","test.accessory"]))
+        XCTAssertTrue(apps.allSatisfy { $0.category == "public.app-category.utilities" })
     }
     @MainActor func testArtworkRequestFloodRemainsBoundedAndDeduplicated() async throws {
         let gate = DispatchSemaphore(value: 0), workerGate = DispatchSemaphore(value: 0)
@@ -119,7 +121,7 @@ final class ShelfServiceTests: XCTestCase {
         try await Task.sleep(nanoseconds: 5_000_000)
         XCTAssertFalse(canvas.rename.isHidden); XCTAssertEqual(canvas.rename.stringValue,"Second"); XCTAssertTrue(committed.isEmpty)
     }
-    @MainActor func testProjectionRetainsNativeDragSourceUntilSessionEnds() {
+    @MainActor func testProjectionRetainsRootAndActiveDragCollectionsUntilSessionEnds() {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 1000,height: 720))
         let root = (0..<80).map { ShelfTileContent(id: "app:\($0)",name: "App \($0)",detail: "",folder: false,available: true) }
@@ -127,11 +129,20 @@ final class ShelfServiceTests: XCTestCase {
         let source = canvas.collection
         canvas.draggingProjection = true
         canvas.project(Array(root.prefix(2)),scope: "folder:test",title: "Folder",searching: false,selection: root[0].id)
-        XCTAssertTrue(canvas.collection === source)
-        canvas.draggingProjection = false
-        canvas.project(Array(root.prefix(2)),scope: "folder:test",title: "Folder",searching: false,selection: root[0].id)
+        // Opening a folder retains the root separately so closing can reuse its
+        // prepared cells. The native drag source need not be the active list.
         XCTAssertFalse(canvas.collection === source)
-        XCTAssertEqual(canvas.collection.numberOfItems(inSection: 0),2)
+        XCTAssertNotNil(source.superview)
+        let folder = canvas.collection
+        canvas.project(Array(root.prefix(1)),scope: "folder:test",title: "Folder",searching: false,selection: root[0].id)
+        XCTAssertTrue(canvas.collection === folder)
+        canvas.draggingProjection = false
+        canvas.project(Array(root.prefix(1)),scope: "folder:test",title: "Folder",searching: false,selection: root[0].id)
+        XCTAssertFalse(canvas.collection === folder)
+        XCTAssertEqual(canvas.collection.numberOfItems(inSection: 0),1)
+        canvas.project(root,scope: nil,title: "",searching: false,selection: root[0].id)
+        XCTAssertTrue(canvas.collection === source)
+        XCTAssertEqual(canvas.collection.numberOfItems(inSection: 0),80)
     }
     func testShelfCustomizationPersistsIndependentlyAndNormalizesBounds() {
         let suite = "app.mactaskbar.test.shelf-config."+UUID().uuidString
@@ -157,7 +168,7 @@ final class ShelfServiceTests: XCTestCase {
         let layout = ShelfPageLayout(); layout.count = 88
         for columns in [6,8,12] {
             layout.columns = columns; layout.rows = 5
-            let ranges = (0..<layout.pageCount).map { layout.range(for: $0) }
+            let ranges = (0..<layout.pageCount).map { layout.indices(on: $0) }
             XCTAssertEqual(ranges.flatMap(Array.init),Array(0..<88))
             for index in 0..<88 {
                 let frame = layout.layoutAttributesForItem(at: IndexPath(item: index,section: 0))!.frame
@@ -166,7 +177,7 @@ final class ShelfServiceTests: XCTestCase {
             }
         }
         layout.columns = ShelfConfiguration().columns
-        XCTAssertEqual(layout.range(for: 0),0..<40)
+        XCTAssertEqual(layout.indices(on: 0),Array(0..<40))
         XCTAssertEqual(layout.page(for: 36),0,"User items immediately follow the 36 Apple entries")
         XCTAssertEqual(layout.page(for: 40),1)
     }
@@ -188,7 +199,7 @@ final class ShelfServiceTests: XCTestCase {
         try JSONEncoder().encode(original).write(to: url)
         let fault = RuntimeSaveFault()
         let writer = ShelfSnapshotWriter(url: url,fail: { try fault.fail($0) })
-        let portal = ShelfPortal(directory: directory,catalogueProvider: ApplicationIndex(directory: directory,roots: []),storage: writer)
+        let portal = ShelfPortal(directory: directory,catalogueProvider: ApplicationIndex(directory: directory,roots: [url]),storage: writer)
         portal.start()
         for _ in 0..<200 where !portal.persistenceState.loaded { try await Task.sleep(nanoseconds: 1_000_000) }
         XCTAssertTrue(portal.change(.move("a",folder: nil,index: 2)))

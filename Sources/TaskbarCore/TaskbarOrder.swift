@@ -1,7 +1,8 @@
 import Foundation
 
-/// App positions survive quitting/reopening an app. Window positions use full
-/// process/window identities, so a reused WindowServer ID cannot inherit a slot.
+/// Groups keep their positions while they have tracked windows. A returning
+/// group appends at the end; new windows stay within an existing group.
+/// Window positions use full process/window identities.
 public struct TaskbarOrder: Codable, Equatable {
     public private(set) var apps: [String] = []
     public private(set) var windows: [String: [String]] = [:]
@@ -11,7 +12,10 @@ public struct TaskbarOrder: Codable, Equatable {
     public mutating func reconcile(_ items: [LayoutItem]) {
         let live = Dictionary(grouping: items,by: \.app)
         var seen = Set<String>()
-        apps = apps.filter { seen.insert($0).inserted }
+        // Prune absent groups and legacy remembered slots without any windows.
+        // The controller supplies its reconciled global inventory here, so a
+        // Space filter or an inconclusive AX scan cannot retire a live group.
+        apps = apps.filter { live[$0] != nil && windows[$0]?.isEmpty == false && seen.insert($0).inserted }
         for item in items where seen.insert(item.app).inserted { apps.append(item.app) }
         windows = windows.filter { live[$0.key] != nil }
         for (app,items) in live {

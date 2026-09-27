@@ -82,7 +82,7 @@ final class TaskbarOrderTests: XCTestCase {
         XCTAssertEqual(tokens(order,visible),["b2","a1"])
         XCTAssertEqual(tokens(order),["b1","b2","c1","a1","a2"])
     }
-    func testRoundTripAndAppRelaunchRetainAppPosition() throws {
+    func testRoundTripRetainsLiveOrderButReturningAppAppendsAtRight() throws {
         var order = order()
         order.move(inventory[0],to: .init(app: "C",after: true))
         order.move(inventory[4],to: .init(app: "B",window: "b1",after: false))
@@ -91,8 +91,38 @@ final class TaskbarOrderTests: XCTestCase {
         restored.reconcile(inventory.filter { $0.app != "B" })
         let relaunched = inventory.filter { $0.app != "B" } + [.init(app: "B",windows: ["new-process:b1"])]
         restored.reconcile(relaunched)
-        XCTAssertEqual(tokens(restored,relaunched),["new-process:b1","c1","a1","a2"])
+        XCTAssertEqual(tokens(restored,relaunched),["c1","a1","a2","new-process:b1"])
         XCTAssertEqual(restored.windows["B"],["new-process:b1"])
+    }
+    func testLegacyRememberedEmptyGroupDoesNotReclaimItsOldSlot() throws {
+        let json = #"{"apps":["B","A","C"],"windows":{"A":["a1"],"C":["c1"]}}"#
+        var order = try JSONDecoder().decode(TaskbarOrder.self,from: Data(json.utf8))
+        let next = [LayoutItem(app: "B",windows: ["b-new"]),
+                    LayoutItem(app: "C",windows: ["c1"]),LayoutItem(app: "A",windows: ["a1"])]
+        order.reconcile(next)
+        XCTAssertEqual(tokens(order,next),["a1","c1","b-new"])
+    }
+    func testClosingOneWindowKeepsGroupButClosingLastRetiresIt() {
+        var order = order()
+        let remaining = inventory.filter { $0.windows != ["a1"] }
+        order.reconcile(remaining)
+        let added = remaining + [.init(app: "A",windows: ["a3"])]
+        order.reconcile(added)
+        XCTAssertEqual(tokens(order,added),["a2","a3","b1","b2","c1"])
+        order.reconcile(added.filter { $0.app != "A" })
+        XCTAssertEqual(order.apps,["B","C"])
+        let reopened = inventory.filter { $0.app != "A" } + [.init(app: "A",windows: ["a4"])]
+        order.reconcile(reopened)
+        XCTAssertEqual(tokens(order,reopened),["b1","b2","c1","a4"])
+    }
+    func testFilteredRenderingDoesNotRetireAGroupOnAnotherDesktop() {
+        var order = order()
+        let before = order
+        XCTAssertEqual(tokens(order,inventory.filter { $0.app != "B" }),["a1","a2","c1"])
+        XCTAssertEqual(order,before)
+        let next = inventory + [.init(app: "B",windows: ["b3"])]
+        order.reconcile(next)
+        XCTAssertEqual(tokens(order,next),["a1","a2","b1","b2","b3","c1"])
     }
     func testStaleDropCannotChangeOrder() {
         var order = order()

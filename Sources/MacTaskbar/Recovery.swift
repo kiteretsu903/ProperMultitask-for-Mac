@@ -22,8 +22,11 @@ enum Recovery {
         guard var journal = RecoveryJournal.read(journalURL) else { return true }
         let displays = DisplayState.read().map(\.geometry)
         journal.windows = journal.windows.filter { record in
-            guard let app = NSRunningApplication(processIdentifier: record.identity.pid), !app.isTerminated,
-                  abs((app.launchDate?.timeIntervalSince1970 ?? 0) - record.identity.launched) < 0.01 else { return false }
+            guard let app = NSRunningApplication(processIdentifier: record.identity.pid), !app.isTerminated else { return false }
+            // Keep legacy provisional records or unavailable process evidence
+            // for recovery; neither guessing a PID nor silently deleting is safe.
+            guard record.identity.launched > 0, ProcessLaunch.kernelTime(record.identity.pid) != nil else { return true }
+            guard ProcessLaunch.matches(record.identity,app: app) else { return app.launchDate == nil }
             let application = AXUIElementCreateApplication(record.identity.pid)
             AXUIElementSetMessagingTimeout(application, 0.3)
             guard let windows = AX.windows(application) else { return true }
@@ -53,6 +56,10 @@ enum Recovery {
 }
 
 final class Settings {
+    var shelfAppearance: ShelfAppearance {
+        get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .dark }
+        set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }
+    }
     var shelfConfiguration: ShelfConfiguration {
         get { ShelfConfiguration(columns: defaults.object(forKey: "shelfColumns") as? Int ?? 8,
                                  rows: defaults.object(forKey: "shelfRows") as? Int ?? 5,
@@ -79,12 +86,15 @@ final class Settings {
         set { defaults.set(newValue,forKey: "experimentalLiveBlur"); changed?() }
     }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
-    var theme: String { get { defaults.string(forKey: "theme") ?? "system" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
-    // The flat style retains an optional tint; frosted capsules have no added tint.
-    var backgroundOpacity: Double { get { defaults.object(forKey: "backgroundOpacity") as? Double ?? 0 } set { defaults.set(min(1,max(0,newValue)), forKey: "backgroundOpacity"); changed?() } }
-    var frosted: Bool {
-        get { defaults.object(forKey: "frosted") as? Bool ?? defaults.object(forKey: "liquidGlass") as? Bool ?? true }
-        set { defaults.set(newValue,forKey: "frosted"); changed?() }
+    var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
+    // Preserve visible legacy tint, but do not reveal a dormant Frosted tint.
+    var backgroundOpacity: Double {
+        get {
+            let legacyFrosted = defaults.object(forKey: "frosted") as? Bool ?? defaults.object(forKey: "liquidGlass") as? Bool ?? true
+            let legacy = legacyFrosted ? 0 : defaults.double(forKey: "backgroundOpacity")
+            return min(1,max(0,defaults.object(forKey: "overlayOpacity") as? Double ?? legacy))
+        }
+        set { defaults.set(min(1,max(0,newValue)),forKey: "overlayOpacity"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
     // Reuse the saved width preference from the former content-fitting layout.
@@ -96,6 +106,22 @@ final class Settings {
     var autoHideTaskbar: Bool {
         get { defaults.bool(forKey: "autoHideTaskbar") }
         set { defaults.set(newValue,forKey: "autoHideTaskbar"); changed?() }
+    }
+    private func previewDelay(_ key: String) -> Double {
+        let value = defaults.object(forKey: key) as? Double ?? 100
+        return value.isFinite ? min(1500,max(0,value)) : 100
+    }
+    var previewShowDelay: Double {
+        get { previewDelay("previewShowDelay") }
+        set { defaults.set(newValue.isFinite ? min(1500,max(0,newValue)) : 100,forKey: "previewShowDelay"); changed?() }
+    }
+    var previewHideDelay: Double {
+        get { previewDelay("previewHideDelay") }
+        set { defaults.set(newValue.isFinite ? min(1500,max(0,newValue)) : 100,forKey: "previewHideDelay"); changed?() }
+    }
+    var edgeToEdgeAppIcons: Bool {
+        get { defaults.bool(forKey: "edgeToEdgeAppIcons") }
+        set { defaults.set(newValue,forKey: "edgeToEdgeAppIcons"); changed?() }
     }
     var previewHeight: Double {
         get { PreviewLayout.normalizedHeight(defaults.object(forKey: "previewHeight") as? Double ?? PreviewLayout.defaultHeight) }

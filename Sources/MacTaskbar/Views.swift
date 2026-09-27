@@ -22,6 +22,8 @@ final class TaskButton: NSButton, NSDraggingSource {
     var isMergedApp = false
     var compactContent = false
     var roundedSquare = false
+    var fillsControlWithIcon = false
+    var isLaunchpadGrid = false
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
@@ -41,7 +43,6 @@ final class TaskButton: NSButton, NSDraggingSource {
     var hovered = false
     private(set) var style = TaskbarStyle()
     var floating: Bool { style.layout.isFloating }
-    var frosted: Bool { style.effect == .frosted }
     private var controlSurface: ControlSurface?
     var clicked: (() -> Void)?
     var enter: (() -> Void)?
@@ -77,7 +78,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         needsDisplay = true
     }
     var hasFrostSurface: Bool { controlSurface?.usesNativeFrost == true }
-    var usesNativeFrost: Bool { frosted && hasFrostSurface }
+    var usesNativeFrost: Bool { hasFrostSurface }
     var hasRoundedSurface: Bool { controlSurface?.superview === self }
     var iconRect: NSRect? {
         guard let icon = controlSurface?.iconView, let window else { return nil }
@@ -261,8 +262,7 @@ final class TaskbarBackground: NSView {
     private let backdrop = MaterialSurface()
     private var style = TaskbarStyle()
     private var solid = false
-    var frosted: Bool { style.effect == .frosted }
-    var materialOpacity: CGFloat? { style.effect.allowsTint ? style.tintOpacity : nil }
+    var materialOpacity: CGFloat? { style.tintOpacity }
     override init(frame: NSRect) {
         super.init(frame: frame)
         clipsToBounds = false; controls.clipsToBounds = false
@@ -288,9 +288,9 @@ final class TaskbarBackground: NSView {
     }
     var effectAlpha: CGFloat { backdrop.alphaValue }
     var usesNativeFrost: Bool {
-        frosted && effectAlpha == 1 && controls.subviews.compactMap { $0 as? TaskButton }.allSatisfy(\.usesNativeFrost)
+        effectAlpha == 1 && controls.subviews.compactMap { $0 as? TaskButton }.allSatisfy(\.usesNativeFrost)
     }
-    var hasFrostControls: Bool { controls.superview === self && frosted }
+    var hasFrostControls: Bool { controls.superview === self }
     override func draw(_ dirtyRect: NSRect) {
         if solid && !style.layout.isFloating { (style.dark ? NSColor.black : .white).setFill(); bounds.fill() }
     }
@@ -596,12 +596,14 @@ final class BarPanel: NSPanel {
     var buttons: [TaskButton] = []
     var groups = Set<String>()
     var displayID: UInt32
+    let displayUUID: String
     init(display: DisplayState, readPresentationSpace: (() -> ActiveSpace?)? = nil,
          attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
          attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil,
          readDesktopMembership: ((Int) -> [UInt64]?)? = nil,
          readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil) {
         displayID = display.geometry.id
+        displayUUID = display.uuid
         let spaceAPI = PrivateWindowAPI()
         self.readPresentationSpace = readPresentationSpace ?? {
             let states = spaceAPI.activeSpaceStates()
@@ -634,6 +636,7 @@ final class BarPanel: NSPanel {
         viewport.addSubview(background); contentView = viewport
         background.controls.wantsLayer = true
         shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Shelf")
+        shelfButton.isLaunchpadGrid = true
         shelfButton.setAccessibilityLabel("App Shelf"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
         shelfButton.toolTip = "App Shelf"
         shelfButton.roundedSquare = true
@@ -858,6 +861,7 @@ final class BarPanel: NSPanel {
 
 @MainActor final class WindowAnimation {
     private var panels: [NSPanel] = []
+    private var motions: [Int:PanelMotion] = [:]
     func cover(image: NSImage, rect: CGRect) -> NSPanel {
         let p = NSPanel(contentRect: Geometry.appKitRect(rect,primaryHeight: DisplayState.primaryHeight),
                         styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
@@ -869,12 +873,14 @@ final class BarPanel: NSPanel {
         panels.append(p); p.orderFrontRegardless(); return p
     }
     func animate(_ panel: NSPanel, to rect: NSRect, fading: Bool, completion: @escaping () -> Void) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.23; context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel.animator().setFrame(rect,display: true)
-            if fading { panel.animator().alphaValue = 0.2 }
-        } completionHandler: { completion() }
+        let number = panel.windowNumber
+        motions.removeValue(forKey:number)?.cancel()
+        motions[number] = PanelMotion(panel:panel,to:rect,alpha:fading ? 0.2 : 1,duration:0.23,
+                                      timing:CAMediaTimingFunction(name:.easeInEaseOut)) { [weak self] in
+            self?.motions[number] = nil; completion()
+        }
     }
-    func remove(_ panel: NSPanel) { panel.orderOut(nil); panels.removeAll { $0 === panel } }
-    func removeAll() { panels.forEach { $0.orderOut(nil) }; panels.removeAll() }
+
+    func remove(_ panel: NSPanel) { motions.removeValue(forKey:panel.windowNumber)?.cancel(); panel.orderOut(nil); panels.removeAll { $0 === panel } }
+    func removeAll() { motions.values.forEach { $0.cancel() }; motions.removeAll(); panels.forEach { $0.orderOut(nil) }; panels.removeAll() }
 }

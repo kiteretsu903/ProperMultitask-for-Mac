@@ -197,7 +197,7 @@ final class DesktopPanelCacheTests: XCTestCase {
         }
     }
 
-    @MainActor func testRemovedDesktopAndRebuildReleaseCachedPanels() throws {
+    @MainActor func testRemovedDesktopIsReleasedButRebuildRetainsSurvivingPanels() throws {
         try withController { c,display,snapshot,other in
             let original = snapshot.state.id
             c.windows = [window(1,space: original,display: display),window(2,space: other,display: display)]
@@ -210,8 +210,13 @@ final class DesktopPanelCacheTests: XCTestCase {
             XCTAssertFalse(removed.desktopArrivalPending)
             let active = try XCTUnwrap(c.panels[display.geometry.id])
             c.rebuildPanels()
-            XCTAssertTrue(c.desktopPanelCache.panels.isEmpty)
-            XCTAssertFalse(active.isVisible); XCTAssertFalse(active.desktopArrivalPending)
+            XCTAssertTrue(c.panels[display.geometry.id] === active)
+            XCTAssertFalse(c.desktopPanelCache.panels.isEmpty)
+            XCTAssertFalse(active.desktopArrivalPending)
+            c.displays = []
+            c.rebuildPanels()
+            XCTAssertTrue(c.panels.isEmpty); XCTAssertTrue(c.desktopPanelCache.panels.isEmpty)
+            XCTAssertFalse(active.isVisible)
         }
     }
 }

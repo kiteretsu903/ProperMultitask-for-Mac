@@ -221,7 +221,8 @@ final class SpaceRefreshTests: XCTestCase {
             XCTAssertTrue(c.scanInFlight,"The old scan has not completed")
             XCTAssertEqual(c.scanCount,0)
             XCTAssertEqual(c.spaceRevision,1)
-            XCTAssertNotNil(c.debounce,"Fresh reconciliation remains scheduled separately")
+            XCTAssertNotNil(c.refreshSchedule.deadline,"Fresh reconciliation remains pending while the old scan runs")
+            XCTAssertNil(c.debounce,"Busy scans retain a deadline rather than waking a timer that cannot execute")
         }
     }
 

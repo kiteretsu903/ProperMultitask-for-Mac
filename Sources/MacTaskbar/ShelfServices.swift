@@ -1,17 +1,20 @@
 import AppKit
 import TaskbarCore
 
-struct ShelfApplication: Codable, Sendable {
+struct ShelfApplication: Codable, Equatable, Sendable {
     let id: String
     let name: String
     let url: URL
     let alternatives: [URL]
     let revision: String
     let keys: [String]
+    var category: String? = nil
+    func hasSamePresentation(as other: Self) -> Bool { id == other.id && name == other.name && keys == other.keys }
 }
 
 actor ApplicationIndex {
     private var last: [ShelfApplication] = []
+    private(set) var lastScanComplete = false
     private let cache: URL
     private let scanRoots: [URL]?
     init(directory: URL, roots: [URL]? = nil) { cache = directory.appendingPathComponent("shelf-catalogue.json"); scanRoots = roots }
@@ -22,10 +25,11 @@ actor ApplicationIndex {
         return last
     }
     func scan() -> [ShelfApplication] {
+        lastScanComplete = false
         let fm = FileManager.default
         let roots = scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
                      URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
-        var candidates: [String:[(String,URL,String,[String])]] = [:]
+        var candidates: [String:[(String,URL,String,[String],String?)]] = [:]
         var failed = false
         for root in roots where fm.fileExists(atPath: root.path) {
             guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isDirectoryKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
@@ -42,19 +46,20 @@ actor ApplicationIndex {
                     let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
                     let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
                     let revision = "\(modified):\(bundle.object(forInfoDictionaryKey: "CFBundleVersion") ?? "")"
-                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize)))
+                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String))
                 } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
             }
         }
         if failed { return last }
         let result = candidates.map { id, values -> ShelfApplication in
             let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
-            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3)
+            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4)
         }.sorted { a,b in let order = a.name.localizedStandardCompare(b.name); return order == .orderedSame ? a.id < b.id : order == .orderedAscending }
-        if !failed {
+        if result != last {
             last = result
             if let data = try? JSONEncoder().encode(result) { try? data.write(to: cache,options: .atomic) }
         }
+        lastScanComplete = true
         return result
     }
 }
@@ -69,6 +74,7 @@ actor ApplicationIndex {
     private let workers: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility; return q }()
     private var cache: [Key:CGImage] = [:]
     private var latest: [String:CGImage] = [:]
+    private var cachedKey: [String:Key] = [:]
     private var catalogue: [ShelfApplication] = []
     private var pending: [Request] = []
     private var active = Set<Key>()
@@ -78,6 +84,9 @@ actor ApplicationIndex {
     private var stopped = false
     private var wanted = Set<Key>()
     private var desired: [Request] = []
+    private var desiredCursor = 0
+    private var wantedIDs = Set<String>()
+    private var readyKeys = Set<Key>()
     private var diskHits = 0
     private var preparedCount = 0
     var delivered: ((Set<Key>) -> Void)?
@@ -94,10 +103,16 @@ actor ApplicationIndex {
     }
     func image(_ key: Key) -> CGImage? { cache[key] ?? latest[key.id] }
     func preload(_ applications: [ShelfApplication]) {
+        guard catalogue != applications else { return }
         catalogue = applications
         let ids = Set(applications.map(\.id))
         cache = cache.filter { ids.contains($0.key.id) }; latest = latest.filter { ids.contains($0.key) }
         failures = failures.filter { ids.contains($0.key.id) }
+        cachedKey = cachedKey.filter { ids.contains($0.key) }
+        if let disk {
+            // Barrier orders pruning after old jobs and before the new catalogue's jobs.
+            workers.addBarrierBlock { disk.prune(retaining: ids) }
+        }
         request([],scale: 2)
     }
     func request(_ applications: [ShelfApplication], scale: CGFloat) {
@@ -107,19 +122,27 @@ actor ApplicationIndex {
             let key = key(app,scale: scale)
             return seen.insert(key).inserted ? Request(key: key,url: app.url) : nil
         }
-        wanted = Set(desired.map(\.key))
+        wanted = Set(desired.map(\.key)); wantedIDs = Set(desired.map { $0.key.id })
+        desiredCursor = 0; pending.removeAll(keepingCapacity: true)
         refillPending(); pump()
     }
     private func refillPending() {
-        let readyKeys = Set(ready.filter(\.current).map { $0.request.key })
-        pending = Array(desired.filter { request in
-            guard cache[request.key] == nil, !active.contains(request.key), !readyKeys.contains(request.key) else { return false }
-            return failures[request.key].map { Date.timeIntervalSinceReferenceDate-$0 >= 30 } ?? true
-        }.prefix(96))
+        // Each catalogue entry is inspected once per priority change, not once per icon.
+        while pending.count < 96 && desiredCursor < desired.count {
+            let request = desired[desiredCursor]; desiredCursor += 1
+            guard cache[request.key] == nil, !active.contains(request.key), !readyKeys.contains(request.key),
+                  failures[request.key].map({ Date.timeIntervalSinceReferenceDate-$0 >= 30 }) ?? true else { continue }
+            pending.append(request)
+        }
+    }
+    func resume() { request([],scale: 2) }
+    func retryFailuresIfDue() {
+        guard !stopped, failures.values.contains(where: { Date.timeIntervalSinceReferenceDate-$0 >= 30 }) else { return }
+        request([],scale: 2)
     }
     // Hiding the panel has no effect on cache ownership or background warming.
     func hide() {}
-    func stop() { stopped = true; desired.removeAll(); wanted.removeAll(); pending.removeAll(); ready.removeAll() }
+    func stop() { stopped = true; desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
     private func pump() {
         while !stopped && active.count < 2,
               let index = pending.firstIndex(where: { request in !active.contains(where: { $0.id == request.key.id }) }) {
@@ -139,6 +162,7 @@ actor ApplicationIndex {
                     guard let self else { return }
                     self.active.remove(request.key)
                     guard !self.stopped else { return }
+                    self.readyKeys.insert(request.key)
                     self.ready.append(Prepared(request: request,image: image,current: true,diskHit: cached != nil))
                     self.scheduleDelivery(); self.pump()
                 }
@@ -154,11 +178,12 @@ actor ApplicationIndex {
         var changed = Set<Key>()
         while !ready.isEmpty && ProcessInfo.processInfo.systemUptime-start < 0.002 {
             let result = ready.removeFirst(), key = result.request.key
-            guard wanted.contains(where: { $0.id == key.id }) else { continue }
+            if result.current { readyKeys.remove(key) }
+            guard wantedIDs.contains(key.id) else { continue }
             if let image = result.image {
                 if result.current && wanted.contains(key) {
-                    cache = cache.filter { $0.key.id != key.id }
-                    cache[key] = image; latest[key.id] = image
+                    if let previous = cachedKey[key.id], previous != key { cache.removeValue(forKey: previous) }
+                    cachedKey[key.id] = key; cache[key] = image; latest[key.id] = image
                     if result.diskHit { diskHits += 1 } else { preparedCount += 1 }
                     changed.insert(key)
                 } else if latest[key.id] == nil {
@@ -199,7 +224,17 @@ actor ApplicationIndex {
     }
     var snapshot: [String:Any] {
         var output: [String:Any] = [:]
-        for (name,values) in samples { let sorted = values.sorted(); output[name] = ["count": counts[name] ?? 0,"retained":sorted.count,"p95Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.95))],"p50Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.5))],"p99Milliseconds":sorted[min(sorted.count-1,Int(Double(sorted.count-1)*0.99))],"maxMilliseconds":maxima[name] ?? 0] as [String:Any] }
+        for (name,values) in samples {
+            let sorted = values.sorted()
+            var metric: [String:Any] = ["count":counts[name] ?? 0,"retained":sorted.count,
+                "population":"last-1024-callbacks","maxPopulation":"since-start",
+                "p50Milliseconds":sorted[(sorted.count-1)/2],"maxMilliseconds":maxima[name] ?? 0]
+            if sorted.count >= 100 {
+                metric["p95Milliseconds"] = sorted[Int(Double(sorted.count-1)*0.95)]
+                metric["p99Milliseconds"] = sorted[Int(Double(sorted.count-1)*0.99)]
+            }
+            output[name] = metric
+        }
         return output
     }
 }

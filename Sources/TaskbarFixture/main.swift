@@ -90,9 +90,13 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
                     let pattern = MaterialPattern(); pattern.solidWhite = json["solidWhite"] as? Bool == true
                     pattern.solidBlack = json["solidBlack"] as? Bool == true
                     try? "0".write(to: stateURL.appendingPathComponent("material-probe-clicks.txt"),atomically: true,encoding: .utf8)
-                    w.contentView = pattern; w.level = .floating
+                    // Keep the backdrop below floating taskbar panels, including after
+                    // the probe receives a click. A covering HDR fixture invalidates SDR samples.
+                    w.contentView = pattern; w.level = .normal
                     if #available(macOS 26.0, *), json["hdr"] as? Bool == true {
                         pattern.wantsLayer = true
+                        pattern.layer?.preferredDynamicRange = .high
+                        pattern.layer?.contentsFormat = .RGBA16Float
                         let hdr = CALayer(); hdr.frame = NSRect(x: 0,y: 0,width: screen.frame.width,height: 160)
                         hdr.preferredDynamicRange = .high; hdr.contentsHeadroom = 2
                         hdr.backgroundColor = NSColor(red: 1,green: 1,blue: 1,alpha: 1,linearExposure: 2).cgColor

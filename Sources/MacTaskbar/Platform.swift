@@ -209,6 +209,10 @@ struct WindowScan {
     var spaceStates: [String:ActiveSpace] = [:]
     var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     var desktopSpaces: [String:Set<UInt64>]? = nil
+    var needsAdmissionFollowup = false
+    var processLaunches: [Int32:TimeInterval] = [:]
+    var lifecycleOnly = false
+    var scannedPIDs: Set<Int32>? = nil // nil is a complete inventory, never an empty local result.
 }
 
 struct DisplayState {
@@ -245,17 +249,39 @@ final class WindowService {
     private let queue = DispatchQueue(label: "app.mactaskbar.accessibility", qos: .userInitiated)
     private var elements: [WindowIdentity: AXUIElement] = [:]
     private var observers: [Int32: AXObserver] = [:] // Main-thread owned.
-    private var observedWindowIDs: [Int32: Set<UInt32>] = [:]
+    private var observedWindows: [Int32:[UInt32:(element: AXUIElement,token: UUID)]] = [:]
+    private var observerGenerations: [Int32:TimeInterval] = [:]
+    private var observerTokens: [Int32:UUID] = [:]
+    private var registrations: [String:(token: UUID,state: NotificationRegistration)] = [:]
+    private var startupTickets: [Int32:UUID] = [:]
     var onEvent: (() -> Void)?
+    var onInventoryEvent: ((InventoryEvent) -> Void)?
     var onlyPID: Int32?
     private let taskbarIcons = TaskbarIconCache()
+    private var processIdentities = ProcessIdentityCache()
+    private var admission = WindowAdmission()
+    private let contentAdmission = LockedContentAdmission()
+    @MainActor private var contentBroker: ContentCaptureBroker?
+    @MainActor private var contentRetries: [WindowIdentity:DispatchWorkItem] = [:]
+    @MainActor private var contentStopped = false
+    private var validityBusy = false // Main-thread scheduling, one queued probe at most.
+    private var validityCursor = 0 // Worker-owned below.
+    private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
 
-    func scan(_ completion: @escaping (WindowScan) -> Void) {
+    private func emit(_ event: InventoryEvent) {
+        onInventoryEvent?(event)
+        onEvent?() // Compatibility for isolated probes that only count notifications.
+    }
+
+    func scan(pids requestedPIDs: Set<Int32>? = nil, _ completion: @escaping (WindowScan) -> Void) {
+        let enqueued = ProcessInfo.processInfo.systemUptime
         let filter = onlyPID
         let frontAtStart = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let options = NSApp.currentSystemPresentationOptions
         let presenting = !options.intersection([.hideDock, .autoHideDock, .hideMenuBar, .autoHideMenuBar]).isEmpty
         queue.async {
+            let scanStarted = ProcessInfo.processInfo.systemUptime
+            RefreshDiagnostics.shared.record("ax.scan-start",elapsed: scanStarted-enqueued)
             let apps = NSWorkspace.shared.runningApplications.filter {
                 $0.activationPolicy == .regular && $0.processIdentifier != getpid() && (filter == nil || $0.processIdentifier == filter)
             }
@@ -263,8 +289,17 @@ final class WindowService {
             // AXWindows may contain only the active Space during native full screen.
             // The server's all-window list keeps omitted, still-existing windows distinct
             // from closed windows without inventing AX references or dropping inventory.
-            let serverIDs = (CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]]).map {
+            let serverRows = CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]]
+            let serverIDs = serverRows.map {
                 Set($0.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
+            }
+            var serverEvidence: [NativeWindowKey:WindowServerEvidence] = [:]
+            for row in serverRows ?? [] {
+                guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                      let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
+                serverEvidence[NativeWindowKey(.init(pid: pid,launched: 0,windowID: id))] =
+                    WindowServerEvidence(alpha: (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+                                         onScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
             }
             let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
             let surfaces = (CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]]).map { rows in
@@ -279,8 +314,14 @@ final class WindowService {
                 }
             }
             var successful = Set<Int32>(), all: [TrackedWindow] = [], observed: [(Int32, AXUIElement)] = []
+            var launches: [Int32:TimeInterval] = [:], seen = Set<WindowIdentity>()
+            self.admission.beginScan()
             for app in apps {
                 let pid = app.processIdentifier, element = AXUIElementCreateApplication(pid)
+                guard let launched = self.processIdentities.resolve(pid: pid,launchDate: app.launchDate?.timeIntervalSince1970,
+                                                                   kernel: ProcessLaunch.kernelTime(pid)) else { continue }
+                launches[pid] = launched
+                if let requestedPIDs, !requestedPIDs.contains(pid) { continue }
                 AXUIElementSetMessagingTimeout(element, 0.18)
                 guard let windows = AX.windows(element) else { continue } // Failure is not an empty inventory.
                 successful.insert(pid)
@@ -306,12 +347,29 @@ final class WindowService {
                     } : false
                     if customStructure == nil { successful.remove(pid) }
                     let native = (AX.value(w, "AXFullScreen") as? NSNumber)?.boolValue
-                    let identity = WindowIdentity(pid: pid, launched: app.launchDate?.timeIntervalSince1970 ?? 0, windowID: id)
+                    let identity = WindowIdentity(pid: pid, launched: launched, windowID: id)
+                    guard seen.insert(identity).inserted else { continue }
                     self.elements[identity] = w
                     observed.append((pid, w))
+                    let minimized = AX.bool(w,kAXMinimizedAttribute)
+                    guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
+                                                  minimized: minimized,appHidden: app.isHidden,
+                                                  now: ProcessInfo.processInfo.systemUptime) else { continue }
+                    if self.contentAdmission.needsInspection(identity) {
+                        // Only undecorated, AX-empty standard windows are candidates.
+                        // Failure to read structure is not evidence of a helper.
+                        let suspect = subrole == kAXStandardWindowSubrole &&
+                            (AX.value(w,kAXChildrenAttribute) as? [AnyObject])?.isEmpty == true &&
+                            [kAXCloseButtonAttribute,kAXMinimizeButtonAttribute,kAXZoomButtonAttribute].allSatisfy { AX.absent(w,$0) == true }
+                        let decision = self.contentAdmission.includes(identity,suspect: suspect,
+                            onScreen: serverEvidence[NativeWindowKey(identity)]?.onScreen,hidden: app.isHidden,
+                            minimized: minimized,now: ProcessInfo.processInfo.systemUptime)
+                        if let token = decision.request { self.enqueueContentCapture(identity,token: token) }
+                        if !decision.include { continue }
+                    }
                     all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? "Application", bundleID: app.bundleIdentifier ?? "pid:\(pid)",
                                              title: AX.value(w, kAXTitleAttribute) as? String ?? "Untitled", frame: frame,
-                                             spaces: PrivateWindowAPI.shared.spaces(id) ?? [], minimized: AX.bool(w, kAXMinimizedAttribute),
+                                             spaces: PrivateWindowAPI.shared.spaces(id) ?? [], minimized: minimized,
                                              fullScreen: native == true, appHidden: app.isHidden,
                                              focused: frontPID == pid && focused == id,
                                              nativeFullscreen: native,
@@ -323,67 +381,251 @@ final class WindowService {
             let present = Set(all.map(\.identity))
             var closed = Set<WindowIdentity>()
             for (id,e) in self.elements where !present.contains(id) && pids.contains(id.pid) {
+                if let requestedPIDs, !requestedPIDs.contains(id.pid) { continue }
                 var value: CFTypeRef?
                 // An invalid AX window is stronger closure evidence than server-list
                 // presence: AppKit can keep an ordered-out backing window after close.
                 // Validate each cached reference even if another element failed to scan.
                 // Timeouts and other inconclusive errors still retain the window.
-                if AXUIElementCopyAttributeValue(e,kAXRoleAttribute as CFString,&value) == .invalidUIElement { closed.insert(id) }
+                if AXUIElementCopyAttributeValue(e,kAXRoleAttribute as CFString,&value) == .invalidUIElement,
+                   successful.contains(id.pid) { closed.insert(id) }
             }
             // Retain failed apps' references for recovery, remove only terminated processes here.
             self.elements = self.elements.filter { pids.contains($0.key.pid) && !closed.contains($0.key) }
-            let appKeys = apps.map { TaskbarAppIdentity(pid: $0.processIdentifier,launched: $0.launchDate?.timeIntervalSince1970 ?? 0) }
+            self.processIdentities.retain(pids)
+            self.admission.retain(Set(self.elements.keys))
+            self.contentAdmission.retain(Set(self.elements.keys))
+            let retainedIdentities = Set(self.elements.keys)
+            let appKeys = launches.map { TaskbarAppIdentity(pid: $0.key,launched: $0.value) }
             self.taskbarIcons.retain(Set(appKeys))
             var appIcons: [TaskbarAppIdentity:NSImage] = [:]
-            for (app,key) in zip(apps,appKeys) {
+            for app in apps {
+                guard let launched = launches[app.processIdentifier] else { continue }
+                let key = TaskbarAppIdentity(pid: app.processIdentifier,launched: launched)
                 appIcons[key] = self.taskbarIcons.image(for: key) { TaskbarIconCache.prepare(app.icon) }
             }
             let spaceStates = PrivateWindowAPI.shared.activeSpaceStates()
             let result = WindowScan(windows: all, successfulPIDs: successful, runningPIDs: pids, activeSpaces: spaceStates.mapValues(\.id),confirmedClosed: closed,serverWindowIDs: serverIDs,
                                     fullscreenSurfaces: surfaces, frontPID: frontPID,
                                     presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
-                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs())
+                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs(),needsAdmissionFollowup: self.admission.needsFollowup,
+                                    processLaunches: launches,scannedPIDs: requestedPIDs)
             DispatchQueue.main.async {
+                RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
+                    "scope":requestedPIDs == nil ? "full" : "applications","requestedPIDs":requestedPIDs.map(Array.init) ?? []],
+                    elapsed: ProcessInfo.processInfo.systemUptime-scanStarted)
                 self.updateObservers(apps.map(\.processIdentifier), windows: observed)
+                for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
+                self.contentBroker?.retain(retainedIdentities)
+                for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
+                    self.contentRetries.removeValue(forKey: id)?.cancel()
+                }
                 completion(result)
             }
         }
     }
 
-    private func updateObservers(_ pids: [Int32], windows: [(Int32, AXUIElement)]) {
-        for pid in Array(observers.keys) where !pids.contains(pid) {
-            if let o = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes) }
-            observedWindowIDs[pid] = nil
-        }
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        for pid in pids where observers[pid] == nil {
-            var observer: AXObserver?
-            if AXObserverCreate(pid, { _, _, _, ref in
-                guard let ref else { return }
-                Unmanaged<WindowService>.fromOpaque(ref).takeUnretainedValue().onEvent?()
-            }, &observer) == .success, let observer {
-                observers[pid] = observer
-                let e = AXUIElementCreateApplication(pid)
-                for name in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXApplicationHiddenNotification, kAXApplicationShownNotification] {
-                    AXObserverAddNotification(observer, e, name as CFString, context)
-                }
-                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    @MainActor func checkValidity(_ ids: [WindowIdentity]) {
+        guard !validityBusy, !ids.isEmpty else { return }
+        validityBusy = true
+        let enqueued = ProcessInfo.processInfo.systemUptime
+        queue.async {
+            let started = ProcessInfo.processInfo.systemUptime
+            let candidates = ids.filter { self.elements[$0] != nil }.sorted {
+                $0.pid == $1.pid ? $0.windowID < $1.windowID : $0.pid < $1.pid
             }
-        }
-        for (pid, e) in windows {
-            guard let observer = observers[pid], let id = PrivateWindowAPI.shared.id(e),
-                  !observedWindowIDs[pid,default: []].contains(id) else { continue }
-            observedWindowIDs[pid,default: []].insert(id)
-            for name in [kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
-                         kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification] {
-                AXObserverAddNotification(observer, e, name as CFString, context)
+            self.validityBackoff = self.validityBackoff.filter { ids.contains($0.key) }
+            var checked = 0, visited = 0, invalid = Set<WindowIdentity>()
+            while !candidates.isEmpty && visited < candidates.count && checked < 8 {
+                if ProcessInfo.processInfo.systemUptime-started >= 0.012 { break }
+                let id = candidates[self.validityCursor % candidates.count]
+                self.validityCursor = (self.validityCursor+1) % candidates.count; visited += 1
+                if let retry = self.validityBackoff[id], retry.until > started { continue }
+                guard let element = self.elements[id] else { continue }
+                // The serial worker owns this reference. Restore its normal
+                // timeout before allowing any scan or user action to run.
+                AXUIElementSetMessagingTimeout(element,0.025)
+                var value: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(element,kAXRoleAttribute as CFString,&value)
+                AXUIElementSetMessagingTimeout(element,0.18)
+                checked += 1
+                if error == .invalidUIElement {
+                    invalid.insert(id); self.validityBackoff[id] = nil
+                } else if error == .success { self.validityBackoff[id] = nil }
+                else {
+                    let failures = min(4,(self.validityBackoff[id]?.failures ?? 0)+1)
+                    self.validityBackoff[id] = (failures,started + min(4,pow(2,Double(failures-1))*0.5))
+                    RefreshDiagnostics.shared.record("validity.unknown",fields: ["pid":id.pid,"error":error.rawValue])
+                }
+            }
+            RefreshDiagnostics.shared.record("validity.batch",fields: ["checked":checked,"invalid":invalid.count,
+                "queueWait":started-enqueued],elapsed: ProcessInfo.processInfo.systemUptime-started)
+            DispatchQueue.main.async {
+                self.validityBusy = false
+                // A fresh application enumeration must confirm the missing
+                // identity; an invalid cached AX representation alone is not removal.
+                for id in invalid { self.emit(.init(.validation,window: id)) }
             }
         }
     }
 
+    // Capture asynchronously: unrelated windows and ordinary new windows can
+    // publish immediately. At most two system captures run concurrently.
+    private func enqueueContentCapture(_ id: WindowIdentity, token: UUID) {
+        DispatchQueue.main.async { self.startContentCapture(id,token: token) }
+    }
+    @MainActor private func startContentCapture(_ id: WindowIdentity, token: UUID) {
+        guard !contentStopped, contentAdmission.isCurrent(id,token: token) else { return }
+        contentRetries.removeValue(forKey: id)?.cancel()
+        if contentBroker == nil { contentBroker = ContentCaptureBroker() }
+        RefreshDiagnostics.shared.record("content.enqueued",fields: ["pid":id.pid,"window":id.windowID,"request":token.uuidString,
+            "queued":contentBroker!.waitingCount,"active":contentBroker!.activeCount])
+        contentBroker!.enqueue(id,token: token) { [weak self] evidence in
+            guard let self, self.contentAdmission.complete(id,token: token,evidence: evidence,now: ProcessInfo.processInfo.systemUptime) else { return }
+            if !self.contentAdmission.needsInspection(id) { self.emit(.init(.content,window: id)) }
+            else { self.scheduleContentRetry(id) }
+        }
+    }
+    @MainActor private func scheduleContentRetry(_ id: WindowIdentity) {
+        contentRetries.removeValue(forKey: id)?.cancel()
+        guard let next = contentAdmission.retryAt(id) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.retryContent(id) }
+        }
+        contentRetries[id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-ProcessInfo.processInfo.systemUptime),execute: work)
+    }
+    @MainActor private func retryContent(_ id: WindowIdentity) {
+        contentRetries[id] = nil
+        guard !contentStopped, contentAdmission.needsInspection(id), let app = NSRunningApplication(processIdentifier: id.pid),
+              ProcessLaunch.matches(id,app: app), !app.isHidden else { return }
+        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] ?? []
+        guard let row = rows.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid }),
+            (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true else { return }
+        RefreshDiagnostics.shared.record("content.retry",fields: ["pid":id.pid,"window":id.windowID])
+        let decision = contentAdmission.includes(id,suspect: true,onScreen: true,hidden: false,minimized: false,now: ProcessInfo.processInfo.systemUptime)
+        if let token = decision.request { startContentCapture(id,token: token) }
+        else if !decision.include { scheduleContentRetry(id) }
+    }
+    @MainActor func stopContentChecks() {
+        contentStopped = true
+        for work in contentRetries.values { work.cancel() }
+        contentRetries.removeAll(); contentAdmission.retain([]); contentBroker?.retain([])
+    }
+
+    private func updateObservers(_ pids: [Int32], windows: [(Int32, AXUIElement)]) {
+        for pid in Array(observers.keys) where !pids.contains(pid) {
+            forgetObserver(pid)
+        }
+        for pid in pids {
+            if let existing = observerGenerations[pid], let current = ProcessLaunch.kernelTime(pid), existing != current { forgetObserver(pid) }
+        }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for pid in pids where observers[pid] == nil {
+            guard let kernel = ProcessLaunch.kernelTime(pid) else { continue }
+            var observer: AXObserver?
+            let creation = AXObserverCreate(pid, { observer, _, notification, ref in
+                guard let ref else { return }
+                let service = Unmanaged<WindowService>.fromOpaque(ref).takeUnretainedValue()
+                guard let pid = service.observers.first(where: { CFEqual($0.value,observer) })?.key else { return }
+                guard service.observerGenerations[pid] == ProcessLaunch.kernelTime(pid) else { return }
+                let kind: InventoryEvent.Kind
+                switch notification as String {
+                case kAXWindowCreatedNotification: kind = .created
+                case kAXUIElementDestroyedNotification: kind = .destroyed
+                case kAXMovedNotification,kAXResizedNotification,kAXTitleChangedNotification: kind = .metadata
+                default: kind = .state
+                }
+                service.emit(.init(kind,pid: pid))
+            }, &observer)
+            RefreshDiagnostics.shared.record("observer.creation",fields: ["pid":pid,"error":creation.rawValue])
+            if creation == .success, let observer {
+                observers[pid] = observer
+                observerGenerations[pid] = kernel; observerTokens[pid] = UUID()
+                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+            }
+        }
+        for pid in pids {
+            guard let observer = observers[pid], let token = observerTokens[pid] else { continue }
+            let element = AXUIElementCreateApplication(pid)
+            for name in [kAXWindowCreatedNotification,kAXFocusedWindowChangedNotification,kAXApplicationHiddenNotification,kAXApplicationShownNotification] {
+                registerNotification(observer,element: element,pid: pid,id: 0,token: token,name: name)
+            }
+        }
+        for (pid, e) in windows {
+            guard let observer = observers[pid], let id = PrivateWindowAPI.shared.id(e) else { continue }
+            if let previous = observedWindows[pid]?[id], !CFEqual(previous.element,e) {
+                removeWindowObserver(pid: pid,id: id)
+            }
+            if observedWindows[pid]?[id] == nil { observedWindows[pid,default: [:]][id] = (e,UUID()) }
+            let token = observedWindows[pid]![id]!.token
+            for name in [kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
+                         kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification] {
+                registerNotification(observer,element: e,pid: pid,id: id,token: token,name: name)
+            }
+        }
+    }
+    private func registerNotification(_ observer: AXObserver, element: AXUIElement, pid: Int32, id: UInt32, token: UUID, name: String) {
+        let key = "\(pid):\(id):\(name)", now = ProcessInfo.processInfo.systemUptime
+        var slot = registrations[key].flatMap { $0.token == token ? $0 : nil } ?? (token,NotificationRegistration())
+        guard slot.1.shouldAttempt(now: now) else { return }
+        let error = AXObserverAddNotification(observer,element,name as CFString,Unmanaged.passUnretained(self).toOpaque())
+        let outcome: NotificationRegistration.Outcome = error == .success || error == .notificationAlreadyRegistered ? .registered :
+            (error == .notificationUnsupported ? .unsupported : .transientFailure)
+        slot.1.completed(outcome,now: now); registrations[key] = slot
+        RefreshDiagnostics.shared.record("observer.registration",fields: ["pid":pid,"window":id,"notification":name,
+            "error":error.rawValue,"attempt":slot.1.attempts,"retryAt":slot.1.nextAttempt ?? -1])
+        if slot.1.fastRetry, let next = slot.1.nextAttempt {
+            DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-now)) { [weak self] in
+                guard let self, self.registrations[key]?.token == token,
+                      self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
+                self.registerNotification(observer,element: element,pid: pid,id: id,token: token,name: name)
+            }
+        }
+    }
+    func observeApplicationEarly(_ pid: Int32) {
+        let ticket = UUID(), kernel = ProcessLaunch.kernelTime(pid)
+        updateObservers(Array(Set(observers.keys).union([pid])),windows: [])
+        startupTickets[pid] = ticket
+        for delay in [0.1,0.3,1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self] in
+                guard let self, self.startupTickets[pid] == ticket,
+                      NSRunningApplication(processIdentifier: pid)?.isTerminated == false,
+                      kernel == nil || kernel == ProcessLaunch.kernelTime(pid) else { return }
+                self.updateObservers(Array(Set(self.observers.keys).union([pid])),windows: [])
+                self.emit(.init(.launch,pid: pid))
+            }
+        }
+    }
+    func forgetObserver(_ pid: Int32) {
+        if let observer = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes) }
+        observedWindows[pid] = nil; observerGenerations[pid] = nil; observerTokens[pid] = nil; startupTickets[pid] = nil
+        registrations = registrations.filter { !$0.key.hasPrefix("\(pid):") }
+    }
+    private func removeWindowObserver(pid: Int32, id: UInt32) {
+        if let observer = observers[pid], let previous = observedWindows[pid]?[id] {
+            for name in [kAXUIElementDestroyedNotification,kAXWindowMiniaturizedNotification,kAXWindowDeminiaturizedNotification,kAXMovedNotification,kAXResizedNotification,kAXTitleChangedNotification] {
+                AXObserverRemoveNotification(observer,previous.element,name as CFString)
+            }
+        }
+        observedWindows[pid]?[id] = nil
+        registrations = registrations.filter { !$0.key.hasPrefix("\(pid):\(id):") }
+    }
+    func resetObservers() { for pid in Array(observers.keys) { forgetObserver(pid) } }
+
+    private func matchesProcess(_ identity: WindowIdentity) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated else { return false }
+        return processIdentities.matches(identity,kernel: ProcessLaunch.kernelTime(identity.pid)) ?? ProcessLaunch.matches(identity,app: app)
+    }
+    func validateProcess(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
+        queue.async {
+            let valid = self.matchesProcess(identity)
+            DispatchQueue.main.async { completion(valid) }
+        }
+    }
     private func resolve(_ identity: WindowIdentity) -> AXUIElement? {
-        guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated,
-              abs((app.launchDate?.timeIntervalSince1970 ?? 0) - identity.launched) < 0.01 else { return nil }
+        guard matchesProcess(identity) else { return nil }
         if let e = elements[identity], AX.frame(e) != nil { return e }
         let e = AXUIElementCreateApplication(identity.pid)
         AXUIElementSetMessagingTimeout(e, 0.3)
@@ -444,7 +686,10 @@ final class WindowService {
             }
             var ok = false
             if action == "minimize" {
-                ok = AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+                let accepted = AXUIElementSetAttributeValue(e, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+                guard accepted else { DispatchQueue.main.async { completion(false) }; return }
+                self.confirmMinimized(identity,attempts: 10,completion: completion)
+                return
             } else if action == "close" {
                 if let button = AX.element(e, kAXCloseButtonAttribute) { ok = AXUIElementPerformAction(button, kAXPressAction as CFString) == .success }
             } else {
@@ -456,6 +701,15 @@ final class WindowService {
             }
             DispatchQueue.main.async { completion(ok) }
         }
+    }
+
+    private func confirmMinimized(_ identity: WindowIdentity, attempts: Int, completion: @escaping (Bool) -> Void) {
+        // AX success acknowledges the request; some apps apply it asynchronously
+        // or refuse it. Report the actual state instead of a misleading success.
+        guard let element = resolve(identity) else { DispatchQueue.main.async { completion(false) }; return }
+        if AX.bool(element,kAXMinimizedAttribute) { DispatchQueue.main.async { completion(true) }; return }
+        guard attempts > 0 else { DispatchQueue.main.async { completion(false) }; return }
+        queue.asyncAfter(deadline: .now()+0.1) { self.confirmMinimized(identity,attempts: attempts-1,completion: completion) }
     }
 
     private func newWindowCommand(_ identity: WindowIdentity) -> AXUIElement? {

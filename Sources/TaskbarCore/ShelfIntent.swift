@@ -30,7 +30,7 @@ public struct ShelfIntent: Equatable, Sendable {
     public mutating func toggle(display id: UInt32) {
         guard lifecycle == .running else { return }
         let opening = !wantsVisible || display != id
-        if !occupied && opening { query = ""; folder = nil; page = rootPage; target = page; offset = Double(page); focus = rootFocus; searchOrigin = nil }
+        if opening { query = ""; folder = nil; rootPage = 0; rootFocus = nil; page = 0; target = 0; offset = 0; focus = nil; searchOrigin = nil }
         wantsVisible = opening; occupied = true; display = id; presentationEpoch &+= 1
         cancelPointer(); launch = nil
     }
@@ -66,14 +66,21 @@ public struct ShelfIntent: Equatable, Sendable {
         let bounds = gestureBounds(pages: pages)
         offset = min(bounds.upperBound,max(bounds.lowerBound,value))
     }
-    public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int) {
+    public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int, allowShortFlick: Bool = false) {
         guard gesture == token else { return }
         let distance = offset-Double(gestureStart)
         let destination: Int
         if cancelled { destination = gestureStart }
-        else if abs(velocity) >= 0.6 { destination = gestureStart+(velocity > 0 ? 1 : -1) }
-        else if abs(distance) >= 0.25 { destination = gestureStart+(distance > 0 ? 1 : -1) }
-        else { destination = gestureStart }
+        else {
+            let speed = velocity.isFinite ? min(6,max(-6,velocity)) : 0
+            // A pullback on this side of the origin cancels, rather than crossing
+            // the origin and committing the opposite page from velocity alone.
+            let reversing = distance*speed < 0 && abs(speed) >= 0.35
+            let projected = distance+speed*0.12
+            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.12, projected*distance > 0 {
+                destination = gestureStart+(distance > 0 ? 1 : -1)
+            } else { destination = gestureStart }
+        }
         navigate(to: destination,pages: pages,visual: offset)
     }
     public mutating func search(_ text: String) {
@@ -88,6 +95,16 @@ public struct ShelfIntent: Equatable, Sendable {
         cancelPointer(); rootPage = page; rootFocus = focus; folder = id; page = 0; target = 0; offset = 0; focus = nil
     }
     public mutating func back() { cancelPointer(); folder = nil; page = rootPage; target = page; offset = Double(page); focus = rootFocus }
+    /// Recover the original scope only if no newer presentation superseded launch.
+    @discardableResult public mutating func restoreFailedLaunch(_ snapshot: Self, epoch: UInt64) -> Bool {
+        guard lifecycle == .running, generation == snapshot.generation,
+              presentationEpoch == epoch, !wantsVisible else { return false }
+        let nextPresentation = presentationEpoch &+ 1, nextNavigation = navigationEpoch
+        self = snapshot
+        presentationEpoch = nextPresentation; navigationEpoch = nextNavigation
+        cancelPointer(); launch = nil; wantsVisible = true; occupied = true
+        return true
+    }
     public mutating func beginLaunch() -> UUID? { guard wantsVisible, launch == nil else { return nil }; let id = UUID(); launch = id; return id }
     public mutating func finishLaunch(_ id: UUID) -> Bool { guard launch == id, wantsVisible else { return false }; launch = nil; return true }
 }

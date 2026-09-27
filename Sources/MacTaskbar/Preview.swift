@@ -180,23 +180,39 @@ final class PreviewCard: NSView {
 
 // Keep material masking and the viewport aligned while a reused popup resizes.
 private final class PreviewChrome: NSView {
+    // Reserve transparent pixels for a soft compositor shadow. The native
+    // NSWindow shadow also adds a sharp rim on current macOS versions.
+    static let shadowInset: CGFloat = 32
+    private let shadowBacking = NSView()
+    private let softShadow = CALayer()
     let scroll = NSScrollView()
     private let surface = MaterialSurface()
-    private let edge = SoftEdgeView()
-    private let style: TaskbarStyle
     init(frame: NSRect, style: TaskbarStyle) {
-        self.style = style
         super.init(frame: frame)
         surface.tintColor = style.tintColor
+        shadowBacking.wantsLayer = true
+        shadowBacking.layer?.addSublayer(softShadow)
+        shadowBacking.setAccessibilityElement(false)
+        softShadow.shadowColor = NSColor(srgbRed:0,green:0,blue:0,alpha:1).cgColor
+        softShadow.shadowOpacity = style.dark ? 0.22 : 0.16
+        softShadow.shadowRadius = 12; softShadow.shadowOffset = CGSize(width:0,height:-3)
+        softShadow.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0, *) { softShadow.preferredDynamicRange = .standard }
         scroll.drawsBackground = false; scroll.autohidesScrollers = true
-        addSubview(surface); addSubview(scroll); addSubview(edge)
+        scroll.borderType = .noBorder
+        addSubview(shadowBacking); addSubview(surface); addSubview(scroll)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        surface.frame = bounds; surface.setShape(radius: 24)
-        scroll.frame = bounds.insetBy(dx: 4,dy: 4)
-        edge.update(size: bounds.size,radius: 24,continuous: true,dark: style.dark,scale: window?.backingScaleFactor ?? 2)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let plate = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset)
+        shadowBacking.frame = bounds
+        softShadow.frame = shadowBacking.bounds
+        softShadow.shadowPath = CGPath(roundedRect:plate,cornerWidth:24,cornerHeight:24,transform:nil)
+        surface.frame = plate; surface.setShape(radius: 24)
+        scroll.frame = plate.insetBy(dx: 4,dy: 4)
+        CATransaction.commit()
     }
 }
 
@@ -205,41 +221,25 @@ private final class PreviewChrome: NSView {
     private(set) var cards: [PreviewCard] = []
     private var retiring: [NSPanel] = []
     private var generation = UUID()
-    private var motions: [Int:Timer] = [:]
+    private var motions: [Int:PanelMotion] = [:]
     private(set) var isPresenting = false
     private(set) var isDismissing = false
     private(set) var isSwitching = false
     private var displayID: UInt32?
 
     private func cancelMotion(_ panel: NSPanel) {
-        motions.removeValue(forKey: panel.windowNumber)?.invalidate()
+        motions.removeValue(forKey: panel.windowNumber)?.cancel()
     }
     private func animate(_ panel: NSPanel, to frame: NSRect, alpha: CGFloat, duration: Double,
                          opening: Bool, completion: @escaping () -> Void) {
         cancelMotion(panel)
-        let startFrame = panel.frame, startAlpha = panel.alphaValue, started = CACurrentMediaTime()
         let number = panel.windowNumber
-        // Drive both properties together and invalidate before ordering out. This
-        // also reverses an unfinished opening from its actual presentation state.
-        let timer = Timer(timeInterval: 1.0/120,repeats: true) { [weak self,weak panel] timer in
-            MainActor.assumeIsolated {
-                guard let self, let panel else { timer.invalidate(); return }
-                let t = min(1,(CACurrentMediaTime()-started)/duration)
-                let eased = opening ? 1-pow(1-t,3) : t*t
-                panel.alphaValue = startAlpha+(alpha-startAlpha)*eased
-                panel.setFrame(NSRect(x: startFrame.minX+(frame.minX-startFrame.minX)*eased,
-                                      y: startFrame.minY+(frame.minY-startFrame.minY)*eased,
-                                      width: startFrame.width+(frame.width-startFrame.width)*eased,
-                                      height: startFrame.height+(frame.height-startFrame.height)*eased),display: true)
-                panel.contentView?.needsLayout = true
-                panel.contentView?.layoutSubtreeIfNeeded()
-                if t >= 1 {
-                    timer.invalidate(); self.motions[number] = nil; completion()
-                }
-            }
+        let timing = opening ? CAMediaTimingFunction(controlPoints:1.0/3,1,2.0/3,1) : CAMediaTimingFunction(controlPoints:1.0/3,0,2.0/3,1.0/3)
+        motions[number] = PanelMotion(panel:panel,to:frame,alpha:alpha,duration:duration,timing:timing) { [weak self] in
+            self?.motions[number] = nil; completion()
         }
-        motions[number] = timer; RunLoop.main.add(timer,forMode: .common)
     }
+
     func hide(animated: Bool = true) {
         generation = UUID(); isPresenting = false; isSwitching = false
         if !animated {
@@ -247,8 +247,8 @@ private final class PreviewChrome: NSView {
             retiring.removeAll(); isDismissing = false
         }
         guard let old = panel else { return }
-        panel = nil; cards = []; old.ignoresMouseEvents = true
-        cancelMotion(old)
+        panel = nil; cards = []; cancelMotion(old)
+        old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
         retiring.append(old); isDismissing = true
         animate(old,to: old.frame.offsetBy(dx: 0,dy: -8),alpha: 0,duration: 0.16,opening: false) { [weak self] in
@@ -267,9 +267,14 @@ private final class PreviewChrome: NSView {
         isDismissing = !retiring.isEmpty
     }
     func containsInteraction(at point: NSPoint, on display: UInt32) -> Bool {
-        displayID == display && panel?.isVisible == true && panel!.frame.insetBy(dx: -8,dy: -12).contains(point)
+        displayID == display && panel?.isVisible == true && visibleFrame?.insetBy(dx: -8,dy: -12).contains(point) == true
     }
-    var containsMouse: Bool { panel?.frame.contains(NSEvent.mouseLocation) ?? false }
+    private var visibleFrame: NSRect? {
+        guard let panel else { return nil }
+        return (motions[panel.windowNumber]?.visibleFrame ?? panel.frame)
+            .insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
+    }
+    var containsMouse: Bool { visibleFrame?.contains(NSEvent.mouseLocation) ?? false }
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -293,12 +298,13 @@ private final class PreviewChrome: NSView {
                                    availableHeight: screen.visibleFrame.height-80)
         let width = layout.size.width
         let height = min(layout.size.height,screen.visibleFrame.height-80)
-        let finalFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8),
+        let plateFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8),
                                 y: min(anchor.maxY+8,screen.frame.maxY-height-8),width: width,height: height)
+        let finalFrame = plateFrame.insetBy(dx:-PreviewChrome.shadowInset,dy:-PreviewChrome.shadowInset)
         let p = existing ?? NSPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = "Window previews"; p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
         p.appearance = style.appearance; p.animationBehavior = .none
-        p.hasShadow = true; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
+        p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
         let chrome = PreviewChrome(frame: NSRect(origin: .zero,size: p.frame.size),style: style)
         chrome.identifier = NSUserInterfaceItemIdentifier("preview-content"); p.contentView = chrome
         chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded()

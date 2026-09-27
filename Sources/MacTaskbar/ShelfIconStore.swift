@@ -20,6 +20,18 @@ struct ShelfIconStore: Sendable {
             kCGImageSourceThumbnailMaxPixelSize:key.pixels,kCGImageSourceShouldCacheImmediately:true]
         return CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary)
     }
+    /// Only known, hash-named entries in this disposable cache are removed.
+    /// The queue invokes this at a worker barrier, so it cannot race load/save.
+    func prune(retaining ids: Set<String>) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory,includingPropertiesForKeys: nil) else { return }
+        for url in files where url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let key = try? JSONDecoder().decode(ArtworkQueue.Key.self,from: data),
+                  !ids.contains(key.id), url.lastPathComponent == file(key.id,extension: "json").lastPathComponent else { continue }
+            try? FileManager.default.removeItem(at: file(key.id,extension: "png"))
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
     func save(_ image: CGImage, key: ArtworkQueue.Key) {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data,"public.png" as CFString,1,nil) else { return }

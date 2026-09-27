@@ -90,9 +90,11 @@ final class TaskbarIconCacheTests: XCTestCase {
         button.applyStyle(style)
         XCTAssertEqual(surface.label.stringValue,"↓ Second")
         XCTAssertTrue(surface.iconView.image === icon)
-        XCTAssertEqual(surface.iconView.frame.width,20)
+        // S uses a 40-point logical surface at 0.8 scale; artwork fills 80%.
+        XCTAssertEqual(surface.iconView.frame.width,32)
+        XCTAssertEqual(surface.iconView.frame.width*style.size.scale,25.6,accuracy:0.001)
         XCTAssertEqual(surface.frame.width,260)
-        XCTAssertEqual(surface.label.font,NSFont.systemFont(ofSize: 12,weight: .semibold))
+        XCTAssertEqual(surface.label.font,NSFont.systemFont(ofSize: 15,weight: .semibold))
         button.compactContent = true; button.applyStyle(style)
         XCTAssertTrue(surface.label.isHidden)
     }

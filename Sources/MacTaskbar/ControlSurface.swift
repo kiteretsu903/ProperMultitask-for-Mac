@@ -1,33 +1,104 @@
 import AppKit
 
-// Shared standard-material surface for capsules and preview panels. No Glass/EDR effects.
-final class MaterialSurface: NSVisualEffectView {
-    private let tint = NSView()
+// Native blur is a passive backing. App-drawn color is a separate, non-vibrant
+// SDR sibling, so material vibrancy cannot alter the configured overlay.
+private final class PassiveBlurView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+final class SDROverlayView: NSView {
+    override var allowsVibrancy: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+final class MaterialSurface: NSView {
+    private let blur = PassiveBlurView()
+    let overlay = SDROverlayView()
     private var maskSize = CGSize.zero
     private var maskRadius: CGFloat = -1
     private var maskContinuous = true
+    private var templateMask = false
+    private var clipsExpandedBackdrop = false
+    private var concentricArtworkFraction: CGFloat?
+    override var allowsVibrancy: Bool { false }
+    var material: NSVisualEffectView.Material {
+        get { blur.material }
+        set { blur.material = newValue }
+    }
+    var maskImage: NSImage? { blur.maskImage }
+    var blendingMode: NSVisualEffectView.BlendingMode { blur.blendingMode }
+    // A window warp samples the surroundings outside the visual material mask.
+    // Keep that same sampling extent at rest, then clip the finished blur on
+    // this parent. Otherwise removing the warp brightens the bottom in one frame.
+    var backdropSamplingOutset: CGFloat = 0 {
+        didSet { if oldValue != backdropSamplingOutset { maskSize = .zero } }
+    }
+    var backdropVisible: Bool { !blur.isHidden }
+    func setBackdropVisible(_ visible: Bool) { blur.isHidden = !visible }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        material = .menu; state = .active; blendingMode = .behindWindow
-        tint.wantsLayer = true; tint.frame = bounds
-        tint.autoresizingMask = [.width,.height]; addSubview(tint)
+        blur.material = .menu; blur.state = .active; blur.blendingMode = .behindWindow
+        for view in [blur,overlay] {
+            view.frame = bounds; view.autoresizingMask = [.width,.height]
+            view.setAccessibilityElement(false); addSubview(view)
+        }
+        overlay.wantsLayer = true
+        overlay.layer?.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0, *) { overlay.layer?.preferredDynamicRange = .standard }
     }
     required init?(coder: NSCoder) { fatalError() }
-    var tintColor = NSColor.clear {
-        didSet { tint.layer?.backgroundColor = tintColor.cgColor }
-    }
-    func setShape(radius: CGFloat, continuous: Bool = true) {
-        guard bounds.size != maskSize || radius != maskRadius || continuous != maskContinuous else { return }
-        maskSize = bounds.size; maskRadius = radius; maskContinuous = continuous
-        tint.layer?.cornerRadius = radius
-        tint.layer?.cornerCurve = continuous ? .continuous : .circular
-        maskImage = NSImage(size: bounds.size,flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let shape = CALayer(); shape.frame = rect; shape.backgroundColor = NSColor.white.cgColor
-            shape.cornerRadius = radius; shape.cornerCurve = continuous ? .continuous : .circular
-            shape.render(in: context)
-            return true
+    // Only the drawn overlay is range-limited. HDR from other windows can
+    // remain visible through native blur and the antialiased outer boundary.
+    var tintColor: NSColor {
+        get { storedTint }
+        set {
+            let rgb = newValue.usingColorSpace(.sRGB) ?? .clear
+            func bounded(_ value: CGFloat) -> CGFloat { value.isFinite ? min(1,max(0,value)) : 0 }
+            storedTint = NSColor(srgbRed: bounded(rgb.redComponent),green: bounded(rgb.greenComponent),
+                                 blue: bounded(rgb.blueComponent),alpha: bounded(rgb.alphaComponent))
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            overlay.layer?.backgroundColor = storedTint.cgColor
+            CATransaction.commit()
         }
+    }
+    private var storedTint = NSColor.clear
+    func setShape(radius: CGFloat, continuous: Bool = true, template: Bool = false, concentricArtworkFraction: CGFloat? = nil) {
+        guard bounds.size != maskSize || radius != maskRadius || continuous != maskContinuous || template != templateMask || concentricArtworkFraction != self.concentricArtworkFraction else { return }
+        maskSize = bounds.size; maskRadius = radius; maskContinuous = continuous; templateMask = template
+        self.concentricArtworkFraction = concentricArtworkFraction
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let outset = max(0,backdropSamplingOutset)
+        blur.frame = bounds.insetBy(dx:-outset,dy:-outset); overlay.frame = bounds
+        overlay.layer?.mask = concentricArtworkFraction.map { ConcentricCapsule.mask(in: bounds,artworkFraction: $0) }
+            ?? (template ? TemplateCapsule.mask(in: bounds) : nil)
+        overlay.layer?.cornerRadius = template || concentricArtworkFraction != nil ? 0 : radius
+        overlay.layer?.cornerCurve = continuous ? .continuous : .circular
+        if outset > 0 {
+            wantsLayer = true
+            layer?.cornerRadius = radius; layer?.cornerCurve = continuous ? .continuous : .circular
+            layer?.masksToBounds = true
+            clipsExpandedBackdrop = true
+            blur.maskImage = nil
+        } else {
+            if clipsExpandedBackdrop {
+                layer?.cornerRadius = 0; layer?.masksToBounds = false
+                clipsExpandedBackdrop = false
+            }
+            blur.maskImage = NSImage(size: bounds.size,flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                if let fraction = concentricArtworkFraction {
+                    ConcentricCapsule.draw(in: rect,artworkFraction: fraction,context: context)
+                    return true
+                }
+                if template {
+                    context.addPath(TemplateCapsule.path(in: rect)); context.setFillColor(NSColor.white.cgColor); context.fillPath()
+                    return true
+                }
+                let shape = CALayer(); shape.frame = rect; shape.backgroundColor = NSColor.white.cgColor
+                shape.cornerRadius = radius; shape.cornerCurve = continuous ? .continuous : .circular
+                shape.render(in: context)
+                return true
+            }
+        }
+        CATransaction.commit()
     }
 }
 
@@ -38,6 +109,8 @@ final class SoftEdgeView: NSView {
     private let ring = CALayer()
     private let fade = CAGradientLayer()
     private let fadeRing = CALayer()
+    private let templateRing = CAShapeLayer()
+    private let templateFade = CAShapeLayer()
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         edge.startPoint = CGPoint(x: 0,y: 0); edge.endPoint = CGPoint(x: 0,y: 1)
@@ -51,7 +124,7 @@ final class SoftEdgeView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    func update(size: CGSize, radius: CGFloat, continuous: Bool, dark: Bool, scale: CGFloat) {
+    func update(size: CGSize, radius: CGFloat, continuous: Bool, dark: Bool, scale: CGFloat, template: Bool = false) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         frame = NSRect(origin: .zero,size: size); edge.frame = bounds
         let pixel = 1/max(1,scale)
@@ -65,13 +138,20 @@ final class SoftEdgeView: NSView {
         let strengths = [0.07,0.06,0.06]
         edge.colors = strengths.map { ink.withAlphaComponent(min(1,$0*contrast)).cgColor }
         // One physical pixel of lighter coverage outside the rim softens its
-        // transition into the existing shadow without darkening the core stroke.
+        // transition without darkening the core stroke.
         fade.frame = bounds.insetBy(dx: -pixel,dy: -pixel)
         fade.contentsScale = scale; fadeRing.contentsScale = scale
         fadeRing.frame = fade.bounds; fadeRing.cornerRadius = radius+pixel
         fadeRing.cornerCurve = continuous ? .continuous : .circular
         fadeRing.borderWidth = pixel
         fade.colors = strengths.map { ink.withAlphaComponent(min(1,$0*0.35*contrast)).cgColor }
+        if template {
+            templateRing.path = TemplateCapsule.path(in: bounds.insetBy(dx: width/2,dy: width/2))
+            templateRing.fillColor = nil; templateRing.strokeColor = NSColor.white.cgColor; templateRing.lineWidth = width
+            templateFade.path = TemplateCapsule.path(in: fade.bounds.insetBy(dx: pixel/2,dy: pixel/2))
+            templateFade.fillColor = nil; templateFade.strokeColor = NSColor.white.cgColor; templateFade.lineWidth = pixel
+            edge.mask = templateRing; fade.mask = templateFade
+        } else { edge.mask = ring; fade.mask = fadeRing }
         CATransaction.commit()
     }
 }
@@ -83,7 +163,8 @@ private final class AppIconView: NSImageView {
 
 // Draw the count at its measured width, without NSTextField cell insets clipping digits.
 final class WindowCountView: NSView {
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 11,weight: .semibold)
+    var fontScale: CGFloat = 1 { didSet { needsDisplay = true } }
+    private static func font(_ scale: CGFloat) -> NSFont { .monospacedDigitSystemFont(ofSize: 11 * scale,weight: .semibold) }
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -92,8 +173,8 @@ final class WindowCountView: NSView {
     var count = 1 { didSet { needsDisplay = true } }
     var textColor = NSColor.labelColor { didSet { needsDisplay = true } }
     override var allowsVibrancy: Bool { false }
-    static func width(for count: Int) -> CGFloat {
-        max(16,ceil((String(count) as NSString).size(withAttributes: [.font: font]).width) + 6)
+    static func width(for count: Int, fontScale: CGFloat = 1) -> CGFloat {
+        max(16,ceil((String(count) as NSString).size(withAttributes: [.font: font(fontScale)]).width) + 6)
     }
     func updateBorder(outerRadius: CGFloat, outerHeight: CGFloat, circular: Bool, dark: Bool) {
         guard let border = layer else { return }
@@ -111,7 +192,7 @@ final class WindowCountView: NSView {
         CATransaction.commit()
     }
     override func draw(_ dirtyRect: NSRect) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font,.foregroundColor: textColor]
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.font(fontScale),.foregroundColor: textColor]
         let text = String(count) as NSString
         let size = text.size(withAttributes: attributes)
         text.draw(at: NSPoint(x: (bounds.width-size.width)/2,y: (bounds.height-size.height)/2),withAttributes: attributes)
@@ -129,6 +210,8 @@ final class ControlSurface: NSView {
         let merged: Bool
         let compact: Bool
         let roundedSquare: Bool
+        let fillsControlWithIcon: Bool
+        let isLaunchpadGrid: Bool
         let selected: Bool
         let parked: Bool
         let hovered: Bool
@@ -146,6 +229,7 @@ final class ControlSurface: NSView {
     private let softShadow = CALayer()
     private let surfaceOverlay = NSView()
     private var frost: MaterialSurface?
+    private var floatingSurface: MaterialSurface?
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         clipsToBounds = false
@@ -153,6 +237,8 @@ final class ControlSurface: NSView {
         surfaceOverlay.wantsLayer = true
         surfaceOverlay.layer?.addSublayer(fill)
         iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.wantsLayer = true
+        iconView.layer?.shadowOpacity = 0
         label.lineBreakMode = .byTruncatingTail; label.maximumNumberOfLines = 1
         addSubview(surfaceOverlay); addSubview(iconView); addSubview(label); addSubview(windowCount)
         windowCount.setAccessibilityElement(false)
@@ -160,7 +246,10 @@ final class ControlSurface: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    var usesNativeFrost: Bool { frost?.material == .menu && frost?.maskImage != nil }
+    var usesNativeFrost: Bool {
+        let surface = floatingSurface ?? frost
+        return surface?.material == .hudWindow && surface?.maskImage != nil
+    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance(); contentState = nil
     }
@@ -168,7 +257,7 @@ final class ControlSurface: NSView {
         let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let state = ContentState(bounds: button.bounds,style: button.style,
             icon: button.icon.map(ObjectIdentifier.init),template: button.icon?.isTemplate == true,
-            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,
+            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,fillsControlWithIcon: button.fillsControlWithIcon,isLaunchpadGrid: button.isLaunchpadGrid,
             selected: button.selected,parked: button.parked,hovered: button.hovered,pressed: button.isHighlighted,
             scale: backingScale,contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             accent: NSColor.controlAccentColor.cgColor)
@@ -180,57 +269,87 @@ final class ControlSurface: NSView {
         let radius = style.layout.cornerRadius(for: bounds.size,roundedSquare: button.roundedSquare)
         appearance = style.appearance
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        softShadow.frame = bounds; softShadow.isHidden = style.shadowOpacity == 0
-        softShadow.shadowPath = CGPath(roundedRect: bounds,cornerWidth: radius,cornerHeight: radius,transform: nil)
+        let useFloatingMaterial = style.layout.isFloating
+        let edgeIcon = style.edgeToEdgeAppIcons && !button.text.isEmpty && !button.isLaunchpadGrid
+        softShadow.frame = bounds; softShadow.isHidden = useFloatingMaterial || style.shadowOpacity == 0
+        softShadow.shadowPath = TemplateCapsule.path(in: bounds)
         softShadow.shadowColor = NSColor.black.cgColor
         softShadow.shadowOpacity = style.shadowOpacity
         softShadow.shadowRadius = 5.5; softShadow.shadowOffset = CGSize(width: 0,height: -1.5)
         surfaceOverlay.frame = bounds
-        surfaceOverlay.layer?.cornerRadius = radius
+        surfaceOverlay.layer?.cornerRadius = 0
+        surfaceOverlay.layer?.mask = TemplateCapsule.mask(in: bounds)
         surfaceOverlay.layer?.cornerCurve = circular ? .circular : .continuous
-        fill.frame = bounds; fill.cornerRadius = radius
+        fill.frame = bounds; fill.cornerRadius = 0
         fill.cornerCurve = circular ? .circular : .continuous
         fill.backgroundColor = style.interactionFill(selected: button.selected,pressed: button.isHighlighted,hovered: button.hovered).cgColor
         CATransaction.commit()
-        if let material = style.controlMaterial {
+        if useFloatingMaterial {
+            frost?.removeFromSuperview(); frost = nil
+            if floatingSurface == nil {
+                let surface = MaterialSurface(frame: bounds)
+                addSubview(surface,positioned: .below,relativeTo: surfaceOverlay)
+                floatingSurface = surface
+            }
+            floatingSurface?.material = style.controlMaterial ?? .hudWindow
+            floatingSurface?.frame = bounds
+            floatingSurface?.tintColor = style.controlTint
+            floatingSurface?.setShape(radius: 0,concentricArtworkFraction:
+                edgeIcon ? 1 : ConcentricCapsule.paddedArtworkFraction)
+        } else if let material = style.controlMaterial {
+            floatingSurface?.removeFromSuperview(); floatingSurface = nil
             if frost == nil {
                 let surface = MaterialSurface(frame: bounds)
                 addSubview(surface,positioned: .below,relativeTo: surfaceOverlay); frost = surface
             }
             frost?.material = material; frost?.tintColor = style.controlTint
-            frost?.frame = bounds; frost?.setShape(radius: radius,continuous: !circular)
+            frost?.frame = bounds; frost?.setShape(radius: radius,continuous: !circular,template: true)
         } else {
             frost?.removeFromSuperview(); frost = nil
         }
         edge.update(size: bounds.size,radius: radius,continuous: !circular,dark: style.dark,
-                    scale: backingScale)
-        iconView.image = button.icon
-        iconView.contentTintColor = button.icon?.isTemplate == true ? (button.isHighlighted ? .controlAccentColor : .labelColor) : nil
+                    scale: backingScale,template: true)
+        iconView.imageScaling = edgeIcon ? .scaleAxesIndependently : .scaleProportionallyUpOrDown
+        iconView.image = edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon
+        iconView.contentTintColor = button.isLaunchpadGrid ? (style.dark ? .white : .black) : (button.icon?.isTemplate == true ? (button.isHighlighted ? .controlAccentColor : .labelColor) : nil)
         let showsTitle = !button.compactContent && !button.text.isEmpty
         let hasCount = button.count > 1
         let title = showsTitle ? (button.parked ? "↓ " : "") + button.text : ""
         label.stringValue = title
-        label.font = .systemFont(ofSize: 12,weight: button.selected ? .semibold : .medium)
+        label.font = .systemFont(ofSize: 12 * style.size.textCompensation,weight: button.selected ? .semibold : .medium)
         label.textColor = button.parked ? .secondaryLabelColor : (button.selected || button.isHighlighted ? .controlAccentColor : .labelColor)
         label.isHidden = title.isEmpty
+        windowCount.fontScale = style.size.textCompensation
         windowCount.count = button.count
         windowCount.isHidden = !hasCount
-        let countWidth = hasCount ? WindowCountView.width(for: button.count) : 0
-        let iconSize: CGFloat = button.isMergedApp || hasCount ? 20 : 16
+        let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
+        let iconSize = bounds.height * (button.isLaunchpadGrid ? 0.65 : (edgeIcon ? 1 : 0.8))
+        let iconInset = edgeIcon ? 0 : bounds.height * 0.1
         if showsTitle {
             // Center the native text cell itself; a fixed taller frame leaves
             // its top-aligned text visually above the icon and count badge.
             let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
-            iconView.frame = NSRect(x: 10,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
-            let titleX = 16 + iconSize
+            iconView.frame = NSRect(x: iconInset,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
+            let titleX = iconInset + iconSize + 6
             label.frame = NSRect(x: titleX,y: (bounds.height-titleHeight)/2,width: max(0,bounds.width-titleX-10-countWidth-(countWidth > 0 ? 8 : 0)),height: titleHeight)
             windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         } else {
             let width = iconSize + (hasCount ? 6 + countWidth : 0)
-            let x = (bounds.width-width)/2
+            let x = button.text.isEmpty ? (bounds.width-width)/2 : iconInset
             iconView.frame = NSRect(x: x,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
             windowCount.frame = NSRect(x: x+iconSize+6,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         }
+        if button.fillsControlWithIcon {
+            iconView.frame = bounds
+            iconView.layer?.mask = TemplateCapsule.mask(in: iconView.bounds)
+            label.isHidden = true; windowCount.isHidden = true
+        } else if edgeIcon {
+            iconView.layer?.mask = TemplateCapsule.mask(in: bounds)
+        } else { iconView.layer?.mask = nil }
+        frost?.isHidden = button.fillsControlWithIcon
+        edge.isHidden = useFloatingMaterial || button.fillsControlWithIcon
+        surfaceOverlay.isHidden = useFloatingMaterial
+        floatingSurface?.isHidden = button.fillsControlWithIcon
         windowCount.updateBorder(outerRadius: radius,outerHeight: bounds.height,circular: circular,dark: style.dark)
         contentState = state
     }

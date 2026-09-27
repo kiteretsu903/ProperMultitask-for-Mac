@@ -30,16 +30,61 @@ final class ShelfSearchSettingsTests: XCTestCase {
         XCTAssertTrue(canvas.search.accessibilityPerformPress())
         XCTAssertTrue(editor.revealsCaret,"Assistive selection is explicit focus too")
     }
+    @MainActor func testBorderlessNativeSearchEditorDoesNotOverlapItsButtons() throws {
+        _ = NSApplication.shared
+        let panel = ShelfPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:panel.frame); panel.contentView = canvas
+        defer { panel.makeFirstResponder(nil);panel.contentView = nil }
+        canvas.layoutSubtreeIfNeeded();canvas.focusSearch()
+        let editor = try XCTUnwrap(canvas.search.currentEditor())
+        editor.insertText("Safari")
+        let rect = editor.convert(editor.bounds,to:canvas.search)
+        XCTAssertGreaterThanOrEqual(rect.minX,canvas.search.searchButtonBounds.maxX)
+        XCTAssertLessThanOrEqual(rect.maxX,canvas.search.cancelButtonBounds.minX)
+    }
     @MainActor func testSettingsControlSitsBesideSearchAndInvokesExistingAction() {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 1000,height: 720))
         var opened = 0; canvas.openSettings = { opened += 1 }
         canvas.layoutSubtreeIfNeeded()
-        XCTAssertEqual(canvas.search.frame.midX,canvas.bounds.midX)
-        XCTAssertEqual(canvas.settingsButton.frame.minX,canvas.search.frame.maxX+8)
-        XCTAssertEqual(canvas.settingsButton.frame.midY,canvas.search.frame.midY)
+        let searchFrame = canvas.searchSurface?.frame ?? canvas.search.frame
+        XCTAssertEqual(searchFrame.midX,canvas.bounds.midX)
+        XCTAssertEqual(canvas.settingsButton.frame.minX,searchFrame.maxX+8)
+        XCTAssertEqual(canvas.settingsButton.frame.midY,searchFrame.midY)
         XCTAssertTrue(canvas.bounds.contains(canvas.settingsButton.frame))
         canvas.settingsButton.performClick(nil)
         XCTAssertEqual(opened,1)
     }
+    @MainActor func testFolderSearchReturnKeepsVisiblePageAfterDeferredCollectionLayout() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 1000,height: 720))
+        let panel = ShelfPanel(contentRect: canvas.frame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+        panel.contentView = canvas
+        defer { panel.contentView = nil }
+        let apps = (0..<96).map { ShelfTileContent(id: "app-\($0)",name: "App \($0)",detail: "",folder: false,available: true) }
+        for _ in 0..<20 {
+            canvas.project(apps,scope: "folder",title: "Folder",searching: false,selection: nil)
+            XCTAssertEqual(canvas.pages,(apps.count+canvas.capacity-1)/canvas.capacity)
+            let secondPageIndex = canvas.pageLayout.indices(on:1)[0]
+            canvas.settledPage = 1; canvas.targetPage = 1; canvas.setOffset(1)
+            canvas.project(Array(apps.prefix(2)),scope: "folder",title: "Folder",searching: true,selection: nil)
+            canvas.settledPage = 0; canvas.targetPage = 0; canvas.setOffset(0)
+            canvas.project(apps,scope: "folder",title: "Folder",searching: false,selection: apps[secondPageIndex].id)
+            canvas.settledPage = 1; canvas.targetPage = 1; canvas.setOffset(1); canvas.updatePages()
+            // Inject the late clip reset observed after replacing the document
+            // view. Navigation state is intentionally left on page two.
+            canvas.scroll.contentView.scroll(to: .zero)
+            canvas.collection.needsLayout = true
+            canvas.collection.layoutSubtreeIfNeeded()
+            canvas.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+            XCTAssertEqual(canvas.scroll.contentView.bounds.minX,canvas.pageLayout.width,accuracy: 0.5)
+            let visible = canvas.collection.visibleRect
+            let secondPage = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: secondPageIndex,section: 0)))
+            let firstPage = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 0,section: 0)))
+            XCTAssertTrue(visible.intersects(secondPage.frame))
+            XCTAssertFalse(visible.intersects(firstPage.frame))
+        }
+    }
+
 }

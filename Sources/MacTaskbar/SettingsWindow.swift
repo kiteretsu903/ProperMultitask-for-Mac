@@ -20,28 +20,31 @@ import TaskbarCore
     let groupToggle = NSButton(checkboxWithTitle: "Group items by app",target: nil,action: nil)
     let mergeMode = NSSegmentedControl(labels: AppMergeMode.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
     let mergedNameToggle = NSButton(checkboxWithTitle: "Show app name on merged items",target: nil,action: nil)
+    let edgeIconsToggle = NSButton(checkboxWithTitle: "App icons fill capsule height (100%)",target: nil,action: nil)
     let previewToggle = NSButton(checkboxWithTitle: "Show window previews on hover",target: nil,action: nil)
     let animationToggle = NSButton(checkboxWithTitle: "Animate windows into the taskbar using corner hiding",target: nil,action: nil)
     let theme = NSPopUpButton()
     let opacity = NSSlider(value: 0,minValue: 0,maxValue: 100,target: nil,action: nil)
-    let effect = NSSegmentedControl(labels: TaskbarEffect.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
     let alignment = NSSegmentedControl(labels: ["Left","Center"],trackingMode: .selectOne,target: nil,action: nil)
     let layoutLabel = NSTextField(labelWithString: "Layout")
     let layout = NSSegmentedControl(labels: TaskbarLayout.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
     let barSize = NSSegmentedControl(labels: TaskbarSize.allCases.map(\.title),trackingMode: .selectOne,target: nil,action: nil)
     let buttonWidth = NSSlider(value: 164,minValue: Settings.buttonWidthRange.lowerBound,maxValue: Settings.buttonWidthRange.upperBound,target: nil,action: nil)
     let floatingGap = NSSlider(value: TaskbarSpacing.defaultGap,minValue: 0,maxValue: 24,target: nil,action: nil)
-    let floatingGapAmount = NSTextField(labelWithString: "3 pt")
+    let floatingGapAmount = NSTextField(labelWithString: "1 pt")
     let capsuleGap = NSSlider(value: TaskbarSpacing.defaultCapsuleGap,minValue: 0,maxValue: TaskbarSpacing.maximumCapsuleGap,target: nil,action: nil)
     let capsuleGapAmount = NSTextField(labelWithString: "5 pt")
     let previewHeight = NSSlider(value: PreviewLayout.defaultHeight,minValue: PreviewLayout.heightRange.lowerBound,maxValue: PreviewLayout.heightRange.upperBound,target: nil,action: nil)
+    let previewShowDelay = NSSlider(value: 100,minValue: 0,maxValue: 1500,target: nil,action: nil)
+    let previewHideDelay = NSSlider(value: 100,minValue: 0,maxValue: 1500,target: nil,action: nil)
+    let previewShowAmount = NSTextField(labelWithString: "100 ms")
+    let previewHideAmount = NSTextField(labelWithString: "100 ms")
     let previewHeightAmount = NSTextField(labelWithString: "180 pt")
     let fullscreenRevealDelay = NSSlider(value: FullscreenReveal.defaultDelay,minValue: 0,maxValue: 3,target: nil,action: nil)
     let fullscreenRevealAmount = NSTextField(labelWithString: String(format: "%.1f s",FullscreenReveal.defaultDelay))
     let buttonWidthAmount = NSTextField(labelWithString: "164 pt")
     let amount = NSTextField(labelWithString: "0%")
-    let opacityLabel = NSTextField(wrappingLabelWithString: "Tint opacity")
-    let frostNote = NSTextField(labelWithString: "Native macOS frost with SDR rendering.")
+    let opacityLabel = NSTextField(wrappingLabelWithString: "Overlay opacity")
     init(controller: TaskbarController) {
         self.controller = controller
         let visibleHeight = min(1350,max(480,(NSScreen.main?.visibleFrame.height ?? 978)-70))
@@ -77,15 +80,12 @@ import TaskbarCore
         theme.addItems(withTitles: ["Follow system","Black","White"])
         theme.frame = NSRect(x: 165,y: 298,width: 180,height: 28); theme.target = self; theme.action = #selector(changeTheme)
         label("Background",y: 288,width: 130); content.addSubview(theme)
-        opacity.frame = NSRect(x: 165,y: 267,width: 255,height: 24); opacity.target = self; opacity.action = #selector(changeOpacity)
-        opacity.setAccessibilityLabel("Background tint opacity")
-        opacity.toolTip = "Sets black or white tint density. Native blur stays at full strength."
+        opacity.frame = NSRect(x: 165,y: 267,width: 255,height: 24); opacity.target = self; opacity.action = #selector(changeOpacity); opacity.isContinuous = true
+        opacity.setAccessibilityLabel("Overlay opacity")
+        opacity.toolTip = "0% adds no tint. Increase to add a black or white overlay matching the background theme."
         opacityLabel.frame = NSRect(x: 24,y: 255,width: 130,height: 34); opacityLabel.font = .systemFont(ofSize: 12)
         content.addSubview(opacityLabel); content.addSubview(opacity)
         amount.frame = NSRect(x: 438,y: 270,width: 50,height: 18); content.addSubview(amount)
-        frostNote.frame = NSRect(x: 24,y: 267,width: 482,height: 20)
-        frostNote.font = .systemFont(ofSize: 12); frostNote.textColor = .secondaryLabelColor
-        content.addSubview(frostNote)
         for (button,y,selector) in [(spaceToggle,222.0,#selector(changeSpaces)),(previewToggle,191.0,#selector(changePreview)),(animationToggle,160.0,#selector(changeAnimation))] {
             button.frame = NSRect(x: 24,y: y,width: 482,height: 26); button.target = self; button.action = selector; content.addSubview(button)
         }
@@ -98,13 +98,6 @@ import TaskbarCore
         quit.frame = NSRect(x: 320,y: 11,width: 92,height: 30); content.addSubview(quit)
         let done = NSButton(title: "Done",target: self,action: #selector(close)); done.bezelStyle = .rounded
         done.frame = NSRect(x: 418,y: 11,width: 92,height: 30); content.addSubview(done)
-        // Insert the effect row above opacity while keeping the lower controls in place.
-        for view in content.subviews where view.frame.minY >= 288 { view.frame.origin.y += 40 }
-        label("Effect",y: 288,width: 130)
-        effect.frame = NSRect(x: 165,y: 298,width: 270,height: 28)
-        effect.target = self; effect.action = #selector(changeEffect)
-        effect.setAccessibilityLabel("Background effect")
-        content.addSubview(effect)
         for view in content.subviews where view.frame.minY >= 255 { view.frame.origin.y += 40 }
         layoutLabel.frame = NSRect(x: 24,y: 263,width: 130,height: 24)
         layoutLabel.font = .systemFont(ofSize: 12); content.addSubview(layoutLabel)
@@ -196,7 +189,7 @@ import TaskbarCore
         floatingGap.frame = NSRect(x: 165,y: floatingY+48,width: 255,height: 24)
         floatingGap.target = self; floatingGap.action = #selector(changeFloatingGap)
         floatingGap.setAccessibilityLabel("Outer margins")
-        floatingGap.toolTip = "Equal top, bottom, left and right margins in both layouts: 0–24 pt. Floating capsule spacing is adjusted separately."
+        floatingGap.toolTip = "Equal top, bottom, left and right margins in both layouts: 0–24 pt. Capsule spacing is adjusted separately."
         content.addSubview(floatingGap)
         floatingGapAmount.frame = NSRect(x: 438,y: floatingY+51,width: 68,height: 18)
         content.addSubview(floatingGapAmount)
@@ -205,8 +198,8 @@ import TaskbarCore
         capsuleGap.numberOfTickMarks = 17
         capsuleGap.allowsTickMarkValuesOnly = true
         capsuleGap.target = self; capsuleGap.action = #selector(changeCapsuleGap)
-        capsuleGap.setAccessibilityLabel("Floating capsule gap")
-        capsuleGap.toolTip = "Space between floating capsules: 0–16 pt in 1 pt steps; default 5 pt. Outer margins and bar height stay unchanged."
+        capsuleGap.setAccessibilityLabel("Between capsules")
+        capsuleGap.toolTip = "Space between capsules in both layouts: 0–16 pt in 1 pt steps; default 5 pt. Outer margins and bar height stay unchanged."
         content.addSubview(capsuleGap)
         capsuleGapAmount.frame = NSRect(x: 438,y: floatingY+7,width: 68,height: 18)
         content.addSubview(capsuleGapAmount)
@@ -237,7 +230,27 @@ import TaskbarCore
         let shelfButton = NSButton(title: "Size & Grid…",target: self,action: #selector(showShelfSettings))
         shelfButton.frame = NSRect(x: 165,y: shelfY+4,width: 330,height: 28)
         shelfButton.setAccessibilityIdentifier("shelf-settings"); content.addSubview(shelfButton)
-        content.frame.size.height += 44
+        let delayBoundary = previewToggle.frame.maxY
+        for view in content.subviews where view.frame.minY >= delayBoundary { view.frame.origin.y += 88 }
+        for (index,entry) in [("Show delay",previewShowDelay,previewShowAmount,#selector(changePreviewShowDelay)),
+                              ("Hide delay",previewHideDelay,previewHideAmount,#selector(changePreviewHideDelay))].enumerated() {
+            let (title,slider,amount,action) = entry
+            let y = delayBoundary + 8 + Double(1-index)*44
+            label(title,y: y-6,width: 130)
+            slider.frame = NSRect(x: 165,y: y+4,width: 255,height: 24)
+            slider.numberOfTickMarks = 31; slider.allowsTickMarkValuesOnly = true
+            slider.target = self; slider.action = action
+            slider.setAccessibilityLabel("Preview " + title.lowercased())
+            content.addSubview(slider)
+            amount.frame = NSRect(x: 438,y: y+7,width: 78,height: 18); content.addSubview(amount)
+        }
+        let iconBoundary = capsuleGap.frame.maxY + 8
+        for view in content.subviews where view.frame.minY >= iconBoundary { view.frame.origin.y += 36 }
+        edgeIconsToggle.frame = NSRect(x: 24,y: iconBoundary,width: 482,height: 26)
+        edgeIconsToggle.target = self; edgeIconsToggle.action = #selector(changeEdgeIcons)
+        edgeIconsToggle.toolTip = "Align app icons to the left, top and bottom edges. Off: 80% height. Launchpad remains at 65%."
+        content.addSubview(edgeIconsToggle)
+        content.frame.size.height += 128
         scroll.contentView.scroll(to: NSPoint(x: 0,y: max(0,content.frame.height-visibleHeight)))
         scroll.reflectScrolledClipView(scroll.contentView)
         updateStatus()
@@ -261,6 +274,7 @@ import TaskbarCore
         mergeMode.isEnabled = c.settings.groupItemsByApp
         mergedNameToggle.state = c.settings.showMergedAppName ? .on : .off
         mergedNameToggle.isEnabled = c.settings.groupItemsByApp && c.settings.mergeMode != .never
+        edgeIconsToggle.state = c.settings.edgeToEdgeAppIcons ? .on : .off
         previewToggle.state = c.settings.previews ? .on : .off
         animationToggle.state = c.settings.cornerAnimation ? .on : .off
         theme.selectItem(at: ["system","black","white"].firstIndex(of: c.settings.theme) ?? 0)
@@ -268,21 +282,22 @@ import TaskbarCore
         fullscreenRevealAmount.stringValue = "\(Int((c.settings.fullscreenRevealDelay*1000).rounded())) ms"
         buttonWidth.doubleValue = c.settings.buttonWidth
         buttonWidthAmount.stringValue = "\(Int(c.settings.buttonWidth)) pt"
+        previewShowDelay.doubleValue = c.settings.previewShowDelay
+        previewHideDelay.doubleValue = c.settings.previewHideDelay
+        previewShowAmount.stringValue = "\(Int(previewShowDelay.doubleValue)) ms"
+        previewHideAmount.stringValue = "\(Int(previewHideDelay.doubleValue)) ms"
+        previewShowDelay.isEnabled = c.settings.previews
+        previewHideDelay.isEnabled = c.settings.previews
         previewHeight.doubleValue = c.settings.previewHeight
         previewHeightAmount.stringValue = "\(Int(previewHeight.doubleValue)) pt"
         floatingGap.doubleValue = c.settings.floatingGap
         floatingGapAmount.stringValue = "\(Int(floatingGap.doubleValue)) pt"
         capsuleGap.doubleValue = c.settings.floatingCapsuleGap
-        capsuleGap.isEnabled = c.settings.layout.isFloating
+        capsuleGap.isEnabled = true
         capsuleGapAmount.stringValue = "\(Int(capsuleGap.doubleValue)) pt"
         alignment.selectedSegment = c.settings.alignment == .left ? 0 : 1
         barSize.selectedSegment = c.settings.barSize.rawValue
         layout.selectedSegment = c.settings.layout.rawValue
-        effect.selectedSegment = c.settings.effect.rawValue
-        let allowsTint = c.settings.effect.allowsTint
-        for view in [opacity,amount,opacityLabel] as [NSView] { view.isHidden = !allowsTint }
-        opacity.isEnabled = allowsTint
-        frostNote.isHidden = allowsTint
         opacity.doubleValue = c.settings.backgroundOpacity*100; amount.stringValue = "\(Int(c.settings.backgroundOpacity*100))%"
         let areaStatus = c.settings.keepTaskbarSpaceClear && !c.settings.autoHideTaskbar
             ? "Fill/snap adjustment on. \(c.workArea.pausedCount) refusing/conflicting windows paused."
@@ -348,6 +363,8 @@ import TaskbarCore
         shelfSettings?.show()
     }
     @objc func changeAlignment() { controller?.settings.alignment = alignment.selectedSegment == 0 ? .left : .center }
+    @objc func changePreviewShowDelay() { controller?.settings.previewShowDelay = previewShowDelay.doubleValue }
+    @objc func changePreviewHideDelay() { controller?.settings.previewHideDelay = previewHideDelay.doubleValue }
     @objc func changePreviewHeight() { controller?.settings.previewHeight = previewHeight.doubleValue }
     @objc func changeFloatingGap() { controller?.settings.floatingGap = floatingGap.doubleValue.rounded() }
     @objc func changeCapsuleGap() { controller?.settings.floatingCapsuleGap = capsuleGap.doubleValue.rounded() }
@@ -363,17 +380,15 @@ import TaskbarCore
         controller?.settings.mergeMode = AppMergeMode.allCases[mergeMode.selectedSegment]
     }
     @objc func changeMergedName() { controller?.settings.showMergedAppName = mergedNameToggle.state == .on }
+    @objc func changeEdgeIcons() { controller?.settings.edgeToEdgeAppIcons = edgeIconsToggle.state == .on }
     @objc func changePreview() { controller?.settings.previews = previewToggle.state == .on }
     @objc func changeAnimation() { controller?.settings.cornerAnimation = animationToggle.state == .on }
     @objc func changeTheme() { controller?.settings.theme = ["system","black","white"][theme.indexOfSelectedItem] }
     @objc func changeLayout() {
         if let selected = TaskbarLayout(rawValue: layout.selectedSegment) { controller?.settings.layout = selected }
     }
-    @objc func changeEffect() {
-        if let selected = TaskbarEffect(rawValue: effect.selectedSegment) { controller?.settings.effect = selected }
-    }
     @objc func changeOpacity() {
-        guard let controller, controller.settings.effect.allowsTint else { return }
+        guard let controller else { return }
         controller.settings.backgroundOpacity = opacity.doubleValue/100
     }
     @objc func restoreAll() { Task { await controller?.restoreAll(); controller?.refresh() } }

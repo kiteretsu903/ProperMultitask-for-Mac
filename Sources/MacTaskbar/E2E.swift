@@ -11,6 +11,7 @@ import TaskbarCore
     var timer: Timer?
     var fixturePID: Int32?
     var running = false
+    var inputBlocked = false
     var stage = "waiting_for_permissions"
     init(controller: TaskbarController) { self.controller = controller }
     var folder: URL { controller.stateDirectory }
@@ -57,6 +58,38 @@ import TaskbarCore
             try? data.write(to: folder.appendingPathComponent("e2e-results.json"),options: .atomic)
         }
     }
+    func currentAnchor(for window: TrackedWindow) -> NSRect {
+        guard let current = controller.windows.first(where: { $0.identity == window.identity }) else {
+            check("Window target still exists before input",false,detail: window.identity.token)
+            inputBlocked = true
+            return .zero
+        }
+        return controller.anchor(for: current)
+    }
+    func floatingGap(in panel: BarPanel) -> NSRect? {
+        let controls = ([panel.shelfButton]+panel.buttons).map { controller.screenRect($0) }.sorted { $0.minX < $1.minX }
+        for (left,right) in zip(controls,controls.dropFirst()) where right.minX-left.maxX > 1 {
+            return NSRect(x: (left.maxX+right.minX)/2,y: left.midY,width: 1,height: 1)
+        }
+        return nil
+    }
+    func clickSetting(_ control: NSControl, fraction: CGFloat = 0.5) async {
+        controller.settingsWindow?.show()
+        control.scrollToVisible(control.bounds)
+        control.window?.contentView?.layoutSubtreeIfNeeded()
+        await pause(0.15)
+        guard !control.isHidden, control.isEnabled, control.window?.isVisible == true,
+              control.visibleRect.contains(control.bounds) else {
+            check("Settings control is visible before click",false,detail: control.accessibilityLabel() ?? String(describing: type(of: control)))
+            return
+        }
+        var hit = controller.screenRect(control)
+        hit.origin.x += hit.width * fraction; hit.size.width = 1
+        await click(hit); await pause()
+    }
+    func fixtureMinimized(_ id: UInt32) -> Bool {
+        fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == id }?["minimized"] as? Bool == true
+    }
     func pause(_ seconds: Double = 0.6) async { try? await Task.sleep(nanoseconds: UInt64(seconds*1_000_000_000)) }
     func wait(_ seconds: Double = 6, until condition: @escaping () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
@@ -74,14 +107,29 @@ import TaskbarCore
         return CGRect(x: f[0],y: f[1],width: f[2],height: f[3])
     }
     func click(_ rect: NSRect, refreshDuringPress: Bool = false) async {
+        guard !inputBlocked else { return }
         let point = CGPoint(x: rect.midX,y: DisplayState.primaryHeight-rect.midY)
-        for kind in [CGEventType.mouseMoved,.leftMouseDown,.leftMouseUp] {
+        // Floating panels update click-through from the actual cursor position.
+        CGEvent(mouseEventSource: nil,mouseType: .mouseMoved,mouseCursorPosition: point,mouseButton: .left)?.post(tap: .cghidEventTap)
+        await pause(0.1)
+        var hit: AXUIElement?
+        let hitResult = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)
+        var hitPID: pid_t = 0
+        if let hit { AXUIElementGetPid(hit,&hitPID) }
+        let owner: pid_t? = hitResult == .success ? hitPID : nil
+        guard owner == getpid() || (fixturePID != nil && owner == fixturePID) else {
+            inputBlocked = true
+            check("Native input target belongs to this test",false,detail: "Unexpected covering window; automatic clicks stopped. Approve system prompts manually before rerunning.")
+            return
+        }
+        for kind in [CGEventType.leftMouseDown,.leftMouseUp] {
             CGEvent(mouseEventSource: nil,mouseType: kind,mouseCursorPosition: point,mouseButton: .left)?.post(tap: .cghidEventTap)
             if kind == .leftMouseDown && refreshDuringPress { controller.refresh(); await pause(0.4) }
             await pause(0.05)
         }
     }
     func hover(_ rect: NSRect) async {
+        guard !inputBlocked else { return }
         // Re-enter from outside: a click deliberately dismisses its current preview.
         CGEvent(mouseEventSource: nil,mouseType: .mouseMoved,mouseCursorPosition: CGPoint(x: rect.midX,y: DisplayState.primaryHeight-rect.maxY-260),mouseButton: .left)?.post(tap: .cghidEventTap)
         await pause(0.15)
@@ -128,6 +176,9 @@ import TaskbarCore
         return sum/Double(bitmap.pixelsWide*bitmap.pixelsHigh)
     }
     func verifyFloatingBackdrop(_ name: String) async {
+        // A delayed hover preview can cover the exposed reference strip.
+        CGEvent(mouseEventSource: nil,mouseType: .mouseMoved,mouseCursorPosition: CGPoint(x: 20,y: 200),mouseButton: .left)?.post(tap: .cghidEventTap)
+        await pause(0.3); controller.preview.hide()
         let previousTheme = controller.settings.theme
         controller.settings.theme = "white"
         defer { controller.settings.theme = previousTheme }
@@ -167,30 +218,36 @@ import TaskbarCore
         _ = await controller.action(sibling.identity,"focus")
         let ready = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
         check("Sibling is focused before activation click",ready)
-        await click(controller.anchor(for: first),refreshDuringPress: true)
+        await click(currentAnchor(for: first),refreshDuringPress: true)
         let focused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
         check("Real click survives inventory refresh and activates the selected window",focused,detail: "Target \(first.identity.windowID), focused \(controller.windows.filter(\.focused).map { $0.identity.windowID }), front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), busy \(controller.busy), notice \(controller.notice)")
         await screenshot("01-taskbar")
-        await hover(controller.anchor(for: first)); await pause(1.5)
+        await hover(currentAnchor(for: first)); await pause(1.5)
         check("Hover opens a preview panel",controller.preview.panel?.isVisible == true)
         check("Preview has a real captured image",controller.snapshots.cached(first.identity) != nil)
         await screenshot("02-preview")
         await verifyPreviewActions(first)
         if !CommandLine.arguments.contains("--appearance-only") {
         controller.preview.hide()
-        await click(controller.anchor(for: first)); await pause(1)
-        let hidden = await wait { self.controller.parked[first.identity] != nil && !self.controller.busy }
-        check("Real click parks selected window",hidden,detail: controller.notice)
+        await click(currentAnchor(for: first)); await pause(1)
+        _ = await wait { !self.controller.busy && (self.controller.parked[first.identity] != nil || self.fixtureMinimized(first.identity.windowID)) }
+        let hidden = controller.parked[first.identity] != nil
         let actual = frame(first.identity.windowID)
-        check("Fixture independently confirms safe corner placement",actual.map { Geometry.isSafelyParked($0,owner: controller.parked[first.identity]?.displayID ?? 0,displays: controller.displays.map(\.geometry)) } ?? false,
-              detail: actual.map(NSStringFromRect) ?? "No fixture frame")
+        if hidden {
+            check("Fixture independently confirms safe corner placement",actual.map { Geometry.isSafelyParked($0,owner: controller.parked[first.identity]?.displayID ?? 0,displays: controller.displays.map(\.geometry)) } ?? false,
+                  detail: actual.map(NSStringFromRect) ?? "No fixture frame")
+            check("Parked window is not natively minimized",!fixtureMinimized(first.identity.windowID))
+            check("Recovery journal written",RecoveryJournal.read(controller.journalURL)?.windows.contains { $0.identity == first.identity } == true)
+            check("Custom minimize animation ran",controller.animationCount > 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        } else {
+            check("Rejected corner parking falls back to native minimize",fixtureMinimized(first.identity.windowID),detail: controller.notice)
+            check("Native fallback preserves original frame",actual.map { Geometry.approximatelyEqual($0,original) } ?? false)
+            check("Native fallback clears durable parking record",RecoveryJournal.read(controller.journalURL)?.windows.contains { $0.identity == first.identity } == false)
+        }
         check("Sibling window stays in its original position",frame(sibling.identity.windowID).map { Geometry.approximatelyEqual($0,siblingOriginal) } ?? false)
-        check("Parked window is not natively minimized",fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == first.identity.windowID }?["minimized"] as? Bool == false)
-        check("Recovery journal written",RecoveryJournal.read(controller.journalURL)?.windows.contains { $0.identity == first.identity } == true)
-        check("Custom minimize animation ran",controller.animationCount > 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         await screenshot("03-parked")
-        await click(controller.anchor(for: first)); await pause(1)
-        let restored = await wait { self.controller.parked[first.identity] == nil && (self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,original) } ?? false) }
+        await click(currentAnchor(for: first)); await pause(1)
+        let restored = await wait { self.controller.parked[first.identity] == nil && !self.fixtureMinimized(first.identity.windowID) && (self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,original) } ?? false) }
         check("Real click restores original window frame",restored)
         check("Successful restore clears journal entry",RecoveryJournal.read(controller.journalURL)?.windows.isEmpty == true)
         for display in controller.displays.dropFirst() {
@@ -200,12 +257,17 @@ import TaskbarCore
             check("Window moves to physical display \(display.geometry.id)'s bar",routed)
             _ = await controller.action(first.identity,"focus")
             _ = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
-            await click(controller.anchor(for: first)); await pause(1)
-            let parkedThere = await wait { self.controller.parked[first.identity]?.displayID == display.geometry.id && !self.controller.busy }
-            check("Corner hide works on physical display \(display.geometry.id)",parkedThere,detail: controller.notice)
+            await click(currentAnchor(for: first)); await pause(1)
+            _ = await wait { !self.controller.busy && (self.controller.parked[first.identity]?.displayID == display.geometry.id || self.fixtureMinimized(first.identity.windowID)) }
+            let parkedThere = controller.parked[first.identity]?.displayID == display.geometry.id
+            if parkedThere {
+                check("Corner hide works on physical display \(display.geometry.id)",frame(first.identity.windowID).map { Geometry.isSafelyParked($0,owner: display.geometry.id,displays: controller.displays.map(\.geometry)) } ?? false)
+            } else {
+                check("Native minimize fallback on physical display \(display.geometry.id)",fixtureMinimized(first.identity.windowID) && RecoveryJournal.read(controller.journalURL)?.windows.isEmpty == true,detail: controller.notice)
+            }
             check("Other display's sibling remains in place",frame(sibling.identity.windowID).map { Geometry.approximatelyEqual($0,siblingOriginal) } ?? false)
-            await click(controller.anchor(for: first)); await pause(1)
-            let restoredThere = await wait { self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,target) } ?? false }
+            await click(currentAnchor(for: first)); await pause(1)
+            let restoredThere = await wait { !self.fixtureMinimized(first.identity.windowID) && self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,target) } ?? false }
             check("Restore returns to physical display \(display.geometry.id)",restoredThere)
             _ = await controller.move(first.identity,to: original)
             _ = await wait { self.controller.windows(on: self.controller.displays[0]).contains { $0.identity == first.identity } }
@@ -232,44 +294,29 @@ import TaskbarCore
             if let button = controller.shelf.canvas?.settingsButton { await click(controller.screenRect(button)); await pause() }
             check("Launchpad gear opens settings",controller.settingsWindow?.window.isVisible == true)
             if let settings = controller.settingsWindow {
-                let effectRect = controller.screenRect(settings.effect)
-                var segment = effectRect; segment.size.width /= 2
-                await click(segment); await pause()
-                check("Native settings switches both displays to standard blur and persists",!controller.settings.frosted && !Settings(suite: "app.mactaskbar.e2e").frosted && controller.panels.values.allSatisfy { !$0.background.frosted && $0.buttons.allSatisfy { !$0.frosted && $0.hasRoundedSurface } && $0.background.materialOpacity == 0 && $0.background.effectAlpha == 1 })
+                check("Unified native material exposes an overlay slider",!settings.opacity.isHidden && settings.opacity.isEnabled && controller.panels.values.allSatisfy { $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.usesNativeFrost } })
                 _ = await controller.action(sibling.identity,"focus")
                 _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
-                await click(controller.anchor(for: first),refreshDuringPress: true)
+                await click(currentAnchor(for: first),refreshDuringPress: true)
                 let standardFocused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
                 check("Standard rounded button activates its window through a real held click",standardFocused)
                 settings.show(); await pause()
                 await screenshot("06-standard-blur")
-                var opacityHit = controller.screenRect(settings.opacity)
-                opacityHit.origin.x += opacityHit.width * 0.25; opacityHit.size.width = 1
-                await click(opacityHit); await pause()
+                await clickSetting(settings.opacity,fraction: 0.25)
                 let savedBlurOpacity = controller.settings.backgroundOpacity
-                check("Standard blur tint changes through its visible slider and persists",!settings.opacity.isHidden && savedBlurOpacity < 0.5 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == savedBlurOpacity)
+                check("Overlay changes through its visible slider and persists",!settings.opacity.isHidden && savedBlurOpacity > 0 && savedBlurOpacity < 0.5 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == savedBlurOpacity)
                 if #available(macOS 26.0, *) {
-                    segment.origin.x += segment.width
-                    await click(segment); await pause()
-                    check("Native settings switches both displays to Frosted and persists",controller.settings.frosted && Settings(suite: "app.mactaskbar.e2e").frosted && controller.panels.values.allSatisfy { $0.background.frosted && $0.background.materialOpacity == nil && $0.background.usesNativeFrost && $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.alphaValue == 1 && $0.frosted && $0.hasFrostSurface && $0.usesNativeFrost } })
-                    check("Frosted exposes no app opacity controls",settings.opacity.isHidden && !settings.opacity.isEnabled && settings.opacityLabel.isHidden && settings.amount.isHidden && !settings.frostNote.isHidden)
-                    // Returning to standard blur must retain that mode's own preference.
-                    segment.origin.x -= segment.width
-                    await click(segment); await pause()
-                    check("Returning to standard blur restores its saved tint control",!settings.opacity.isHidden && settings.opacity.isEnabled && abs(settings.opacity.doubleValue/100-savedBlurOpacity) < 0.001)
-                    segment.origin.x += segment.width
-                    await click(segment); await pause()
-                    await screenshot("07-frosted")
-                    var layoutHit = controller.screenRect(settings.layout); layoutHit.size.width /= 2
-                    layoutHit.origin.x += layoutHit.width
-                    await click(layoutHit); await pause()
+                    check("Overlay opacity persists with one native material",!settings.opacity.isHidden && settings.opacity.isEnabled && abs(settings.opacity.doubleValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.background.usesNativeFrost })
+                    await screenshot("07-native-overlay")
+                    await clickSetting(settings.layout,fraction: 0.75)
                     check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == CGFloat(38) && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == CGFloat(3) && $0.frame.height == 32 } })
                     settings.window.orderOut(nil)
                     command(["materialProbe":true]); await pause(0.8)
                     if let panel = controller.panels[CGMainDisplayID()] {
                         // The probe click can raise its fixture above the bar, so capture first.
                         await screenshot("09-floating-capsules")
-                        await click(NSRect(x: panel.frame.midX,y: panel.frame.minY+24,width: 1,height: 1))
+                        if let gap = floatingGap(in: panel) { await click(gap) }
+                        else { check("Floating layout exposes a measured gap",false) }
                         await pause(0.4)
                         let clicks = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
                         check("Floating layout gaps deliver real clicks to the external window",clicks > 0)
@@ -277,26 +324,22 @@ import TaskbarCore
                     command(["materialProbe":true,"solidWhite":true]); await pause(0.4)
                     await screenshot("10-floating-white-background")
                     command(["materialProbe":false]); await pause(0.4)
-                    await verifyFloatingBackdrop("11-floating-frosted")
+                    await verifyFloatingBackdrop("11-floating-overlay")
                     settings.show(); await pause()
-                    segment.origin.x -= segment.width
-                    await click(segment); await pause()
-                    check("Switching floating capsules to Standard retains layout on both displays",!controller.settings.frosted && controller.settings.floatingCapsules && !settings.layout.isHidden && controller.panels.values.allSatisfy {
-                        $0.frame.height == CGFloat(38) && $0.buttons.allSatisfy { $0.floating && !$0.frosted && $0.hasFrostSurface }
-                    })
                     controller.settings.backgroundOpacity = 0
                     settings.window.orderOut(nil); await pause()
                     await verifyFloatingBackdrop("12-floating-standard-zero-tint")
                     _ = await controller.action(sibling.identity,"focus")
                     _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
-                    await click(controller.anchor(for: first),refreshDuringPress: true)
+                    await click(currentAnchor(for: first),refreshDuringPress: true)
                     let floatingFocused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
                     check("Standard floating capsule activates through a real held click",floatingFocused)
                     if let panel = controller.panels[CGMainDisplayID()] {
                         command(["materialProbe":true]); await pause(0.6)
                         let before = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
                         await screenshot("13-floating-standard-blur")
-                        await click(NSRect(x: panel.frame.midX,y: panel.frame.minY+24,width: 1,height: 1)); await pause(0.4)
+                        if let gap = floatingGap(in: panel) { await click(gap) }
+                        else { check("Floating layout exposes a measured gap",false) }; await pause(0.4)
                         let after = (try? String(contentsOf: folder.appendingPathComponent("material-probe-clicks.txt"),encoding: .utf8)).flatMap(Int.init) ?? 0
                         check("Standard floating gaps deliver real clicks to the external window",after > before,detail: "Fixture clicks before \(before), after \(after)")
                     }
@@ -304,9 +347,7 @@ import TaskbarCore
                     let tintTheme = controller.settings.theme
                     controller.settings.theme = "white"
                     settings.show(); await pause()
-                    var tintHit = controller.screenRect(settings.opacity)
-                    tintHit.origin.x = tintHit.maxX-4; tintHit.size.width = 1
-                    await click(tintHit); await pause()
+                    await clickSetting(settings.opacity,fraction: 0.99)
                     check("Standard floating tint is adjustable and persists through its visible slider",controller.settings.backgroundOpacity > 0.95 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == controller.settings.backgroundOpacity)
                     settings.window.orderOut(nil)
                     command(["materialProbe":true,"solidBlack":true]); await pause(0.6)
@@ -330,16 +371,14 @@ import TaskbarCore
                     controller.settings.theme = tintTheme
                     controller.settings.backgroundOpacity = savedBlurOpacity
                     settings.show(); await pause()
-                    layoutHit.origin.x -= layoutHit.width
-                    await click(layoutHit); await pause()
-                    check("Continuous layout restores and persists on both monitors",!controller.settings.floatingCapsules && !Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == 32 && !$0.ignoresMouseEvents })
+                    await clickSetting(settings.layout,fraction: 0.25)
+                    check("Continuous layout restores and persists on both monitors",!controller.settings.floatingCapsules && !Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && !$0.ignoresMouseEvents })
                 }
-                var hit = controller.screenRect(settings.spaceToggle); hit.size.width = 20
-                await click(hit); await pause()
+                await clickSetting(settings.spaceToggle,fraction: 0.02)
                 check("Actual settings checkbox changes desktop filter",controller.settings.allSpaces)
                 check("Desktop setting persisted",Settings(suite: "app.mactaskbar.e2e").allSpaces)
                 await screenshot("04-settings")
-                await click(hit); await pause()
+                await clickSetting(settings.spaceToggle,fraction: 0.02)
                 settings.window.orderOut(nil)
             }
         }
@@ -362,7 +401,7 @@ import TaskbarCore
         let removed = await wait(8) { !self.controller.windows.contains { $0.identity == first.identity } }
         check("Preview close button closes the external window and removes its taskbar item",removed && !fixtureWindows().contains { ($0["id"] as? NSNumber)?.uint32Value == first.identity.windowID })
         if CommandLine.arguments.contains("--prepare-recovery"), let window = controller.windows.first {
-            await controller.park(window,anchor: controller.anchor(for: window))
+            await controller.park(window,anchor: currentAnchor(for: window))
             check("Fixture window parked for independent recovery test",controller.parked[window.identity] != nil,detail: controller.notice)
         } else {
             await verifyPreviewQuit()
@@ -378,14 +417,10 @@ import TaskbarCore
         controller.settingsWindow?.window.orderOut(nil)
         command(["materialProbe":true]); await pause(1)
         controller.settings.theme = "white"
-        for glass in [false,true] {
-            if glass { if #available(macOS 26.0, *) {} else { continue } }
-            controller.settings.frosted = glass
-            for opacity in (glass ? [0.85] : [0.85,1.0]) {
-                controller.settings.backgroundOpacity = opacity
-                await pause(1)
-                await screenshot(glass ? "probe-glass-system" : "probe-blur-\(Int(opacity*100))")
-            }
+        for opacity in [0.0,0.5,1.0] {
+            controller.settings.backgroundOpacity = opacity
+            await pause(1)
+            await screenshot("probe-overlay-\(Int(opacity*100))")
         }
         command(["materialProbe":false]); controller.settings.backgroundOpacity = 0
         stage = "probe_captured"; report()

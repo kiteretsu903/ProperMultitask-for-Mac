@@ -22,7 +22,16 @@ public struct ShelfPageMotion: Sendable {
         self.position = position; self.velocity = velocity; self.target = target; self.bounds = bounds
     }
     public mutating func advance(seconds: Double) {
-        let time = min(0.05,max(0,seconds)), omega = 20.0
+        guard seconds.isFinite, seconds > 0 else { return }
+        let time = seconds
+        var omega = 20.0
+        // At a hard destination boundary, choose enough critical damping to
+        // approach asymptotically with the incoming velocity, without a hard stop.
+        let remaining = target-position
+        if let bounds, (target == bounds.lowerBound || target == bounds.upperBound),
+           remaining*velocity > 0, abs(remaining) > 1e-12 {
+            omega = max(omega,abs(velocity/remaining))
+        }
         let displacement = position-target, coefficient = velocity+omega*displacement
         let decay = exp(-omega*time)
         position = target+(displacement+coefficient*time)*decay
@@ -32,4 +41,12 @@ public struct ShelfPageMotion: Sendable {
         }
     }
     public var settled: Bool { abs(position-target) < 0.0005 && abs(velocity) < 0.01 }
+}
+
+/// Independent of taskbar appearance; absence of a saved preference means dark.
+public enum ShelfAppearance: String, CaseIterable, Sendable {
+    case dark, light, system
+    public var title: String {
+        switch self { case .dark: return "Dark"; case .light: return "Light"; case .system: return "Follow System" }
+    }
 }

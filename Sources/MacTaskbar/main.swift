@@ -35,8 +35,9 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
         let isE2E = arguments.contains("--e2e")
         controller = TaskbarController(stateDirectory: directory,e2e: isE2E,
             settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (argument("--work-area-proof") == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
-            preparedDesktopBars: arguments.contains("--prepared-desktop-bars"),
-            persistentDesktopBars: arguments.contains("--persistent-desktop-bars"))
+            // Ordinary desktops own preloaded, persistent bars on every launch.
+            // Auto-hide and fullscreen retain their existing visibility policies.
+            persistentDesktopBars: true,shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil)
         if isE2E { controller.service.onlyPID = -1 }
         if shelfProof {
             controller.service.onlyPID = -1
@@ -67,6 +68,7 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateNow }
         terminating = true
+        controller.admissionFollowup?.cancel()
         controller.workArea.stop()
         Task {
             do { try await controller.shelf.stop() }
@@ -76,6 +78,7 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
                 alert.runModal(); terminating = false; controller.shelf.start()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
+            controller.stopInventoryRefresh()
             while controller.busy { try? await Task.sleep(nanoseconds: 100_000_000) }
             await controller.restoreAll()
             controller.animation.removeAll()
