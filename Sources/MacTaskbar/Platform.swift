@@ -245,7 +245,47 @@ enum FullscreenCompatibility {
     static let customApps: Set<String> = ["org.videolan.vlc"]
 }
 
+/// Main-thread scan publication yields to short visual transitions. The controller
+/// keeps scanInFlight set until its completion runs, so only one result is retained
+/// in normal operation. Observer reconciliation stays with that result as well.
+final class WindowScanPublicationGate {
+    @MainActor var shouldDefer: () -> Bool = { false }
+    private var pending: [() -> Void] = []
+    private var retry: DispatchWorkItem?
+    private var stopped = false
+    @MainActor private(set) var deferredCount = 0
+    @MainActor var hasPending: Bool { !pending.isEmpty }
+
+    @MainActor func submit(_ publication: @escaping () -> Void) {
+        guard !stopped else { return }
+        if shouldDefer() { deferredCount += 1 }
+        pending.append(publication)
+        drainIfReady()
+    }
+    @MainActor func drainIfReady() {
+        retry?.cancel(); retry = nil
+        guard !stopped, !pending.isEmpty else { return }
+        guard !shouldDefer() else {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.drainIfReady() }
+            }
+            retry = work
+            DispatchQueue.main.asyncAfter(deadline: .now()+0.05,execute: work)
+            return
+        }
+        let ready = pending; pending.removeAll(keepingCapacity:true)
+        for publication in ready { publication() }
+    }
+    @MainActor func stop() {
+        stopped = true
+        retry?.cancel(); retry = nil
+        pending.removeAll()
+    }
+    deinit { retry?.cancel() }
+}
+
 final class WindowService {
+    let scanPublication = WindowScanPublicationGate()
     private let queue = DispatchQueue(label: "app.mactaskbar.accessibility", qos: .userInitiated)
     private var elements: [WindowIdentity: AXUIElement] = [:]
     private var observers: [Int32: AXObserver] = [:] // Main-thread owned.
@@ -411,16 +451,18 @@ final class WindowService {
                                     desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs(),needsAdmissionFollowup: self.admission.needsFollowup,
                                     processLaunches: launches,scannedPIDs: requestedPIDs)
             DispatchQueue.main.async {
-                RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
-                    "scope":requestedPIDs == nil ? "full" : "applications","requestedPIDs":requestedPIDs.map(Array.init) ?? []],
-                    elapsed: ProcessInfo.processInfo.systemUptime-scanStarted)
-                self.updateObservers(apps.map(\.processIdentifier), windows: observed)
-                for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
-                self.contentBroker?.retain(retainedIdentities)
-                for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
-                    self.contentRetries.removeValue(forKey: id)?.cancel()
+                self.scanPublication.submit {
+                    RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
+                        "scope":requestedPIDs == nil ? "full" : "applications","requestedPIDs":requestedPIDs.map(Array.init) ?? []],
+                        elapsed: ProcessInfo.processInfo.systemUptime-scanStarted)
+                    self.updateObservers(apps.map(\.processIdentifier), windows: observed)
+                    for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
+                    self.contentBroker?.retain(retainedIdentities)
+                    for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
+                        self.contentRetries.removeValue(forKey: id)?.cancel()
+                    }
+                    completion(result)
                 }
-                completion(result)
             }
         }
     }

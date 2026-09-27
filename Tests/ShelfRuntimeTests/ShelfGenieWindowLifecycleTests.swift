@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import GenieWarpMesh
 @testable import MacTaskbar
 
 final class ShelfGenieWindowLifecycleTests: XCTestCase {
@@ -29,7 +30,11 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
             }
             XCTAssertTrue(identifiers.insert(panel.windowNumber).inserted)
             previousWindow = nil
-            try await Task.sleep(nanoseconds:570_000_000)
+            try await Task.sleep(nanoseconds:180_000_000)
+            XCTAssertTrue(portal.presentationAnimating,"Cycle \(cycle): opening must have intermediate motion")
+            XCTAssertGreaterThan(portal.revealProgress,0)
+            XCTAssertLessThan(portal.revealProgress,1,"A pop directly to full size is not an animated opening")
+            try await Task.sleep(nanoseconds:410_000_000)
             XCTAssertNil(retiredWindow,"Retired native windows must not accumulate")
             XCTAssertEqual(portal.revealProgress,1); XCTAssertTrue(panel.isVisible)
             XCTAssertTrue(canvas.window === panel)
@@ -71,4 +76,58 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
         XCTAssertTrue(portal.panel?.isVisible == true)
         try await portal.stop()
     }
+    @MainActor func testTransientWarpFailureFallsBackOnlyForCurrentWindowSession() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let effect = GenieEffect()
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]),genieEffect:effect)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        portal.start()
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        let failedWindow = try XCTUnwrap(portal.panel)
+        effect.failureHandler?(.cannotComplete)
+        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"coreAnimation")
+        XCTAssertTrue(portal.presentationAnimating,"Native failure must leave an animated fallback")
+        try await Task.sleep(nanoseconds:380_000_000)
+        XCTAssertEqual(portal.revealProgress,1)
+        portal.dismiss(.escape)
+        try await Task.sleep(nanoseconds:380_000_000)
+        XCTAssertFalse(portal.occupied)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        XCTAssertFalse(portal.panel === failedWindow)
+        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"genie")
+        XCTAssertTrue(portal.genieAnimating)
+        try await Task.sleep(nanoseconds:180_000_000)
+        XCTAssertGreaterThan(portal.revealProgress,0); XCTAssertLessThan(portal.revealProgress,1)
+        try await Task.sleep(nanoseconds:410_000_000)
+        XCTAssertEqual(portal.revealProgress,1)
+        XCTAssertEqual(portal.animationDiagnostics["warpFailures"] as? Int,1)
+        try await portal.stop()
+    }
+
+    @MainActor func testMainThreadStallBeforeFirstFrameCannotSkipNativeOpening() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
+        defer { try? FileManager.default.removeItem(at:directory) }
+        portal.start()
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        // Deliberately prevent the native link from delivering its first frame
+        // for longer than the entire animation. The old clock completed on its
+        // first callback; the new clock must still display intermediate poses.
+        usleep(650_000)
+        try await Task.sleep(nanoseconds:150_000_000)
+        XCTAssertTrue(portal.genieAnimating)
+        XCTAssertGreaterThan(portal.revealProgress,0)
+        XCTAssertLessThan(portal.revealProgress,1)
+        XCTAssertGreaterThan(portal.animationDiagnostics["firstCallbackDelay"] as? Double ?? 0,0.6)
+        try await Task.sleep(nanoseconds:450_000_000)
+        XCTAssertEqual(portal.revealProgress,1); XCTAssertFalse(portal.genieAnimating)
+        try await portal.stop()
+    }
+
 }

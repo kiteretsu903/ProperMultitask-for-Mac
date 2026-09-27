@@ -14,6 +14,12 @@ time; window/display metadata and source UVs are cached per session, and the fix
 buffer is updated in place. All native state is refreshed before a new window/size/display
 session, while rapid reversals retain their prepared mesh. Grid resolution is established
 before the initial hidden warp, including horizontal orientations.
+The animation clock begins at the first delivered presentation timestamp so a blocked
+main thread cannot consume the opening before its first frame. Reversals preserve the
+last displayed pose, including reversals before the first callback; nonmonotonic timestamps
+cannot move progress backward. Bounded per-animation diagnostics retain first-callback
+delay, callback count and maximum callback gap. Missing screen/session setup reports
+failure through the same fallback callback as a native warp error.
 The passage timing is an approximation measured from a user-provided native Genie recording,
 not an Apple timing API.
 

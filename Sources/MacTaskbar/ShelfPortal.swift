@@ -48,11 +48,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var opener = NSRect.zero
     private var currentStyle = TaskbarStyle()
     private var visibilityTimer: ShelfDisplayPulse?
-    private let genie = GenieEffect()
+    private let genie: GenieEffect
     private let usesGenie: Bool
     private var genieFailed = false
+    private var genieFailureCount = 0
     private var genieEnabled: Bool { usesGenie && !genieFailed && GenieEffect.isAvailable && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var genieAnimating: Bool { genie.isAnimating }
+    var presentationAnimating: Bool { genie.isAnimating || revealHost?.isRevealing == true || launchDepartureActive }
+    var animationDiagnostics: [String:Any] {
+        let frames = genie.diagnostics
+        return ["backend":genieEnabled ? "genie" : "coreAnimation", "animating":presentationAnimating,
+                "warpFailures":genieFailureCount,"lastWarpError":genie.lastWarpError.rawValue,
+                "firstCallbackDelay":frames.firstCallbackDelay ?? 0,"frameCount":frames.frameCount,
+                "maxCallbackGap":frames.maxCallbackGap]
+    }
     private var pageTimer: ShelfDisplayPulse?
     private var configuration = ShelfConfiguration()
     private var alignment: TaskbarAlignment = .center
@@ -86,8 +95,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var artworkUsers: [String:Set<Int>] = [:]
     private var scanAgain = false
     private var proofEvents: [[String:Any]] = []
-    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil) {
-        self.usesGenie = usesGenie
+    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect = GenieEffect()) {
+        self.usesGenie = usesGenie; self.genie = genieEffect
         self.requiresSpaceSwitch = requiresSpaceSwitch ?? ShelfLaunchSpacePolicy.requiresSwitch
         self.applicationLauncher = applicationLauncher ?? { url, completion in
             let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true
@@ -235,6 +244,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         intent.toggle(display: id); opener = anchor; currentStyle = style
         if intent.wantsVisible {
+            // A native warp failure belongs to that window session. A fresh
+            // opening gets a new window and one new attempt, not a permanent
+            // downgrade for the lifetime of the app. Keep the current session's
+            // CA fallback intact through rapid reversals and its closing path.
+            if !wasOccupied { genieFailed = false }
             requestScan()
             // A fully hidden Genie window still owns its last WindowServer warp.
             // Retain the content/cache, but give the next visible session a fresh
@@ -563,7 +577,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         genie.progressHandler = { [weak self] progress in self?.revealProgress = 1-progress }
         genie.failureHandler = { [weak self] error in
             guard let self else { return }
-            self.genieFailed = true; self.cancelGenie()
+            self.genieFailed = true; self.genieFailureCount += 1; self.cancelGenie()
             self.recordEvent("genieFallback",details:["error":error.rawValue])
             self.animateVisibility()
         }

@@ -120,14 +120,16 @@ public class GenieEffect {
     private(set) var passageMesh: [CGSWarpPoint] = []
     private(set) var passageColumns = 0
     private(set) var passageRows = 0
-	private var startTime: CFTimeInterval = 0
+    private var clock = GenieAnimationClock()
+    private var animationRequestedAt: CFTimeInterval = 0
+    private var lastCallbackTime: CFTimeInterval?
+    public private(set) var diagnostics = GenieAnimationDiagnostics()
 	private var originalFrame: CGRect = .zero
 	private var targetRect: CGRect = .zero
 	private var direction: GenieDirection = .bottom
 	public private(set) var isAnimating = false
 	private var isReversed = false
 	private var completion: (() -> Void)?
-    private var lastRawTime = 0.0
     public private(set) var currentProgress = 0.0
     public private(set) var lastWarpError: CGError = .success
     public var failureHandler: ((CGError) -> Void)?
@@ -146,8 +148,7 @@ public class GenieEffect {
         guard isAnimating else { return false }
         self.completion = completion
         if isReversed != opening {
-            lastRawTime = 1 - lastRawTime
-            startTime = CACurrentMediaTime() - lastRawTime * duration
+            clock.reverse(at:CACurrentMediaTime())
             isReversed = opening
         }
         return true
@@ -180,6 +181,7 @@ public class GenieEffect {
 						 direction: GenieDirection = .auto,
 						 completion: (() -> Void)? = nil) {
 		guard !isAnimating else { return }
+        resetDiagnostics()
 
 		// 前回の minimize でワープが残っている場合にリセット
 		resetMeshWarp(for: window)
@@ -212,6 +214,7 @@ public class GenieEffect {
 						direction: GenieDirection = .auto,
 						completion: (() -> Void)? = nil) {
 		guard !isAnimating else { return }
+        resetDiagnostics()
 
 		// 前回の minimize でワープが残っている場合にリセット
 		resetMeshWarp(for: window)
@@ -360,9 +363,8 @@ public class GenieEffect {
 		if skipCutoffOnRetreat && animationCorrectedFrame != nil && !isReversed {
 			cutoffStart = 0.0
 		}
-		lastRawTime = Double(cutoffStart)
+        clock.start(at:Double(cutoffStart))
         currentProgress = isReversed ? 1 : 0
-        startTime = CACurrentMediaTime() - (cutoffStart * duration)
 
 
 		// デバッグオーバーレイにカーブ情報を送る
@@ -401,8 +403,17 @@ public class GenieEffect {
 
 	// MARK: - Display Link
 
+    private func resetDiagnostics() {
+        animationRequestedAt = CACurrentMediaTime()
+        lastCallbackTime = nil
+        diagnostics = GenieAnimationDiagnostics()
+    }
+
 	private func startDisplayLink() {
-		guard let screen = window?.screen ?? NSScreen.main else { return }
+		guard let screen = window?.screen ?? NSScreen.main else {
+            fail(.cannotComplete)
+            return
+        }
 		let link = screen.displayLink(target: self, selector: #selector(displayLinkCallback(_:)))
 		link.add(to: .main, forMode: .common)
 		displayLink = link
@@ -414,11 +425,19 @@ public class GenieEffect {
 	}
 
 	@objc private func displayLinkCallback(_ link: CADisplayLink) {
+        let callbackTime = CACurrentMediaTime()
+        if let previous = lastCallbackTime {
+            diagnostics.maxCallbackGap = max(diagnostics.maxCallbackGap,callbackTime-previous)
+        } else {
+            diagnostics.firstCallbackDelay = max(0,callbackTime-animationRequestedAt)
+        }
+        lastCallbackTime = callbackTime
+        diagnostics.frameCount += 1
         // The pose belongs to the upcoming refresh, not the (jittering) time at
         // which the main run loop delivered this callback. Keep the same curve
         // and duration while avoiding callback latency in the animation clock.
         let target = link.targetTimestamp
-        tick(at:target.isFinite && target > 0 ? target : CACurrentMediaTime())
+        tick(at:target.isFinite && target > 0 ? target : callbackTime)
 	}
 
 	// MARK: - Per-frame Update
@@ -429,9 +448,7 @@ public class GenieEffect {
 			return
 		}
 
-		let elapsed = presentationTime - startTime
-		let rawT = min(max(elapsed / max(duration,0.001),0), 1.0)
-        lastRawTime = rawT
+        let rawT = clock.advance(to:presentationTime,duration:duration)
 
 		// イージングカーブをそのまま適用。
 		// 逆再生の場合は関数を反転。
@@ -619,10 +636,16 @@ public class GenieEffect {
 		GWMSetWindowWarp(cid, wid, 0, 0, nil)
 	}
 
+    private func fail(_ error: CGError) {
+        lastWarpError = error
+        cancel()
+        failureHandler?(error)
+    }
+
 	/// progress: 0.0 = 通常の矩形, 1.0 = 完全に吸い込まれた状態
 	/// retreatProgress: 退避移動の進行度 (0→1)。生の時間 t から smoothstep で計算済み。
 	private func applyMeshWarp(to window: NSWindow, progress: Double, retreatProgress: CGFloat = 0.0) {
-        guard let session = warpSession else { return }
+        guard let session = warpSession else { fail(.cannotComplete); return }
         let cid = session.connection, wid = session.windowID
         let frame = originalFrame, screenHeight = session.screenHeight
 
@@ -696,9 +719,7 @@ public class GenieEffect {
 
 		lastWarpError = GWMSetWindowWarp(cid, wid, Int32(gw), Int32(gh), mesh)
         if lastWarpError != .success {
-            let error = lastWarpError
-            cancel()
-            failureHandler?(error)
+            fail(lastWarpError)
             return
         }
 
@@ -738,7 +759,7 @@ public class GenieEffect {
 
     private func applyPassageWarp(to window: NSWindow, frame: CGRect, cgFrameY: CGFloat,
                                   screenHeight: CGFloat, time: CGFloat) {
-        guard let session = warpSession else { return }
+        guard let session = warpSession else { fail(.cannotComplete); return }
         let passage = GeniePassage(
             frame:CGRect(x:frame.minX,y:cgFrameY,width:frame.width,height:frame.height),
             entry:CGRect(x:targetRect.minX,y:screenHeight-targetRect.maxY,
@@ -774,7 +795,7 @@ public class GenieEffect {
             GWMSetWindowWarp(session.connection,session.windowID,Int32(gw),Int32(gh),$0.baseAddress)
         }
         guard lastWarpError == .success else {
-            let error = lastWarpError; cancel(); failureHandler?(error); return
+            fail(lastWarpError); return
         }
         if window.alphaValue != 1 { window.alphaValue = 1 }
     }

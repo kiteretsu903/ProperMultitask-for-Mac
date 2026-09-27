@@ -86,6 +86,7 @@ import TaskbarCore
         }
     }
     func start() {
+        service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings() }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
@@ -272,7 +273,7 @@ import TaskbarCore
         validityTimer?.invalidate()
         validityTimer = Timer.scheduledTimer(withTimeInterval: 0.2,repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.busy, AXIsProcessTrusted() else { return }
+                guard let self, !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
                 self.service.checkValidity(Array(Set(visible.map(\.identity))))
@@ -282,6 +283,7 @@ import TaskbarCore
     }
     func stopInventoryRefresh() {
         inventoryStopped = true; inventoryRevision &+= 1
+        service.scanPublication.stop(); scanInFlight = false
         timer?.invalidate(); validityTimer?.invalidate()
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
@@ -1200,6 +1202,8 @@ import TaskbarCore
             "floatingGap":settings.floatingGap,"capsuleGap":settings.style.metrics.spacing,"previewHeight":settings.previewHeight,"barHeight":settings.style.metrics.barHeight,
             "spaceTransition":lastSpaceTransition,
             "launcherArtwork":shelf.artworkDiagnostics,
+            "launcherAnimation":shelf.animationDiagnostics,
+            "inventoryDeferredPublications":service.scanPublication.deferredCount,
             "imageDynamicRange":"SDR",
             "backgroundEffect":"customSDROverlay",
             "backgroundBlur":"hudWindow"]
