@@ -50,3 +50,11 @@ public enum ShelfAppearance: String, CaseIterable, Sendable {
         switch self { case .dark: return "Dark"; case .light: return "Light"; case .system: return "Follow System" }
     }
 }
+
+/// The accepted Genie animation remains the default for existing installations.
+public enum ShelfAnimation: String, CaseIterable, Sendable {
+    case genie, scale
+    public var title: String {
+        switch self { case .genie: return "Genie"; case .scale: return "Scale" }
+    }
+}

@@ -179,7 +179,7 @@ final class ShelfShapeMorphTests: XCTestCase {
         host.animate(from:seed,to:canvas.bounds,fromOpacity:0,toOpacity:1,duration:0.6)
         XCTAssertTrue(canvas.layer!.shouldRasterize)
         XCTAssertNil(canvas.layer!.mask)
-        XCTAssertTrue(canvas.superview?.layer?.mask === host.outlineMask)
+        XCTAssertTrue(canvas.superview?.superview?.layer?.mask === host.outlineMask)
         try await Task.sleep(nanoseconds:140_000_000)
         let live = try XCTUnwrap(host.outlineMask.presentation())
         let bounds = live.bounds, radius = live.cornerRadius, transform = live.transform
@@ -193,9 +193,9 @@ final class ShelfShapeMorphTests: XCTestCase {
         XCTAssertEqual(corner,radius,accuracy:0.5); XCTAssertEqual(pose.m44,transform.m44,accuracy:0.003)
         XCTAssertTrue(animations.allSatisfy { $0.keyPath != "path" })
         host.present(canvas.bounds)
-        XCTAssertNil(canvas.superview?.layer?.mask)
+        XCTAssertNil(canvas.superview?.superview?.layer?.mask)
         XCTAssertFalse(canvas.layer!.shouldRasterize)
         host.animate(from:canvas.bounds,to:canvas.bounds,fromOpacity:0,toOpacity:1,duration:0.1,reduced:true)
-        XCTAssertNil(canvas.superview?.layer?.mask)
+        XCTAssertNil(canvas.superview?.superview?.layer?.mask)
     }
 }

@@ -56,6 +56,10 @@ enum Recovery {
 }
 
 final class Settings {
+    var shelfAnimation: ShelfAnimation {
+        get { defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .genie }
+        set { defaults.set(newValue.rawValue,forKey: "shelfAnimation"); changed?() }
+    }
     var shelfAppearance: ShelfAppearance {
         get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .dark }
         set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }

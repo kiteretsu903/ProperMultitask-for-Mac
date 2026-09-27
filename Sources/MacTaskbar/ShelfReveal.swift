@@ -21,7 +21,29 @@ enum ShelfReveal {
                              y: anchor.midY+(destination.midY-anchor.midY)*p)
         return NSRect(x: center.x-size.width/2,y: center.y-size.height/2,width: size.width,height: size.height)
     }
-    enum Style { case expansion, spatial, buttonSpatial, compositorTilt }
+    enum Style { case expansion, spatial, buttonSpatial, compositorTilt, flatScale }
+    // The pre-depth Scale candidate: uniform 2D expansion and the original
+    // cubic-bezier(.16, 1, .3, 1), played by the current compositor pipeline.
+    static let flatDuration: TimeInterval = 0.38
+    static func flatProgress(_ fraction: Double, from: Double, to: Double) -> Double {
+        let x = min(1,max(0,fraction))
+        if x == 0 { return from }; if x == 1 { return to }
+        var low = 0.0, high = 1.0
+        for _ in 0..<18 {
+            let t = (low+high)/2, u = 1-t
+            let sample = 3*u*u*t*0.16+3*u*t*t*0.3+t*t*t
+            if sample < x { low = t } else { high = t }
+        }
+        let eased = 1-pow(1-(low+high)/2,3)
+        return from+(to-from)*eased
+    }
+    static func flatTransform(progress: Double, size: NSSize, seed: NSRect, final: NSRect) -> CATransform3D {
+        let rect = frame(progress:progress,anchor:seed,destination:final)
+        let scale = rect.width/max(1,size.width)
+        var transform = CATransform3DMakeScale(scale,scale,1)
+        transform.m41 = rect.minX-final.minX; transform.m42 = rect.minY-final.minY
+        return transform
+    }
     // Fit the playback clock to the supplied normal-speed phone reference.
     // Keep the approved shape/travel tracks on their own phase, so changing
     // acceleration does not change the contour at a given expansion amount.
@@ -260,6 +282,10 @@ enum ShelfReveal {
     // A separate parent mask clips the cached plane without invalidating its
     // texture every frame. It is removed before native hit testing resumes.
     private let clipView = ShelfRevealClipView()
+    // Keep native backdrop and cached artwork in one flat local stacking order.
+    // Only this common parent receives perspective; separate native backing
+    // planes can otherwise intersect despite identical sibling transforms.
+    private let motionView = ShelfRevealClipView()
     let outlineMask = CALayer()
     private var shadowRasterization: (enabled: Bool, scale: CGFloat)?
     var revealStyle: ShelfReveal.Style = .compositorTilt
@@ -273,8 +299,9 @@ enum ShelfReveal {
     private var savedBorder: CGFloat = 0
     private var savedBackground: CGColor?
     private var savedMaterialOpacity: Float = 1
+    private var savedCompositorMaterialHidden: Bool?
     var windowWarpActive = false
-    var isRevealing: Bool { windowWarpActive || canvas.layer?.animation(forKey: "shelf-reveal") != nil }
+    var isRevealing: Bool { windowWarpActive || motionView.layer?.animation(forKey: "shelf-reveal") != nil || canvas.layer?.animation(forKey: "shelf-reveal") != nil }
     private(set) var departure: ShelfLaunchDeparture?
     init(canvas: ShelfCanvas, shadowInset: CGFloat = 0) {
         self.shadowInset = shadowInset
@@ -295,7 +322,11 @@ enum ShelfReveal {
         outlineMask.cornerCurve = .continuous
         outlineMask.masksToBounds = true
         outlineMask.contentsScale = 2
-        canvas.autoresizingMask = []; clipView.addSubview(canvas); addSubview(clipView)
+        motionView.frame = clipView.bounds
+        motionView.wantsLayer = true; motionView.clipsToBounds = false
+        motionView.autoresizingMask = []
+        canvas.autoresizingMask = []; motionView.addSubview(canvas)
+        clipView.addSubview(motionView); addSubview(clipView)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -361,6 +392,7 @@ enum ShelfReveal {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         clipView.frame = NSRect(origin:.zero,size:logicalSize)
+        motionView.frame = NSRect(origin:.zero,size:logicalSize)
         updateShadowShape(); softShadow.position = frame.origin
         softShadow.setAffineTransform(CGAffineTransform(scaleX:frame.width/logicalSize.width,y:frame.height/logicalSize.height))
         softShadow.opacity = 1
@@ -383,12 +415,18 @@ enum ShelfReveal {
             shadowRasterization = nil
         }
         outlineMask.removeAllAnimations(); clipView.layer?.mask = nil
+        motionView.layer?.removeAnimation(forKey:"shelf-reveal")
+        motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
+        motionView.layer?.transform = CATransform3DIdentity; motionView.layer?.opacity = 1
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         softShadow.removeAnimation(forKey:"shelf-reveal")
         if focusInstalled {
             canvas.layer?.filters = savedFocusFilters
             canvas.layerUsesCoreImageFilters = savedFocusUsesCI
             savedFocusFilters = nil; focusInstalled = false
+        }
+        if let hidden = savedCompositorMaterialHidden {
+            canvas.material.isHidden = hidden; savedCompositorMaterialHidden = nil
         }
         if revealPlate != nil {
             canvas.layer?.mask = nil
@@ -401,7 +439,7 @@ enum ShelfReveal {
     }
     func animate(from source: NSRect, to target: NSRect, fromOpacity: Double, toOpacity: Double,
                  duration: TimeInterval, destination: NSRect? = nil, origin seedOrigin: NSRect? = nil, reduced: Bool = false, delay: TimeInterval = 0) {
-        if revealStyle == .compositorTilt, !reduced {
+        if (revealStyle == .compositorTilt || revealStyle == .flatScale), !reduced {
             animateCompositor(fromProgress:fromOpacity,toProgress:toOpacity,duration:duration,final:destination ?? target,
                               seed:seedOrigin ?? (fromOpacity < toOpacity ? source : target),delay:delay)
             return
@@ -488,14 +526,25 @@ enum ShelfReveal {
     }
     private func animateCompositor(fromProgress: Double, toProgress: Double, duration: TimeInterval, final: NSRect, seed: NSRect, delay: TimeInterval) {
         cancelDeparture()
-        guard let content = canvas.layer else { return }
+        let flat = revealStyle == .flatScale
+        func progress(_ time: Double) -> Double {
+            flat ? ShelfReveal.flatProgress(time,from:fromProgress,to:toProgress)
+                 : ShelfReveal.motionProgress(time,from:fromProgress,to:toProgress)
+        }
+        func outline(_ p: Double) -> ShelfReveal.Outline {
+            flat ? ShelfReveal.Outline(rect:NSRect(origin:.zero,size:logicalSize),radius:18,scale:1)
+                 : ShelfReveal.outline(progress:p,size:logicalSize,seed:seed)
+        }
+        guard let content = canvas.layer, let motionPlane = motionView.layer else { return }
         let previous = isRevealing ? content.presentation() : nil
+        let previousMotion = isRevealing ? motionPlane.presentation() : nil
         let previousPlate = isRevealing ? revealPlate?.layer?.presentation() : nil
         let previousShadow = isRevealing ? softShadow.presentation() : nil
         let previousMask = isRevealing ? outlineMask.presentation() : nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let canonical = NSRect(origin:.zero,size:logicalSize)
         clipView.frame = canonical
+        motionPlane.bounds = canonical
         if canvas.frame != canonical { canvas.frame = canonical }
         canvas.layoutSubtreeIfNeeded()
         if revealPlate == nil {
@@ -517,15 +566,21 @@ enum ShelfReveal {
             // The parent mask owns the moving continuous corners.
             plate.setShape(radius:0)
             plate.layer?.shouldRasterize = false
-            // The two planes share a perspective transform. AppKit subview
-            // ordering alone is insufficient once Core Animation depth-sorts
-            // them; keep the plate behind every tile throughout the tilt.
+            // These siblings stay flat; their common parent owns perspective.
+            // The native backdrop must remain behind the cached artwork.
             plate.layer?.zPosition = -1
-            clipView.addSubview(plate,positioned:.below,relativeTo:canvas)
+            motionView.addSubview(plate,positioned:.below,relativeTo:canvas)
             revealPlate = plate
         }
         content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
         canvas.material.layer?.opacity = 0
+        // Native backdrop planes can survive a zero layer opacity inside a
+        // rasterized ancestor. Exclude the resting material from the moving
+        // icon plane; the live sibling plate owns blur until handoff.
+        if savedCompositorMaterialHidden == nil {
+            savedCompositorMaterialHidden = canvas.material.isHidden
+        }
+        canvas.material.isHidden = true
         // Freeze the native tree once, then animate compositor properties only.
         if rasterizedSurface == nil {
             rasterizedSurface = (content,content.shouldRasterize,content.rasterizationScale)
@@ -541,16 +596,21 @@ enum ShelfReveal {
         outlineMask.anchorPoint = .zero; clipView.layer?.mask = outlineMask
         let times = (0...90).map { Double($0)/90 }
         let fields: [WritableKeyPath<CATransform3D,CGFloat>] = [\.m11,\.m12,\.m13,\.m14,\.m21,\.m22,\.m23,\.m24,\.m31,\.m32,\.m33,\.m34,\.m41,\.m42,\.m43,\.m44]
-        let initialOutline = ShelfReveal.outline(progress:fromProgress,size:logicalSize,seed:seed)
-        let endOutline = ShelfReveal.outline(progress:toProgress,size:logicalSize,seed:seed)
+        let initialOutline = outline(fromProgress)
+        let endOutline = outline(toProgress)
         let plateLayer = revealPlate?.layer
-        for (layer,old) in [(plateLayer,previousPlate),(content,previous),(softShadow,previousShadow),(Optional(outlineMask),previousMask)] {
+        for (layer,old) in [(Optional(motionPlane),previousMotion),(plateLayer,previousPlate),(content,previous),(softShadow,previousShadow),(Optional(outlineMask),previousMask)] {
             guard let layer else { continue }
             let isContent = layer === content
+            let isFlatChild = isContent || layer === plateLayer
+            let isContainer = layer === motionPlane || layer === outlineMask
             func opacity(_ p: Double) -> Double {
-                isContent ? ShelfReveal.stagedContentOpacity(p) : ShelfReveal.cardOpacity(p)
+                if isContainer { return 1 }
+                if flat { return p }
+                return isContent ? ShelfReveal.stagedContentOpacity(p) : ShelfReveal.cardOpacity(p)
             }
             func transform(_ p: Double) -> CATransform3D {
+                if flat { return ShelfReveal.flatTransform(progress:p,size:logicalSize,seed:seed,final:final) }
                 if layer === outlineMask { return ShelfReveal.maskTransform(progress:p,size:logicalSize,seed:seed,final:final) }
                 // A cached, planar shadow stays behind the nested content. It
                 // follows the projected envelope without re-blurring a new path.
@@ -561,19 +621,22 @@ enum ShelfReveal {
             let initial = transform(fromProgress), end = transform(toProgress)
             let start = old?.transform ?? initial
             let startOpacity = old?.opacity ?? Float(opacity(fromProgress))
-            layer.anchorPoint = .zero; layer.position = final.origin; layer.transform = end
-            layer.opacity = layer === outlineMask ? 1 : Float(opacity(toProgress))
+            layer.anchorPoint = .zero; layer.position = isFlatChild ? .zero : final.origin
+            layer.transform = isFlatChild ? CATransform3DIdentity : end
+            layer.opacity = Float(opacity(toProgress))
             let trajectory = CAKeyframeAnimation(keyPath:"transform")
             trajectory.keyTimes = times.map { NSNumber(value:$0) }
-            trajectory.values = times.map { time in
-                let p = ShelfReveal.motionProgress(time,from:fromProgress,to:toProgress)
-                let q = abs(toProgress-fromProgress) > 0.0001 ? (p-fromProgress)/(toProgress-fromProgress) : time
-                var value = transform(p)
-                for field in fields { value[keyPath:field] += (start[keyPath:field]-initial[keyPath:field])*(1-q) }
-                return NSValue(caTransform3D:value)
+            if !isFlatChild {
+                trajectory.values = times.map { time in
+                    let p = progress(time)
+                    let q = abs(toProgress-fromProgress) > 0.0001 ? (p-fromProgress)/(toProgress-fromProgress) : time
+                    var value = transform(p)
+                    for field in fields { value[keyPath:field] += (start[keyPath:field]-initial[keyPath:field])*(1-q) }
+                    return NSValue(caTransform3D:value)
+                }
             }
             trajectory.duration = duration; trajectory.calculationMode = .linear
-            var animations: [CAAnimation] = [trajectory]
+            var animations: [CAAnimation] = isFlatChild ? [] : [trajectory]
             if layer === outlineMask {
                 // Rounded bounds are a compositor primitive. Animating a
                 // CAShapeLayer path here was much more expensive on 60 Hz.
@@ -586,9 +649,9 @@ enum ShelfReveal {
                     let animation = CAKeyframeAnimation(keyPath:key)
                     animation.keyTimes = trajectory.keyTimes
                     animation.values = times.map { time -> Any in
-                        let p = ShelfReveal.motionProgress(time,from:fromProgress,to:toProgress)
+                        let p = progress(time)
                         let q = abs(toProgress-fromProgress) > 0.0001 ? (p-fromProgress)/(toProgress-fromProgress) : time
-                        let outline = ShelfReveal.outline(progress:p,size:logicalSize,seed:seed)
+                        let outline = outline(p)
                         if key == "cornerRadius" { return outline.radius+(startRadius-initialOutline.radius)*(1-q) }
                         return NSValue(rect:CGRect(x:0,y:0,
                             width:outline.rect.width+(startBounds.width-initialBounds.width)*(1-q),
@@ -597,11 +660,11 @@ enum ShelfReveal {
                     animation.duration = duration; animation.calculationMode = .linear
                     animations.append(animation)
                 }
-            } else {
+            } else if layer !== motionPlane {
                 let fade = CAKeyframeAnimation(keyPath:"opacity")
                 fade.keyTimes = trajectory.keyTimes
                 fade.values = times.map { time in
-                    let p = ShelfReveal.motionProgress(time,from:fromProgress,to:toProgress)
+                    let p = progress(time)
                     let q = abs(toProgress-fromProgress) > 0.0001 ? (p-fromProgress)/(toProgress-fromProgress) : time
                     return opacity(p)
                         + (Double(startOpacity)-opacity(fromProgress))*(1-q)

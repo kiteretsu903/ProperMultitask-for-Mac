@@ -132,6 +132,13 @@ final class ShelfRevealTests: XCTestCase {
         let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
         XCTAssertFalse(try XCTUnwrap(portal.panel).hasShadow)
         XCTAssertEqual(host.shadowInset,32)
+        // Phase assertions are relative to submission on the first native frame,
+        // not time spent waiting for that frame before animation starts.
+        for _ in 0..<100 {
+            if portal.canvas?.layer?.animation(forKey:"shelf-reveal") != nil { break }
+            try await Task.sleep(nanoseconds:2_000_000)
+        }
+        XCTAssertNotNil(portal.canvas?.layer?.animation(forKey:"shelf-reveal"))
         try await Task.sleep(nanoseconds:125_000_000)
         XCTAssertEqual(host.headerOpacity,0,accuracy:0.001)
         XCTAssertLessThan(portal.revealProgress,1)
@@ -143,6 +150,11 @@ final class ShelfRevealTests: XCTestCase {
         XCTAssertEqual(portal.revealProgress,1)
         XCTAssertEqual(host.headerOpacity,1,accuracy:0.001)
         portal.dismiss(.escape)
+        XCTAssertTrue(portal.presentationAnimating)
+        for _ in 0..<100 {
+            if portal.canvas?.layer?.animation(forKey:"shelf-reveal") != nil { break }
+            try await Task.sleep(nanoseconds:2_000_000)
+        }
         let closing = try XCTUnwrap(portal.canvas?.layer?.animation(forKey:"shelf-reveal"))
         XCTAssertGreaterThan(closing.beginTime,CACurrentMediaTime())
         XCTAssertLessThanOrEqual(closing.beginTime-CACurrentMediaTime(),0.02)
@@ -244,7 +256,7 @@ final class ShelfRevealTests: XCTestCase {
         var late: [(Double,Double)] = []
         for _ in 0..<100 {
             try await Task.sleep(nanoseconds:5_000_000)
-            let window = try XCTUnwrap(portal.panel), canvas = try XCTUnwrap(portal.canvas), layer = try XCTUnwrap(canvas.layer)
+            let window = try XCTUnwrap(portal.panel), canvas = try XCTUnwrap(portal.canvas), layer = try XCTUnwrap(canvas.superview?.layer)
             let visualBottom = window.frame.maxY-ShelfReveal.shadowInset-layer.position.y-canvas.bounds.height*layer.affineTransform().d
             if portal.revealProgress > 0.999 { late.append((portal.revealProgress,visualBottom)) }
         }

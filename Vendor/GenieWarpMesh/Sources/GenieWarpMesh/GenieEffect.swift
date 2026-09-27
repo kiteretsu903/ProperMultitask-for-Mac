@@ -236,12 +236,13 @@ public class GenieEffect {
 			direction: resolvedDirection
 		)
 
-		// 吸い込み済み状態のワープを適用してから表示
-		window.alphaValue = 0
+        // The caller submits the prepared backing at normal opacity. Re-hiding
+        // a cold layer-backed source here can cache an invisible warp surface.
+        // Install the collapsed mesh before returning to the run loop.
+		window.alphaValue = 1
 		window.order(.above, relativeTo: 0)
 		applyMeshWarp(to: window, progress: 1.0, retreatProgress: animationCorrectedFrame != nil ? 1.0 : 0.0)
         guard lastWarpError == .success else { return }
-		if !passesThroughTarget { window.alphaValue = 1 }
 
 		startAnimation()
 	}

@@ -94,7 +94,7 @@ import TaskbarCore
             if presence.occupiesTaskbar { self.hover?.cancel(); self.hover = nil; self.preview.hide() }
             self.updateFullscreenReveal(renderChanges: false); self.render()
         }
-        shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance)
+        shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation)
         shelf.start()
         displays = DisplayState.read()
         if !shelfProof {
@@ -104,7 +104,7 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
-            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance)
+            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation)
             self.rectangle.refresh(self)
             self.settingsWindow?.updateStatus()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)

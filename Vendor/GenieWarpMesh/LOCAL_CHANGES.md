@@ -20,6 +20,9 @@ last displayed pose, including reversals before the first callback; nonmonotonic
 cannot move progress backward. Bounded per-animation diagnostics retain first-callback
 delay, callback count and maximum callback gap. Missing screen/session setup reports
 failure through the same fallback callback as a native warp error.
+Cold opening submits the prepared backing at normal opacity before installing the collapsed
+mesh in the same run-loop turn. Hiding that source during initial warp setup can cache a
+blank native surface until reset; no warm-up window, extra delay or trajectory change is used.
 The passage timing is an approximation measured from a user-provided native Genie recording,
 not an Apple timing API.
 

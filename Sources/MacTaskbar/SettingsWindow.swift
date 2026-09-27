@@ -227,7 +227,7 @@ import TaskbarCore
         let shelfY = alignmentY-6
         for view in content.subviews where view.frame.minY >= shelfY { view.frame.origin.y += 44 }
         label("Launchpad",y: shelfY,width: 130)
-        let shelfButton = NSButton(title: "Size & Grid…",target: self,action: #selector(showShelfSettings))
+        let shelfButton = NSButton(title: "Customize…",target: self,action: #selector(showShelfSettings))
         shelfButton.frame = NSRect(x: 165,y: shelfY+4,width: 330,height: 28)
         shelfButton.setAccessibilityIdentifier("shelf-settings"); content.addSubview(shelfButton)
         let delayBoundary = previewToggle.frame.maxY

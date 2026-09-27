@@ -52,15 +52,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private let usesGenie: Bool
     private var genieFailed = false
     private var genieFailureCount = 0
-    private var genieEnabled: Bool { usesGenie && !genieFailed && GenieEffect.isAvailable && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var animation: ShelfAnimation = .genie
+    private var scaleFrameCount = 0
+    private var scaleFirstCallbackDelay: TimeInterval = 0
+    private var scaleMaxCallbackGap: TimeInterval = 0
+    private var genieEnabled: Bool { usesGenie && animation == .genie && !genieFailed && GenieEffect.isAvailable && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var genieAnimating: Bool { genie.isAnimating }
-    var presentationAnimating: Bool { genie.isAnimating || revealHost?.isRevealing == true || launchDepartureActive }
+    var presentationAnimating: Bool { visibilityTimer != nil || genie.isAnimating || revealHost?.isRevealing == true || launchDepartureActive }
     var animationDiagnostics: [String:Any] {
         let frames = genie.diagnostics
-        return ["backend":genieEnabled ? "genie" : "coreAnimation", "animating":presentationAnimating,
+        return ["selectedAnimation":animation.rawValue,"backend":genieEnabled ? "genie" : "coreAnimation", "animating":presentationAnimating,
                 "warpFailures":genieFailureCount,"lastWarpError":genie.lastWarpError.rawValue,
-                "firstCallbackDelay":frames.firstCallbackDelay ?? 0,"frameCount":frames.frameCount,
-                "maxCallbackGap":frames.maxCallbackGap]
+                "firstCallbackDelay":genieEnabled ? frames.firstCallbackDelay ?? 0 : scaleFirstCallbackDelay,
+                "frameCount":genieEnabled ? frames.frameCount : scaleFrameCount,
+                "maxCallbackGap":genieEnabled ? frames.maxCallbackGap : scaleMaxCallbackGap]
     }
     private var pageTimer: ShelfDisplayPulse?
     private var configuration = ShelfConfiguration()
@@ -73,11 +78,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var revealEnvelope = NSRect.zero
     private var revealHost: ShelfRevealHost?
     private(set) var launchDepartureActive = false
-    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark) {
+    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie) {
         let geometryChanged = value != configuration || self.alignment != alignment
-        guard geometryChanged || shelfAppearance != appearance else { return }
-        if geometryChanged && occupied { dismiss(.settings) }
-        configuration = value; self.alignment = alignment; shelfAppearance = appearance
+        let animationChanged = self.animation != animation
+        guard geometryChanged || shelfAppearance != appearance || animationChanged else { return }
+        if (geometryChanged || animationChanged) && occupied { dismiss(.settings) }
+        configuration = value; self.alignment = alignment; shelfAppearance = appearance; self.animation = animation
         if geometryChanged { canvas?.configuration = value }
         canvas?.style(currentStyle,appearance: shelfAppearance)
     }
@@ -185,7 +191,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         rescanWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.4,execute: work)
     }
     private func applyCatalogue(_ values: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
-        if intent.drag != nil || revealHost?.isRevealing == true {
+        if intent.drag != nil || presentationAnimating {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
         }
@@ -250,10 +256,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // CA fallback intact through rapid reversals and its closing path.
             if !wasOccupied { genieFailed = false }
             requestScan()
-            // A fully hidden Genie window still owns its last WindowServer warp.
+            // Both modes renew the closed native backing while retaining prepared
+            // content. A hidden Genie window also owns its final WindowServer warp.
             // Retain the content/cache, but give the next visible session a fresh
             // native surface. In-flight reversals must keep their current window.
-            if !wasOccupied && genieEnabled { retireHiddenGenieWindow() }
+            if !wasOccupied { retireHiddenPresentationWindow() }
             makePanel()
             canvas?.search.stringValue = ""; canvas?.cancelContentMotion(); launchError = nil; wheelInput = ShelfWheelInput()
             publishPresence()
@@ -313,8 +320,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let x = alignment == .center ? safe.midX-width/2 : anchor.minX
         return NSRect(x: min(max(safe.minX,x),safe.maxX-width),y: min(max(safe.minY,y),safe.maxY-height),width: width,height: min(height,safe.height)).integral
     }
-    private func retireHiddenGenieWindow() {
-        guard let old = panel, !old.isVisible, !genie.isAnimating else { return }
+    private func retireHiddenPresentationWindow() {
+        guard let old = panel, !old.isVisible, !presentationAnimating else { return }
         cancelGenie(resetWarp:false)
         old.makeFirstResponder(nil)
         // revealHost and canvas retain the prepared view tree and icon resources.
@@ -425,8 +432,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
             opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
         } else if case .appLaunch = reason {
+            let wasAnimating = presentationAnimating
             visibilityTimer?.invalidate(); visibilityTimer = nil
-            if genie.isAnimating { cancelGenie(); settleReveal() }
+            if wasAnimating { cancelGenie(); settleReveal() }
             launchDepartureActive = true
             let epoch = intent.presentationEpoch
             recordEvent("launchDepartureStarted",details:["speed":launchSpeed,"duration":ShelfLaunchDeparture.duration/launchSpeed])
@@ -444,33 +452,55 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let epoch = intent.presentationEpoch, from = revealProgress, to = intent.wantsVisible ? 1.0 : 0.0
         if genieEnabled { animateGenie(epoch:epoch,opening:to > 0); return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let headerLead = revealHost?.prepareHeader(opening:to > from) ?? 0
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
         if revealHost?.isRevealing != true { applyReveal(reduced: reduced) }
-        let duration = reduced ? 0.10 : max(0.08 / 1.2,ShelfReveal.motionDuration(from:from,to:to))
+        let flatScale = animation == .scale
+        revealHost?.revealStyle = flatScale ? .flatScale : .compositorTilt
+        let duration = reduced ? 0.10 : max(0.08 / 1.2,flatScale
+            ? abs(to-from)*ShelfReveal.flatDuration : ShelfReveal.motionDuration(from:from,to:to))
         let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
         func localFrame(_ progress: Double) -> NSRect {
             let frame = reduced ? revealFrame : ShelfReveal.frame(progress: progress,anchor: opener,destination: revealFrame)
             return NSRect(x: frame.minX-envelope.minX-ShelfReveal.shadowInset,y: envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width: frame.width,height: frame.height)
         }
-        // The compositor owns the visual animation. The display pulse only tracks
-        // intent progress and completion, so a busy main thread cannot skip poses.
-        revealHost?.animate(from: localFrame(from),to: localFrame(to),fromOpacity: from,toOpacity: to,duration: duration,destination: NSRect(x:revealFrame.minX-envelope.minX-ShelfReveal.shadowInset,y:envelope.maxY-revealFrame.maxY-ShelfReveal.shadowInset,width:revealFrame.width,height:revealFrame.height),origin:localFrame(0),reduced:reduced,delay:headerLead)
-        if to > 0 { revealHost?.revealHeader(over:duration) }
-        panel.alphaValue = 1
-        let start = ProcessInfo.processInfo.systemUptime
+        let source = localFrame(from), target = localFrame(to), origin = localFrame(0)
+        let destination = NSRect(x:revealFrame.minX-envelope.minX-ShelfReveal.shadowInset,
+            y:envelope.maxY-revealFrame.maxY-ShelfReveal.shadowInset,width:revealFrame.width,height:revealFrame.height)
+        // Arm first; submit the CA trajectory and its completion clock together
+        // on the first native display callback. Main-thread work before that
+        // callback cannot consume an unseen opening. Geometry is still sampled
+        // once into CA keyframes, never re-laid out on every display callback.
+        let requestedAt = CACurrentMediaTime()
+        var start: TimeInterval?
+        var headerLead: TimeInterval = 0
         var previousCallback: TimeInterval?
+        scaleFrameCount = 0; scaleFirstCallbackDelay = 0; scaleMaxCallbackGap = 0
         let timer = ShelfDisplayPulse(window: panel) { [weak self] _ in
             guard let self, self.intent.presentationEpoch == epoch else { return }
-            let callbackStart = ProcessInfo.processInfo.systemUptime
-            if self.metrics.enabled {
-                if let previousCallback { self.metrics.record("visibilityDisplayLinkCallbackGap",since: previousCallback) }
-                previousCallback = callbackStart
-            }
+            let callbackStart = CACurrentMediaTime()
+            if let previousCallback {
+                self.scaleMaxCallbackGap = max(self.scaleMaxCallbackGap,callbackStart-previousCallback)
+                if self.metrics.enabled { self.metrics.record("visibilityDisplayLinkCallbackGap",since: previousCallback) }
+            } else { self.scaleFirstCallbackDelay = max(0,callbackStart-requestedAt) }
+            previousCallback = callbackStart; self.scaleFrameCount += 1
             defer { self.metrics.record("visibilityFrameWork",since: callbackStart) }
-            let progress = min(1,max(0,(callbackStart-start-headerLead)/duration))
+            if start == nil {
+                if flatScale {
+                    // The original flat card moves as one surface, including its header.
+                    self.revealHost?.setHeaderVisible(true)
+                } else { headerLead = self.revealHost?.prepareHeader(opening:to > 0) ?? 0 }
+                self.revealHost?.animate(from:source,to:target,fromOpacity:from,toOpacity:to,duration:duration,
+                    destination:destination,origin:origin,reduced:reduced,delay:headerLead)
+                if to > 0 && !flatScale { self.revealHost?.revealHeader(over:duration) }
+                self.panel?.alphaValue = 1
+                CATransaction.flush()
+                start = CACurrentMediaTime()
+                return
+            }
+            let progress = min(1,max(0,(callbackStart-start!-headerLead)/duration))
             self.revealProgress = reduced ? from+(to-from)*ShelfReveal.ease(progress)
-                : ShelfReveal.motionProgress(progress,from:from,to:to)
+                : (flatScale ? ShelfReveal.flatProgress(progress,from:from,to:to)
+                             : ShelfReveal.motionProgress(progress,from:from,to:to))
             if progress == 1 {
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
@@ -482,6 +512,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         visibilityTimer = timer
     }
+
     static func genieDirection(anchor: NSRect, panel: NSRect) -> GenieDirection {
         // Prefer the adjoining edge, even when a left-aligned taskbar puts the
         // button farther horizontally than vertically from the panel's centre.
@@ -565,7 +596,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelGenie()
         panel.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display:false)
         host.present(NSRect(origin:.zero,size:revealFrame.size)); host.setHeaderVisible(true)
-        host.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+        host.layoutSubtreeIfNeeded(); panel.displayIfNeeded()
+        // Submit the prepared backing at normal opacity before the first warp.
+        // A transparent first submission can stay blank until the warp resets.
+        // Keep layout hidden; expose only after drawing, immediately before the
+        // collapsed mesh is installed in this same run-loop turn.
+        if opening { panel.alphaValue = 1 }
+        CATransaction.flush()
         host.windowWarpActive = true
         genie.duration = 0.50
         genie.passesThroughTarget = true
@@ -641,7 +678,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive { return nil }
-            if self.genie.isAnimating && event.keyCode != 53 { return nil }
+            if self.presentationAnimating && event.keyCode != 53 { return nil }
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { self.canvas?.focusSearch(); return nil }
             if event.keyCode == 53 { self.escape(); return nil }
             return event
@@ -727,7 +764,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         metrics.record("preparedImageApplication",since: started)
     }
     private func applyPreparedArtwork(_ keys: Set<ArtworkQueue.Key>) {
-        if revealHost?.isRevealing == true {
+        if presentationAnimating {
             deferredArtwork.formUnion(keys)
             return
         }
@@ -743,7 +780,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         metrics.record("preparedImageApplication",since: started)
     }
     private func flushDeferredPresentation() {
-        guard intent.drag == nil, revealHost?.isRevealing != true else { return }
+        guard intent.drag == nil, !presentationAnimating else { return }
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
