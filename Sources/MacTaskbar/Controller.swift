@@ -12,6 +12,12 @@ import TaskbarCore
     let shelf: ShelfPortal
     let shelfProof: Bool
     private let statusWriter = StatusSnapshotWriter()
+    private var deferredFullscreenCheck = false
+    private(set) lazy var motionWork: MotionWorkGate = {
+        let gate = MotionWorkGate()
+        gate.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
+        return gate
+    }()
     let animation = WindowAnimation()
     let workArea = WorkAreaController()
     var displays: [DisplayState] = []
@@ -283,7 +289,7 @@ import TaskbarCore
     }
     func stopInventoryRefresh() {
         inventoryStopped = true; inventoryRevision &+= 1
-        service.scanPublication.stop(); scanInFlight = false
+        service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
         timer?.invalidate(); validityTimer?.invalidate()
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
@@ -324,6 +330,12 @@ import TaskbarCore
     }
     func refresh(fullscreenCheck: Bool = false) {
         guard !inventoryStopped else { return }
+        let requiresFullscreenCheck = fullscreenCheck || deferredFullscreenCheck
+        if motionWork.deferIfNeeded(.refresh,{ [weak self] in self?.refresh() }) {
+            deferredFullscreenCheck = requiresFullscreenCheck
+            return
+        }
+        deferredFullscreenCheck = false
         rectangle.refresh(self)
         settingsWindow?.updateStatus()
         guard AXIsProcessTrusted() else {
@@ -352,7 +364,7 @@ import TaskbarCore
             guard let self else { return }
             self.scanInFlight = false; self.scanCount += 1
             let commit = ProcessInfo.processInfo.systemUptime
-            let accepted = self.acceptScan(result,spaceRevision: revision,fullscreenCheck: fullscreenCheck,inventoryRevision: inventory)
+            let accepted = self.acceptScan(result,spaceRevision: revision,fullscreenCheck: requiresFullscreenCheck,inventoryRevision: inventory)
             RefreshDiagnostics.shared.record(accepted ? "scan.published" : "scan.discarded",
                 elapsed: ProcessInfo.processInfo.systemUptime-commit)
             RefreshDiagnostics.shared.record("scan.completed",elapsed: ProcessInfo.processInfo.systemUptime-started)
@@ -691,6 +703,9 @@ import TaskbarCore
         }
     }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {
+        // A single full reconciliation supersedes partial maintenance updates.
+        // Pointer/Space routing is outside this gate and remains immediate.
+        if !handlingSpaceChange && motionWork.deferIfNeeded(.render,{ [weak self] in self?.render() }) { return }
         if persistentDesktopBars && settings.autoHideTaskbar {
             // Applying auto-hide also hides the inactive desktops immediately.
             for panel in desktopPanelCache.panels.values where panel.keepsDesktopSurfaceVisible {
@@ -1159,6 +1174,7 @@ import TaskbarCore
         catch { return false }
     }
     func writeStatus() {
+        if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
@@ -1204,6 +1220,7 @@ import TaskbarCore
             "launcherArtwork":shelf.artworkDiagnostics,
             "launcherAnimation":shelf.animationDiagnostics,
             "inventoryDeferredPublications":service.scanPublication.deferredCount,
+            "motionMaintenance":["deferred":motionWork.deferredCount,"pending":motionWork.pendingCount],
             "imageDynamicRange":"SDR",
             "backgroundEffect":"customSDROverlay",
             "backgroundBlur":"hudWindow"]

@@ -13,6 +13,36 @@ final class ArtworkCacheTests: XCTestCase {
         }
         XCTFail("Icon preparation did not finish")
     }
+    @MainActor func testAnimationHoldsNewDecodeWorkAndResumesCatalogue() async throws {
+        let worker = IconPreparer(), queue = ArtworkQueue(prepare: { _,pixels in worker.prepare(pixels) })
+        var motion = true
+        queue.shouldDefer = { motion }; defer { queue.stop() }
+        let apps = (0..<12).map { app("deferred\($0)") }
+        queue.preload(apps)
+        try await Task.sleep(nanoseconds:80_000_000)
+        XCTAssertEqual(worker.count,0); XCTAssertEqual(queue.diagnostics["active"],0)
+        XCTAssertEqual(queue.diagnostics["cacheEntries"],0)
+        motion = false
+        try await waitUntil { queue.diagnostics["cacheEntries"] == apps.count }
+        XCTAssertEqual(worker.count,apps.count)
+    }
+    @MainActor func testInFlightIconsFinishButDoNotFeedMoreWorkDuringMotion() async throws {
+        let semaphore = DispatchSemaphore(value:0), worker = IconPreparer(gate:semaphore)
+        let queue = ArtworkQueue(prepare: { _,pixels in worker.prepare(pixels) })
+        var motion = false; queue.shouldDefer = { motion }
+        defer { for _ in 0..<20 { semaphore.signal() }; queue.stop() }
+        let apps = (0..<12).map { app("inflight\($0)") }
+        queue.preload(apps)
+        try await waitUntil { worker.count == 2 }
+        motion = true; semaphore.signal(); semaphore.signal()
+        try await waitUntil { queue.diagnostics["active"] == 0 }
+        try await Task.sleep(nanoseconds:80_000_000)
+        XCTAssertEqual(worker.count,2)
+        XCTAssertEqual(queue.diagnostics["cacheEntries"],0)
+        motion = false; for _ in apps { semaphore.signal() }
+        try await waitUntil { queue.diagnostics["cacheEntries"] == apps.count }
+        XCTAssertEqual(worker.count,apps.count)
+    }
     @MainActor func testWholeCatalogueWarmsWhileHiddenAndRemainsResidentBeyondOldBudget() async throws {
         let worker = IconPreparer()
         let queue = ArtworkQueue(prepare: { _,pixels in worker.prepare(pixels) })

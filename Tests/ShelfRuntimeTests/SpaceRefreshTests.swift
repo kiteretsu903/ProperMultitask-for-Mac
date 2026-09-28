@@ -61,6 +61,21 @@ final class SpaceRefreshTests: XCTestCase {
         }
     }
 
+    @MainActor func testSpaceChangeBypassesQueuedMaintenanceRender() throws {
+        try withController { c,display,latest in
+            c.windows = [window(2,space:2,display:display)]
+            let panel = outgoingPanel(c,display:display)
+            defer { c.motionWork.stop(); panel.stopPresentation() }
+            c.motionWork.shouldDefer = { true }
+            c.render()
+            XCTAssertEqual(c.motionWork.pendingCount,1)
+            XCTAssertEqual(panel.renderedSpace,1)
+            c.activeSpaceDidChange()
+            XCTAssertEqual(panel.renderedSpace,2,"Space changes must not wait behind a queued maintenance render")
+            XCTAssertEqual(panel.buttons.first?.accessibilityIdentifier(),"window-2")
+        }
+    }
+
     func testSpaceMetadataUsesOuterDisplayAndKeepsUnknownTypesUnknown() {
         let result = PrivateWindowAPI.decodeActiveSpaces([
             ["Display Identifier":"external","Current Space":["Display Identifier":"different","id64":12,"type":4]],

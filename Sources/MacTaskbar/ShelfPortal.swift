@@ -122,6 +122,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.lifecycle == .stopped else { return }
         intent.start(); artwork.resume(); onPresenceChange?(presence)
         let generation = intent.generation
+        artwork.shouldDefer = { [weak self] in self?.presentationAnimating == true }
         artwork.delivered = { [weak self] keys in self?.applyPreparedArtwork(keys) }
         discovery = Task(priority: .utility) { [weak self] in
             guard let self else { return }

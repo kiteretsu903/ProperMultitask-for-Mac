@@ -82,6 +82,11 @@ actor ApplicationIndex {
     private var ready: [Prepared] = []
     private var delivering = false
     private var stopped = false
+    private let motionWork = MotionWorkGate()
+    var shouldDefer: () -> Bool {
+        get { motionWork.shouldDefer }
+        set { motionWork.shouldDefer = newValue }
+    }
     private var wanted = Set<Key>()
     private var desired: [Request] = []
     private var desiredCursor = 0
@@ -92,7 +97,7 @@ actor ApplicationIndex {
     var delivered: ((Set<Key>) -> Void)?
     var bytes: Int { latest.values.reduce(0) { $0+$1.bytesPerRow*$1.height } }
     var diagnostics: [String:Int] { ["active":active.count,"pending":pending.count,"cacheBytes":bytes,
-        "cacheEntries":latest.count,"catalogueEntries":catalogue.count,"diskHits":diskHits,"prepared":preparedCount] }
+        "cacheEntries":latest.count,"catalogueEntries":catalogue.count,"diskHits":diskHits,"prepared":preparedCount,"motionDeferred":motionWork.deferredCount] }
     init(directory: URL? = nil, prepare: @escaping @Sendable (URL,Int) -> CGImage? = { url,pixels in ArtworkQueue.prepare(url,pixels: pixels) }) {
         prepareImage = prepare; disk = directory.map(ShelfIconStore.init)
     }
@@ -142,8 +147,12 @@ actor ApplicationIndex {
     }
     // Hiding the panel has no effect on cache ownership or background warming.
     func hide() {}
-    func stop() { stopped = true; desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
+    func stop() { stopped = true; delivering = false; motionWork.cancelPending(); desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
     private func pump() {
+        guard !stopped else { return }
+        // Finish at most the two already-running jobs. Do not feed further
+        // decode/disk work or main-thread cache publication into an animation.
+        if motionWork.deferIfNeeded(.artwork,{ [weak self] in self?.deliver() }) { return }
         while !stopped && active.count < 2,
               let index = pending.firstIndex(where: { request in !active.contains(where: { $0.id == request.key.id }) }) {
             let request = pending.remove(at: index); active.insert(request.key)
@@ -174,6 +183,8 @@ actor ApplicationIndex {
         DispatchQueue.main.async { [weak self] in self?.deliver() }
     }
     private func deliver() {
+        guard !stopped else { delivering = false; return }
+        if motionWork.deferIfNeeded(.artwork,{ [weak self] in self?.deliver() }) { return }
         let start = ProcessInfo.processInfo.systemUptime
         var changed = Set<Key>()
         while !ready.isEmpty && ProcessInfo.processInfo.systemUptime-start < 0.002 {
