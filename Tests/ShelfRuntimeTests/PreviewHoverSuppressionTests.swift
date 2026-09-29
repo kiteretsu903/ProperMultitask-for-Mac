@@ -1,0 +1,138 @@
+import AppKit
+import XCTest
+@testable import MacTaskbar
+@testable import TaskbarCore
+
+final class PreviewHoverSuppressionTests: XCTestCase {
+    @MainActor func testClickCancelsQueuedHoverAndStationaryReentryStaysSuppressed() throws {
+        try withFixture { controller, display, panel, button, window in
+            let point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            let pending = try XCTUnwrap(controller.hover)
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            XCTAssertTrue(pending.isCancelled)
+            XCTAssertNil(controller.hover)
+            for _ in 0..<5 {
+                // Inventory refreshes recreate tracking areas without physical movement.
+                controller.updatePreviewHoverSuppression(at: point)
+                controller.scheduleHoverPreview([window],button: button,display: display)
+                XCTAssertNil(controller.hover)
+                XCTAssertTrue(controller.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point))
+            }
+            XCTAssertNil(controller.preview.panel)
+        }
+    }
+
+    @MainActor func testLeavingAndReturningSchedulesPreviewAgain() throws {
+        try withFixture { controller, display, _, button, window in
+            let point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            controller.updatePreviewHoverSuppression(at: NSPoint(x: point.x,y: point.y+100))
+            XCTAssertFalse(controller.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point))
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            XCTAssertNotNil(controller.hover)
+        }
+    }
+
+    @MainActor func testPreviewActuallyAppearsAfterExitAndReentry() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.orderFrontRegardless()
+            let point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            let oldWork = try XCTUnwrap(controller.hover)
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            oldWork.perform()
+            XCTAssertNil(controller.preview.panel)
+            controller.updatePreviewHoverSuppression(at: NSPoint(x: point.x,y: point.y+100))
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            try XCTUnwrap(controller.hover).perform()
+            XCTAssertNotNil(controller.preview.panel)
+            XCTAssertEqual(controller.preview.cards.count,1)
+        }
+    }
+
+    @MainActor func testNeighborHoverIsNotBlocked() throws {
+        try withFixture { controller, display, panel, button, window in
+            let neighbor = TaskButton(); neighbor.frame = NSRect(x: 220,y: 0,width: 180,height: 32)
+            neighbor.setAccessibilityIdentifier("window-neighbor")
+            panel.background.controls.addSubview(neighbor); panel.buttons.append(neighbor)
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            let point = center(controller.screenRect(neighbor))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: neighbor,display: display)
+            XCTAssertNotNil(controller.hover)
+            XCTAssertFalse(controller.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: center(controller.screenRect(button))))
+        }
+    }
+
+    @MainActor func testRebuiltButtonKeepsSuppressionByIdentity() throws {
+        try withFixture { controller, display, panel, button, window in
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            let replacement = TaskButton(); replacement.frame = button.frame
+            replacement.setAccessibilityIdentifier(button.accessibilityIdentifier())
+            button.removeFromSuperview()
+            panel.background.controls.addSubview(replacement); panel.buttons = [replacement]
+            let point = center(controller.screenRect(replacement))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: replacement,display: display)
+            XCTAssertNil(controller.hover)
+            XCTAssertTrue(controller.isPreviewHoverSuppressed(button: replacement,displayID: display.geometry.id,at: point))
+        }
+    }
+
+    @MainActor func testRemovedCapsuleCannotLeavePermanentSuppression() throws {
+        try withFixture { controller, display, panel, button, window in
+            let point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            panel.buttons = []
+            controller.updatePreviewHoverSuppression(at: point)
+            panel.buttons = [button]
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            XCTAssertNotNil(controller.hover)
+        }
+    }
+
+    @MainActor func testExplicitGroupClickStillShowsPreview() throws {
+        try withFixture { controller, display, _, button, window in
+            controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
+            var second = window; second.identity = .init(pid: 42,launched: 1,windowID: 2)
+            controller.showPreview([window,second],button: button,display: display)
+            XCTAssertEqual(controller.preview.cards.count,2)
+            XCTAssertNotNil(controller.preview.panel)
+            XCTAssertFalse(controller.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: center(controller.screenRect(button))))
+        }
+    }
+
+    private func center(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX,y: rect.midY) }
+    @MainActor private func withFixture(_ body: (TaskbarController,DisplayState,BarPanel,TaskButton,TrackedWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires a display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.preview-hover-test."+UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,readActiveSpaces: { [:] })
+        controller.settings.previews = true
+        let panel = BarPanel(display: display,readPresentationSpace: { nil },attachFullscreenSpace: { _,_ in },
+                             attachDesktopSpace: { _,_ in },readDesktopMembership: { _ in [] },readOrdinaryDesktopSpaces: { [] })
+        controller.panels[display.geometry.id] = panel
+        let button = TaskButton(); button.frame = NSRect(x: 20,y: 0,width: 180,height: 32)
+        button.setAccessibilityIdentifier("window-1")
+        panel.background.controls.addSubview(button); panel.buttons = [button]
+        let window = TrackedWindow(identity: .init(pid: 42,launched: 1,windowID: 1),appName: "Fixture",bundleID: "test.fixture",
+                                   title: "Fixture",frame: CGRect(x: 100,y: 100,width: 440,height: 260),spaces: [],
+                                   minimized: false,fullScreen: false,appHidden: false,focused: true)
+        controller.windows = [window]
+        defer {
+            controller.cancelPreviewHover(); controller.preview.hide(animated: false)
+            controller.previewDismissTimer?.invalidate()
+            controller.stopInventoryRefresh(); controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            panel.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try body(controller,display,panel,button,window)
+    }
+}

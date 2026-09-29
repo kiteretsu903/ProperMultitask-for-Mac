@@ -46,9 +46,9 @@ final class ShelfAnimationModeTests: XCTestCase {
         try await withPortal { portal,screen,anchor in
             portal.toggle(at:anchor,on:screen,style:.init())
             XCTAssertEqual(portal.animationDiagnostics["selectedAnimation"] as? String,"genie")
-            XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"genie")
+            XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,GenieLayerEffect.isAvailable ? "genieCoreAnimation" : "genie")
             XCTAssertTrue(portal.genieAnimating)
-            let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
+            let host = try XCTUnwrap((portal.panel?.contentView as? ShelfGenieSurface)?.revealHost ?? portal.panel?.contentView as? ShelfRevealHost)
             XCTAssertTrue(host.windowWarpActive)
             try await self.waitUntil("Default Genie opening did not settle") { portal.revealProgress == 1 && !portal.presentationAnimating }
             XCTAssertTrue(portal.panel?.isVisible == true)

@@ -24,12 +24,13 @@ final class TaskButton: NSButton, NSDraggingSource {
     var roundedSquare = false
     var fillsControlWithIcon = false
     var isLaunchpadGrid = false
+    private var launchpadPressActive = false
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
-    static func titleWidth(_ text: String, parked: Bool = false) -> CGFloat {
-        // Use the heavier selected font so focus changes do not resize the capsule.
-        let title = (parked ? "↓ " : "") + text
+    static func titleWidth(_ text: String) -> CGFloat {
+        // Keep a generous cached title width so focus and count changes do not resize the capsule.
+        let title = text
         if let width = titleWidths.object(forKey: title as NSString) { return CGFloat(width.doubleValue) }
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 12,weight: .semibold)
@@ -39,6 +40,14 @@ final class TaskButton: NSButton, NSDraggingSource {
         return width
     }
     var selected = false
+    func setSelectionFeedback(_ value: Bool) {
+        setWindowStateFeedback(selected: value,parked: parked)
+    }
+    func setWindowStateFeedback(selected: Bool,parked: Bool) {
+        guard self.selected != selected || self.parked != parked else { return }
+        self.selected = selected; self.parked = parked
+        controlSurface?.update(button: self)
+    }
     var parked = false
     var hovered = false
     private(set) var style = TaskbarStyle()
@@ -90,6 +99,16 @@ final class TaskButton: NSButton, NSDraggingSource {
     @objc private func invoke() { clicked?() }
     override func mouseDown(with event: NSEvent) {
         guard (window as? BarPanel)?.isSettlingLayout != true else { return }
+        if isLaunchpadGrid && reorderItem == nil {
+            // NSButton's synchronous tracking loop stalls main-queue work and
+            // display-link delivery while the next toggle is held. Let the
+            // normal event loop deliver the drag/up instead, preserving release
+            // activation and leaving capsule drag/reorder behavior unchanged.
+            guard isEnabled else { return }
+            launchpadPressActive = true
+            highlight(true)
+            return
+        }
         guard reorderItem != nil else { super.mouseDown(with: event); return }
         // NSButton normally consumes mouseDragged in its own tracking loop.
         // Keep ordinary click-on-release semantics until a deliberate movement.
@@ -182,6 +201,26 @@ final class TaskButton: NSButton, NSDraggingSource {
         }
         return offset
     }
+    override func mouseDragged(with event: NSEvent) {
+        guard launchpadPressActive else { super.mouseDragged(with:event); return }
+        highlight(isEnabled && bounds.contains(convert(event.locationInWindow,from:nil)))
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard launchpadPressActive else {
+            if !isLaunchpadGrid { super.mouseUp(with:event) }
+            return
+        }
+        launchpadPressActive = false
+        let activate = isEnabled && window != nil && !isHidden &&
+            bounds.contains(convert(event.locationInWindow,from:nil))
+        highlight(false)
+        if activate { clicked?() }
+    }
+    private func cancelLaunchpadPress() {
+        guard launchpadPressActive else { return }
+        launchpadPressActive = false
+        highlight(false)
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -216,7 +255,7 @@ final class TaskButton: NSButton, NSDraggingSource {
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { endFileDrag() }
+        if newWindow == nil { endFileDrag(); cancelLaunchpadPress() }
         super.viewWillMove(toWindow: newWindow)
     }
     func endFileDrag() {

@@ -394,7 +394,7 @@ import TaskbarCore
             let card = controller.preview.cards.first { $0.identity == first.identity }
             if let card {
                 card.scrollToVisible(card.bounds); await pause(0.3)
-                await click(controller.screenRect(card.actions.close)); await pause()
+                await hover(controller.screenRect(card.actions.close)); await click(controller.screenRect(card.actions.close)); await pause()
             }
             else { check("Locate selected window close button in grouped preview",false) }
         }

@@ -438,6 +438,7 @@ public class GenieEffect {
         // which the main run loop delivered this callback. Keep the same curve
         // and duration while avoiding callback latency in the animation clock.
         let target = link.targetTimestamp
+        diagnostics.recordTarget(target)
         tick(at:target.isFinite && target > 0 ? target : callbackTime)
 	}
 
@@ -792,9 +793,11 @@ public class GenieEffect {
                 passageMesh[row*gw+col].global = CGSMeshPoint(x:Float(point.x),y:Float(point.y))
             }
         }
+        let submissionStarted = CACurrentMediaTime()
         lastWarpError = passageMesh.withUnsafeBufferPointer {
             GWMSetWindowWarp(session.connection,session.windowID,Int32(gw),Int32(gh),$0.baseAddress)
         }
+        diagnostics.recordSubmission(start:submissionStarted,end:CACurrentMediaTime())
         guard lastWarpError == .success else {
             fail(lastWarpError); return
         }

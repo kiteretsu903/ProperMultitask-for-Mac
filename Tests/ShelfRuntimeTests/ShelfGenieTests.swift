@@ -75,7 +75,7 @@ final class ShelfGenieTests: XCTestCase {
         portal.start()
         let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
         portal.toggle(at:anchor,on:screen,style:.init())
-        let panel = try XCTUnwrap(portal.panel), host = try XCTUnwrap(panel.contentView as? ShelfRevealHost)
+        let panel = try XCTUnwrap(portal.panel), host = try XCTUnwrap((panel.contentView as? ShelfGenieSurface)?.revealHost ?? panel.contentView as? ShelfRevealHost)
         XCTAssertTrue(portal.genieAnimating); XCTAssertTrue(host.windowWarpActive)
         XCTAssertNil(host.hitTest(NSPoint(x:200,y:100)))
         let frame = panel.frame

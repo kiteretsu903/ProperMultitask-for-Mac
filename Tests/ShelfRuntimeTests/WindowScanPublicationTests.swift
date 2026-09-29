@@ -102,6 +102,24 @@ final class WindowScanPublicationTests: XCTestCase {
         }
     }
 
+    @MainActor func testScopedActivationClearsPreviousAppsFocus() throws {
+        try withController { controller, old in
+            var old = old
+            old.focused = true
+            var next = old
+            next.identity = .init(pid:43,launched:2,windowID:2)
+            next.bundleID = "proof.next"
+            next.focused = true
+            controller.windows = [old]
+            var result = WindowScan(windows:[next],successfulPIDs:[43],runningPIDs:[42,43],
+                                    activeSpaces:[:],confirmedClosed:[],serverWindowIDs:[1,2],
+                                    fullscreenSurfaces:[],frontPID:43,presentingPID:nil)
+            result.scannedPIDs = [43]
+            XCTAssertTrue(controller.acceptScan(result,spaceRevision:controller.spaceRevision))
+            XCTAssertEqual(controller.windows.filter(\.focused).map(\.identity),[next.identity])
+        }
+    }
+
     private func scan(_ window: TrackedWindow) -> WindowScan {
         WindowScan(windows:[window],successfulPIDs:[window.identity.pid],runningPIDs:[window.identity.pid],
                    activeSpaces:[:],confirmedClosed:[],serverWindowIDs:[window.identity.windowID],

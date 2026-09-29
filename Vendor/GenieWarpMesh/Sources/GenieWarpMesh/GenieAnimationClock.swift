@@ -42,4 +42,22 @@ public struct GenieAnimationDiagnostics {
     public internal(set) var firstCallbackDelay: TimeInterval?
     public internal(set) var frameCount = 0
     public internal(set) var maxCallbackGap: TimeInterval = 0
+    public private(set) var maxTargetGap: TimeInterval = 0
+    public private(set) var repeatedTargets = 0
+    public private(set) var maxWarpSubmission: TimeInterval = 0
+    public private(set) var lateSubmissions = 0
+    private var lastTarget: TimeInterval?
+    mutating func recordTarget(_ target: TimeInterval) {
+        guard target.isFinite, target > 0 else { return }
+        if let previous = lastTarget {
+            if target <= previous { repeatedTargets += 1 }
+            else { maxTargetGap = max(maxTargetGap,target-previous) }
+        }
+        lastTarget = target
+    }
+    mutating func recordSubmission(start: TimeInterval,end: TimeInterval) {
+        guard start.isFinite, end.isFinite, end >= start else { return }
+        maxWarpSubmission = max(maxWarpSubmission,end-start)
+        if let lastTarget, end > lastTarget { lateSubmissions += 1 }
+    }
 }

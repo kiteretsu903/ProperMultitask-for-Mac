@@ -666,6 +666,18 @@ final class WindowService {
             DispatchQueue.main.async { completion(valid) }
         }
     }
+    func isFocused(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
+        queue.async {
+            guard let window = self.resolve(identity), !AX.bool(window,kAXMinimizedAttribute) else {
+                DispatchQueue.main.async { completion(false) }; return
+            }
+            let app = AXUIElementCreateApplication(identity.pid)
+            AXUIElementSetMessagingTimeout(app,0.18)
+            let focused = AX.element(app,kAXFocusedWindowAttribute)
+                .flatMap { PrivateWindowAPI.shared.id($0) } == identity.windowID
+            DispatchQueue.main.async { completion(focused) }
+        }
+    }
     private func resolve(_ identity: WindowIdentity) -> AXUIElement? {
         guard matchesProcess(identity) else { return nil }
         if let e = elements[identity], AX.frame(e) != nil { return e }

@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import TaskbarCore
 
 enum PreviewAction {
@@ -11,13 +12,15 @@ enum PreviewAction {
         case .newWindow: return "plus"
         }
     }
-    // Optical corrections for the visible ink of the 8-point SF Symbols.
-    // Their image boxes are centered, but contain unequal baseline/side padding.
+    // Center the visible ink of the 9-point SF Symbols within the colored dots.
+    // NSButton is flipped: positive y moves down. Glyph image boxes include
+    // different side and baseline padding.
     var symbolOffset: NSPoint {
         switch self {
-        case .quitApp: return NSPoint(x: 0.5,y: -0.25)
-        case .closeWindow, .newWindow: return NSPoint(x: 0.25,y: -1)
-        case .minimizeWindow: return NSPoint(x: 0.25,y: 0)
+        case .quitApp: return NSPoint(x: 0.25,y: -0.25)
+        case .closeWindow: return NSPoint(x: 0.75,y: -0.75)
+        case .minimizeWindow: return NSPoint(x: 0.5,y: -0.25)
+        case .newWindow: return NSPoint(x: 0.5,y: -0.25)
         }
     }
     var color: NSColor {
@@ -43,15 +46,15 @@ final class PreviewActionButton: NSButton {
     var symbolsVisible = false { didSet { updateSymbolVisibility() } }
     private var hovered = false
     private var tracking: NSTrackingArea?
-    private var circle: NSRect { NSRect(x: (bounds.width-12)/2,y: (bounds.height-12)/2,width: 12,height: 12) }
+    private var circle: NSRect { NSRect(x: (bounds.width-14)/2,y: (bounds.height-14)/2,width: 14,height: 14) }
     override var allowsVibrancy: Bool { false }
     init(kind: PreviewAction) {
         self.kind = kind
         super.init(frame: NSRect(x: 0,y: 0,width: 20,height: 24))
         isBordered = false; title = ""; setButtonType(.momentaryPushIn)
-        glyph.frame = NSRect(x: 6+kind.symbolOffset.x,y: 8+kind.symbolOffset.y,width: 8,height: 8)
+        glyph.frame = NSRect(x: 5.5+kind.symbolOffset.x,y: 7.5+kind.symbolOffset.y,width: 9,height: 9)
         glyph.image = NSImage(systemSymbolName: kind.symbol,accessibilityDescription: nil)
-        glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8,weight: .semibold)
+        glyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9,weight: .semibold)
         glyph.contentTintColor = NSColor(srgbRed: 0.10,green: 0.10,blue: 0.12,alpha: 0.85)
         glyph.imageScaling = .scaleProportionallyUpOrDown
         glyph.setAccessibilityElement(false); addSubview(glyph)
@@ -62,7 +65,10 @@ final class PreviewActionButton: NSButton {
     override var isEnabled: Bool {
         didSet { updateSymbolVisibility(); needsDisplay = true }
     }
-    private func updateSymbolVisibility() { glyph.isHidden = !symbolsVisible || !isEnabled }
+    private func updateSymbolVisibility() {
+        glyph.isHidden = !symbolsVisible
+        glyph.alphaValue = isEnabled ? 1 : 0.65
+    }
     override func draw(_ dirtyRect: NSRect) {
         let color = isHighlighted ? kind.color.blended(withFraction: 0.16,of: .black)! :
             (hovered && isEnabled ? kind.color.blended(withFraction: 0.10,of: .white)! : kind.color)
@@ -92,12 +98,32 @@ final class PreviewActionBar: NSView {
     let minimize = PreviewActionButton(kind: .minimizeWindow)
     let newWindow = PreviewActionButton(kind: .newWindow)
     var perform: ((PreviewAction) -> Void)?
-    private var tracking: NSTrackingArea?
-    func setSymbolsVisible(_ visible: Bool) {
-        for button in [quit,close,minimize,newWindow] { button.symbolsVisible = visible }
+    private(set) var isPresented = false
+    func setPresented(_ presented: Bool, animated: Bool = true) {
+        guard isPresented != presented else { return }
+        isPresented = presented
+        guard let layer else { return }
+        let target: Float = presented ? 1 : 0
+        let previous = layer.presentation()?.opacity ?? layer.opacity
+        layer.removeAnimation(forKey: "preview-action-reveal")
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.opacity = target
+        CATransaction.commit()
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let reveal = CABasicAnimation(keyPath: "opacity")
+        reveal.fromValue = previous
+        reveal.toValue = target
+        reveal.duration = presented ? 0.13 : 0.10
+        reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(reveal,forKey: "preview-action-reveal")
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isPresented ? super.hitTest(point) : nil
     }
     init(appName: String, title: String, style: TaskbarStyle) {
-        super.init(frame: NSRect(x: 8,y: 184,width: Self.width,height: 28))
+        super.init(frame: NSRect(x: 0,y: 0,width: Self.width,height: 28))
+        wantsLayer = true
+        layer?.opacity = 0
         let surface = MaterialSurface(frame: bounds); surface.setShape(radius: 14)
         surface.tintColor = style.tintColor; addSubview(surface)
         let edge = SoftEdgeView(frame: bounds)
@@ -112,20 +138,11 @@ final class PreviewActionBar: NSView {
                                (minimize,"Minimize \(title)"),(newWindow,"New window in \(appName)")] {
             button.setAccessibilityLabel(label); button.toolTip = label
         }
+        for button in [quit,close,minimize,newWindow] { button.symbolsVisible = true }
         newWindow.isEnabled = false
         newWindow.toolTip = "Checking whether this app offers New Window…"
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds,options: [.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner: self)
-        addTrackingArea(area); tracking = area
-        if let window { setSymbolsVisible(bounds.contains(convert(window.mouseLocationOutsideOfEventStream,from: nil))) }
-        else { setSymbolsVisible(false) }
-    }
-    override func mouseEntered(with event: NSEvent) { setSymbolsVisible(true) }
-    override func mouseExited(with event: NSEvent) { setSymbolsVisible(false) }
     @objc private func invoke(_ sender: PreviewActionButton) { perform?(sender.kind) }
 }
 
@@ -133,26 +150,29 @@ final class PreviewCard: NSView {
     let identity: WindowIdentity
     let image = NSImageView()
     let badge = NSTextField(labelWithString: "")
+    let stateOverlay = NSView()
+    let statePill = NSView()
+    let stateLabel = NSTextField(labelWithString: "")
     let titleLabel = NSTextField(labelWithString: "")
     let select = NSButton()
     let actions: PreviewActionBar
+    private var tracking: NSTrackingArea?
     var choose: (() -> Void)?
-    init(window: TrackedWindow, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
+    init(window: TrackedWindow, parked: Bool, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
         identity = window.identity
         actions = PreviewActionBar(appName: window.appName,title: window.title,style: style)
         super.init(frame: NSRect(origin: .zero,size: size))
         appearance = style.appearance
         image.frame = NSRect(x: 8,y: 8,width: size.width-16,height: imageHeight)
-        actions.frame.origin.y = imageHeight+18
+        actions.frame.origin = NSPoint(x: image.frame.minX+12,y: image.frame.maxY-actions.frame.height-12)
         titleLabel.stringValue = window.title.isEmpty ? window.appName : window.title
         titleLabel.font = .systemFont(ofSize: 12,weight: .medium)
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.maximumNumberOfLines = 1
         titleLabel.toolTip = titleLabel.stringValue
-        let textWidth = (titleLabel.stringValue as NSString).size(withAttributes: [.font:titleLabel.font!]).width
-        let titleWidth = min(size.width-PreviewActionBar.width-24,max(80,ceil(textWidth)+32))
-        let titlePill = NSView(frame: NSRect(x: size.width-8-titleWidth,y: imageHeight+16,width: titleWidth,height: 32))
+        let titleWidth = size.width-16
+        let titlePill = NSView(frame: NSRect(x: 8,y: imageHeight+16,width: titleWidth,height: 32))
         let titleSurface = MaterialSurface(frame: titlePill.bounds)
         titleSurface.setShape(radius: 16); titleSurface.tintColor = style.tintColor
         let titleEdge = SoftEdgeView(frame: titlePill.bounds)
@@ -166,15 +186,57 @@ final class PreviewCard: NSView {
         image.wantsLayer = true; image.layer?.cornerRadius = 16; image.layer?.cornerCurve = .continuous
         image.layer?.masksToBounds = true
         image.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+        stateOverlay.frame = image.frame
+        stateOverlay.wantsLayer = true
+        stateOverlay.layer?.cornerRadius = 16
+        stateOverlay.layer?.cornerCurve = .continuous
+        stateOverlay.layer?.masksToBounds = true
+        stateOverlay.layer?.backgroundColor = (style.dark ? NSColor.black.withAlphaComponent(0.20) : NSColor.white.withAlphaComponent(0.24)).cgColor
+        statePill.wantsLayer = true
+        statePill.layer?.cornerRadius = 10
+        statePill.layer?.cornerCurve = .continuous
+        statePill.layer?.backgroundColor = (style.dark ? NSColor.black.withAlphaComponent(0.60) : NSColor.white.withAlphaComponent(0.82)).cgColor
+        stateLabel.font = .systemFont(ofSize: 11,weight: .semibold)
+        stateLabel.textColor = style.dark ? .white : .black
+        stateLabel.alignment = .center
+        stateOverlay.addSubview(statePill)
+        statePill.addSubview(stateLabel)
+        stateOverlay.setAccessibilityElement(false)
         badge.frame = NSRect(x: 18,y: 8+(imageHeight-44)/2,width: size.width-36,height: 44)
         badge.font = .systemFont(ofSize: 11); badge.textColor = .secondaryLabelColor
         badge.alignment = .center; badge.stringValue = status
         select.frame = image.frame; select.isTransparent = true
         select.target = self; select.action = #selector(chosen)
-        select.setAccessibilityLabel("Activate \(window.title)")
-        addSubview(image); addSubview(badge); addSubview(select); addSubview(actions)
+        addSubview(image); addSubview(stateOverlay); addSubview(badge); addSubview(select); addSubview(actions)
+        updateWindowState(window,parked: parked)
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds,options: [.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner: self)
+        addTrackingArea(area); tracking = area
+        if let window {
+            actions.setPresented(bounds.contains(convert(window.mouseLocationOutsideOfEventStream,from: nil)),animated: false)
+        }
+    }
+    override func mouseEntered(with event: NSEvent) { actions.setPresented(true) }
+    override func mouseExited(with event: NSEvent) { actions.setPresented(false) }
+    func updateWindowState(_ window: TrackedWindow,parked: Bool) {
+        let state = parked ? "Parked" : window.minimized ? "Minimized" : window.appHidden ? "Hidden" : nil
+        stateOverlay.isHidden = state == nil
+        let name = window.title.isEmpty ? window.appName : window.title
+        select.setAccessibilityLabel(state.map { "Activate \(name), \($0.lowercased())" } ?? "Activate \(name)")
+        guard let state else { return }
+        stateLabel.stringValue = state
+        // NSTextFieldCell adds horizontal text insets beyond NSString's ink width.
+        // Measuring the complete cell keeps the final letter from being clipped.
+        let labelSize = stateLabel.cell?.cellSize ?? stateLabel.fittingSize
+        let labelWidth = ceil(labelSize.width), labelHeight = ceil(labelSize.height)
+        let pillHeight = max(20,labelHeight+6)
+        statePill.frame = NSRect(x: 12,y: 12,width: labelWidth+18,height: pillHeight)
+        stateLabel.frame = NSRect(x: 9,y: (pillHeight-labelHeight)/2,width: labelWidth,height: labelHeight)
+    }
     @objc private func chosen() { choose?() }
 }
 
@@ -275,13 +337,22 @@ private final class PreviewChrome: NSView {
             .insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
     }
     var containsMouse: Bool { visibleFrame?.contains(NSEvent.mouseLocation) ?? false }
+    func updateMousePassthrough(at point: NSPoint) {
+        guard let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
+        // The window includes transparent shadow padding. It must not steal
+        // hover or clicks from the taskbar controls underneath that padding.
+        panel.ignoresMouseEvents = !(visibleFrame?.contains(point) ?? false)
+    }
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) { return }
+        if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
+            for (window,card) in zip(windows,cards) { card.updateWindowState(window,parked: parked.contains(window.identity)) }
+            return
+        }
         guard !windows.isEmpty else { hide(); return }
         let existing = displayID == destinationID ? panel : nil
         if let existing {
@@ -314,7 +385,7 @@ private final class PreviewChrome: NSView {
         let document = NSView(frame: NSRect(x: 0,y: 0,width: width-8,height: layout.size.height-8))
         var newWindowQueries: [Int32:Task<Bool,Never>] = [:]
         for (i,window) in windows.enumerated() {
-            let card = PreviewCard(window: window,status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
+            let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
             card.choose = { [weak self] in self?.hide(); choose(window) }
             card.actions.perform = { [weak self] action in self?.hide(); perform(window,action) }
@@ -322,7 +393,8 @@ private final class PreviewChrome: NSView {
             card.image.image = snapshots.cached(window.identity)
             card.badge.isHidden = card.image.image != nil
             Task { [weak self,weak card] in
-                let image = parked.contains(window.identity) ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
+                let image = parked.contains(window.identity) || window.minimized || window.appHidden
+                    ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
                 guard self?.generation == token, let card else { return }
                 card.image.image = image; card.badge.isHidden = image != nil
             }
@@ -338,7 +410,8 @@ private final class PreviewChrome: NSView {
         scroll.documentView = document
         scroll.contentView.scroll(to: NSPoint(x: 0,y: max(0,document.bounds.height-scroll.contentView.bounds.height)))
         scroll.reflectScrolledClipView(scroll.contentView)
-        panel = p; displayID = destinationID; p.ignoresMouseEvents = false
+        panel = p; displayID = destinationID
+        p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             p.setFrame(finalFrame,display: true); p.alphaValue = 1
             chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return

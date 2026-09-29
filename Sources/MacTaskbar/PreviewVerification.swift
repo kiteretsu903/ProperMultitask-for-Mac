@@ -7,8 +7,11 @@ extension E2ERunner {
         guard let card = controller.preview.cards.first(where: { $0.identity == window.identity }) else {
             check("Locate preview action row",false); return
         }
-        check("Preview title and action row are above the snapshot",card.titleLabel.superview?.frame.midY == card.actions.frame.midY && card.actions.frame.minY > card.image.frame.maxY && card.titleLabel.stringValue == (window.title.isEmpty ? window.appName : window.title))
-        await verifyIdleActionColors(card.actions)
+        check("Preview title spans the card and controls sit inside the snapshot",
+              card.titleLabel.superview?.frame == NSRect(x: 8,y: card.image.frame.maxY+8,width: card.bounds.width-16,height: 32) &&
+              card.image.frame.contains(card.actions.frame) &&
+              card.titleLabel.stringValue == (window.title.isEmpty ? window.appName : window.title))
+        await verifyActionReveal(card)
         await click(controller.screenRect(card.actions.minimize))
         let minimized = await wait(8) { self.fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == window.identity.windowID }?["minimized"] as? Bool == true }
         check("Native preview minimize button minimizes the selected external window",minimized)
@@ -19,7 +22,7 @@ extension E2ERunner {
         let available = await wait(5) { self.controller.preview.cards.first?.actions.newWindow.isEnabled == true }
         check("Preview discovers the external app's New Window menu command",available)
         let existing = Set(fixtureWindows().compactMap { ($0["id"] as? NSNumber)?.uint32Value })
-        if let button = controller.preview.cards.first?.actions.newWindow, available { await click(controller.screenRect(button)) }
+        if let button = controller.preview.cards.first?.actions.newWindow, available { await hover(controller.screenRect(button)); await click(controller.screenRect(button)) }
         let created = await wait(8) { self.fixtureWindows().contains { !existing.contains(($0["id"] as? NSNumber)?.uint32Value ?? 0) } }
         check("Preview plus invokes New Window in the selected app",created)
         _ = await wait { self.controller.windows.contains { !existing.contains($0.identity.windowID) } }
@@ -33,46 +36,14 @@ extension E2ERunner {
         await verifyPreviewTransition(window)
     }
 
-    func verifyIdleActionColors(_ bar: PreviewActionBar) async {
-        // Capture before any action is clicked. Measure colored silhouettes,
-        // independently of button flags or layer configuration.
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly: true)
-            let rect = controller.screenRect(bar)
-            let cg = NSRect(x: rect.minX,y: DisplayState.primaryHeight-rect.maxY,width: rect.width,height: rect.height)
-            guard let display = content.displays.first(where: { $0.frame.contains(NSPoint(x: cg.midX,y: cg.midY)) }) else {
-                check("Locate display for idle action colors",false); return
-            }
-            let config = SCStreamConfiguration(); config.sourceRect = cg.offsetBy(dx: -display.frame.minX,dy: -display.frame.minY)
-            config.width = Int(rect.width*2); config.height = Int(rect.height*2); config.showsCursor = false
-            if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
-            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display,excludingWindows: []),configuration: config)
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            try bitmap.representation(using: .png,properties: [:])?.write(to: folder.appendingPathComponent("preview-actions-idle.png"))
-            var dimensions: [(Int,Int)] = []
-            for (i,button) in [bar.quit,bar.close,bar.minimize,bar.newWindow].enumerated() {
-                var pixels: [(Int,Int)] = []
-                for y in 8..<56 { for x in Int(button.frame.minX*2)..<Int(button.frame.maxX*2) {
-                    guard let color = bitmap.colorAt(x: x,y: y)?.usingColorSpace(.sRGB) else { continue }
-                    let r = color.redComponent, g = color.greenComponent, b = color.blueComponent
-                    let matches: Bool
-                    switch i {
-                    case 0: matches = r > 0.45 && b > 0.5 && g < min(r,b)*0.65
-                    case 1: matches = r > 0.65 && r > g+0.2 && r > b+0.2
-                    case 2: matches = r > 0.7 && g > 0.55 && b < 0.4
-                    default: matches = b > 0.7 && b > r+0.25 && b > g+0.15
-                    }
-                    if matches { pixels.append((x,y)) }
-                } }
-                let xs = pixels.map(\.0), ys = pixels.map(\.1)
-                dimensions.append(pixels.isEmpty ? (0,0) : (xs.max()!-xs.min()!+1,ys.max()!-ys.min()!+1))
-
-            }
-            check("All four idle action circles are colored and the same size",dimensions.allSatisfy { (22...26).contains($0.0) && (22...26).contains($0.1) } &&
-                  (dimensions.map(\.0).max()! - dimensions.map(\.0).min()! <= 2),
-                  detail: "Purple/red/yellow/blue silhouette sizes at 2x: \(dimensions)")
-            check("Preview action symbols remain hidden outside hover",[bar.quit,bar.close,bar.minimize,bar.newWindow].allSatisfy { !$0.symbolsVisible })
-        } catch { check("Capture idle action colors",false,detail: error.localizedDescription) }
+    func verifyActionReveal(_ card: PreviewCard) async {
+        let bar = card.actions
+        check("Preview actions start hidden and pass clicks through",!bar.isPresented && bar.layer?.opacity == 0 &&
+              bar.hitTest(NSPoint(x: bar.frame.midX,y: bar.frame.midY)) == nil)
+        await hover(controller.screenRect(card.image)); await pause(0.2)
+        check("Hover reveals all four window actions",bar.isPresented && bar.layer?.opacity == 1 &&
+              [bar.quit,bar.close,bar.minimize,bar.newWindow].allSatisfy(\.symbolsVisible))
+        await screenshot("preview-actions-hover")
     }
 
     func verifyPreviewTransition(_ window: TrackedWindow) async {
@@ -189,7 +160,7 @@ extension E2ERunner {
         await hover(controller.anchor(for: window)); await pause(0.7)
         if let card = controller.preview.cards.first(where: { $0.identity == window.identity }) {
             card.scrollToVisible(card.bounds); await pause(0.3)
-            await click(controller.screenRect(card.actions.quit))
+            await hover(controller.screenRect(card.actions.quit)); await click(controller.screenRect(card.actions.quit))
         } else { check("Locate preview Quit button",false); return }
         let terminated = await wait(8) { NSRunningApplication(processIdentifier: window.identity.pid)?.isTerminated != false }
         check("Preview Quit requests normal termination of the selected app",terminated && FileManager.default.fileExists(atPath: folder.appendingPathComponent("quit-observed.txt").path))

@@ -51,3 +51,7 @@ extern bool GWMAvailable(void);
 extern CGError GWMSetWindowWarp(CGSConnectionID cid, CGSWindowID wid, int w, int h, const CGSWarpPoint *mesh);
 
 #endif /* CGSPrivate_h */
+
+#ifdef __OBJC__
+#import "GWMLayerMesh.h"
+#endif

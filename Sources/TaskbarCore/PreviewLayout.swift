@@ -2,6 +2,8 @@ import Foundation
 
 /// Equal-height previews with aspect-based widths, wrapped to the display.
 public struct PreviewLayout {
+    // Four hover controls (92 pt), two 12 pt insets, and the card padding.
+    public static let minimumCardWidth: Double = 132
     public static let defaultHeight: Double = 180
     public static let heightRange = 120.0...320.0
     public static func normalizedHeight(_ value: Double) -> Double {
@@ -13,7 +15,7 @@ public struct PreviewLayout {
     public let size: CGSize
 
     public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
-        let maxWidth = max(248,availableWidth-16)
+        let maxWidth = max(Self.minimumCardWidth,availableWidth-16)
         imageHeight = min(Self.normalizedHeight(height),max(40,availableHeight-72))
         let cardHeight = imageHeight+56
         var rows: [[CGRect]] = [[]]
@@ -21,7 +23,7 @@ public struct PreviewLayout {
         for size in windowSizes {
             let ratio = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0
                 ? size.width/size.height : 16.0/9
-            let width = min(maxWidth,max(248,(imageHeight*ratio).rounded()+16))
+            let width = min(maxWidth,max(Self.minimumCardWidth,(imageHeight*ratio).rounded()+16))
             if x > 0 && x+width > maxWidth { rows.append([]); x = 0 }
             rows[rows.count-1].append(CGRect(x: x,y: 0,width: width,height: cardHeight))
             x += width+8

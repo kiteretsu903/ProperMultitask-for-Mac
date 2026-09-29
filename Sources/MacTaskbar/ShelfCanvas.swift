@@ -89,10 +89,12 @@ final class ShelfPanel: NSPanel {
         // the complete pointer sequence on the tile selected by our layout.
         if event.type == .leftMouseDown {
             pointerTile = nil
-            if let host = contentView as? ShelfRevealHost,
-               let parent = host.superview,
+            if let host = (contentView as? ShelfGenieSurface)?.revealHost ?? contentView as? ShelfRevealHost {
+                host.canvas.beforePointerHit?()
+                if let parent = host.superview,
                let tile = host.hitTest(parent.convert(event.locationInWindow,from: nil)) as? ShelfTile {
                 pointerTile = tile; tile.mouseDown(with: event); return
+                }
             }
         } else if event.type == .leftMouseDragged, let tile = pointerTile, tile.window === self {
             tile.mouseDragged(with: event); return
@@ -122,6 +124,7 @@ final class ShelfPageLayout: NSCollectionViewLayout {
     var gridWidth: CGFloat { max(1,width-2*horizontalInset) }
     var columns = 7 { didSet { if oldValue != columns { packing = nil } } }
     var rows = 4 { didSet { if oldValue != rows { packing = nil } } }
+    var preparedPageRange: ClosedRange<Int>?
     var count = 0 { didSet { if oldValue != count { packing = nil } } }
     var spans: [Int] = [] { didSet { if oldValue != spans { packing = nil } } }
     private var packing: ShelfGrid?
@@ -167,7 +170,7 @@ final class ShelfPageLayout: NSCollectionViewLayout {
         guard count > 0, width > 0 else { return [] }
         let visible = collectionView?.enclosingScrollView?.documentVisibleRect ?? rect
         let center = max(0,min(pageCount-1,Int((visible.minX/width).rounded())))
-        return (max(0,center-1)...min(pageCount-1,center+1)).flatMap { indices(on: $0) }
+        return (preparedPageRange ?? (max(0,center-1)...min(pageCount-1,center+1))).flatMap { indices(on: $0) }
             .compactMap { layoutAttributesForItem(at: IndexPath(item: $0,section: 0)) }
     }
     override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool { false }
@@ -184,6 +187,14 @@ final class ShelfScrollView: NSScrollView {
 
 final class ShelfCollection: NSCollectionView {
     weak var canvas: ShelfCanvas?
+    override var visibleRect: NSRect {
+        if let canvas, canvas.collection === self, let pages = canvas.pageLayout.preparedPageRange {
+            let layout = canvas.pageLayout
+            return NSRect(x:CGFloat(pages.lowerBound)*layout.width,y:0,
+                          width:CGFloat(pages.count)*layout.width,height:layout.height)
+        }
+        return super.visibleRect
+    }
     override func layout() {
         super.layout()
         // Reloading a projection can reset the clip origin after navigation was
@@ -450,6 +461,8 @@ final class ShelfCell: NSCollectionViewItem {
     var draggingProjection = false
     private var pendingProjectionReset = false
     var configuration = ShelfConfiguration() { didSet { if oldValue != configuration { laidOutSize = .zero; needsLayout = true } } }
+    var beforePointerHit: (() -> Void)?
+    var beforePageLayoutChange: (() -> Void)?
     var offset = 0.0
     var targetPage = 0
     var settledPage = 0
@@ -610,6 +623,7 @@ final class ShelfCell: NSCollectionViewItem {
         super.layout()
         rootBackdrop.frame = bounds; liftOverlay.frame = bounds
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
+        beforePageLayoutChange?()
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
         let searchWidth = min(260,max(80,bounds.width-120))

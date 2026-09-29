@@ -29,3 +29,23 @@ not an Apple timing API.
 This recreates the Genie shape with a private WindowServer mesh API. It is not Apple's
 Dock animation or a public AppKit transition. The shelf falls back to its previous Core
 Animation reveal when unavailable, on error, or with Reduce Motion enabled.
+
+## Core Animation mesh playback (September 2026)
+
+The shelf now prefers `GenieLayerEffect`: the existing `GeniePassage`, corrected
+source frame, 2-by-20 mesh, 0.50-second timing and terminal passage are sampled into
+Core Animation keyframes. A one-shot display link arms the prepared transaction;
+there is no per-frame main-thread mesh calculation or WindowServer warp submission.
+The layer mesh ABI is resolved at runtime and failures retain the original native
+window-warp fallback; Reduce Motion and the separate Scale choice keep their paths.
+
+`CAMeshTransform` is a private Core Animation facility, not a public Apple Genie
+preset. Its runtime ABI was checked against the framework and the description at
+https://ciechanow.ski/mesh-transforms/ . The bridge is locally implemented; the
+original GenieWarpMesh MIT attribution and geometry remain in use.
+
+Native behind-window blur cannot safely be rasterized into that mesh. The shelf
+keeps it live in a sibling surface, with a CA path animation sampled from the same
+mesh and timing. Prepared icons, tint, text and shadow are rasterized together for
+motion, then returned to live hit testing without resizing the native window at
+landing. Callback diagnostics are not presented as compositor frame counts.
