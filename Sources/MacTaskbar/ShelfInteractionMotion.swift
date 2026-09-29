@@ -40,7 +40,7 @@ import AppKit
     func configure(tile: ShelfTile) {
         guard let item = tile.content else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        root.frame = tile.bounds; folder = item.folder; small = item.size == .small; art = tile.artworkFrame
+        root.frame = tile.bounds; root.isHidden = item.presentation == .letterHeader || item.presentation == .letterChoice; folder = item.folder; small = item.size == .small; art = tile.artworkFrame
         plate.path = tile.folderOutline(in:tile.visibleArtworkFrame).copy()
         let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         plate.fillColor = (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? NSColor.controlBackgroundColor : NSColor.white.withAlphaComponent(dark ? 0.16 : 0.43)).cgColor
@@ -54,8 +54,8 @@ import AppKit
             let body: CGRect
             if !folder { body = art }
             else {
-                let last = item.size.rawValue*item.size.rawValue-1
-                let rect = small || i < last ? tile.previewFrame(i) : tile.entrancePreviewFrame(i-last)
+                let direct = item.directPreviewCount
+                let rect = small || i < direct ? tile.previewFrame(i) : tile.entrancePreviewFrame(i-direct)
                 body = rect.insetBy(dx:-rect.width*100/824,dy:-rect.height*100/824)
             }
             icon.frame = body; icon.contents = image; icon.contentsGravity = .resizeAspect
@@ -68,10 +68,10 @@ import AppKit
             shade.mask = mask; icon.addSublayer(shade); root.addSublayer(icon)
             icons.append(icon); shades.append(shade); frames.append(body)
         }
-        if folder && !small && item.artwork.count <= item.size.rawValue*item.size.rawValue-1 {
+        if folder && !small && !item.category && item.artwork.count <= item.size.rawValue*item.size.rawValue-1 {
             let icon = CALayer(), rect = tile.previewFrame(item.size.rawValue*item.size.rawValue-1)
             icon.frame = rect.insetBy(dx:rect.width*0.28,dy:rect.height*0.28)
-            icon.contents = NSImage(systemSymbolName:"square.grid.2x2.fill",accessibilityDescription:nil)
+            icon.contents = NSImage(systemSymbolName:"square.grid.2x2.fill",accessibilityDescription:nil)?.withSymbolConfiguration(.init(paletteColors:[dark ? NSColor.white.withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.7)]))
             root.addSublayer(icon); icons.append(icon); shades.append(CALayer()); frames.append(icon.frame)
         }
         CATransaction.commit()
@@ -85,8 +85,8 @@ import AppKit
             if !folder { selected = tile.pressed }
             else if small { selected = tile.pressed && tile.pressedID == item.id }
             else {
-                let last = item.size.rawValue*item.size.rawValue-1
-                selected = tile.pressed && (i < last ? (item.previewIDs.indices.contains(i) && item.previewIDs[i] == tile.pressedID) : tile.pressedID == item.id)
+                let direct = item.directPreviewCount
+                selected = tile.pressed && (i < direct ? (item.previewIDs.indices.contains(i) && item.previewIDs[i] == tile.pressedID) : tile.pressedID == item.id)
             }
             var scale: CGFloat = selected && !ShelfInteractionMotion.reduced ? 0.96 : 1
             var x: CGFloat = 0, y: CGFloat = 0
@@ -104,5 +104,70 @@ import AppKit
         }
         let scale: CGFloat = folder && tile.folderTarget && !ShelfInteractionMotion.reduced ? 1.035 : 1
         ShelfInteractionMotion.set(root,"transform",ShelfInteractionMotion.transform(scale:scale),animated:animated)
+    }
+}
+
+/// A slow-changing, periodic envelope avoids a rigid alternating metronome.
+/// The compositor plays the track; no per-frame main-thread timer is needed.
+@MainActor enum ShelfEditingMotion {
+    static let loopKey = "shelf-edit-jiggle"
+    static let transitionKey = "shelf-edit-settle"
+    static func track(id: String) -> CAAnimationGroup {
+        let seed = id.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
+        let phase = Double(seed % 997) / 997 * 2 * Double.pi
+        let duration = 3.1 + Double((seed >> 10) % 101) / 160
+        let amplitude = 0.015 + Double((seed >> 18) % 101) / 25_000
+        let count = 120
+        var rotations = [Double](), xs = [Double](), ys = [Double]()
+        for i in 0...count {
+            let t = Double(i) / Double(count) * 2 * Double.pi
+            let envelope = 0.8 + 0.2 * sin(t + phase)
+            rotations.append(amplitude * envelope * (sin(9*t + phase) + 0.13*sin(17*t - phase)))
+            xs.append(0.22 * sin(7*t + phase))
+            ys.append(0.16 * sin(11*t - phase))
+        }
+        func motion(_ key: String, _ values: [Double]) -> CAKeyframeAnimation {
+            let animation = CAKeyframeAnimation(keyPath: key)
+            animation.values = values; animation.calculationMode = .linear; animation.duration = duration
+            return animation
+        }
+        let group = CAAnimationGroup()
+        group.animations = [motion("transform.rotation.z",rotations),motion("transform.translation.x",xs),motion("transform.translation.y",ys)]
+        group.duration = duration; group.repeatCount = .infinity
+        return group
+    }
+    static func update(_ layer: CALayer, id: String, active: Bool, reduced: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, animated: Bool = true) {
+        if active && !reduced {
+            guard layer.animation(forKey:loopKey)?.value(forKey:"shelfIdentity") as? String != id else { return }
+            let group = track(id:id)
+            group.setValue(id,forKey:"shelfIdentity")
+            let current = layer.presentation()?.transform ?? layer.transform
+            layer.removeAnimation(forKey:transitionKey)
+            if animated, let tracks = group.animations as? [CAKeyframeAnimation] {
+                let angle = (tracks[0].values?.first as? Double) ?? 0
+                let x = (tracks[1].values?.first as? Double) ?? 0
+                let y = (tracks[2].values?.first as? Double) ?? 0
+                let start = CATransform3DRotate(CATransform3DMakeTranslation(x,y,0),angle,0,0,1)
+                let enter = CABasicAnimation(keyPath:"transform")
+                enter.fromValue = NSValue(caTransform3D:current); enter.toValue = NSValue(caTransform3D:start)
+                enter.duration = 0.14; enter.timingFunction = CAMediaTimingFunction(name:.easeOut)
+                layer.add(enter,forKey:transitionKey)
+                group.beginTime = layer.convertTime(CACurrentMediaTime(),from:nil) + enter.duration
+            }
+            layer.add(group,forKey:loopKey)
+        } else {
+            let looping = layer.animation(forKey:loopKey) != nil
+            let wasMoving = looping || layer.animation(forKey:transitionKey) != nil
+            guard wasMoving, looping || !animated || reduced else { return }
+            let current = layer.presentation()?.transform ?? layer.transform
+            layer.removeAnimation(forKey:loopKey); layer.removeAnimation(forKey:transitionKey)
+            CATransaction.begin(); CATransaction.setDisableActions(true); layer.transform = CATransform3DIdentity; CATransaction.commit()
+            if wasMoving && animated && !reduced {
+                let settle = CABasicAnimation(keyPath:"transform")
+                settle.fromValue = NSValue(caTransform3D:current); settle.toValue = NSValue(caTransform3D:CATransform3DIdentity)
+                settle.duration = 0.18; settle.timingFunction = CAMediaTimingFunction(name:.easeOut)
+                layer.add(settle,forKey:transitionKey)
+            }
+        }
     }
 }

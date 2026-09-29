@@ -9,7 +9,8 @@ struct ShelfApplication: Codable, Equatable, Sendable {
     let revision: String
     let keys: [String]
     var category: String? = nil
-    func hasSamePresentation(as other: Self) -> Bool { id == other.id && name == other.name && keys == other.keys }
+    var removalKind: ShelfRemovalKind? = nil
+    func hasSamePresentation(as other: Self) -> Bool { id == other.id && name == other.name && keys == other.keys && category == other.category && removalKind == other.removalKind }
 }
 
 actor ApplicationIndex {
@@ -53,7 +54,7 @@ actor ApplicationIndex {
         if failed { return last }
         let result = candidates.map { id, values -> ShelfApplication in
             let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
-            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4)
+            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4,removalKind: ShelfRemovalKind.inspect(first.1))
         }.sorted { a,b in let order = a.name.localizedStandardCompare(b.name); return order == .orderedSame ? a.id < b.id : order == .orderedAscending }
         if result != last {
             last = result
