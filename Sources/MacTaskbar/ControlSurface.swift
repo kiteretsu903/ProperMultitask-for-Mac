@@ -282,6 +282,7 @@ final class ControlSurface: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let useFloatingMaterial = style.layout.isFloating
         let edgeIcon = style.edgeToEdgeAppIcons && !button.text.isEmpty && !button.isLaunchpadGrid
+        let artworkFraction: CGFloat = edgeIcon ? 1 : ConcentricCapsule.paddedArtworkFraction
         softShadow.frame = bounds; softShadow.isHidden = useFloatingMaterial || style.shadowOpacity == 0
         softShadow.shadowPath = TemplateCapsule.path(in: bounds)
         softShadow.shadowColor = NSColor.black.cgColor
@@ -289,7 +290,11 @@ final class ControlSurface: NSView {
         softShadow.shadowRadius = 5.5; softShadow.shadowOffset = CGSize(width: 0,height: -1.5)
         surfaceOverlay.frame = bounds
         surfaceOverlay.layer?.cornerRadius = 0
-        surfaceOverlay.layer?.mask = TemplateCapsule.mask(in: bounds)
+        // Keep the interaction tint inside the same contour as the material.
+        // The old template extends beyond the padded contour at the corners.
+        surfaceOverlay.layer?.mask = useFloatingMaterial
+            ? ConcentricCapsule.mask(in: bounds,artworkFraction: artworkFraction)
+            : TemplateCapsule.mask(in: bounds)
         surfaceOverlay.layer?.cornerCurve = circular ? .circular : .continuous
         fill.frame = bounds; fill.cornerRadius = 0
         fill.cornerCurve = circular ? .circular : .continuous
@@ -320,8 +325,7 @@ final class ControlSurface: NSView {
             floatingSurface?.material = style.controlMaterial ?? .hudWindow
             floatingSurface?.frame = bounds
             floatingSurface?.tintColor = style.controlTint
-            floatingSurface?.setShape(radius: 0,concentricArtworkFraction:
-                edgeIcon ? 1 : ConcentricCapsule.paddedArtworkFraction)
+            floatingSurface?.setShape(radius: 0,concentricArtworkFraction: artworkFraction)
         } else if let material = style.controlMaterial {
             floatingSurface?.removeFromSuperview(); floatingSurface = nil
             if frost == nil {
