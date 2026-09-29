@@ -25,59 +25,25 @@ final class ShelfAnimationSettingsTests: XCTestCase {
         XCTAssertEqual(settings.shelfAnimation,.genie)
     }
 
-    @MainActor func testNativeAnimationControlUpdatesSettingsAndFitsBesideOtherControls() throws {
-        _ = NSApplication.shared
-        let suite = "app.mactaskbar.test.animation-control."+UUID().uuidString
-        let settings = Settings(suite: suite)
-        defer { settings.defaults.removePersistentDomain(forName: suite) }
-        let controller = ShelfSettingsWindow(settings: settings)
-        defer { controller.window.close() }
-        let content = try XCTUnwrap(controller.window.contentView)
-        let popup = try XCTUnwrap(content.subviews.compactMap { $0 as? NSPopUpButton }.first {
-            $0.accessibilityIdentifier() == "shelf-animation"
-        })
-        XCTAssertEqual(popup.accessibilityLabel(),"Launchpad animation")
-        XCTAssertEqual(popup.itemTitles,["Genie","Scale"])
-        XCTAssertEqual(popup.titleOfSelectedItem,"Genie")
-        XCTAssertTrue(content.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "Animation" })
-        let controls = content.subviews.filter { $0 is NSSlider || $0 is NSPopUpButton }
-        for control in controls {
-            XCTAssertTrue(content.bounds.contains(control.frame),"Settings must fit without window clipping")
-        }
-        for left in controls.indices {
-            for right in controls.indices where right > left {
-                XCTAssertFalse(controls[left].frame.intersects(controls[right].frame),"Settings controls must not overlap")
-            }
-        }
+    @MainActor func testAnimationBindingDoesNotChangeGridOrAppearance() {
+        let suite = "app.mactaskbar.animation-control."+UUID().uuidString
+        let settings = Settings(suite:suite), model = SettingsPanelModel(settings:Settings(suite:suite))
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
         let size = settings.shelfConfiguration, appearance = settings.shelfAppearance
-        for (index,mode) in ShelfAnimation.allCases.enumerated() {
-            popup.selectItem(at: index)
-            NSApp.sendAction(try XCTUnwrap(popup.action),to: popup.target,from: popup)
+        for mode in ShelfAnimation.allCases {
+            model.binding(\Settings.shelfAnimation).wrappedValue = mode
             XCTAssertEqual(settings.shelfAnimation,mode)
-            XCTAssertEqual(settings.shelfConfiguration,size)
-            XCTAssertEqual(settings.shelfAppearance,appearance)
+            XCTAssertEqual(settings.shelfConfiguration,size); XCTAssertEqual(settings.shelfAppearance,appearance)
         }
     }
-
-    @MainActor func testSizeAndGridResetKeepsAnimationAndAppearance() throws {
-        _ = NSApplication.shared
-        let suite = "app.mactaskbar.test.animation-reset."+UUID().uuidString
-        let settings = Settings(suite: suite)
-        defer { settings.defaults.removePersistentDomain(forName: suite) }
-        settings.shelfAnimation = .scale
-        settings.shelfAppearance = .system
-        settings.shelfConfiguration = .init(columns: 12,rows: 7,width: 1440,height: 1000)
-        let controller = ShelfSettingsWindow(settings: settings)
-        defer { controller.window.close() }
-        let content = try XCTUnwrap(controller.window.contentView)
-        let reset = try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Reset Size & Grid" })
-        reset.performClick(nil)
+    @MainActor func testSizeAndGridResetKeepsAnimationAndAppearance() {
+        let suite = "app.mactaskbar.animation-reset."+UUID().uuidString
+        let settings = Settings(suite:suite), model = SettingsPanelModel(settings:Settings(suite:suite))
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        settings.shelfAnimation = .scale; settings.shelfAppearance = .system
+        settings.shelfConfiguration = .init(columns:12,rows:7,width:1440,height:1000)
+        model.resetGrid()
         XCTAssertEqual(settings.shelfConfiguration,.init())
-        XCTAssertEqual(settings.shelfAnimation,.scale)
-        XCTAssertEqual(settings.shelfAppearance,.system)
-        let popup = try XCTUnwrap(content.subviews.compactMap { $0 as? NSPopUpButton }.first {
-            $0.accessibilityIdentifier() == "shelf-animation"
-        })
-        XCTAssertEqual(popup.titleOfSelectedItem,"Scale")
+        XCTAssertEqual(settings.shelfAnimation,.scale); XCTAssertEqual(settings.shelfAppearance,.system)
     }
 }

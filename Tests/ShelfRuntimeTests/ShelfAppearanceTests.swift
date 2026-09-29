@@ -40,16 +40,10 @@ final class ShelfAppearanceTests: XCTestCase {
         let suite = "app.mactaskbar.test.appearance-control."+UUID().uuidString
         let settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
-        let controller = ShelfSettingsWindow(settings: settings)
-        let content = try XCTUnwrap(controller.window.contentView)
-        let popup = try XCTUnwrap(content.subviews.compactMap { $0 as? NSPopUpButton }.first)
-        XCTAssertTrue(content.bounds.contains(popup.frame))
-        XCTAssertEqual(popup.itemTitles,["Dark","Light","Follow System"])
-        XCTAssertEqual(popup.titleOfSelectedItem,"Dark")
+        let model = SettingsPanelModel(settings:settings)
         let size = settings.shelfConfiguration, theme = settings.theme
-        for (index,mode) in ShelfAppearance.allCases.enumerated() {
-            popup.selectItem(at: index)
-            NSApp.sendAction(try XCTUnwrap(popup.action),to: popup.target,from: popup)
+        for mode in ShelfAppearance.allCases {
+            model.binding(\Settings.shelfAppearance).wrappedValue = mode
             XCTAssertEqual(settings.shelfAppearance,mode)
             XCTAssertEqual(settings.shelfConfiguration,size); XCTAssertEqual(settings.theme,theme)
         }

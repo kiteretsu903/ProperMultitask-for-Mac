@@ -8,8 +8,9 @@ case "$taskbar_build_configuration" in
     debug|release) ;;
     *) echo "MAC_TASKBAR_BUILD_CONFIGURATION must be debug or release" >&2; exit 1 ;;
 esac
-swift build --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
-build_dir="$(swift build --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
+source scripts/swift-sdk-options.sh
+swift build "${taskbar_sdk_options[@]}" --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
+build_dir="$(swift build "${taskbar_sdk_options[@]}" --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
 mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Taskbar Fixture.app/Contents/MacOS'
 cp "$build_dir/MacTaskbar" 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new'
 mv 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new' 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar'

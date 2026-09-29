@@ -1,6 +1,6 @@
 import Foundation
 
-/// Always-on bounded evidence, independent of UI automation and screen capture.
+/// Independently switchable bounded evidence, independent of UI automation and screen capture.
 /// Producers only append small rows. Encoding, deduplication and rotation are off-main.
 final class RuntimeDiagnostics: @unchecked Sendable {
     private let lock = NSLock()
@@ -14,15 +14,47 @@ final class RuntimeDiagnostics: @unchecked Sendable {
     private var motionTimer: DispatchSourceTimer?
     private var motion: (id: String,started: Double,pending: Bool,maxDelay: Double)?
     private let session = UUID().uuidString
+    private var windowLogging = true
+    private var animationLogging = true
+    private var captureGeneration = UUID()
+    private let automatic: Bool
+
+    // The generation invalidates screenshots already in flight across off/on toggles.
+    var windowCaptureToken: UUID? {
+        lock.lock(); defer { lock.unlock() }
+        return windowLogging ? captureGeneration : nil
+    }
+    func withWindowCapture<T>(_ token: UUID, _ body: () throws -> T) rethrows -> T? {
+        lock.lock(); defer { lock.unlock() }
+        guard windowLogging, token == captureGeneration else { return nil }
+        return try body()
+    }
+    private func allows(_ event: String) -> Bool {
+        if event.hasPrefix("window.") || event.hasPrefix("inventory.") || event == "bar.layout" { return windowLogging }
+        if event.hasPrefix("animation.") || event.hasPrefix("main.") || event.hasPrefix("input.") || event == "runtime.panels" { return animationLogging }
+        return windowLogging || animationLogging
+    }
+    func configure(windows: Bool, animation: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard windows != windowLogging || animation != animationLogging else { return }
+        if windows != windowLogging { captureGeneration = UUID() }
+        windowLogging = windows; animationLogging = animation
+        writer.async { [weak self] in self?.signatures.removeAll(keepingCapacity:true) }
+        rows.removeAll { !allows($0.0["event"] as? String ?? "") }
+        if !animation { motion = nil; motionTimer?.cancel(); motionTimer = nil }
+        if !windows && !animation { timer?.cancel(); timer = nil }
+        else if automatic && timer == nil { startDrainTimer() }
+    }
+    private func startDrainTimer() {
+        let source = DispatchSource.makeTimerSource(queue:writer)
+        source.schedule(deadline:.now()+2,repeating:2,leeway:.milliseconds(250))
+        source.setEventHandler { [weak self] in self?.drain() }
+        timer = source; source.resume()
+    }
 
     init(directory: URL,limit: Int = 2*1024*1024,automatic: Bool = true) {
-        url = directory.appendingPathComponent("runtime.jsonl"); self.limit = limit
-        if automatic {
-            let timer = DispatchSource.makeTimerSource(queue: writer)
-            timer.schedule(deadline: .now()+2,repeating: 2,leeway: .milliseconds(250))
-            timer.setEventHandler { [weak self] in self?.drain() }
-            self.timer = timer; timer.resume()
-        }
+        url = directory.appendingPathComponent("runtime.jsonl"); self.limit = limit; self.automatic = automatic
+        if automatic { startDrainTimer() }
         record("session.start",fields: ["os":ProcessInfo.processInfo.operatingSystemVersionString,
                                         "executable":Bundle.main.executableURL?.lastPathComponent ?? "unknown"])
     }
@@ -31,6 +63,7 @@ final class RuntimeDiagnostics: @unchecked Sendable {
         var row = fields
         row["event"] = event
         lock.lock(); defer { lock.unlock() }
+        guard allows(event) else { return }
         if rows.count >= 512 { dropped += 1; return }
         row["time"] = Date().timeIntervalSince1970
         row["uptime"] = ProcessInfo.processInfo.systemUptime
@@ -42,6 +75,7 @@ final class RuntimeDiagnostics: @unchecked Sendable {
         endMotion(fields: ["outcome":"interrupted"])
         let id = UUID().uuidString
         lock.lock()
+        guard animationLogging else { lock.unlock(); return }
         motion = (id,ProcessInfo.processInfo.systemUptime,false,0)
         lock.unlock()
         var row = fields; row["motionID"] = id

@@ -112,10 +112,15 @@ import TaskbarCore
             windowOrder = saved
         }
     }
+    func applyDiagnosticSettings() {
+        runtimeDiagnostics?.configure(windows:settings.windowDiagnosticLogging,animation:settings.animationDiagnosticLogging)
+        shelf.runtimeDiagnostics = settings.animationDiagnosticLogging ? runtimeDiagnostics : nil
+    }
     func start() {
+        applyDiagnosticSettings()
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
-        shelf.onSettings = { [weak self] in self?.showSettings() }
+        shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
@@ -132,6 +137,7 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
+            self.applyDiagnosticSettings()
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation)
             self.rectangle.refresh(self)
             self.settingsWindow?.updateStatus()
@@ -629,7 +635,7 @@ import TaskbarCore
         activeSpaces[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? activeSpaces["Main"] : nil)
     }
     private func recordRuntimeInventory(_ values: [TrackedWindow],phase: String,extra: [String:Any]) {
-        guard let runtimeDiagnostics else { return }
+        guard settings.windowDiagnosticLogging, let runtimeDiagnostics else { return }
         var fields = extra
         fields["count"] = values.count
         fields["omittedWindows"] = max(0,values.count-256)
@@ -1455,7 +1461,7 @@ import TaskbarCore
                 ["id":$0.windowNumber,"visible":$0.isVisible,"onActiveSpace":$0.isOnActiveSpace,
                  "alpha":$0.alphaValue,"frame":NSStringFromRect($0.frame)] as [String:Any]
             },"desktopRevision":spaceRevision],changedKey:"runtime.panels")
-        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
+        let json: [String: Any] = ["diagnosticLogging":["windows":settings.windowDiagnosticLogging,"animation":settings.animationDiagnosticLogging],"accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,
                 "displayName":$0.screen.localizedName,
@@ -1540,10 +1546,10 @@ import TaskbarCore
         menu.addItem(actionItem("Close window") { [weak self] in self?.service.action(window.identity,"close") })
         return menu
     }
-    func showSettings() {
+    func showSettings(page: SettingsPage? = nil) {
         shelf.dismiss(.settings)
         if settingsWindow == nil { settingsWindow = SettingsWindow(controller: self) }
-        settingsWindow?.show()
+        settingsWindow?.show(page:page)
     }
 }
 

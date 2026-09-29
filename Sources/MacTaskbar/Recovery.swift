@@ -56,6 +56,14 @@ enum Recovery {
 }
 
 final class Settings {
+    var windowDiagnosticLogging: Bool {
+        get { defaults.object(forKey:"windowDiagnosticLogging") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"windowDiagnosticLogging"); changed?() }
+    }
+    var animationDiagnosticLogging: Bool {
+        get { defaults.object(forKey:"animationDiagnosticLogging") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"animationDiagnosticLogging"); changed?() }
+    }
     var shelfAnimation: ShelfAnimation {
         get { defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .genie }
         set { defaults.set(newValue.rawValue,forKey: "shelfAnimation"); changed?() }

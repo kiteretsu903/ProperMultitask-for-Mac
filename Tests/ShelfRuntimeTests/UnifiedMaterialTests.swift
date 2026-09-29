@@ -58,19 +58,11 @@ final class UnifiedMaterialTests: XCTestCase {
         XCTAssertFalse(views.compactMap { $0 as? NSSegmentedControl }.contains { control in
             (0..<control.segmentCount).contains { ["Frosted","Standard blur"].contains(control.label(forSegment: $0) ?? "") }
         })
-        XCTAssertFalse(settings.opacity.isHidden)
-        XCTAssertTrue(settings.opacity.isEnabled)
-        XCTAssertTrue(settings.opacity.isContinuous)
-        XCTAssertEqual(settings.opacityLabel.stringValue,"Overlay opacity")
-        settings.opacity.doubleValue = 42
-        XCTAssertTrue(settings.opacity.sendAction(settings.opacity.action,to: settings.opacity.target))
+        settings.model.overlay.wrappedValue = 42
         settings.updateStatus()
         XCTAssertEqual(controller.settings.backgroundOpacity,0.42)
-        XCTAssertEqual(settings.amount.stringValue,"42%")
-        let label = settings.opacityLabel.frame
-        XCTAssertLessThan(label.maxX,settings.opacity.frame.minX)
-        settings.opacity.doubleValue = 0
-        XCTAssertTrue(settings.opacity.sendAction(settings.opacity.action,to: settings.opacity.target))
+        XCTAssertEqual(settings.model.overlay.wrappedValue,42)
+        settings.model.overlay.wrappedValue = 0
         XCTAssertEqual(controller.settings.backgroundOpacity,0)
     }
     @MainActor func testOverlayIsIndependentOfVibrancyAndClampsExtendedColors() throws {

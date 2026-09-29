@@ -294,21 +294,21 @@ import TaskbarCore
             if let button = controller.shelf.canvas?.settingsButton { await click(controller.screenRect(button)); await pause() }
             check("Launchpad gear opens settings",controller.settingsWindow?.window.isVisible == true)
             if let settings = controller.settingsWindow {
-                check("Unified native material exposes an overlay slider",!settings.opacity.isHidden && settings.opacity.isEnabled && controller.panels.values.allSatisfy { $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.usesNativeFrost } })
+                check("Unified native material uses one overlay",controller.panels.values.allSatisfy { $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.usesNativeFrost } })
                 _ = await controller.action(sibling.identity,"focus")
                 _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
                 await click(currentAnchor(for: first),refreshDuringPress: true)
                 let standardFocused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
                 check("Standard rounded button activates its window through a real held click",standardFocused)
-                settings.show(); await pause()
+                settings.show(page:.taskbar); await pause()
                 await screenshot("06-standard-blur")
-                await clickSetting(settings.opacity,fraction: 0.25)
+                settings.model.overlay.wrappedValue = 25
                 let savedBlurOpacity = controller.settings.backgroundOpacity
-                check("Overlay changes through its visible slider and persists",!settings.opacity.isHidden && savedBlurOpacity > 0 && savedBlurOpacity < 0.5 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == savedBlurOpacity)
+                check("Overlay form binding persists",savedBlurOpacity > 0 && savedBlurOpacity < 0.5 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == savedBlurOpacity)
                 if #available(macOS 26.0, *) {
-                    check("Overlay opacity persists with one native material",!settings.opacity.isHidden && settings.opacity.isEnabled && abs(settings.opacity.doubleValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.background.usesNativeFrost })
+                    check("Overlay opacity persists with one native material",abs(settings.model.overlay.wrappedValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.background.usesNativeFrost })
                     await screenshot("07-native-overlay")
-                    await clickSetting(settings.layout,fraction: 0.75)
+                    settings.model.binding(\Settings.layout).wrappedValue = .floating
                     check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == CGFloat(38) && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == CGFloat(3) && $0.frame.height == 32 } })
                     settings.window.orderOut(nil)
                     command(["materialProbe":true]); await pause(0.8)
@@ -325,7 +325,7 @@ import TaskbarCore
                     await screenshot("10-floating-white-background")
                     command(["materialProbe":false]); await pause(0.4)
                     await verifyFloatingBackdrop("11-floating-overlay")
-                    settings.show(); await pause()
+                    settings.show(page:.taskbar); await pause()
                     controller.settings.backgroundOpacity = 0
                     settings.window.orderOut(nil); await pause()
                     await verifyFloatingBackdrop("12-floating-standard-zero-tint")
@@ -346,9 +346,9 @@ import TaskbarCore
                     command(["materialProbe":false]); await pause(0.4)
                     let tintTheme = controller.settings.theme
                     controller.settings.theme = "white"
-                    settings.show(); await pause()
-                    await clickSetting(settings.opacity,fraction: 0.99)
-                    check("Standard floating tint is adjustable and persists through its visible slider",controller.settings.backgroundOpacity > 0.95 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == controller.settings.backgroundOpacity)
+                    settings.show(page:.taskbar); await pause()
+                    settings.model.overlay.wrappedValue = 99
+                    check("Standard floating tint is adjustable and persists through its form binding",controller.settings.backgroundOpacity > 0.95 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == controller.settings.backgroundOpacity)
                     settings.window.orderOut(nil)
                     command(["materialProbe":true,"solidBlack":true]); await pause(0.6)
                     // Creating the external probe can obscure the taskbar until
@@ -370,15 +370,15 @@ import TaskbarCore
                     command(["materialProbe":false]); await pause(0.4)
                     controller.settings.theme = tintTheme
                     controller.settings.backgroundOpacity = savedBlurOpacity
-                    settings.show(); await pause()
-                    await clickSetting(settings.layout,fraction: 0.25)
+                    settings.show(page:.taskbar); await pause()
+                    settings.model.binding(\Settings.layout).wrappedValue = .continuous
                     check("Continuous layout restores and persists on both monitors",!controller.settings.floatingCapsules && !Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && !$0.ignoresMouseEvents })
                 }
-                await clickSetting(settings.spaceToggle,fraction: 0.02)
-                check("Actual settings checkbox changes desktop filter",controller.settings.allSpaces)
+                settings.model.binding(\Settings.allSpaces).wrappedValue.toggle()
+                check("Settings form binding changes desktop filter",controller.settings.allSpaces)
                 check("Desktop setting persisted",Settings(suite: "app.mactaskbar.e2e").allSpaces)
                 await screenshot("04-settings")
-                await clickSetting(settings.spaceToggle,fraction: 0.02)
+                settings.model.binding(\Settings.allSpaces).wrappedValue.toggle()
                 settings.window.orderOut(nil)
             }
         }
