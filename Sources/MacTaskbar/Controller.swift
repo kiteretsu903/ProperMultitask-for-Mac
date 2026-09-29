@@ -730,6 +730,7 @@ import TaskbarCore
         p.presentationSettled = { [weak self] in
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
         }
+        p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
         p.shelfButton.clicked = { [weak self,weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
@@ -1151,10 +1152,26 @@ import TaskbarCore
         updatePreviewHoverSuppression(at:point)
         schedulePreviewDismiss()
     }
+    @discardableResult func dismissPreviewOverAppPanel(at point: NSPoint) -> Bool {
+        // The launcher is an explicit destination, not part of the corridor
+        // that lets the pointer travel from a capsule into its preview.
+        let overLauncher = panels.values.contains { panel in
+            panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
+                !panel.shelfButton.isHidden && screenRect(panel.shelfButton).contains(point)
+        }
+        guard overLauncher else { return false }
+        if previewHoverButton != nil || hover != nil || previewWarmup != nil || preview.isPreparing || preview.panel != nil {
+            cancelPreviewHover()
+            preview.hide()
+        }
+        previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
+        return true
+    }
     func reconcilePreviewHover() {
         let point = previewPointerLocation()
         guard settings.previews, !shelf.occupied, !trackingMenu, reorderDisplayID == nil,
               NSEvent.pressedMouseButtons == 0 else { return }
+        if dismissPreviewOverAppPanel(at: point) { return }
         // When transparent preview padding changes mouse passthrough, an enter
         // may be missed. The existing mouse monitor can recover the actual target.
         let button = panels.values.lazy.filter { $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending }
@@ -1257,7 +1274,8 @@ import TaskbarCore
                 timer.invalidate(); self?.previewDismissTimer = nil; self?.previewOutsideSince = nil
                 return
             }
-            let point = NSEvent.mouseLocation
+            let point = self.previewPointerLocation()
+            if self.dismissPreviewOverAppPanel(at: point) { return }
             if self.preview.containsMouse || self.panels.values.contains(where: { $0.isVisible && $0.frame.contains(point) }) {
                 self.previewOutsideSince = nil
                 return

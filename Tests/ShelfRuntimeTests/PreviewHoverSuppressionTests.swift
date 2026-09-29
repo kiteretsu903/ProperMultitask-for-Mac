@@ -176,6 +176,81 @@ final class PreviewHoverSuppressionTests: XCTestCase {
         }
     }
 
+    @MainActor func testAppPanelHoverDismissesVisiblePreviewWithoutHideDelayAndAllowsReturn() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.shelfButton.frame = NSRect(x: 410,y: 0,width: 32,height: 32)
+            panel.orderFrontRegardless()
+            controller.settings.previewHideDelay = 5_000
+            var point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            try XCTUnwrap(controller.hover).perform()
+            XCTAssertNotNil(controller.preview.panel)
+            XCTAssertNotNil(controller.previewDismissTimer)
+            point = center(controller.screenRect(panel.shelfButton))
+            controller.reconcilePreviewHover()
+            XCTAssertNil(controller.preview.panel,"Begin closing in the same pointer event, without the hide delay")
+            XCTAssertNil(controller.previewDismissTimer)
+            XCTAssertNil(controller.hover)
+            point = center(controller.screenRect(button))
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            try XCTUnwrap(controller.hover).perform()
+            XCTAssertNotNil(controller.preview.panel,"Returning must not leave preview permanently suppressed")
+        }
+    }
+
+    @MainActor func testAppPanelHoverCancelsQueuedPreviewEvenWhenOldExitArrivesLater() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.shelfButton.frame = NSRect(x: 410,y: 0,width: 32,height: 32)
+            panel.orderFrontRegardless()
+            var point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button: button,display: display)
+            let oldWork = try XCTUnwrap(controller.hover)
+            point = center(controller.screenRect(panel.shelfButton))
+            controller.reconcilePreviewHover()
+            controller.leaveHoverPreview(button: button)
+            XCTAssertTrue(oldWork.isCancelled)
+            oldWork.perform()
+            XCTAssertNil(controller.preview.panel)
+            XCTAssertNil(controller.hover)
+            XCTAssertNil(controller.previewDismissTimer)
+        }
+    }
+
+    @MainActor func testDismissTimerRecoversMissedAppPanelEnter() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.shelfButton.frame = NSRect(x: 410,y: 0,width: 32,height: 32)
+            panel.orderFrontRegardless()
+            var point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.showPreview([window],button: button,display: display)
+            let timer = try XCTUnwrap(controller.previewDismissTimer)
+            point = center(controller.screenRect(panel.shelfButton))
+            timer.fire()
+            XCTAssertNil(controller.preview.panel)
+            XCTAssertFalse(timer.isValid)
+            XCTAssertNil(controller.previewDismissTimer)
+        }
+    }
+
+    @MainActor func testPreviewAndTravelCorridorDoNotDismissOnPointerReconciliation() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.shelfButton.frame = NSRect(x: 410,y: 0,width: 32,height: 32)
+            panel.orderFrontRegardless()
+            controller.showPreview([window],button: button,display: display)
+            let visible = try XCTUnwrap(controller.preview.panel)
+            for point in [NSPoint(x: controller.screenRect(button).midX,y: panel.frame.maxY + 2),center(visible.frame)] {
+                controller.previewPointerLocation = { point }
+                controller.reconcilePreviewHover()
+                XCTAssertTrue(controller.preview.panel === visible)
+            }
+            panel.orderOut(nil)
+            let point = center(controller.screenRect(panel.shelfButton))
+            XCTAssertFalse(controller.dismissPreviewOverAppPanel(at: point),"A hidden desktop's launcher must not dismiss the current preview")
+        }
+    }
+
     private func center(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX,y: rect.midY) }
     @MainActor private func withFixture(_ body: (TaskbarController,DisplayState,BarPanel,TaskButton,TrackedWindow) throws -> Void) throws {
         _ = NSApplication.shared
