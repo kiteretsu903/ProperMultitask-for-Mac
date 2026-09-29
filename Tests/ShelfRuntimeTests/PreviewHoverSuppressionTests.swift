@@ -97,9 +97,11 @@ final class PreviewHoverSuppressionTests: XCTestCase {
     }
 
     @MainActor func testExplicitGroupClickStillShowsPreview() throws {
-        try withFixture { controller, display, _, button, window in
+        try withFixture { controller, display, panel, button, window in
+            panel.orderFrontRegardless()
             controller.suppressPreviewUntilPointerLeaves(button: button,displayID: display.geometry.id)
             var second = window; second.identity = .init(pid: 42,launched: 1,windowID: 2)
+            controller.windows.append(second)
             controller.showPreview([window,second],button: button,display: display)
             XCTAssertEqual(controller.preview.cards.count,2)
             XCTAssertNotNil(controller.preview.panel)

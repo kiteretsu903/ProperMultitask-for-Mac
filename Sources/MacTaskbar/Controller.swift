@@ -122,6 +122,9 @@ import TaskbarCore
     }
     func start() {
         applyDiagnosticSettings()
+        if let runtimeDiagnostics {
+            service.incidentDiagnostics = WindowIncidentDiagnostics(directory:stateDirectory.appendingPathComponent("diagnostics/window-captures"),logger:runtimeDiagnostics)
+        }
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
@@ -418,7 +421,7 @@ import TaskbarCore
         if let inventoryRevision, inventoryRevision != self.inventoryRevision { return false }
         recordRuntimeInventory(result.windows,phase: "incoming",extra: ["successfulPIDs":result.successfulPIDs.sorted(),
             "runningPIDs":result.runningPIDs.sorted(),"frontPID":result.frontPID as Any? ?? NSNull(),
-            "spaceRevision":revision])
+            "spaceRevision":revision,"excluded":result.excludedCandidates.map { ["token":$0.key.token,"reason":$0.value] }])
         let result = result.normalized()
         let previousByIdentity = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0) })
         DesktopTimingTrace.record("scan.accepted",revision: revision)
@@ -443,6 +446,11 @@ import TaskbarCore
                 continue
             }
             if result.confirmedClosed.contains(old.identity) { parked[old.identity] = nil; continue }
+            if result.excludedCandidates[old.identity] != nil {
+                // Semantic exclusion is NOT closure. Recovery still owns parked records.
+                missing[old.identity] = nil
+                continue
+            }
             if let scannedPIDs = result.scannedPIDs, !scannedPIDs.contains(old.identity.pid), result.runningPIDs.contains(old.identity.pid) {
                 next.append(old); continue
             }
@@ -484,7 +492,7 @@ import TaskbarCore
         if let focusFeedback {
             let id: WindowIdentity
             switch focusFeedback { case .focused(let target), .minimized(let target): id = target }
-            let retired = result.confirmedClosed.contains(id) || !result.runningPIDs.contains(id.pid)
+            let retired = result.confirmedClosed.contains(id) || result.excludedCandidates[id] != nil || !result.runningPIDs.contains(id.pid)
             // A retained window or a scan begun before the click cannot acknowledge it.
             let fresh = feedbackRevision == focusFeedbackRevision && result.successfulPIDs.contains(id.pid)
             let observed = fresh ? result.windows.first { $0.identity == id } : nil
@@ -1241,7 +1249,7 @@ import TaskbarCore
         refresh()
     }
     func schedulePreviewDismiss() {
-        guard previewDismissTimer == nil, preview.panel != nil else { return }
+        guard previewDismissTimer == nil, preview.panel != nil || preview.isPreparing else { return }
         previewOutsideSince = nil
         let timer = Timer(timeInterval: 0.02,repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
@@ -1451,7 +1459,7 @@ import TaskbarCore
         animation.remove(cover); notice = "Window parked at the screen corner. Restore it from its taskbar button."
     }
     func restore(_ id: WindowIdentity, animated: Bool = false, feedbackRevision: Int? = nil) async {
-        guard let record = parked[id] else { return }
+        guard !busy, let record = parked[id] else { return }
         if animated, feedbackRevision == nil { capsuleActionRevision &+= 1 }
         let feedback = animated ? (feedbackRevision ?? presentFocusFeedback(.focused(id))) : nil
         busy = true; defer { busy = false }
@@ -1579,9 +1587,9 @@ import TaskbarCore
                 else { await self.park(window,anchor: self.anchor(for: window)) }
             }
         })
-        menu.addItem(actionItem("Minimize using macOS") { [weak self] in Task { _ = await self?.action(window.identity,"minimize") } })
+        menu.addItem(actionItem("Minimize using macOS") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } })
         menu.addItem(.separator())
-        menu.addItem(actionItem("Close window") { [weak self] in self?.service.action(window.identity,"close") })
+        menu.addItem(actionItem("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } })
         return menu
     }
     func showSettings(page: SettingsPage? = nil) {

@@ -11,6 +11,7 @@ struct GenieLayerTrajectory {
     let corrected: CGRect?
     let pixel: CGFloat
     let easing: EasingType
+    var timing: GenieTimingProfile = .standard
     var columns: Int { vertical ? 2 : 20 }
     var rows: Int { vertical ? 20 : 2 }
     private var vertical: Bool { direction == .bottom || direction == .top || direction == .auto }
@@ -24,6 +25,7 @@ struct GenieLayerTrajectory {
         }
     }
     func points(at progress: Double) -> [CGPoint] {
+        let progress = timing.value(progress)
         let retreat = CGFloat(easing.function(progress))
         var frame=source
         if let corrected {

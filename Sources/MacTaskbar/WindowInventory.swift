@@ -80,6 +80,7 @@ struct WindowAdmission {
         }
         admitted.insert(id); return true // No positive invisibility evidence.
     }
+    mutating func invalidate(_ id: WindowIdentity) { admitted.remove(id); deferred[id] = nil }
     mutating func retain(_ identities: Set<WindowIdentity>) {
         admitted.formIntersection(identities)
         deferred = deferred.filter { identities.contains($0.key) }
@@ -104,6 +105,14 @@ extension WindowScan {
             candidates[key] = window
         }
         result.windows = order.filter { !conflicts.contains($0) }.compactMap { candidates[$0] }
+        // A contradictory result is unknown, never permission to delete a window.
+        let included = Set(result.windows.map(\.identity))
+        result.excludedCandidates = result.excludedCandidates.filter { id,_ in
+            !included.contains(id) && id.launched > 0 && id.launched.isFinite &&
+            result.runningPIDs.contains(id.pid) &&
+            (result.scannedPIDs?.contains(id.pid) ?? true) &&
+            (result.processLaunches[id.pid].map { $0 == id.launched } ?? true)
+        }
         return result
     }
 }

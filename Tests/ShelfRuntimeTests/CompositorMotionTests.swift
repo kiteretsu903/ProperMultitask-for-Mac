@@ -38,7 +38,12 @@ final class CompositorMotionTests: XCTestCase {
         var completed = false
         let motion = PanelMotion(panel:panel,to:NSRect(x:400,y:300,width:400,height:200),alpha:0.2,duration:0.3,timing:CAMediaTimingFunction(name:.linear)) { completed = true }
         try await Task.sleep(nanoseconds:100_000_000)
-        let visible = motion.visibleFrame; motion.cancel()
+        let visible = motion.visibleFrame, alpha = motion.visibleAlpha
+        XCTAssertLessThan(alpha, 1); XCTAssertGreaterThan(alpha, 0.2)
+        XCTAssertEqual(panel.alphaValue, 1, "The stationary window does not carry the content fade")
+        motion.cancel()
+        XCTAssertEqual(panel.alphaValue, alpha, accuracy: 0.02)
+        XCTAssertEqual(motion.visibleAlpha, panel.alphaValue)
         XCTAssertEqual(panel.frame.minX,visible.minX,accuracy:2)
         XCTAssertEqual(panel.frame.minY,visible.minY,accuracy:2)
         try await Task.sleep(nanoseconds:300_000_000)

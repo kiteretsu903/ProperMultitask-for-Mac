@@ -195,4 +195,50 @@ final class WindowInventoryTests: XCTestCase {
         XCTAssertFalse(Recovery.run(journalURL: url))
         XCTAssertEqual(RecoveryJournal.read(url)?.windows,[record])
     }
+    @MainActor func testSemanticExclusionOverridesServerRetentionWithoutClaimingClosure() throws {
+        try withController { c in
+            let first = window(1), second = window(2)
+            c.windows = [first,second]
+            var result = scan([second],server:[1,2])
+            result.excludedCandidates[first.identity] = "auxiliary"
+            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
+            XCTAssertEqual(c.windows.map(\.identity.windowID),[2])
+            XCTAssertTrue(result.confirmedClosed.isEmpty)
+            XCTAssertTrue(c.acceptScan(scan([first,second]),spaceRevision:c.spaceRevision))
+            XCTAssertEqual(Set(c.windows.map(\.identity.windowID)),[1,2])
+        }
+    }
+    @MainActor func testSemanticExclusionPreservesRecoveryJournal() throws {
+        try withController { c in
+            let item = window(1)
+            c.windows = [item]
+            let record = ParkedWindow(identity:item.identity,original:item.frame,parked:item.frame,
+                                      displayID:1,spaces:item.spaces,title:item.title)
+            c.parked[item.identity] = record
+            var result = scan([],server:[1])
+            result.excludedCandidates[item.identity] = "attached-window"
+            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
+            XCTAssertTrue(c.windows.isEmpty)
+            XCTAssertEqual(c.parked[item.identity],record)
+        }
+    }
+    @MainActor func testStaleSemanticExclusionCannotRemoveCurrentWindows() throws {
+        try withController { c in
+            c.windows = [window(1)]
+            var result = scan([]); result.excludedCandidates[window(1).identity] = "auxiliary"
+            XCTAssertFalse(c.acceptScan(result,spaceRevision:c.spaceRevision+1))
+            XCTAssertEqual(c.windows.count,1)
+            result.scannedPIDs = [99]
+            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
+            XCTAssertEqual(c.windows.count,1)
+        }
+    }
+    func testContradictoryAndWrongGenerationExclusionsAreNotAuthoritative() {
+        var result = scan([window(1)])
+        result.excludedCandidates[window(1).identity] = "auxiliary"
+        XCTAssertTrue(result.normalized().excludedCandidates.isEmpty)
+        result.windows = []; result.processLaunches = [42:2]
+        XCTAssertTrue(result.normalized().excludedCandidates.isEmpty)
+    }
+
 }

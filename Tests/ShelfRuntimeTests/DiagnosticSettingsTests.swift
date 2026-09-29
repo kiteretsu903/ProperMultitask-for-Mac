@@ -35,12 +35,50 @@ final class DiagnosticSettingsTests: XCTestCase {
         log.configure(windows:false,animation:true)
         XCTAssertNil(log.windowCaptureToken)
         var saved = false
-        XCTAssertNil(log.withWindowCapture(token) { saved = true; return 1 })
+        XCTAssertNil(log.withWindowCapture(token,prepare:{ 1 },publish:{ saved = true; return $0 },discard:{ _ in }))
         log.configure(windows:true,animation:true)
-        XCTAssertNil(log.withWindowCapture(token) { saved = true; return 1 })
+        XCTAssertNil(log.withWindowCapture(token,prepare:{ 1 },publish:{ saved = true; return $0 },discard:{ _ in }))
         XCTAssertFalse(saved)
         let fresh = try XCTUnwrap(log.windowCaptureToken)
-        XCTAssertEqual(log.withWindowCapture(fresh) { 2 },2)
+        XCTAssertEqual(log.withWindowCapture(fresh,prepare:{ 2 },publish:{ $0 },discard:{ _ in }),2)
+    }
+    func testCaptureFileWorkDoesNotBlockProducersAndRevokedResultIsDiscarded() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let temporary = dir.appendingPathComponent("pending.tmp"), published = dir.appendingPathComponent("capture.png")
+        let log = RuntimeDiagnostics(directory:dir,automatic:false)
+        let token = try XCTUnwrap(log.windowCaptureToken)
+        let entered = DispatchSemaphore(value:0), release = DispatchSemaphore(value:0)
+        let finished = expectation(description:"Capture finishes")
+        DispatchQueue.global().async {
+            do {
+                let result = try log.withWindowCapture(token,prepare: {
+                    entered.signal()
+                    _ = release.wait(timeout:.now()+2)
+                    try Data([1,2,3]).write(to:temporary)
+                    return temporary
+                },publish: { file in
+                    try FileManager.default.moveItem(at:file,to:published)
+                    return published
+                },discard: { try? FileManager.default.removeItem(at:$0) })
+                XCTAssertNil(result,"Off/on during preparation must reject final publication")
+            } catch { XCTFail("Unexpected capture error: \(error)") }
+            finished.fulfill()
+        }
+        XCTAssertEqual(entered.wait(timeout:.now()+1),.success)
+        let responsive = expectation(description:"Producer and settings remain responsive")
+        DispatchQueue.global().async {
+            log.record("input.pointer-slow")
+            log.configure(windows:false,animation:true)
+            log.configure(windows:true,animation:true)
+            responsive.fulfill()
+        }
+        wait(for:[responsive],timeout:0.5)
+        release.signal()
+        wait(for:[finished],timeout:2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:published.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:temporary.path))
     }
     func testReenableRecordsUnchangedInventoryAgain() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

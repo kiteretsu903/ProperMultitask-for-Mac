@@ -119,7 +119,7 @@ final class WindowActionFeedbackTests: XCTestCase {
             panel.buttons = [button]
             let surface = button.subviews.compactMap { $0 as? ControlSurface }.first!
             XCTAssertTrue(surface.focusDotVisible)
-            XCTAssertEqual(surface.focusDotFrame.width,6)
+            XCTAssertEqual(surface.focusDotFrame.width,8)
             controller.presentFocusFeedback(.minimized(old.identity))
             XCTAssertFalse(surface.focusDotVisible)
             XCTAssertTrue(surface.minimizedIndicatorVisible)

@@ -55,7 +55,7 @@ extension E2ERunner {
         var samples: [[String:Any]] = []
         let start = Date()
         for _ in 0..<16 {
-            samples.append(["seconds":Date().timeIntervalSince(start),"y":Double(opening.frame.minY),"alpha":Double(opening.alphaValue)])
+            samples.append(["seconds":Date().timeIntervalSince(start),"y":Double((controller.preview.presentationFrame ?? .zero).minY),"alpha":Double(controller.preview.presentationAlpha)])
             await pause(0.02)
         }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -95,19 +95,19 @@ extension E2ERunner {
         }), let originalPanel = controller.preview.panel else {
             check("Locate distinct fixture previews for switching",false); return
         }
-        let from = originalPanel.frame
+        let from = (controller.preview.presentationFrame ?? .zero)
         let rect = controller.screenRect(targetButton)
         CGEvent(mouseEventSource: nil,mouseType: .mouseMoved,
                 mouseCursorPosition: CGPoint(x: rect.midX,y: DisplayState.primaryHeight-rect.midY),mouseButton: .left)?.post(tap: .cghidEventTap)
         var samples: [[String:Any]] = []
         let start = Date()
         for _ in 0..<24 {
-            samples.append(["seconds":Date().timeIntervalSince(start),"x":Double(originalPanel.frame.minX),
-                            "y":Double(originalPanel.frame.minY),"alpha":Double(originalPanel.alphaValue),
+            samples.append(["seconds":Date().timeIntervalSince(start),"x":Double((controller.preview.presentationFrame ?? .zero).minX),
+                            "y":Double((controller.preview.presentationFrame ?? .zero).minY),"alpha":Double(controller.preview.presentationAlpha),
                             "samePanel":controller.preview.panel === originalPanel])
             await pause(0.02)
         }
-        let destination = originalPanel.frame
+        let destination = (controller.preview.presentationFrame ?? .zero)
         let moving = samples.compactMap { $0["x"] as? Double }.contains { abs($0-from.minX) > 1 && abs($0-destination.minX) > 1 }
         check("Hover switches previews through one visible horizontally moving panel",
               controller.preview.cards.first?.identity == target.identity && abs(destination.minX-from.minX) > 10 &&
@@ -115,33 +115,33 @@ extension E2ERunner {
               (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || moving),
               detail: "From x \(from.minX) to \(destination.minX); intermediate motion \(moving)")
         controller.showPreview([window],button: button,display: display); await pause(0.05)
-        let interrupted = originalPanel.frame
+        let interrupted = (controller.preview.presentationFrame ?? .zero)
         controller.showPreview([target],button: targetButton,display: display)
-        let continued = originalPanel.frame
+        let continued = (controller.preview.presentationFrame ?? .zero)
         await pause(0.3)
         check("Rapid preview retargeting continues from its current position",
               controller.preview.panel === originalPanel && abs(interrupted.minX-continued.minX) <= 1 &&
-              abs(originalPanel.frame.minX-destination.minX) <= 1 && !controller.preview.isSwitching)
+              abs((controller.preview.presentationFrame ?? .zero).minX-destination.minX) <= 1 && !controller.preview.isSwitching)
 
         controller.preview.hide(animated: false)
         controller.showPreview([window],button: button,display: display); await pause(0.04)
-        let opening = controller.preview.panel!, openingAlpha = opening.alphaValue
+        let opening = controller.preview.panel!, openingAlpha = controller.preview.presentationAlpha
         controller.showPreview([target],button: targetButton,display: display)
-        let switchAlpha = opening.alphaValue
+        let switchAlpha = controller.preview.presentationAlpha
         await pause(0.3)
         check("Switching during popup opening keeps the same panel and fade progress",
-              controller.preview.panel === opening && switchAlpha >= openingAlpha-0.01 && opening.alphaValue >= 0.99 &&
+              controller.preview.panel === opening && switchAlpha >= openingAlpha-0.01 && controller.preview.presentationAlpha >= 0.99 &&
               controller.preview.cards.first?.identity == target.identity && !controller.preview.isSwitching)
 
-        let smallWidth = opening.frame.width
+        let smallWidth = (controller.preview.presentationFrame ?? .zero).width
         controller.showPreview([window]+others,button: button,display: display)
         await pause(0.05)
-        let intermediateWidth = opening.frame.width
+        let intermediateWidth = (controller.preview.presentationFrame ?? .zero).width
         await pause(0.3)
         check("Switching to a grouped preview resizes the existing popup smoothly",
-              controller.preview.panel === opening && controller.preview.cards.count == others.count+1 && opening.alphaValue >= 0.99 &&
-              opening.frame.width > smallWidth && (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
-                (intermediateWidth > smallWidth && intermediateWidth < opening.frame.width)))
+              controller.preview.panel === opening && controller.preview.cards.count == others.count+1 && controller.preview.presentationAlpha >= 0.99 &&
+              (controller.preview.presentationFrame ?? .zero).width > smallWidth && (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
+                (intermediateWidth > smallWidth && intermediateWidth < (controller.preview.presentationFrame ?? .zero).width)))
         await screenshot("16-preview-switch-group")
         controller.showPreview([target],button: targetButton,display: display); await pause(0.3)
         if let select = controller.preview.cards.first?.select { await click(controller.screenRect(select)) }

@@ -41,7 +41,7 @@ import CGSPrivate
         trajectory = nil; layer = nil; mask = nil
     }
     @discardableResult public func play(layer: CALayer, source: CGRect, viewport: CGRect, target: CGRect,
-        direction: GenieDirection, opening: Bool, duration: TimeInterval = 0.5,
+        direction: GenieDirection, opening: Bool, duration: TimeInterval = 0.5, timing: GenieTimingProfile = .standard,
         backingScale: CGFloat = 2, backdropMask: CAShapeLayer? = nil,
         materialInset: CGFloat = 32, materialRadius: CGFloat = 18,
         screen: NSScreen? = nil, completion: @escaping () -> Void) -> Bool {
@@ -51,7 +51,7 @@ import CGSPrivate
         let direction = direction.resolved(from:source,to:target)
         trajectory = GenieLayerTrajectory(source:source,viewport:viewport,target:target,direction:direction,
             corrected:reference.computeCorrectedFrame(sourceFrame:source,targetFrame:target,direction:direction),
-            pixel:1/max(1,backingScale),easing:reference.easingType)
+            pixel:1/max(1,backingScale),easing:reference.easingType,timing:timing)
         self.layer = layer; mask = backdropMask; maskInset = materialInset; maskRadius = materialRadius
         return submit(from:opening ? 1 : 0,to:opening ? 0 : 1,duration:duration,screen:screen,completion:completion)
     }

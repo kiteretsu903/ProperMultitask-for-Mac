@@ -62,7 +62,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var scaleFrameCount = 0
     private var scaleFirstCallbackDelay: TimeInterval = 0
     private var scaleMaxCallbackGap: TimeInterval = 0
-    private var genieEnabled: Bool { usesGenie && animation == .genie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var genieEnabled: Bool { usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
     var presentationAnimating: Bool { visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
     var animationDiagnostics: [String:Any] {
@@ -620,7 +621,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else { self.finishClose(epoch:epoch) }
         }
         if layerGenieEnabled {
-            if layerGenie.reverse(opening:opening,completion:complete) { return }
+            if layerGenie.reverse(opening:opening,duration:genieDuration,completion:complete) { return }
             if animateLayerGenie(opening:opening,completion:complete) { return }
             layerGenieFailed = true
             recordEvent("genieLayerFallback")
@@ -640,7 +641,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if opening { panel.alphaValue = 1 }
         CATransaction.flush()
         host.windowWarpActive = true
-        genie.duration = 0.50
+        genie.duration = genieDuration
+        genie.timingProfile = animation == .genieFast ? .gentleFast : .standard
         genie.passesThroughTarget = true
         // Preserve the established full-duration shadow-clearance track. The
         // passage owns separate bend/travel tracks on the same reversible clock;
@@ -688,7 +690,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.animateVisibility()
         }
         let ok = layerGenie.play(layer:surface.motionLayer,source:source,viewport:viewport,target:target,
-            direction:direction,opening:opening,backingScale:panel.backingScaleFactor,
+            direction:direction,opening:opening,duration:genieDuration,
+            timing:animation == .genieFast ? .gentleFast : .standard,backingScale:panel.backingScaleFactor,
             backdropMask:surface.backdropMask,materialInset:ShelfReveal.shadowInset,screen:panel.screen,completion:completion)
         panel.alphaValue = 1
         CATransaction.commit()

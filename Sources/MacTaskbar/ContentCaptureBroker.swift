@@ -83,5 +83,7 @@ final class LockedContentAdmission: @unchecked Sendable {
     }
     func isCurrent(_ id: WindowIdentity, token: UUID) -> Bool { access { $0.isCurrent(id,token: token) } }
     func retryAt(_ id: WindowIdentity) -> Double? { access { $0.retryAt(id) } }
+    func invalidate(_ id: WindowIdentity) { access { $0.invalidate(id) } }
+    func allow(_ id: WindowIdentity) { access { $0.allow(id) } }
     func retain(_ ids: Set<WindowIdentity>) { access { $0.retain(ids) } }
 }

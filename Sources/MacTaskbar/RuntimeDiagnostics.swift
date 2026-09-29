@@ -24,10 +24,16 @@ final class RuntimeDiagnostics: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return windowLogging ? captureGeneration : nil
     }
-    func withWindowCapture<T>(_ token: UUID, _ body: () throws -> T) rethrows -> T? {
+    /// Prepare bytes and a temporary file without owning the main-thread producer
+    /// lock. Only the final rename belongs in publish, serialized with off/on.
+    func withWindowCapture<Prepared,Result>(_ token: UUID, prepare: () throws -> Prepared,
+        publish: (Prepared) throws -> Result, discard: (Prepared) -> Void) rethrows -> Result? {
+        guard windowCaptureToken == token else { return nil }
+        let prepared = try prepare()
+        defer { discard(prepared) }
         lock.lock(); defer { lock.unlock() }
         guard windowLogging, token == captureGeneration else { return nil }
-        return try body()
+        return try publish(prepared)
     }
     private func allows(_ event: String) -> Bool {
         if event.hasPrefix("window.") || event.hasPrefix("inventory.") || event == "bar.layout" { return windowLogging }

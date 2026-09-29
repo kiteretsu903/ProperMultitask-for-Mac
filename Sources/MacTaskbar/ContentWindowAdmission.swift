@@ -14,10 +14,12 @@ struct ContentWindowAdmission {
         var clearReads = 0
     }
     private var admitted = Set<WindowIdentity>()
+    private var excluded = Set<WindowIdentity>()
     private var pending: [WindowIdentity:Pending] = [:]
-    func needsInspection(_ id: WindowIdentity) -> Bool { !admitted.contains(id) }
+    func needsInspection(_ id: WindowIdentity) -> Bool { !excluded.contains(id) && !admitted.contains(id) }
     mutating func includes(_ id: WindowIdentity, suspect: Bool, onScreen: Bool?, hidden: Bool,
                            minimized: Bool, now: TimeInterval) -> (include: Bool, request: UUID?) {
+        guard !excluded.contains(id) else { return (false,nil) }
         if admitted.contains(id) || minimized {
             admitted.insert(id); pending[id] = nil; return (true,nil)
         }
@@ -52,7 +54,12 @@ struct ContentWindowAdmission {
     func isCurrent(_ id: WindowIdentity, token: UUID) -> Bool { pending[id]?.request == token }
     func needsEarlyRetry(_ id: WindowIdentity) -> Bool { pending[id].map { $0.clear && $0.clearReads < 10 } ?? false }
     func retryAt(_ id: WindowIdentity) -> Double? { pending[id].flatMap { $0.request == nil ? $0.nextAttempt : nil } }
+    mutating func invalidate(_ id: WindowIdentity) {
+        excluded.insert(id); admitted.remove(id); pending[id] = nil
+    }
+    mutating func allow(_ id: WindowIdentity) { excluded.remove(id) }
     mutating func retain(_ ids: Set<WindowIdentity>) {
+        excluded.formIntersection(ids)
         admitted.formIntersection(ids); pending = pending.filter { ids.contains($0.key) }
     }
 }

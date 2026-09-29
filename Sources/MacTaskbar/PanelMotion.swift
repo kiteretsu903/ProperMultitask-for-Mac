@@ -68,10 +68,14 @@ import AppKit
         return NSRect(x:envelope.minX+layer.position.x,y:envelope.minY+layer.position.y,
                       width:destination.width*layer.transform.m11,height:destination.height*layer.transform.m22)
     }
+    var visibleAlpha: CGFloat {
+        finished ? (panel?.alphaValue ?? destinationAlpha) :
+            (content.layer?.presentation().map { CGFloat($0.opacity) } ?? sourceAlpha)
+    }
     func cancel() {
         guard !finished else { return }
         let frame = visibleFrame
-        let alpha = content.layer?.presentation().map { CGFloat($0.opacity) } ?? sourceAlpha
+        let alpha = visibleAlpha
         restore(frame:frame,alpha:alpha)
     }
     private func restore(frame: NSRect, alpha: CGFloat) {

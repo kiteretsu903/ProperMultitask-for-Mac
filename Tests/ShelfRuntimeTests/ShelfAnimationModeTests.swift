@@ -55,6 +55,37 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testGenieFastKeepsCoreAnimationAndSpeedsBothDirectionsAndReversal() async throws {
+        try XCTSkipUnless(GenieLayerEffect.isAvailable,"Core Animation mesh unavailable on this host")
+        for mode in [ShelfAnimation.genie, .genieFast] {
+            try await withPortal(animation:mode) { portal,screen,anchor in
+                let fullDuration = mode == .genieFast ? 0.5/1.25 : 0.5
+                portal.toggle(at:anchor,on:screen,style:.init())
+                XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"genieCoreAnimation")
+                let surface = try XCTUnwrap(portal.panel?.contentView as? ShelfGenieSurface)
+                try await self.waitUntil("Genie mesh did not start") { surface.motionLayer.animation(forKey:"genie-layer-mesh") != nil }
+                XCTAssertEqual(try XCTUnwrap(surface.motionLayer.animation(forKey:"genie-layer-mesh")).duration,fullDuration,accuracy:0.001)
+                XCTAssertEqual(try XCTUnwrap(surface.backdropMask.animation(forKey:"genie-layer-mesh")).duration,fullDuration,accuracy:0.001)
+                try await self.waitUntil("Genie opening did not settle") { !portal.presentationAnimating }
+                portal.dismiss(.escape)
+                try await self.waitUntil("Genie close did not start") { surface.motionLayer.animation(forKey:"genie-layer-mesh") != nil }
+                XCTAssertEqual(try XCTUnwrap(surface.motionLayer.animation(forKey:"genie-layer-mesh")).duration,fullDuration,accuracy:0.001)
+                try await self.waitUntil("Genie close did not finish") { !portal.occupied && !portal.presentationAnimating }
+                portal.toggle(at:anchor,on:screen,style:.init())
+                let reversedSurface = try XCTUnwrap(portal.panel?.contentView as? ShelfGenieSurface)
+                try await self.waitUntil("Reversal opening did not start") { reversedSurface.motionLayer.animation(forKey:"genie-layer-mesh") != nil }
+                try await Task.sleep(nanoseconds:120_000_000)
+                let opened = portal.revealProgress
+                XCTAssertGreaterThan(opened,0); XCTAssertLessThan(opened,1)
+                portal.dismiss(.escape)
+                try await self.waitUntil("Reversed mesh did not start") { reversedSurface.motionLayer.animation(forKey:"genie-layer-mesh") != nil }
+                XCTAssertEqual(try XCTUnwrap(reversedSurface.motionLayer.animation(forKey:"genie-layer-mesh")).duration,fullDuration*opened,accuracy:0.02)
+                try await self.waitUntil("Reversal did not finish") { !portal.occupied && !portal.presentationAnimating }
+                XCTAssertFalse(portal.panel?.isVisible == true)
+            }
+        }
+    }
+
     func testFlatCurveAndPathMatchPreDepthCandidate() {
         XCTAssertEqual(ShelfReveal.flatProgress(0,from:0,to:1),0)
         XCTAssertEqual(ShelfReveal.flatProgress(1,from:0,to:1),1)

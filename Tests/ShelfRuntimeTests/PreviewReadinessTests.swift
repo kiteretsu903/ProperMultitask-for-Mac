@@ -84,6 +84,34 @@ import XCTest
         await settle(); source.finish(item.identity,nil); await settle()
         XCTAssertTrue(preview.cards.first?.image.image === image); XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
     }
+    func testInvalidatedCachedAndPermissionDeniedTargetsNeverPresent() async throws {
+        let preview = PreviewController(), item = window(1)
+        defer { preview.hide(animated:false) }
+        let cached = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        _ = await cached.capture(item.identity)
+        try show(preview,[item],cached,valid:{ false })
+        XCTAssertNil(preview.panel,"A cache hit still requires a current destination")
+        try show(preview,[item],SnapshotService(permission:{ false }),valid:{ false })
+        XCTAssertNil(preview.panel,"Missing permission must not bypass destination validity")
+    }
+    func testColdExplicitPreviewStartsDismissTrackingBeforeCaptureFinishes() async throws {
+        _ = NSApplication.shared
+        let source = Captures(), item = window(1)
+        let snapshots = SnapshotService(captureImage:source.capture,permission:{ true })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.review-preview."+UUID().uuidString
+        let controller = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,snapshotService:snapshots)
+        defer {
+            controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+            controller.preview.hide(animated:false); source.finishAll()
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:directory)
+        }
+        try show(controller.preview,[item],snapshots)
+        XCTAssertNil(controller.preview.panel); XCTAssertTrue(controller.preview.isPreparing)
+        controller.schedulePreviewDismiss()
+        XCTAssertNotNil(controller.previewDismissTimer,"Pointer exit must be observed during the first cold request")
+    }
     func testWarmSwitchInterruptsMotionAndKeepsOnePanelWithShorterCATrack() async throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Motion disabled") }
         let preview = PreviewController(), items = (1...3).map { window(UInt32($0)) }

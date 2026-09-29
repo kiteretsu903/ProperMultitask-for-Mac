@@ -65,7 +65,7 @@ extension ShelfGrid {
         func fits(_ p: Position, _ span: Int) -> Bool {
             // A surviving page can exceed the remaining item count after deletion.
             // Keep a bounded allowance for sparse saved pages.
-            p.page >= 0 && p.page <= max(1024,spans.count) && p.column >= 0 && p.row >= 0 && p.column+span <= columns && p.row+span <= rows && cells(p,span).allSatisfy { !occupied.contains($0) }
+            p.page >= 0 && p.page <= max(1024,spans.count) && p.column >= 0 && p.row >= 0 && p.column <= columns-span && p.row <= rows-span && cells(p,span).allSatisfy { !occupied.contains($0) }
         }
         func place(_ index: Int, _ p: Position, _ span: Int) {
             result[index] = Placement(page:p.page,column:p.column,row:p.row,span:span); occupied.formUnion(cells(p,span))
@@ -96,7 +96,7 @@ extension ShelfGrid {
         guard placements.indices.contains(source), columns > 0, rows > 0 else { return nil }
         let original = placements[source], span = original.span
         guard destination.page >= 0, destination.page < pageCount, destination.column >= 0, destination.row >= 0,
-              destination.column+span <= columns, destination.row+span <= rows else { return nil }
+              destination.column <= columns-span, destination.row <= rows-span else { return nil }
         func cells(_ p: Position, _ size: Int) -> Set<Int> {
             Set((p.row..<p.row+size).flatMap { y in (p.column..<p.column+size).map { p.page*columns*rows+y*columns+$0 } })
         }

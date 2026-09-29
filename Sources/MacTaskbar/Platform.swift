@@ -200,6 +200,7 @@ struct WindowScan {
     var processLaunches: [Int32:TimeInterval] = [:]
     var lifecycleOnly = false
     var scannedPIDs: Set<Int32>? = nil // nil is a complete inventory, never an empty local result.
+    var excludedCandidates: [WindowIdentity:String] = [:]
 }
 
 struct DisplayState {
@@ -286,7 +287,9 @@ final class WindowService {
     var onlyPID: Int32?
     private let taskbarIcons = TaskbarIconCache()
     private var processIdentities = ProcessIdentityCache()
+    var incidentDiagnostics: WindowIncidentDiagnostics?
     private var admission = WindowAdmission()
+    private var eligibilityHistory = WindowEligibilityHistory()
     private let contentAdmission = LockedContentAdmission()
     @MainActor private var contentBroker: ContentCaptureBroker?
     @MainActor private var contentRetries: [WindowIdentity:DispatchWorkItem] = [:]
@@ -321,9 +324,11 @@ final class WindowService {
                 Set($0.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
             }
             var serverEvidence: [NativeWindowKey:WindowServerEvidence] = [:]
+            var diagnosticServerRows: [UInt32:[String:Any]] = [:]
             for row in serverRows ?? [] {
                 guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                       let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { continue }
+                diagnosticServerRows[id] = row
                 serverEvidence[NativeWindowKey(.init(pid: pid,launched: 0,windowID: id))] =
                     WindowServerEvidence(alpha: (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
                                          onScreen: (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
@@ -342,6 +347,8 @@ final class WindowService {
             }
             var successful = Set<Int32>(), all: [TrackedWindow] = [], observed: [(Int32, AXUIElement)] = []
             var launches: [Int32:TimeInterval] = [:], seen = Set<WindowIdentity>()
+            var excluded: [WindowIdentity:String] = [:]
+            var eligibilityFollowup = false
             self.admission.beginScan()
             for app in apps {
                 let pid = app.processIdentifier, element = AXUIElementCreateApplication(pid)
@@ -364,7 +371,56 @@ final class WindowService {
                     guard let frame = AX.frame(w), let id = PrivateWindowAPI.shared.id(w) else {
                         successful.remove(pid); continue
                     }
+                    let identity = WindowIdentity(pid: pid, launched: launched, windowID: id)
+                    // AX enumeration happens after the bulk CG snapshot. A newly created
+                    // popup may not exist in that snapshot; refresh this ID before deciding.
+                    let serverRow = diagnosticServerRows[id] ??
+                        (CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [[String:Any]])?.first {
+                            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
+                            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                        }
+                    if diagnosticServerRows[id] == nil, let row = serverRow {
+                        diagnosticServerRows[id] = row
+                        serverEvidence[NativeWindowKey(identity)] = WindowServerEvidence(
+                            alpha:(row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+                            onScreen:(row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
+                    }
+                    let layer = (serverRow?[kCGWindowLayer as String] as? NSNumber)?.intValue
+                    let incident = self.incidentDiagnostics?.reserve(identity,frame:frame,layer:layer)
+                    var diagnostic: [String:Any] = [:]
+                    var outcome = "size-filter"
+                    if incident != nil {
+                        func attribute(_ key: String) -> Any {
+                            var value: CFTypeRef?
+                            let error = AXUIElementCopyAttributeValue(w,key as CFString,&value)
+                            guard error == .success else { return ["error":error.rawValue] }
+                            if let text = value as? String { return String(text.prefix(160)) }
+                            if let number = value as? NSNumber { return number }
+                            return ["present":value != nil]
+                        }
+                        diagnostic = ["app":app.bundleIdentifier ?? "", "frame":NSStringFromRect(frame),
+                            "role":role,"subrole":attribute(kAXSubroleAttribute),"title":attribute(kAXTitleAttribute),
+                            "main":attribute(kAXMainAttribute),"modal":attribute(kAXModalAttribute),"closeButton":attribute(kAXCloseButtonAttribute),
+                            "minimizeButton":attribute(kAXMinimizeButtonAttribute),"zoomButton":attribute(kAXZoomButtonAttribute),
+                            "focused":focused == id,"appHidden":app.isHidden,"layer":layer as Any? ?? NSNull(),
+                            "alpha":serverRow?[kCGWindowAlpha as String] ?? NSNull(),
+                            "onScreen":serverRow?[kCGWindowIsOnscreen as String] ?? NSNull()]
+                        if let children = AX.value(w,kAXChildrenAttribute) as? [AXUIElement] {
+                            diagnostic["childCount"] = children.count
+                            diagnostic["childRoles"] = children.prefix(12).map { AX.value($0,kAXRoleAttribute) as? String ?? "unknown" }
+                        }
+                    }
+                    defer {
+                        if let incident {
+                            diagnostic["decision"] = outcome
+                            diagnostic["minimized"] = AX.bool(w,kAXMinimizedAttribute)
+                            self.incidentDiagnostics?.record(identity,incident:incident,fields:diagnostic,
+                                capture:!app.isHidden && !AX.bool(w,kAXMinimizedAttribute) &&
+                                    serverEvidence[NativeWindowKey(identity)]?.onScreen == true)
+                        }
+                    }
                     guard frame.width >= 80, frame.height >= 50 else { continue }
+                    outcome = "subrole-filter"
                     let readSubrole = AX.value(w, kAXSubroleAttribute) as? String
                     let subrole = readSubrole ?? ""
                     let customApp = FullscreenCompatibility.customApps.contains(app.bundleIdentifier ?? "")
@@ -374,11 +430,41 @@ final class WindowService {
                     } : false
                     if customStructure == nil { successful.remove(pid) }
                     let native = (AX.value(w, "AXFullScreen") as? NSNumber)?.boolValue
-                    let identity = WindowIdentity(pid: pid, launched: launched, windowID: id)
+                    let facts = WindowEligibilityFacts.read(w,layer: layer,fullscreen: native,identity: identity,
+                        initialObservation:self.eligibilityHistory.needsInitialEvidence(identity))
+                    let eligibility = self.eligibilityHistory.resolve(WindowEligibility.resolve(facts,identity: identity),identity: identity)
+                    if self.elements[identity] == nil {
+                        RefreshDiagnostics.shared.record("window.eligibility-new",fields:[
+                            "identity":identity.token,"layer":layer as Any? ?? NSNull(),
+                            "facts":facts.diagnostic,"decision":eligibility.reason])
+                    }
+                    diagnostic["eligibility"] = facts.diagnostic
+                    diagnostic["eligibilityReason"] = eligibility.reason
+                    if eligibility.excludes {
+                        outcome = "semantic-exclusion"
+                        excluded[identity] = eligibility.reason
+                        self.contentAdmission.invalidate(identity)
+                        self.admission.invalidate(identity)
+                        // Keep observation/recovery identity, but do not publish a task.
+                        self.elements[identity] = w
+                        observed.append((pid,w))
+                        continue
+                    }
+                    guard self.eligibilityHistory.includes(eligibility,identity:identity,
+                        now:ProcessInfo.processInfo.systemUptime) else {
+                        outcome = "eligibility-evidence-pending"
+                        eligibilityFollowup = true
+                        self.elements[identity] = w
+                        observed.append((pid,w))
+                        continue
+                    }
+                    self.contentAdmission.allow(identity)
+                    outcome = "duplicate-identity"
                     guard seen.insert(identity).inserted else { continue }
                     self.elements[identity] = w
                     observed.append((pid, w))
                     let minimized = AX.bool(w,kAXMinimizedAttribute)
+                    outcome = "visibility-admission-deferred"
                     guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
                                                   minimized: minimized,appHidden: app.isHidden,
                                                   now: ProcessInfo.processInfo.systemUptime) else { continue }
@@ -392,8 +478,11 @@ final class WindowService {
                             onScreen: serverEvidence[NativeWindowKey(identity)]?.onScreen,hidden: app.isHidden,
                             minimized: minimized,now: ProcessInfo.processInfo.systemUptime)
                         if let token = decision.request { self.enqueueContentCapture(identity,token: token) }
+                        diagnostic["contentSuspect"] = suspect
+                        outcome = "content-admission-deferred"
                         if !decision.include { continue }
                     }
+                    outcome = "included"
                     all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? "Application", bundleID: app.bundleIdentifier ?? "pid:\(pid)",
                                              title: AX.value(w, kAXTitleAttribute) as? String ?? "Untitled", frame: frame,
                                              spaces: PrivateWindowAPI.shared.spaces(id) ?? [], minimized: minimized,
@@ -422,7 +511,8 @@ final class WindowService {
             self.processIdentities.retain(pids)
             self.admission.retain(Set(self.elements.keys))
             self.contentAdmission.retain(Set(self.elements.keys))
-            let retainedIdentities = Set(self.elements.keys)
+            self.eligibilityHistory.retain(Set(self.elements.keys))
+            let retainedIdentities = Set(self.elements.keys).subtracting(excluded.keys)
             let appKeys = launches.map { TaskbarAppIdentity(pid: $0.key,launched: $0.value) }
             self.taskbarIcons.retain(Set(appKeys))
             var appIcons: [TaskbarAppIdentity:NSImage] = [:]
@@ -435,8 +525,8 @@ final class WindowService {
             let result = WindowScan(windows: all, successfulPIDs: successful, runningPIDs: pids, activeSpaces: spaceStates.mapValues(\.id),confirmedClosed: closed,serverWindowIDs: serverIDs,
                                     fullscreenSurfaces: surfaces, frontPID: frontPID,
                                     presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
-                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs(),needsAdmissionFollowup: self.admission.needsFollowup,
-                                    processLaunches: launches,scannedPIDs: requestedPIDs)
+                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs(),needsAdmissionFollowup: self.admission.needsFollowup || eligibilityFollowup,
+                                    processLaunches: launches,scannedPIDs: requestedPIDs,excludedCandidates: excluded)
             DispatchQueue.main.async {
                 self.scanPublication.submit {
                     RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
@@ -722,7 +812,7 @@ final class WindowService {
     }
     func action(_ identity: WindowIdentity, _ action: String, completion: @escaping (Bool) -> Void = { _ in }) {
         queue.async {
-            guard let e = self.resolve(identity), let app = NSRunningApplication(processIdentifier: identity.pid) else {
+            guard !self.eligibilityHistory.isExcluded(identity), let e = self.resolve(identity), let app = NSRunningApplication(processIdentifier: identity.pid) else {
                 DispatchQueue.main.async { completion(false) }; return
             }
             var ok = false

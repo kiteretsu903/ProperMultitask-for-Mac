@@ -66,10 +66,10 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if terminating { return .terminateNow }
+        if terminating { return .terminateLater }
         terminating = true
         controller.admissionFollowup?.cancel()
-        controller.workArea.stop()
+        controller.workArea.cancel()
         Task {
             do { try await controller.shelf.stop() }
             catch {
@@ -78,6 +78,7 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
                 alert.runModal(); terminating = false; controller.shelf.start()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
+            controller.workArea.stop()
             controller.stopInventoryRefresh()
             while controller.busy { try? await Task.sleep(nanoseconds: 100_000_000) }
             await controller.restoreAll()

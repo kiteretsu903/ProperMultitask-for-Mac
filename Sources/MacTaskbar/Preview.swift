@@ -361,10 +361,17 @@ private final class PreviewChrome: NSView {
     func containsInteraction(at point: NSPoint, on display: UInt32) -> Bool {
         displayID == display && panel?.isVisible == true && visibleFrame?.insetBy(dx: -8,dy: -12).contains(point) == true
     }
-    private var visibleFrame: NSRect? {
+    // Composited geometry, including shadow padding, while the native host stays still.
+    var presentationFrame: NSRect? {
         guard let panel else { return nil }
-        return (motions[panel.windowNumber]?.visibleFrame ?? panel.frame)
-            .insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
+        return motions[panel.windowNumber]?.visibleFrame ?? panel.frame
+    }
+    var presentationAlpha: CGFloat {
+        guard let panel else { return 0 }
+        return motions[panel.windowNumber]?.visibleAlpha ?? panel.alphaValue
+    }
+    private var visibleFrame: NSRect? {
+        presentationFrame?.insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
     }
     var containsMouse: Bool { visibleFrame?.contains(NSEvent.mouseLocation) ?? false }
     func updateMousePassthrough(at point: NSPoint) {
@@ -385,6 +392,7 @@ private final class PreviewChrome: NSView {
             snapshots.cached($0.identity) == nil && !parked.contains($0.identity) && !$0.minimized && !$0.appHidden
         }
         guard snapshots.permitted && !missing.isEmpty else {
+            guard isStillValid() else { return }
             present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,style:style,
                     previewHeight:previewHeight,canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return

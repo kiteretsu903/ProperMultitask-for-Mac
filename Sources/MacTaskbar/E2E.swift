@@ -3,7 +3,7 @@ import ApplicationServices
 import ScreenCaptureKit
 import TaskbarCore
 
-// Native E2E: separate process owns the test windows; CGEvent supplies real mouse input;
+// Legacy native E2E: a separate process owns the test windows; CGEvent injects mouse events;
 // fixture.json is independent observation from the owner, not the taskbar's state model.
 @MainActor final class E2ERunner {
     unowned let controller: TaskbarController
@@ -208,8 +208,8 @@ import TaskbarCore
         check("Discover three windows in a separate process",discovered)
         guard discovered, let first = controller.windows.first, let sibling = controller.windows.dropFirst().first,
               let original = frame(first.identity.windowID), let siblingOriginal = frame(sibling.identity.windowID) else { stage = "failed"; report(); return }
-        let expectedHeight = CGFloat(38)
-        let expectedControlHeight: CGFloat = 32
+        let expectedHeight = controller.settings.style.metrics.barHeight
+        let expectedControlHeight = controller.settings.style.metrics.controlHeight
         check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
         check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
         check("Separate labeled buttons",controller.panels.values.flatMap(\.buttons).filter { $0.accessibilityIdentifier().hasPrefix("window-") }.count == 3)
@@ -309,7 +309,7 @@ import TaskbarCore
                     check("Overlay opacity persists with one native material",abs(settings.model.overlay.wrappedValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.background.usesNativeFrost })
                     await screenshot("07-native-overlay")
                     settings.model.binding(\Settings.layout).wrappedValue = .floating
-                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == CGFloat(38) && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == CGFloat(3) && $0.frame.height == 32 } })
+                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == self.controller.settings.style.metrics.controlY && $0.frame.height == expectedControlHeight } })
                     settings.window.orderOut(nil)
                     command(["materialProbe":true]); await pause(0.8)
                     if let panel = controller.panels[CGMainDisplayID()] {

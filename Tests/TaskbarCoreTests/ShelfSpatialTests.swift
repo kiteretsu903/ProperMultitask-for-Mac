@@ -2,6 +2,21 @@ import XCTest
 @testable import TaskbarCore
 
 final class ShelfSpatialTests: XCTestCase {
+    func testExtremePersistedAnchorsReflowWithoutOverflow() throws {
+        let anchors: [ShelfGrid.Position] = [
+            .init(page: 0,column: .max,row: 0), .init(page: 0,column: 0,row: .max),
+            .init(page: .max,column: 0,row: 0), .init(page: 0,column: .min,row: 0),
+            .init(page: 0,column: 0,row: .min), .init(page: .min,column: 0,row: 0)
+        ]
+        var arrangement = ShelfArrangement(root: anchors.indices.map { "app:\($0)" })
+        arrangement.positions = Dictionary(uniqueKeysWithValues: zip(arrangement.root,anchors))
+        let restored = try JSONDecoder().decode(ShelfArrangement.self,from: JSONEncoder().encode(arrangement))
+        try restored.validate()
+        let grid = ShelfGrid(spans: Array(repeating: 1,count: anchors.count),columns: 4,rows: 3,
+                             anchors: restored.root.map { restored.positions?[$0] })
+        XCTAssertEqual(grid.placements.map(\.position),ShelfGrid(spans: Array(repeating: 1,count: anchors.count),columns: 4,rows: 3).placements.map(\.position))
+        for destination in anchors { XCTAssertNil(grid.moving(0,to: destination,columns: 4,rows: 3)) }
+    }
     func testEveryFolderDropPreservesUnaffectedCellsAndSurvivesReload() throws {
         for columns in [6,8,12] {
             let spans = (0..<110).map { $0%9 == 0 ? 2 : 1 }

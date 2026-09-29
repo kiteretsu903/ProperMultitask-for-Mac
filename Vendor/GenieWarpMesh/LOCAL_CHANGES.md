@@ -49,3 +49,13 @@ keeps it live in a sibling surface, with a CA path animation sampled from the sa
 mesh and timing. Prepared icons, tint, text and shadow are rasterized together for
 motion, then returned to live hit testing without resizing the native window at
 landing. Callback diagnostics are not presented as compositor frame counts.
+
+## Gentle fast timing (September 2026)
+
+Optional `GenieTimingProfile.gentleFast` maps canonical progress with
+`f(t) = t + 0.2 t (1-t) (2t-1)`. At the app's 0.40-second duration its endpoint
+clock speed matches standard Genie's 0.50-second duration, while the middle
+clock is 1.375x standard. This is a local perceptual tuning, not an Apple preset.
+The function is symmetric and strictly monotone. Mesh, live backdrop outline
+and native-window fallback share it. Reversals retain canonical progress so the
+pose stays continuous. Standard timing and original geometry are unchanged.
