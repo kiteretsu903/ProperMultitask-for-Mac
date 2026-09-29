@@ -226,6 +226,8 @@ final class ControlSurface: NSView {
     private let windowCount = WindowCountView()
     private let edge = SoftEdgeView()
     private let fill = CALayer()
+    private let focusDot = CALayer()
+    private let minimizedIndicator = CALayer()
     private let softShadow = CALayer()
     private let surfaceOverlay = NSView()
     private var frost: MaterialSurface?
@@ -243,9 +245,18 @@ final class ControlSurface: NSView {
         addSubview(surfaceOverlay); addSubview(iconView); addSubview(label); addSubview(windowCount)
         windowCount.setAccessibilityElement(false)
         edge.setAccessibilityElement(false); addSubview(edge)
+        focusDot.zPosition = 10
+        layer?.addSublayer(focusDot)
+        minimizedIndicator.zPosition = 10
+        layer?.addSublayer(minimizedIndicator)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    var interactionFillVisible: Bool { !surfaceOverlay.isHidden }
+    var focusDotVisible: Bool { !focusDot.isHidden }
+    var focusDotFrame: CGRect { focusDot.frame }
+    var minimizedIndicatorVisible: Bool { !minimizedIndicator.isHidden }
+    var minimizedIndicatorFrame: CGRect { minimizedIndicator.frame }
     var usesNativeFrost: Bool {
         let surface = floatingSurface ?? frost
         return surface?.material == .hudWindow && surface?.maskImage != nil
@@ -282,7 +293,22 @@ final class ControlSurface: NSView {
         surfaceOverlay.layer?.cornerCurve = circular ? .circular : .continuous
         fill.frame = bounds; fill.cornerRadius = 0
         fill.cornerCurve = circular ? .circular : .continuous
-        fill.backgroundColor = style.interactionFill(selected: button.selected,pressed: button.isHighlighted,hovered: button.hovered).cgColor
+        fill.backgroundColor = style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
+        let hasCount = button.count > 1
+        let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
+        let dotSize: CGFloat = 8
+        let dotCenterX = hasCount ? bounds.width-10-countWidth-11.5 : bounds.width-15.5
+        focusDot.frame = CGRect(x: dotCenterX-dotSize/2,y: button.compactContent ? 7.5-dotSize/2 : (bounds.height-dotSize)/2,width: dotSize,height: dotSize)
+        focusDot.cornerRadius = dotSize/2
+        focusDot.backgroundColor = (style.dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.72)).cgColor
+        focusDot.isHidden = !button.selected || button.parked || button.isLaunchpadGrid
+        minimizedIndicator.frame = CGRect(x: bounds.width-19.5,
+            y: button.compactContent ? 6.5 : (bounds.height-2)/2,width: 8,height: 2)
+        minimizedIndicator.cornerRadius = 1
+        minimizedIndicator.backgroundColor = (style.dark
+            ? NSColor.white.withAlphaComponent(0.82)
+            : NSColor.black.withAlphaComponent(0.70)).cgColor
+        minimizedIndicator.isHidden = !button.parked || hasCount || button.isLaunchpadGrid
         CATransaction.commit()
         if useFloatingMaterial {
             frost?.removeFromSuperview(); frost = nil
@@ -311,18 +337,16 @@ final class ControlSurface: NSView {
                     scale: backingScale,template: true)
         iconView.imageScaling = edgeIcon ? .scaleAxesIndependently : .scaleProportionallyUpOrDown
         iconView.image = edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon
-        iconView.contentTintColor = button.isLaunchpadGrid ? (style.dark ? .white : .black) : (button.icon?.isTemplate == true ? (button.isHighlighted ? .controlAccentColor : .labelColor) : nil)
+        iconView.contentTintColor = button.isLaunchpadGrid ? (style.dark ? .white : .black) : (button.icon?.isTemplate == true ? .labelColor : nil)
         let showsTitle = !button.compactContent && !button.text.isEmpty
-        let hasCount = button.count > 1
-        let title = showsTitle ? (button.parked ? "↓ " : "") + button.text : ""
+        let title = showsTitle ? button.text : ""
         label.stringValue = title
-        label.font = .systemFont(ofSize: 12 * style.size.textCompensation,weight: button.selected ? .semibold : .medium)
-        label.textColor = button.parked ? .secondaryLabelColor : (button.selected || button.isHighlighted ? .controlAccentColor : .labelColor)
+        label.font = .systemFont(ofSize: 12 * style.size.textCompensation,weight: .medium)
+        label.textColor = button.parked ? .secondaryLabelColor : .labelColor
         label.isHidden = title.isEmpty
         windowCount.fontScale = style.size.textCompensation
         windowCount.count = button.count
         windowCount.isHidden = !hasCount
-        let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
         let iconSize = bounds.height * (button.isLaunchpadGrid ? 0.65 : (edgeIcon ? 1 : 0.8))
         let iconInset = edgeIcon ? 0 : bounds.height * 0.1
         if showsTitle {
@@ -331,13 +355,13 @@ final class ControlSurface: NSView {
             let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
             iconView.frame = NSRect(x: iconInset,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
             let titleX = iconInset + iconSize + 6
-            label.frame = NSRect(x: titleX,y: (bounds.height-titleHeight)/2,width: max(0,bounds.width-titleX-10-countWidth-(countWidth > 0 ? 8 : 0)),height: titleHeight)
+            let titleEnd = hasCount ? bounds.width-10-countWidth-22 : bounds.width-28
+            label.frame = NSRect(x: titleX,y: (bounds.height-titleHeight)/2,width: max(0,titleEnd-titleX),height: titleHeight)
             windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         } else {
-            let width = iconSize + (hasCount ? 6 + countWidth : 0)
-            let x = button.text.isEmpty ? (bounds.width-width)/2 : iconInset
+            let x = button.text.isEmpty && !hasCount ? (bounds.width-iconSize)/2 : iconInset
             iconView.frame = NSRect(x: x,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
-            windowCount.frame = NSRect(x: x+iconSize+6,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
+            windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         }
         if button.fillsControlWithIcon {
             iconView.frame = bounds
@@ -348,7 +372,8 @@ final class ControlSurface: NSView {
         } else { iconView.layer?.mask = nil }
         frost?.isHidden = button.fillsControlWithIcon
         edge.isHidden = useFloatingMaterial || button.fillsControlWithIcon
-        surfaceOverlay.isHidden = useFloatingMaterial
+        surfaceOverlay.isHidden = button.fillsControlWithIcon ||
+            (useFloatingMaterial && !(button.isHighlighted || button.hovered))
         floatingSurface?.isHidden = button.fillsControlWithIcon
         windowCount.updateBorder(outerRadius: radius,outerHeight: bounds.height,circular: circular,dark: style.dark)
         contentState = state

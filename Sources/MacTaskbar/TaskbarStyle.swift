@@ -38,8 +38,10 @@ struct TaskbarStyle: Equatable {
     var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
     var controlTint: NSColor { tintColor }
     var shadowOpacity: Float { dark ? 0.14 : 0.07 }
-    func interactionFill(selected: Bool, pressed: Bool, hovered: Bool) -> NSColor {
-        .clear
+    func interactionFill(pressed: Bool, hovered: Bool) -> NSColor {
+        let opacity: CGFloat = pressed ? (dark ? 0.11 : 0.09) :
+            hovered ? (dark ? 0.045 : 0.035) : 0
+        return (dark ? NSColor.white : .black).withAlphaComponent(opacity)
     }
 }
 
