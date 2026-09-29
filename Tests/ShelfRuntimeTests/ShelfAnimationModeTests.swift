@@ -108,13 +108,26 @@ final class ShelfAnimationModeTests: XCTestCase {
             let live = try XCTUnwrap(canvas.superview?.layer?.presentation())
             XCTAssertFalse(CATransform3DIsIdentity(live.transform),"A finished model transform alone does not prove visible intermediate motion")
             XCTAssertTrue(portal.presentationAnimating)
+            let nativeFrame = try XCTUnwrap(portal.panel).frame
+            let background = try XCTUnwrap(canvas.superview?.subviews.first { $0 is MaterialSurface })
+            let shadowPath = host.softShadow.shadowPath
             try await self.waitUntil("Scale did not restore its native controls") { portal.revealProgress == 1 && !portal.presentationAnimating }
             XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.layer).transform))
             XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.superview?.layer).transform))
-            XCTAssertFalse(canvas.material.isHidden)
+            XCTAssertEqual(portal.panel?.frame,nativeFrame,"Opening completion must not resize the backdrop window")
+            XCTAssertTrue(background.superview === canvas.superview,"Do not swap out the live material at completion")
+            XCTAssertEqual(host.softShadow.shadowPath,shadowPath)
+            let control = canvas.settingsButton
+            let hit = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:portal.panel?.contentView?.superview)
+            XCTAssertTrue(portal.panel?.contentView?.hitTest(hit) === control)
+            portal.configure(.init(),alignment:.center,appearance:.light,animation:.scale)
+            XCTAssertTrue(canvas.material.isHidden,"Appearance updates must not expose a second backdrop")
+            XCTAssertEqual(background.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+            XCTAssertTrue(host.keepsFlatSurface)
+            XCTAssertTrue(canvas.material.isHidden,"The live animation plate remains the sole background")
             XCTAssertFalse(canvas.layer?.shouldRasterize ?? true)
-            XCTAssertNil(canvas.superview?.superview?.layer?.mask)
-            XCTAssertEqual(canvas.material.layer?.opacity,1)
+            XCTAssertNotNil(canvas.superview?.superview?.layer?.mask)
+            XCTAssertEqual(canvas.material.layer?.opacity,0)
         }
     }
 

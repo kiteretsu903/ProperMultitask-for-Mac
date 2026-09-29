@@ -296,6 +296,40 @@ enum ShelfReveal {
     static let focusPath = "filters.shelfRevealFocus.inputRadius"
     var logicalSize: NSSize
     private var revealPlate: MaterialSurface?
+    var keepsFlatSurface: Bool { revealStyle == .flatScale && revealPlate != nil }
+    // Keep the very same live blur and cached shadow through the final frame.
+    // Only release artwork rasterization so native controls can resume drawing.
+    @discardableResult func settleFlatReveal() -> Bool {
+        guard keepsFlatSurface, let motion = motionView.layer else { return false }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
+            layer.removeAnimation(forKey:"shelf-reveal")
+        }
+        // Match AppKit hit testing to the final CA position without moving any
+        // pixels or resizing the native window/backdrop sampling region.
+        motionView.setFrameOrigin(motion.position)
+        if let saved = rasterizedSurface {
+            saved.layer.shouldRasterize = saved.enabled
+            saved.layer.rasterizationScale = saved.scale
+            rasterizedSurface = nil
+        }
+        CATransaction.commit()
+        return true
+    }
+    private func refreshRetainedMaterial() {
+        guard keepsFlatSurface, let plate = revealPlate else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        savedCompositorMaterialHidden = canvas.material.isHidden
+        savedBackground = canvas.layer?.backgroundColor
+        plate.appearance = canvas.effectiveAppearance
+        plate.material = canvas.material.material
+        plate.setBackdropVisible(!canvas.material.isHidden)
+        plate.tintColor = canvas.material.isHidden
+            ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
+            : canvas.material.tintColor
+        canvas.material.isHidden = true; canvas.layer?.backgroundColor = NSColor.clear.cgColor
+        CATransaction.commit()
+    }
     private var savedBorder: CGFloat = 0
     private var savedBackground: CGColor?
     private var savedMaterialOpacity: Float = 1
@@ -327,6 +361,7 @@ enum ShelfReveal {
         motionView.autoresizingMask = []
         canvas.autoresizingMask = []; motionView.addSubview(canvas)
         clipView.addSubview(motionView); addSubview(clipView)
+        canvas.materialAppearanceChanged = { [weak self] in self?.refreshRetainedMaterial() }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -554,6 +589,7 @@ enum ShelfReveal {
             let plate = MaterialSurface(frame:canonical)
             plate.wantsLayer = true; plate.appearance = canvas.effectiveAppearance
             plate.material = canvas.material.material
+            plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
             // Rasterizing a live NSVisualEffectView caches its rectangular
             // WindowServer backing outside the moving contour. Keep this
             // plate live while the separate icon plane remains rasterized.

@@ -667,6 +667,7 @@ final class ShelfCell: NSCollectionViewItem {
         layoutIndicators(); setOffset(offset)
         if oldCapacity != capacity { geometryChanged?() }
     }
+    var materialAppearanceChanged: (() -> Void)?
     private var shelfStyle = TaskbarStyle()
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark) {
         shelfStyle = style
@@ -705,6 +706,7 @@ final class ShelfCell: NSCollectionViewItem {
         collection.visibleItems().forEach { $0.view.needsDisplay = true }
         rootBackdrop.subviews.forEach { $0.needsDisplay = true }
         indicators.forEach { $0.needsDisplay = true }
+        materialAppearanceChanged?()
     }
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?) {
         if scope != nil && self.scope == nil && !self.searching { retainRootPage() }

@@ -452,7 +452,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else if case .appLaunch = reason {
             let wasAnimating = presentationAnimating
             visibilityTimer?.invalidate(); visibilityTimer = nil
-            if wasAnimating || genieSurface != nil { cancelGenie(); settleReveal() }
+            if wasAnimating || genieSurface != nil || revealHost?.keepsFlatSurface == true { cancelGenie(); settleReveal() }
             runtimeDiagnostics?.beginMotion(["opening":false,"animation":"launch-departure","speed":launchSpeed])
             launchDepartureActive = true
             let epoch = intent.presentationEpoch
@@ -476,7 +476,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if genieEnabled { animateGenie(epoch:epoch,opening:to > 0); return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
-        if revealHost?.isRevealing != true { applyReveal(reduced: reduced) }
+        if revealHost?.isRevealing != true && (reduced || revealHost?.keepsFlatSurface != true) { applyReveal(reduced: reduced) }
         let flatScale = animation == .scale
         revealHost?.revealStyle = flatScale ? .flatScale : .compositorTilt
         let duration = reduced ? 0.10 : max(0.08 / 1.2,flatScale
@@ -528,7 +528,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
                     self.runtimeDiagnostics?.endMotion(fields: self.animationDiagnostics)
-                    self.settleReveal(); _ = self.intent.presented(epoch: epoch)
+                    if flatScale && !reduced && self.revealHost?.settleFlatReveal() == true {
+                        self.opacity = 1
+                    } else { self.settleReveal() }
+                    _ = self.intent.presented(epoch: epoch)
                     self.revealHost?.setHeaderVisible(true)
                     self.flushDeferredPresentation()
                 }
