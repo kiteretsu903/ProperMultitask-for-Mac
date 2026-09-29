@@ -16,7 +16,6 @@ struct DesktopPanelContent: Equatable {
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
-    let liveBlur: Bool
     let autoHide: Bool
     let contrast: Bool
     let accent: CGColor
@@ -172,7 +171,7 @@ extension TaskbarController {
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
-                    liveBlur: settings.experimentalLiveBlur,autoHide: settings.autoHideTaskbar,
+                    autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                     accent: NSColor.controlAccentColor.cgColor)
                 let changed = cache.contents[key] != snapshot

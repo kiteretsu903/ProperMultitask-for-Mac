@@ -93,10 +93,6 @@ final class Settings {
     let defaults: UserDefaults
     var changed: (() -> Void)?
     init(suite: String? = nil) { defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
-    var experimentalLiveBlur: Bool {
-        get { defaults.bool(forKey: "experimentalLiveBlur") }
-        set { defaults.set(newValue,forKey: "experimentalLiveBlur"); changed?() }
-    }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
     // Preserve visible legacy tint, but do not reveal a dormant Frosted tint.

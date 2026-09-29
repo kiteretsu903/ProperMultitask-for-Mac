@@ -10,7 +10,7 @@ enum SettingsPage: String, CaseIterable {
         case .taskbar: return "Taskbar"
         case .windows: return "Windows"
         case .previews: return "Previews"
-        case .launchpad: return "Launchpad"
+        case .launchpad: return "App Panel"
         case .advanced: return "Advanced"
         }
     }

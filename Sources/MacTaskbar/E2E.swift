@@ -292,7 +292,7 @@ import TaskbarCore
         if let panel = controller.panels.values.first {
             await click(controller.screenRect(panel.shelfButton)); await pause()
             if let button = controller.shelf.canvas?.settingsButton { await click(controller.screenRect(button)); await pause() }
-            check("Launchpad gear opens settings",controller.settingsWindow?.window.isVisible == true)
+            check("App Panel gear opens settings",controller.settingsWindow?.window.isVisible == true)
             if let settings = controller.settingsWindow {
                 check("Unified native material uses one overlay",controller.panels.values.allSatisfy { $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.usesNativeFrost } })
                 _ = await controller.action(sibling.identity,"focus")

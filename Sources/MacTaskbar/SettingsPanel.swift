@@ -73,7 +73,7 @@ import TaskbarCore
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
-            "\(s.windowDiagnosticLogging)|\(s.animationDiagnosticLogging)|\(s.experimentalLiveBlur)|\(s.cornerAnimation)",
+            "\(s.windowDiagnosticLogging)|\(s.animationDiagnosticLogging)|\(s.cornerAnimation)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status
         ]
@@ -285,10 +285,7 @@ import TaskbarCore
                 }
             }
             Section {
-                disclosure("Experimental features",symbol:"flask",extraHeight:160) {
-                    toggle("Live blur across desktops",\Settings.experimentalLiveBlur,id:"experimental-blur")
-                        .disabled(!supportsLiveBlur)
-                    note("Requires macOS 27. Uses an undocumented system behavior that may change after an update.")
+                disclosure("Experimental features",symbol:"flask",extraHeight:80) {
                     toggle("Corner hiding animation",\Settings.cornerAnimation,id:"corner-animation")
                     note("A thin window edge may remain. The yellow minimize button and Command-M keep the macOS animation.")
                 }
@@ -301,7 +298,6 @@ import TaskbarCore
             }
         }
     }
-    private var supportsLiveBlur: Bool { if #available(macOS 27.0, *) { return true }; return false }
     private func permissionRow(_ title: String, granted: Bool, id: String, action: @escaping () -> Void) -> some View {
         HStack(spacing:12) {
             Text(title); Spacer()

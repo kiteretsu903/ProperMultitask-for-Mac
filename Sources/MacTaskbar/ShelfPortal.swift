@@ -348,19 +348,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func makePanel() {
         guard panel == nil else { return }
         let p = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 760,height: 570),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        p.title = "App Shelf"; p.identifier = .init("app-shelf")
+        p.title = "App Panel"; p.identifier = .init("app-shelf")
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false; p.isFloatingPanel = true; p.becomesKeyOnlyIfNeeded = false
         p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue+2); p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         p.animationBehavior = .none; p.isMovable = false
         if let host = revealHost, canvas != nil {
-            p.contentView = genieSurface ?? host; p.setAccessibilityLabel("App Shelf"); panel = p
+            p.contentView = genieSurface ?? host; p.setAccessibilityLabel("App Panel"); panel = p
             return
         }
         let c = ShelfCanvas(frame: NSRect(origin: .zero,size: p.frame.size)); c.autoresizingMask = [.width,.height]
         c.configuration = configuration
         let host = ShelfRevealHost(canvas: c,shadowInset:ShelfReveal.shadowInset); host.autoresizingMask = [.width,.height]
-        p.contentView = host; p.setAccessibilityLabel("App Shelf"); panel = p; canvas = c; revealHost = host
+        p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
         c.activate = { [weak self] in self?.activate($0) }
         c.openSettings = { [weak self] in self?.onSettings?() }
         c.activateFocused = { [weak self] in self?.activateFocused() }

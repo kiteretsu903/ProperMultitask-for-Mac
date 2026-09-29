@@ -26,7 +26,6 @@ final class PrivateWindowAPI {
     typealias Spaces = @convention(c) (UInt32, UInt64, CFArray) -> Unmanaged<CFArray>?
     typealias Displays = @convention(c) (UInt32) -> Unmanaged<CFArray>?
     typealias WindowSpaces = @convention(c) (UInt32, CFArray, CFArray) -> Void
-    typealias SetWindowTags = @convention(c) (UInt32, UInt32, UnsafePointer<UInt32>, Int32) -> Int32
     private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
     private func symbol<T>(_ name: String, _ type: T.Type) -> T? {
         guard let p = dlsym(handle, name) ?? dlsym(dlopen(nil, RTLD_LAZY), name) else { return nil }
@@ -63,18 +62,6 @@ final class PrivateWindowAPI {
         let missing = desired.subtracting(current), obsolete = current.subtracting(desired)
         if !missing.isEmpty { addWindowSpaces(connection(),windows,missing.map { NSNumber(value: $0) } as CFArray) }
         if !obsolete.isEmpty { removeWindowSpaces(connection(),windows,obsolete.map { NSNumber(value: $0) } as CFArray) }
-    }
-    private lazy var setWindowTags = symbol("CGSSetWindowTags", SetWindowTags.self)
-    private lazy var clearWindowTags = symbol("CGSClearWindowTags", SetWindowTags.self)
-    // Bit 16 is NeverSticky: it breaks all-Spaces visibility and must not be used.
-    @discardableResult
-    func setSwipeBackdrop(windowNumber: Int, enabled: Bool) -> Bool {
-        guard #available(macOS 27.0, *), windowNumber > 0,
-              let connection, let setWindowTags, let clearWindowTags else { return false }
-        let tags: [UInt32] = [0, 1 << 23]
-        return tags.withUnsafeBufferPointer {
-            (enabled ? setWindowTags : clearWindowTags)(connection(), UInt32(windowNumber), $0.baseAddress!, 64) == 0
-        }
     }
     func id(_ element: AXUIElement) -> UInt32? {
         var id: UInt32 = 0

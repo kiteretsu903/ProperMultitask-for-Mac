@@ -861,7 +861,6 @@ import TaskbarCore
             deferredDiscoveryUpdates.contains(display.geometry.id)
         let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
-        panel.experimentalLiveBlur = settings.experimentalLiveBlur
         panel.configureFrame(display: display,height: metrics.barHeight)
         let current = windows(on: display,space: space)
         if !preparing && shouldHideBar(on: display.geometry.id) {

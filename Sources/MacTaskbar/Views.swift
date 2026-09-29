@@ -527,7 +527,6 @@ final class BarPanel: NSPanel {
         if !isVisible { super.orderFrontRegardless() }
         attachDesktopSpace(windowNumber,space)
         guard hasPreparedMembership else { hide(nil,preservingDesktopArrival: true); return }
-        scheduleSwipeBackdropUpdate()
         DesktopTimingTrace.record("cache.surface-ready",panel: self)
         if keepsDesktopSurfaceVisible { commitDesktopArrival(allowInactive: true) }
     }
@@ -674,32 +673,15 @@ final class BarPanel: NSPanel {
         background.frame = viewport.bounds; background.wantsLayer = true
         viewport.addSubview(background); contentView = viewport
         background.controls.wantsLayer = true
-        shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Shelf")
+        shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Panel")
         shelfButton.isLaunchpadGrid = true
-        shelfButton.setAccessibilityLabel("App Shelf"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
-        shelfButton.toolTip = "App Shelf"
+        shelfButton.setAccessibilityLabel("App Panel"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
+        shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
         rescue.icon = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Restore all parked windows")
         rescue.setAccessibilityLabel("Restore all parked windows")
         background.controls.addSubview(rescue)
-    }
-    var experimentalLiveBlur = false {
-        didSet { if oldValue != experimentalLiveBlur { scheduleSwipeBackdropUpdate() } }
-    }
-    private var swipeBackdropApplied = false
-    private var backdropUpdatePending = false
-    private func scheduleSwipeBackdropUpdate() {
-        guard (experimentalLiveBlur || swipeBackdropApplied), !backdropUpdatePending else { return }
-        backdropUpdatePending = true
-        // Apply after AppKit's window setup/resize has completed, without polling.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.backdropUpdatePending = false
-            if PrivateWindowAPI.shared.setSwipeBackdrop(windowNumber: self.windowNumber, enabled: self.experimentalLiveBlur) {
-                self.swipeBackdropApplied = self.experimentalLiveBlur
-            }
-        }
     }
     override func orderFrontRegardless() {
         DesktopTimingTrace.record("order-front.begin",panel: self)
@@ -730,7 +712,6 @@ final class BarPanel: NSPanel {
         if allowsFullscreenPresentation, let space = readPresentationSpace(), space.kind == .fullscreen {
             attachFullscreenSpace(windowNumber,space.id)
         } else if !allowsFullscreenPresentation { attachDesktopSpace(windowNumber,desktopPresentationSpace) }
-        scheduleSwipeBackdropUpdate()
         commitDesktopArrival()
         DesktopTimingTrace.record("order-front.end",panel: self)
     }
@@ -762,7 +743,6 @@ final class BarPanel: NSPanel {
     }
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         super.setFrame(frameRect, display: flag)
-        scheduleSwipeBackdropUpdate()
     }
     func configureFrame(display: DisplayState, height: CGFloat) {
         let target = NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,

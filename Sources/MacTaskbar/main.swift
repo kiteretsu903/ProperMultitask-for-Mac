@@ -73,7 +73,7 @@ _ = fcntl(lockFD,F_SETFD,FD_CLOEXEC)
         Task {
             do { try await controller.shelf.stop() }
             catch {
-                let alert = NSAlert(); alert.messageText = "App Shelf arrangement could not be saved"
+                let alert = NSAlert(); alert.messageText = "App Panel arrangement could not be saved"
                 alert.informativeText = error.localizedDescription; alert.addButton(withTitle: "Keep App Open")
                 alert.runModal(); terminating = false; controller.shelf.start()
                 NSApp.reply(toApplicationShouldTerminate: false); return
