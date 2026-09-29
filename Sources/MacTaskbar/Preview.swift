@@ -288,6 +288,33 @@ private final class PreviewChrome: NSView {
     private(set) var isDismissing = false
     private(set) var isSwitching = false
     private var displayID: UInt32?
+    private var refreshTasks: [Task<Void,Never>] = []
+    private var preparation: Task<Void,Never>?
+    private var preparationID = UUID()
+    private var preparationDisplay: UInt32?
+    private(set) var isPreparing = false
+
+    func cancelPreparation() {
+        preparationID = UUID(); preparation?.cancel(); preparation = nil
+        preparationDisplay = nil; isPreparing = false
+    }
+    static func firstViewport(_ windows: [TrackedWindow], screen: NSScreen,
+                              snapshots: SnapshotService, height: CGFloat) -> [TrackedWindow] {
+        let layout = PreviewLayout(windowSizes:windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
+                                   height:height,availableWidth:screen.visibleFrame.width-16,
+                                   availableHeight:screen.visibleFrame.height-80)
+        let bottom = max(0,layout.size.height-min(layout.size.height,screen.visibleFrame.height-80)-16)
+        return zip(windows,layout.frames).filter { $0.1.maxY > bottom }.map { $0.0 }
+    }
+    static func prefetch(_ windows: [TrackedWindow], screen: NSScreen, snapshots: SnapshotService,
+                         parked: Set<WindowIdentity>, height: CGFloat) async {
+        await withTaskGroup(of:Void.self) { group in
+            for window in firstViewport(windows,screen:screen,snapshots:snapshots,height:height)
+                where !parked.contains(window.identity) && !window.minimized && !window.appHidden {
+                group.addTask { _ = await snapshots.capture(window.identity) }
+            }
+        }
+    }
 
     private func cancelMotion(_ panel: NSPanel) {
         motions.removeValue(forKey: panel.windowNumber)?.cancel()
@@ -303,6 +330,8 @@ private final class PreviewChrome: NSView {
     }
 
     func hide(animated: Bool = true) {
+        cancelPreparation()
+        refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
         generation = UUID(); isPresenting = false; isSwitching = false
         if !animated {
             retiring.forEach { cancelMotion($0); $0.orderOut(nil) }
@@ -320,6 +349,7 @@ private final class PreviewChrome: NSView {
         }
     }
     func hide(on display: UInt32) {
+        if preparationDisplay == display { cancelPreparation() }
         if displayID == display { hide(animated: false) }
         // A previous display's popup can still be finishing its closing animation.
         for old in retiring where (old.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display {
@@ -345,17 +375,58 @@ private final class PreviewChrome: NSView {
     }
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
+              isStillValid: @escaping () -> Bool = { true },
+              canCreateWindow: @escaping (TrackedWindow) async -> Bool,
+              choose: @escaping (TrackedWindow) -> Void,
+              perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
+        cancelPreparation()
+        guard !windows.isEmpty else { hide(); return }
+        let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
+            snapshots.cached($0.identity) == nil && !parked.contains($0.identity) && !$0.minimized && !$0.appHidden
+        }
+        guard snapshots.permitted && !missing.isEmpty else {
+            present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,style:style,
+                    previewHeight:previewHeight,canCreateWindow:canCreateWindow,choose:choose,perform:perform)
+            return
+        }
+        let requestID = preparationID
+        preparationDisplay = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        isPreparing = true
+        preparation = Task { [weak self] in
+            let images = await withTaskGroup(of:(WindowIdentity,NSImage?).self,returning:[WindowIdentity:NSImage].self) { group in
+                for window in missing { group.addTask { (window.identity,await snapshots.capture(window.identity)) } }
+                var result: [WindowIdentity:NSImage] = [:]
+                for await (id,image) in group { if let image { result[id] = image } }
+                return result
+            }
+            guard !Task.isCancelled, let self, self.preparationID == requestID else { return }
+            self.preparation = nil; self.isPreparing = false; self.preparationDisplay = nil
+            guard isStillValid() else { return }
+            self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,style:style,
+                         previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
+                         canCreateWindow:canCreateWindow,choose:choose,perform:perform)
+        }
+    }
+    private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
+              parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
+              initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
-            for (window,card) in zip(windows,cards) { card.updateWindowState(window,parked: parked.contains(window.identity)) }
+            for (window,card) in zip(windows,cards) {
+                card.updateWindowState(window,parked:parked.contains(window.identity))
+                if let image = initialImages[window.identity] ?? snapshots.cached(window.identity) {
+                    card.image.image = image; card.badge.isHidden = true
+                }
+            }
             return
         }
         guard !windows.isEmpty else { hide(); return }
         let existing = displayID == destinationID ? panel : nil
         if let existing {
+            refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
             cancelMotion(existing); generation = UUID(); cards = []
             isPresenting = false; isSwitching = false
         } else {
@@ -390,14 +461,16 @@ private final class PreviewChrome: NSView {
             card.choose = { [weak self] in self?.hide(); choose(window) }
             card.actions.perform = { [weak self] action in self?.hide(); perform(window,action) }
             document.addSubview(card); cards.append(card)
-            card.image.image = snapshots.cached(window.identity)
+            card.image.image = initialImages[window.identity] ?? snapshots.cached(window.identity)
             card.badge.isHidden = card.image.image != nil
-            Task { [weak self,weak card] in
+            refreshTasks.append(Task { [weak self,weak card] in
+                guard !prepared.contains(window.identity) else { return }
                 let image = parked.contains(window.identity) || window.minimized || window.appHidden
                     ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
                 guard self?.generation == token, let card else { return }
-                card.image.image = image; card.badge.isHidden = image != nil
-            }
+                if let image { card.image.image = image }
+                card.badge.isHidden = card.image.image != nil
+            })
             let query = newWindowQueries[window.identity.pid] ?? Task { await canCreateWindow(window) }
             newWindowQueries[window.identity.pid] = query
             Task { [weak self,weak card] in
@@ -418,7 +491,7 @@ private final class PreviewChrome: NSView {
         }
         if existing != nil {
             isSwitching = true; p.orderFrontRegardless()
-            animate(p,to: finalFrame,alpha: 1,duration: 0.22,opening: true) { [weak self] in
+            animate(p,to: finalFrame,alpha: 1,duration: 0.12,opening: true) { [weak self] in
                 if self?.generation == token { self?.isSwitching = false }
             }
             return

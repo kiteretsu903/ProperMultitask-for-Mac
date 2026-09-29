@@ -801,32 +801,119 @@ final class WindowService {
     private var cache: [WindowIdentity: (NSImage, Date)] = [:]
     private var content: SCShareableContent?
     private var contentDate = Date.distantPast
-    var permitted: Bool { CGPreflightScreenCaptureAccess() }
+    private var contentRequest: Task<SCShareableContent?,Never>?
+    private let captureImage: ((WindowIdentity) async -> NSImage?)?
+    private let permission: () -> Bool
+    private let now: () -> Date
+    private final class Request {
+        let id: WindowIdentity
+        var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
+        var running = false
+        init(_ id: WindowIdentity) { self.id = id }
+    }
+    private var requests: [WindowIdentity:Request] = [:]
+    private var waiting: [Request] = []
+    private var active = 0
+    init(captureImage: ((WindowIdentity) async -> NSImage?)? = nil,
+         permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+         now: @escaping () -> Date = Date.init) {
+        self.captureImage = captureImage; self.permission = permission; self.now = now
+    }
+    var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
     }
     func cached(_ id: WindowIdentity) -> NSImage? { cache[id]?.0 }
     func capture(_ id: WindowIdentity, fresh: Bool = false) async -> NSImage? {
-        if !fresh, let cached = cache[id], Date().timeIntervalSince(cached.1) < 3 { return cached.0 }
-        guard permitted else { return nil }
-        do {
-            if content == nil || Date().timeIntervalSince(contentDate) > 2 {
-                content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-                contentDate = Date()
+        guard !Task.isCancelled else { return nil }
+        if !fresh, let cached = cache[id], now().timeIntervalSince(cached.1) < 3 { return cached.0 }
+        guard permitted else { return cached(id) }
+        let waiter = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning:nil); return }
+                let request = requests[id] ?? Request(id)
+                if requests[id] == nil { requests[id] = request; waiting.append(request) }
+                request.waiters[waiter] = continuation
+                startWaiting()
             }
-            guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else { return cached(id) }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel(id,waiter:waiter) }
+        }
+    }
+    private func cancel(_ id: WindowIdentity, waiter: UUID) {
+        guard let request = requests[id] else { return }
+        request.waiters.removeValue(forKey:waiter)?.resume(returning:nil)
+        if request.waiters.isEmpty && !request.running {
+            requests[id] = nil; waiting.removeAll { $0 === request }
+        }
+        // An already submitted system capture owns its slot until completion.
+        // A new waiter for the same identity can reuse it without duplicate work.
+    }
+    private func startWaiting() {
+        while active < 2 && !waiting.isEmpty {
+            let request = waiting.removeFirst()
+            guard requests[request.id] === request, !request.waiters.isEmpty else { continue }
+            request.running = true; active += 1
+            Task { [self] in
+                let image: NSImage?
+                if let captureImage { image = await captureImage(request.id) }
+                else { image = await nativeCapture(request.id) }
+                active -= 1
+                if requests[request.id] === request {
+                    requests[request.id] = nil
+                    // Submitted captures cannot be recalled. Keep their result for
+                    // a quick return hover even if its original waiter moved away.
+                    // retain() removes retired requests, so closed windows cannot
+                    // be resurrected by this completion.
+                    if let image {
+                        cache[request.id] = (image,now())
+                        while cache.count > 24, let oldest = cache.min(by:{ $0.value.1 < $1.value.1 })?.key { cache[oldest] = nil }
+                    }
+                    let result = image ?? cached(request.id)
+                    let waiters = request.waiters; request.waiters.removeAll()
+                    for waiter in waiters.values { waiter.resume(returning:result) }
+                }
+                startWaiting()
+            }
+        }
+    }
+    private func nativeCapture(_ id: WindowIdentity, retryMissing: Bool = true) async -> NSImage? {
+        let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
+        do {
+            if content == nil || now().timeIntervalSince(contentDate) > 2 {
+                if contentRequest == nil {
+                    contentRequest = Task { try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false) }
+                }
+                let result = await contentRequest?.value
+                contentRequest = nil
+                if let result { content = result; contentDate = now() }
+            }
+            guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else {
+                // A newly opened window can be absent from the two-second list cache.
+                if hadRecentContent && retryMissing {
+                    contentDate = .distantPast
+                    return await nativeCapture(id,retryMissing:false)
+                }
+                return nil
+            }
             let config = SCStreamConfiguration()
             if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
-            let ratio = min(1, 1200 / max(1, window.frame.width))
-            config.width = max(1, Int(window.frame.width * ratio))
-            config.height = max(1, Int(window.frame.height * ratio))
+            let ratio = min(1,1200/max(1,window.frame.width))
+            config.width = max(1,Int(window.frame.width*ratio))
+            config.height = max(1,Int(window.frame.height*ratio))
             config.showsCursor = false; config.ignoreShadowsSingleWindow = true
-            let cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
-            let image = NSImage(cgImage: cg, size: window.frame.size)
-            cache[id] = (image, Date())
-            while cache.count > 24, let old = cache.min(by: { $0.value.1 < $1.value.1 })?.key { cache.removeValue(forKey: old) }
-            return image
-        } catch { return cached(id) }
+            let cg = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
+            return NSImage(cgImage:cg,size:window.frame.size)
+        } catch { return nil }
     }
-    func retain(_ ids: Set<WindowIdentity>) { cache = cache.filter { ids.contains($0.key) } }
+    func retain(_ ids: Set<WindowIdentity>) {
+        cache = cache.filter { ids.contains($0.key) }
+        for (id,request) in requests where !ids.contains(id) {
+            requests[id] = nil
+            let waiters = request.waiters; request.waiters.removeAll()
+            for waiter in waiters.values { waiter.resume(returning:nil) }
+        }
+        waiting.removeAll { requests[$0.id] !== $0 }
+    }
 }

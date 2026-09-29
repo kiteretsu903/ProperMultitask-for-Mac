@@ -107,13 +107,80 @@ final class PreviewHoverSuppressionTests: XCTestCase {
         }
     }
 
+    @MainActor func testDuplicateEnterAndStationaryExitKeepOriginalDwell() throws {
+        try withFixture { controller, display, _, button, window in
+            let point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button:button,display:display)
+            let work = try XCTUnwrap(controller.hover)
+            for _ in 0..<20 {
+                controller.scheduleHoverPreview([window],button:button,display:display)
+                controller.leaveHoverPreview(button:button)
+                XCTAssertTrue(controller.hover === work)
+                XCTAssertFalse(work.isCancelled)
+            }
+        }
+    }
+
+    @MainActor func testLateExitFromPreviousCapsuleCannotCancelNewTarget() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.orderFrontRegardless()
+            let neighbor = TaskButton(); neighbor.frame = NSRect(x:220,y:0,width:180,height:32)
+            neighbor.setAccessibilityIdentifier("window-2")
+            panel.background.controls.addSubview(neighbor); panel.buttons.append(neighbor)
+            var second = window; second.identity = .init(pid:42,launched:1,windowID:2)
+            controller.windows.append(second)
+            var point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            controller.scheduleHoverPreview([window],button:button,display:display)
+            let first = try XCTUnwrap(controller.hover)
+            point = center(controller.screenRect(neighbor))
+            controller.scheduleHoverPreview([second],button:neighbor,display:display)
+            let next = try XCTUnwrap(controller.hover)
+            controller.leaveHoverPreview(button:button)
+            XCTAssertTrue(first.isCancelled)
+            XCTAssertFalse(next.isCancelled)
+            XCTAssertTrue(controller.hover === next)
+            next.perform()
+            XCTAssertEqual(controller.preview.cards.map(\.identity),[second.identity])
+            point.y += 100
+            controller.leaveHoverPreview(button:neighbor)
+            XCTAssertNil(controller.hover)
+        }
+    }
+
+    @MainActor func testPointerMonitorRecoversMissedEnterWithoutRestartingIt() throws {
+        try withFixture { controller, display, panel, button, window in
+            panel.orderFrontRegardless()
+            var point = center(controller.screenRect(button))
+            controller.previewPointerLocation = { point }
+            var enters = 0
+            button.enter = {
+                enters += 1
+                controller.scheduleHoverPreview([window],button:button,display:display)
+            }
+            defer { button.enter = nil }
+            controller.trackingMenu = true
+            controller.reconcilePreviewHover()
+            XCTAssertNil(controller.hover,"Menu tracking must not open previews underneath it")
+            controller.trackingMenu = false
+            controller.reconcilePreviewHover()
+            let work = try XCTUnwrap(controller.hover)
+            for _ in 0..<20 { controller.reconcilePreviewHover() }
+            XCTAssertEqual(enters,1); XCTAssertTrue(controller.hover === work)
+            point.y += 100
+            controller.reconcilePreviewHover()
+            XCTAssertTrue(work.isCancelled); XCTAssertNil(controller.hover)
+        }
+    }
+
     private func center(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX,y: rect.midY) }
     @MainActor private func withFixture(_ body: (TaskbarController,DisplayState,BarPanel,TaskButton,TrackedWindow) throws -> Void) throws {
         _ = NSApplication.shared
         guard let display = DisplayState.read().first else { throw XCTSkip("Requires a display") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.preview-hover-test."+UUID().uuidString
-        let controller = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,readActiveSpaces: { [:] })
+        let controller = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,readActiveSpaces: { [:] },snapshotService:SnapshotService(permission:{ false }))
         controller.settings.previews = true
         let panel = BarPanel(display: display,readPresentationSpace: { nil },attachFullscreenSpace: { _,_ in },
                              attachDesktopSpace: { _,_ in },readDesktopMembership: { _ in [] },readOrdinaryDesktopSpaces: { [] })

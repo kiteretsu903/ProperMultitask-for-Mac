@@ -120,7 +120,7 @@ final class PreviewInteractionTests: XCTestCase {
         let anchor = NSRect(x: screen.visibleFrame.midX-40,y: screen.visibleFrame.minY+40,
                             width: 80,height: 32)
         func show(_ windows: [TrackedWindow]) {
-            preview.show(windows: windows,anchor: anchor,screen: screen,snapshots: SnapshotService(),
+            preview.show(windows: windows,anchor: anchor,screen: screen,snapshots: SnapshotService(permission: { false }),
                          parked: [],style: TaskbarStyle(),previewHeight: 160,
                          canCreateWindow: { _ in false },choose: { _ in },perform: { _,_ in })
         }
@@ -145,7 +145,7 @@ final class PreviewInteractionTests: XCTestCase {
                                    minimized: false,fullScreen: false,appHidden: false,focused: false)
         let anchor = NSRect(x: screen.visibleFrame.midX-40,y: screen.visibleFrame.minY+40,
                             width: 80,height: 32)
-        preview.show(windows: [window],anchor: anchor,screen: screen,snapshots: SnapshotService(),
+        preview.show(windows: [window],anchor: anchor,screen: screen,snapshots: SnapshotService(permission: { false }),
                      parked: [],style: TaskbarStyle(),previewHeight: 160,
                      canCreateWindow: { _ in false },choose: { _ in },perform: { _,_ in })
         defer { preview.hide(animated: false) }

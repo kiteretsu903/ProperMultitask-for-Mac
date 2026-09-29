@@ -3,7 +3,7 @@ import TaskbarCore
 
 @MainActor final class TaskbarController {
     let service = WindowService()
-    let snapshots = SnapshotService()
+    let snapshots: SnapshotService
     let settings: Settings
     let rectangle: RectangleCompatibility
     let journalURL: URL
@@ -67,10 +67,13 @@ import TaskbarCore
     var debounce: DispatchWorkItem?
     var hover: DispatchWorkItem?
     private var previewHoverRevision = 0
+    private weak var previewHoverButton: TaskButton?
+    private var previewHoverWindows: [WindowIdentity] = []
     private var suppressedPreviewCapsule: (displayID: UInt32,key: String)?
     var previewPointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     var previewDismissTimer: Timer?
     var previewOutsideSince: TimeInterval?
+    private var previewWarmup: Task<Void,Never>?
     var hoverDisplayID: UInt32?
     var fullscreenDetector = FullscreenDetector()
     var fullscreenFollowup: DispatchWorkItem?
@@ -90,7 +93,8 @@ import TaskbarCore
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
-         persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil) {
+         persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil) {
+        snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         runtimeDiagnostics = !e2e && settingsSuite == nil && !shelfProof
             ? RuntimeDiagnostics(directory: stateDirectory.appendingPathComponent("diagnostics")) : nil
@@ -934,13 +938,9 @@ import TaskbarCore
                 guard let self, let b else { return }
                 self.scheduleHoverPreview(members,button: b,display: display)
             }
-            b.leave = { [weak self] in
-                guard let self else { return }
-                self.cancelPreviewHover()
-                // Tracking areas can be rebuilt while the mouse is stationary.
-                // Only a real exit from the capsule releases click suppression.
-                self.updatePreviewHoverSuppression(at: self.previewPointerLocation())
-                self.schedulePreviewDismiss()
+            b.leave = { [weak self,weak b] in
+                guard let self, let b else { return }
+                self.leaveHoverPreview(button:b)
             }
             b.fileDragEntered = { [weak self] in
                 self?.cancelPreviewHover(); self?.preview.hide()
@@ -1039,6 +1039,7 @@ import TaskbarCore
         updateFullscreenReveal()
         preview.updateMousePassthrough(at: NSEvent.mouseLocation)
         updateMousePassthrough()
+        reconcilePreviewHover()
     }
     func updateFullscreenReveal(renderChanges: Bool = true) {
         let hidden = settings.autoHideTaskbar ? Set(displays.map { $0.geometry.id }) : fullscreenHiddenDisplays
@@ -1109,7 +1110,10 @@ import TaskbarCore
         return screenRect(button ?? panel.shelfButton)
     }
     func cancelPreviewHover() {
+        previewHoverButton = nil; previewHoverWindows = []
         hover?.cancel(); hover = nil
+        previewWarmup?.cancel(); previewWarmup = nil
+        preview.cancelPreparation()
         previewHoverRevision &+= 1
     }
     func suppressPreviewUntilPointerLeaves(button: TaskButton,displayID: UInt32) {
@@ -1131,13 +1135,40 @@ import TaskbarCore
         return suppressedPreviewCapsule?.displayID == displayID &&
             suppressedPreviewCapsule?.key == button.accessibilityIdentifier()
     }
+    func leaveHoverPreview(button: TaskButton) {
+        let point = previewPointerLocation()
+        // AppKit can deliver A's exit after B's enter, or rebuild tracking areas
+        // under a stationary pointer. Neither should cancel B's first frame.
+        if previewHoverButton === button && !screenRect(button).contains(point) { cancelPreviewHover() }
+        updatePreviewHoverSuppression(at:point)
+        schedulePreviewDismiss()
+    }
+    func reconcilePreviewHover() {
+        let point = previewPointerLocation()
+        guard settings.previews, !shelf.occupied, !trackingMenu, reorderDisplayID == nil,
+              NSEvent.pressedMouseButtons == 0 else { return }
+        // When transparent preview padding changes mouse passthrough, an enter
+        // may be missed. The existing mouse monitor can recover the actual target.
+        let button = panels.values.lazy.filter { $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending }
+            .flatMap { $0.buttons }.first { $0.window != nil && !$0.isHidden && screenRect($0).contains(point) }
+        if let button {
+            if previewHoverButton !== button { button.enter?() }
+        } else if previewHoverButton != nil { cancelPreviewHover() }
+    }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
-        cancelPreviewHover()
         let point = previewPointerLocation()
         guard !shelf.occupied, settings.previews, NSEvent.pressedMouseButtons == 0,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
+        let identities = windows.map(\.identity)
+        guard previewHoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
+        cancelPreviewHover()
+        previewHoverButton = button; previewHoverWindows = identities
         let revision = previewHoverRevision
+        let snapshotService = snapshots, parkedIDs = Set(parked.keys), height = settings.previewHeight
+        previewWarmup = Task {
+            await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,parked:parkedIDs,height:height)
+        }
         let work = DispatchWorkItem { [weak self,weak button] in
             guard let self, let button, self.previewHoverRevision == revision,
                   NSEvent.pressedMouseButtons == 0, button.window?.isVisible == true,
@@ -1158,7 +1189,15 @@ import TaskbarCore
 
         guard !shelf.occupied else { return }
         guard !shouldHideBar(on: display.geometry.id) else { return }
+        let hoverRevision = previewHoverRevision
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,parked: Set(parked.keys),style: settings.style,previewHeight: settings.previewHeight,
+                     isStillValid: { [weak self,weak button] in
+                         guard let self, let button, button.window?.isVisible == true,
+                               !self.shelf.occupied, !self.shouldHideBar(on:display.geometry.id),
+                               windows.allSatisfy({ candidate in self.windows.contains { $0.identity == candidate.identity } }) else { return false }
+                         return !fromHover || (self.settings.previews && self.previewHoverRevision == hoverRevision &&
+                             NSEvent.pressedMouseButtons == 0 && self.screenRect(button).contains(self.previewPointerLocation()))
+                     },
                      canCreateWindow: { [weak self] w in
                          guard let self else { return false }
                          return await withCheckedContinuation { c in self.service.canCreateWindow(w.identity) { c.resume(returning: $0) } }
@@ -1206,7 +1245,7 @@ import TaskbarCore
         previewOutsideSince = nil
         let timer = Timer(timeInterval: 0.02,repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-            guard let self, self.preview.panel != nil else {
+            guard let self, self.preview.panel != nil || self.preview.isPreparing else {
                 timer.invalidate(); self?.previewDismissTimer = nil; self?.previewOutsideSince = nil
                 return
             }
