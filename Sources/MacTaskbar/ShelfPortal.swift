@@ -304,6 +304,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func switchBrowseMode(_ mode:ShelfBrowseMode) {
         guard mode != browsePreferences.mode, intent.drag == nil, removalAlert == nil, !removingApp, canvas?.composing != true else { return }
+        let update = { [self] in applyBrowseMode(mode) }
+        if let canvas { canvas.performBrowseChange(to:mode,update:update) }
+        else { update() }
+    }
+    private func applyBrowseMode(_ mode:ShelfBrowseMode) {
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
         if !intent.query.isEmpty { intent.search("") }
@@ -314,7 +319,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let bookmark = browseBookmarks[mode]
         intent.cancelPointer(); intent.folder = nil; intent.page = bookmark?.page ?? 0; intent.target = intent.page
         intent.rootPage = intent.page; intent.focus = bookmark?.focus; intent.offset = Double(intent.page)
-        saveBrowsePreferences(); project(); canvas?.animateBrowseChange()
+        saveBrowsePreferences(); project()
         canvas?.window?.makeFirstResponder(canvas?.collection)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
@@ -538,6 +543,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         // A second activation/click cannot restart the bounded launch departure.
         if launchDepartureActive && !immediate { return }
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
+        canvas?.browseTransition.cancel()
         canvas?.setEditingApps(false)
         canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
         removalConfirmation?.cancel()

@@ -1,0 +1,127 @@
+import AppKit
+import XCTest
+@testable import MacTaskbar
+
+final class ShelfBrowseTransitionTests: XCTestCase {
+    @MainActor private func scene(glass: Bool) -> (NSPanel,ShelfCanvas) {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        canvas.style(.init(renderingMode:glass ? .liquidGlass : .normal),appearance:.dark)
+        let panel = NSPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        panel.isOpaque = false; panel.backgroundColor = .clear
+        panel.contentView = canvas; panel.orderFrontRegardless()
+        project(canvas,mode:.custom)
+        return (panel,canvas)
+    }
+    @MainActor private func project(_ canvas: ShelfCanvas, mode: ShelfBrowseMode) {
+        canvas.configureBrowse(mode:mode,size:.nine,alphabet:false)
+        let items: [ShelfTileContent]
+        switch mode {
+        case .custom:
+            items = (0..<40).map { .init(id:"app\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
+        case .categories:
+            items = (0..<4).map { .init(id:"folder\($0)",name:"Category \($0)",detail:"",folder:true,available:true,size:.nine,category:true) }
+        case .list:
+            items = (0..<80).map { .init(id:"row\($0)",name:"List \($0)",detail:"",folder:false,available:true,presentation:.list) }
+        }
+        canvas.project(items,scope:nil,title:"",searching:false,selection:items.first?.id)
+        canvas.collection.layoutSubtreeIfNeeded()
+    }
+    @MainActor func testCrossfadeRetainsRealOldCellsAndKeepsMaterialAndHeaderStill() async throws {
+        for glass in [false,true] {
+            let (panel,canvas) = scene(glass:glass)
+            defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+            let old = canvas.collection
+            let oldTile = try XCTUnwrap(old.visibleItems().first?.view as? ShelfTile)
+            let oldID = oldTile.content?.id
+            let material = canvas.material.subviews, frame = panel.frame, header = canvas.modePicker.frame
+            canvas.performBrowseChange(to:.categories,reduced:false) { project(canvas,mode:.categories) }
+            XCTAssertEqual(canvas.browseTransition.retiring.count,1)
+            XCTAssertNil(old.superview)
+            XCTAssertTrue(oldTile.isDescendant(of:canvas.browseTransition.retiring[0]))
+            XCTAssertNotNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            try await Task.sleep(nanoseconds:60_000_000)
+            panel.displayIfNeeded()
+            XCTAssertEqual(oldTile.content?.id,oldID,"Retired cells must not read the new projection")
+            XCTAssertEqual(canvas.modePicker.frame,header); XCTAssertEqual(panel.frame,frame)
+            XCTAssertEqual(canvas.material.subviews,material)
+            XCTAssertTrue(CATransform3DIsIdentity(canvas.material.layer!.transform))
+            XCTAssertNil(canvas.material.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertLessThan(canvas.scroll.layer?.presentation()?.opacity ?? 1,1)
+            XCTAssertGreaterThan(canvas.scroll.layer?.presentation()?.transform.m41 ?? 0,0)
+            try await Task.sleep(nanoseconds:260_000_000)
+            XCTAssertTrue(canvas.browseTransition.retiring.isEmpty)
+            XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertEqual(canvas.scroll.layer?.opacity,1)
+            XCTAssertEqual(oldTile.content?.id,oldID)
+        }
+    }
+    @MainActor func testRapidReversalStartsFromDisplayedPoseAndKeepsRetiredViewsBounded() async throws {
+        let (panel,canvas) = scene(glass:true)
+        defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+        canvas.performBrowseChange(to:.categories,reduced:false) { project(canvas,mode:.categories) }
+        try await Task.sleep(nanoseconds:45_000_000)
+        let original = try XCTUnwrap(canvas.browseTransition.retiring.first)
+        let pose = try XCTUnwrap(original.layer?.presentation())
+        let alpha = pose.opacity, x = pose.transform.m41
+        canvas.performBrowseChange(to:.custom,reduced:false) { project(canvas,mode:.custom) }
+        let animation = try XCTUnwrap(original.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
+        let fade = try XCTUnwrap(animation.animations?.first as? CABasicAnimation)
+        let slide = try XCTUnwrap(animation.animations?.last as? CABasicAnimation)
+        XCTAssertEqual((fade.fromValue as? NSNumber)?.floatValue ?? -1,alpha,accuracy:0.03)
+        XCTAssertEqual((slide.fromValue as? NSNumber)?.doubleValue ?? -999,Double(x),accuracy:0.6)
+        for i in 0..<16 {
+            let mode: ShelfBrowseMode = i%2 == 0 ? .list : .categories
+            canvas.performBrowseChange(to:mode,reduced:false) { project(canvas,mode:mode) }
+            XCTAssertLessThanOrEqual(canvas.browseTransition.retiring.count,3)
+        }
+        try await Task.sleep(nanoseconds:300_000_000)
+        XCTAssertTrue(canvas.browseTransition.retiring.isEmpty)
+        XCTAssertTrue(CATransform3DIsIdentity(canvas.scroll.layer!.transform))
+    }
+    @MainActor func testReducedMotionOnlyFadesAndSearchCancelsRetiredContent() throws {
+        let (panel,canvas) = scene(glass:true)
+        defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+        canvas.performBrowseChange(to:.list,reduced:true) { project(canvas,mode:.list) }
+        XCTAssertTrue(canvas.browseTransition.retiring.isEmpty)
+        let animation = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
+        XCTAssertEqual(animation.duration,0.10)
+        let slide = try XCTUnwrap(animation.animations?.last as? CABasicAnimation)
+        XCTAssertEqual((slide.fromValue as? NSNumber)?.doubleValue,0)
+        XCTAssertEqual((slide.toValue as? NSNumber)?.doubleValue,0)
+        canvas.performBrowseChange(to:.custom,reduced:false) { project(canvas,mode:.custom) }
+        XCTAssertFalse(canvas.browseTransition.retiring.isEmpty)
+        canvas.project([],scope:nil,title:"",searching:true,selection:nil)
+        XCTAssertTrue(canvas.browseTransition.retiring.isEmpty)
+        XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+        project(canvas,mode:.categories)
+        canvas.performBrowseChange(to:.list,reduced:false) { project(canvas,mode:.list) }
+        XCTAssertFalse(canvas.browseTransition.retiring.isEmpty)
+        canvas.style(.init(renderingMode:.normal),appearance:.dark)
+        XCTAssertTrue(canvas.browseTransition.retiring.isEmpty,"Normal must not retain outgoing native Glass")
+        XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+    }
+    @MainActor func testNativeFolderSurvivesOutgoingTransitionAndNormalPickerMotionSurvivesLayout() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
+        let (panel,canvas) = scene(glass:true)
+        defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+        project(canvas,mode:.categories)
+        let old = canvas.collection
+        let tile = try XCTUnwrap(old.visibleItems().first?.view as? ShelfTile)
+        let oldID = tile.content?.id
+        func descendants(_ view: NSView) -> [NSView] { [view]+view.subviews.flatMap(descendants) }
+        let glass = try XCTUnwrap(descendants(tile).first { $0 is FolderGlassSurface })
+        let nativeHost = try XCTUnwrap(glass.subviews.first)
+        canvas.performBrowseChange(to:.list,reduced:false) { project(canvas,mode:.list) }
+        try await Task.sleep(nanoseconds:50_000_000)
+        XCTAssertTrue(descendants(tile).contains { $0 === glass })
+        XCTAssertTrue(descendants(canvas).contains { $0 === glass })
+        XCTAssertTrue(glass.subviews.contains { $0 === nativeHost })
+        XCTAssertEqual(tile.content?.id,oldID)
+        let picker = ShelfModePicker(frame:NSRect(x:0,y:0,width:300,height:36))
+        picker.select(.list)
+        XCTAssertNotNil(picker.plate.animation(forKey:"shelf-position"))
+        picker.layout()
+        XCTAssertNotNil(picker.plate.animation(forKey:"shelf-position"),"Same-size layout must not cancel the selection glide")
+    }
+}

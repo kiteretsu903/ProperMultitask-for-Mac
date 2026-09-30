@@ -1073,6 +1073,7 @@ final class ShelfCell: NSCollectionViewItem {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            browseTransition.cancel()
             searchResizePulse?.invalidate(); searchResizePulse = nil
             if let frame = searchResizeTarget, let button = settingsResizeTarget { applySearchHeader(frame,settingsFrame:button) }
         }
@@ -1087,6 +1088,7 @@ final class ShelfCell: NSCollectionViewItem {
         return value
     }
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark) {
+        if shelfStyle != style { browseTransition.cancel() }
         let geometryChanged = shelfStyle.usesLiquidGlass != style.usesLiquidGlass
         shelfStyle = style
         switch mode {
@@ -1167,7 +1169,7 @@ final class ShelfCell: NSCollectionViewItem {
         }
         animatingCategoryDensity = densityOnly
         defer { animatingCategoryDensity = false }
-        let changed = pageLayout.verticalList != verticalList || anchors != pageLayout.anchors || values.map(\.id) != items.map(\.id) || (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map(\.presentation) != items.map(\.presentation)
+        let changed = performingBrowseChange || pageLayout.verticalList != verticalList || anchors != pageLayout.anchors || values.map(\.id) != items.map(\.id) || (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map(\.presentation) != items.map(\.presentation)
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
         rootBackdrop.interactive = retainedRoot == nil
@@ -1298,6 +1300,14 @@ final class ShelfCell: NSCollectionViewItem {
             button.frame = NSRect(x: (bounds.width-CGFloat(shown)*width)/2+CGFloat(slot)*width,y: folderPresented ? folderFrame.maxY-32 : bounds.height-38,width: width,height: 24)
         }
     }
+    private(set) lazy var browseTransition = ShelfBrowseTransition(canvas:self)
+    private var performingBrowseChange = false
+    var browseMotionViews: [NSView] { [scroll,letterIndex,empty]+indicators }
+    func performBrowseChange(to mode: ShelfBrowseMode, reduced: Bool? = nil, update: () -> Void) {
+        performingBrowseChange = true
+        defer { performingBrowseChange = false }
+        browseTransition.perform(to:mode,reduced:reduced ?? ShelfInteractionMotion.reduced,update:update)
+    }
     func animateBrowseChange() {
         guard let layer = scroll.layer else { return }
         let fade = CABasicAnimation(keyPath:"opacity")
@@ -1401,6 +1411,7 @@ final class ShelfCell: NSCollectionViewItem {
         contentMotionEnd = end; DispatchQueue.main.asyncAfter(deadline:.now()+duration,execute:end)
     }
     func cancelContentMotion() {
+        if !performingBrowseChange { browseTransition.cancel() }
         contentMotionEnd?.cancel(); contentMotionEnd = nil; contentMotionActive = false; closingFolder = false
         for view in rootHeaderViews { view.layer?.removeAnimation(forKey:"shelf-header-return") }
         updateRootHeaderVisibility()

@@ -126,14 +126,17 @@ final class ShelfModePicker: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let glass = renderingMode.resolved == .liquidGlass
         nativeTabs.isHidden = !glass
-        nativeTabs.frame = bounds
-        nativeTabs.selectedSegment = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
+        if nativeTabs.frame != bounds { nativeTabs.frame = bounds }
+        let index = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
+        if nativeTabs.selectedSegment != index { nativeTabs.selectedSegment = index }
         plate.isHidden = glass
         buttons.forEach { $0.isHidden = glass }
         // The native tab control owns its glass; never stack another material.
         layer?.cornerRadius = bounds.height/2
         layer?.backgroundColor = glass ? NSColor.clear.cgColor : Self.backgroundColor(dark:dark).cgColor
-        plate.cornerRadius = height/2; plate.bounds = NSRect(x:0,y:0,width:width,height:height)
+        let plateBounds = NSRect(x:0,y:0,width:width,height:height)
+        let geometryChanged = plate.bounds != plateBounds
+        plate.cornerRadius = height/2; plate.bounds = plateBounds
         plate.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.9)).cgColor
         for (i,button) in buttons.enumerated() {
             button.frame = NSRect(x:4+CGFloat(i)*width,y:4,width:width,height:height)
@@ -141,7 +144,9 @@ final class ShelfModePicker: NSView {
             button.setAccessibilityValue(mode == ShelfBrowseMode.allCases[i] ? "Selected" : "")
         }
         CATransaction.commit()
-        let index = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
-        ShelfInteractionMotion.set(plate,"position",NSValue(point:NSPoint(x:4+(CGFloat(index)+0.5)*width,y:bounds.midY)),duration:0.16,animated:animated)
+        let position = NSPoint(x:4+(CGFloat(index)+0.5)*width,y:bounds.midY)
+        if animated || geometryChanged || plate.position != position {
+            ShelfInteractionMotion.set(plate,"position",NSValue(point:position),duration:0.24,animated:animated)
+        }
     }
 }
