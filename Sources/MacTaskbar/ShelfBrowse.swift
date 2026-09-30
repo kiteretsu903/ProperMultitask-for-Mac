@@ -3,15 +3,36 @@ import TaskbarCore
 
 // These are projections of the catalogue. They never become the user's arrangement.
 enum ShelfBrowseMode: String, Codable, CaseIterable { case custom, categories, list
-    var title: String { switch self { case .custom: return "Custom"; case .categories: return "Categories"; case .list: return "List" } }
+    var title: String { switch self { case .custom: return "Home"; case .categories: return "Categories"; case .list: return "List" } }
 }
 struct ShelfBrowsePreferences: Codable {
     var mode: ShelfBrowseMode = .custom
     var categorySize: ShelfFolderSize = .nine
+    var categoryOrder: [String] = []
+    var categoryPlacement: ShelfCategoryPlacement?
+    init() {}
+    private enum CodingKeys: String, CodingKey { case mode, categorySize, categoryOrder, categoryPlacement }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy:CodingKeys.self)
+        mode = try values.decodeIfPresent(ShelfBrowseMode.self,forKey:.mode) ?? .custom
+        categorySize = try values.decodeIfPresent(ShelfFolderSize.self,forKey:.categorySize) ?? .nine
+        categoryOrder = try values.decodeIfPresent([String].self,forKey:.categoryOrder) ?? []
+        categoryPlacement = try values.decodeIfPresent(ShelfCategoryPlacement.self,forKey:.categoryPlacement)
+    }
     static func load(from url: URL) -> Self {
         guard let data = try? Data(contentsOf:url), var value = try? JSONDecoder().decode(Self.self,from:data) else { return .init() }
         if value.categorySize == .small { value.categorySize = .nine }
         return value
+    }
+}
+struct ShelfCategoryPlacement: Codable {
+    let columns: Int
+    let rows: Int
+    let positions: [String:ShelfGrid.Position]
+    func positions(for ids:[String],columns:Int,rows:Int) -> [String:ShelfGrid.Position]? {
+        guard self.columns == columns, self.rows == rows else { return nil }
+        let available = Set(ids)
+        return positions.filter { available.contains($0.key) }
     }
 }
 enum ShelfTilePresentation { case grid, list, letterHeader, letterChoice }
@@ -34,7 +55,7 @@ enum ShelfLibrary {
         let groups = Dictionary(grouping:sorted(apps)) { letter($0.name) }
         return letters.compactMap { key in groups[key].map { (key,$0) } }
     }
-    static func categories(_ apps: [ShelfApplication], size: ShelfFolderSize) -> ShelfArrangement {
+    static func categories(_ apps: [ShelfApplication], size: ShelfFolderSize, order: [String] = []) -> ShelfArrangement {
         let groups = Dictionary(grouping:sorted(apps)) { app in
             let name = ShelfFolderNaming.name(categories:[app.category])
             return name == "New Folder" ? "Other" : name
@@ -49,6 +70,8 @@ enum ShelfLibrary {
             tree.root.append(id)
             tree.folders[id] = ShelfFolder(name:name,apps:groups[name]!.map(\.id),size:size)
         }
+        var seen = Set<String>()
+        tree.root = (order+tree.root).filter { tree.folders[$0] != nil && seen.insert($0).inserted }
         return tree
     }
 }
@@ -56,6 +79,9 @@ enum ShelfLibrary {
 // A compact, borderless capsule. AppKit buttons retain keyboard/VoiceOver support;
 // only the selection plate is animated by Core Animation.
 final class ShelfModePicker: NSView {
+    static func backgroundColor(dark:Bool) -> NSColor {
+        NSColor.black.withAlphaComponent(dark ? 0.20 : 0.055)
+    }
     let plate = CALayer()
     private(set) var buttons: [NSButton] = []
     var changed: ((ShelfBrowseMode) -> Void)?
@@ -80,7 +106,7 @@ final class ShelfModePicker: NSView {
         let width = max(1,(bounds.width-8)/3), height = max(1,bounds.height-8)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer?.cornerRadius = bounds.height/2
-        layer?.backgroundColor = (dark ? NSColor.black.withAlphaComponent(0.20) : NSColor.black.withAlphaComponent(0.055)).cgColor
+        layer?.backgroundColor = Self.backgroundColor(dark:dark).cgColor
         plate.cornerRadius = height/2; plate.bounds = NSRect(x:0,y:0,width:width,height:height)
         plate.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.9)).cgColor
         for (i,button) in buttons.enumerated() {

@@ -127,15 +127,45 @@ final class ShelfPanel: NSPanel {
 
 final class ShelfPageLayout: NSCollectionViewLayout {
     var verticalList = false
-    var width: CGFloat = 712
+    var width: CGFloat = 712 { didSet { if oldValue != width { listFrames = nil } } }
     var height: CGFloat = 404
     var horizontalInset: CGFloat = 0
     var gridWidth: CGFloat { max(1,width-2*horizontalInset) }
     var columns = 7 { didSet { if oldValue != columns { packing = nil } } }
     var rows = 4 { didSet { if oldValue != rows { packing = nil } } }
     var preparedPageRange: ClosedRange<Int>?
-    var count = 0 { didSet { if oldValue != count { packing = nil } } }
+    var count = 0 { didSet { if oldValue != count { packing = nil; listFrames = nil } } }
     var spans: [Int] = [] { didSet { if oldValue != spans { packing = nil } } }
+    var listHeaders: [Int] = [] { didSet { if oldValue != listHeaders { listFrames = nil } } }
+    var listColumns: Int { width >= 900 ? 2 : 1 }
+    static func listBodyWidth(_ width: CGFloat) -> CGFloat { max(1,min(width >= 900 ? 960 : 680,width-144)) }
+    var listBodyWidth: CGFloat { Self.listBodyWidth(width) }
+    private var listFrames: [NSRect]?
+    private var listContentHeight: CGFloat = 0
+    private func prepareList() -> [NSRect] {
+        if let listFrames { return listFrames }
+        let headers = Set(listHeaders), columns = listColumns
+        let body = listBodyWidth, x = (width-body)/2, gap: CGFloat = 36
+        let cell = (body-CGFloat(columns-1)*gap)/CGFloat(columns)
+        var frames: [NSRect] = []; var y: CGFloat = 0; var column = 0
+        for index in 0..<count {
+            if headers.contains(index) {
+                if column != 0 { y += 50; column = 0 }
+                if index > 0 { y += 12 }
+                frames.append(NSRect(x:x,y:y,width:body,height:34)); y += 34
+            } else {
+                frames.append(NSRect(x:x+CGFloat(column)*(cell+gap),y:y,width:cell,height:50))
+                column += 1
+                if column == columns { column = 0; y += 50 }
+            }
+        }
+        if column != 0 { y += 50 }
+        listContentHeight = y; listFrames = frames; return frames
+    }
+    func listHeader(at y: CGFloat) -> Int? {
+        let frames = prepareList()
+        return listHeaders.last { frames.indices.contains($0) && frames[$0].minY <= y+1 }
+    }
     private var packing: ShelfGrid?
     var anchors: [ShelfGrid.Position?] = [] { didSet { if oldValue != anchors { packing = nil } } }
     var grid: ShelfGrid {
@@ -155,13 +185,15 @@ final class ShelfPageLayout: NSCollectionViewLayout {
     }
     var capacity: Int { max(1,columns*rows) }
     var pageCount: Int { verticalList ? 1 : grid.pageCount }
-    override var collectionViewContentSize: NSSize { NSSize(width: width*CGFloat(pageCount),height: verticalList ? max(height,CGFloat(count)*56) : height) }
+    override var collectionViewContentSize: NSSize {
+        if verticalList { _ = prepareList(); return NSSize(width:width,height:max(height,listContentHeight)) }
+        return NSSize(width:width*CGFloat(pageCount),height:height)
+    }
     override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
         if verticalList {
             guard (0..<count).contains(indexPath.item) else { return nil }
             let attr = NSCollectionViewLayoutAttributes(forItemWith:indexPath)
-            let bodyWidth = max(1,min(680,width-48))
-            attr.frame = NSRect(x:(width-bodyWidth)/2,y:CGFloat(indexPath.item)*56,width:bodyWidth,height:56)
+            attr.frame = prepareList()[indexPath.item]
             return attr
         }
         guard grid.placements.indices.contains(indexPath.item) else { return nil }
@@ -173,7 +205,7 @@ final class ShelfPageLayout: NSCollectionViewLayout {
     func neighbor(of index: Int, key: UInt16) -> Int {
         guard let frame = layoutAttributesForItem(at: IndexPath(item: index,section: 0))?.frame else { return index }
         let horizontal = key == 123 || key == 124, forward = key == 124 || key == 125
-        let candidates = indices(on: page(for: index)).filter { $0 != index }
+        let candidates = indices(on: page(for: index)).filter { $0 != index && (!verticalList || !listHeaders.contains($0)) }
         return candidates.compactMap { other -> (Int,CGFloat)? in
             guard let rect = layoutAttributesForItem(at: IndexPath(item: other,section: 0))?.frame else { return nil }
             let delta = horizontal ? rect.midX-frame.midX : rect.midY-frame.midY
@@ -186,8 +218,16 @@ final class ShelfPageLayout: NSCollectionViewLayout {
         guard count > 0, width > 0 else { return [] }
         if verticalList {
             let visible = collectionView?.enclosingScrollView?.documentVisibleRect ?? rect
-            let start = max(0,Int(visible.minY/56)-4), end = min(count,Int(visible.maxY/56)+5)
-            return (min(start,end)..<end).compactMap { layoutAttributesForItem(at:IndexPath(item:$0,section:0)) }
+            let frames = prepareList(), lower = visible.minY-50, upper = visible.maxY+50
+            // Frames have monotonic vertical extents even when two cells share a row.
+            var low = 0, high = frames.count
+            while low < high {
+                let middle = (low+high)/2
+                if frames[middle].maxY < lower { low = middle+1 } else { high = middle }
+            }
+            var end = low
+            while end < frames.count && frames[end].minY <= upper { end += 1 }
+            return (low..<end).compactMap { layoutAttributesForItem(at:IndexPath(item:$0,section:0)) }
         }
         let visible = collectionView?.enclosingScrollView?.documentVisibleRect ?? rect
         let center = max(0,min(pageCount-1,Int((visible.minX/width).rounded())))
@@ -203,7 +243,7 @@ final class ShelfScrollView: NSScrollView {
     override var hasVerticalScroller: Bool { get { super.hasVerticalScroller } set { super.hasVerticalScroller = canvas?.verticalList == true && newValue } }
     override var hasHorizontalScroller: Bool { get { super.hasHorizontalScroller } set { super.hasHorizontalScroller = false } }
     weak var canvas: ShelfCanvas?
-    override func scrollWheel(with event: NSEvent) { if canvas?.verticalList == true { super.scrollWheel(with:event) } else { canvas?.wheel(event) } }
+    override func scrollWheel(with event: NSEvent) { if canvas?.verticalList == true { canvas?.cancelLetterJumpMotion(); super.scrollWheel(with:event) } else { canvas?.wheel(event) } }
     override func reflectScrolledClipView(_ clipView:NSClipView) {
         super.reflectScrolledClipView(clipView)
         if canvas?.scroll === self { canvas?.verticalScrolled() }
@@ -236,7 +276,7 @@ final class ShelfCollection: NSCollectionView {
     override func scrollWheel(with event: NSEvent) { if canvas?.verticalList == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) } }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
-    override func draggingExited(_ sender: NSDraggingInfo?) { canvas?.clearDrop() }
+    override func draggingExited(_ sender: NSDraggingInfo?) { canvas?.dragExited(sender) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { canvas?.validDrag(sender) == true }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { { _ = canvas?.dragUpdate(sender); return canvas?.drop(sender) == true }() }
 }
@@ -302,7 +342,7 @@ final class ShelfTile: NSView {
         removeButton.toolTip = kind == .storeReceipt ? "Move to Trash" : "Move to Trash — support files may remain"
         removeButton.setAccessibilityIdentifier("shelf-remove-" + (content?.id ?? ""))
         let art = visibleArtworkFrame
-        removeButton.frame = content?.presentation == .list ? NSRect(x:bounds.width-36,y:16,width:24,height:24) : NSRect(x: max(0,art.minX-9),y: max(0,art.minY-9),width: 24,height: 24)
+        removeButton.frame = content?.presentation == .list ? NSRect(x:bounds.width-36,y:(bounds.height-24)/2,width:24,height:24) : NSRect(x: max(0,art.minX-9),y: max(0,art.minY-9),width: 24,height: 24)
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
@@ -331,14 +371,16 @@ final class ShelfTile: NSView {
         return NSSize(width: bounds.width/span,height: bounds.height/span)
     }
     var appArtworkFrame: NSRect {
-        if content?.presentation == .list { return NSRect(x:8,y:6,width:44,height:44) }
-        let cell = cellSize, side = max(1,min(94,cell.width-12,cell.height-28))
-        return NSRect(x: (cell.width-side)/2,y: 5,width: side,height: side)
+        if content?.presentation == .list { return NSRect(x:8,y:(bounds.height-40)/2,width:40,height:40) }
+        return Self.gridArtworkFrame(cellSize,category:false)
+    }
+    static func gridArtworkFrame(_ size:NSSize,category:Bool) -> NSRect {
+        let side = category ? max(1,min(size.width-24,size.height-32)) : max(1,min(94,size.width-12,size.height-28))
+        return NSRect(x:(size.width-side)/2,y:category ? 4 : 5,width:side,height:side)
     }
     var artworkFrame: NSRect {
         if content?.category == true {
-            let side = max(1,min(bounds.width-24,bounds.height-32))
-            return NSRect(x:(bounds.width-side)/2,y:4,width:side,height:side)
+            return Self.gridArtworkFrame(bounds.size,category:true)
         }
         let app = appArtworkFrame
         guard content?.folder == true else { return app }
@@ -354,8 +396,15 @@ final class ShelfTile: NSView {
     }
     var labelY: CGFloat { content?.category == true ? artworkFrame.maxY+6 : appArtworkFrame.maxY+4+cellSize.height*CGFloat((content?.folder == true ? content!.size.span : 1)-1) }
     func previewFrame(_ index: Int) -> NSRect {
-        let art = artworkFrame, n = CGFloat(content?.size == .small ? 3 : (content?.size.rawValue ?? 2))
+        let art = artworkFrame
         let small = content?.size == .small
+        let previewCount = max(content?.previewIDs.count ?? 0,content?.artwork.count ?? 0)
+        let dimension = small && previewCount > 0 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
+        if small && previewCount == 1 {
+            let side = min(art.width,art.height)*0.68
+            return NSRect(x:art.midX-side/2,y:art.midY-side/2,width:side,height:side)
+        }
+        let n = CGFloat(small ? dimension : (content?.size.rawValue ?? 2))
         let inset = min(art.width,art.height)*(small ? 0.15 : 0.085), gap = min(art.width,art.height)*(small ? 0.07 : 0.055)
         let width = (art.width-2*inset-(n-1)*gap)/n, height = (art.height-2*inset-(n-1)*gap)/n
         let side = min(width,height)
@@ -382,10 +431,10 @@ final class ShelfTile: NSView {
                 NSColor.labelColor.withAlphaComponent(pressed ? 0.13 : 0.055).setFill()
                 NSBezierPath(roundedRect:bounds.insetBy(dx:choice ? 8 : 2,dy:choice ? 8 : 3),xRadius:14,yRadius:14).fill()
             }
-            let font = NSFont.systemFont(ofSize:choice ? 28 : letter ? 19 : 15,weight:letter ? .semibold : .regular)
+            let font = NSFont.systemFont(ofSize:choice ? 28 : 15,weight:letter ? .medium : .regular)
             let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail; style.alignment = choice ? .center : .left
-            let rect = choice ? NSRect(x:8,y:(bounds.height-36)/2,width:bounds.width-16,height:36) : NSRect(x:letter ? 16 : 66,y:17,width:bounds.width-(letter ? 32 : 116),height:26)
-            (item.name as NSString).draw(in:rect,withAttributes:[.font:font,.foregroundColor:item.available ? NSColor.labelColor : NSColor.tertiaryLabelColor,.paragraphStyle:style])
+            let rect = choice ? NSRect(x:8,y:(bounds.height-36)/2,width:bounds.width-16,height:36) : NSRect(x:letter ? 8 : 62,y:(bounds.height-20)/2,width:bounds.width-(letter ? 16 : 100),height:20)
+            (item.name as NSString).draw(in:rect,withAttributes:[.font:font,.foregroundColor:item.available ? (letter && !choice ? NSColor.secondaryLabelColor : NSColor.labelColor) : NSColor.tertiaryLabelColor,.paragraphStyle:style])
             return
         }
         let art = artworkFrame
@@ -403,14 +452,14 @@ final class ShelfTile: NSView {
         updateRemovalControl()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rebuildVisual() }
-    func rebuildVisual() {
+    func rebuildVisual(animatePreviewLayout: Bool = false) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         editingMotionLayer.bounds = bounds
         let pivot = visibleArtworkFrame
         editingMotionLayer.anchorPoint = CGPoint(x:pivot.midX/max(1,bounds.width),y:pivot.midY/max(1,bounds.height))
         editingMotionLayer.position = CGPoint(x:pivot.midX,y:pivot.midY)
         CATransaction.commit()
-        visualSize = bounds.size; visual.configure(tile:self); visual.feedback(tile:self,animated:false)
+        visualSize = bounds.size; visual.configure(tile:self,animatePreviewLayout:animatePreviewLayout); visual.feedback(tile:self,animated:false)
         updateRemovalControl()
     }
     func setDragConcealed(_ hidden: Bool, animated: Bool = true) {
@@ -466,7 +515,7 @@ final class ShelfTile: NSView {
         setAccessibilityEnabled(value.available || value.folder)
         setAccessibilityHelp(value.detail + (canvas.searching ? ". Organization is available in the context menu; search result dragging is disabled." : ""))
         toolTip = value.name + (value.available || value.folder ? "" : " — Unavailable")
-        rebuildVisual(); updateRemovalControl(); needsDisplay = true
+        rebuildVisual(animatePreviewLayout:canvas.animatingCategoryDensity); updateRemovalControl(); needsDisplay = true
     }
     func applyArtwork(_ images: [CGImage]) {
         guard let old = content else { return }
@@ -553,7 +602,8 @@ final class ShelfCell: NSCollectionViewItem {
     var removeApp: ((String) -> Void)?
     func setEditingApps(_ editing: Bool) {
         editingApps = editing
-        if editing { stickyLetter.isHidden = true } else { stickyLetter.isHidden = !verticalList }
+        letterIndex.isHidden = editing || !verticalList || letterIndex.available.isEmpty
+        if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
         for item in collection.visibleItems() + (retainedRoot?.collection.visibleItems() ?? []) {
             (item.view as? ShelfTile)?.cancelLongPress()
             (item.view as? ShelfTile)?.updateRemovalControl()
@@ -563,9 +613,10 @@ final class ShelfCell: NSCollectionViewItem {
         settingsButton.setAccessibilityLabel(editing ? "Done editing" : "Taskbar settings")
     }
     let modePicker = ShelfModePicker(frame:.zero)
-    let densityPicker = NSSegmentedControl(labels:["9-grid","4-grid"],trackingMode:.selectOne,target:nil,action:nil)
+    let densityPicker = NSButton()
+    private var categorySize: ShelfFolderSize = .nine
     let letterButton = NSButton(title:"A–Z",target:nil,action:nil)
-    let stickyLetter = NSButton(title:"A",target:nil,action:nil)
+    let letterIndex = ShelfLetterIndex(frame:.zero)
     var browseMode: ShelfBrowseMode = .custom
     var alphabetPresented = false
     var browseModeChanged: ((ShelfBrowseMode) -> Void)?
@@ -576,28 +627,44 @@ final class ShelfCell: NSCollectionViewItem {
     var listScrollY: CGFloat { scroll.contentView.bounds.minY }
     func restoreListScroll(_ y:CGFloat) {
         guard verticalList else { return }
+        cancelLetterJumpMotion()
         scroll.contentView.scroll(to:NSPoint(x:0,y:max(0,min(y,collection.bounds.height-scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
-    func scrollToListItem(_ id:String) {
-        guard let i = items.firstIndex(where:{$0.id == id}), let frame = pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))?.frame else { return }
+    func cancelLetterJumpMotion() {
+        collection.layer?.removeAnimation(forKey:"shelf-letter-jump")
+    }
+    func scrollToListItem(_ id:String, animated:Bool = false) {
+        guard verticalList, let i = items.firstIndex(where:{$0.id == id}), let frame = pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))?.frame else { return }
+        let previous = listScrollY
+        let displayed = collection.layer?.presentation()?.transform.m42 ?? 0
         restoreListScroll(frame.minY)
+        // Materialize the target before playback. A small directional glide is
+        // independent of section distance, so fast scrubbing never chases a
+        // long scroll animation or snapshots hundreds of intermediate rows.
+        collection.layoutSubtreeIfNeeded()
+        guard animated, !ShelfInteractionMotion.reduced, abs(listScrollY-previous) > 0.5, let layer = collection.layer else { return }
+        let glide = CABasicAnimation(keyPath:"transform.translation.y")
+        glide.fromValue = max(-18,min(18,displayed+(listScrollY > previous ? 14 : -14)))
+        glide.toValue = 0; glide.duration = 0.16
+        glide.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        layer.add(glide,forKey:"shelf-letter-jump")
     }
     func verticalScrolled() {
         guard verticalList else { return }
-        let index = min(items.count-1,max(0,Int(listScrollY/56)))
-        if index >= 0, let letter = items.prefix(index+1).last(where:{$0.presentation == .letterHeader}) {
-            stickyLetter.title = "  " + letter.name + "  ⌄"
-            stickyLetter.setAccessibilityLabel("Choose letter, current " + letter.name)
+        if let index = pageLayout.listHeader(at:listScrollY), items.indices.contains(index) {
+            letterIndex.setCurrent(items[index].name)
         }
         verticalScrollChanged?()
     }
     func configureBrowse(mode:ShelfBrowseMode,size:ShelfFolderSize,alphabet:Bool) {
         if browseMode != mode || alphabetPresented != alphabet { laidOutSize = .zero }
         browseMode = mode; alphabetPresented = alphabet; modePicker.select(mode)
-        densityPicker.selectedSegment = size == .nine ? 0 : 1
+        categorySize = size
+        densityPicker.image = NSImage(systemSymbolName:size == .nine ? "square.grid.3x3" : "square.grid.2x2",accessibilityDescription:"Category layout")
+        densityPicker.toolTip = size == .nine ? "Switch to 4-grid" : "Switch to 9-grid"
     }
-    @objc private func changeDensity() { categorySizeChanged?(densityPicker.selectedSegment == 0 ? .nine : .four) }
+    @objc private func changeDensity() { categorySizeChanged?(categorySize == .nine ? .four : .nine) }
     @objc private func chooseLetter() { showAlphabet?() }
     let settingsButton = NSButton()
     let folderSettingsButton = NSButton()
@@ -639,6 +706,18 @@ final class ShelfCell: NSCollectionViewItem {
     var folderPresented: Bool { scope != nil && !searching }
     private var folderFrame = NSRect.zero
     var selected: String?
+    private var modalDimmer: NSView?
+    func setModalDimmed(_ dimmed: Bool) {
+        modalDimmer?.removeFromSuperview(); modalDimmer = nil
+        setAccessibilityHidden(dimmed)
+        guard dimmed else { return }
+        let view = NSView(frame:bounds)
+        view.wantsLayer = true; view.autoresizingMask = [.width,.height]
+        view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        view.layer?.cornerRadius = 18
+        view.setAccessibilityHidden(true)
+        addSubview(view,positioned:.above,relativeTo:nil); modalDimmer = view
+    }
     var searching = false
     var scope: String?
     var selectionChanged: ((String?) -> Void)?
@@ -733,22 +812,41 @@ final class ShelfCell: NSCollectionViewItem {
     private var laidOutCount = -1
     private var renameSession: UInt64 = 0
     override var isFlipped: Bool { true }
+    private var categoryAnchorsGrid: (columns:Int,rows:Int)?
+    private var rootContentFrame: NSRect {
+        // One header row ends at 64pt; keep a 20pt gap and the footer at 48pt.
+        NSRect(x:0,y:84,width:max(136,bounds.width),height:max(96,bounds.height-132))
+    }
+    // Reclaim header space as row spacing without changing saved grid density.
+    private var rootDensityHeight: CGFloat { max(96,bounds.height-172) }
+    var categoryGridDimensions: (columns:Int,rows:Int) {
+        let height = rootDensityHeight
+        let rows = max(1,min(4,Int(height/170)))
+        let side = min(180,max(144,height/CGFloat(rows)-32))
+        let columns = max(1,Int(max(1,bounds.width-48)/(side+24)))
+        return (2*columns,2*rows)
+    }
+    private var headerContentInset: CGFloat {
+        // One stable header for every projection, using the category card edges.
+        let grid = categoryGridDimensions
+        let size = NSSize(width:max(1,bounds.width-48)/CGFloat(grid.columns)*2,
+                          height:rootContentFrame.height/CGFloat(grid.rows)*2)
+        return 24+ShelfTile.gridArtworkFrame(size,category:true).minX
+    }
     var rootGridColumns: Int { max(1,min(configuration.columns,Int(max(88,bounds.width-48)/72))) }
-    var rootGridRows: Int { max(1,min(configuration.rows,Int(max(96,bounds.height-172)/84))) }
+    var rootGridRows: Int { max(1,min(configuration.rows,Int(rootDensityHeight/84))) }
     var capacity: Int { pageLayout.capacity }
     var pages: Int { pageLayout.pageCount }
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         modePicker.changed = { [weak self] in self?.browseModeChanged?($0) }
         densityPicker.target = self; densityPicker.action = #selector(changeDensity)
-        densityPicker.segmentStyle = .rounded; densityPicker.controlSize = .small
+        densityPicker.isBordered = false; densityPicker.imagePosition = .imageOnly
+        densityPicker.setAccessibilityLabel("Category layout")
         densityPicker.setAccessibilityIdentifier("shelf-category-density")
         letterButton.target = self; letterButton.action = #selector(chooseLetter); letterButton.isBordered = false
         letterButton.setAccessibilityIdentifier("shelf-alphabet"); letterButton.setAccessibilityLabel("Choose letter")
-        stickyLetter.target = self; stickyLetter.action = #selector(chooseLetter); stickyLetter.isBordered = false
-        stickyLetter.alignment = .left; stickyLetter.font = .systemFont(ofSize:18,weight:.semibold); stickyLetter.wantsLayer = true
-        stickyLetter.layer?.cornerRadius = 8
-        stickyLetter.setAccessibilityIdentifier("shelf-sticky-letter")
+        letterIndex.jump = { [weak self] letter in self?.scrollToListItem("section:"+letter,animated:true) }
         material.material = .menu
         material.backdropSamplingOutset = ShelfReveal.shadowInset
         search.placeholderString = "Search"; search.delegate = self; search.focusRingType = .none
@@ -756,8 +854,9 @@ final class ShelfCell: NSCollectionViewItem {
         search.controlSize = .large; search.bezelStyle = .roundedBezel
         if #available(macOS 26.0, *) { search.prefersCompactControlSizeMetrics = false }
         search.isBezeled = false; search.isBordered = false; search.drawsBackground = false
-        // Keep AppKit's native search editor and buttons over a quiet material capsule.
+        // Keep native search controls over the same passive fill as the view picker.
         let surface = MaterialSurface(frame: .zero)
+        surface.setBackdropVisible(false)
         surface.addSubview(search)
         searchSurface = surface
         search.sendsSearchStringImmediately = true
@@ -780,7 +879,7 @@ final class ShelfCell: NSCollectionViewItem {
         folderSurface.layer?.cornerRadius = 16
         registerForDraggedTypes([Self.dragType])
         rename.delegate = self; rename.isHidden = true; rename.setAccessibilityLabel("Folder name")
-        collection.canvas = self; collection.collectionViewLayout = pageLayout
+        collection.wantsLayer = true; collection.canvas = self; collection.collectionViewLayout = pageLayout
         collection.dataSource = self; collection.isSelectable = true; collection.backgroundColors = [.clear]
         collection.register(ShelfCell.self,forItemWithIdentifier: .init("shelf-cell"))
         collection.registerForDraggedTypes([Self.dragType]); collection.setAccessibilityLabel("Applications")
@@ -791,13 +890,24 @@ final class ShelfCell: NSCollectionViewItem {
         errorLabel.font = .systemFont(ofSize: 11); errorLabel.textColor = .secondaryLabelColor; errorLabel.lineBreakMode = .byTruncatingTail
         retry.target = self; retry.action = #selector(retryPressed)
         empty.alignment = .center; empty.textColor = .secondaryLabelColor
-        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,letterButton,heading,folderSettingsButton,rename,errorLabel,retry,empty,stickyLetter].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,letterButton,heading,folderSettingsButton,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
         rootBackdrop.addSubview(scroll)
         liftOverlay.wantsLayer = true; liftOverlay.layer?.zPosition = 100
         liftOverlay.setAccessibilityElement(false); liftOverlay.setAccessibilityHidden(true)
         addSubview(liftOverlay)
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var rootHeaderViews: [NSView] { [searchSurface ?? search,settingsButton,modePicker,densityPicker,letterButton] }
+    private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
+        let hidden = folderPresented && !forFolderClose
+        searchSurface?.isHidden = hidden; search.isHidden = hidden
+        settingsButton.isHidden = hidden
+        modePicker.isHidden = searching || hidden
+        densityPicker.isHidden = browseMode != .categories || searching || hidden
+        letterButton.isHidden = browseMode != .list || !alphabetPresented || searching || hidden
+        letterIndex.isHidden = !verticalList || editingApps || hidden || !items.contains(where: { $0.presentation == .letterHeader })
+        if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
+    }
     override func layout() {
         super.layout()
         rootBackdrop.frame = bounds; liftOverlay.frame = bounds
@@ -805,24 +915,39 @@ final class ShelfCell: NSCollectionViewItem {
         beforePageLayoutChange?()
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
-        let searchWidth = min(260,max(80,bounds.width-120))
-        let searchHeight = search.fittingSize.height
-        let surfaceHeight = searchHeight+(searchSurface == nil ? 0 : 8)
-        let searchFrame = NSRect(x:(bounds.width-searchWidth)/2,y:78-surfaceHeight/2,width:searchWidth,height:surfaceHeight)
+        let headerY: CGFloat = 28, surfaceHeight: CGFloat = 36
+        let searchHeight = min(28,search.fittingSize.height)
+        let contentLeft = headerContentInset, contentRight = bounds.width-contentLeft
+        let modeWidth = min(300,max(210,(contentRight-contentLeft)*0.36))
+        modePicker.frame = NSRect(x:contentRight-modeWidth,y:headerY,width:modeWidth,height:surfaceHeight)
+        densityPicker.frame = NSRect(x:modePicker.frame.minX-40,y:headerY+4,width:28,height:28)
+        letterButton.frame = NSRect(x:modePicker.frame.minX-66,y:headerY+4,width:54,height:28)
+        // Reserve the wider auxiliary slot even when its control is hidden.
+        let controlsLeft = letterButton.frame.minX
+        let searchWidth = searching ? max(80,contentRight-contentLeft-38) : min(320,max(80,controlsLeft-contentLeft-50))
+        let searchFrame = NSRect(x:contentLeft,y:headerY,width:searchWidth,height:surfaceHeight)
+        settingsButton.frame = NSRect(x:searchFrame.maxX+10,y:headerY+4,width:28,height:28)
         if let surface = searchSurface as? MaterialSurface {
-            surface.frame = searchFrame; surface.setShape(radius: surfaceHeight/2)
-            search.frame = NSRect(x:10,y:4,width:searchWidth-20,height:searchHeight)
+            let old = surface.frame
+            surface.frame = searchFrame; surface.setShape(radius:surfaceHeight/2)
+            search.frame = NSRect(x:10,y:(surfaceHeight-searchHeight)/2,width:searchWidth-20,height:searchHeight)
+            if !folderPresented, old.width > 0, old.width != searchWidth, let layer = surface.layer, !ShelfInteractionMotion.reduced {
+                let motion = CABasicAnimation(keyPath:"bounds.size")
+                motion.fromValue = NSValue(size:old.size); motion.toValue = NSValue(size:searchFrame.size)
+                motion.duration = 0.18; motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+                layer.add(motion,forKey:"shelf-search-width")
+                let position = CABasicAnimation(keyPath:"position")
+                position.fromValue = NSValue(point:NSPoint(x:old.midX,y:old.midY)); position.toValue = NSValue(point:NSPoint(x:searchFrame.midX,y:searchFrame.midY))
+                position.duration = motion.duration; position.timingFunction = motion.timingFunction
+                layer.add(position,forKey:"shelf-search-position")
+            }
         } else { search.frame = searchFrame }
-        settingsButton.frame = NSRect(x: searchFrame.maxX+8,y: searchFrame.midY-14,width: 28,height: 28)
-        modePicker.frame = NSRect(x:(bounds.width-300)/2,y:15,width:300,height:36)
-        densityPicker.frame = NSRect(x:bounds.width-154,y:64,width:130,height:28)
-        letterButton.frame = NSRect(x:bounds.width-86,y:64,width:62,height:28)
-        densityPicker.isHidden = browseMode != .categories || searching || folderPresented
-        letterButton.isHidden = browseMode != .list || searching
+        updateRootHeaderVisibility(forFolderClose:closingFolder)
         letterButton.title = alphabetPresented ? "Back" : "A–Z"
         letterButton.setAccessibilityLabel(alphabetPresented ? "Back to application list" : "Choose letter")
-        stickyLetter.isHidden = !verticalList || editingApps
-        stickyLetter.frame = NSRect(x:max(24,(bounds.width-680)/2),y:124,width:max(1,min(680,bounds.width-48)),height:44)
+        let listWidth = ShelfPageLayout.listBodyWidth(bounds.width)
+        let indexHeight = min(rootContentFrame.height,CGFloat(letterIndex.letters.count)*19)
+        letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:rootContentFrame.minY+(rootContentFrame.height-indexHeight)/2,width:26,height:indexHeight)
         let folderWidth = max(120,bounds.width-80)
         let folderColumns = max(1,min(configuration.columns,Int((folderWidth-32)/72)))
         let maxFolderHeight = max(160,bounds.height-164)
@@ -832,7 +957,7 @@ final class ShelfCell: NSCollectionViewItem {
         // Remove one row of space without enlarging the remaining icons/cells.
         let folderRowHeight = min(112,(maxFolderHeight-96)/CGFloat(naturalRows))
         let folderHeight = CGFloat(folderRows)*folderRowHeight+96
-        folderFrame = NSRect(x: 40,y: (bounds.height-folderHeight)/2+48,width: folderWidth,height: folderHeight)
+        folderFrame = NSRect(x: 40,y: (bounds.height-folderHeight)/2,width: folderWidth,height: folderHeight)
         folderSurface.frame = folderFrame; folderSurface.setShape(radius:16)
         heading.frame = NSRect(x: folderFrame.minX+20,y: folderFrame.minY+14,width: folderFrame.width-40,height: 26)
         let titleWidth = min(folderFrame.width-100,(heading.title as NSString).size(withAttributes: [.font:heading.font!]).width+20)
@@ -842,25 +967,26 @@ final class ShelfCell: NSCollectionViewItem {
         let oldCapacity = capacity
         scroll.frame = folderPresented
             ? NSRect(x: folderFrame.minX,y: folderFrame.minY+56,width: max(120,folderFrame.width),height: max(96,folderFrame.height-96))
-            : NSRect(x: 0,y: 124,width: max(136,bounds.width),height: max(96,bounds.height-172))
+            : rootContentFrame
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.verticalList = verticalList
         scroll.hasVerticalScroller = verticalList
         scroll.verticalScrollElasticity = verticalList ? .automatic : .none
         pageLayout.horizontalInset = folderPresented ? 16 : 24
         pageLayout.width = scroll.bounds.width; pageLayout.height = scroll.bounds.height
-        pageLayout.columns = max(1,min(configuration.columns,Int(pageLayout.gridWidth/72)))
-        pageLayout.rows = max(1,min(folderPresented ? folderRows : configuration.rows,Int(scroll.bounds.height/84)))
+        if browseMode != .categories || searching || folderPresented {
+            pageLayout.columns = max(1,min(configuration.columns,Int(pageLayout.gridWidth/72)))
+            pageLayout.rows = folderPresented ? max(1,min(folderRows,Int(scroll.bounds.height/84))) : rootGridRows
+        }
         if browseMode == .categories && !searching && !folderPresented {
             // Category density is independent of the user's manual app grid.
             // Each folder still spans two packing cells in either direction.
-            let cardRows = max(1,min(4,Int(pageLayout.height/170)))
-            // Match horizontal spacing to the square card's height, instead of
-            // reserving a fixed wide column even when the cards are smaller.
-            let cardSide = min(180,max(144,pageLayout.height/CGFloat(cardRows)-32))
-            let cardColumns = max(1,Int(pageLayout.gridWidth/(cardSide+24)))
-            pageLayout.columns = 2*cardColumns
-            pageLayout.rows = 2*cardRows
+            let dimensions = categoryGridDimensions
+            if categoryAnchorsGrid?.columns != dimensions.columns || categoryAnchorsGrid?.rows != dimensions.rows {
+                pageLayout.anchors = []; rootPositions = [:]
+            }
+            pageLayout.columns = dimensions.columns
+            pageLayout.rows = dimensions.rows
         }
         if alphabetPresented && !searching { pageLayout.columns = 7; pageLayout.rows = 4 }
         pageLayout.invalidateLayout(); collection.frame.size = pageLayout.collectionViewContentSize
@@ -892,8 +1018,8 @@ final class ShelfCell: NSCollectionViewItem {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
             material.tintColor = resolved.tintColor
-            stickyLetter.layer?.backgroundColor = (resolved.dark ? NSColor(calibratedWhite:0.22,alpha:1) : NSColor(calibratedWhite:0.94,alpha:1)).cgColor
-            (searchSurface as? MaterialSurface)?.tintColor = (resolved.dark ? NSColor.black : .white).withAlphaComponent(max(0.18,resolved.controlTint.alphaComponent))
+
+            (searchSurface as? MaterialSurface)?.tintColor = ShelfModePicker.backgroundColor(dark:resolved.dark)
             let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             folderSurface.alphaValue = reduceTransparency ? 1 : 0.8
             folderSurface.tintColor = reduceTransparency ? NSColor.controlBackgroundColor : (resolved.dark ? NSColor.black : .white).withAlphaComponent(0.12)
@@ -912,13 +1038,20 @@ final class ShelfCell: NSCollectionViewItem {
         indicators.forEach { $0.needsDisplay = true }
         materialAppearanceChanged?()
     }
-    func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?) {
+    private(set) var animatingCategoryDensity = false
+    func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?, animateCategoryDensity: Bool = false) {
         if scope != nil && self.scope == nil && !self.searching { retainRootPage() }
         if scope == nil, self.scope != nil { restoreRootPage() }
         clearDrop()
         cancelContentMotion()
         let anchors = scope == nil && !searching ? values.map { rootPositions[$0.id] } : []
-        let changed = pageLayout.verticalList != verticalList || anchors != pageLayout.anchors || values.map(\.id) != items.map(\.id) || values.map(\.size) != items.map(\.size) || values.map(\.presentation) != items.map(\.presentation)
+        if browseMode == .categories && scope == nil && !searching { categoryAnchorsGrid = categoryGridDimensions }
+        let densityOnly = animateCategoryDensity && browseMode == .categories && scope == nil && self.scope == nil && !searching && !self.searching && values.count == items.count && zip(items,values).allSatisfy { old,new in
+            old.id == new.id && old.category && new.category && old.size.span == new.size.span && old.presentation == new.presentation
+        }
+        animatingCategoryDensity = densityOnly
+        defer { animatingCategoryDensity = false }
+        let changed = pageLayout.verticalList != verticalList || anchors != pageLayout.anchors || values.map(\.id) != items.map(\.id) || (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map(\.presentation) != items.map(\.presentation)
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
         rootBackdrop.interactive = retainedRoot == nil
@@ -932,6 +1065,7 @@ final class ShelfCell: NSCollectionViewItem {
         heading.setAccessibilityHelp(browseMode == .custom ? "Rename folder" : "Application category")
         if !folderPresented && !rename.isHidden { cancelRename() }
         pageLayout.verticalList = verticalList
+        pageLayout.listHeaders = items.indices.filter { items[$0].presentation == .letterHeader }
         pageLayout.anchors = anchors; pageLayout.spans = items.map { $0.size.span }; pageLayout.count = items.count; pageLayout.invalidateLayout(); collection.frame.size = pageLayout.collectionViewContentSize
         if draggingProjection && changed {
             // Keep the native drag source attached until AppKit ends the session.
@@ -946,7 +1080,9 @@ final class ShelfCell: NSCollectionViewItem {
         } else { updateCells() }
         empty.isHidden = !items.isEmpty
         empty.stringValue = searching ? "No matching applications" : "No applications in this view"
+        letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
         needsLayout = true; layoutSubtreeIfNeeded(); updatePages()
+        verticalScrolled()
         if let previous = finishingFrames {
             finishingFrames = nil
             for item in collection.visibleItems() {
@@ -971,9 +1107,10 @@ final class ShelfCell: NSCollectionViewItem {
         let layout = ShelfPageLayout()
         layout.width = pageLayout.width; layout.height = pageLayout.height; layout.horizontalInset = pageLayout.horizontalInset
         layout.columns = pageLayout.columns; layout.rows = pageLayout.rows; layout.verticalList = verticalList
+        layout.listHeaders = pageLayout.listHeaders
         layout.count = items.count; layout.spans = items.map { $0.size.span }; layout.anchors = pageLayout.anchors
         let replacement = ShelfCollection()
-        replacement.canvas = self; replacement.collectionViewLayout = layout
+        replacement.wantsLayer = true; replacement.canvas = self; replacement.collectionViewLayout = layout
         replacement.dataSource = self; replacement.isSelectable = true; replacement.backgroundColors = [.clear]
         replacement.register(ShelfCell.self,forItemWithIdentifier: .init("shelf-cell"))
         replacement.registerForDraggedTypes([Self.dragType]); replacement.setAccessibilityLabel("Applications")
@@ -1082,6 +1219,19 @@ final class ShelfCell: NSCollectionViewItem {
         let duration = reduced ? 0.10 : 0.38
         let timing = ShelfReveal.timingFunction
         contentMotionActive = true; closingFolder = closing
+        if closing {
+            // Restore the existing header during the retreat, not at the final
+            // projection swap. Model opacity is already final for a clean handoff.
+            updateRootHeaderVisibility(forFolderClose:true)
+            for view in rootHeaderViews where !view.isHidden {
+                view.wantsLayer = true
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = Float(0); fade.toValue = Float(1)
+                fade.duration = duration; fade.timingFunction = timing
+                fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
+                view.layer?.add(fade,forKey:"shelf-header-return")
+            }
+        }
         if let layer = rootBackdrop.layer {
             rootBackdrop.isHidden = false; rootBackdrop.alphaValue = closing ? 1 : 0
             let fade = CABasicAnimation(keyPath:"opacity")
@@ -1136,6 +1286,8 @@ final class ShelfCell: NSCollectionViewItem {
     }
     func cancelContentMotion() {
         contentMotionEnd?.cancel(); contentMotionEnd = nil; contentMotionActive = false; closingFolder = false
+        for view in rootHeaderViews { view.layer?.removeAnimation(forKey:"shelf-header-return") }
+        updateRootHeaderVisibility()
         rootBackdrop.layer?.removeAnimation(forKey:"shelf-root-retreat")
         rootBackdrop.alphaValue = retainedRoot == nil ? 1 : 0; rootBackdrop.isHidden = retainedRoot != nil
         let views: [NSView] = [scroll,folderSurface,heading,folderSettingsButton,rootBackdrop]+indicators
@@ -1149,7 +1301,7 @@ final class ShelfCell: NSCollectionViewItem {
         if contentMotionActive { return bounds.contains(local) ? self : nil }
         // AppKit's private collection section can intercept hits on horizontal pages.
         // Resolve our tile geometry before traversing that section's backing views.
-        if !stickyLetter.isHidden && stickyLetter.frame.contains(local) { return stickyLetter }
+        if !letterIndex.isHidden && letterIndex.frame.contains(local) { return letterIndex.hitTest(local) ?? letterIndex }
         if scroll.frame.contains(local), !scroll.isHidden {
             let gridPoint = collection.convert(local,from: self)
             let page = Int(floor(gridPoint.x/max(1,pageLayout.width)))
@@ -1190,7 +1342,7 @@ final class ShelfCell: NSCollectionViewItem {
     }
     func release(_ id: String, inside: Bool) { releaseInput?(id,inside) }
     override func scrollWheel(with event: NSEvent) { wheel(event) }
-    func wheel(_ event: NSEvent) { if verticalList { scroll.scrollWheel(with:event) } else if !contentMotionActive { wheelInput?(event) } }
+    func wheel(_ event: NSEvent) { guard modalDimmer == nil else { return }; if verticalList { scroll.scrollWheel(with:event) } else if !contentMotionActive { wheelInput?(event) } }
     func key(_ event: NSEvent) -> Bool {
         if contentMotionActive && event.keyCode != 53 { return true }
         keyboardFocusVisible = true
@@ -1208,7 +1360,7 @@ final class ShelfCell: NSCollectionViewItem {
         if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) { menu.popUp(positioning: nil,at: NSPoint(x: 24,y: 90),in: self); return true }
         guard [123,124,125,126,115,119].contains(event.keyCode), !items.isEmpty else {
             if !event.modifierFlags.intersection([.command,.control]).isEmpty { return false }
-            if let characters = event.characters, !characters.isEmpty, characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+            if !folderPresented, let characters = event.characters, !characters.isEmpty, characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
                 keyboardFocusVisible = false; window?.makeFirstResponder(search)
                 window?.firstResponder?.keyDown(with: event); return true
             }
@@ -1236,6 +1388,7 @@ final class ShelfCell: NSCollectionViewItem {
     }
     @objc private func showSettings() { if editingApps { setEditingApps(false) } else { openSettings?() } }
     func focusSearch(explicit: Bool = true) {
+        guard !folderPresented else { return }
         layoutSubtreeIfNeeded()
         keyboardFocusVisible = false; search.editor.revealsCaret = explicit
         window?.makeFirstResponder(search); search.selectText(nil)
@@ -1339,6 +1492,12 @@ final class ShelfCell: NSCollectionViewItem {
     func validDrag(_ info: NSDraggingInfo) -> Bool {
         guard !searching, let id = info.draggingPasteboard.string(forType: Self.dragType), let raw = info.draggingPasteboard.string(forType: Self.nonceType), let nonce = UUID(uuidString: raw) else { return false }
         return dragValid?(id,nonce) == true
+    }
+    // A CA page settle moves the destination collection under a stationary drag.
+    // AppKit can issue an exit while the pointer is still inside our viewport.
+    func dragExited(_ info: NSDraggingInfo?) {
+        guard let info, validDrag(info), scroll.frame.contains(convert(info.draggingLocation,from:nil)) else { clearDrop(); return }
+        _ = dragUpdate(info)
     }
     func dragBack() { clearDrop(); dragBackAction?() }
     func dragUpdate(_ info: NSDraggingInfo) -> NSDragOperation {

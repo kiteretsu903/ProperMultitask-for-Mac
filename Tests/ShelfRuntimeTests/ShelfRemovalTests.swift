@@ -9,7 +9,8 @@ final class ShelfRemovalTests: XCTestCase {
         let b = try XCTUnwrap(second.animations?.first as? CAKeyframeAnimation)
         let av = try XCTUnwrap(a.values as? [Double]), bv = try XCTUnwrap(b.values as? [Double])
         XCTAssertNotEqual(av,bv)
-        XCTAssertLessThan(av.map(abs).max() ?? 1,0.023)
+        XCTAssertGreaterThan(av.map(abs).max() ?? 0,0.023)
+        XCTAssertLessThan(av.map(abs).max() ?? 1,0.036)
         XCTAssertEqual(av.first!,av.last!,accuracy:0.000001,"Loop must join without a jump")
         let layer = CALayer()
         ShelfEditingMotion.update(layer,id:"a",active:true,reduced:false)
@@ -39,6 +40,45 @@ final class ShelfRemovalTests: XCTestCase {
         XCTAssertTrue(tile.removeButton.isAccessibilityElement())
         canvas.setEditingApps(false); tile.updateRemovalControl()
         XCTAssertTrue(tile.removeButton.isAccessibilityHidden())
+    }
+    @MainActor func testRemovalDimmingStaysInsideRoundedPanelAndIsRemoved() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:34,y:34,width:1000,height:720))
+        let count = canvas.subviews.count
+        canvas.setModalDimmed(true)
+        let overlay = try XCTUnwrap(canvas.subviews.last)
+        XCTAssertEqual(overlay.frame,canvas.bounds,"Transparent animation padding must remain outside the scrim")
+        XCTAssertEqual(overlay.layer?.cornerRadius,18)
+        XCTAssertTrue(canvas.isAccessibilityHidden())
+        canvas.setModalDimmed(true)
+        XCTAssertEqual(canvas.subviews.count,count+1,"Reopening must not accumulate dim layers")
+        canvas.setModalDimmed(false)
+        XCTAssertEqual(canvas.subviews.count,count)
+        XCTAssertFalse(canvas.isAccessibilityHidden())
+    }
+    @MainActor func testNativeConfirmationCancelRestoresInteractionAfterDetailsLayout() throws {
+        _ = NSApplication.shared
+        let parent = NSPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        parent.isReleasedWhenClosed = false; parent.level = .popUpMenu
+        let alert = NSAlert(); alert.messageText = "Move fixture to Trash?"
+        alert.addButton(withTitle:"Move to Trash"); alert.addButton(withTitle:"Cancel")
+        let detail = ShelfRemovalDetails(path:"/Applications/Fixture.app",otherCopies:false)
+        alert.accessoryView = detail
+        var responses: [NSApplication.ModalResponse] = []
+        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:parent) { responses.append($0) }
+        detail.resized = { [weak confirmation] in confirmation?.layout() }
+        confirmation.present()
+        XCTAssertFalse(parent.ignoresMouseEvents,"Ignoring a parent window also blocks its native child")
+        XCTAssertEqual(alert.window.level,parent.level)
+        XCTAssertTrue(parent.childWindows?.contains(alert.window) == true,"Native child ordering keeps the alert above its parent")
+        let toggle = try XCTUnwrap(detail.subviews.compactMap { $0 as? NSButton }.first)
+        toggle.performClick(nil)
+        alert.buttons[1].performClick(nil)
+        XCTAssertEqual(responses,[.alertSecondButtonReturn])
+        XCTAssertFalse(parent.ignoresMouseEvents); XCTAssertFalse(alert.window.isVisible)
+        confirmation.cancel(); XCTAssertEqual(responses.count,1)
+        confirmation.present(); XCTAssertFalse(parent.ignoresMouseEvents)
+        parent.orderOut(nil)
     }
     private func fixture(_ root: URL, name: String = "Fixture") throws -> URL {
         let app = root.appendingPathComponent(name + ".app")

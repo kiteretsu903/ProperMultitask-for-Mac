@@ -45,7 +45,7 @@ final class ShelfLaunchLatencyTests: XCTestCase {
         XCTAssertFalse(portal.panel!.isVisible)
         try await portal.stop()
     }
-    @MainActor func testLaunchFailureRestoresPanelBeforeAndAfterAnimationCompletes() async throws {
+    @MainActor func testLaunchFailureDoesNotReopenPanelBeforeOrAfterAnimationCompletes() async throws {
         for delay: UInt64 in [40_000_000,400_000_000] {
             let launcher = Launcher(), (portal,directory,_,_) = try await scene(launcher)
             defer { try? FileManager.default.removeItem(at:directory) }
@@ -53,12 +53,10 @@ final class ShelfLaunchLatencyTests: XCTestCase {
             XCTAssertTrue(portal.launchDepartureActive)
             try await Task.sleep(nanoseconds:delay)
             launcher.completions.first?(NSError(domain:"test",code:1,userInfo:[NSLocalizedDescriptionKey:"fixture failure"]))
-            XCTAssertTrue(portal.intent.wantsVisible); XCTAssertTrue(portal.panel!.isVisible)
-            XCTAssertFalse(portal.launchDepartureActive)
-            XCTAssertTrue(portal.canvas!.errorLabel.stringValue.contains("fixture failure"))
-            XCTAssertNil(portal.canvas!.layer?.mask)
+            XCTAssertFalse(portal.intent.wantsVisible)
+            XCTAssertFalse(portal.canvas!.errorLabel.stringValue.contains("fixture failure"))
             try await Task.sleep(nanoseconds:350_000_000)
-            XCTAssertTrue(portal.panel!.isVisible,"Cancelled exit cannot close recovered panel")
+            XCTAssertFalse(portal.panel!.isVisible,"A failed app launch must not reopen App Panel")
             try await portal.stop()
         }
     }
@@ -73,7 +71,7 @@ final class ShelfLaunchLatencyTests: XCTestCase {
         XCTAssertFalse(portal.panel!.isVisible); XCTAssertFalse(portal.launchDepartureActive)
         XCTAssertEqual(launcher.completions.count,1)
         launcher.completions.first?(NSError(domain:"test",code:1))
-        XCTAssertTrue(portal.panel!.isVisible); XCTAssertTrue(portal.intent.wantsVisible)
+        XCTAssertFalse(portal.panel!.isVisible); XCTAssertFalse(portal.intent.wantsVisible)
         try await portal.stop()
     }
     @MainActor func testInterruptedCrossSpaceDepartureCannotLaunchLater() async throws {

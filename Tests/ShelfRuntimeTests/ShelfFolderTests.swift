@@ -23,6 +23,37 @@ final class ShelfFolderTests: XCTestCase {
             XCTAssertEqual(tile.target(at:NSPoint(x:last.midX,y:last.midY)),"folder:f")
         }
     }
+    @MainActor func testFolderOwnsCanvasAndRestoresRootHeaderWithoutMovingIt() throws {
+        _ = NSApplication.shared
+        for mode in [ShelfBrowseMode.custom,.categories] {
+            let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+            let panel = ShelfPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
+            panel.contentView = canvas
+            defer { panel.makeFirstResponder(nil); panel.contentView = nil }
+            canvas.configureBrowse(mode:mode,size:.nine,alphabet:false)
+            let roots = [ShelfTileContent(id:"folder:f",name:"F",detail:"",folder:true,available:true,category:mode == .categories)]
+            let apps = [ShelfTileContent(id:"app",name:"App",detail:"",folder:false,available:true)]
+            canvas.project(roots,scope:nil,title:"",searching:false,selection:nil)
+            let search = try XCTUnwrap(canvas.searchSurface)
+            let originalSearch = search.frame, originalModes = canvas.modePicker.frame
+            for _ in 0..<3 {
+                canvas.project(apps,scope:"folder:f",title:"F",searching:false,selection:nil)
+                XCTAssertTrue(search.isHidden); XCTAssertTrue(canvas.search.isHidden)
+                XCTAssertTrue(canvas.settingsButton.isHidden); XCTAssertTrue(canvas.modePicker.isHidden)
+                XCTAssertTrue(canvas.densityPicker.isHidden); XCTAssertTrue(canvas.letterButton.isHidden)
+                XCTAssertFalse(canvas.heading.isHidden); XCTAssertFalse(canvas.folderSurface.isHidden)
+                XCTAssertEqual(canvas.folderSurface.frame.midY,canvas.bounds.midY,accuracy:0.01)
+                panel.makeFirstResponder(canvas.collection)
+                canvas.focusSearch()
+                XCTAssertTrue(panel.firstResponder === canvas.collection,"Hidden search must not take keyboard focus")
+                canvas.project(roots,scope:nil,title:"",searching:false,selection:nil)
+                XCTAssertFalse(search.isHidden); XCTAssertFalse(canvas.search.isHidden)
+                XCTAssertFalse(canvas.settingsButton.isHidden); XCTAssertFalse(canvas.modePicker.isHidden)
+                XCTAssertEqual(search.frame,originalSearch); XCTAssertEqual(canvas.modePicker.frame,originalModes)
+                XCTAssertEqual(canvas.densityPicker.isHidden,mode != .categories)
+            }
+        }
+    }
     @MainActor func testFolderCloseReversesOpeningAndFinishesBeforeProjectionChanges() async throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
@@ -36,6 +67,10 @@ final class ShelfFolderTests: XCTestCase {
         var completed = false
         canvas.animateFolderClose { completed = true; canvas.project(items,scope:nil,title:"",searching:false,selection:nil) }
         XCTAssertEqual(canvas.scope,"folder:f");XCTAssertTrue(canvas.closingFolder);XCTAssertFalse(completed)
+        XCTAssertFalse(canvas.modePicker.isHidden,"Header returns while the folder is retreating")
+        let headerFade = try XCTUnwrap(canvas.modePicker.layer?.animation(forKey:"shelf-header-return") as? CABasicAnimation)
+        XCTAssertEqual(headerFade.fromValue as? Float,0); XCTAssertEqual(headerFade.toValue as? Float,1)
+        XCTAssertEqual(headerFade.duration,opening.duration)
         let closing = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform") as? CAAnimationGroup)
         XCTAssertEqual(opening.duration,closing.duration)
         for index in 1...2 {
@@ -50,6 +85,8 @@ final class ShelfFolderTests: XCTestCase {
         try await Task.sleep(nanoseconds:450_000_000)
         XCTAssertTrue(completed);XCTAssertNil(canvas.scope);XCTAssertFalse(canvas.contentMotionActive)
         XCTAssertNil(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform"))
+        XCTAssertFalse(canvas.modePicker.isHidden)
+        XCTAssertNil(canvas.modePicker.layer?.animation(forKey:"shelf-header-return"))
     }
     @MainActor func testCancelledCloseCannotApplyStaleRootProjection() async throws {
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
@@ -60,6 +97,8 @@ final class ShelfFolderTests: XCTestCase {
         canvas.cancelContentMotion()
         try await Task.sleep(nanoseconds:450_000_000)
         XCTAssertFalse(completed);XCTAssertFalse(canvas.closingFolder)
+        XCTAssertTrue(canvas.modePicker.isHidden,"Cancelling a close must restore the folder-only state")
+        XCTAssertNil(canvas.modePicker.layer?.animation(forKey:"shelf-header-return"))
     }
     @MainActor func testPortalLoadsNineSmallPreviewsAndClosesToRootAfterAnimation() async throws {
         _ = NSApplication.shared

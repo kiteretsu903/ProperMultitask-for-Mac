@@ -42,14 +42,14 @@ final class ShelfSearchSettingsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(rect.minX,canvas.search.searchButtonBounds.maxX)
         XCTAssertLessThanOrEqual(rect.maxX,canvas.search.cancelButtonBounds.minX)
     }
-    @MainActor func testSettingsControlSitsBesideSearchAndInvokesExistingAction() {
+    @MainActor func testSettingsControlSitsAfterSearchAndInvokesExistingAction() {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 1000,height: 720))
         var opened = 0; canvas.openSettings = { opened += 1 }
         canvas.layoutSubtreeIfNeeded()
         let searchFrame = canvas.searchSurface?.frame ?? canvas.search.frame
-        XCTAssertEqual(searchFrame.midX,canvas.bounds.midX)
-        XCTAssertEqual(canvas.settingsButton.frame.minX,searchFrame.maxX+8)
+        XCTAssertEqual(canvas.settingsButton.frame.minX,searchFrame.maxX+10)
+        XCTAssertLessThan(canvas.settingsButton.frame.maxX,canvas.modePicker.frame.minX)
         XCTAssertEqual(canvas.settingsButton.frame.midY,searchFrame.midY)
         XCTAssertTrue(canvas.bounds.contains(canvas.settingsButton.frame))
         canvas.settingsButton.performClick(nil)

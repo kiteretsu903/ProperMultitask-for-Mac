@@ -72,12 +72,76 @@ final class ShelfRemoveButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let circle = bounds.insetBy(dx: 2,dy: 2)
-        (kind == .storeReceipt ? NSColor(calibratedWhite: 0.22,alpha: 0.96) : NSColor.systemOrange).setFill()
+        (kind == .storeReceipt ? NSColor(calibratedWhite:0.84,alpha:0.96) : NSColor(calibratedRed:0.80,green:0.73,blue:0.61,alpha:0.96)).setFill()
         NSBezierPath(ovalIn: circle).fill()
-        (kind == .storeReceipt ? NSColor.white : NSColor.black.withAlphaComponent(0.8)).setStroke()
+        NSColor(calibratedWhite:0.18,alpha:1).setStroke()
         let cross = NSBezierPath(); cross.lineWidth = 1.8; cross.lineCapStyle = .round
         let radius: CGFloat = isHighlighted ? 2.6 : 3.1
         cross.move(to: NSPoint(x: bounds.midX-radius,y: bounds.midY-radius)); cross.line(to: NSPoint(x: bounds.midX+radius,y: bounds.midY+radius))
         cross.move(to: NSPoint(x: bounds.midX-radius,y: bounds.midY+radius)); cross.line(to: NSPoint(x: bounds.midX+radius,y: bounds.midY-radius)); cross.stroke()
+    }
+}
+
+/// The exact deletion target is available without dominating the confirmation.
+final class ShelfRemovalDetails: NSView {
+    private let toggle = NSButton(title:"Show details",target:nil,action:nil)
+    private let detail: NSTextField
+    var resized: (() -> Void)?
+    init(path:String,otherCopies:Bool) {
+        detail = NSTextField(wrappingLabelWithString:path + (otherCopies ? "\nOther installed copies will be kept." : ""))
+        super.init(frame:NSRect(x:0,y:0,width:300,height:24))
+        toggle.isBordered = false; toggle.alignment = .left; toggle.font = .systemFont(ofSize:11)
+        toggle.target = self; toggle.action = #selector(expand)
+        toggle.setAccessibilityIdentifier("shelf-removal-details")
+        detail.font = .systemFont(ofSize:11); detail.textColor = .secondaryLabelColor; detail.isSelectable = true; detail.isHidden = true
+        addSubview(toggle); addSubview(detail); layout()
+    }
+    required init?(coder:NSCoder) { fatalError() }
+    @objc private func expand() {
+        detail.isHidden.toggle(); toggle.title = detail.isHidden ? "Show details" : "Hide details"
+        let height = ceil(detail.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:bounds.width,height:1000)).height ?? 16)
+        frame.size.height = detail.isHidden ? 24 : max(16,height)+28
+        needsLayout = true; layoutSubtreeIfNeeded(); resized?()
+    }
+    override func layout() {
+        super.layout(); toggle.frame = NSRect(x:0,y:bounds.height-24,width:bounds.width,height:24)
+        detail.frame = NSRect(x:0,y:0,width:bounds.width,height:max(0,bounds.height-28))
+    }
+}
+
+
+/// Keep native alert controls without a sheet's rectangular parent-window dimmer
+/// or a blocking modal loop that would stall asynchronous application shutdown.
+@MainActor final class ShelfRemovalConfirmation: NSObject {
+    let alert: NSAlert
+    private weak var parent: NSWindow?
+    private var completion: ((NSApplication.ModalResponse) -> Void)?
+    init(alert:NSAlert,parent:NSWindow,completion:@escaping (NSApplication.ModalResponse) -> Void) {
+        self.alert = alert; self.parent = parent; self.completion = completion
+        super.init()
+    }
+    func layout() {
+        alert.layout()
+        for button in alert.buttons { button.target = self; button.action = #selector(respond(_:)) }
+        if let parent {
+            let window = alert.window
+            window.level = parent.level
+            window.setFrameOrigin(NSPoint(x:parent.frame.midX-window.frame.width/2,y:parent.frame.midY-window.frame.height/2))
+        }
+    }
+    func present() {
+        guard completion != nil, let parent else { cancel(); return }
+        layout()
+        let window = alert.window
+        parent.addChildWindow(window,ordered:.above)
+        NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
+    }
+    @objc private func respond(_ button:NSButton) { finish(button === alert.buttons.first ? .alertFirstButtonReturn : .alertSecondButtonReturn) }
+    func cancel() { finish(.cancel) }
+    private func finish(_ response:NSApplication.ModalResponse) {
+        guard let done = completion else { return }; completion = nil
+        parent?.removeChildWindow(alert.window); alert.window.orderOut(nil)
+        if NSApp.isActive { parent?.makeKey() }
+        done(response)
     }
 }

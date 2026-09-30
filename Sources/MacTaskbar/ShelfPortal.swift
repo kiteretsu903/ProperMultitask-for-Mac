@@ -23,6 +23,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var catalogue: [ShelfApplication] = []
     private(set) var browsePreferences: ShelfBrowsePreferences
     private var librarySnapshot: ShelfArrangement?
+    private var librarySnapshotGrid: (columns:Int,rows:Int)?
     private var cachedSections: [(letter:String,apps:[ShelfApplication])]?
     private var alphabetSections: [(letter:String,apps:[ShelfApplication])] {
         if let cachedSections { return cachedSections }
@@ -45,6 +46,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var saveError: String?
     private var launchError: String?
     private var removalAlert: NSAlert?
+    private var removalConfirmation: ShelfRemovalConfirmation?
     private var removingApp = false
     private let requiresSpaceSwitch: (URL) -> Bool
     private let applicationLauncher: (URL, @escaping @MainActor (Error?) -> Void) -> Void
@@ -267,8 +269,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func browsing() -> ShelfArrangement {
         if browsePreferences.mode == .categories {
-            if let librarySnapshot { return librarySnapshot }
-            let tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize)
+            let dimensions = canvas?.categoryGridDimensions ?? (columns:10,rows:6)
+            if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
+            var tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize,order:browsePreferences.categoryOrder)
+            tree.positions = browsePreferences.categoryPlacement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows)
+            librarySnapshotGrid = dimensions
             librarySnapshot = tree
             return tree
         }
@@ -306,7 +311,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func setCategorySize(_ size:ShelfFolderSize) {
         guard size != .small, size != browsePreferences.categorySize, intent.drag == nil else { return }
         cancelNavigation(); browsePreferences.categorySize = size; librarySnapshot = nil
-        saveBrowsePreferences(); project(); canvas?.animateBrowseChange()
+        saveBrowsePreferences(); project(animateCategoryDensity:true)
     }
     func toggleAlphabet() {
         guard browsePreferences.mode == .list, intent.query.isEmpty, canvas?.composing != true else { return }
@@ -324,6 +329,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         intent.toggle(display: id); opener = anchor; currentStyle = style
+        if !intent.wantsVisible { canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion() }
         if intent.wantsVisible { alphabetPresented = false }
         if intent.wantsVisible {
             // A native warp failure belongs to that window session. A fresh
@@ -465,6 +471,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.dragValid = { [weak self] id,nonce in self?.dragID == id && self?.intent.drag == nonce }
         c.commitSpatialDrop = { [weak self] id,positions,columns,rows in
             guard let self, self.intent.drag != nil, self.dragID == id, self.intent.folder == nil, !self.dragCommitted else { return false }
+            if self.browsePreferences.mode == .categories {
+                let result = self.reorderCategories(positions,columns:columns,rows:rows)
+                if result { self.dragCommitted = true }
+                return result
+            }
             let unchanged = self.browsing().positions == positions
             let result = unchanged || self.change(.placeRoot(positions,columns:columns,rows:rows))
             if result { self.dragCommitted = true }; return result
@@ -519,7 +530,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if launchDepartureActive && !immediate { return }
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
         canvas?.setEditingApps(false)
-        if let alert = removalAlert { panel?.endSheet(alert.window,returnCode: .cancel) }
+        canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
+        removalConfirmation?.cancel()
         canvas?.cancelRename(); renameID = nil
         queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
@@ -869,7 +881,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelNavigation(); canvas?.clearDrop(); artwork.hide()
         flushDiagnostics()
     }
-    private func project() {
+    private func project(animateCategoryDensity: Bool = false) {
         guard let canvas else { return }
         projectingView = true
         let restoreY = listScroll
@@ -916,7 +928,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 apps[id].flatMap { artwork.image(artwork.key($0,scale: scale)) } ?? ShelfTileContent.placeholder
             }
         }
-        canvas.project(projected,scope: intent.folder,title: intent.folder.flatMap { tree.folders[$0]?.name } ?? "",searching: !intent.query.isEmpty,selection: intent.focus)
+        canvas.project(projected,scope: intent.folder,title: intent.folder.flatMap { tree.folders[$0]?.name } ?? "",searching: !intent.query.isEmpty,selection: intent.focus,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
         syncNavigation()
         if canvas.verticalList { canvas.restoreListScroll(restoreY) }
@@ -1007,6 +1019,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func navigate(_ page: Int) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
+        if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gesturePrimed = false; acceptsMomentum = false
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
         pageMotion?.bounds = nil
@@ -1099,6 +1112,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let id = canvas.selected { activate(id) }
     }
     private func activate(_ id: String) {
+        guard removalAlert == nil else { return }
         guard intent.wantsVisible, canvas?.search.stringValue == intent.query else { return }
         if browsePreferences.mode == .list, intent.query.isEmpty {
             if id.hasPrefix("section:") { toggleAlphabet(); return }
@@ -1111,6 +1125,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let tree = browsing()
         if tree.folders[id] != nil {
+            if browsePreferences.mode == .categories { canvas?.setEditingApps(false) }
             interruptPagePlayback()
             let anchor = canvas?.folderAnchor(id)
             let drag = intent.drag; intent.focus = id
@@ -1119,7 +1134,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             project(); canvas?.animateScopeChange(anchor: anchor); canvas?.window?.makeFirstResponder(canvas?.collection); return
         }
         guard canvas?.editingApps != true, !removingApp else { return }
-        let snapshot = intent
         guard let app = apps[id], intent.beginLaunch() != nil else { return }
         let crossSpace = requiresSpaceSwitch(app.url)
         recordEvent("launchCommitted",details:["crossSpace":crossSpace])
@@ -1129,17 +1143,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                   self.intent.presentationEpoch == epoch, !self.intent.wantsVisible else { return }
             self.recordEvent("launchRequested",details:["crossSpace":crossSpace,"panelVisible":self.panel?.isVisible ?? false])
             self.applicationLauncher(app.url) { [weak self] error in
-                guard let self, let error,
-                      self.intent.restoreFailedLaunch(snapshot,epoch:epoch) else { return }
-                self.revealHost?.cancelDeparture(); self.launchDepartureActive = false
-                self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
-                self.launchError = "Could not open \(app.name): \(error.localizedDescription)"
-                self.canvas?.search.stringValue = snapshot.query
-                self.project(); self.revealProgress = 1; self.settleReveal()
-                self.revealHost?.setHeaderVisible(true,duration:0.12)
-                self.panel?.orderFrontRegardless(); self.panel?.makeKey()
-                self.installVisibleSession(); self.publishPresence(); self.updateError()
-                self.recordEvent("launchFailedRecovered")
+                guard let self, let error else { return }
+                self.recordEvent("launchFailed",details:["app":app.id,"error":error.localizedDescription])
             }
         }
         // Only a known cross-Space target waits: finish a 2x departure and hide
@@ -1172,11 +1177,28 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     private func beginDrag(_ id: String) -> UUID? {
-        guard browsePreferences.mode == .custom, loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
+        let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing().folders[id] != nil
+        guard browsePreferences.mode == .custom || categoryCard, loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
-        dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus); return nonce
+        dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus)
+        recordEvent("dragStarted",details:["id":id,"mode":browsePreferences.mode.rawValue]); return nonce
+    }
+    @discardableResult func reorderCategories(_ positions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
+        guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
+        let tree = browsing()
+        guard Set(positions.keys) == Set(tree.root), columns >= 2, rows >= 2 else { return false }
+        let grid = ShelfGrid(spans:tree.root.map { _ in 2 },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
+        guard zip(tree.root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { return false }
+        browsePreferences.categoryOrder = tree.root.sorted { a,b in
+            let x = positions[a]!, y = positions[b]!
+            return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
+        }
+        browsePreferences.categoryPlacement = ShelfCategoryPlacement(columns:columns,rows:rows,positions:positions)
+        librarySnapshot = nil; saveBrowsePreferences()
+        if intent.drag == nil { project() }
+        return true
     }
     private func dragBack() {
         guard let nonce = intent.drag else { return }; cancelNavigation(); intent.back(); intent.drag = nonce; project()
@@ -1184,6 +1206,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
         interruptPagePlayback(); gestureToken = nil
+        recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }
         if dragCommitted { intent.focus = dragID }
@@ -1271,19 +1294,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let alert = NSAlert()
         alert.messageText = "Move “\(app.name)” to the Trash?"
-        let caution = target.kind == .storeReceipt
-            ? "The application will be moved to the Trash. Its documents and support files are not removed."
-            : "Only the application will be moved to the Trash. Settings, caches and background components may remain. If the app has its own uninstaller, use that for complete removal."
-        alert.informativeText = caution + (running.isEmpty ? "" : "\n\nThe app must quit first. You may be asked to save your work.") +
-            "\n\nApplication: " + target.url.path + (app.alternatives.isEmpty ? "" : "\nOther installed copies will be kept.")
-        alert.alertStyle = target.kind == .storeReceipt ? .informational : .warning
-        alert.addButton(withTitle: running.isEmpty ? "Move to Trash" : "Quit and Move to Trash")
+        alert.icon = NSWorkspace.shared.icon(forFile:target.url.path)
+        alert.informativeText = (target.kind == .storeReceipt ? "Documents and support files will be kept." : "Support files and background components may remain.") + (running.isEmpty ? "" : "\nThe app will quit first.")
+        let details = ShelfRemovalDetails(path:target.url.path,otherCopies:!app.alternatives.isEmpty)
+        alert.accessoryView = details
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Move to Trash")
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].hasDestructiveAction = true
         removalAlert = alert
-        alert.beginSheetModal(for: panel) { [weak self] response in
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
-            self.removalAlert = nil
+            self.removalAlert = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
             guard response == .alertFirstButtonReturn else { return }
             self.removingApp = true
             Task { @MainActor [weak self] in
@@ -1308,13 +1330,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.updateError()
             }
         }
+        // Native sheet dimming includes the transparent animation padding of
+        // this window. Use the native modal alert with a canvas-bounded scrim.
+        alert.window.appearance = panel.appearance
+        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:panel,completion:finish)
+        details.resized = { [weak confirmation] in confirmation?.layout() }
+        removalConfirmation = confirmation; canvas?.setModalDimmed(true)
+        confirmation.present()
     }
     private func contextMenu(_ id: String) -> NSMenu {
         let menu = NSMenu(), tree = browsing()
         if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
         menu.addItem(shelfAction(tree.folders[id] == nil ? "Open" : "Open Folder") { [weak self] in self?.activate(id) })
         guard loaded, loadError == nil, saveError == nil else { return menu }
-        menu.addItem(shelfAction("Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) })
+        menu.addItem(shelfAction(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) })
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
             menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
         }

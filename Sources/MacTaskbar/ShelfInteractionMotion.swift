@@ -37,8 +37,28 @@ import AppKit
     private var small = false
     private var art = CGRect.zero
     init() { root.addSublayer(plate); root.masksToBounds = false }
-    func configure(tile: ShelfTile) {
+    private struct PreviewLayer { let icon: CALayer; let shade: CALayer }
+    private var categoryIdentity: String?
+    private var iconIDs: [String] = []
+    private var retired: [String:PreviewLayer] = [:]
+    private var retireWork: DispatchWorkItem?
+    private var overflowCenter = CGPoint.zero
+    static let previewDuration: Double = 0.30
+    private func movePreview(_ layer: CALayer, position: CGPoint, size: CGSize, opacity: Float) {
+        let move = CABasicAnimation(keyPath:"position"); move.fromValue = NSValue(point:position); move.toValue = NSValue(point:layer.position)
+        let resize = CABasicAnimation(keyPath:"bounds.size"); resize.fromValue = NSValue(size:size); resize.toValue = NSValue(size:layer.bounds.size)
+        let fade = CABasicAnimation(keyPath:"opacity"); fade.fromValue = opacity; fade.toValue = layer.opacity
+        let group = CAAnimationGroup(); group.animations = ShelfInteractionMotion.reduced ? [fade] : [move,resize,fade]
+        group.duration = ShelfInteractionMotion.reduced ? 0.10 : Self.previewDuration
+        group.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        layer.add(group,forKey:"shelf-category-preview")
+    }
+    func configure(tile: ShelfTile, animatePreviewLayout: Bool = false) {
         guard let item = tile.content else { return }
+        let reuse = item.category && categoryIdentity == item.id
+        let animate = reuse && animatePreviewLayout
+        let previous = reuse ? Dictionary(uniqueKeysWithValues:icons.indices.map { (iconIDs[$0],PreviewLayer(icon:icons[$0],shade:shades[$0])) }) : [:]
+        let oldOverflow = overflowCenter
         CATransaction.begin(); CATransaction.setDisableActions(true)
         root.frame = tile.bounds; root.isHidden = item.presentation == .letterHeader || item.presentation == .letterChoice; folder = item.folder; small = item.size == .small; art = tile.artworkFrame
         plate.path = tile.folderOutline(in:tile.visibleArtworkFrame).copy()
@@ -46,10 +66,22 @@ import AppKit
         plate.fillColor = (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? NSColor.controlBackgroundColor : NSColor.white.withAlphaComponent(dark ? 0.16 : 0.43)).cgColor
         plate.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.28).cgColor; plate.lineWidth = 0.5
         plate.opacity = folder ? 1 : 0
-        icons.forEach { $0.removeFromSuperlayer() }; icons = []; shades = []; frames = []
+        if !reuse {
+            retireWork?.cancel(); retireWork = nil
+            icons.forEach { $0.removeFromSuperlayer() }; retired.values.forEach { $0.icon.removeFromSuperlayer() }; retired.removeAll()
+        }
+        icons = []; shades = []; frames = []; iconIDs = []
+        categoryIdentity = item.category ? item.id : nil
+        let overflow = tile.previewFrame(max(0,item.size.rawValue*item.size.rawValue-1))
+        overflowCenter = CGPoint(x:overflow.midX,y:overflow.midY)
         let count = item.folder ? min(item.artwork.count,item.size == .small ? 9 : item.size.rawValue*item.size.rawValue+3) : 1
         for i in 0..<count {
-            let icon = CALayer(), shade = CALayer(), mask = CALayer()
+            let id = item.previewIDs.indices.contains(i) ? item.previewIDs[i] : "slot:\(i)"
+            let existing = previous[id] ?? retired.removeValue(forKey:id)
+            let icon = existing?.icon ?? CALayer(), shade = existing?.shade ?? CALayer()
+            let displayed = icon.presentation()
+            let startPosition = displayed?.position ?? icon.position, startSize = displayed?.bounds.size ?? icon.bounds.size
+            let startOpacity = displayed?.opacity ?? icon.opacity
             let image = item.artwork.indices.contains(i) ? item.artwork[i] : ShelfTileContent.placeholder
             let body: CGRect
             if !folder { body = art }
@@ -59,20 +91,42 @@ import AppKit
                 body = rect.insetBy(dx:-rect.width*100/824,dy:-rect.height*100/824)
             }
             icon.frame = body; icon.contents = image; icon.contentsGravity = .resizeAspect
-            if image === ShelfTileContent.placeholder {
-                icon.backgroundColor = NSColor.quaternaryLabelColor.cgColor; icon.cornerRadius = min(body.width,body.height)*0.2
-            }
+            icon.backgroundColor = image === ShelfTileContent.placeholder ? NSColor.quaternaryLabelColor.cgColor : nil
+            icon.cornerRadius = image === ShelfTileContent.placeholder ? min(body.width,body.height)*0.2 : 0
             icon.opacity = item.available || folder ? 1 : 0.45
             shade.frame = icon.bounds; shade.backgroundColor = NSColor.black.cgColor; shade.opacity = 0
+            let mask = shade.mask ?? CALayer()
             mask.frame = shade.bounds; mask.contents = image; mask.contentsGravity = .resizeAspect
-            shade.mask = mask; icon.addSublayer(shade); root.addSublayer(icon)
-            icons.append(icon); shades.append(shade); frames.append(body)
+            shade.mask = mask; if shade.superlayer == nil { icon.addSublayer(shade) }; root.addSublayer(icon)
+            icons.append(icon); shades.append(shade); frames.append(body); iconIDs.append(id)
+            if animate {
+                movePreview(icon,position:existing == nil ? oldOverflow : startPosition,
+                            size:existing == nil ? CGSize(width:body.width*0.55,height:body.height*0.55) : startSize,
+                            opacity:existing == nil ? 0 : startOpacity)
+            }
+        }
+        for (id,preview) in previous where !iconIDs.contains(id) {
+            if animate {
+                let layer = preview.icon, displayed = layer.presentation()
+                let position = displayed?.position ?? layer.position, size = displayed?.bounds.size ?? layer.bounds.size
+                let opacity = displayed?.opacity ?? layer.opacity
+                layer.position = overflowCenter; layer.bounds.size = CGSize(width:size.width*0.55,height:size.height*0.55); layer.opacity = 0
+                movePreview(layer,position:position,size:size,opacity:opacity); retired[id] = preview
+            } else { preview.icon.removeFromSuperlayer() }
+        }
+        if !retired.isEmpty {
+            retireWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.retired.values.forEach { $0.icon.removeFromSuperlayer() }; self.retired.removeAll(); self.retireWork = nil
+            }
+            retireWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+Self.previewDuration+0.05,execute:work)
         }
         if folder && !small && !item.category && item.artwork.count <= item.size.rawValue*item.size.rawValue-1 {
             let icon = CALayer(), rect = tile.previewFrame(item.size.rawValue*item.size.rawValue-1)
             icon.frame = rect.insetBy(dx:rect.width*0.28,dy:rect.height*0.28)
             icon.contents = NSImage(systemSymbolName:"square.grid.2x2.fill",accessibilityDescription:nil)?.withSymbolConfiguration(.init(paletteColors:[dark ? NSColor.white.withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.7)]))
-            root.addSublayer(icon); icons.append(icon); shades.append(CALayer()); frames.append(icon.frame)
+            root.addSublayer(icon); icons.append(icon); shades.append(CALayer()); frames.append(icon.frame); iconIDs.append("entrance")
         }
         CATransaction.commit()
     }
@@ -116,15 +170,15 @@ import AppKit
         let seed = id.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
         let phase = Double(seed % 997) / 997 * 2 * Double.pi
         let duration = 3.1 + Double((seed >> 10) % 101) / 160
-        let amplitude = 0.015 + Double((seed >> 18) % 101) / 25_000
+        let amplitude = 0.0225 + Double((seed >> 18) % 101) / 16_667
         let count = 120
         var rotations = [Double](), xs = [Double](), ys = [Double]()
         for i in 0...count {
             let t = Double(i) / Double(count) * 2 * Double.pi
             let envelope = 0.8 + 0.2 * sin(t + phase)
             rotations.append(amplitude * envelope * (sin(9*t + phase) + 0.13*sin(17*t - phase)))
-            xs.append(0.22 * sin(7*t + phase))
-            ys.append(0.16 * sin(11*t - phase))
+            xs.append(0.33 * sin(7*t + phase))
+            ys.append(0.24 * sin(11*t - phase))
         }
         func motion(_ key: String, _ values: [Double]) -> CAKeyframeAnimation {
             let animation = CAKeyframeAnimation(keyPath: key)
