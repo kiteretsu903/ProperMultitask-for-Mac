@@ -238,9 +238,10 @@ final class ShelfPageLayout: NSCollectionViewLayout {
 }
 
 final class ShelfScrollView: NSScrollView {
-    // Reject NSCollectionView's automatic scroller setup before it changes the
+    // The letter index is the visible list navigation; native wheel scrolling
+    // stays enabled without a scrollbar. Reject automatic scroller setup before it changes the
     // clip geometry. Toggling scrollers during layout resets horizontal paging.
-    override var hasVerticalScroller: Bool { get { super.hasVerticalScroller } set { super.hasVerticalScroller = canvas?.verticalList == true && newValue } }
+    override var hasVerticalScroller: Bool { get { super.hasVerticalScroller } set { super.hasVerticalScroller = false } }
     override var hasHorizontalScroller: Bool { get { super.hasHorizontalScroller } set { super.hasHorizontalScroller = false } }
     weak var canvas: ShelfCanvas?
     override func scrollWheel(with event: NSEvent) { if canvas?.verticalList == true { canvas?.cancelLetterJumpMotion(); super.scrollWheel(with:event) } else { canvas?.wheel(event) } }
@@ -399,11 +400,7 @@ final class ShelfTile: NSView {
         let art = artworkFrame
         let small = content?.size == .small
         let previewCount = max(content?.previewIDs.count ?? 0,content?.artwork.count ?? 0)
-        let dimension = small && previewCount > 0 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
-        if small && previewCount == 1 {
-            let side = min(art.width,art.height)*0.68
-            return NSRect(x:art.midX-side/2,y:art.midY-side/2,width:side,height:side)
-        }
+        let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
         let n = CGFloat(small ? dimension : (content?.size.rawValue ?? 2))
         let inset = min(art.width,art.height)*(small ? 0.15 : 0.085), gap = min(art.width,art.height)*(small ? 0.07 : 0.055)
         let width = (art.width-2*inset-(n-1)*gap)/n, height = (art.height-2*inset-(n-1)*gap)/n
@@ -970,7 +967,7 @@ final class ShelfCell: NSCollectionViewItem {
             : rootContentFrame
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.verticalList = verticalList
-        scroll.hasVerticalScroller = verticalList
+        scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = verticalList ? .automatic : .none
         pageLayout.horizontalInset = folderPresented ? 16 : 24
         pageLayout.width = scroll.bounds.width; pageLayout.height = scroll.bounds.height

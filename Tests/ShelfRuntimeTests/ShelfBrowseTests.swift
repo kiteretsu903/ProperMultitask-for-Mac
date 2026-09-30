@@ -131,11 +131,17 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
         XCTAssertFalse(canvas.modePicker.isHidden); XCTAssertEqual(search.frame,resting)
         let tile = ShelfTile(frame:NSRect(x:0,y:0,width:120,height:120))
-        tile.content = ShelfTileContent(id:"folder",name:"F",detail:"",folder:true,available:true,previewIDs:["app"])
-        let frame = tile.previewFrame(0)
-        XCTAssertEqual(frame.midX,tile.artworkFrame.midX,accuracy:0.01)
-        XCTAssertEqual(frame.midY,tile.artworkFrame.midY,accuracy:0.01)
-        XCTAssertGreaterThan(frame.width,tile.artworkFrame.width*0.6)
+        for size in [ShelfFolderSize.small,.four,.nine] {
+            tile.content = ShelfTileContent(id:"folder",name:"F",detail:"",folder:true,available:true,size:size)
+            let firstSlot = tile.previewFrame(0)
+            tile.content?.previewIDs = ["app"]
+            tile.content?.artwork = [ShelfTileContent.placeholder]
+            let frame = tile.previewFrame(0)
+            XCTAssertEqual(frame,firstSlot,"A single app stays in the first grid slot")
+            XCTAssertLessThan(frame.midX,tile.artworkFrame.midX)
+            XCTAssertLessThan(frame.midY,tile.artworkFrame.midY)
+            XCTAssertLessThan(frame.width,tile.artworkFrame.width*0.5)
+        }
     }
     func testCategoryOrderMigratesOldPreferencesAndKeepsNewCategories() throws {
         let prefs = try JSONDecoder().decode(ShelfBrowsePreferences.self,from:Data("{\"mode\":\"categories\",\"categorySize\":3}".utf8))
