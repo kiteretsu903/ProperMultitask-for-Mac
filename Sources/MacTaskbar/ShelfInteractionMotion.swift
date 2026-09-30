@@ -66,7 +66,7 @@ import AppKit
         plate.fillColor = (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? NSColor.controlBackgroundColor : NSColor.white.withAlphaComponent(dark ? 0.16 : 0.43)).cgColor
         plate.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.28).cgColor; plate.lineWidth = 0.5
         tile.updateFolderMaterial()
-        plate.opacity = folder && tile.canvas?.usesLiquidGlass != true ? 1 : 0
+        plate.opacity = folder && tile.canvas?.rendersLiquidGlass != true ? 1 : 0
         if !reuse {
             retireWork?.cancel(); retireWork = nil
             icons.forEach { $0.removeFromSuperlayer() }; retired.values.forEach { $0.icon.removeFromSuperlayer() }; retired.removeAll()
@@ -135,7 +135,7 @@ import AppKit
         guard let item = tile.content else { return }
         let merge = tile.folderTarget && !folder
         tile.updateFolderMaterial()
-        ShelfInteractionMotion.set(plate,"opacity",(folder || merge) && tile.canvas?.usesLiquidGlass != true ? Float(1) : Float(0),animated:animated)
+        ShelfInteractionMotion.set(plate,"opacity",(folder || merge) && tile.canvas?.rendersLiquidGlass != true ? Float(1) : Float(0),animated:animated)
         for i in icons.indices {
             let selected: Bool
             if !folder { selected = tile.pressed }

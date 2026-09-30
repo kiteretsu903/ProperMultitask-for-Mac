@@ -48,7 +48,7 @@ struct TaskbarStyle: Equatable {
         if usesLiquidGlass && followsSystemAppearance { return nil }
         return NSAppearance(named:dark ? .darkAqua : .aqua)
     }
-    var tintColor: NSColor { usesLiquidGlass ? .clear : (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
+    var tintColor: NSColor { (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
     var controlMaterial: NSVisualEffectView.Material? { .hudWindow }
     var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
     var controlTint: NSColor { tintColor }

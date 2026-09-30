@@ -1,7 +1,7 @@
 import AppKit
 import CoreImage
 
-/// The entire plate withdraws into depth as its edges and content diffuse away.
+/// Ordinary foreground diffuses into depth; Glass backgrounds stay live and unfiltered.
 @MainActor final class ShelfLaunchDeparture {
     static let duration: TimeInterval = 0.32 / 1.2
     static let animationKey = "shelf-launch-depth"
@@ -27,11 +27,12 @@ import CoreImage
     }
     private var saved: [SavedLayer] = []
 
-    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, completion: @escaping () -> Void) {
+    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, elapsed: TimeInterval = 0, motionView: ShelfGlassDepartureSurface? = nil, completion: @escaping () -> Void) {
         self.canvas = canvas; window = canvas.window; hadShadow = canvas.window?.hasShadow ?? false
-        guard let surface = canvas.layer else { completion(); return }
+        let plane: NSView = motionView?.foreground ?? canvas
+        guard let surface = plane.layer else { completion(); return }
         let rate = max(1,speed)
-        let totalDuration = (reduced ? 0.10 : Self.duration) / rate
+        let totalDuration = max(0.05,(reduced ? 0.10 : Self.duration) / rate-elapsed)
         let prelude = min(lead,totalDuration*0.3)
         let duration = totalDuration-prelude
         headerLead = prelude
@@ -42,10 +43,28 @@ import CoreImage
                 completion()
             }
         }
-        remember(canvas,layer:surface)
+        remember(plane,layer:surface)
+        if let motionView, let backing = motionView.material.layer {
+            remember(motionView.material,layer:backing)
+            let poses = [1.0,0.99,0.965,0.94].map {
+                NSValue(caTransform3D:Self.centered(CATransform3DMakeScale($0,$0,1),on:backing))
+            }
+            backing.transform = poses.last!.caTransform3DValue; backing.opacity = 0
+            backing.add(group([keyframes("opacity",[1,0.94,0.42,0],duration:duration),keyframes("transform",poses,duration:duration)],duration:duration),forKey:Self.animationKey)
+        }
         surface.removeAnimation(forKey:"shelf-reveal")
         var motions: [CAAnimation] = [keyframes("opacity",[surface.opacity,0.94,0.42,0],duration:duration)]
-        if !reduced {
+        if !reduced && canvas.usesLiquidGlass && motionView == nil {
+            // Core Image filters, feather masks and perspective on a native Glass
+            // ancestor produce a black intermediate backing. Keep its live
+            // backdrop sampling and animate only opacity and a small planar scale.
+            window?.hasShadow = false
+            let poses = [1.0,0.99,0.965,0.94].map {
+                NSValue(caTransform3D:Self.centered(CATransform3DMakeScale($0,$0,1),on:surface))
+            }
+            surface.transform = poses.last!.caTransform3DValue
+            motions.append(keyframes("transform",poses,duration:duration))
+        } else if !reduced {
             window?.hasShadow = false
             if let border = surface.borderColor {
                 let clear = border.copy(alpha:0)!
@@ -55,22 +74,19 @@ import CoreImage
             // One optical center keeps the plate, live material and all controls
             // together. Its boundary defocuses with the content instead of becoming
             // a crisp, shrinking card. No NSView layout changes during departure.
-            let center = CGPoint(x:canvas.bounds.midX,y:canvas.bounds.midY)
-            surface.anchorPoint = CGPoint(x:0.5,y:0.5)
-            surface.position = center
             let poses = [0.0,16,60,120].map { depth -> NSValue in
                 var perspective = CATransform3DIdentity; perspective.m34 = -1/900
-                return NSValue(caTransform3D:CATransform3DTranslate(perspective,0,0,-depth))
+                return NSValue(caTransform3D:Self.centered(CATransform3DTranslate(perspective,0,0,-depth),on:surface))
             }
             surface.transform = poses.last!.caTransform3DValue
             motions.append(keyframes("transform",poses,duration:duration))
             softenBoundary(surface,duration:duration)
-            if installBlur(on:canvas,layer:surface,radius:28) {
+            if installBlur(on:plane,layer:surface,radius:28) {
                 motions.append(keyframes(Self.blurPath,[0,4,16,28],duration:duration))
             }
             // Additional content defocus expands the icon's color footprint while
             // the overall plane recedes. Background and icons remain one exit.
-            for view in [canvas.scroll,canvas.heading] where !view.isHidden {
+            for view in (motionView == nil ? [canvas.scroll,canvas.heading] : []) where !view.isHidden {
                 guard let layer = view.layer else { continue }
                 remember(view,layer:layer)
                 if installBlur(on:view,layer:layer,radius:26) {
@@ -81,6 +97,16 @@ import CoreImage
         surface.opacity = 0
         surface.add(group(motions,duration:duration),forKey:Self.animationKey)
         CATransaction.commit()
+    }
+
+    /// AppKit owns a view-backed layer's anchor and position and can restore them
+    /// during display. Conjugate the pose around its optical center instead of
+    /// changing that geometry; otherwise the snapshot shrinks toward its origin.
+    private static func centered(_ pose: CATransform3D, on layer: CALayer) -> CATransform3D {
+        let x = layer.bounds.width*(0.5-layer.anchorPoint.x)
+        let y = layer.bounds.height*(0.5-layer.anchorPoint.y)
+        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-x,-y,0),pose),
+                                  CATransform3DMakeTranslation(x,y,0))
     }
 
     private func softenBoundary(_ surface: CALayer, duration: TimeInterval) {

@@ -552,7 +552,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else if case .appLaunch = reason {
             let wasAnimating = presentationAnimating
             visibilityTimer?.invalidate(); visibilityTimer = nil
-            if wasAnimating || genieSurface != nil || revealHost?.keepsFlatSurface == true { cancelGenie(); settleReveal() }
+            // A settled Glass Scale already has the correct live backing and geometry.
+            // Rebuilding it here produces a brightness flash before the exit starts.
+            if wasAnimating || genieSurface != nil || (revealHost?.keepsFlatSurface == true && !currentStyle.usesLiquidGlass) { cancelGenie(); settleReveal() }
             runtimeDiagnostics?.beginMotion(["opening":false,"animation":"launch-departure","speed":launchSpeed])
             launchDepartureActive = true
             let epoch = intent.presentationEpoch

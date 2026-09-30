@@ -20,14 +20,14 @@ import TaskbarCore
         model.binding(\Settings.liquidGlassEnabled).wrappedValue = true
         XCTAssertEqual(Settings(suite:suite).renderingMode,.liquidGlass)
         XCTAssertGreaterThan(model.revision,revision)
-        XCTAssertEqual(s.style.tintColor,.clear)
+        XCTAssertEqual(s.style.tintColor.alphaComponent,0.37,accuracy:0.001)
         XCTAssertEqual(s.style.appearance?.name,.aqua)
         XCTAssertEqual(s.shelfAnimation,.scale)
         model.binding(\Settings.theme).wrappedValue = "black"
         XCTAssertEqual(s.style.appearance?.name,.darkAqua); XCTAssertTrue(s.style.dark)
         model.binding(\Settings.theme).wrappedValue = "white"
         XCTAssertEqual(s.style.appearance?.name,.aqua); XCTAssertFalse(s.style.dark)
-        XCTAssertEqual(s.style.tintColor,.clear)
+        XCTAssertEqual(s.style.tintColor.alphaComponent,0.37,accuracy:0.001)
         model.binding(\Settings.theme).wrappedValue = "system"
         XCTAssertNil(s.style.appearance)
         XCTAssertNil(s.defaults.object(forKey:"glassAppearance"))
@@ -115,6 +115,34 @@ import TaskbarCore
             XCTAssertFalse(surface.usesLiquidGlass)
             XCTAssertTrue(descendants(surface).compactMap { $0 as? NSGlassEffectView }.isEmpty)
             XCTAssertEqual(surface.overlay.layer?.preferredDynamicRange,.standard)
+        }
+    }
+
+    func testGlassOverlayStaysBelowForegroundAndRestoresNormalPlacement() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
+        _ = NSApplication.shared
+        let surface = MaterialSurface(frame:NSRect(x:0,y:0,width:164,height:32))
+        let label = NSTextField(labelWithString:"Foreground"); surface.addContent(label)
+        surface.setShape(radius:12)
+        for _ in 0..<3 {
+            surface.renderingMode = .liquidGlass
+            let glass = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+            for alpha in [0.0,0.37,1.0,0.0] {
+                surface.tintColor = NSColor.black.withAlphaComponent(alpha)
+                XCTAssertEqual(surface.overlay.isHidden,alpha == 0)
+                let content = try XCTUnwrap(glass.contentView)
+                XCTAssertTrue(surface.overlay.superview === content)
+                XCTAssertLessThan(try XCTUnwrap(content.subviews.firstIndex(of:surface.overlay)),try XCTUnwrap(content.subviews.firstIndex(of:label)))
+                XCTAssertEqual(label.alphaValue,1)
+                XCTAssertEqual(surface.overlay.layer?.backgroundColor?.alpha,CGFloat(alpha))
+                XCTAssertNil(glass.tintColor,"The slider is an SDR overlay, not native glass tint")
+                XCTAssertEqual(surface.overlay.layer?.preferredDynamicRange,.standard)
+            }
+            surface.tintColor = NSColor.white.withAlphaComponent(0.42)
+            surface.renderingMode = .normal
+            XCTAssertTrue(surface.overlay.superview === surface)
+            XCTAssertFalse(surface.overlay.isHidden)
+            XCTAssertEqual(surface.tintColor.alphaComponent,0.42,accuracy:0.001)
         }
     }
 

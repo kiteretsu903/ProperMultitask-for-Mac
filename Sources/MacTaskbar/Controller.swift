@@ -92,6 +92,7 @@ import TaskbarCore
     var localMouseMonitor: Any?
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
     private var appliedTheme = ""
+    private var appliedOverlayOpacity: Double = 0
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
@@ -125,6 +126,7 @@ import TaskbarCore
     func start() {
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
+        appliedOverlayOpacity = settings.backgroundOpacity
         applyDiagnosticSettings()
         if let runtimeDiagnostics {
             service.incidentDiagnostics = WindowIncidentDiagnostics(directory:stateDirectory.appendingPathComponent("diagnostics/window-captures"),logger:runtimeDiagnostics)
@@ -150,8 +152,10 @@ import TaskbarCore
             guard let self else { return }
             let modeChanged = self.appliedRenderingMode != self.settings.style.renderingMode
             let themeChanged = self.appliedTheme != self.settings.theme
+            let overlayChanged = self.appliedOverlayOpacity != self.settings.backgroundOpacity
             self.appliedRenderingMode = self.settings.style.renderingMode
             self.appliedTheme = self.settings.theme
+            self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.applyDiagnosticSettings()
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.rectangle.refresh(self)
@@ -160,7 +164,7 @@ import TaskbarCore
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
             self.updateFullscreenReveal(renderChanges: false)
-            if modeChanged || themeChanged {
+            if modeChanged || themeChanged || overlayChanged {
                 self.cancelPreviewHover(); self.preview.applyStyle(self.settings.style)
                 // Update inactive desktops and retiring surfaces immediately too;
                 // inventory/layout reconciliation may be deferred during motion.

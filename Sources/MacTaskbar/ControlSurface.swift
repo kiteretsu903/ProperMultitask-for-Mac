@@ -1,7 +1,7 @@
 import AppKit
 
-// Native blur is a passive backing. App-drawn color is a separate, non-vibrant
-// SDR sibling, so material vibrancy cannot alter the configured overlay.
+// Native material is a passive backing. App-drawn color is a separate,
+// non-vibrant SDR view below foreground content.
 private final class PassiveBlurView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -73,7 +73,12 @@ final class MaterialSurface: NSView {
             view.style = .regular
             view.tintColor = nil
             view.clipsToBounds = false
-            if !preservesContentAttachment { view.contentView = content }
+            if !preservesContentAttachment {
+                // Keep the user overlay below foreground content, inside the
+                // native plate so its optical rim remains owned by AppKit.
+                content.addSubview(overlay,positioned:.below,relativeTo:nil)
+                view.contentView = content
+            }
             view.autoresizingMask = [.width,.height]
             view.setAccessibilityElement(false)
             if #available(macOS 27.0, *) { view.effectIsInteractive = interactive }
@@ -82,11 +87,12 @@ final class MaterialSurface: NSView {
         } else {
             if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.contentView = nil }
             glass?.removeFromSuperview(); glass = nil
+            if overlay.superview !== self { addSubview(overlay,positioned:.above,relativeTo:blur) }
             if content.superview !== self { addSubview(content,positioned:.above,relativeTo:overlay) }
         }
         blur.isHidden = !showsBackdrop || usesLiquidGlass
         glass?.isHidden = !showsBackdrop
-        overlay.isHidden = usesLiquidGlass
+        overlay.isHidden = usesLiquidGlass && storedTint.alphaComponent == 0
         // Reapply geometry even when the view's size did not change.
         let radius = maskRadius, continuous = maskContinuous, template = templateMask, fraction = concentricArtworkFraction
         maskSize = .zero
@@ -119,6 +125,7 @@ final class MaterialSurface: NSView {
                                  blue: bounded(rgb.blueComponent),alpha: bounded(rgb.alphaComponent))
             CATransaction.begin(); CATransaction.setDisableActions(true)
             overlay.layer?.backgroundColor = storedTint.cgColor
+            overlay.isHidden = usesLiquidGlass && storedTint.alphaComponent == 0
             CATransaction.commit()
         }
     }

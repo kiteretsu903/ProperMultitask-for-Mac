@@ -473,7 +473,7 @@ final class ShelfTile: NSView {
         updateRemovalControl()
     }
     func updateFolderMaterial() {
-        let visible = canvas?.usesLiquidGlass == true && (content?.folder == true || folderTarget)
+        let visible = canvas?.rendersLiquidGlass == true && (content?.folder == true || folderTarget)
         guard visible else { folderMaterial?.removeFromSuperview(); folderMaterial = nil; return }
         if folderMaterial == nil {
             let surface = FolderGlassSurface()
@@ -1079,6 +1079,13 @@ final class ShelfCell: NSCollectionViewItem {
     }
     private var shelfStyle = TaskbarStyle()
     var usesLiquidGlass: Bool { shelfStyle.usesLiquidGlass }
+    var rendersLiquidGlass: Bool { usesLiquidGlass && !motionMaterialFallback }
+    var motionMaterialFallback = false { didSet { refreshAppearanceColors() } }
+    var motionStyle: TaskbarStyle {
+        var value = shelfStyle
+        value.dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        return value
+    }
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark) {
         let geometryChanged = shelfStyle.usesLiquidGlass != style.usesLiquidGlass
         shelfStyle = style
@@ -1100,18 +1107,26 @@ final class ShelfCell: NSCollectionViewItem {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
-            material.renderingMode = resolved.renderingMode
-            material.tintColor = resolved.tintColor
+            if motionMaterialFallback { resolved.renderingMode = .normal }
+            // Snapshot only foreground counterparts; never recreate the live backing.
+            if !motionMaterialFallback {
+                material.renderingMode = resolved.renderingMode
+                material.tintColor = resolved.tintColor
+            }
             modePicker.renderingMode = resolved.renderingMode
             letterIndex.renderingMode = resolved.renderingMode
             for button in [settingsButton,densityPicker,letterButton,folderSettingsButton] {
                 if #available(macOS 26.0, *) {
                     button.bezelStyle = resolved.usesLiquidGlass ? .glass : .regularSquare
-                    button.borderShape = resolved.usesLiquidGlass ? (button === letterButton ? .capsule : .circle) : .automatic
+                    button.borderShape = usesLiquidGlass ? (button === letterButton ? .capsule : .circle) : .automatic
                 }
                 button.isBordered = resolved.usesLiquidGlass
-                button.controlSize = resolved.usesLiquidGlass ? .large : .regular
+                button.controlSize = usesLiquidGlass ? .large : .regular
                 button.bezelColor = nil; button.contentTintColor = nil
+                button.wantsLayer = true
+                button.layer?.backgroundColor = motionMaterialFallback ? ShelfModePicker.backgroundColor(dark:resolved.dark).cgColor : NSColor.clear.cgColor
+                button.layer?.cornerRadius = button.bounds.height/2
+                button.layer?.cornerCurve = .continuous
             }
             (searchSurface as? MaterialSurface)?.renderingMode = resolved.renderingMode
             (searchSurface as? MaterialSurface)?.interactive = true

@@ -346,6 +346,7 @@ enum ShelfReveal {
     var windowWarpActive = false
     var isRevealing: Bool { windowWarpActive || motionView.layer?.animation(forKey: "shelf-reveal") != nil || canvas.layer?.animation(forKey: "shelf-reveal") != nil }
     private(set) var departure: ShelfLaunchDeparture?
+    private(set) var glassDeparture: ShelfGlassDepartureHandoff?
     init(canvas: ShelfCanvas, shadowInset: CGFloat = 0) {
         self.shadowInset = shadowInset
         self.canvas = canvas; logicalSize = canvas.bounds.size
@@ -416,20 +417,30 @@ enum ShelfReveal {
     }
     func cancelDeparture() {
         departure?.cancel(); departure = nil
+        glassDeparture?.cancel(); glassDeparture = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         softShadow.removeAnimation(forKey:"shelf-shadow-departure"); softShadow.opacity = 1
         CATransaction.commit()
     }
     func depart(reduced: Bool, speed: Double = 1, completion: @escaping () -> Void) {
-        cancelReveal(); cancelDeparture()
-        let lead = prepareHeader(opening:false,speed:speed)
+        cancelDeparture()
+        cancelReveal(keepingFlatBackdrop:canvas.usesLiquidGlass && keepsFlatSurface)
+        let handoff = !reduced ? ShelfGlassDepartureHandoff(canvas:canvas,backing:revealPlate ?? canvas.material) : nil
+        let lead = handoff == nil ? prepareHeader(opening:false,speed:speed) : 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let fade = CABasicAnimation(keyPath:"opacity")
         fade.fromValue = softShadow.presentation()?.opacity ?? softShadow.opacity; fade.toValue = 0
         fade.duration = 0.08/max(1,speed); fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
         softShadow.opacity = 0; softShadow.add(fade,forKey:"shelf-shadow-departure")
         CATransaction.commit()
-        departure = ShelfLaunchDeparture(canvas: canvas, reduced: reduced, speed: speed, lead:reduced ? 0 : lead, completion: completion)
+        if let handoff {
+            glassDeparture = handoff
+            // Begin movement with the optical handoff, without a stationary prelude.
+            handoff.begin(duration:0.065/max(1,speed))
+            departure = ShelfLaunchDeparture(canvas:canvas,reduced:false,speed:speed,motionView:handoff.surface,completion:completion)
+        } else {
+            departure = ShelfLaunchDeparture(canvas:canvas,reduced:reduced,speed:speed,lead:reduced ? 0 : lead,completion:completion)
+        }
     }
     func present(_ frame: NSRect) {
         cancelDeparture(); cancelReveal()
@@ -447,7 +458,7 @@ enum ShelfReveal {
         canvas.layer?.setAffineTransform(CGAffineTransform(scaleX: frame.width/logicalSize.width,y: frame.height/logicalSize.height))
         CATransaction.commit()
     }
-    func cancelReveal() {
+    func cancelReveal(keepingFlatBackdrop: Bool = false) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if let saved = rasterizedSurface {
             saved.layer.shouldRasterize = saved.enabled
@@ -460,8 +471,10 @@ enum ShelfReveal {
         }
         outlineMask.removeAllAnimations(); clipView.layer?.mask = nil
         motionView.layer?.removeAnimation(forKey:"shelf-reveal")
-        motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
-        motionView.layer?.transform = CATransform3DIdentity; motionView.layer?.opacity = 1
+        if !keepingFlatBackdrop {
+            motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
+            motionView.layer?.transform = CATransform3DIdentity; motionView.layer?.opacity = 1
+        }
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         softShadow.removeAnimation(forKey:"shelf-reveal")
         if focusInstalled {
@@ -469,10 +482,10 @@ enum ShelfReveal {
             canvas.layerUsesCoreImageFilters = savedFocusUsesCI
             savedFocusFilters = nil; focusInstalled = false
         }
-        if let hidden = savedCompositorMaterialHidden {
+        if !keepingFlatBackdrop, let hidden = savedCompositorMaterialHidden {
             canvas.material.isHidden = hidden; savedCompositorMaterialHidden = nil
         }
-        if revealPlate != nil {
+        if !keepingFlatBackdrop, revealPlate != nil {
             canvas.layer?.mask = nil
             canvas.layer?.borderWidth = savedBorder
             canvas.layer?.backgroundColor = savedBackground
@@ -890,7 +903,7 @@ enum ShelfReveal {
         return group
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard departure == nil, !isRevealing else { return nil }
+        guard departure == nil, glassDeparture == nil, !isRevealing else { return nil }
         guard canvas.layer?.affineTransform().isIdentity == true, canvas.layer?.position == .zero else { return nil }
         let hit = super.hitTest(point)
         if let hit, headerViews.contains(where: { hit === $0 || hit.isDescendant(of:$0) }), headerOpacity < 0.95 { return nil }

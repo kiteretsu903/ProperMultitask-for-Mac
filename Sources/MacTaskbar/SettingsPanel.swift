@@ -170,7 +170,7 @@ import TaskbarCore
                 VStack(alignment:.leading,spacing:5) {
                     slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
                     note("Adds a dark or light tint over the background.")
-                }.disabled(settings.liquidGlassEnabled)
+                }
             }
             Section {
                 Picker("Style",selection:model.binding(\Settings.layout)) {
