@@ -56,6 +56,15 @@ enum Recovery {
 }
 
 final class Settings {
+    // Do not reuse the historical `liquidGlass` key used by tint migration.
+    var renderingMode: SurfaceRenderingMode {
+        get { defaults.string(forKey:"surfaceRenderingMode").flatMap(SurfaceRenderingMode.init(rawValue:)) ?? .normal }
+        set { defaults.set(newValue.rawValue,forKey:"surfaceRenderingMode"); changed?() }
+    }
+    var liquidGlassEnabled: Bool {
+        get { renderingMode.resolved == .liquidGlass }
+        set { renderingMode = newValue ? .liquidGlass : .normal }
+    }
     var windowDiagnosticLogging: Bool {
         get { defaults.object(forKey:"windowDiagnosticLogging") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"windowDiagnosticLogging"); changed?() }
@@ -65,7 +74,10 @@ final class Settings {
         set { defaults.set(newValue,forKey:"animationDiagnosticLogging"); changed?() }
     }
     var shelfAnimation: ShelfAnimation {
-        get { defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .genie }
+        get {
+            if renderingMode.resolved == .liquidGlass { return .scale }
+            return defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .genie
+        }
         set { defaults.set(newValue.rawValue,forKey: "shelfAnimation"); changed?() }
     }
     var shelfAppearance: ShelfAppearance {

@@ -315,9 +315,10 @@ final class TaskbarBackground: NSView {
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle) {
         self.style = style
-        solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency && !style.usesLiquidGlass
         controls.frame = bounds; backdrop.frame = bounds
         if let material = style.barMaterial { backdrop.material = material }
+        backdrop.renderingMode = style.renderingMode
         backdrop.appearance = style.appearance; backdrop.tintColor = style.tintColor
         // Density belongs to the native material and optional tint. Fading the
         // effect view would blend the unfiltered desktop back into the blur.

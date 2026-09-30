@@ -72,7 +72,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var genieSurface: ShelfGenieSurface?
     private let preferLayerGenie: Bool
     private var layerGenieFailed = false
-    private var layerGenieEnabled: Bool { preferLayerGenie && !layerGenieFailed && GenieLayerEffect.isAvailable }
+    // Native Glass becomes dark under both CA mesh and window warp transforms.
+    // Keep its supported live Scale reveal; normal retains the chosen Genie.
+    private var layerGenieEnabled: Bool { !currentStyle.usesLiquidGlass && preferLayerGenie && !layerGenieFailed && GenieLayerEffect.isAvailable }
     private let usesGenie: Bool
     private var genieFailed = false
     private var genieFailureCount = 0
@@ -80,7 +82,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var scaleFrameCount = 0
     private var scaleFirstCallbackDelay: TimeInterval = 0
     private var scaleMaxCallbackGap: TimeInterval = 0
-    private var genieEnabled: Bool { usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var genieEnabled: Bool { !currentStyle.usesLiquidGlass && usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
     var presentationAnimating: Bool { visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
@@ -110,13 +112,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var revealEnvelope = NSRect.zero
     private var revealHost: ShelfRevealHost?
     private(set) var launchDepartureActive = false
-    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie) {
+    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie, style: TaskbarStyle? = nil) {
         let geometryChanged = value != configuration || self.alignment != alignment
         let animationChanged = self.animation != animation
-        guard geometryChanged || shelfAppearance != appearance || animationChanged else { return }
-        if (geometryChanged || animationChanged) && occupied { dismiss(.settings) }
+        let styleChanged = style.map { $0 != currentStyle } ?? false
+        let backendChanged = style.map { $0.usesLiquidGlass != currentStyle.usesLiquidGlass } ?? false
+        guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged else { return }
+        // A settled material switch also changes the effective animation. Keep
+        // that panel/editor in place; only active motion needs cancellation.
+        if (geometryChanged || (animationChanged && (!backendChanged || presentationAnimating))) && occupied { dismiss(.settings) }
         configuration = value; self.alignment = alignment; shelfAppearance = appearance; self.animation = animation
+        if let style { currentStyle = style }
         if geometryChanged { canvas?.configuration = value }
+        // Drop a cached icon plane so a material switch cannot retain old glass.
+        if styleChanged { genieSurface?.motionLayer.shouldRasterize = false }
         canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
     }
     private var gestureToken: UInt64?

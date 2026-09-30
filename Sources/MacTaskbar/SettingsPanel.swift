@@ -68,7 +68,7 @@ import TaskbarCore
     func refresh() {
         let s = settings
         let values: [String] = [
-            "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)",
+            "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)",
@@ -159,13 +159,18 @@ import TaskbarCore
     private var taskbar: some View {
         Group {
             Section {
+                toggle("Liquid Glass",\Settings.liquidGlassEnabled,id:"liquid-glass")
+                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
+                note(SurfaceRenderingMode.supportsLiquidGlass
+                     ? "Uses the system glass appearance for the taskbar, previews and App Panel. Glass highlights may use HDR."
+                     : "Liquid Glass requires macOS 26 or later.")
                 Picker("Appearance",selection:model.binding(\Settings.theme)) {
                     Text("Follow System").tag("system"); Text("Dark").tag("black"); Text("Light").tag("white")
-                }.accessibilityIdentifier("taskbar-theme")
+                }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("taskbar-theme")
                 VStack(alignment:.leading,spacing:5) {
                     slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
                     note("Adds a dark or light tint over the background.")
-                }
+                }.disabled(settings.liquidGlassEnabled)
             }
             Section {
                 Picker("Style",selection:model.binding(\Settings.layout)) {
@@ -248,10 +253,11 @@ import TaskbarCore
             Section {
                 Picker("Appearance",selection:model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("shelf-appearance")
+                }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("shelf-appearance")
                 Picker("Animation",selection:model.binding(\Settings.shelfAnimation)) {
                     ForEach(ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("shelf-animation")
+                }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("shelf-animation")
+                if settings.liquidGlassEnabled { note("Liquid Glass uses Scale. Your normal-mode animation is preserved.") }
             }
             Section {
                 slider("Columns",model.grid(\ShelfConfiguration.columns),range:6...12,unit:"",id:"shelf-setting-0")

@@ -125,14 +125,16 @@ final class PreviewActionBar: NSView {
         wantsLayer = true
         layer?.opacity = 0
         let surface = MaterialSurface(frame: bounds); surface.setShape(radius: 14)
+        surface.renderingMode = style.renderingMode; surface.interactive = true
         surface.tintColor = style.tintColor; addSubview(surface)
         let edge = SoftEdgeView(frame: bounds)
         edge.update(size: bounds.size,radius: 14,continuous: true,dark: style.dark,scale: NSScreen.main?.backingScaleFactor ?? 2)
+        edge.isHidden = style.usesLiquidGlass
         addSubview(edge)
         for (i,button) in [quit,close,minimize,newWindow].enumerated() {
             button.frame.origin = NSPoint(x: 6+CGFloat(i)*20,y: 2)
             button.target = self; button.action = #selector(invoke(_:))
-            addSubview(button)
+            surface.addContent(button)
         }
         for (button,label) in [(quit,"Quit \(appName)"),(close,"Close \(title)"),
                                (minimize,"Minimize \(title)"),(newWindow,"New window in \(appName)")] {
@@ -174,16 +176,19 @@ final class PreviewCard: NSView {
         let titleWidth = size.width-16
         let titlePill = NSView(frame: NSRect(x: 8,y: imageHeight+16,width: titleWidth,height: 32))
         let titleSurface = MaterialSurface(frame: titlePill.bounds)
+        titleSurface.renderingMode = style.renderingMode
         titleSurface.setShape(radius: 16); titleSurface.tintColor = style.tintColor
         let titleEdge = SoftEdgeView(frame: titlePill.bounds)
         titleEdge.update(size: titlePill.bounds.size,radius: 16,continuous: true,dark: style.dark,scale: NSScreen.main?.backingScaleFactor ?? 2)
+        titleEdge.isHidden = style.usesLiquidGlass
         titleLabel.frame = NSRect(x: 12,y: 8,width: titleWidth-24,height: 16)
         titleLabel.alignment = .center
         titlePill.toolTip = titleLabel.stringValue
-        titlePill.addSubview(titleSurface); titlePill.addSubview(titleEdge); titlePill.addSubview(titleLabel)
+        titlePill.addSubview(titleSurface); titlePill.addSubview(titleEdge); titleSurface.addContent(titleLabel)
         addSubview(titlePill)
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true; image.layer?.cornerRadius = 16; image.layer?.cornerCurve = .continuous
+        image.preferredImageDynamicRange = .standard
         image.layer?.masksToBounds = true
         image.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
         stateOverlay.frame = image.frame
@@ -238,6 +243,12 @@ final class PreviewCard: NSView {
         stateLabel.frame = NSRect(x: 9,y: (pillHeight-labelHeight)/2,width: labelWidth,height: labelHeight)
     }
     @objc private func chosen() { choose?() }
+    func applyStyle(_ style: TaskbarStyle) {
+        appearance = style.appearance
+        stateOverlay.layer?.backgroundColor = (style.dark ? NSColor.black.withAlphaComponent(0.20) : NSColor.white.withAlphaComponent(0.24)).cgColor
+        statePill.layer?.backgroundColor = (style.dark ? NSColor.black.withAlphaComponent(0.60) : NSColor.white.withAlphaComponent(0.82)).cgColor
+        stateLabel.textColor = style.dark ? .white : .black
+    }
 }
 
 // Keep material masking and the viewport aligned while a reused popup resizes.
@@ -251,6 +262,7 @@ private final class PreviewChrome: NSView {
     private let surface = MaterialSurface()
     init(frame: NSRect, style: TaskbarStyle) {
         super.init(frame: frame)
+        surface.renderingMode = style.renderingMode
         surface.tintColor = style.tintColor
         shadowBacking.wantsLayer = true
         shadowBacking.layer?.addSublayer(softShadow)
@@ -293,6 +305,24 @@ private final class PreviewChrome: NSView {
     private var preparationID = UUID()
     private var preparationDisplay: UInt32?
     private(set) var isPreparing = false
+
+    func applyStyle(_ style: TaskbarStyle) {
+        // Cancel a pending request carrying the previous mode. Visible cards and
+        // retiring windows keep their identity/geometry while their material changes.
+        cancelPreparation()
+        func update(_ view: NSView) {
+            if let surface = view as? MaterialSurface {
+                surface.renderingMode = style.renderingMode; surface.tintColor = style.tintColor
+            }
+            if let edge = view as? SoftEdgeView { edge.isHidden = style.usesLiquidGlass }
+            view.subviews.forEach(update)
+        }
+        for window in ([panel].compactMap { $0 } + retiring) {
+            window.appearance = style.appearance
+            if let view = window.contentView { update(view) }
+        }
+        cards.forEach { $0.applyStyle(style) }
+    }
 
     func cancelPreparation() {
         preparationID = UUID(); preparation?.cancel(); preparation = nil
@@ -421,6 +451,7 @@ private final class PreviewChrome: NSView {
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
+        applyStyle(style)
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
             for (window,card) in zip(windows,cards) {

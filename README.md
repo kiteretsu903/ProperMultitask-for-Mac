@@ -2,7 +2,7 @@
 
 A native macOS taskbar with a button for each window, snapshot previews, and a bar on each independent display. Swift + AppKit; deployment target macOS 14+.
 
-**Status:** local development prototype. Standard macOS materials and SDR artwork are used; native Liquid Glass was removed after HDR measurements. The latest test run passed **138 tests**, including launcher service and persistence checks. The **92-check** appearance/interaction run predates the recent preview changes; those changes have separate build, Settings and component-render checks. See [verification scope](docs/VERIFICATION.md); this is not a public release or a certification of all apps/macOS versions.
+**Status:** local development prototype. Normal mode uses standard macOS materials and SDR artwork. On macOS 26+, an opt-in Liquid Glass switch uses Apple native glass and allows system HDR highlights; Settings retains its native design. The focused mode/preview/App Panel regression suite passed **93 tests** (3 skipped), with isolated GUI and calibrated HDR checks recorded in [verification scope](docs/VERIFICATION.md).
 
 ## Implemented
 

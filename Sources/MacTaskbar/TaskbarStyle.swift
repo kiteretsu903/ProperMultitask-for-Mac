@@ -19,7 +19,16 @@ enum TaskbarLayout: Int, CaseIterable {
     }
 }
 
-// App-drawn SDR appearance over a single native blur backing.
+enum SurfaceRenderingMode: String {
+    case normal, liquidGlass
+    static var supportsLiquidGlass: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
+    var resolved: Self { self == .liquidGlass && !Self.supportsLiquidGlass ? .normal : self }
+}
+
+// Normal mode draws SDR; Liquid Glass leaves native material rendering to macOS.
 struct TaskbarStyle: Equatable {
     var layout: TaskbarLayout = .continuous
     var dark = true
@@ -28,12 +37,14 @@ struct TaskbarStyle: Equatable {
     var floatingGap: CGFloat = TaskbarSpacing.defaultGap
     var capsuleGap: CGFloat = TaskbarSpacing.defaultCapsuleGap
     var edgeToEdgeAppIcons = false
+    var renderingMode: SurfaceRenderingMode = .normal
+    var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var metrics: TaskbarMetrics {
         TaskbarMetrics(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
     }
 
-    var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
-    var tintColor: NSColor { (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
+    var appearance: NSAppearance? { usesLiquidGlass ? nil : NSAppearance(named: dark ? .darkAqua : .aqua) }
+    var tintColor: NSColor { usesLiquidGlass ? .clear : (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
     var controlMaterial: NSVisualEffectView.Material? { .hudWindow }
     var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
     var controlTint: NSColor { tintColor }
@@ -50,5 +61,9 @@ extension Settings {
         get { floatingCapsules ? .floating : .continuous }
         set { floatingCapsules = newValue.isFloating }
     }
-    var style: TaskbarStyle { TaskbarStyle(layout: layout,dark: dark,tintOpacity: backgroundOpacity,size: barSize,floatingGap: floatingGap,capsuleGap: floatingCapsuleGap,edgeToEdgeAppIcons: edgeToEdgeAppIcons) }
+    var style: TaskbarStyle {
+        let mode = renderingMode.resolved
+        let resolvedDark = mode == .liquidGlass ? NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua : dark
+        return TaskbarStyle(layout: layout,dark: resolvedDark,tintOpacity: backgroundOpacity,size: barSize,floatingGap: floatingGap,capsuleGap: floatingCapsuleGap,edgeToEdgeAppIcons: edgeToEdgeAppIcons,renderingMode: mode)
+    }
 }

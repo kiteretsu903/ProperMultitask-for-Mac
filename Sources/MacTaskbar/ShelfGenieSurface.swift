@@ -30,8 +30,9 @@ private final class ShelfGeniePlane: NSView {
         }
         frame = CGRect(origin:.zero,size:viewport.size)
         backdrop.frame = bounds; plane.frame = bounds
-        backdrop.appearance = host.canvas.effectiveAppearance
+        backdrop.appearance = host.canvas.usesLiquidGlass ? nil : host.canvas.effectiveAppearance
         backdrop.material = host.canvas.material.material
+        backdrop.renderingMode = host.canvas.material.renderingMode
         backdrop.isHidden = host.canvas.material.isHidden || !savedBackdrop
         host.canvas.material.setBackdropVisible(false)
         host.autoresizingMask = []
@@ -40,12 +41,17 @@ private final class ShelfGeniePlane: NSView {
         host.present(CGRect(origin:.zero,size:host.logicalSize))
         motionLayer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { motionLayer.preferredDynamicRange = .standard }
-        motionLayer.rasterizationScale = scale; motionLayer.shouldRasterize = true
+        motionLayer.rasterizationScale = scale
+        // A cached native Glass backing can be black until rasterization ends.
+        // Keep Glass controls/folders live for the entire mesh animation.
+        motionLayer.shouldRasterize = !host.canvas.usesLiquidGlass
     }
     func refreshBackdrop() {
         guard let host else { return }
-        backdrop.appearance = host.canvas.effectiveAppearance
+        backdrop.appearance = host.canvas.usesLiquidGlass ? nil : host.canvas.effectiveAppearance
         backdrop.material = host.canvas.material.material
+        backdrop.renderingMode = host.canvas.material.renderingMode
+        if host.canvas.usesLiquidGlass { motionLayer.shouldRasterize = false }
         backdrop.isHidden = host.canvas.material.isHidden || !savedBackdrop
     }
     override func viewDidChangeEffectiveAppearance() {

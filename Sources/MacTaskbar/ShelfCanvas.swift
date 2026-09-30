@@ -355,7 +355,9 @@ final class ShelfTile: NSView {
     private var origin: NSPoint?
     private var dragStarted = false
     private(set) var pressedID: String?
-    let editingMotionLayer = CALayer()
+    private let artworkHost = ShelfArtworkHost()
+    var editingMotionLayer: CALayer { artworkHost.layer! }
+    private(set) var folderMaterial: MaterialSurface?
     let visual = ShelfTileVisual()
     private var visualSize = NSSize.zero
     private var dragConcealed = false
@@ -363,7 +365,11 @@ final class ShelfTile: NSView {
     override var allowsVibrancy: Bool { false }
     override var acceptsFirstResponder: Bool { false }
     override init(frame: NSRect) {
-        super.init(frame: frame); wantsLayer = true; layer?.addSublayer(editingMotionLayer); editingMotionLayer.addSublayer(visual.root); setAccessibilityElement(true); setAccessibilityRole(.button)
+        super.init(frame: frame); wantsLayer = true
+        artworkHost.wantsLayer = true; artworkHost.clipsToBounds = false
+        addSubview(artworkHost); editingMotionLayer.addSublayer(visual.root)
+        visual.root.zPosition = 1
+        setAccessibilityElement(true); setAccessibilityRole(.button)
         removeButton.isHidden = true; removeButton.target = self; removeButton.action = #selector(removeApplication); addSubview(removeButton)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -451,6 +457,7 @@ final class ShelfTile: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rebuildVisual() }
     func rebuildVisual(animatePreviewLayout: Bool = false) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        artworkHost.frame = bounds
         editingMotionLayer.bounds = bounds
         let pivot = visibleArtworkFrame
         editingMotionLayer.anchorPoint = CGPoint(x:pivot.midX/max(1,bounds.width),y:pivot.midY/max(1,bounds.height))
@@ -458,6 +465,22 @@ final class ShelfTile: NSView {
         CATransaction.commit()
         visualSize = bounds.size; visual.configure(tile:self,animatePreviewLayout:animatePreviewLayout); visual.feedback(tile:self,animated:false)
         updateRemovalControl()
+    }
+    func updateFolderMaterial() {
+        let visible = canvas?.usesLiquidGlass == true && (content?.folder == true || folderTarget)
+        guard visible else { folderMaterial?.removeFromSuperview(); folderMaterial = nil; return }
+        if folderMaterial == nil {
+            let surface = MaterialSurface(); surface.interactive = true
+            surface.setAccessibilityElement(false)
+            artworkHost.addSubview(surface); folderMaterial = surface
+        }
+        guard let surface = folderMaterial else { return }
+        surface.renderingMode = .liquidGlass
+        surface.tintColor = .clear
+        surface.frame = visibleArtworkFrame
+        // Preserve the existing folder's corner proportion; macOS owns its rim.
+        let reference = appArtworkFrame.width*824/1024*(content?.size == .small ? 1 : 1.4)
+        surface.setShape(radius:min(surface.bounds.width,surface.bounds.height,reference)*0.375)
     }
     func setDragConcealed(_ hidden: Bool, animated: Bool = true) {
         ShelfEditingMotion.update(editingMotionLayer,id:content?.id ?? "",active:canvas?.editingApps == true && !hidden,animated:!hidden)
@@ -479,7 +502,9 @@ final class ShelfTile: NSView {
         rebuildVisual()
         let art = artworkFrame, scale = window?.backingScaleFactor ?? 2
         guard let c = CGContext(data:nil,width:Int(ceil(art.width*scale)),height:Int(ceil(art.height*scale)),bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        c.translateBy(x:0,y:CGFloat(c.height)); c.scaleBy(x:scale,y:-scale)
+        // AppKit's artwork host supplies the layer orientation. Applying the
+        // former standalone-layer Y flip again turns drag artwork over.
+        c.scaleBy(x:scale,y:scale)
         c.translateBy(x:-art.minX,y:-art.minY)
         visual.root.render(in:c); return c.makeImage()
     }
@@ -574,6 +599,11 @@ final class ShelfTile: NSView {
         NSMenu.popUpContextMenu(menu,with: event,for: self)
     }
 
+}
+
+private final class ShelfArtworkHost: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 final class ShelfCell: NSCollectionViewItem {
@@ -854,7 +884,8 @@ final class ShelfCell: NSCollectionViewItem {
         // Keep native search controls over the same passive fill as the view picker.
         let surface = MaterialSurface(frame: .zero)
         surface.setBackdropVisible(false)
-        surface.addSubview(search)
+        surface.preservesContentAttachment = true
+        surface.addContent(search)
         searchSurface = surface
         search.sendsSearchStringImmediately = true
         settingsButton.image = NSImage(systemSymbolName: "gearshape",accessibilityDescription: "Taskbar settings")
@@ -917,13 +948,15 @@ final class ShelfCell: NSCollectionViewItem {
         let contentLeft = headerContentInset, contentRight = bounds.width-contentLeft
         let modeWidth = min(300,max(210,(contentRight-contentLeft)*0.36))
         modePicker.frame = NSRect(x:contentRight-modeWidth,y:headerY,width:modeWidth,height:surfaceHeight)
-        densityPicker.frame = NSRect(x:modePicker.frame.minX-40,y:headerY+4,width:28,height:28)
-        letterButton.frame = NSRect(x:modePicker.frame.minX-66,y:headerY+4,width:54,height:28)
+        let auxiliarySize: CGFloat = usesLiquidGlass ? surfaceHeight : 28
+        let auxiliaryY = headerY+(surfaceHeight-auxiliarySize)/2
+        densityPicker.frame = NSRect(x:modePicker.frame.minX-auxiliarySize-10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
+        letterButton.frame = NSRect(x:modePicker.frame.minX-66,y:auxiliaryY,width:54,height:auxiliarySize)
         // Reserve the wider auxiliary slot even when its control is hidden.
         let controlsLeft = letterButton.frame.minX
-        let searchWidth = searching ? max(80,contentRight-contentLeft-38) : min(320,max(80,controlsLeft-contentLeft-50))
+        let searchWidth = searching ? max(80,contentRight-contentLeft-auxiliarySize-10) : min(320,max(80,controlsLeft-contentLeft-auxiliarySize-22))
         let searchFrame = NSRect(x:contentLeft,y:headerY,width:searchWidth,height:surfaceHeight)
-        settingsButton.frame = NSRect(x:searchFrame.maxX+10,y:headerY+4,width:28,height:28)
+        settingsButton.frame = NSRect(x:searchFrame.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
         if let surface = searchSurface as? MaterialSurface {
             let old = surface.frame
             surface.frame = searchFrame; surface.setShape(radius:surfaceHeight/2)
@@ -959,7 +992,8 @@ final class ShelfCell: NSCollectionViewItem {
         heading.frame = NSRect(x: folderFrame.minX+20,y: folderFrame.minY+14,width: folderFrame.width-40,height: 26)
         let titleWidth = min(folderFrame.width-100,(heading.title as NSString).size(withAttributes: [.font:heading.font!]).width+20)
         heading.frame = NSRect(x: folderFrame.midX-(titleWidth+30)/2,y: folderFrame.minY+14,width: titleWidth,height: 26)
-        folderSettingsButton.frame = NSRect(x: heading.frame.maxX+4,y: heading.frame.minY,width: 26,height: 26)
+        let folderControlSize: CGFloat = usesLiquidGlass ? 32 : 26
+        folderSettingsButton.frame = NSRect(x: heading.frame.maxX+4,y: heading.frame.midY-folderControlSize/2,width:folderControlSize,height:folderControlSize)
         rename.frame = NSRect(x: folderFrame.minX+20,y: heading.frame.minY,width: folderFrame.width-70,height: 26)
         let oldCapacity = capacity
         scroll.frame = folderPresented
@@ -995,9 +1029,11 @@ final class ShelfCell: NSCollectionViewItem {
     }
     var materialAppearanceChanged: (() -> Void)?
     private var shelfStyle = TaskbarStyle()
+    var usesLiquidGlass: Bool { shelfStyle.usesLiquidGlass }
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark) {
+        let geometryChanged = shelfStyle.usesLiquidGlass != style.usesLiquidGlass
         shelfStyle = style
-        switch mode {
+        switch style.usesLiquidGlass ? .system : mode {
         case .dark: appearance = NSAppearance(named: .darkAqua)
         case .light: appearance = NSAppearance(named: .aqua)
         case .system: appearance = nil
@@ -1005,6 +1041,7 @@ final class ShelfCell: NSCollectionViewItem {
         // Inherit from this canvas, including changes to system appearance while open.
         material.appearance = nil
         refreshAppearanceColors()
+        if geometryChanged { laidOutSize = .zero; needsLayout = true; layoutSubtreeIfNeeded() }
     }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -1014,24 +1051,41 @@ final class ShelfCell: NSCollectionViewItem {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
+            material.renderingMode = resolved.renderingMode
             material.tintColor = resolved.tintColor
-
-            (searchSurface as? MaterialSurface)?.tintColor = ShelfModePicker.backgroundColor(dark:resolved.dark)
+            modePicker.renderingMode = resolved.renderingMode
+            for button in [settingsButton,densityPicker,letterButton,folderSettingsButton] {
+                if #available(macOS 26.0, *) {
+                    button.bezelStyle = resolved.usesLiquidGlass ? .glass : .regularSquare
+                    button.borderShape = resolved.usesLiquidGlass ? (button === letterButton ? .capsule : .circle) : .automatic
+                }
+                button.isBordered = resolved.usesLiquidGlass
+                button.controlSize = resolved.usesLiquidGlass ? .large : .regular
+                button.bezelColor = nil; button.contentTintColor = nil
+            }
+            (searchSurface as? MaterialSurface)?.renderingMode = resolved.renderingMode
+            (searchSurface as? MaterialSurface)?.interactive = true
+            (searchSurface as? MaterialSurface)?.setBackdropVisible(resolved.usesLiquidGlass)
+            (searchSurface as? MaterialSurface)?.tintColor = resolved.usesLiquidGlass ? .clear : ShelfModePicker.backgroundColor(dark:resolved.dark)
+            folderSurface.renderingMode = resolved.renderingMode
             let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            folderSurface.alphaValue = reduceTransparency ? 1 : 0.8
-            folderSurface.tintColor = reduceTransparency ? NSColor.controlBackgroundColor : (resolved.dark ? NSColor.black : .white).withAlphaComponent(0.12)
+            folderSurface.alphaValue = resolved.usesLiquidGlass || reduceTransparency ? 1 : 0.8
+            folderSurface.tintColor = resolved.usesLiquidGlass ? .clear : (reduceTransparency ? NSColor.controlBackgroundColor : (resolved.dark ? NSColor.black : .white).withAlphaComponent(0.12))
             folderSurface.layer?.backgroundColor = NSColor.clear.cgColor
             folderSurface.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.25).cgColor
             let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            material.isHidden = opaque
-            layer?.backgroundColor = opaque ? NSColor.windowBackgroundColor.cgColor : NSColor.clear.cgColor
+            material.isHidden = opaque && !resolved.usesLiquidGlass
+            layer?.backgroundColor = opaque && !resolved.usesLiquidGlass ? NSColor.windowBackgroundColor.cgColor : NSColor.clear.cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
         }
-        folderSurface.layer?.borderWidth = 0.5
+        folderSurface.layer?.borderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
         layer?.cornerRadius = 18; layer?.borderWidth = 0
         needsDisplay = true
-        collection.visibleItems().forEach { $0.view.needsDisplay = true }
-        rootBackdrop.subviews.forEach { $0.needsDisplay = true }
+        func refreshTiles(_ view: NSView) {
+            if let tile = view as? ShelfTile { tile.rebuildVisual(); tile.needsDisplay = true }
+            else { view.subviews.forEach(refreshTiles) }
+        }
+        refreshTiles(self)
         indicators.forEach { $0.needsDisplay = true }
         materialAppearanceChanged?()
     }

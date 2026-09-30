@@ -5,12 +5,41 @@ import AppKit
 private final class PassiveBlurView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+@available(macOS 26.0, *) private final class PassiveGlassView: NSGlassEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let contentView else { return nil }
+        return contentView.hitTest(convert(point,to:contentView))
+    }
+}
+private final class SurfaceContentView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+}
 final class SDROverlayView: NSView {
     override var allowsVibrancy: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 final class MaterialSurface: NSView {
     private let blur = PassiveBlurView()
+    private let content = SurfaceContentView()
+    func addContent(_ view: NSView) { content.addSubview(view) }
+    // Reparenting an active text field ends its field-editor/IME session.
+    // Editable surfaces keep their content attached while the native backing changes.
+    var preservesContentAttachment = false
+    private var glass: NSView?
+    private var showsBackdrop = true
+    var renderingMode: SurfaceRenderingMode = .normal {
+        didSet {
+            guard oldValue.resolved != renderingMode.resolved else { return }
+            updateBackend()
+        }
+    }
+    var usesLiquidGlass: Bool { glass != nil }
+    var interactive = false {
+        didSet { if #available(macOS 27.0, *) { (glass as? NSGlassEffectView)?.effectIsInteractive = interactive } }
+    }
     let overlay = SDROverlayView()
     private var maskSize = CGSize.zero
     private var maskRadius: CGFloat = -1
@@ -31,10 +60,42 @@ final class MaterialSurface: NSView {
     var backdropSamplingOutset: CGFloat = 0 {
         didSet { if oldValue != backdropSamplingOutset { maskSize = .zero } }
     }
-    var backdropVisible: Bool { !blur.isHidden }
-    func setBackdropVisible(_ visible: Bool) { blur.isHidden = !visible }
+    var backdropVisible: Bool { showsBackdrop }
+    func setBackdropVisible(_ visible: Bool) {
+        showsBackdrop = visible
+        blur.isHidden = !visible || usesLiquidGlass
+        glass?.isHidden = !visible
+    }
+    private func updateBackend() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if #available(macOS 26.0, *), renderingMode.resolved == .liquidGlass {
+            let view = PassiveGlassView(frame: bounds)
+            view.style = .regular
+            view.tintColor = nil
+            view.clipsToBounds = false
+            if !preservesContentAttachment { view.contentView = content }
+            view.autoresizingMask = [.width,.height]
+            view.setAccessibilityElement(false)
+            if #available(macOS 27.0, *) { view.effectIsInteractive = interactive }
+            addSubview(view,positioned: .above,relativeTo: blur)
+            glass = view
+        } else {
+            if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.contentView = nil }
+            glass?.removeFromSuperview(); glass = nil
+            if content.superview !== self { addSubview(content,positioned:.above,relativeTo:overlay) }
+        }
+        blur.isHidden = !showsBackdrop || usesLiquidGlass
+        glass?.isHidden = !showsBackdrop
+        overlay.isHidden = usesLiquidGlass
+        // Reapply geometry even when the view's size did not change.
+        let radius = maskRadius, continuous = maskContinuous, template = templateMask, fraction = concentricArtworkFraction
+        maskSize = .zero
+        if radius >= 0 { setShape(radius:radius,continuous:continuous,template:template,concentricArtworkFraction:fraction) }
+        CATransaction.commit()
+    }
     override init(frame: NSRect) {
         super.init(frame: frame)
+        clipsToBounds = false; content.clipsToBounds = false
         blur.material = .menu; blur.state = .active; blur.blendingMode = .behindWindow
         for view in [blur,overlay] {
             view.frame = bounds; view.autoresizingMask = [.width,.height]
@@ -43,6 +104,8 @@ final class MaterialSurface: NSView {
         overlay.wantsLayer = true
         overlay.layer?.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { overlay.layer?.preferredDynamicRange = .standard }
+        content.frame = bounds; content.autoresizingMask = [.width,.height]
+        addSubview(content)
     }
     required init?(coder: NSCoder) { fatalError() }
     // Only the drawn overlay is range-limited. HDR from other windows can
@@ -67,11 +130,16 @@ final class MaterialSurface: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let outset = max(0,backdropSamplingOutset)
         blur.frame = bounds.insetBy(dx:-outset,dy:-outset); overlay.frame = bounds
+        content.frame = bounds
+        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
+            glass.frame = bounds
+            glass.cornerRadius = template || concentricArtworkFraction != nil ? min(bounds.width,bounds.height)*0.375 : radius
+        }
         overlay.layer?.mask = concentricArtworkFraction.map { ConcentricCapsule.mask(in: bounds,artworkFraction: $0) }
             ?? (template ? TemplateCapsule.mask(in: bounds) : nil)
         overlay.layer?.cornerRadius = template || concentricArtworkFraction != nil ? 0 : radius
         overlay.layer?.cornerCurve = continuous ? .continuous : .circular
-        if outset > 0 {
+        if outset > 0 && !usesLiquidGlass {
             wantsLayer = true
             layer?.cornerRadius = radius; layer?.cornerCurve = continuous ? .continuous : .circular
             layer?.masksToBounds = true
@@ -298,7 +366,7 @@ final class ControlSurface: NSView {
         surfaceOverlay.layer?.cornerCurve = circular ? .circular : .continuous
         fill.frame = bounds; fill.cornerRadius = 0
         fill.cornerCurve = circular ? .circular : .continuous
-        fill.backgroundColor = style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
+        fill.backgroundColor = style.usesLiquidGlass ? nil : style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
         let hasCount = button.count > 1
         let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
         let dotSize: CGFloat = 8
@@ -323,6 +391,8 @@ final class ControlSurface: NSView {
                 floatingSurface = surface
             }
             floatingSurface?.material = style.controlMaterial ?? .hudWindow
+            floatingSurface?.renderingMode = style.renderingMode
+            floatingSurface?.interactive = true
             floatingSurface?.frame = bounds
             floatingSurface?.tintColor = style.controlTint
             floatingSurface?.setShape(radius: 0,concentricArtworkFraction: artworkFraction)
@@ -333,9 +403,17 @@ final class ControlSurface: NSView {
                 addSubview(surface,positioned: .below,relativeTo: surfaceOverlay); frost = surface
             }
             frost?.material = material; frost?.tintColor = style.controlTint
+            frost?.renderingMode = style.renderingMode
+            frost?.interactive = true
             frost?.frame = bounds; frost?.setShape(radius: radius,continuous: !circular,template: true)
         } else {
             frost?.removeFromSuperview(); frost = nil
+        }
+        let foreground = [surfaceOverlay,iconView,label,windowCount,edge]
+        if style.usesLiquidGlass, !button.fillsControlWithIcon, let surface = floatingSurface ?? frost {
+            foreground.forEach { surface.addContent($0) }
+        } else {
+            foreground.forEach { if $0.superview !== self { addSubview($0) } }
         }
         edge.update(size: bounds.size,radius: radius,continuous: !circular,dark: style.dark,
                     scale: backingScale,template: true)
@@ -375,8 +453,8 @@ final class ControlSurface: NSView {
             iconView.layer?.mask = TemplateCapsule.mask(in: bounds)
         } else { iconView.layer?.mask = nil }
         frost?.isHidden = button.fillsControlWithIcon
-        edge.isHidden = useFloatingMaterial || button.fillsControlWithIcon
-        surfaceOverlay.isHidden = button.fillsControlWithIcon ||
+        edge.isHidden = style.usesLiquidGlass || useFloatingMaterial || button.fillsControlWithIcon
+        surfaceOverlay.isHidden = style.usesLiquidGlass || button.fillsControlWithIcon ||
             (useFloatingMaterial && !(button.isHighlighted || button.hovered))
         floatingSurface?.isHidden = button.fillsControlWithIcon
         windowCount.updateBorder(outerRadius: radius,outerHeight: bounds.height,circular: circular,dark: style.dark)

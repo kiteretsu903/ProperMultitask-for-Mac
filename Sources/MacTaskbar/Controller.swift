@@ -90,6 +90,7 @@ import TaskbarCore
     var tokens: [NSObjectProtocol] = []
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
+    private var appliedRenderingMode: SurfaceRenderingMode = .normal
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
@@ -121,6 +122,7 @@ import TaskbarCore
         shelf.runtimeDiagnostics = settings.animationDiagnosticLogging ? runtimeDiagnostics : nil
     }
     func start() {
+        appliedRenderingMode = settings.style.renderingMode
         applyDiagnosticSettings()
         if let runtimeDiagnostics {
             service.incidentDiagnostics = WindowIncidentDiagnostics(directory:stateDirectory.appendingPathComponent("diagnostics/window-captures"),logger:runtimeDiagnostics)
@@ -134,7 +136,7 @@ import TaskbarCore
             if presence.occupiesTaskbar { self.cancelPreviewHover(); self.preview.hide() }
             self.updateFullscreenReveal(renderChanges: false); self.render()
         }
-        shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation)
+        shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
         displays = DisplayState.read()
         if !shelfProof {
@@ -144,15 +146,28 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
+            let modeChanged = self.appliedRenderingMode != self.settings.style.renderingMode
+            self.appliedRenderingMode = self.settings.style.renderingMode
             self.applyDiagnosticSettings()
-            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation)
+            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.rectangle.refresh(self)
             self.settingsWindow?.updateStatus()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
             self.updateFullscreenReveal(renderChanges: false)
-            self.preview.hide(); self.render(); self.writeStatus()
+            if modeChanged {
+                self.cancelPreviewHover(); self.preview.applyStyle(self.settings.style)
+                // Update inactive desktops and retiring surfaces immediately too;
+                // inventory/layout reconciliation may be deferred during motion.
+                let bars = Array(self.panels.values) + Array(self.desktopPanelCache.panels.values)
+                    + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
+                for bar in bars {
+                    bar.background.configure(self.settings.style)
+                    (bar.buttons + [bar.shelfButton,bar.rescue]).forEach { $0.applyStyle(self.settings.style) }
+                }
+            } else { self.preview.hide() }
+            self.render(); self.writeStatus()
         }
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         createStatusItem()
@@ -1570,8 +1585,9 @@ import TaskbarCore
             "inventoryDeferredPublications":service.scanPublication.deferredCount,
             "motionMaintenance":["deferred":motionWork.deferredCount,"pending":motionWork.pendingCount],
             "imageDynamicRange":"SDR",
-            "backgroundEffect":"customSDROverlay",
-            "backgroundBlur":"hudWindow"]
+            "renderingMode":settings.style.renderingMode.rawValue,
+            "backgroundEffect":settings.liquidGlassEnabled ? "nativeLiquidGlass" : "customSDROverlay",
+            "backgroundBlur":settings.liquidGlassEnabled ? "systemGlass" : "hudWindow"]
         statusWriter.submit(json,to: stateDirectory.appendingPathComponent("status.json"))
     }
     func createStatusItem() {

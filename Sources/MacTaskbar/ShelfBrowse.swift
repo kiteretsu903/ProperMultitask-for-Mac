@@ -76,9 +76,13 @@ enum ShelfLibrary {
     }
 }
 
-// A compact, borderless capsule. AppKit buttons retain keyboard/VoiceOver support;
-// only the selection plate is animated by Core Animation.
+// Normal retains the compact picker. Glass uses AppKit's actual tab control,
+// including its selection, tracking, keyboard and accessibility behavior.
 final class ShelfModePicker: NSView {
+    let nativeTabs = NSSegmentedControl(labels: ShelfBrowseMode.allCases.map(\.title),trackingMode:.selectOne,target:nil,action:nil)
+    var renderingMode: SurfaceRenderingMode = .normal {
+        didSet { update(animated:false) }
+    }
     static func backgroundColor(dark:Bool) -> NSColor {
         NSColor.black.withAlphaComponent(dark ? 0.20 : 0.055)
     }
@@ -88,6 +92,15 @@ final class ShelfModePicker: NSView {
     private(set) var mode: ShelfBrowseMode = .custom
     override init(frame: NSRect) {
         super.init(frame:frame); wantsLayer = true; layer?.addSublayer(plate)
+        nativeTabs.target = self; nativeTabs.action = #selector(pickNative(_:))
+        nativeTabs.segmentStyle = .automatic
+        nativeTabs.segmentDistribution = .fillEqually
+        nativeTabs.controlSize = .large
+        nativeTabs.setAccessibilityIdentifier("shelf-mode-tabs")
+        nativeTabs.setAccessibilityLabel("App Panel view")
+        if #available(macOS 26.0, *) { nativeTabs.borderShape = .capsule }
+        if #available(macOS 27.0, *) { nativeTabs.role = .tabs }
+        addSubview(nativeTabs)
         for (i,mode) in ShelfBrowseMode.allCases.enumerated() {
             let button = NSButton(title:mode.title,target:self,action:#selector(pick(_:)))
             button.tag = i; button.isBordered = false; button.font = .systemFont(ofSize:12,weight:.medium)
@@ -99,14 +112,25 @@ final class ShelfModePicker: NSView {
     required init?(coder:NSCoder) { fatalError() }
     func select(_ value: ShelfBrowseMode, animated: Bool = true) { mode = value; update(animated:animated) }
     @objc private func pick(_ sender:NSButton) { changed?(ShelfBrowseMode.allCases[sender.tag]) }
+    @objc private func pickNative(_ sender:NSSegmentedControl) {
+        guard ShelfBrowseMode.allCases.indices.contains(sender.selectedSegment) else { return }
+        changed?(ShelfBrowseMode.allCases[sender.selectedSegment])
+    }
     override func layout() { super.layout(); update(animated:false) }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); update(animated:false) }
     private func update(animated:Bool) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let width = max(1,(bounds.width-8)/3), height = max(1,bounds.height-8)
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        let glass = renderingMode.resolved == .liquidGlass
+        nativeTabs.isHidden = !glass
+        nativeTabs.frame = bounds
+        nativeTabs.selectedSegment = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
+        plate.isHidden = glass
+        buttons.forEach { $0.isHidden = glass }
+        // The native tab control owns its glass; never stack another material.
         layer?.cornerRadius = bounds.height/2
-        layer?.backgroundColor = Self.backgroundColor(dark:dark).cgColor
+        layer?.backgroundColor = glass ? NSColor.clear.cgColor : Self.backgroundColor(dark:dark).cgColor
         plate.cornerRadius = height/2; plate.bounds = NSRect(x:0,y:0,width:width,height:height)
         plate.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.9)).cgColor
         for (i,button) in buttons.enumerated() {

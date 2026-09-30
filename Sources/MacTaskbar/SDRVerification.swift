@@ -20,15 +20,22 @@ import ApplicationServices
                 throw NSError(domain: "SDR target is not onscreen",code: 4)
             }
             for window in windows.prefix(index) {
+                // SCK showsCursor=false omits the hardware cursor from this
+                // capture. Diagnostic/app-drawn cursors remain real occluders.
+                if window[kCGWindowOwnerName as String] as? String == "Window Server",
+                   window[kCGWindowName as String] as? String == "Cursor",
+                   (window[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.cursorWindow) { continue }
                 guard (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0,
                       let raw = window[kCGWindowBounds as String] as? NSDictionary,
                       let bounds = CGRect(dictionaryRepresentation: raw) else { continue }
                 if bounds.intersects(cgRect) {
-                    // The Dock can advertise a transparent full-display window.
+                    // Dock and Notification Center can advertise transparent
+                    // full-display windows even while their UI is closed.
                     // Only exempt it when native hit testing reaches our target
                     // through the overlapping region; do not ignore a visible Dock.
                     let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
-                    if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock" {
+                    if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+                       ["com.apple.dock","com.apple.notificationcenterui"].contains(bundle) {
                         let overlap = bounds.intersection(cgRect).insetBy(dx: 1,dy: 1)
                         let points = [CGPoint(x: overlap.minX,y: overlap.minY),CGPoint(x: overlap.maxX,y: overlap.minY),
                                       CGPoint(x: overlap.midX,y: overlap.midY),CGPoint(x: overlap.minX,y: overlap.maxY),CGPoint(x: overlap.maxX,y: overlap.maxY)]

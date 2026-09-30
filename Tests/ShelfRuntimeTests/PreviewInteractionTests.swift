@@ -15,7 +15,7 @@ final class PreviewInteractionTests: XCTestCase {
                                size: layout.frames[0].size,imageHeight: layout.imageHeight)
         XCTAssertEqual(card.image.frame.width/card.image.frame.height,window.frame.width/window.frame.height,accuracy: 0.001)
         XCTAssertTrue(card.image.frame.contains(card.actions.frame))
-        XCTAssertEqual(card.titleLabel.superview?.frame.width,card.image.frame.width)
+        XCTAssertEqual(card.titleLabel.superview.map { $0.convert($0.bounds,to:card).width },card.image.frame.width)
         let narrowest = PreviewCard(window: window,parked: false,status: "",style: TaskbarStyle(layout: .floating),
                                     size: NSSize(width: PreviewLayout.minimumCardWidth,height: 236),imageHeight: 180)
         XCTAssertTrue(narrowest.image.frame.contains(narrowest.actions.frame),"All four hover controls must fit at the minimum card width")
@@ -48,7 +48,7 @@ final class PreviewInteractionTests: XCTestCase {
                                    minimized: false,fullScreen: false,appHidden: false,focused: true)
         let card = PreviewCard(window: window,parked: false,status: "",
                                style: TaskbarStyle(layout: .floating),size: NSSize(width: 220,height: 180),imageHeight: 130)
-        XCTAssertEqual(card.titleLabel.superview?.frame,NSRect(x: 8,y: 146,width: 204,height: 32))
+        XCTAssertEqual(card.titleLabel.superview.map { $0.convert($0.bounds,to:card) },NSRect(x: 8,y: 146,width: 204,height: 32))
         XCTAssertTrue(card.image.frame.contains(card.actions.frame))
         XCTAssertEqual(card.actions.frame.minX,card.image.frame.minX+12)
         XCTAssertEqual(card.image.frame.maxY-card.actions.frame.maxY,12)

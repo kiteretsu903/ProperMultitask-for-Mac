@@ -16,7 +16,7 @@ enum SettingsPage: String, CaseIterable {
     }
     var contentHeight: CGFloat {
         switch self {
-        case .taskbar: return 470
+        case .taskbar: return 550
         case .windows: return 340
         case .previews: return 240
         case .launchpad: return 290

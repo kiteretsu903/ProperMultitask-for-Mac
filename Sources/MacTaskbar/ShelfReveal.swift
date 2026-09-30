@@ -313,16 +313,25 @@ enum ShelfReveal {
             saved.layer.rasterizationScale = saved.scale
             rasterizedSurface = nil
         }
+        // At rest the native Glass outline owns its corner highlight and glow.
+        // Keep the animation mask for normal material and reattach it on motion.
+        if canvas.usesLiquidGlass { clipView.layer?.mask = nil }
         CATransaction.commit()
         return true
     }
     private func refreshRetainedMaterial() {
+        revealPlate?.renderingMode = canvas.material.renderingMode
+        revealPlate?.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+        if canvas.usesLiquidGlass { canvas.layer?.shouldRasterize = false }
         guard keepsFlatSurface, let plate = revealPlate else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         savedCompositorMaterialHidden = canvas.material.isHidden
         savedBackground = canvas.layer?.backgroundColor
-        plate.appearance = canvas.effectiveAppearance
+        plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
         plate.material = canvas.material.material
+        plate.renderingMode = canvas.material.renderingMode
+        plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
+        if !isRevealing { clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask }
         plate.setBackdropVisible(!canvas.material.isHidden)
         plate.tintColor = canvas.material.isHidden
             ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
@@ -532,8 +541,9 @@ enum ShelfReveal {
                 savedBorder = layer.borderWidth; savedBackground = layer.backgroundColor
                 savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
                 let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-                plate.wantsLayer = true; plate.appearance = canvas.effectiveAppearance
+                plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
                 plate.material = canvas.material.material
+                plate.renderingMode = canvas.material.renderingMode
                 plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
                 plate.setShape(radius:18)
                 plate.layer?.cornerRadius = 18; plate.layer?.cornerCurve = .continuous
@@ -587,8 +597,9 @@ enum ShelfReveal {
             canvas.material.wantsLayer = true
             savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
             let plate = MaterialSurface(frame:canonical)
-            plate.wantsLayer = true; plate.appearance = canvas.effectiveAppearance
+            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
             plate.material = canvas.material.material
+            plate.renderingMode = canvas.material.renderingMode
             plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
             // Rasterizing a live NSVisualEffectView caches its rectangular
             // WindowServer backing outside the moving contour. Keep this
@@ -599,8 +610,9 @@ enum ShelfReveal {
             } else {
                 plate.tintColor = canvas.material.tintColor
             }
-            // The parent mask owns the moving continuous corners.
-            plate.setShape(radius:0)
+            // Normal relies on the moving mask. Glass needs its own native
+            // curved edge so the settled corner includes the system highlight.
+            plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
             plate.layer?.shouldRasterize = false
             // These siblings stay flat; their common parent owns perspective.
             // The native backdrop must remain behind the cached artwork.
@@ -621,7 +633,7 @@ enum ShelfReveal {
         if rasterizedSurface == nil {
             rasterizedSurface = (content,content.shouldRasterize,content.rasterizationScale)
             content.rasterizationScale = window?.backingScaleFactor ?? 2
-            content.shouldRasterize = true
+            content.shouldRasterize = !canvas.usesLiquidGlass
         }
         if shadowRasterization == nil {
             shadowRasterization = (softShadow.shouldRasterize,softShadow.rasterizationScale)
@@ -724,9 +736,10 @@ enum ShelfReveal {
             savedBorder = content.borderWidth; savedBackground = content.backgroundColor
             savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
             let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-            plate.wantsLayer = true; plate.appearance = canvas.effectiveAppearance
+            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
             plate.material = canvas.material.material
             plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
+            plate.renderingMode = canvas.material.renderingMode
             plate.setShape(radius:18)
             plate.layer?.cornerRadius = 18; plate.layer?.cornerCurve = .continuous
             plate.layer?.borderWidth = 0; plate.layer?.zPosition = -0.5
