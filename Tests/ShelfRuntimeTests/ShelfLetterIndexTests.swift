@@ -3,6 +3,110 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfLetterIndexTests: XCTestCase {
+    @MainActor func testFeedbackUsesContinuousCornersAndSwitchesNativeMaterialWhileHeld() {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+        canvas.project(["A","P","Z"].flatMap { letter in
+            [ShelfTileContent(id:"section:"+letter,name:letter,detail:"",folder:false,available:true,presentation:.letterHeader),
+             ShelfTileContent(id:letter,name:letter,detail:"",folder:false,available:true,presentation:.list)]
+        },scope:nil,title:"",searching:false,selection:nil)
+        let rail = canvas.letterIndex
+        rail.frame = NSRect(x:0,y:0,width:26,height:513)
+        rail.isHidden = false; rail.configure(available:["A","P","Z"]); rail.layout()
+        rail.beginScrubbing(at:NSPoint(x:13,y:rail.buttons[15].frame.midY))
+        XCTAssertEqual(rail.currentLetter,"P")
+        XCTAssertEqual(rail.bubble.cornerCurve,.continuous)
+        XCTAssertEqual(rail.marker.cornerCurve,.continuous)
+        XCTAssertEqual(rail.bubble.opacity,1)
+        XCTAssertFalse(rail.bubbleSurface.backdropVisible)
+        XCTAssertFalse(rail.bubbleSurface.usesLiquidGlass)
+        XCTAssertFalse(rail.clipsToBounds,"Feedback extends left of the narrow index rail")
+        let originalFrame = rail.bubbleSurface.frame
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        if #available(macOS 26.0, *) {
+            XCTAssertTrue(rail.bubbleSurface.usesLiquidGlass)
+            XCTAssertTrue(rail.markerSurface.usesLiquidGlass)
+            XCTAssertTrue(rail.bubbleSurface.backdropVisible)
+            XCTAssertEqual(rail.bubbleSurface.tintColor.alphaComponent,0)
+            XCTAssertEqual(rail.markerSurface.tintColor.alphaComponent,0)
+        }
+        XCTAssertEqual(rail.bubble.opacity,1)
+        XCTAssertEqual(rail.currentLetter,"P")
+        XCTAssertTrue(rail.scrubbing)
+        rail.continueScrubbing(at:NSPoint(x:13,y:rail.buttons[25].frame.midY))
+        XCTAssertEqual(rail.currentLetter,"Z")
+        canvas.style(.init(renderingMode:.normal),appearance:.light)
+        XCTAssertFalse(rail.bubbleSurface.usesLiquidGlass)
+        XCTAssertFalse(rail.markerSurface.usesLiquidGlass)
+        XCTAssertFalse(rail.bubbleSurface.backdropVisible)
+        XCTAssertGreaterThan(rail.bubbleSurface.tintColor.alphaComponent,0)
+        XCTAssertEqual(rail.bubbleSurface.frame.size,originalFrame.size)
+        rail.endScrubbing(animated:false)
+        XCTAssertEqual(rail.bubble.opacity,0)
+    }
+
+    @MainActor func testCompactTailTracksBottomAndKeepsExplicitIndexTargetsUntilScrolling() throws {
+        _ = NSApplication.shared
+        for mode: SurfaceRenderingMode in [.normal,.liquidGlass] {
+            let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+            canvas.style(.init(renderingMode:mode),appearance:.dark)
+            canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+            let values = ["A","W","X","Y","Z","#"].flatMap { letter -> [ShelfTileContent] in
+                [ShelfTileContent(id:"section:"+letter,name:letter,detail:"",folder:false,available:true,presentation:.letterHeader)] +
+                (0..<(letter == "A" ? 40 : 2)).map { ShelfTileContent(id:letter+String($0),name:letter+String($0),detail:"",folder:false,available:true,presentation:.list) }
+            }
+            canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
+            canvas.layoutSubtreeIfNeeded()
+            let originalHeight = canvas.collection.bounds.height
+            canvas.restoreListScroll(.greatestFiniteMagnitude)
+            let bottom = canvas.listScrollY
+            XCTAssertGreaterThan(bottom,0)
+            XCTAssertNotEqual(canvas.items[try XCTUnwrap(canvas.pageLayout.listHeader(at:bottom))].name,"#","Fixture must have multiple short sections visible at the bottom")
+            XCTAssertEqual(canvas.letterIndex.currentLetter,"#")
+            for letter in ["X","Y","Z","#"] {
+                canvas.scrollToListItem("section:"+letter,animated:true)
+                XCTAssertEqual(canvas.listScrollY,bottom,accuracy:1)
+                for _ in 0..<3 { canvas.verticalScrolled() }
+                XCTAssertEqual(canvas.letterIndex.currentLetter,letter,"Clamped offsets must not overwrite the chosen letter")
+            }
+            let rail = canvas.letterIndex
+            rail.beginScrubbing(at:NSPoint(x:13,y:rail.buttons[23].frame.midY))
+            rail.continueScrubbing(at:NSPoint(x:13,y:rail.buttons[25].frame.midY))
+            rail.endScrubbing(animated:false)
+            canvas.verticalScrolled()
+            XCTAssertEqual(rail.currentLetter,"Z")
+            canvas.beginListScrolling(); canvas.verticalScrolled()
+            XCTAssertEqual(rail.currentLetter,"#","Even a wheel event at the lower boundary hands control back to the list")
+            canvas.restoreListScroll(0)
+            XCTAssertEqual(rail.currentLetter,"A")
+            XCTAssertEqual(canvas.collection.bounds.height,originalHeight,"Do not add bottom whitespace")
+            canvas.scrollToListItem("section:Y")
+            canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
+            canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+            canvas.verticalScrolled()
+            XCTAssertEqual(rail.currentLetter,"#","A previous index target must not survive leaving List")
+        }
+    }
+
+    @MainActor func testShortListDoesNotTreatItsTopAsTheBottom() {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+        let values = ["A","Z"].flatMap { letter in
+            [ShelfTileContent(id:"section:"+letter,name:letter,detail:"",folder:false,available:true,presentation:.letterHeader),
+             ShelfTileContent(id:letter,name:letter,detail:"",folder:false,available:true,presentation:.list)]
+        }
+        canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
+        canvas.restoreListScroll(0)
+        XCTAssertEqual(canvas.letterIndex.currentLetter,"A")
+        canvas.scrollToListItem("section:Z")
+        canvas.verticalScrolled()
+        XCTAssertEqual(canvas.letterIndex.currentLetter,"Z")
+        canvas.beginListScrolling(); canvas.verticalScrolled()
+        XCTAssertEqual(canvas.letterIndex.currentLetter,"A")
+    }
+
     @MainActor func testHeldDragUsesTheWholeRailAndOnlyChangesSectionOnce() throws {
         _ = NSApplication.shared
         let rail = ShelfLetterIndex(frame:NSRect(x:30,y:30,width:26,height:513))

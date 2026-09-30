@@ -21,8 +21,17 @@ import TaskbarCore
         XCTAssertEqual(Settings(suite:suite).renderingMode,.liquidGlass)
         XCTAssertGreaterThan(model.revision,revision)
         XCTAssertEqual(s.style.tintColor,.clear)
-        XCTAssertNil(s.style.appearance)
+        XCTAssertEqual(s.style.appearance?.name,.aqua)
         XCTAssertEqual(s.shelfAnimation,.scale)
+        model.binding(\Settings.theme).wrappedValue = "black"
+        XCTAssertEqual(s.style.appearance?.name,.darkAqua); XCTAssertTrue(s.style.dark)
+        model.binding(\Settings.theme).wrappedValue = "white"
+        XCTAssertEqual(s.style.appearance?.name,.aqua); XCTAssertFalse(s.style.dark)
+        XCTAssertEqual(s.style.tintColor,.clear)
+        model.binding(\Settings.theme).wrappedValue = "system"
+        XCTAssertNil(s.style.appearance)
+        XCTAssertNil(s.defaults.object(forKey:"glassAppearance"))
+        model.binding(\Settings.theme).wrappedValue = "white"
         model.binding(\Settings.liquidGlassEnabled).wrappedValue = false
         XCTAssertEqual(s.style.tintOpacity,0.37)
         XCTAssertEqual(s.theme,"white"); XCTAssertEqual(s.shelfAppearance,.dark)
@@ -30,6 +39,54 @@ import TaskbarCore
         XCTAssertEqual(s.style.tintColor.alphaComponent,0.37,accuracy:0.001)
         s.defaults.set("unknown",forKey:"surfaceRenderingMode")
         XCTAssertEqual(s.renderingMode,.normal)
+    }
+
+    func testAppearanceSelectionsAreSharedAcrossModesAndKeepPanelIndependent() {
+        _ = NSApplication.shared
+        let suite = "app.mactaskbar.shared-appearance."+UUID().uuidString
+        let settings = Settings(suite:suite), model = SettingsPanelModel(settings:settings)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        for (theme,panelMode) in [("white",ShelfAppearance.dark),("black",.light),("system",.system)] {
+            model.binding(\Settings.theme).wrappedValue = theme
+            model.binding(\Settings.shelfAppearance).wrappedValue = panelMode
+            for glass in [false,true,false,true] {
+                model.binding(\Settings.liquidGlassEnabled).wrappedValue = glass
+                XCTAssertEqual(settings.theme,theme)
+                XCTAssertEqual(settings.shelfAppearance,panelMode)
+                canvas.style(settings.style,appearance:settings.shelfAppearance)
+                let expected:NSAppearance.Name? = panelMode == .system ? nil : (panelMode == .dark ? .darkAqua : .aqua)
+                XCTAssertEqual(canvas.appearance?.name,expected)
+                if glass && theme == "system" { XCTAssertNil(settings.style.appearance) }
+                else { XCTAssertEqual(settings.style.appearance?.name,settings.dark ? .darkAqua : .aqua) }
+            }
+        }
+        model.binding(\Settings.theme).wrappedValue = "black"
+        model.binding(\Settings.shelfAppearance).wrappedValue = .light
+        model.binding(\Settings.liquidGlassEnabled).wrappedValue = false
+        XCTAssertEqual(settings.theme,"black"); XCTAssertEqual(settings.shelfAppearance,.light)
+        XCTAssertNil(settings.defaults.object(forKey:"glassAppearance"))
+    }
+
+    func testFolderContoursKeepTheHistoricalTemplateAtEverySize() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        for size in ShelfFolderSize.allCases {
+            let tile = ShelfTile(frame:NSRect(x:0,y:0,width:220,height:220));canvas.addSubview(tile)
+            tile.configure(.init(id:"folder",name:"Folder",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size),canvas:canvas)
+            let reference = tile.appArtworkFrame.width*824/1024*(size == .small ? 1 : 1.4)
+            let original = TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:reference)
+            XCTAssertEqual(tile.visual.plate.path,original)
+            canvas.style(.init(renderingMode:.liquidGlass))
+            let material = try XCTUnwrap(tile.folderMaterial)
+            XCTAssertEqual(material.frame,tile.visibleArtworkFrame)
+            XCTAssertEqual(material.outline,TemplateCapsule.path(in:material.bounds,cornerReferenceSize:reference))
+            canvas.style(.init())
+            XCTAssertEqual(tile.visual.plate.path,original)
+            XCTAssertNil(tile.folderMaterial)
+            tile.removeFromSuperview()
+        }
     }
 
     func testRepeatedBackendSwitchRemovesNativeGlassAndPreservesVisibilityGeometryAndHitTarget() throws {
@@ -85,6 +142,7 @@ import TaskbarCore
         XCTAssertTrue(picker.plate.isHidden)
         XCTAssertTrue(picker.buttons.allSatisfy(\.isHidden))
         XCTAssertEqual(picker.nativeTabs.borderShape,.capsule)
+        XCTAssertEqual(picker.nativeTabs.fittingSize.height,search.frame.height,"Native visible height must match the other header controls")
         if #available(macOS 27.0, *) { XCTAssertEqual(picker.nativeTabs.role,.tabs) }
         var chosen: ShelfBrowseMode?
         picker.changed = { chosen = $0 }
@@ -113,6 +171,8 @@ import TaskbarCore
         XCTAssertTrue(surface.usesLiquidGlass)
         XCTAssertEqual(surface.frame,tile.visibleArtworkFrame)
         XCTAssertEqual(tile.visual.plate.opacity,0)
+        XCTAssertEqual(surface.outline,TemplateCapsule.path(in:surface.bounds,cornerReferenceSize:tile.folderCornerReferenceSize))
+        XCTAssertEqual(tile.visual.plate.path,TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.appArtworkFrame.width*824/1024*1.4),"Normal must retain its original Apple icon-template Bezier contour")
         XCTAssertTrue(tile.hitTest(NSPoint(x:110,y:110)) === tile)
         canvas.style(.init())
         XCTAssertNil(tile.folderMaterial)
@@ -133,7 +193,7 @@ import TaskbarCore
         canvas.style(.init(renderingMode:.liquidGlass))
         mesh.prepare(host:host,source:rect,viewport:rect,scale:2)
         XCTAssertFalse(mesh.motionLayer.shouldRasterize,"Glass must not become an opaque cached backing during opening")
-        XCTAssertNil(mesh.backdrop.appearance)
+        XCTAssertEqual(mesh.backdrop.appearance?.name,.darkAqua)
         mesh.detach()
         canvas.style(.init(),appearance:.dark)
         mesh.prepare(host:host,source:rect,viewport:rect,scale:2)
@@ -152,11 +212,13 @@ import TaskbarCore
         let seed = NSRect(x:480,y:690,width:32,height:32)
         canvas.style(.init(renderingMode:.liquidGlass))
         host.animate(from:seed,to:canvas.bounds,fromOpacity:0,toOpacity:1,duration:0.38)
+        XCTAssertFalse(descendants(host).contains { $0.layer?.mask === host.outlineMask },"Glass must keep the same unclipped rim during motion and at rest")
         XCTAssertFalse(canvas.layer?.shouldRasterize == true)
         XCTAssertTrue(descendants(host).compactMap { $0 as? MaterialSurface }.allSatisfy(\.usesLiquidGlass))
         canvas.style(.init())
         canvas.style(.init(renderingMode:.liquidGlass))
         XCTAssertFalse(canvas.layer?.shouldRasterize == true)
+        XCTAssertFalse(descendants(host).contains { $0.layer?.mask === host.outlineMask })
         XCTAssertTrue(host.settleFlatReveal())
         XCTAssertFalse(descendants(host).contains { $0.layer?.mask === host.outlineMask },"The settled glass rim must not be clipped by the animation mask")
         canvas.style(.init())
@@ -199,10 +261,50 @@ import TaskbarCore
             XCTAssertEqual(canvas.material.usesLiquidGlass,mode == .liquidGlass)
             XCTAssertEqual(canvas.folderSurface.usesLiquidGlass,mode == .liquidGlass)
             XCTAssertEqual(canvas.settingsButton.isBordered,mode == .liquidGlass)
-            if mode == .liquidGlass { XCTAssertNil(canvas.appearance) }
-            else { XCTAssertEqual(canvas.appearance?.name,.aqua) }
+            XCTAssertEqual(canvas.appearance?.name,.aqua)
         }
         XCTAssertTrue(descendants(canvas).compactMap { $0 as? NSGlassEffectView }.isEmpty)
+    }
+
+    func testSearchExpansionAndReversalKeepEditorAndHeaderGeometryTogetherInBothModes() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
+        _ = NSApplication.shared
+        guard !ShelfInteractionMotion.reduced else { throw XCTSkip("Requires enabled system animations") }
+        let panel = ShelfPanel(contentRect:NSRect(x:100,y:100,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:NSRect(origin:.zero,size:panel.frame.size)); panel.contentView = canvas
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil }
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            canvas.style(.init(renderingMode:mode))
+            canvas.project([],scope:nil,title:"",searching:false,selection:nil)
+            try await Task.sleep(nanoseconds:230_000_000)
+            canvas.focusSearch()
+            let editor = try XCTUnwrap(canvas.search.currentEditor())
+            editor.insertText("Example 17"); editor.selectedRange = NSRange(location:8,length:2)
+            let surface = try XCTUnwrap(canvas.searchSurface)
+            let narrow = surface.frame.width
+            canvas.project([],scope:nil,title:"",searching:true,selection:nil)
+            XCTAssertTrue(canvas.searchHeaderAnimating)
+            XCTAssertEqual(surface.frame.width,narrow,"Do not jump native children to the final width before the first pulse")
+            try await Task.sleep(nanoseconds:65_000_000)
+            let intermediate = surface.frame.width
+            XCTAssertGreaterThan(intermediate,narrow)
+            XCTAssertTrue(canvas.searchHeaderAnimating)
+            XCTAssertEqual(canvas.search.frame.width,intermediate-20,accuracy:0.001)
+            XCTAssertEqual(canvas.settingsButton.frame.minX-surface.frame.maxX,10,accuracy:0.001)
+            XCTAssertTrue(canvas.search.currentEditor() === editor)
+            XCTAssertEqual(editor.selectedRange,NSRange(location:8,length:2))
+            canvas.project([],scope:nil,title:"",searching:false,selection:nil)
+            XCTAssertEqual(surface.frame.width,intermediate,"Reversing must start at the displayed geometry")
+            XCTAssertTrue(canvas.modePicker.isHidden,"Do not restore tabs beneath the still-wide search field")
+            try await Task.sleep(nanoseconds:230_000_000)
+            XCTAssertFalse(canvas.searchHeaderAnimating)
+            XCTAssertFalse(canvas.modePicker.isHidden)
+            XCTAssertEqual(surface.frame.width,narrow,accuracy:0.001)
+            XCTAssertEqual(canvas.search.stringValue,"Example 17")
+            XCTAssertTrue(canvas.search.currentEditor() === editor)
+            editor.selectAll(nil); editor.insertText("")
+        }
     }
 
     func testSettledPortalModeSwitchKeepsSearchWhenEffectiveAnimationChanges() async throws {

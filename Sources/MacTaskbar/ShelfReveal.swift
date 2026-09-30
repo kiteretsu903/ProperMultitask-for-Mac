@@ -313,25 +313,25 @@ enum ShelfReveal {
             saved.layer.rasterizationScale = saved.scale
             rasterizedSurface = nil
         }
-        // At rest the native Glass outline owns its corner highlight and glow.
-        // Keep the animation mask for normal material and reattach it on motion.
+        // Glass has the same unclipped native glow during motion and at rest.
+        // Normal keeps its contour mask.
         if canvas.usesLiquidGlass { clipView.layer?.mask = nil }
         CATransaction.commit()
         return true
     }
     private func refreshRetainedMaterial() {
         revealPlate?.renderingMode = canvas.material.renderingMode
-        revealPlate?.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+        revealPlate?.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
         if canvas.usesLiquidGlass { canvas.layer?.shouldRasterize = false }
         guard keepsFlatSurface, let plate = revealPlate else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         savedCompositorMaterialHidden = canvas.material.isHidden
         savedBackground = canvas.layer?.backgroundColor
-        plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+        plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
         plate.material = canvas.material.material
         plate.renderingMode = canvas.material.renderingMode
         plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
-        if !isRevealing { clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask }
+        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
         plate.setBackdropVisible(!canvas.material.isHidden)
         plate.tintColor = canvas.material.isHidden
             ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
@@ -541,7 +541,7 @@ enum ShelfReveal {
                 savedBorder = layer.borderWidth; savedBackground = layer.backgroundColor
                 savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
                 let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-                plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+                plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
                 plate.material = canvas.material.material
                 plate.renderingMode = canvas.material.renderingMode
                 plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
@@ -597,7 +597,7 @@ enum ShelfReveal {
             canvas.material.wantsLayer = true
             savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
             let plate = MaterialSurface(frame:canonical)
-            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
             plate.material = canvas.material.material
             plate.renderingMode = canvas.material.renderingMode
             plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
@@ -641,7 +641,7 @@ enum ShelfReveal {
             softShadow.shouldRasterize = true
         }
         updateShadowShape()
-        outlineMask.anchorPoint = .zero; clipView.layer?.mask = outlineMask
+        outlineMask.anchorPoint = .zero; clipView.layer?.mask = flat && canvas.usesLiquidGlass ? nil : outlineMask
         let times = (0...90).map { Double($0)/90 }
         let fields: [WritableKeyPath<CATransform3D,CGFloat>] = [\.m11,\.m12,\.m13,\.m14,\.m21,\.m22,\.m23,\.m24,\.m31,\.m32,\.m33,\.m34,\.m41,\.m42,\.m43,\.m44]
         let initialOutline = outline(fromProgress)
@@ -736,7 +736,7 @@ enum ShelfReveal {
             savedBorder = content.borderWidth; savedBackground = content.backgroundColor
             savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
             let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? nil : canvas.effectiveAppearance
+            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
             plate.material = canvas.material.material
             plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
             plate.renderingMode = canvas.material.renderingMode

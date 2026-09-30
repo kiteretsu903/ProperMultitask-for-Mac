@@ -13,20 +13,33 @@ import AppKit
     private var bubbleHide: DispatchWorkItem?
     private var feedbackGeneration = 0
     var jump: ((String) -> Void)?
-    let marker = CALayer()
-    let bubble = CALayer()
+    let markerSurface = MaterialSurface(frame:NSRect(x:0,y:0,width:22,height:19))
+    let bubbleSurface = MaterialSurface(frame:NSRect(x:0,y:0,width:48,height:48))
+    var marker: CALayer { markerSurface.layer! }
+    var bubble: CALayer { bubbleSurface.layer! }
     let bubbleText = CATextLayer()
+    var renderingMode: SurfaceRenderingMode = .normal {
+        didSet { updateColors() }
+    }
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame:frame); wantsLayer = true
         setAccessibilityElement(false)
         setAccessibilityLabel("Alphabet index")
-        marker.cornerRadius = 8; layer?.addSublayer(marker)
-        bubble.cornerRadius = 13; bubble.opacity = 0; layer?.addSublayer(bubble)
+        clipsToBounds = false
+        for surface in [markerSurface,bubbleSurface] {
+            surface.wantsLayer = true
+            surface.setAccessibilityElement(false)
+            addSubview(surface)
+        }
+        marker.cornerRadius = 8; marker.cornerCurve = .continuous
+        bubble.cornerRadius = 13; bubble.cornerCurve = .continuous; bubble.opacity = 0
         bubbleText.fontSize = 24; bubbleText.alignmentMode = .center
         bubbleText.font = NSFont.systemFont(ofSize:24,weight:.medium)
-        bubble.addSublayer(bubbleText)
+        let text = NSView(frame:NSRect(x:0,y:0,width:48,height:48))
+        text.wantsLayer = true; text.setAccessibilityElement(false)
+        text.layer?.addSublayer(bubbleText); bubbleSurface.addContent(text)
         for letter in letters {
             let button = ShelfIndexLetter(title:letter,target:self,action:#selector(pressed(_:)))
             button.owner = self; button.isBordered = false
@@ -65,8 +78,15 @@ import AppKit
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            marker.backgroundColor = NSColor.labelColor.withAlphaComponent(0.15).cgColor
-            bubble.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            let glass = renderingMode.resolved == .liquidGlass
+            for surface in [markerSurface,bubbleSurface] {
+                surface.renderingMode = renderingMode
+                surface.setBackdropVisible(glass)
+            }
+            markerSurface.tintColor = glass ? .clear : NSColor.labelColor.withAlphaComponent(0.15)
+            bubbleSurface.tintColor = glass ? .clear : NSColor.controlBackgroundColor
+            markerSurface.setShape(radius:8)
+            bubbleSurface.setShape(radius:13)
             bubbleText.foregroundColor = NSColor.labelColor.cgColor
             for button in buttons {
                 button.contentTintColor = button.title == currentLetter ? .labelColor : .secondaryLabelColor
@@ -142,9 +162,11 @@ import AppKit
         let oldMarker = marker.presentation()?.position ?? marker.position
         let oldBubble = bubble.presentation()?.position ?? bubble.position
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        marker.isHidden = false; marker.bounds = CGRect(x:0,y:0,width:22,height:min(19,height)); marker.position = center
-        bubble.bounds = CGRect(x:0,y:0,width:48,height:48)
-        bubble.position = CGPoint(x:-34,y:min(max(24,center.y),max(24,bounds.height-24)))
+        marker.isHidden = false
+        let markerHeight = min(19,height)
+        markerSurface.frame = NSRect(x:center.x-11,y:center.y-markerHeight/2,width:22,height:markerHeight)
+        let bubbleY = min(max(24,center.y),max(24,bounds.height-24))
+        bubbleSurface.frame = NSRect(x:-58,y:bubbleY-24,width:48,height:48)
         bubbleText.frame = CGRect(x:0,y:8,width:48,height:32); bubbleText.string = currentLetter
         CATransaction.commit(); updateColors()
         guard animated, !ShelfInteractionMotion.reduced else { return }

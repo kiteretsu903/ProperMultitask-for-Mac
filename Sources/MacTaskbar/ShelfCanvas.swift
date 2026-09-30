@@ -244,7 +244,13 @@ final class ShelfScrollView: NSScrollView {
     override var hasVerticalScroller: Bool { get { super.hasVerticalScroller } set { super.hasVerticalScroller = false } }
     override var hasHorizontalScroller: Bool { get { super.hasHorizontalScroller } set { super.hasHorizontalScroller = false } }
     weak var canvas: ShelfCanvas?
-    override func scrollWheel(with event: NSEvent) { if canvas?.verticalList == true { canvas?.cancelLetterJumpMotion(); super.scrollWheel(with:event) } else { canvas?.wheel(event) } }
+    override func scrollWheel(with event: NSEvent) {
+        if canvas?.verticalList == true {
+            canvas?.beginListScrolling()
+            super.scrollWheel(with:event)
+            canvas?.verticalScrolled()
+        } else { canvas?.wheel(event) }
+    }
     override func reflectScrolledClipView(_ clipView:NSClipView) {
         super.reflectScrolledClipView(clipView)
         if canvas?.scroll === self { canvas?.verticalScrolled() }
@@ -357,7 +363,7 @@ final class ShelfTile: NSView {
     private(set) var pressedID: String?
     private let artworkHost = ShelfArtworkHost()
     var editingMotionLayer: CALayer { artworkHost.layer! }
-    private(set) var folderMaterial: MaterialSurface?
+    private(set) var folderMaterial: FolderGlassSurface?
     let visual = ShelfTileVisual()
     private var visualSize = NSSize.zero
     private var dragConcealed = false
@@ -470,17 +476,13 @@ final class ShelfTile: NSView {
         let visible = canvas?.usesLiquidGlass == true && (content?.folder == true || folderTarget)
         guard visible else { folderMaterial?.removeFromSuperview(); folderMaterial = nil; return }
         if folderMaterial == nil {
-            let surface = MaterialSurface(); surface.interactive = true
+            let surface = FolderGlassSurface()
             surface.setAccessibilityElement(false)
             artworkHost.addSubview(surface); folderMaterial = surface
         }
         guard let surface = folderMaterial else { return }
-        surface.renderingMode = .liquidGlass
-        surface.tintColor = .clear
         surface.frame = visibleArtworkFrame
-        // Preserve the existing folder's corner proportion; macOS owns its rim.
-        let reference = appArtworkFrame.width*824/1024*(content?.size == .small ? 1 : 1.4)
-        surface.setShape(radius:min(surface.bounds.width,surface.bounds.height,reference)*0.375)
+        surface.configure(cornerReferenceSize:folderCornerReferenceSize)
     }
     func setDragConcealed(_ hidden: Bool, animated: Bool = true) {
         ShelfEditingMotion.update(editingMotionLayer,id:content?.id ?? "",active:canvas?.editingApps == true && !hidden,animated:!hidden)
@@ -508,12 +510,11 @@ final class ShelfTile: NSView {
         c.translateBy(x:-art.minX,y:-art.minY)
         visual.root.render(in:c); return c.makeImage()
     }
-    func folderOutline(in rect: NSRect) -> CGPath {
-        TemplateCapsule.path(in: rect,cornerReferenceSize: appArtworkFrame.width*824/1024*(content?.size == .small ? 1 : 1.4))
+    var folderCornerReferenceSize: CGFloat {
+        appArtworkFrame.width*824/1024*(content?.size == .small ? 1 : 1.4)
     }
-    private func fillFolder(_ rect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.addPath(folderOutline(in: rect)); context.fillPath()
+    func folderOutline(in rect: NSRect) -> CGPath {
+        TemplateCapsule.path(in:rect,cornerReferenceSize:folderCornerReferenceSize)
     }
     func configure(_ value: ShelfTileContent, canvas: ShelfCanvas) {
         if content?.id != value.id {
@@ -624,6 +625,10 @@ final class ShelfCell: NSCollectionViewItem {
     let material = MaterialSurface()
     let search = ShelfSearchField()
     private(set) var searchSurface: NSView?
+    private var searchResizePulse: ShelfDisplayPulse?
+    private var searchResizeTarget: NSRect?
+    private var settingsResizeTarget: NSRect?
+    var searchHeaderAnimating: Bool { searchResizePulse != nil }
     private(set) var editingApps = false
     var removalKind: ((String) -> ShelfRemovalKind?)?
     var removeApp: ((String) -> Void)?
@@ -652,8 +657,17 @@ final class ShelfCell: NSCollectionViewItem {
     var verticalScrollChanged: (() -> Void)?
     var verticalList: Bool { browseMode == .list && !searching && !alphabetPresented }
     var listScrollY: CGFloat { scroll.contentView.bounds.minY }
+    private var indexTargetLetter: String?
+    func beginListScrolling() {
+        indexTargetLetter = nil
+        cancelLetterJumpMotion()
+    }
     func restoreListScroll(_ y:CGFloat) {
         guard verticalList else { return }
+        beginListScrolling()
+        setListScroll(y)
+    }
+    private func setListScroll(_ y:CGFloat) {
         cancelLetterJumpMotion()
         scroll.contentView.scroll(to:NSPoint(x:0,y:max(0,min(y,collection.bounds.height-scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -665,7 +679,8 @@ final class ShelfCell: NSCollectionViewItem {
         guard verticalList, let i = items.firstIndex(where:{$0.id == id}), let frame = pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))?.frame else { return }
         let previous = listScrollY
         let displayed = collection.layer?.presentation()?.transform.m42 ?? 0
-        restoreListScroll(frame.minY)
+        indexTargetLetter = items[i].presentation == .letterHeader ? items[i].name : nil
+        setListScroll(frame.minY)
         // Materialize the target before playback. A small directional glide is
         // independent of section distance, so fast scrubbing never chases a
         // long scroll animation or snapshots hundreds of intermediate rows.
@@ -679,13 +694,18 @@ final class ShelfCell: NSCollectionViewItem {
     }
     func verticalScrolled() {
         guard verticalList else { return }
-        if let index = pageLayout.listHeader(at:listScrollY), items.indices.contains(index) {
+        let maximum = max(0,collection.bounds.height-scroll.contentView.bounds.height)
+        if let letter = indexTargetLetter, letterIndex.available.contains(letter) {
+            // Several short tail sections share the same clamped offset. Keep
+            // the user's index target until actual list navigation takes over.
+            letterIndex.setCurrent(letter)
+        } else if let index = maximum > 1 && listScrollY >= maximum-1 ? pageLayout.listHeaders.last : pageLayout.listHeader(at:listScrollY), items.indices.contains(index) {
             letterIndex.setCurrent(items[index].name)
         }
         verticalScrollChanged?()
     }
     func configureBrowse(mode:ShelfBrowseMode,size:ShelfFolderSize,alphabet:Bool) {
-        if browseMode != mode || alphabetPresented != alphabet { laidOutSize = .zero }
+        if browseMode != mode || alphabetPresented != alphabet { laidOutSize = .zero; indexTargetLetter = nil }
         browseMode = mode; alphabetPresented = alphabet; modePicker.select(mode)
         categorySize = size
         densityPicker.image = NSImage(systemSymbolName:size == .nine ? "square.grid.3x3" : "square.grid.2x2",accessibilityDescription:"Category layout")
@@ -879,6 +899,7 @@ final class ShelfCell: NSCollectionViewItem {
         search.placeholderString = "Search"; search.delegate = self; search.focusRingType = .none
         search.setAccessibilityIdentifier("shelf-search"); search.setAccessibilityLabel("Search apps")
         search.controlSize = .large; search.bezelStyle = .roundedBezel
+        search.font = .systemFont(ofSize:13)
         if #available(macOS 26.0, *) { search.prefersCompactControlSizeMetrics = false }
         search.isBezeled = false; search.isBordered = false; search.drawsBackground = false
         // Keep native search controls over the same passive fill as the view picker.
@@ -930,9 +951,10 @@ final class ShelfCell: NSCollectionViewItem {
         let hidden = folderPresented && !forFolderClose
         searchSurface?.isHidden = hidden; search.isHidden = hidden
         settingsButton.isHidden = hidden
-        modePicker.isHidden = searching || hidden
-        densityPicker.isHidden = browseMode != .categories || searching || hidden
-        letterButton.isHidden = browseMode != .list || !alphabetPresented || searching || hidden
+        let searchTransition = searching || searchHeaderAnimating
+        modePicker.isHidden = searchTransition || hidden
+        densityPicker.isHidden = browseMode != .categories || searchTransition || hidden
+        letterButton.isHidden = browseMode != .list || !alphabetPresented || searchTransition || hidden
         letterIndex.isHidden = !verticalList || editingApps || hidden || !items.contains(where: { $0.presentation == .letterHeader })
         if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
     }
@@ -944,7 +966,6 @@ final class ShelfCell: NSCollectionViewItem {
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
         let headerY: CGFloat = 28, surfaceHeight: CGFloat = 36
-        let searchHeight = min(28,search.fittingSize.height)
         let contentLeft = headerContentInset, contentRight = bounds.width-contentLeft
         let modeWidth = min(300,max(210,(contentRight-contentLeft)*0.36))
         modePicker.frame = NSRect(x:contentRight-modeWidth,y:headerY,width:modeWidth,height:surfaceHeight)
@@ -956,22 +977,8 @@ final class ShelfCell: NSCollectionViewItem {
         let controlsLeft = letterButton.frame.minX
         let searchWidth = searching ? max(80,contentRight-contentLeft-auxiliarySize-10) : min(320,max(80,controlsLeft-contentLeft-auxiliarySize-22))
         let searchFrame = NSRect(x:contentLeft,y:headerY,width:searchWidth,height:surfaceHeight)
-        settingsButton.frame = NSRect(x:searchFrame.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
-        if let surface = searchSurface as? MaterialSurface {
-            let old = surface.frame
-            surface.frame = searchFrame; surface.setShape(radius:surfaceHeight/2)
-            search.frame = NSRect(x:10,y:(surfaceHeight-searchHeight)/2,width:searchWidth-20,height:searchHeight)
-            if !folderPresented, old.width > 0, old.width != searchWidth, let layer = surface.layer, !ShelfInteractionMotion.reduced {
-                let motion = CABasicAnimation(keyPath:"bounds.size")
-                motion.fromValue = NSValue(size:old.size); motion.toValue = NSValue(size:searchFrame.size)
-                motion.duration = 0.18; motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
-                layer.add(motion,forKey:"shelf-search-width")
-                let position = CABasicAnimation(keyPath:"position")
-                position.fromValue = NSValue(point:NSPoint(x:old.midX,y:old.midY)); position.toValue = NSValue(point:NSPoint(x:searchFrame.midX,y:searchFrame.midY))
-                position.duration = motion.duration; position.timingFunction = motion.timingFunction
-                layer.add(position,forKey:"shelf-search-position")
-            }
-        } else { search.frame = searchFrame }
+        let settingsFrame = NSRect(x:searchFrame.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
+        resizeSearchHeader(to:searchFrame,settingsFrame:settingsFrame,animated:!folderPresented && !ShelfInteractionMotion.reduced)
         updateRootHeaderVisibility(forFolderClose:closingFolder)
         letterButton.title = alphabetPresented ? "Back" : "A–Z"
         letterButton.setAccessibilityLabel(alphabetPresented ? "Back to application list" : "Choose letter")
@@ -1028,12 +1035,54 @@ final class ShelfCell: NSCollectionViewItem {
         if oldCapacity != capacity { geometryChanged?() }
     }
     var materialAppearanceChanged: (() -> Void)?
+    private func applySearchHeader(_ frame:NSRect, settingsFrame:NSRect) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let surface = searchSurface as? MaterialSurface {
+            surface.frame = frame; surface.setShape(radius:frame.height/2)
+            let height = min(28,search.fittingSize.height)
+            search.frame = NSRect(x:10,y:(frame.height-height)/2,width:max(1,frame.width-20),height:height)
+        } else { search.frame = frame }
+        settingsButton.frame = settingsFrame
+        CATransaction.commit()
+    }
+    private func resizeSearchHeader(to target:NSRect, settingsFrame:NSRect, animated:Bool) {
+        if searchResizeTarget == target, settingsResizeTarget == settingsFrame, searchResizePulse != nil { return }
+        searchResizePulse?.invalidate(); searchResizePulse = nil
+        searchResizeTarget = target; settingsResizeTarget = settingsFrame
+        let start = searchSurface?.frame ?? search.frame, buttonStart = settingsButton.frame
+        guard animated, start.width > 0, start.width != target.width, let window, window.isVisible else {
+            applySearchHeader(target,settingsFrame:settingsFrame); return
+        }
+        // AppKit's text/field-editor geometry and the live material must move
+        // together. Animating only the outer layer exposes final-width content.
+        let began = CACurrentMediaTime()
+        searchResizePulse = ShelfDisplayPulse(window:window) { [weak self] _ in
+            guard let self else { return }
+            let progress = min(1,max(0,(CACurrentMediaTime()-began)/0.18))
+            let t = CGFloat(ShelfReveal.ease(progress))
+            func frame(_ a:NSRect,_ b:NSRect) -> NSRect {
+                NSRect(x:a.minX+(b.minX-a.minX)*t,y:a.minY+(b.minY-a.minY)*t,width:a.width+(b.width-a.width)*t,height:a.height+(b.height-a.height)*t)
+            }
+            self.applySearchHeader(frame(start,target),settingsFrame:frame(buttonStart,settingsFrame))
+            if progress == 1 {
+                self.searchResizePulse?.invalidate(); self.searchResizePulse = nil
+                self.updateRootHeaderVisibility(forFolderClose:self.closingFolder)
+            }
+        }
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            searchResizePulse?.invalidate(); searchResizePulse = nil
+            if let frame = searchResizeTarget, let button = settingsResizeTarget { applySearchHeader(frame,settingsFrame:button) }
+        }
+    }
     private var shelfStyle = TaskbarStyle()
     var usesLiquidGlass: Bool { shelfStyle.usesLiquidGlass }
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark) {
         let geometryChanged = shelfStyle.usesLiquidGlass != style.usesLiquidGlass
         shelfStyle = style
-        switch style.usesLiquidGlass ? .system : mode {
+        switch mode {
         case .dark: appearance = NSAppearance(named: .darkAqua)
         case .light: appearance = NSAppearance(named: .aqua)
         case .system: appearance = nil
@@ -1054,6 +1103,7 @@ final class ShelfCell: NSCollectionViewItem {
             material.renderingMode = resolved.renderingMode
             material.tintColor = resolved.tintColor
             modePicker.renderingMode = resolved.renderingMode
+            letterIndex.renderingMode = resolved.renderingMode
             for button in [settingsButton,densityPicker,letterButton,folderSettingsButton] {
                 if #available(macOS 26.0, *) {
                     button.bezelStyle = resolved.usesLiquidGlass ? .glass : .regularSquare

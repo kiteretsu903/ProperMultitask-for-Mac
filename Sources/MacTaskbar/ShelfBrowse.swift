@@ -95,7 +95,9 @@ final class ShelfModePicker: NSView {
         nativeTabs.target = self; nativeTabs.action = #selector(pickNative(_:))
         nativeTabs.segmentStyle = .automatic
         nativeTabs.segmentDistribution = .fillEqually
-        nativeTabs.controlSize = .large
+        if #available(macOS 26.0, *) { nativeTabs.controlSize = .extraLarge }
+        else { nativeTabs.controlSize = .large }
+        nativeTabs.font = .systemFont(ofSize:13)
         nativeTabs.setAccessibilityIdentifier("shelf-mode-tabs")
         nativeTabs.setAccessibilityLabel("App Panel view")
         if #available(macOS 26.0, *) { nativeTabs.borderShape = .capsule }

@@ -30,7 +30,7 @@ private final class ShelfGeniePlane: NSView {
         }
         frame = CGRect(origin:.zero,size:viewport.size)
         backdrop.frame = bounds; plane.frame = bounds
-        backdrop.appearance = host.canvas.usesLiquidGlass ? nil : host.canvas.effectiveAppearance
+        backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
         backdrop.material = host.canvas.material.material
         backdrop.renderingMode = host.canvas.material.renderingMode
         backdrop.isHidden = host.canvas.material.isHidden || !savedBackdrop
@@ -48,7 +48,7 @@ private final class ShelfGeniePlane: NSView {
     }
     func refreshBackdrop() {
         guard let host else { return }
-        backdrop.appearance = host.canvas.usesLiquidGlass ? nil : host.canvas.effectiveAppearance
+        backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
         backdrop.material = host.canvas.material.material
         backdrop.renderingMode = host.canvas.material.renderingMode
         if host.canvas.usesLiquidGlass { motionLayer.shouldRasterize = false }

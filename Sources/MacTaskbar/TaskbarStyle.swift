@@ -38,12 +38,16 @@ struct TaskbarStyle: Equatable {
     var capsuleGap: CGFloat = TaskbarSpacing.defaultCapsuleGap
     var edgeToEdgeAppIcons = false
     var renderingMode: SurfaceRenderingMode = .normal
+    var followsSystemAppearance = true
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var metrics: TaskbarMetrics {
         TaskbarMetrics(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
     }
 
-    var appearance: NSAppearance? { usesLiquidGlass ? nil : NSAppearance(named: dark ? .darkAqua : .aqua) }
+    var appearance: NSAppearance? {
+        if usesLiquidGlass && followsSystemAppearance { return nil }
+        return NSAppearance(named:dark ? .darkAqua : .aqua)
+    }
     var tintColor: NSColor { usesLiquidGlass ? .clear : (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
     var controlMaterial: NSVisualEffectView.Material? { .hudWindow }
     var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
@@ -63,7 +67,6 @@ extension Settings {
     }
     var style: TaskbarStyle {
         let mode = renderingMode.resolved
-        let resolvedDark = mode == .liquidGlass ? NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua : dark
-        return TaskbarStyle(layout: layout,dark: resolvedDark,tintOpacity: backgroundOpacity,size: barSize,floatingGap: floatingGap,capsuleGap: floatingCapsuleGap,edgeToEdgeAppIcons: edgeToEdgeAppIcons,renderingMode: mode)
+        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,renderingMode:mode,followsSystemAppearance:theme == "system")
     }
 }

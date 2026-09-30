@@ -166,7 +166,7 @@ import TaskbarCore
                      : "Liquid Glass requires macOS 26 or later.")
                 Picker("Appearance",selection:model.binding(\Settings.theme)) {
                     Text("Follow System").tag("system"); Text("Dark").tag("black"); Text("Light").tag("white")
-                }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("taskbar-theme")
+                }.accessibilityIdentifier("taskbar-theme")
                 VStack(alignment:.leading,spacing:5) {
                     slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
                     note("Adds a dark or light tint over the background.")
@@ -253,7 +253,7 @@ import TaskbarCore
             Section {
                 Picker("Appearance",selection:model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("shelf-appearance")
+                }.accessibilityIdentifier("shelf-appearance")
                 Picker("Animation",selection:model.binding(\Settings.shelfAnimation)) {
                     ForEach(ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.disabled(settings.liquidGlassEnabled).accessibilityIdentifier("shelf-animation")
