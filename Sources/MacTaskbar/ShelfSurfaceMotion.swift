@@ -18,7 +18,9 @@ import AppKit
                               height:source.height+(target.height-source.height)*progress)
             self.radius = fromRadius+(toRadius-fromRadius)*progress
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            surface.frame = rect; surface.setShape(radius:self.radius)
+            surface.frame = rect
+            if surface.folderCornerReference != nil { surface.setFolderShape(cornerReferenceSize:self.radius/0.365) }
+            else { surface.setShape(radius:self.radius) }
             onFrame?(rect)
             CATransaction.commit()
         }
@@ -40,26 +42,40 @@ import AppKit
 /// and expanded collection. The real cells stay mounted for a clean handoff.
 @MainActor final class ShelfFolderMorph {
     struct Seed { let id: String; let frame: NSRect; let contents: Any? }
-    struct Flight { let layer: CALayer; let source: NSRect; let target: NSRect; let previewed: Bool; var sourceOnly = false }
+    struct Flight {
+        let id: String
+        let layer: CALayer
+        let source: NSRect
+        let target: NSRect
+        let previewed: Bool
+        var sourceOnly = false
+        var caption: CALayer?
+        var captionTarget = NSRect.zero
+    }
+    static let expandedCornerReference: CGFloat = 16/0.365
     private weak var sourceTile: ShelfTile?
     let anchor: NSRect
     let seeds: [Seed]
     let overlay = ShelfDragOverlay()
     private(set) var flights: [Flight] = []
-    private var destinations: [ShelfTile] = []
+    private weak var collection: ShelfCollection?
+    private var collectionAlpha: CGFloat = 1
+    private var collectionHidden = false
+    let artwork = CALayer()
+    let artworkMask = CAShapeLayer()
     // Normal folders use a flat icon plate at rest and a live menu material
     // when expanded. Blend them along the geometry, rather than swapping them
     // in the final frame. Glass retains its single native optical backing.
     let sourcePlate = CAShapeLayer()
     let sourceShadow = CALayer()
-    private let sourceCornerSize: CGFloat
+    let sourceCornerSize: CGFloat
     private let shadowOpacity: Float
     private weak var normalSurface: MaterialSurface?
     private var expandedAlpha: CGFloat = 1
     init(tile: ShelfTile, canvas: ShelfCanvas) {
         sourceTile = tile; anchor = canvas.convert(tile.visibleArtworkFrame,from:tile)
         sourceCornerSize = tile.folderCornerReferenceSize
-        shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas.rendersLiquidGlass)
+        shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas.rendersLiquidGlass,large:tile.content?.size != .small)
         sourcePlate.fillColor = tile.visual.plate.fillColor
         sourcePlate.strokeColor = tile.visual.plate.strokeColor
         sourcePlate.lineWidth = tile.visual.plate.lineWidth
@@ -81,53 +97,93 @@ import AppKit
             expandedAlpha = canvas.folderSurface.alphaValue
             overlay.layer?.addSublayer(sourcePlate)
         }
+        artwork.frame = overlay.bounds; artwork.mask = artworkMask
+        artworkMask.frame = artwork.bounds
+        overlay.layer?.addSublayer(artwork)
+        collection = canvas.collection; collectionAlpha = canvas.collection.alphaValue
+        collectionHidden = canvas.collection.isHidden
+        // Keep cells mounted for handoff, but remove their native drawing from
+        // the compositor. Opacity alone can leave AppKit backing content visible
+        // while its scroll layer is transformed during a closing transition.
+        canvas.collection.alphaValue = 0
+        canvas.collection.isHidden = true
         let indexed = Dictionary(seeds.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
-        for item in canvas.collection.visibleItems() {
-            guard let tile = item.view as? ShelfTile, let id = tile.content?.id,
-                  let artwork = tile.visual.icons.first else { continue }
-            let target = canvas.convert(artwork.frame,from:tile)
-            let seed = indexed[id]
-            let source = seed?.frame ?? NSRect(x:anchor.midX,y:anchor.midY,width:0,height:0)
-            let layer = CALayer(); layer.contents = seed?.contents ?? artwork.contents
+        let expanded = canvas.folderSurface.frame
+        let page = max(0,min(canvas.pages-1,Int(canvas.offset.rounded())))
+        var visible = Set<String>()
+        for index in canvas.pageLayout.indices(on:page) {
+            guard canvas.items.indices.contains(index),
+                  let attributes = canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:index,section:0)) else { continue }
+            let value = canvas.items[index]
+            let tile = ShelfTile(frame:NSRect(origin:.zero,size:attributes.frame.size))
+            tile.appearance = canvas.effectiveAppearance; tile.configure(value,canvas:canvas)
+            let target = canvas.convert(tile.artworkFrame.offsetBy(dx:attributes.frame.minX,dy:attributes.frame.minY),from:canvas.collection)
+            let seed = indexed[value.id]
+            let source = seed?.frame ?? ShelfFolderGeometry.pose(target,expanded:expanded,current:anchor)
+            let layer = CALayer(); layer.contents = seed?.contents ?? value.artwork.first
             layer.contentsGravity = .resizeAspect; layer.frame = source
-            overlay.layer?.addSublayer(layer)
-            flights.append(Flight(layer:layer,source:source,target:target,previewed:seed != nil))
-            destinations.append(tile); tile.setMorphArtworkHidden(true)
+            layer.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
+            artwork.addSublayer(layer)
+            let caption = CALayer(); caption.contents = tile.captionImage(scale:canvas.window?.backingScaleFactor ?? 2)
+            caption.contentsGravity = .resize; caption.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { caption.preferredDynamicRange = .standard }
+            artwork.addSublayer(caption)
+            let captionTarget = canvas.convert(tile.captionFrame.offsetBy(dx:attributes.frame.minX,dy:attributes.frame.minY),from:canvas.collection)
+            flights.append(Flight(id:value.id,layer:layer,source:source,target:target,previewed:seed != nil,caption:caption,captionTarget:captionTarget))
+            visible.insert(value.id)
         }
-        // After paging, previews absent from the current page still need to
-        // return before handing the small folder back to its real root cell.
-        let visible = Set(destinations.compactMap { $0.content?.id })
+        // After paging, previews absent from this page still return to their
+        // original root positions. Neighboring pages never enter this overlay.
         for seed in seeds where !visible.contains(seed.id) {
             let layer = CALayer(); layer.contents = seed.contents; layer.contentsGravity = .resizeAspect
-            overlay.layer?.addSublayer(layer)
-            let target = NSRect(x:canvas.folderSurface.frame.midX,y:canvas.folderSurface.frame.midY,width:0,height:0)
-            flights.append(Flight(layer:layer,source:seed.frame,target:target,previewed:true,sourceOnly:true))
+            artwork.addSublayer(layer)
+            let target = NSRect(x:expanded.midX,y:expanded.midY,width:0,height:0)
+            flights.append(Flight(id:seed.id,layer:layer,source:seed.frame,target:target,previewed:true,sourceOnly:true))
         }
     }
+
     func update(outline: NSRect, expanded: NSRect) {
         let delta = expanded.width-anchor.width
         let heightDelta = expanded.height-anchor.height
         let progress = min(1,max(0,abs(delta) > 0.001 ? (outline.width-anchor.width)/delta : (abs(heightDelta) > 0.001 ? (outline.height-anchor.height)/heightDelta : 1)))
-        ShelfIconGeometry.configureShadow(sourceShadow,body:outline,cornerReference:sourceCornerSize+(16/0.365-sourceCornerSize)*progress)
+        ShelfIconGeometry.configureShadow(sourceShadow,body:outline,cornerReference:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
         sourceShadow.opacity = shadowOpacity*Float(1-progress)
         if let normalSurface {
-            sourcePlate.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(16/0.365-sourceCornerSize)*progress)
+            sourcePlate.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
             sourcePlate.opacity = Float(1-progress)
             normalSurface.alphaValue = expandedAlpha*progress
         }
+        artworkMask.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
+        artworkMask.fillColor = NSColor.white.cgColor
         for flight in flights {
             let a = flight.source, b = flight.target
-            flight.layer.frame = NSRect(x:a.minX+(b.minX-a.minX)*progress,y:a.minY+(b.minY-a.minY)*progress,
+            let current = flight.previewed ? NSRect(x:a.minX+(b.minX-a.minX)*progress,y:a.minY+(b.minY-a.minY)*progress,
                 width:a.width+(b.width-a.width)*progress,height:a.height+(b.height-a.height)*progress)
-            flight.layer.opacity = flight.sourceOnly ? Float(1-progress) : (flight.previewed ? 1 : Float(progress))
+                : ShelfFolderGeometry.pose(b,expanded:expanded,current:outline)
+            flight.layer.frame = current
+            // Let previews spread before adding full-grid icons and captions.
+            flight.layer.opacity = flight.sourceOnly ? Float(1-progress) : (flight.previewed ? 1 : Float(Self.fade(progress,from:0.65,to:0.95)))
+            if let caption = flight.caption {
+                let scale = current.width/max(1,b.width)
+                let c = flight.captionTarget
+                caption.frame = NSRect(x:current.midX+(c.midX-b.midX)*scale-c.width*scale/2,
+                    y:current.midY+(c.midY-b.midY)*scale-c.height*scale/2,width:c.width*scale,height:c.height*scale)
+                caption.opacity = Float(Self.fade(progress,from:0.78,to:1))
+            }
         }
+    }
+    private static func fade(_ progress: CGFloat, from start: CGFloat, to end: CGFloat) -> CGFloat {
+        let t = min(1,max(0,(progress-start)/(end-start)))
+        return t*t*(3-2*t)
     }
     func endMotion() {
         normalSurface?.alphaValue = expandedAlpha; normalSurface = nil
         sourcePlate.removeFromSuperlayer()
         sourceShadow.removeFromSuperlayer()
-        destinations.forEach { $0.setMorphArtworkHidden(false) }; destinations.removeAll()
-        flights.forEach { $0.layer.removeFromSuperlayer() }; flights.removeAll()
+        collection?.alphaValue = collectionAlpha; collection?.isHidden = collectionHidden; collection = nil
+        flights.forEach { $0.layer.removeFromSuperlayer(); $0.caption?.removeFromSuperlayer() }; flights.removeAll()
+        artwork.removeFromSuperlayer()
         overlay.removeFromSuperview()
     }
     func restoreSource() { endMotion(); sourceTile?.setFolderMorphConcealed(false) }
@@ -135,6 +191,12 @@ import AppKit
 
 /// Fit the foreground into the live outline without stretching app artwork.
 @MainActor enum ShelfFolderGeometry {
+    static func pose(_ frame: NSRect, expanded: NSRect, current: NSRect) -> NSRect {
+        let scale = min(current.width/max(1,expanded.width),current.height/max(1,expanded.height))
+        return NSRect(x:current.midX+(frame.midX-expanded.midX)*scale-frame.width*scale/2,
+                      y:current.midY+(frame.midY-expanded.midY)*scale-frame.height*scale/2,
+                      width:frame.width*scale,height:frame.height*scale)
+    }
     static func transform(frame: NSRect, anchor: CGPoint, inverted: Bool, expanded: NSRect, current: NSRect) -> CATransform3D {
         let scale = min(current.width/max(1,expanded.width),current.height/max(1,expanded.height))
         // NSView backing layers may have no public superlayer. Translate in the

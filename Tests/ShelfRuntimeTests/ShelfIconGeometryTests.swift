@@ -50,7 +50,7 @@ final class ShelfIconGeometryTests: XCTestCase {
                 let tile = ShelfTile(frame:NSRect(x:0,y:0,width:119*span,height:112*span)); canvas.addSubview(tile)
                 tile.configure(.init(id:"folder",name:"Folder",detail:"",folder:true,available:true,size:size),canvas:canvas)
                 XCTAssertFalse(tile.folderShadow.isHidden)
-                XCTAssertEqual(tile.folderShadow.opacity,ShelfIconGeometry.shadowOpacity(liquidGlass:glass))
+                XCTAssertEqual(tile.folderShadow.opacity,ShelfIconGeometry.shadowOpacity(liquidGlass:glass,large:size != .small))
                 XCTAssertLessThan(tile.folderShadow.opacity,1,"Folder visual weight must compensate neutral fill/native optical shadow")
                 XCTAssertTrue(tile.folderShadow.contents as AnyObject? === ShelfIconGeometry.shadowImage)
                 XCTAssertGreaterThan(tile.folderShadow.frame.width,tile.visibleArtworkFrame.width)
@@ -58,6 +58,13 @@ final class ShelfIconGeometryTests: XCTestCase {
                 if size == .small {
                     XCTAssertEqual(tile.visibleArtworkFrame,app.visibleArtworkFrame)
                     XCTAssertEqual(tile.folderShadow.frame,app.artworkFrame)
+                } else {
+                    let union = app.visibleArtworkFrame.union(app.visibleArtworkFrame.offsetBy(dx:119,dy:112))
+                    XCTAssertEqual(tile.visibleArtworkFrame,union,"The card must align with the outer edges of four neighboring app bodies")
+                    XCTAssertEqual(tile.folderCornerReferenceSize,app.visibleArtworkFrame.width*1.1,accuracy:0.00001)
+                    let first = tile.previewFrame(0), last = tile.previewFrame(size.rawValue*size.rawValue-1)
+                    XCTAssertEqual(first.minX-tile.visibleArtworkFrame.minX,tile.visibleArtworkFrame.maxX-last.maxX,accuracy:0.00001)
+                    XCTAssertEqual(first.minY-tile.visibleArtworkFrame.minY,tile.visibleArtworkFrame.maxY-last.maxY,accuracy:0.00001)
                 }
                 tile.configure(.init(id:"app",name:"App",detail:"",folder:false,available:true),canvas:canvas)
                 XCTAssertTrue(tile.folderShadow.isHidden,"Reused app cells must not acquire a second shadow")

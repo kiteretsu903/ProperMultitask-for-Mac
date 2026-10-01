@@ -68,14 +68,14 @@ import TaskbarCore
         XCTAssertNil(settings.defaults.object(forKey:"glassAppearance"))
     }
 
-    func testFolderContoursKeepTheHistoricalTemplateAtEverySize() throws {
+    func testFolderContoursShareTheIconTemplateAndCornerScaleBetweenModes() throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         for size in ShelfFolderSize.allCases {
             let tile = ShelfTile(frame:NSRect(x:0,y:0,width:220,height:220));canvas.addSubview(tile)
             tile.configure(.init(id:"folder",name:"Folder",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size),canvas:canvas)
-            let reference = tile.appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(size == .small ? 1 : 1.4)
+            let reference = tile.appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(size == .small ? 1 : 1.1)
             let original = TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:reference)
             XCTAssertEqual(tile.visual.plate.path,original)
             canvas.style(.init(renderingMode:.liquidGlass))
@@ -146,7 +146,7 @@ import TaskbarCore
         }
     }
 
-    func testGlassHeaderUsesCircularControlsAndNativeTabsAndRestoresNormalGeometry() throws {
+    func testGlassHeaderUsesCircularControlsAndNativeTabsAndRestoresNormalGeometry() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
@@ -176,6 +176,8 @@ import TaskbarCore
         picker.changed = { chosen = $0 }
         picker.nativeTabs.selectedSegment = 1
         picker.nativeTabs.sendAction(picker.nativeTabs.action,to:picker.nativeTabs.target)
+        XCTAssertNil(chosen,"Collection updates must wait until native tracking has returned")
+        try await Task.sleep(nanoseconds:20_000_000)
         XCTAssertEqual(chosen,.categories)
         picker.select(.list)
         XCTAssertEqual(picker.nativeTabs.selectedSegment,2)
@@ -200,7 +202,7 @@ import TaskbarCore
         XCTAssertEqual(surface.frame,tile.visibleArtworkFrame)
         XCTAssertEqual(tile.visual.plate.opacity,0)
         XCTAssertEqual(surface.outline,TemplateCapsule.path(in:surface.bounds,cornerReferenceSize:tile.folderCornerReferenceSize))
-        XCTAssertEqual(tile.visual.plate.path,TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.appArtworkFrame.width*ShelfIconGeometry.bodyFraction*1.4),"Normal must retain its original Apple icon-template Bezier contour")
+        XCTAssertEqual(tile.visual.plate.path,TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.folderCornerReferenceSize),"Both materials must use the same Apple icon-template Bezier contour")
         XCTAssertTrue(tile.hitTest(NSPoint(x:110,y:110)) === tile)
         canvas.style(.init())
         XCTAssertNil(tile.folderMaterial)

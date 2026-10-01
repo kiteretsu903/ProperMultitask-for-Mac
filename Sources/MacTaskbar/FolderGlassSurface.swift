@@ -35,7 +35,8 @@ final class FolderGlassSurface: NSView {
         cornerReferenceSize = reference
         let body = FolderGlassBody(cornerReferenceSize:reference)
         if let host = host as? NSHostingView<FolderGlassBody> {
-            host.rootView = body
+            var transaction = Transaction(); transaction.disablesAnimations = true
+            withTransaction(transaction) { host.rootView = body }
         } else {
             let hosting = NSHostingView(rootView:body)
             hosting.sizingOptions = []

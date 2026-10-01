@@ -136,7 +136,7 @@ final class ShelfSurfaceInteractionTests: XCTestCase {
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
         let items = (0..<10).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true) }
         canvas.project(items,scope:"folder:f",title:"Folder",searching:false,selection:nil)
-        let native = try XCTUnwrap(canvas.folderSurface.subviews.first { $0 is NSGlassEffectView })
+        let native = try XCTUnwrap(canvas.folderSurface.subviews.first { $0 is FolderGlassSurface })
         let final = canvas.folderSurface.frame, source = NSRect(x:120,y:140,width:76,height:76)
         canvas.animateScopeChange(anchor:source)
         XCTAssertEqual(canvas.folderSurface.frame,source)

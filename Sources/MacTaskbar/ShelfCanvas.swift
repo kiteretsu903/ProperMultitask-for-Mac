@@ -377,6 +377,24 @@ final class ShelfTile: NSView {
         alphaValue = hidden ? 0 : (canvas?.dragOpacity(for:content?.id ?? "") ?? 1)
     }
     func setMorphArtworkHidden(_ hidden: Bool) { artworkHost.isHidden = hidden }
+    var captionFrame: NSRect {
+        NSRect(x:4,y:labelY,width:bounds.width-8,height:max(14,min(34,bounds.height-labelY)))
+    }
+    private func drawCaption(in rect: NSRect) {
+        guard let item = content else { return }
+        let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .center; paragraph.lineBreakMode = .byTruncatingTail
+        (item.name as NSString).draw(with:rect,options:[.usesLineFragmentOrigin,.truncatesLastVisibleLine],attributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:item.available || item.folder ? NSColor.labelColor : NSColor.secondaryLabelColor,.paragraphStyle:paragraph])
+    }
+    func captionImage(scale: CGFloat) -> CGImage? {
+        let size = captionFrame.size
+        guard let context = CGContext(data:nil,width:Int(ceil(size.width*scale)),height:Int(ceil(size.height*scale)),bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x:scale,y:scale); context.translateBy(x:0,y:size.height); context.scaleBy(x:1,y:-1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext:context,flipped:true)
+        effectiveAppearance.performAsCurrentDrawingAppearance { drawCaption(in:NSRect(origin:.zero,size:size)) }
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
     override var isFlipped: Bool { true }
     override var allowsVibrancy: Bool { false }
     override var acceptsFirstResponder: Bool { false }
@@ -424,7 +442,10 @@ final class ShelfTile: NSView {
         let previewCount = max(content?.previewIDs.count ?? 0,content?.artwork.count ?? 0)
         let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
         let n = CGFloat(small ? dimension : (content?.size.rawValue ?? 2))
-        let inset = min(art.width,art.height)*(small ? 0.15 : 0.085), gap = min(art.width,art.height)*(small ? 0.07 : 0.055)
+        // Large folders share the surrounding icons' corner scale. Anchor
+        // their inner margin to that scale too, rather than to the whole card.
+        let inset = small ? min(art.width,art.height)*0.15 : folderCornerReferenceSize*0.18
+        let gap = min(art.width,art.height)*(small ? 0.07 : 0.055)
         let width = (art.width-2*inset-(n-1)*gap)/n, height = (art.height-2*inset-(n-1)*gap)/n
         let side = min(width,height)
         return NSRect(x: art.minX+inset+CGFloat(index%Int(n))*(width+gap)+(width-side)/2,y: art.minY+inset+CGFloat(index/Int(n))*(height+gap)+(height-side)/2,width: side,height: side)
@@ -473,8 +494,7 @@ final class ShelfTile: NSView {
             let ring = NSBezierPath(roundedRect: art.insetBy(dx: -2,dy: -2),xRadius: 15,yRadius: 15)
             ring.lineWidth = 1.5; ring.stroke()
         }
-        let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .center; paragraph.lineBreakMode = .byTruncatingTail
-        (item.name as NSString).draw(with: NSRect(x: 4,y: labelY,width: bounds.width-8,height: max(14,min(34,bounds.height-labelY))),options: [.usesLineFragmentOrigin,.truncatesLastVisibleLine],attributes: [.font:NSFont.systemFont(ofSize: 12),.foregroundColor:item.available || item.folder ? NSColor.labelColor : NSColor.secondaryLabelColor,.paragraphStyle:paragraph])
+        drawCaption(in:captionFrame)
     }
     override func layout() {
         super.layout()
@@ -497,7 +517,7 @@ final class ShelfTile: NSView {
         folderShadow.isHidden = content?.folder != true && !folderTarget
         if !folderShadow.isHidden {
             ShelfIconGeometry.configureShadow(folderShadow,body:visibleArtworkFrame,cornerReference:folderCornerReferenceSize)
-            folderShadow.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas?.rendersLiquidGlass == true)
+            folderShadow.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas?.rendersLiquidGlass == true,large:content?.size != .small)
         }
         let visible = canvas?.rendersLiquidGlass == true && (content?.folder == true || folderTarget)
         guard visible else { folderMaterial?.removeFromSuperview(); folderMaterial = nil; return }
@@ -537,7 +557,7 @@ final class ShelfTile: NSView {
         visual.root.render(in:c); return c.makeImage()
     }
     var folderCornerReferenceSize: CGFloat {
-        appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(content?.size == .small ? 1 : 1.4)
+        appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(content?.size == .small ? 1 : 1.1)
     }
     func folderOutline(in rect: NSRect) -> CGPath {
         TemplateCapsule.path(in:rect,cornerReferenceSize:folderCornerReferenceSize)
@@ -1000,7 +1020,7 @@ final class ShelfCell: NSCollectionViewItem {
         rootBackdrop.wantsLayer = true; rootBackdrop.alphaValue = 1
         rootBackdrop.setAccessibilityElement(false)
         folderSurface.wantsLayer = true; folderSurface.isHidden = true
-        folderSurface.layer?.cornerRadius = 16
+        folderSurface.setFolderShape(cornerReferenceSize:ShelfFolderMorph.expandedCornerReference)
         registerForDraggedTypes([Self.dragType])
         rename.delegate = self; rename.isHidden = true; rename.setAccessibilityLabel("Folder name")
         collection.wantsLayer = true; collection.canvas = self; collection.collectionViewLayout = pageLayout
@@ -1074,7 +1094,7 @@ final class ShelfCell: NSCollectionViewItem {
         let folderRowHeight = min(112,(maxFolderHeight-96)/CGFloat(naturalRows))
         let folderHeight = CGFloat(folderRows)*folderRowHeight+96
         folderFrame = NSRect(x: 40,y: (bounds.height-folderHeight)/2,width: folderWidth,height: folderHeight)
-        folderSurface.frame = folderFrame; folderSurface.setShape(radius:16)
+        folderSurface.frame = folderFrame; folderSurface.setFolderShape(cornerReferenceSize:ShelfFolderMorph.expandedCornerReference)
         heading.frame = NSRect(x: folderFrame.minX+20,y: folderFrame.minY+14,width: folderFrame.width-40,height: 26)
         let titleWidth = min(folderFrame.width-100,(heading.title as NSString).size(withAttributes: [.font:heading.font!]).width+20)
         heading.frame = NSRect(x: folderFrame.midX-(titleWidth+30)/2,y: folderFrame.minY+14,width: titleWidth,height: 26)
@@ -1217,14 +1237,14 @@ final class ShelfCell: NSCollectionViewItem {
             folderSurface.alphaValue = resolved.usesLiquidGlass || reduceTransparency ? 1 : 0.8
             folderSurface.tintColor = resolved.usesLiquidGlass ? .clear : (reduceTransparency ? NSColor.controlBackgroundColor : (resolved.dark ? NSColor.black : .white).withAlphaComponent(0.12))
             folderSurface.layer?.backgroundColor = NSColor.clear.cgColor
-            folderSurface.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.25).cgColor
+            folderSurface.folderBorderColor = NSColor.separatorColor.withAlphaComponent(0.25).cgColor
             let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             material.isHidden = opaque && !resolved.usesLiquidGlass
             layer?.backgroundColor = opaque && !resolved.usesLiquidGlass ? NSColor.windowBackgroundColor.cgColor : NSColor.clear.cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
         }
         listSelection.update(animated:false)
-        folderSurface.layer?.borderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
+        folderSurface.folderBorderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
         layer?.cornerRadius = 18; layer?.borderWidth = 0
         needsDisplay = true
         func refreshTiles(_ view: NSView) {
@@ -1446,7 +1466,7 @@ final class ShelfCell: NSCollectionViewItem {
         contentMotionActive = true; closingFolder = closing
         if !reduced {
             let source = scopeAnchor ?? folderFrame.insetBy(dx:folderFrame.width*0.06,dy:folderFrame.height*0.06)
-            let sourceRadius = min(source.width,source.height)*0.365
+            let sourceRadius = (folderMorph?.sourceCornerSize ?? min(source.width,source.height))*0.365
             folderMorph?.begin(in:self)
             let foreground = views.compactMap { view -> (CALayer, NSRect, Bool)? in
                 guard let layer = view.layer else { return nil }
@@ -1515,7 +1535,7 @@ final class ShelfCell: NSCollectionViewItem {
         if !performingBrowseChange { browseTransition.cancel() }
         folderSurfaceMotion.cancel()
         folderMorph?.endMotion()
-        if folderFrame.width > 0 && folderFrame.height > 0 { folderSurface.frame = folderFrame; folderSurface.setShape(radius:16) }
+        if folderFrame.width > 0 && folderFrame.height > 0 { folderSurface.frame = folderFrame; folderSurface.setFolderShape(cornerReferenceSize:ShelfFolderMorph.expandedCornerReference) }
         contentMotionEnd?.cancel(); contentMotionEnd = nil; contentMotionActive = false; closingFolder = false
         for view in rootHeaderViews { view.layer?.removeAnimation(forKey:"shelf-header-return") }
         updateRootHeaderVisibility()

@@ -47,6 +47,17 @@ final class MaterialSurface: NSView {
     private var templateMask = false
     private var clipsExpandedBackdrop = false
     private var concentricArtworkFraction: CGFloat?
+    private(set) var folderCornerReference: CGFloat?
+    private let folderEdge = CAShapeLayer()
+    var folderBorderColor: CGColor? { didSet { folderEdge.strokeColor = folderBorderColor } }
+    var folderBorderWidth: CGFloat = 0 { didSet { folderEdge.lineWidth = folderBorderWidth } }
+    var folderOutline: CGPath? { folderCornerReference.map { TemplateCapsule.path(in:bounds,cornerReferenceSize:$0) } }
+    func setFolderShape(cornerReferenceSize: CGFloat) {
+        let changedBackend = folderCornerReference == nil
+        folderCornerReference = cornerReferenceSize
+        if changedBackend && usesLiquidGlass { updateBackend() }
+        setShape(radius:cornerReferenceSize*0.365,template:true)
+    }
     override var allowsVibrancy: Bool { false }
     var material: NSVisualEffectView.Material {
         get { blur.material }
@@ -69,21 +80,31 @@ final class MaterialSurface: NSView {
     private func updateBackend() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if #available(macOS 26.0, *), renderingMode.resolved == .liquidGlass {
-            let view = PassiveGlassView(frame: bounds)
-            view.style = .regular
-            view.tintColor = nil
-            view.clipsToBounds = false
-            if !preservesContentAttachment {
-                // Keep the user overlay below foreground content, inside the
-                // native plate so its optical rim remains owned by AppKit.
-                content.addSubview(overlay,positioned:.below,relativeTo:nil)
-                view.contentView = content
+            if let reference = folderCornerReference {
+                glass?.removeFromSuperview()
+                let view = FolderGlassSurface(frame:bounds)
+                view.configure(cornerReferenceSize:reference)
+                view.autoresizingMask = [.width,.height]
+                addSubview(view,positioned:.above,relativeTo:blur); glass = view
+                if overlay.superview !== self { addSubview(overlay,positioned:.above,relativeTo:view) }
+                if content.superview !== self { addSubview(content,positioned:.above,relativeTo:overlay) }
+            } else {
+                let view = PassiveGlassView(frame: bounds)
+                view.style = .regular
+                view.tintColor = nil
+                view.clipsToBounds = false
+                if !preservesContentAttachment {
+                    // Keep the user overlay below foreground content, inside the
+                    // native plate so its optical rim remains owned by AppKit.
+                    content.addSubview(overlay,positioned:.below,relativeTo:nil)
+                    view.contentView = content
+                }
+                view.autoresizingMask = [.width,.height]
+                view.setAccessibilityElement(false)
+                if #available(macOS 27.0, *) { view.effectIsInteractive = interactive }
+                addSubview(view,positioned: .above,relativeTo: blur)
+                glass = view
             }
-            view.autoresizingMask = [.width,.height]
-            view.setAccessibilityElement(false)
-            if #available(macOS 27.0, *) { view.effectIsInteractive = interactive }
-            addSubview(view,positioned: .above,relativeTo: blur)
-            glass = view
         } else {
             if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.contentView = nil }
             glass?.removeFromSuperview(); glass = nil
@@ -138,12 +159,22 @@ final class MaterialSurface: NSView {
         let outset = max(0,backdropSamplingOutset)
         blur.frame = bounds.insetBy(dx:-outset,dy:-outset); overlay.frame = bounds
         content.frame = bounds
+        if let glass = glass as? FolderGlassSurface, let reference = folderCornerReference {
+            glass.frame = bounds; glass.configure(cornerReferenceSize:reference)
+        }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
             glass.frame = bounds
             glass.cornerRadius = template || concentricArtworkFraction != nil ? min(bounds.width,bounds.height)*0.375 : radius
         }
-        overlay.layer?.mask = concentricArtworkFraction.map { ConcentricCapsule.mask(in: bounds,artworkFraction: $0) }
+        overlay.layer?.mask = folderOutline.map { path in
+            let mask = CAShapeLayer(); mask.path = path; mask.fillColor = NSColor.white.cgColor; return mask
+        } ?? concentricArtworkFraction.map { ConcentricCapsule.mask(in: bounds,artworkFraction: $0) }
             ?? (template ? TemplateCapsule.mask(in: bounds) : nil)
+        if let outline = folderOutline {
+            wantsLayer = true
+            if folderEdge.superlayer == nil { layer?.addSublayer(folderEdge) }
+            folderEdge.frame = bounds; folderEdge.path = outline; folderEdge.fillColor = nil
+        }
         overlay.layer?.cornerRadius = template || concentricArtworkFraction != nil ? 0 : radius
         overlay.layer?.cornerCurve = continuous ? .continuous : .circular
         if outset > 0 && !usesLiquidGlass {
@@ -157,6 +188,7 @@ final class MaterialSurface: NSView {
                 layer?.cornerRadius = 0; layer?.masksToBounds = false
                 clipsExpandedBackdrop = false
             }
+            let reference = folderCornerReference
             blur.maskImage = NSImage(size: bounds.size,flipped: false) { rect in
                 guard let context = NSGraphicsContext.current?.cgContext else { return false }
                 if let fraction = concentricArtworkFraction {
@@ -164,7 +196,7 @@ final class MaterialSurface: NSView {
                     return true
                 }
                 if template {
-                    context.addPath(TemplateCapsule.path(in: rect)); context.setFillColor(NSColor.white.cgColor); context.fillPath()
+                    context.addPath(TemplateCapsule.path(in: rect,cornerReferenceSize:reference)); context.setFillColor(NSColor.white.cgColor); context.fillPath()
                     return true
                 }
                 let shape = CALayer(); shape.frame = rect; shape.backgroundColor = NSColor.white.cgColor

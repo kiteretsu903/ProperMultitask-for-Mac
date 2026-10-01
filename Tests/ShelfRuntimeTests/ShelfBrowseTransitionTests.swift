@@ -3,6 +3,40 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfBrowseTransitionTests: XCTestCase {
+    @MainActor func testLayoutAndRepeatedStyleDoNotResetNativeInteractiveSelection() throws {
+        guard #available(macOS 26,*) else { throw XCTSkip("Native Glass requires macOS 26") }
+        _ = NSApplication.shared
+        let picker = ShelfModePicker(frame:NSRect(x:0,y:0,width:300,height:36))
+        picker.renderingMode = .liquidGlass
+        picker.nativeTabs.selectedSegment = 1
+        picker.layout()
+        picker.viewDidChangeEffectiveAppearance()
+        picker.renderingMode = .liquidGlass
+        picker.select(.custom)
+        XCTAssertEqual(picker.nativeTabs.selectedSegment,1,"Native tracking owns the pending selection until an explicit model change")
+        picker.select(.list)
+        XCTAssertEqual(picker.nativeTabs.selectedSegment,2,"External navigation must still synchronize the control")
+    }
+    @MainActor func testRapidNativeActionsCoalesceAndModeChangeCancelsPendingAction() async throws {
+        guard #available(macOS 26,*) else { throw XCTSkip("Native Glass requires macOS 26") }
+        _ = NSApplication.shared
+        let picker = ShelfModePicker(frame:NSRect(x:0,y:0,width:300,height:36))
+        picker.renderingMode = .liquidGlass
+        var changes:[ShelfBrowseMode] = []
+        picker.changed = { changes.append($0) }
+        for index in [1,2] {
+            picker.nativeTabs.selectedSegment = index
+            picker.nativeTabs.sendAction(picker.nativeTabs.action,to:picker.nativeTabs.target)
+        }
+        XCTAssertTrue(changes.isEmpty)
+        try await Task.sleep(nanoseconds:20_000_000)
+        XCTAssertEqual(changes,[.list])
+        picker.nativeTabs.selectedSegment = 1
+        picker.nativeTabs.sendAction(picker.nativeTabs.action,to:picker.nativeTabs.target)
+        picker.renderingMode = .normal
+        try await Task.sleep(nanoseconds:20_000_000)
+        XCTAssertEqual(changes,[.list],"A retired control must not navigate after the rendering mode changes")
+    }
     @MainActor func testSettledModeReturnReusesTheSameNativeFolderHost() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
         let (panel,canvas) = scene(glass:true)

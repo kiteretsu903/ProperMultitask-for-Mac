@@ -81,7 +81,11 @@ enum ShelfLibrary {
 final class ShelfModePicker: NSView {
     let nativeTabs = NSSegmentedControl(labels: ShelfBrowseMode.allCases.map(\.title),trackingMode:.selectOne,target:nil,action:nil)
     var renderingMode: SurfaceRenderingMode = .normal {
-        didSet { update(animated:false) }
+        didSet {
+            guard oldValue != renderingMode else { return }
+            pendingNativeChange?.cancel(); pendingNativeChange = nil
+            update(animated:false)
+        }
     }
     static func backgroundColor(dark:Bool) -> NSColor {
         NSColor.black.withAlphaComponent(dark ? 0.20 : 0.055)
@@ -90,6 +94,7 @@ final class ShelfModePicker: NSView {
     private(set) var buttons: [NSButton] = []
     var changed: ((ShelfBrowseMode) -> Void)?
     private(set) var mode: ShelfBrowseMode = .custom
+    private var pendingNativeChange: DispatchWorkItem?
     override init(frame: NSRect) {
         super.init(frame:frame); wantsLayer = true; layer?.addSublayer(plate)
         nativeTabs.target = self; nativeTabs.action = #selector(pickNative(_:))
@@ -112,23 +117,38 @@ final class ShelfModePicker: NSView {
         update(animated:false)
     }
     required init?(coder:NSCoder) { fatalError() }
-    func select(_ value: ShelfBrowseMode, animated: Bool = true) { mode = value; update(animated:animated) }
+    func select(_ value: ShelfBrowseMode, animated: Bool = true) {
+        guard mode != value else { return }
+        pendingNativeChange?.cancel(); pendingNativeChange = nil
+        mode = value; update(animated:animated)
+    }
     @objc private func pick(_ sender:NSButton) { changed?(ShelfBrowseMode.allCases[sender.tag]) }
     @objc private func pickNative(_ sender:NSSegmentedControl) {
         guard ShelfBrowseMode.allCases.indices.contains(sender.selectedSegment) else { return }
-        changed?(ShelfBrowseMode.allCases[sender.selectedSegment])
+        let value = ShelfBrowseMode.allCases[sender.selectedSegment]
+        pendingNativeChange?.cancel()
+        let change = DispatchWorkItem { [weak self] in
+            self?.pendingNativeChange = nil
+            self?.changed?(value)
+        }
+        pendingNativeChange = change
+        // Finish native pointer tracking before rebuilding the collection.
+        // Default-mode work stays outside AppKit's event-tracking loop.
+        RunLoop.main.perform(inModes:[.default]) { change.perform() }
     }
-    override func layout() { super.layout(); update(animated:false) }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); update(animated:false) }
-    private func update(animated:Bool) {
+    override func layout() { super.layout(); update(animated:false,synchronizeSelection:false) }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); update(animated:false,synchronizeSelection:false) }
+    private func update(animated:Bool,synchronizeSelection:Bool = true) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let width = max(1,(bounds.width-8)/3), height = max(1,bounds.height-8)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
         let glass = renderingMode.resolved == .liquidGlass
-        nativeTabs.isHidden = !glass
+        if nativeTabs.isHidden != !glass { nativeTabs.isHidden = !glass }
         if nativeTabs.frame != bounds { nativeTabs.frame = bounds }
         let index = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
-        if nativeTabs.selectedSegment != index { nativeTabs.selectedSegment = index }
+        // Layout/appearance invalidation can happen during a native press.
+        // Only an explicit model change may replace its interactive selection.
+        if synchronizeSelection && nativeTabs.selectedSegment != index { nativeTabs.selectedSegment = index }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         plate.isHidden = glass
         buttons.forEach { $0.isHidden = glass }
         // The native tab control owns its glass; never stack another material.
