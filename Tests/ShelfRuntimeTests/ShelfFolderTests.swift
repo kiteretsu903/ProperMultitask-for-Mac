@@ -61,7 +61,7 @@ final class ShelfFolderTests: XCTestCase {
         canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
         canvas.project(items,scope:"folder:f",title:"F",searching:false,selection:nil)
         canvas.animateScopeChange(anchor:NSRect(x:40,y:80,width:75,height:75))
-        let opening = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CABasicAnimation)
+        let opening = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
         let contracted = try XCTUnwrap(canvas.scroll.layer).transform
         XCTAssertLessThan(contracted.m11,1)
         XCTAssertEqual(canvas.folderSurface.frame,NSRect(x:40,y:80,width:75,height:75))
@@ -70,19 +70,19 @@ final class ShelfFolderTests: XCTestCase {
         canvas.animateFolderClose { completed = true; canvas.project(items,scope:nil,title:"",searching:false,selection:nil) }
         XCTAssertEqual(canvas.scope,"folder:f");XCTAssertTrue(canvas.closingFolder);XCTAssertFalse(completed)
         XCTAssertFalse(canvas.modePicker.isHidden,"Header returns while the folder is retreating")
-        let headerFade = try XCTUnwrap(canvas.modePicker.layer?.animation(forKey:"shelf-header-return") as? CABasicAnimation)
-        XCTAssertEqual(headerFade.fromValue as? Float,0); XCTAssertEqual(headerFade.toValue as? Float,1)
-        XCTAssertEqual(headerFade.duration,opening.duration)
-        let closing = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CABasicAnimation)
+        let headerFade = try XCTUnwrap(canvas.modePicker.layer?.animation(forKey:"shelf-header-return") as? CAKeyframeAnimation)
+        XCTAssertEqual(headerFade.values?.first as? Float,0); XCTAssertEqual(headerFade.values?.last as? Float,1)
+        XCTAssertEqual(headerFade.duration,0.22,accuracy:0.001)
+        let closing = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
         XCTAssertTrue(canvas.folderSurfaceMotion.active)
-        XCTAssertEqual(opening.duration,closing.duration)
-        for index in 1...2 {
-            var forward: [Float] = [0,0], backward: [Float] = [0,0]
-            opening.timingFunction?.getControlPoint(at:index,values:&forward)
-            closing.timingFunction?.getControlPoint(at:index,values:&backward)
-            XCTAssertEqual(forward,backward)
-        }
-        XCTAssertEqual(closing.toValue as? Float,0)
+        XCTAssertEqual(opening.duration,0.28,accuracy:0.001)
+        XCTAssertLessThan(closing.duration,opening.duration,"Closing responds faster than opening")
+        let forward = try XCTUnwrap(opening.values as? [Float]), backward = try XCTUnwrap(closing.values as? [Float])
+        XCTAssertEqual(forward.count,backward.count)
+        XCTAssertEqual(backward.last,0)
+        for (a,b) in zip(forward,backward) { XCTAssertEqual(a+b,1,accuracy:0.00001,"Opening and closing share the same normalized response") }
+        XCTAssertTrue(zip(forward,forward.dropFirst()).allSatisfy { $0 <= $1 },"The folder arrives without a bounce or overshoot")
+        XCTAssertGreaterThan(forward[forward.count/2],0.85,"Most travel completes in the first half, avoiding a leisurely middle")
         try await Task.sleep(nanoseconds:450_000_000)
         XCTAssertTrue(completed);XCTAssertNil(canvas.scope);XCTAssertFalse(canvas.contentMotionActive)
         XCTAssertNil(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform"))
@@ -212,23 +212,14 @@ final class ShelfFolderTests: XCTestCase {
         canvas.arm("app:preview")
         XCTAssertEqual(armed,"app:preview")
         XCTAssertEqual(canvas.selected,"folder:a")
-        canvas.folderSize = .nine
-        let menu = canvas.folderSizeMenu()
-        XCTAssertEqual(menu.items.map(\.state),[.off,.off,.on])
-        var resized: ShelfFolderSize?
-        canvas.resizeFolder = { resized = $0 }
-        menu.performActionForItem(at: 1)
-        XCTAssertEqual(resized,.four)
         let anchor = canvas.folderAnchor("folder:a")
         canvas.project(Array(items.dropFirst()),scope: "folder:a",title: "Folder",searching: false,selection: nil)
-        XCTAssertFalse(canvas.folderSettingsButton.isHidden)
-        XCTAssertGreaterThan(canvas.folderSettingsButton.frame.minX,canvas.heading.frame.maxX)
+        XCTAssertEqual(canvas.heading.frame.midX,canvas.folderSurface.frame.midX,accuracy:0.001)
         canvas.animateScopeChange(anchor: anchor)
         XCTAssertTrue(canvas.contentMotionActive)
         canvas.cancelContentMotion()
         XCTAssertFalse(canvas.contentMotionActive)
         XCTAssertNil(canvas.scroll.layer?.animation(forKey: "shelf-folder-transform"))
         canvas.project(items,scope: nil,title: "",searching: false,selection: nil)
-        XCTAssertTrue(canvas.folderSettingsButton.isHidden)
     }
 }

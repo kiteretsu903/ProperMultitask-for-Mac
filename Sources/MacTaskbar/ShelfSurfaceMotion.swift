@@ -1,5 +1,24 @@
 import AppKit
 
+/// A normalized critically damped response: brief acceleration, fast travel,
+/// and a stable arrival. Geometry and compositor feedback share this timeline.
+@MainActor enum ShelfFolderMotion {
+    static func duration(closing: Bool, reduced: Bool) -> Double { reduced ? 0.10 : (closing ? 0.22 : 0.28) }
+    static func progress(_ fraction: Double) -> Double {
+        let t = min(1,max(0,fraction))
+        if t == 0 || t == 1 { return t }
+        let response = 8.0
+        return (1-(1+response*t)*exp(-response*t))/(1-(1+response)*exp(-response))
+    }
+    static func animation(_ key: String, duration: Double, value: (Double) -> Any) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath:key)
+        animation.values = (0...120).map { value(progress(Double($0)/120)) }
+        animation.calculationMode = .linear; animation.duration = duration
+        animation.fillMode = .both; animation.isRemovedOnCompletion = false
+        return animation
+    }
+}
+
 /// Resize the actual native plate. Scaling its backing layer stretches an
 /// already-rendered material instead of letting AppKit resolve the new outline.
 @MainActor final class ShelfSurfaceMotion {
@@ -9,6 +28,7 @@ import AppKit
     func cancel() { pulse?.invalidate(); pulse = nil; active = false }
     func animate(_ surface: MaterialSurface, from source: NSRect, to target: NSRect,
                  fromRadius: CGFloat, toRadius: CGFloat, duration: Double,
+                 startTime: CFTimeInterval? = nil, progress: @escaping (Double) -> Double = ShelfReveal.ease,
                  onFrame: ((NSRect) -> Void)? = nil) {
         cancel(); active = true; radius = fromRadius
         func apply(_ surface: MaterialSurface, _ progress: CGFloat) {
@@ -25,12 +45,12 @@ import AppKit
             CATransaction.commit()
         }
         apply(surface,0)
-        let start = CACurrentMediaTime()
+        let start = startTime ?? CACurrentMediaTime()
         let timer = Timer(timeInterval:1/120,repeats:true) { [weak self, weak surface] timer in
             MainActor.assumeIsolated {
                 guard let self, let surface else { timer.invalidate(); return }
                 let time = min(1,(CACurrentMediaTime()-start)/duration)
-                apply(surface,CGFloat(ShelfReveal.ease(time)))
+                apply(surface,CGFloat(progress(time)))
                 if time >= 1 { self.cancel() }
             }
         }

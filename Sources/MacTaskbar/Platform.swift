@@ -844,7 +844,23 @@ final class WindowService {
 }
 
 @MainActor final class SnapshotService {
-    private var cache: [WindowIdentity: (NSImage, Date)] = [:]
+    private struct Key: Hashable {
+        let id: WindowIdentity; let quality: PreviewCaptureQuality; let fullSize: Bool
+        let width: Int; let height: Int
+        init(id:WindowIdentity,quality:PreviewCaptureQuality,fullSize:Bool,size:CGSize?) {
+            self.id = id; self.quality = quality; self.fullSize = fullSize
+            width = size.map { max(1,Int($0.width.rounded())) } ?? 0
+            height = size.map { max(1,Int($0.height.rounded())) } ?? 0
+        }
+        var size: CGSize? { width == 0 ? nil : CGSize(width:width,height:height) }
+    }
+    private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int }
+    private var cache: [Key:Cached] = [:]
+    var smallQuality: PreviewCaptureQuality = .high
+    var cacheLifespan: Double = 30
+    var maximumCacheBytes = 128 * 1024 * 1024
+    var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
+    private let captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
     private var content: SCShareableContent?
     private var contentDate = Date.distantPast
     private var contentRequest: Task<SCShareableContent?,Never>?
@@ -852,46 +868,65 @@ final class WindowService {
     private let permission: () -> Bool
     private let now: () -> Date
     private final class Request {
-        let id: WindowIdentity
+        let key: Key
+        var id: WindowIdentity { key.id }
         var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
         var running = false
-        init(_ id: WindowIdentity) { self.id = id }
+        init(_ key: Key) { self.key = key }
     }
-    private var requests: [WindowIdentity:Request] = [:]
+    private var requests: [Key:Request] = [:]
     private var waiting: [Request] = []
     private var active = 0
     init(captureImage: ((WindowIdentity) async -> NSImage?)? = nil,
+         captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)? = nil,
          permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
          now: @escaping () -> Date = Date.init) {
-        self.captureImage = captureImage; self.permission = permission; self.now = now
+        self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.now = now
     }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
     }
-    func cached(_ id: WindowIdentity) -> NSImage? { cache[id]?.0 }
-    func capture(_ id: WindowIdentity, fresh: Bool = false) async -> NSImage? {
+    func cached(_ id: WindowIdentity, quality: PreviewCaptureQuality? = nil, fullSize: Bool = false, size: CGSize? = nil) -> NSImage? {
+        cache[Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)]?.image
+    }
+    func isFresh(_ id: WindowIdentity, quality: PreviewCaptureQuality, fullSize: Bool, size: CGSize? = nil) -> Bool {
+        guard cacheLifespan > 0, let entry = cache[Key(id:id,quality:quality,fullSize:fullSize,size:size)] else { return false }
+        return now().timeIntervalSince(entry.captured) < cacheLifespan
+    }
+    func trimCache() {
+        while cache.count > 24 || cachedBytes > maximumCacheBytes {
+            guard let oldest = cache.min(by:{ $0.value.accessed < $1.value.accessed })?.key else { break }
+            cache[oldest] = nil
+        }
+    }
+    func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
+                 fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil) async -> NSImage? {
+        let key = Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)
         guard !Task.isCancelled else { return nil }
-        if !fresh, let cached = cache[id], now().timeIntervalSince(cached.1) < 3 { return cached.0 }
-        guard permitted else { return cached(id) }
+        if !fresh, isFresh(id,quality:key.quality,fullSize:fullSize,size:size), var entry = cache[key] {
+            entry.accessed = now(); cache[key] = entry; return entry.image
+        }
+        guard permitted else { return allowStale ? cache[key]?.image : nil }
         let waiter = UUID()
-        return await withTaskCancellationHandler {
+        let result: NSImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning:nil); return }
-                let request = requests[id] ?? Request(id)
-                if requests[id] == nil { requests[id] = request; waiting.append(request) }
+                let request = requests[key] ?? Request(key)
+                if requests[key] == nil { requests[key] = request; waiting.append(request) }
                 request.waiters[waiter] = continuation
                 startWaiting()
             }
         } onCancel: {
-            Task { @MainActor [weak self] in self?.cancel(id,waiter:waiter) }
+            Task { @MainActor [weak self] in self?.cancel(key,waiter:waiter) }
         }
+        return result ?? (allowStale && !Task.isCancelled ? cache[key]?.image : nil)
     }
-    private func cancel(_ id: WindowIdentity, waiter: UUID) {
-        guard let request = requests[id] else { return }
+    private func cancel(_ key: Key, waiter: UUID) {
+        guard let request = requests[key] else { return }
         request.waiters.removeValue(forKey:waiter)?.resume(returning:nil)
         if request.waiters.isEmpty && !request.running {
-            requests[id] = nil; waiting.removeAll { $0 === request }
+            requests[key] = nil; waiting.removeAll { $0 === request }
         }
         // An already submitted system capture owns its slot until completion.
         // A new waiter for the same identity can reuse it without duplicate work.
@@ -899,24 +934,27 @@ final class WindowService {
     private func startWaiting() {
         while active < 2 && !waiting.isEmpty {
             let request = waiting.removeFirst()
-            guard requests[request.id] === request, !request.waiters.isEmpty else { continue }
+            guard requests[request.key] === request, !request.waiters.isEmpty else { continue }
             request.running = true; active += 1
             Task { [self] in
                 let image: NSImage?
-                if let captureImage { image = await captureImage(request.id) }
-                else { image = await nativeCapture(request.id) }
+                if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
+                else if let captureImage { image = await captureImage(request.id) }
+                else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
                 active -= 1
-                if requests[request.id] === request {
-                    requests[request.id] = nil
+                if requests[request.key] === request {
+                    requests[request.key] = nil
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
                     // be resurrected by this completion.
                     if let image {
-                        cache[request.id] = (image,now())
-                        while cache.count > 24, let oldest = cache.min(by:{ $0.value.1 < $1.value.1 })?.key { cache[oldest] = nil }
+                        let rep = image.representations.first
+                        let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
+                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4)
+                        trimCache()
                     }
-                    let result = image ?? cached(request.id)
+                    let result = image
                     let waiters = request.waiters; request.waiters.removeAll()
                     for waiter in waiters.values { waiter.resume(returning:result) }
                 }
@@ -924,7 +962,7 @@ final class WindowService {
             }
         }
     }
-    private func nativeCapture(_ id: WindowIdentity, retryMissing: Bool = true) async -> NSImage? {
+    private func nativeCapture(_ id: WindowIdentity, quality: PreviewCaptureQuality, size: CGSize?, retryMissing: Bool = true) async -> NSImage? {
         let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
         do {
             if content == nil || now().timeIntervalSince(contentDate) > 2 {
@@ -939,27 +977,31 @@ final class WindowService {
                 // A newly opened window can be absent from the two-second list cache.
                 if hadRecentContent && retryMissing {
                     contentDate = .distantPast
-                    return await nativeCapture(id,retryMissing:false)
+                    return await nativeCapture(id,quality:quality,size:size,retryMissing:false)
                 }
                 return nil
             }
             let config = SCStreamConfiguration()
             if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
-            let ratio = min(1,1200/max(1,window.frame.width))
-            config.width = max(1,Int(window.frame.width*ratio))
-            config.height = max(1,Int(window.frame.height*ratio))
+            let nsFrame = CGRect(x:window.frame.minX,y:DisplayState.primaryHeight-window.frame.maxY,width:window.frame.width,height:window.frame.height)
+            let screen = NSScreen.screens.max { a,b in
+                let x = a.frame.intersection(nsFrame), y = b.frame.intersection(nsFrame)
+                return (x.isNull ? 0 : x.width*x.height) < (y.isNull ? 0 : y.width*y.height)
+            }
+            let pixels = quality.pixels(for:size ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
+            config.width = Int(pixels.width); config.height = Int(pixels.height)
             config.showsCursor = false; config.ignoreShadowsSingleWindow = true
             let cg = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
-            return NSImage(cgImage:cg,size:window.frame.size)
+            return NSImage(cgImage:cg,size:size ?? window.frame.size)
         } catch { return nil }
     }
     func retain(_ ids: Set<WindowIdentity>) {
-        cache = cache.filter { ids.contains($0.key) }
-        for (id,request) in requests where !ids.contains(id) {
-            requests[id] = nil
+        cache = cache.filter { ids.contains($0.key.id) }
+        for (key,request) in requests where !ids.contains(key.id) {
+            requests[key] = nil
             let waiters = request.waiters; request.waiters.removeAll()
             for waiter in waiters.values { waiter.resume(returning:nil) }
         }
-        waiting.removeAll { requests[$0.id] !== $0 }
+        waiting.removeAll { requests[$0.key] !== $0 }
     }
 }

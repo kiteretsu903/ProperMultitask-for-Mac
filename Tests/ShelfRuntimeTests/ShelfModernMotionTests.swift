@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import XCTest
 import TaskbarCore
 @testable import MacTaskbar
@@ -19,12 +20,19 @@ final class ShelfModernMotionTests: XCTestCase {
         c.setFillColor(CGColor(gray:1,alpha:1));c.fill(CGRect(x:17,y:38,width:10,height:10))
         return c.makeImage()!
     }
-    @MainActor func testDragSnapshotKeepsAsymmetricArtworkUpright() throws {
+    @MainActor func testDragSnapshotKeepsAsymmetricArtworkUpright() async throws {
         _ = NSApplication.shared
-        let tile = ShelfTile(frame:NSRect(x:0,y:0,width:120,height:140))
-        let source = artwork()
-        tile.content = ShelfTileContent(id:"a",name:"A",detail:"",folder:false,available:true,artwork:[source])
+        let (panel,canvas) = fixture()
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        panel.orderFront(nil)
+        canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
+        try await Task.sleep(nanoseconds:80_000_000)
+        let tile = try XCTUnwrap(canvas.collection.item(at:IndexPath(item:0,section:0))?.view as? ShelfTile)
+        let source = try XCTUnwrap(tile.content?.artwork.first)
         let snapshot = try XCTUnwrap(tile.snapshotArtwork())
+        let detached = ShelfTile(frame:tile.frame)
+        detached.content = tile.content
+        let detachedSnapshot = try XCTUnwrap(detached.snapshotArtwork())
         func whiteCenter(_ image:CGImage) throws -> CGPoint {
             let c = try XCTUnwrap(CGContext(data:nil,width:128,height:128,bitsPerComponent:8,bytesPerRow:128*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
             c.draw(image,in:CGRect(x:0,y:0,width:128,height:128))
@@ -37,9 +45,81 @@ final class ShelfModernMotionTests: XCTestCase {
             XCTAssertGreaterThan(count,0)
             return CGPoint(x:Double(xSum)/Double(max(1,count)),y:Double(ySum)/Double(max(1,count)))
         }
-        let expected = try whiteCenter(source), actual = try whiteCenter(snapshot)
-        XCTAssertEqual(actual.x,expected.x,accuracy:3)
-        XCTAssertEqual(actual.y,expected.y,accuracy:3,"The asymmetric marker must keep its vertical orientation during lift")
+        let expected = try whiteCenter(source)
+        for image in [snapshot,detachedSnapshot] {
+            let actual = try whiteCenter(image)
+            XCTAssertEqual(actual.x,expected.x,accuracy:3)
+            XCTAssertEqual(actual.y,expected.y,accuracy:3,"The asymmetric marker must keep its vertical orientation during lift, with or without a native window")
+        }
+    }
+
+    @MainActor func testOptInRenderedDragOrientation() async throws {
+        guard let output = ProcessInfo.processInfo.environment["TASKBAR_DRAG_ORIENTATION_VISUAL"] else { throw XCTSkip("Opt-in native drag capture") }
+        let directory = URL(fileURLWithPath:output)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let (panel,canvas) = fixture()
+        defer { canvas.finishLiftImmediately(); panel.orderOut(nil); panel.contentView = nil }
+        panel.hasShadow = false; panel.isOpaque = true; panel.backgroundColor = .darkGray
+        NSApp.setActivationPolicy(.accessory)
+        panel.level = .screenSaver; panel.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps:true)
+        try await Task.sleep(for:.milliseconds(200))
+        let context = try XCTUnwrap(CGContext(data:nil,width:64,height:64,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red:0.2,green:0.6,blue:1,alpha:1)); context.fill(CGRect(x:8,y:8,width:48,height:48))
+        context.setFillColor(CGColor(red:1,green:0,blue:1,alpha:1)); context.fill(CGRect(x:17,y:38,width:10,height:10))
+        let marker = try XCTUnwrap(context.makeImage())
+        let messages = try XCTUnwrap(ArtworkQueue.prepare(URL(fileURLWithPath:"/System/Applications/Messages.app"),pixels:128))
+        let shareable = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+        let window = try XCTUnwrap(shareable.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
+        let filter = SCContentFilter(desktopIndependentWindow:window)
+        let config = SCStreamConfiguration(); config.width = 2000; config.height = 1440; config.showsCursor = false
+        if #available(macOS 15, *) { config.captureDynamicRange = .SDR }
+        func capture(_ name:String) async throws -> CGImage {
+            let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+            try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])).write(to:directory.appendingPathComponent(name+".png"))
+            return image
+        }
+        func markerCenter(_ image:CGImage,rect:NSRect) throws -> CGPoint {
+            let crop = try XCTUnwrap(image.cropping(to:CGRect(x:rect.minX*2,y:rect.minY*2,width:rect.width*2,height:rect.height*2)))
+            let pixels = try XCTUnwrap(CGContext(data:nil,width:crop.width,height:crop.height,bitsPerComponent:8,bytesPerRow:crop.width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+            pixels.draw(crop,in:CGRect(x:0,y:0,width:crop.width,height:crop.height))
+            let bytes = pixels.data!.assumingMemoryBound(to:UInt8.self)
+            var xs = 0, ys = 0, count = 0
+            for y in 0..<crop.height { for x in 0..<crop.width {
+                let k = (y*crop.width+x)*4
+                if bytes[k]>180 && bytes[k+1]<140 && bytes[k+2]>180 && bytes[k+3]>230 { xs += x; ys += y; count += 1 }
+            } }
+            XCTAssertGreaterThan(count,10,"Actual rendered marker must be visible")
+            return CGPoint(x:Double(xs)/Double(max(1,count)),y:Double(ys)/Double(max(1,count)))
+        }
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            canvas.style(.init(renderingMode:mode),appearance:.dark)
+            let content = [ShelfTileContent(id:"marker",name:"Orientation",detail:"",folder:false,available:true,artwork:[marker]),
+                           ShelfTileContent(id:"messages",name:"Messages",detail:"",folder:false,available:true,artwork:[messages]),
+                           ShelfTileContent(id:"folder:f",name:"Folder",detail:"",folder:true,available:true,artwork:[marker,messages],previewIDs:["marker","messages"])]
+            canvas.project(content,scope:nil,title:"",searching:false,selection:nil)
+            canvas.layoutSubtreeIfNeeded(); canvas.collection.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
+            try await Task.sleep(for:.milliseconds(180))
+            let before = try await capture(mode.rawValue+"-before")
+            for (index,item) in content.enumerated() {
+                let tile = try XCTUnwrap(canvas.collection.item(at:IndexPath(item:index,section:0))?.view as? ShelfTile)
+                let art = canvas.convert(tile.artworkFrame,from:tile)
+                canvas.startLift(tile:tile,point:NSPoint(x:art.midX,y:art.midY))
+                canvas.liftLayer.removeAllAnimations()
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                canvas.liftLayer.transform = CATransform3DIdentity; canvas.liftLayer.shadowOpacity = 0
+                CATransaction.commit()
+                try await Task.sleep(for:.milliseconds(180))
+                let lifted = try await capture(mode.rawValue+"-lift-"+item.id.replacingOccurrences(of:":",with:"-"))
+                if index != 1 {
+                    let a = try markerCenter(before,rect:art), b = try markerCenter(lifted,rect:art)
+                    XCTAssertEqual(a.x,b.x,accuracy:2,"Horizontal rendered orientation")
+                    XCTAssertEqual(a.y,b.y,accuracy:2,"Vertical rendered orientation and folder preview placement")
+                }
+                canvas.finishLiftImmediately()
+                try await Task.sleep(for:.milliseconds(100))
+            }
+        }
     }
     @MainActor func testLiftFollowsPointerWithoutLagAndReturnsThroughNativeEnd() async throws {
         let (panel,canvas) = fixture(); defer { panel.orderOut(nil);panel.contentView = nil }

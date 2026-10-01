@@ -223,7 +223,6 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(canvas.items.count,16)
         XCTAssertNil(canvas.beginDrag?(canvas.items[0].id))
         XCTAssertFalse(canvas.editingApps)
-        XCTAssertTrue(canvas.folderSettingsButton.isHidden)
         // Switch directly out of an expanded category, including an active transition.
         portal.switchBrowseMode(.list)
         XCTAssertNil(portal.intent.folder); XCTAssertTrue(canvas.verticalList)

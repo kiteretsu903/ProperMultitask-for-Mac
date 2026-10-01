@@ -519,10 +519,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                   self.loaded, self.loadError == nil, self.saveError == nil else { return }
             self.renameID = id; self.canvas?.beginRename(folder.name)
         }
-        c.resizeFolder = { [weak self] size in
-            guard let self, self.browsePreferences.mode == .custom, let id = self.intent.folder else { return }
-            self.change(.resize(id,size))
-        }
         c.renameCommit = { [weak self] name in guard let self, let id = self.renameID else { return }; self.renameID = nil; self.change(.rename(id,name)) }
         c.retryAction = { [weak self] in self?.retrySave() }
         c.geometryChanged = { [weak self] in self?.reflow() }
@@ -927,7 +923,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return Array(folder.apps.prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3))
         }
         canvas.rootPositions = tree.positions ?? [:]
-        canvas.folderSize = intent.folder.flatMap { tree.folders[$0]?.size } ?? .small
         artworkUsers.removeAll(keepingCapacity: true)
         for (index,members) in tileArtworkIDs.enumerated() {
             for id in members { artworkUsers[id,default: []].insert(index) }
@@ -1261,7 +1256,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             layout = next; sequence &+= 1
             enqueueSave(next,sequence: sequence)
             if let resizedPage {
-                // A resize is chosen inside the folder; reveal its new root location.
+                // Reveal the resized folder's Home footprint, whether the menu
+                // was opened from its root icon or the expanded folder.
                 if intent.folder != nil { intent.back() }
                 intent.page = resizedPage; intent.target = resizedPage; intent.offset = Double(resizedPage)
             }
@@ -1423,6 +1419,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard browsePreferences.mode == .custom else { return menu }
         if let folder = tree.folders[id] {
             menu.addItem(.separator())
+            let sizes = NSMenu(title:"Folder size")
+            for size in ShelfFolderSize.allCases {
+                let option = shelfAction(size.title) { [weak self] in self?.change(.resize(id,size)) }
+                option.state = folder.size == size ? .on : .off
+                sizes.addItem(option)
+            }
+            let sizeItem = NSMenuItem(title:"Folder size",action:nil,keyEquivalent:"")
+            sizeItem.submenu = sizes; menu.addItem(sizeItem)
             menu.addItem(shelfAction("Rename Folder…") { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch

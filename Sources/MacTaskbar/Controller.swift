@@ -109,6 +109,8 @@ import TaskbarCore
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
         journalURL = stateDirectory.appendingPathComponent("recovery.json")
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
+        snapshots.smallQuality = settings.previewSmallQuality
+        snapshots.cacheLifespan = settings.previewCacheLifespan
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
         if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
         if let data = try? Data(contentsOf: orderURL), let saved = try? JSONDecoder().decode(TaskbarOrder.self,from: data) {
@@ -138,6 +140,9 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
+            self.snapshots.smallQuality = self.settings.previewSmallQuality
+            self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
+            self.preview.fullSize.cancel()
             let modeChanged = self.appliedRenderingMode != self.settings.style.renderingMode
             let themeChanged = self.appliedTheme != self.settings.theme
             let overlayChanged = self.appliedOverlayOpacity != self.settings.backgroundOpacity
@@ -333,6 +338,7 @@ import TaskbarCore
         validityTimer?.tolerance = 0.03
     }
     func stopInventoryRefresh() {
+        preview.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
@@ -598,6 +604,7 @@ import TaskbarCore
             }
             persistJournal()
         }
+        if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
         snapshots.retain(Set(next.map(\.identity)).union(parked.keys))
         if !fullscreenCheck || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays || oldSpaceTransitions != pendingSpaceTransitions {
             render()
@@ -1023,6 +1030,7 @@ import TaskbarCore
         if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0) { scheduleRefresh() }
         updateFullscreenReveal()
         preview.updateMousePassthrough(at: NSEvent.mouseLocation)
+        preview.reconcileFullSizeHover()
         updateMousePassthrough()
         reconcilePreviewHover()
     }
@@ -1191,6 +1199,28 @@ import TaskbarCore
         guard !shelf.occupied else { return }
         guard !shouldHideBar(on: display.geometry.id) else { return }
         let hoverRevision = previewHoverRevision
+        preview.fullSizeHover = { [weak self] card,target,entered in
+            guard let self else { return }
+            if !entered { self.preview.fullSize.leave(target.identity); return }
+            if self.preview.fullSize.identity == target.identity { return }
+            self.preview.fullSize.schedule(target,snapshots:self.snapshots,quality:self.settings.previewFullQuality,
+                                           delay:self.settings.previewFullDelay/1000,
+                                           hovered:{ [weak self,weak card] in
+                guard let self, let card else { return false }
+                return !self.shelf.occupied && !self.trackingMenu && self.preview.cards.contains(where:{ $0 === card }) &&
+                    card.pointerInside && self.windows.contains(where:{ $0.identity == target.identity })
+            },resolve:{ [weak self] in
+                guard let self, var current = self.windows.first(where:{ $0.identity == target.identity }) else { return nil }
+                if let parked = self.parked[target.identity] { current.frame = parked.original; current.minimized = true }
+                else {
+                    guard let frame = await withCheckedContinuation({ continuation in
+                        self.service.frame(target.identity) { continuation.resume(returning:$0) }
+                    }) else { return nil }
+                    current.frame = frame
+                }
+                return current
+            })
+        }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,parked: Set(parked.keys),style: settings.style,previewHeight: settings.previewHeight,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,

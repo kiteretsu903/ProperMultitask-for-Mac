@@ -28,6 +28,9 @@ import TaskbarCore
     var revealDelay: Binding<Double> {
         Binding(get:{ self.settings.fullscreenRevealDelay*1000 },set:{ self.settings.fullscreenRevealDelay = ($0/100).rounded()/10; self.refresh() })
     }
+    var fullPreviewDelay: Binding<Double> {
+        Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000; self.refresh() })
+    }
     func grid(_ key: WritableKeyPath<ShelfConfiguration,Int>) -> Binding<Double> {
         Binding(get:{ Double(self.settings.shelfConfiguration[keyPath:key]) },set:{ value in
             var config = self.settings.shelfConfiguration; config[keyPath:key] = Int(value.rounded())
@@ -68,7 +71,7 @@ import TaskbarCore
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
@@ -149,18 +152,13 @@ import TaskbarCore
             Spacer(minLength:12)
             Slider(value:Binding(get:{ value.wrappedValue },set:{ value.wrappedValue = min(range.upperBound,max(range.lowerBound,($0/step).rounded()*step)) }),in:range)
                 .labelsHidden().frame(width:160).accessibilityLabel(title).accessibilityIdentifier(id)
-            Text("\(Int(value.wrappedValue.rounded()))\(unit.isEmpty || unit == "%" ? "" : " ")\(unit)")
+            Text("\(step < 1 ? value.wrappedValue.formatted(.number.precision(.fractionLength(1))) : String(Int(value.wrappedValue.rounded())))\(unit.isEmpty || unit == "%" ? "" : " ")\(unit)")
                 .monospacedDigit().foregroundStyle(.secondary).frame(width:56,alignment:.trailing)
         }
     }
     private var taskbar: some View {
         Group {
             Section {
-                toggle("Liquid Glass",\Settings.liquidGlassEnabled,id:"liquid-glass")
-                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
-                note(SurfaceRenderingMode.supportsLiquidGlass
-                     ? "Uses the system glass appearance for the taskbar, previews and App Panel. Glass highlights may use HDR."
-                     : "Liquid Glass requires macOS 26 or later.")
                 Picker("Appearance",selection:model.binding(\Settings.theme)) {
                     Text("Follow System").tag("system"); Text("Dark").tag("black"); Text("Light").tag("white")
                 }.accessibilityIdentifier("taskbar-theme")
@@ -237,6 +235,18 @@ import TaskbarCore
                 }
             }
             Section {
+                Picker("Thumbnail quality",selection:model.binding(\Settings.previewSmallQuality)) {
+                    ForEach(PreviewCaptureQuality.thumbnailOptions,id:\.self) { Text($0.thumbnailTitle).tag($0) }
+                }.accessibilityIdentifier("preview-small-quality")
+                Picker("Full-size quality",selection:model.binding(\Settings.previewFullQuality)) {
+                    ForEach(PreviewCaptureQuality.fullSizeOptions,id:\.self) { Text($0.fullSizeTitle).tag($0) }
+                }.accessibilityIdentifier("preview-full-quality")
+                slider("Full-size hover delay",model.fullPreviewDelay,range:0...2,step:0.1,unit:"s",id:"preview-full-delay")
+                note("Hold over a thumbnail to see the window at its actual size. It appears when its image is ready.")
+                slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
+                note("Reuse captures within this interval. Zero captures a fresh image on each request.")
+            }
+            Section {
                 disclosure("Timing",symbol:"clock",extraHeight:100) {
                     slider("Show delay",model.binding(\Settings.previewShowDelay),range:0...1500,step:10,unit:"ms",id:"preview-show-delay")
                     slider("Hide delay",model.binding(\Settings.previewHideDelay),range:0...1500,step:10,unit:"ms",id:"preview-hide-delay")
@@ -272,6 +282,13 @@ import TaskbarCore
     }
     private var advanced: some View {
         Group {
+            Section {
+                toggle("Liquid Glass",\Settings.liquidGlassEnabled,id:"liquid-glass")
+                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
+                note(SurfaceRenderingMode.supportsLiquidGlass
+                     ? "Uses the system glass appearance for the taskbar, previews and App Panel. Glass highlights may use HDR."
+                     : "Liquid Glass requires macOS 26 or later.")
+            }
             Section {
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"permission-window-control") { model.owner?.openAX() }
                     .help(WindowControlPermission.name)

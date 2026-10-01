@@ -154,7 +154,7 @@ import TaskbarCore
         let original = canvas.settingsButton.frame
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
         let search = try XCTUnwrap(canvas.searchSurface as? MaterialSurface)
-        for button in [canvas.settingsButton,canvas.densityPicker,canvas.folderSettingsButton] {
+        for button in [canvas.settingsButton,canvas.densityPicker] {
             XCTAssertEqual(button.borderShape,.circle)
             XCTAssertEqual(button.bezelStyle,.glass)
             XCTAssertNil(button.bezelColor)

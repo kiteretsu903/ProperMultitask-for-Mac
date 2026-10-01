@@ -78,7 +78,7 @@ import XCTest
         defer { preview.hide(animated:false); source.finishAll() }
         let first = Task { await snapshots.capture(item.identity) }; await settle()
         let image = NSImage(size:item.frame.size); source.finish(item.identity,image); _ = await first.value
-        date = date.addingTimeInterval(4)
+        date = date.addingTimeInterval(31)
         try show(preview,[item],snapshots)
         XCTAssertNotNil(preview.panel); XCTAssertTrue(preview.cards.first?.image.image === image)
         await settle(); source.finish(item.identity,nil); await settle()

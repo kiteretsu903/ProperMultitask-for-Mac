@@ -160,6 +160,11 @@ final class PreviewCard: NSView {
     let actions: PreviewActionBar
     private var tracking: NSTrackingArea?
     var choose: (() -> Void)?
+    var hoverChanged: ((Bool) -> Void)?
+    var pointerInside: Bool {
+        guard let window, window.isVisible, !isHidden else { return false }
+        return visibleRect.contains(convert(window.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil)) && NSEvent.pressedMouseButtons == 0
+    }
     init(window: TrackedWindow, parked: Bool, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
         identity = window.identity
         actions = PreviewActionBar(appName: window.appName,title: window.title,style: style)
@@ -225,8 +230,8 @@ final class PreviewCard: NSView {
             actions.setPresented(bounds.contains(convert(window.mouseLocationOutsideOfEventStream,from: nil)),animated: false)
         }
     }
-    override func mouseEntered(with event: NSEvent) { actions.setPresented(true) }
-    override func mouseExited(with event: NSEvent) { actions.setPresented(false) }
+    override func mouseEntered(with event: NSEvent) { actions.setPresented(true); hoverChanged?(true) }
+    override func mouseExited(with event: NSEvent) { actions.setPresented(false); hoverChanged?(false) }
     func updateWindowState(_ window: TrackedWindow,parked: Bool) {
         let state = parked ? "Parked" : window.minimized ? "Minimized" : window.appHidden ? "Hidden" : nil
         stateOverlay.isHidden = state == nil
@@ -291,6 +296,16 @@ private final class PreviewChrome: NSView {
 }
 
 @MainActor final class PreviewController {
+    let fullSize = FullSizePreviewController()
+    var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
+    private weak var fullHoverCard: PreviewCard?
+    func reconcileFullSizeHover() {
+        let target = cards.first(where:{ $0.pointerInside })
+        guard target !== fullHoverCard else { return }
+        if let previous = fullHoverCard { previous.hoverChanged?(false) }
+        fullHoverCard = target
+        target?.hoverChanged?(true)
+    }
     private(set) var panel: NSPanel?
     private(set) var cards: [PreviewCard] = []
     private var retiring: [NSPanel] = []
@@ -307,6 +322,7 @@ private final class PreviewChrome: NSView {
     private(set) var isPreparing = false
 
     func applyStyle(_ style: TaskbarStyle) {
+        fullSize.reset()
         // Cancel a pending request carrying the previous mode. Visible cards and
         // retiring windows keep their identity/geometry while their material changes.
         cancelPreparation()
@@ -360,6 +376,7 @@ private final class PreviewChrome: NSView {
     }
 
     func hide(animated: Bool = true) {
+        fullSize.reset(animated:animated); fullHoverCard = nil
         cancelPreparation()
         refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
         generation = UUID(); isPresenting = false; isSwitching = false
@@ -416,6 +433,7 @@ private final class PreviewChrome: NSView {
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
+        fullSize.reset(); fullHoverCard = nil
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
         let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
@@ -497,6 +515,10 @@ private final class PreviewChrome: NSView {
         for (i,window) in windows.enumerated() {
             let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
+            card.hoverChanged = { [weak self,weak card] entered in
+                guard let self, let card else { return }
+                self.fullSizeHover?(card,window,entered)
+            }
             card.choose = { [weak self] in self?.hide(); choose(window) }
             card.actions.perform = { [weak self] action in self?.hide(); perform(window,action) }
             document.addSubview(card); cards.append(card)
