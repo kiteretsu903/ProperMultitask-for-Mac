@@ -19,9 +19,6 @@ import TaskbarCore
             if key == \Settings.groupItemsByApp, let grouped = value as? Bool, let controller = self.controller {
                 controller.setGroupItemsByApp(grouped)
             } else { self.settings[keyPath:key] = value }
-            if key == \Settings.windowDiagnosticLogging || key == \Settings.animationDiagnosticLogging {
-                self.controller?.applyDiagnosticSettings()
-            }
             self.refresh()
         })
     }
@@ -73,7 +70,7 @@ import TaskbarCore
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
-            "\(s.windowDiagnosticLogging)|\(s.animationDiagnosticLogging)|\(s.cornerAnimation)",
+            "\(s.cornerAnimation)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status
         ]
@@ -279,16 +276,6 @@ import TaskbarCore
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"permission-window-control") { model.owner?.openAX() }
                     .help(WindowControlPermission.name)
                 permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"permission-screen-recording") { model.owner?.openSC() }
-            }
-            Section {
-                VStack(alignment:.leading,spacing:5) {
-                    toggle("Multi-window logs",\Settings.windowDiagnosticLogging,id:"diagnostics-windows")
-                    note(settings.windowDiagnosticLogging ? "Recording · window inventory and suspicious-window screenshots" : "Off · existing logs are kept")
-                }
-                VStack(alignment:.leading,spacing:5) {
-                    toggle("Animation logs",\Settings.animationDiagnosticLogging,id:"diagnostics-animation")
-                    note(settings.animationDiagnosticLogging ? "Recording · animation timing and main-thread stalls" : "Off · existing logs are kept")
-                }
             }
             Section {
                 disclosure("Experimental features",symbol:"flask",extraHeight:80) {

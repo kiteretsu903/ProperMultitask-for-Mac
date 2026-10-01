@@ -20,7 +20,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return 340
         case .previews: return 240
         case .launchpad: return 290
-        case .advanced: return 360
+        case .advanced: return 240
         }
     }
     var symbol: String {

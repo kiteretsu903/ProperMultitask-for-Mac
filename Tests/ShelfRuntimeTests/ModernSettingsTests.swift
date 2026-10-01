@@ -10,7 +10,7 @@ import TaskbarCore
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
         c.settings.theme = "white"; c.settings.shelfAppearance = .dark; c.settings.shelfAnimation = .scale
-        c.settings.previewShowDelay = 270; c.settings.windowDiagnosticLogging = false
+        c.settings.previewShowDelay = 270
         let before = c.settings.defaults.persistentDomain(forName:suite)! as NSDictionary
         let ui = SettingsWindow(controller:c); c.settingsWindow = ui
         defer { ui.window.orderOut(nil); c.settings.defaults.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:dir) }

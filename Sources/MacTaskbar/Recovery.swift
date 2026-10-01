@@ -65,14 +65,6 @@ final class Settings {
         get { renderingMode.resolved == .liquidGlass }
         set { renderingMode = newValue ? .liquidGlass : .normal }
     }
-    var windowDiagnosticLogging: Bool {
-        get { defaults.object(forKey:"windowDiagnosticLogging") as? Bool ?? true }
-        set { defaults.set(newValue,forKey:"windowDiagnosticLogging"); changed?() }
-    }
-    var animationDiagnosticLogging: Bool {
-        get { defaults.object(forKey:"animationDiagnosticLogging") as? Bool ?? true }
-        set { defaults.set(newValue,forKey:"animationDiagnosticLogging"); changed?() }
-    }
     var shelfAnimation: ShelfAnimation {
         get {
             if renderingMode.resolved == .liquidGlass { return .scale }

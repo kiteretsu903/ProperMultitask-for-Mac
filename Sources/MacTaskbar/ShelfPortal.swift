@@ -59,7 +59,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var rescanWork: DispatchWorkItem?
     private var refreshTimer: Timer?
     private var diagnosticsTimer: Timer?
-    var runtimeDiagnostics: RuntimeDiagnostics?
     private var tokens: [(NotificationCenter,NSObjectProtocol)] = []
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -554,7 +553,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
         if immediate {
-            runtimeDiagnostics?.endMotion(fields: ["outcome":"immediate-dismiss","reason":String(describing:reason)])
             visibilityTimer?.invalidate(); visibilityTimer = nil; panel?.orderOut(nil); cancelGenie(resetWarp:false)
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
             opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
@@ -564,7 +562,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // A settled Glass Scale already has the correct live backing and geometry.
             // Rebuilding it here produces a brightness flash before the exit starts.
             if wasAnimating || genieSurface != nil || (revealHost?.keepsFlatSurface == true && !currentStyle.usesLiquidGlass) { cancelGenie(); settleReveal() }
-            runtimeDiagnostics?.beginMotion(["opening":false,"animation":"launch-departure","speed":launchSpeed])
             launchDepartureActive = true
             let epoch = intent.presentationEpoch
             recordEvent("launchDepartureStarted",details:["speed":launchSpeed,"duration":ShelfLaunchDeparture.duration/launchSpeed])
@@ -580,10 +577,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         visibilityTimer?.invalidate(); visibilityTimer = nil
         guard let panel else { return }
         let epoch = intent.presentationEpoch, from = revealProgress, to = intent.wantsVisible ? 1.0 : 0.0
-        runtimeDiagnostics?.beginMotion(["opening":to > 0,"epoch":epoch,"animation":animation.rawValue,
-            "display":displayID as Any? ?? NSNull(),"panel":panel.windowNumber,
-            "frame":NSStringFromRect(panel.frame),"artwork":artwork.diagnostics,
-            "screenRate":panel.screen?.maximumFramesPerSecond ?? 0])
         if genieEnabled { animateGenie(epoch:epoch,opening:to > 0); return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
@@ -638,7 +631,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if progress == 1 {
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
-                    self.runtimeDiagnostics?.endMotion(fields: self.animationDiagnostics)
                     if flatScale && !reduced && self.revealHost?.settleFlatReveal() == true {
                         self.opacity = 1
                     } else { self.settleReveal() }
@@ -724,7 +716,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 // The window, backdrop and shadow already have their final geometry.
                 // Re-presenting them here needlessly resubmits the live material and
                 // shadow at the same moment WindowServer releases the final warp.
-                self.runtimeDiagnostics?.endMotion(fields: self.animationDiagnostics)
                 self.revealProgress = 1; self.opacity = 1
                 _ = self.intent.presented(epoch:epoch)
                 self.revealHost?.setHeaderVisible(true); self.flushDeferredPresentation()
@@ -838,7 +829,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
 
     private func finishClose(epoch: UInt64) {
         guard intent.presented(epoch: epoch), !intent.wantsVisible else { return }
-        runtimeDiagnostics?.endMotion(fields: animationDiagnostics)
         panel?.orderOut(nil); cancelGenie(resetWarp:false); revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
         opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
     }

@@ -9,7 +9,6 @@ import TaskbarCore
     let journalURL: URL
     let stateDirectory: URL
     let preview = PreviewController()
-    let runtimeDiagnostics: RuntimeDiagnostics?
     enum FocusFeedback: Equatable {
         case focused(WindowIdentity)
         case minimized(WindowIdentity)
@@ -99,8 +98,6 @@ import TaskbarCore
          persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
-        runtimeDiagnostics = !e2e && settingsSuite == nil && !shelfProof
-            ? RuntimeDiagnostics(directory: stateDirectory.appendingPathComponent("diagnostics")) : nil
         self.preparedDesktopBars = preparedDesktopBars || persistentDesktopBars
         self.persistentDesktopBars = persistentDesktopBars
         // Own the lightweight query on the main thread independently of the AX
@@ -110,7 +107,6 @@ import TaskbarCore
         self.shelfProof = shelfProof
         shelf = ShelfPortal(directory: stateDirectory,proof: shelfProof,
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
-        shelf.runtimeDiagnostics = runtimeDiagnostics
         journalURL = stateDirectory.appendingPathComponent("recovery.json")
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
@@ -119,18 +115,10 @@ import TaskbarCore
             windowOrder = saved
         }
     }
-    func applyDiagnosticSettings() {
-        runtimeDiagnostics?.configure(windows:settings.windowDiagnosticLogging,animation:settings.animationDiagnosticLogging)
-        shelf.runtimeDiagnostics = settings.animationDiagnosticLogging ? runtimeDiagnostics : nil
-    }
     func start() {
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
-        applyDiagnosticSettings()
-        if let runtimeDiagnostics {
-            service.incidentDiagnostics = WindowIncidentDiagnostics(directory:stateDirectory.appendingPathComponent("diagnostics/window-captures"),logger:runtimeDiagnostics)
-        }
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
@@ -156,7 +144,6 @@ import TaskbarCore
             self.appliedRenderingMode = self.settings.style.renderingMode
             self.appliedTheme = self.settings.theme
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
-            self.applyDiagnosticSettings()
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.rectangle.refresh(self)
             self.settingsWindow?.updateStatus()
@@ -231,7 +218,6 @@ import TaskbarCore
         do { try p.run() } catch { notice = "Crash recovery could not start. Quit will still restore parked windows." }
     }
     func activeSpaceDidChange() {
-        runtimeDiagnostics?.record("desktop.change",fields: ["revision":spaceRevision+1])
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
         desktopPanelCache.cancelPreparation()
@@ -442,9 +428,6 @@ import TaskbarCore
         // previous Space. Reject it as a whole before any state or window actions.
         guard revision == spaceRevision else { return false }
         if let inventoryRevision, inventoryRevision != self.inventoryRevision { return false }
-        recordRuntimeInventory(result.windows,phase: "incoming",extra: ["successfulPIDs":result.successfulPIDs.sorted(),
-            "runningPIDs":result.runningPIDs.sorted(),"frontPID":result.frontPID as Any? ?? NSNull(),
-            "spaceRevision":revision,"excluded":result.excludedCandidates.map { ["token":$0.key.token,"reason":$0.value] }])
         let result = result.normalized()
         let previousByIdentity = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0) })
         DesktopTimingTrace.record("scan.accepted",revision: revision)
@@ -511,7 +494,6 @@ import TaskbarCore
         let oldHiddenDisplays = fullscreenHiddenDisplays
         let oldSpaceTransitions = pendingSpaceTransitions
         windows = next
-        recordRuntimeInventory(next,phase: "published",extra: ["spaceRevision":revision])
         if let focusFeedback {
             let id: WindowIdentity
             switch focusFeedback { case .focused(let target), .minimized(let target): id = target }
@@ -668,22 +650,6 @@ import TaskbarCore
     }
     func activeSpace(for display: DisplayState) -> UInt64? {
         activeSpaces[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? activeSpaces["Main"] : nil)
-    }
-    private func recordRuntimeInventory(_ values: [TrackedWindow],phase: String,extra: [String:Any]) {
-        guard settings.windowDiagnosticLogging, let runtimeDiagnostics else { return }
-        var fields = extra
-        fields["count"] = values.count
-        fields["omittedWindows"] = max(0,values.count-256)
-        fields["windows"] = values.prefix(256).map { window -> [String:Any] in
-            var title = Hasher(); title.combine(window.title)
-            return ["id":window.identity.windowID,"pid":window.identity.pid,"token":window.token,
-                    "app":window.bundleID,"titleFingerprint":String(title.finalize()),
-                    "frame":NSStringFromRect(window.frame),"spaces":window.spaces,
-                    "minimized":window.minimized,"hidden":window.appHidden,"focused":window.focused]
-        }
-        let duplicates = Dictionary(grouping:values,by: \.identity).filter { $0.value.count > 1 }
-        fields["duplicateIdentities"] = duplicates.values.map { ["token":$0[0].token,"count":$0.count] as [String:Any] }
-        runtimeDiagnostics.record("inventory."+phase,fields:fields,changedKey:"inventory."+phase)
     }
     func windows(on display: DisplayState) -> [TrackedWindow] {
         windows(on: display,space: activeSpace(for: display))
@@ -1016,11 +982,6 @@ import TaskbarCore
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
         (panel.buttons + [panel.shelfButton,panel.rescue]).forEach { $0.applyStyle(style) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
-        runtimeDiagnostics?.record("bar.layout",fields: ["display":display.geometry.id,"space":space as Any? ?? NSNull(),
-            "panel":panel.windowNumber,"prepared":preparing,"frame":NSStringFromRect(panel.frame),
-            "buttons":panel.buttons.map { ["key":$0.accessibilityIdentifier(),"tokens":$0.reorderItem?.windows ?? [],
-                                           "frame":NSStringFromRect($0.frame)] as [String:Any] }],
-            changedKey:"bar.\(panel.windowNumber)")
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
         // Custom fullscreen lives in an ordinary desktop. Its own panel can be
@@ -1057,14 +1018,6 @@ import TaskbarCore
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
-        let started = ProcessInfo.processInfo.systemUptime
-        defer {
-            let elapsed = ProcessInfo.processInfo.systemUptime-started
-            if elapsed > 0.012 {
-                runtimeDiagnostics?.record("input.pointer-slow",fields:["elapsed":elapsed,
-                    "eventType":event?.rawValue as Any? ?? NSNull(),"animating":shelf.presentationAnimating])
-            }
-        }
         fileDragProbe.observe(event:event,pressed:NSEvent.pressedMouseButtons != 0,internalDrag:reorderDisplayID != nil)
         updatePreviewHoverSuppression(at: previewPointerLocation())
         if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0) { scheduleRefresh() }
@@ -1543,12 +1496,7 @@ import TaskbarCore
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
-        runtimeDiagnostics?.record("runtime.panels",fields: ["nativeWindowCount":NSApp.windows.count,
-            "panels":NSApp.windows.filter { $0 is BarPanel }.map {
-                ["id":$0.windowNumber,"visible":$0.isVisible,"onActiveSpace":$0.isOnActiveSpace,
-                 "alpha":$0.alphaValue,"frame":NSStringFromRect($0.frame)] as [String:Any]
-            },"desktopRevision":spaceRevision],changedKey:"runtime.panels")
-        let json: [String: Any] = ["diagnosticLogging":["windows":settings.windowDiagnosticLogging,"animation":settings.animationDiagnosticLogging],"accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
+        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,
                 "displayName":$0.screen.localizedName,
