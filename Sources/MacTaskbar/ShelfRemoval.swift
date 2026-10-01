@@ -117,6 +117,9 @@ final class ShelfRemoveButton: NSButton {
         didSet { if oldValue.resolved != renderingMode.resolved { updateStyle() } }
     }
     private var usesGlass: Bool { renderingMode.resolved == .liquidGlass }
+    override var isHidden: Bool {
+        didSet { if oldValue != isHidden { updateStyle() } }
+    }
     private var hovered = false
     private var tracking: NSTrackingArea?
     private var glassSurface: MaterialSurface?
@@ -141,7 +144,9 @@ final class ShelfRemoveButton: NSButton {
         // NSButton's glass bezel omits its backing at this badge size. Keep
         // the same native optical material in an explicitly sized circle.
         isBordered = false; image = nil
-        if usesGlass {
+        // Ordinary browsing never displays these controls. Avoid constructing
+        // a native glass surface for every hidden badge in the collection.
+        if usesGlass && !isHidden {
             if glassSurface == nil {
                 let surface = MaterialSurface()
                 surface.renderingMode = .liquidGlass; surface.interactive = true

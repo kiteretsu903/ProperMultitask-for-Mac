@@ -3,6 +3,44 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfBrowseTransitionTests: XCTestCase {
+    @MainActor func testSettledModeReturnReusesTheSameNativeFolderHost() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
+        let (panel,canvas) = scene(glass:true)
+        defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+        project(canvas,mode:.categories)
+        let tile = try XCTUnwrap(canvas.collection.visibleItems().first?.view as? ShelfTile)
+        let id = try XCTUnwrap(tile.content?.id)
+        let material = try XCTUnwrap(tile.folderMaterial)
+        let native = try XCTUnwrap(material.subviews.first)
+        canvas.performBrowseChange(to:.list,reduced:false) { project(canvas,mode:.list) }
+        try await Task.sleep(nanoseconds:300_000_000)
+        XCTAssertGreaterThan(canvas.cachedBrowseTileCount,0)
+        canvas.performBrowseChange(to:.categories,reduced:false) { project(canvas,mode:.categories) }
+        let restored = try XCTUnwrap(canvas.collection.visibleItems().compactMap { $0.view as? ShelfTile }.first { $0.content?.id == id })
+        XCTAssertTrue(restored === tile)
+        XCTAssertTrue(restored.folderMaterial === material)
+        XCTAssertTrue(material.subviews.contains { $0 === native })
+        XCTAssertFalse(restored.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(restored.isAccessibilityElement())
+        XCTAssertFalse(restored.isAccessibilityHidden())
+        XCTAssertTrue(canvas.collection.visibleItems().first { $0.view === restored }?.collectionView === canvas.collection)
+    }
+    @MainActor func testBrowseReuseIsBoundedAndAppearanceChangesDiscardOldMaterials() throws {
+        let (panel,canvas) = scene(glass:true)
+        defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+        let first = ShelfTile(frame:.zero)
+        first.content = .init(id:"old",name:"Old",detail:"",folder:false,available:true)
+        canvas.cacheBrowseTile(first)
+        for i in 0..<110 {
+            let tile = ShelfTile(frame:.zero)
+            tile.content = .init(id:"cached\(i)",name:"Cached",detail:"",folder:false,available:true)
+            canvas.cacheBrowseTile(tile)
+        }
+        XCTAssertEqual(canvas.cachedBrowseTileCount,96)
+        XCTAssertNil(first.superview)
+        canvas.style(.init(renderingMode:.normal),appearance:.light)
+        XCTAssertEqual(canvas.cachedBrowseTileCount,0)
+    }
     @MainActor private func scene(glass: Bool) -> (NSPanel,ShelfCanvas) {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))

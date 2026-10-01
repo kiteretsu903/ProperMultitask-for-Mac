@@ -4,6 +4,19 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfRemovalTests: XCTestCase {
+    @MainActor func testHiddenRemovalBadgeDoesNotAllocateGlassUntilEditing() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
+        _ = NSApplication.shared
+        let button = ShelfRemoveButton(frame:NSRect(x:0,y:0,width:24,height:24))
+        button.isHidden = true; button.renderingMode = .liquidGlass
+        XCTAssertFalse(button.subviews.contains { $0 is MaterialSurface })
+        button.isHidden = false
+        XCTAssertEqual(button.subviews.filter { $0 is MaterialSurface }.count,1)
+        button.isHidden = true
+        XCTAssertFalse(button.subviews.contains { $0 is MaterialSurface })
+        button.isHidden = false
+        XCTAssertEqual(button.subviews.filter { $0 is MaterialSurface }.count,1)
+    }
     func testAdministratorCancellationPreservesItsMeaning() async throws {
         do {
             _ = try await ShelfAuthorizedTrash.execute("error number -128")

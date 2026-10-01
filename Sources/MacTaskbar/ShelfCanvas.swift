@@ -327,6 +327,7 @@ final class ShelfTile: NSView {
     func setPageAccessible(_ visible: Bool) {
         pageAccessible = visible
         setAccessibilityElement(visible)
+        setAccessibilityHidden(!visible)
         updateRemovalAccessibility()
     }
     private func updateRemovalAccessibility() {
@@ -649,9 +650,46 @@ final class ShelfCell: NSCollectionViewItem {
     private var settingsResizeTarget: NSRect?
     var searchHeaderAnimating: Bool { searchResizePulse != nil }
     private(set) var editingApps = false
+    private struct BrowseTileKey: Hashable {
+        let id: String
+        let presentation: ShelfTilePresentation
+        let category: Bool
+        let size: ShelfFolderSize
+        init(_ content: ShelfTileContent) {
+            id = content.id; presentation = content.presentation
+            category = content.category; size = content.size
+        }
+    }
+    private let browseTileStash = NSView()
+    private var browseTiles: [BrowseTileKey:ShelfTile] = [:]
+    private var browseTileOrder: [BrowseTileKey] = []
+    var cachedBrowseTileCount: Int { browseTiles.count }
+    func cacheBrowseTile(_ tile: ShelfTile) {
+        guard let content = tile.content else { return }
+        let key = BrowseTileKey(content)
+        if let previous = browseTiles[key], previous !== tile { previous.removeFromSuperview() }
+        tile.cancelLongPress(); tile.setPageAccessible(false)
+        browseTileStash.addSubview(tile)
+        browseTiles[key] = tile
+        browseTileOrder.removeAll { $0 == key }; browseTileOrder.append(key)
+        while browseTileOrder.count > 96 {
+            let oldest = browseTileOrder.removeFirst()
+            browseTiles.removeValue(forKey:oldest)?.removeFromSuperview()
+        }
+    }
+    private func takeBrowseTile(_ content: ShelfTileContent) -> ShelfTile? {
+        let key = BrowseTileKey(content)
+        browseTileOrder.removeAll { $0 == key }
+        return browseTiles.removeValue(forKey:key)
+    }
+    private func clearBrowseTileCache() {
+        browseTiles.values.forEach { $0.removeFromSuperview() }
+        browseTiles.removeAll(); browseTileOrder.removeAll()
+    }
     var removalKind: ((String) -> ShelfRemovalKind?)?
     var removeApp: ((String) -> Void)?
     func setEditingApps(_ editing: Bool) {
+        if editing { clearBrowseTileCache() }
         editingApps = editing
         listSelection.update()
         letterIndex.isHidden = editing || !verticalList || letterIndex.available.isEmpty
@@ -972,6 +1010,10 @@ final class ShelfCell: NSCollectionViewItem {
         empty.alignment = .center; empty.textColor = .secondaryLabelColor
         [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,letterButton,heading,folderSettingsButton,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
         rootBackdrop.addSubview(scroll)
+        // Keep reusable artwork and native folder hosts in the same appearance
+        // hierarchy, hidden and outside accessibility, between settled switches.
+        browseTileStash.isHidden = true; browseTileStash.setAccessibilityHidden(true)
+        addSubview(browseTileStash)
         liftOverlay.wantsLayer = true; liftOverlay.layer?.zPosition = 100
         liftOverlay.setAccessibilityElement(false); liftOverlay.setAccessibilityHidden(true)
         addSubview(liftOverlay)
@@ -1135,6 +1177,7 @@ final class ShelfCell: NSCollectionViewItem {
         refreshAppearanceColors()
     }
     private func refreshAppearanceColors() {
+        clearBrowseTileCache()
         effectiveAppearance.performAsCurrentDrawingAppearance {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
@@ -1513,8 +1556,13 @@ final class ShelfCell: NSCollectionViewItem {
         collectionView === collection ? items.count : (retainedRoot?.items.count ?? 0)
     }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        let cell = collectionView.makeItem(withIdentifier: .init("shelf-cell"),for: indexPath)
         let values = collectionView === collection ? items : (retainedRoot?.items ?? [])
+        // Let AppKit establish the item's collection/accessibility ownership,
+        // even when its expensive artwork and native material can be reused.
+        let cell = collectionView.makeItem(withIdentifier: .init("shelf-cell"),for: indexPath)
+        if collectionView === collection, values.indices.contains(indexPath.item), let tile = takeBrowseTile(values[indexPath.item]) {
+            cell.view = tile
+        }
         if values.indices.contains(indexPath.item), let tile = cell.view as? ShelfTile {
             tile.configure(values[indexPath.item],canvas: self)
             tile.chosen = values[indexPath.item].id == selected

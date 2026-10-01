@@ -9,6 +9,7 @@ import AppKit
     private(set) var retiring: [NSView] = []
     private var incoming: [NSView] = []
     private var completion: DispatchWorkItem?
+    private var retiredTiles: [ObjectIdentifier:[ShelfTile]] = [:]
     init(canvas: ShelfCanvas) { self.canvas = canvas }
 
     func perform(to mode: ShelfBrowseMode, reduced: Bool, update: () -> Void) {
@@ -55,7 +56,7 @@ import AppKit
         for view in incoming { view.layer?.removeAnimation(forKey:Self.animationKey) }
         incoming.removeAll()
         if reduced {
-            retiring.forEach { $0.removeFromSuperview() }; retiring.removeAll()
+            retiring.forEach(recycle); retiring.removeAll()
         }
         update()
         guard canvas.window != nil else { cancel(); return }
@@ -66,11 +67,12 @@ import AppKit
             plane.setAccessibilityElement(false); plane.setAccessibilityHidden(true)
             canvas.addSubview(plane,positioned:.above,relativeTo:canvas.rootBackdrop)
             retiring.append(plane)
+            retiredTiles[ObjectIdentifier(plane)] = cells.compactMap { $0.0 as? ShelfTile }
         }
         // Bound retained collections during rapid repeated input. Remove the
         // faintest old plane first so the dominant visible pose is preserved.
         if retiring.count > 3, let faintest = previous.min(by:{ $0.1 < $1.1 })?.0 {
-            faintest.removeFromSuperview(); retiring.removeAll { $0 === faintest }
+            recycle(faintest); retiring.removeAll { $0 === faintest }
         }
         let duration = reduced ? 0.10 : Self.duration
         for (view,alpha,x) in previous where retiring.contains(where:{ $0 === view }) {
@@ -101,8 +103,14 @@ import AppKit
     }
     func cancel() {
         completion?.cancel(); completion = nil
-        retiring.forEach { $0.removeFromSuperview() }; retiring.removeAll()
+        retiring.forEach(recycle); retiring.removeAll()
         incoming.forEach { $0.layer?.removeAnimation(forKey:Self.animationKey) }; incoming.removeAll()
+    }
+    private func recycle(_ plane: NSView) {
+        // Only reuse cells after their outgoing animation stops. Taking cells
+        // from a still-visible plane would tear interrupted reversals apart.
+        retiredTiles.removeValue(forKey:ObjectIdentifier(plane))?.forEach { canvas?.cacheBrowseTile($0) }
+        plane.removeFromSuperview()
     }
 }
 
