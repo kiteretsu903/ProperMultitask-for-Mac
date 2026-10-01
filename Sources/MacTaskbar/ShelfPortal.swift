@@ -1431,8 +1431,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
         }
         guard browsePreferences.mode == .custom else { return menu }
-        menu.addItem(.separator())
         if let folder = tree.folders[id] {
+            menu.addItem(.separator())
             menu.addItem(shelfAction("Rename Folder…") { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch
@@ -1443,26 +1443,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
             })
             menu.addItem(shelfAction("Dissolve Folder") { [weak self] in self?.change(.dissolve(id)) })
-        } else {
-            if browsingSnapshot?.index.parents[id] != nil { menu.addItem(shelfAction("Move to Root") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) }) }
-            let foldersMenu = NSMenu()
-            for folder in tree.root.filter({ tree.folders[$0] != nil && $0 != browsingSnapshot?.index.parents[id] }) {
-                foldersMenu.addItem(shelfAction(tree.folders[folder]!.name) { [weak self] in self?.change(.move(id,folder: folder,index: tree.folders[folder]!.apps.count)) })
-            }
-            if !foldersMenu.items.isEmpty { let item = NSMenuItem(title: "Move to Folder",action: nil,keyEquivalent: ""); item.submenu = foldersMenu; menu.addItem(item) }
-            let create = NSMenu()
-            for target in tree.root.filter({ $0 != id && tree.folders[$0] == nil }) {
-                create.addItem(shelfAction(apps[target]?.name ?? target) { [weak self] in self?.change(.combine(id,target,folderID: "folder:"+UUID().uuidString,name: ShelfFolderNaming.name(categories: [self?.apps[id]?.category,self?.apps[target]?.category]))) })
-            }
-            if !create.items.isEmpty { let item = NSMenuItem(title: "Create Folder with App",action: nil,keyEquivalent: ""); item.submenu = create; menu.addItem(item) }
-        }
-        let parent = browsingSnapshot?.index.parents[id], siblings = tree.items(in: parent)
-        for after in [false,true] {
-            let submenu = NSMenu()
-            for (index,target) in siblings.enumerated() where target != id {
-                submenu.addItem(shelfAction(tree.folders[target]?.name ?? apps[target]?.name ?? target) { [weak self] in self?.change(.move(id,folder: parent,index: index+(after ? 1 : 0))) })
-            }
-            if !submenu.items.isEmpty { let item = NSMenuItem(title: after ? "Move After" : "Move Before",action: nil,keyEquivalent: ""); item.submenu = submenu; menu.addItem(item) }
+        } else if browsingSnapshot?.index.parents[id] != nil {
+            menu.addItem(.separator())
+            menu.addItem(shelfAction("Move to Root") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) })
         }
         return menu
     }
