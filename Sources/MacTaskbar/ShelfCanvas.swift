@@ -368,6 +368,7 @@ final class ShelfTile: NSView {
     var editingMotionLayer: CALayer { artworkHost.layer! }
     private(set) var folderMaterial: FolderGlassSurface?
     let visual = ShelfTileVisual()
+    let folderShadow = CALayer()
     private var visualSize = NSSize.zero
     private var dragConcealed = false
     private var folderMorphConcealed = false
@@ -382,7 +383,7 @@ final class ShelfTile: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         artworkHost.wantsLayer = true; artworkHost.clipsToBounds = false
-        addSubview(artworkHost); editingMotionLayer.addSublayer(visual.root)
+        addSubview(artworkHost); editingMotionLayer.addSublayer(folderShadow); editingMotionLayer.addSublayer(visual.root)
         visual.root.zPosition = 1
         setAccessibilityElement(true); setAccessibilityRole(.button)
         removeButton.isHidden = true; removeButton.target = self; removeButton.action = #selector(removeApplication); addSubview(removeButton)
@@ -406,15 +407,15 @@ final class ShelfTile: NSView {
         }
         let app = appArtworkFrame
         guard content?.folder == true else { return app }
-        // macOS app artwork uses an 824px body inside its 1024px canvas.
-        // Match that visible body, then extend by one cell pitch for a 2 × 2 folder.
-        var body = app.insetBy(dx: app.width*100/1024,dy: app.height*100/1024)
+        // Match the workspace icon's opaque body, then extend straight edges
+        // by one cell pitch for a 2 × 2 folder.
+        var body = ShelfIconGeometry.body(in:app)
         let span = CGFloat(content!.size.span-1)
         body.size.width += cellSize.width*span; body.size.height += cellSize.height*span
         return body
     }
     var visibleArtworkFrame: NSRect {
-        content?.folder == true ? artworkFrame : artworkFrame.insetBy(dx:artworkFrame.width*100/1024,dy:artworkFrame.height*100/1024)
+        content?.folder == true ? artworkFrame : ShelfIconGeometry.body(in:artworkFrame)
     }
     var labelY: CGFloat { content?.category == true ? artworkFrame.maxY+6 : appArtworkFrame.maxY+4+cellSize.height*CGFloat((content?.folder == true ? content!.size.span : 1)-1) }
     func previewFrame(_ index: Int) -> NSRect {
@@ -493,6 +494,11 @@ final class ShelfTile: NSView {
         updateRemovalControl()
     }
     func updateFolderMaterial() {
+        folderShadow.isHidden = content?.folder != true && !folderTarget
+        if !folderShadow.isHidden {
+            ShelfIconGeometry.configureShadow(folderShadow,body:visibleArtworkFrame,cornerReference:folderCornerReferenceSize)
+            folderShadow.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas?.rendersLiquidGlass == true)
+        }
         let visible = canvas?.rendersLiquidGlass == true && (content?.folder == true || folderTarget)
         guard visible else { folderMaterial?.removeFromSuperview(); folderMaterial = nil; return }
         if folderMaterial == nil {
@@ -531,7 +537,7 @@ final class ShelfTile: NSView {
         visual.root.render(in:c); return c.makeImage()
     }
     var folderCornerReferenceSize: CGFloat {
-        appArtworkFrame.width*824/1024*(content?.size == .small ? 1 : 1.4)
+        appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(content?.size == .small ? 1 : 1.4)
     }
     func folderOutline(in rect: NSRect) -> CGPath {
         TemplateCapsule.path(in:rect,cornerReferenceSize:folderCornerReferenceSize)
@@ -1988,7 +1994,7 @@ final class ShelfCell: NSCollectionViewItem {
             if item.id != id, let slot = item.previewIDs.firstIndex(of:id) {
                 let last = item.size.rawValue*item.size.rawValue-1
                 let body = item.size == .small || slot < last ? tile.previewFrame(min(slot,8)) : tile.entrancePreviewFrame(min(slot-last,3))
-                art = body.insetBy(dx:-body.width*100/824,dy:-body.height*100/824)
+                art = body.insetBy(dx:-body.width*ShelfIconGeometry.outsetFraction,dy:-body.height*ShelfIconGeometry.outsetFraction)
             }
             if item.id == committedFolderTarget && !item.previewIDs.contains(id) {
                 art = art.insetBy(dx:art.width*0.4,dy:art.height*0.4)

@@ -89,7 +89,7 @@ import AppKit
             else {
                 let direct = item.directPreviewCount
                 let rect = small || i < direct ? tile.previewFrame(i) : tile.entrancePreviewFrame(i-direct)
-                body = rect.insetBy(dx:-rect.width*100/824,dy:-rect.height*100/824)
+                body = rect.insetBy(dx:-rect.width*ShelfIconGeometry.outsetFraction,dy:-rect.height*ShelfIconGeometry.outsetFraction)
             }
             icon.frame = body; icon.contents = image; icon.contentsGravity = .resizeAspect
             icon.backgroundColor = image === ShelfTileContent.placeholder ? NSColor.quaternaryLabelColor.cgColor : nil
@@ -150,7 +150,7 @@ import AppKit
                 let body = tile.visibleArtworkFrame
                 let size = body.width*(1-2*0.15-2*0.07)/3
                 let center = CGPoint(x:body.minX+body.width*0.15+size/2,y:body.minY+body.height*0.15+size/2)
-                scale = size/(frames[i].width*824/1024)
+                scale = size/(frames[i].width*ShelfIconGeometry.bodyFraction)
                 x = center.x-frames[i].midX; y = center.y-frames[i].midY
             }
             let hidden = folder && item.previewIDs.indices.contains(i) && item.previewIDs[i] == tile.canvas?.dragLiftID

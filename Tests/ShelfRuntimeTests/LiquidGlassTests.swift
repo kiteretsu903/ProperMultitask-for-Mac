@@ -75,7 +75,7 @@ import TaskbarCore
         for size in ShelfFolderSize.allCases {
             let tile = ShelfTile(frame:NSRect(x:0,y:0,width:220,height:220));canvas.addSubview(tile)
             tile.configure(.init(id:"folder",name:"Folder",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size),canvas:canvas)
-            let reference = tile.appArtworkFrame.width*824/1024*(size == .small ? 1 : 1.4)
+            let reference = tile.appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(size == .small ? 1 : 1.4)
             let original = TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:reference)
             XCTAssertEqual(tile.visual.plate.path,original)
             canvas.style(.init(renderingMode:.liquidGlass))
@@ -200,7 +200,7 @@ import TaskbarCore
         XCTAssertEqual(surface.frame,tile.visibleArtworkFrame)
         XCTAssertEqual(tile.visual.plate.opacity,0)
         XCTAssertEqual(surface.outline,TemplateCapsule.path(in:surface.bounds,cornerReferenceSize:tile.folderCornerReferenceSize))
-        XCTAssertEqual(tile.visual.plate.path,TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.appArtworkFrame.width*824/1024*1.4),"Normal must retain its original Apple icon-template Bezier contour")
+        XCTAssertEqual(tile.visual.plate.path,TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.appArtworkFrame.width*ShelfIconGeometry.bodyFraction*1.4),"Normal must retain its original Apple icon-template Bezier contour")
         XCTAssertTrue(tile.hitTest(NSPoint(x:110,y:110)) === tile)
         canvas.style(.init())
         XCTAssertNil(tile.folderMaterial)

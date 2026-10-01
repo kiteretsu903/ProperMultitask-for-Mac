@@ -177,7 +177,7 @@ final class ShelfFolderTests: XCTestCase {
         for cell in [NSSize(width:119,height:119.2),NSSize(width:100,height:104)] {
             let app = ShelfTile(frame:NSRect(origin:.zero,size:cell))
             app.content = ShelfTileContent(id:"app",name:"App",detail:"",folder:false,available:true)
-            let visible = app.artworkFrame.insetBy(dx:app.artworkFrame.width*100/1024,dy:app.artworkFrame.height*100/1024)
+            let visible = app.visibleArtworkFrame
             for size in ShelfFolderSize.allCases {
                 let folder = ShelfTile(frame:NSRect(x:0,y:0,width:cell.width*CGFloat(size.span),height:cell.height*CGFloat(size.span)))
                 folder.content = ShelfTileContent(id:"folder",name:"Folder",detail:"",folder:true,available:true,size:size)

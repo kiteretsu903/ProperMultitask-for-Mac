@@ -51,12 +51,15 @@ import AppKit
     // when expanded. Blend them along the geometry, rather than swapping them
     // in the final frame. Glass retains its single native optical backing.
     let sourcePlate = CAShapeLayer()
+    let sourceShadow = CALayer()
     private let sourceCornerSize: CGFloat
+    private let shadowOpacity: Float
     private weak var normalSurface: MaterialSurface?
     private var expandedAlpha: CGFloat = 1
     init(tile: ShelfTile, canvas: ShelfCanvas) {
         sourceTile = tile; anchor = canvas.convert(tile.visibleArtworkFrame,from:tile)
         sourceCornerSize = tile.folderCornerReferenceSize
+        shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas.rendersLiquidGlass)
         sourcePlate.fillColor = tile.visual.plate.fillColor
         sourcePlate.strokeColor = tile.visual.plate.strokeColor
         sourcePlate.lineWidth = tile.visual.plate.lineWidth
@@ -72,6 +75,7 @@ import AppKit
         sourceTile?.setFolderMorphConcealed(true)
         overlay.frame = canvas.bounds
         canvas.addSubview(overlay,positioned:.below,relativeTo:canvas.liftOverlay)
+        overlay.layer?.addSublayer(sourceShadow)
         if !canvas.rendersLiquidGlass {
             normalSurface = canvas.folderSurface
             expandedAlpha = canvas.folderSurface.alphaValue
@@ -104,6 +108,8 @@ import AppKit
         let delta = expanded.width-anchor.width
         let heightDelta = expanded.height-anchor.height
         let progress = min(1,max(0,abs(delta) > 0.001 ? (outline.width-anchor.width)/delta : (abs(heightDelta) > 0.001 ? (outline.height-anchor.height)/heightDelta : 1)))
+        ShelfIconGeometry.configureShadow(sourceShadow,body:outline,cornerReference:sourceCornerSize+(16/0.365-sourceCornerSize)*progress)
+        sourceShadow.opacity = shadowOpacity*Float(1-progress)
         if let normalSurface {
             sourcePlate.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(16/0.365-sourceCornerSize)*progress)
             sourcePlate.opacity = Float(1-progress)
@@ -119,6 +125,7 @@ import AppKit
     func endMotion() {
         normalSurface?.alphaValue = expandedAlpha; normalSurface = nil
         sourcePlate.removeFromSuperlayer()
+        sourceShadow.removeFromSuperlayer()
         destinations.forEach { $0.setMorphArtworkHidden(false) }; destinations.removeAll()
         flights.forEach { $0.layer.removeFromSuperlayer() }; flights.removeAll()
         overlay.removeFromSuperview()

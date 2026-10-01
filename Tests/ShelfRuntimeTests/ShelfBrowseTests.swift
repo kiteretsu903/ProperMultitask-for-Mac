@@ -41,13 +41,13 @@ final class ShelfBrowseTests: XCTestCase {
                     let frame = tile.previewFrame(index)
                     XCTAssertEqual(tile.target(at:NSPoint(x:frame.midX,y:frame.midY)),ids[index])
                     XCTAssertEqual(tile.visual.icons[index].frame.midX,frame.midX,accuracy:0.001)
-                    XCTAssertEqual(tile.visual.icons[index].frame.width,frame.width*1024/824,accuracy:0.001)
+                    XCTAssertEqual(tile.visual.icons[index].frame.width,frame.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
                 }
                 let last = tile.previewFrame(capacity-1)
                 XCTAssertEqual(tile.target(at:NSPoint(x:last.midX,y:last.midY)),count == capacity ? ids.last : "category:Test")
                 if count > capacity {
                     let mini = tile.entrancePreviewFrame(0)
-                    XCTAssertEqual(tile.visual.icons[capacity-1].frame.width,mini.width*1024/824,accuracy:0.001)
+                    XCTAssertEqual(tile.visual.icons[capacity-1].frame.width,mini.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
                 }
                 XCTAssertEqual(tile.target(at:NSPoint(x:tile.bounds.midX,y:tile.labelY+5)),"category:Test")
             }

@@ -25,6 +25,7 @@ final class ShelfSurfaceInteractionTests: XCTestCase {
         XCTAssertEqual(morph.flights.count,2)
         XCTAssertEqual(canvas.folderSurface.alphaValue,0)
         XCTAssertEqual(morph.sourcePlate.opacity,1)
+        XCTAssertEqual(morph.sourceShadow.opacity,sourceTile.folderShadow.opacity)
         XCTAssertEqual(morph.sourcePlate.fillColor,sourceTile.visual.plate.fillColor)
         XCTAssertEqual(morph.sourcePlate.strokeColor,sourceTile.visual.plate.strokeColor)
         XCTAssertEqual(morph.sourcePlate.path,sourceTile.folderOutline(in:anchor),"The terminal outline must match the original template, not an approximate rounded rectangle")
@@ -34,22 +35,26 @@ final class ShelfSurfaceInteractionTests: XCTestCase {
             XCTAssertEqual(actual.width,expected.width,accuracy:0.000001)
             XCTAssertEqual(actual.height,expected.height,accuracy:0.000001)
         }
+        assertFrame(morph.sourceShadow.frame,canvas.convert(sourceTile.folderShadow.frame,from:sourceTile))
         for flight in morph.flights { assertFrame(flight.layer.frame,flight.source); XCTAssertEqual(flight.layer.opacity,1) }
         let deadline = Date().addingTimeInterval(0.10)
         while Date() < deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.01)) }
         let displayed = morph.flights.map { $0.layer.frame }
         let materialAlpha = canvas.folderSurface.alphaValue
         let previewAlpha = morph.sourcePlate.opacity
+        let shadowAlpha = morph.sourceShadow.opacity
         XCTAssertGreaterThan(materialAlpha,0)
         XCTAssertLessThan(materialAlpha,expandedAlpha)
         XCTAssertNotEqual(displayed,morph.flights.map { $0.source })
         canvas.animateFolderClose {}
         XCTAssertEqual(canvas.folderSurface.alphaValue,materialAlpha,accuracy:0.000001)
         XCTAssertEqual(morph.sourcePlate.opacity,previewAlpha)
+        XCTAssertEqual(morph.sourceShadow.opacity,shadowAlpha)
         for (flight,previous) in zip(morph.flights,displayed) { assertFrame(flight.layer.frame,previous) }
         canvas.cancelContentMotion()
         XCTAssertEqual(canvas.folderSurface.alphaValue,expandedAlpha)
         XCTAssertNil(morph.sourcePlate.superlayer)
+        XCTAssertNil(morph.sourceShadow.superlayer)
         XCTAssertNil(morph.overlay.superview)
         XCTAssertEqual(sourceTile.alphaValue,0,"Retained root cannot expose a duplicate source while the folder is open")
         canvas.project([.init(id:"app:99",name:"Later page",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder])],scope:"folder:f",title:"Folder",searching:false,selection:nil)
@@ -59,10 +64,12 @@ final class ShelfSurfaceInteractionTests: XCTestCase {
         morph.update(outline:expanded,expanded:expanded)
         XCTAssertEqual(canvas.folderSurface.alphaValue,expandedAlpha)
         XCTAssertEqual(morph.sourcePlate.opacity,0)
+        XCTAssertEqual(morph.sourceShadow.opacity,0)
         for flight in morph.flights where flight.sourceOnly { XCTAssertEqual(flight.layer.opacity,0) }
         morph.update(outline:anchor,expanded:expanded)
         XCTAssertEqual(canvas.folderSurface.alphaValue,0)
         XCTAssertEqual(morph.sourcePlate.opacity,1)
+        XCTAssertEqual(morph.sourceShadow.opacity,sourceTile.folderShadow.opacity)
         for flight in morph.flights where flight.sourceOnly { assertFrame(flight.layer.frame,flight.source); XCTAssertEqual(flight.layer.opacity,1) }
         canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
         XCTAssertEqual(sourceTile.alphaValue,1)
