@@ -1,8 +1,80 @@
 import AppKit
 import XCTest
+import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfRemovalTests: XCTestCase {
+    func testAdministratorCancellationPreservesItsMeaning() async throws {
+        do {
+            _ = try await ShelfAuthorizedTrash.execute("error number -128")
+            XCTFail("System cancellation must propagate")
+        } catch is CancellationError {
+            // The portal can restore interaction without retrying removal.
+        } catch {
+            XCTFail("Unexpected cancellation error: \(error)")
+        }
+        do {
+            _ = try await ShelfAuthorizedTrash.execute("error \"Denied by macOS\" number -10004")
+            XCTFail("Other failures must propagate")
+        } catch {
+            XCTAssertFalse(error is CancellationError)
+            XCTAssertTrue(error.localizedDescription.contains("Denied by macOS"))
+        }
+    }
+    func testAdministratorRequestIsTypedAndScriptHandlesQuotedPaths() throws {
+        let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
+        let app = try fixture(root,name:"Quote ' \" $(whoami)")
+        let request = AuthorizedTrashRequest(source:app,identity:try .read(app),userID:getuid())
+        let helper = URL(fileURLWithPath:"/Applications/Quote ' \" Tool.app/Contents/Helpers/TaskbarTrash")
+        let source = try ShelfAuthorizedTrash.script(helper:helper,request:request)
+        XCTAssertFalse(source.contains("$(whoami)"),"The app path travels only inside the encoded typed request")
+        let script = try XCTUnwrap(NSAppleScript(source:source))
+        var error: NSDictionary?
+        XCTAssertTrue(script.compileAndReturnError(&error),"\(error as Any)")
+        XCTAssertFalse(ShelfAuthorizedTrash.supports(app))
+        XCTAssertTrue(ShelfAuthorizedTrash.supports(URL(fileURLWithPath:"/Applications/Fixture.app")))
+        XCTAssertFalse(ShelfAuthorizedTrash.supports(URL(fileURLWithPath:"/System/Applications/Fixture.app")))
+    }
+    func testPermissionRecoveryRecognizesUnderlyingErrorsButNotCancellationOrOtherFailures() {
+        let denied = NSError(domain:NSPOSIXErrorDomain,code:Int(EACCES))
+        let wrapped = NSError(domain:NSCocoaErrorDomain,code:NSFileWriteUnknownError,userInfo:[NSUnderlyingErrorKey:denied])
+        XCTAssertTrue(ShelfRemovalFailure.needsPermission(wrapped))
+        XCTAssertTrue(ShelfRemovalFailure.needsPermission(NSError(domain:NSCocoaErrorDomain,code:NSFileWriteNoPermissionError)))
+        XCTAssertTrue(ShelfRemovalFailure.needsPermission(NSError(domain:NSOSStatusErrorDomain,code:-54)))
+        XCTAssertFalse(ShelfRemovalFailure.needsPermission(NSError(domain:NSCocoaErrorDomain,code:NSUserCancelledError,userInfo:[NSUnderlyingErrorKey:denied])))
+        XCTAssertFalse(ShelfRemovalFailure.needsPermission(NSError(domain:NSPOSIXErrorDomain,code:Int(ENOENT))))
+        XCTAssertFalse(ShelfRemovalFailure.needsPermission(ShelfRemovalError("App is still running")))
+    }
+    @MainActor func testErrorFooterDoesNotOverlapPagingOrRetryAndDoesNotMoveTheGrid() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:900,height:700))
+        let panel = NSPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        panel.contentView = canvas; panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        let apps = (0..<100).map { ShelfTileContent(id:"a:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
+        canvas.project(apps,scope:nil,title:"",searching:false,selection:nil)
+        let grid = canvas.scroll.frame
+        let message = "Could not remove Pichon by Icons8: You do not have permission to move the application to the Trash."
+        func check() {
+            let dots = canvas.subviews.compactMap { $0 as? ShelfPageDot }.filter { !$0.isHidden }
+            for dot in dots {
+                XCTAssertFalse(dot.frame.intersects(canvas.errorLabel.frame))
+                if !canvas.retry.isHidden { XCTAssertFalse(dot.frame.intersects(canvas.retry.frame)) }
+                XCTAssertGreaterThanOrEqual(dot.frame.minY,canvas.scroll.frame.maxY)
+            }
+            if !canvas.retry.isHidden { XCTAssertFalse(canvas.retry.frame.intersects(canvas.errorLabel.frame)) }
+            XCTAssertEqual(canvas.errorLabel.toolTip,message)
+            XCTAssertLessThanOrEqual(canvas.errorLabel.frame.maxX,canvas.bounds.width-24)
+        }
+        canvas.showError(message,retryable:false); check()
+        XCTAssertEqual(canvas.scroll.frame,grid)
+        canvas.showError(message,retryable:true); check()
+        canvas.frame.size.width = 600; canvas.needsLayout = true; canvas.layoutSubtreeIfNeeded(); check()
+        canvas.project(Array(apps.prefix(1)),scope:nil,title:"",searching:false,selection:nil); check()
+        canvas.project(apps,scope:"folder:f",title:"Folder",searching:false,selection:nil); check()
+        canvas.showError(nil,retryable:false)
+        XCTAssertTrue(canvas.errorLabel.isHidden); XCTAssertTrue(canvas.retry.isHidden)
+    }
     @MainActor func testEditingMotionIsDesynchronizedBoundedAndCompositorDriven() throws {
         let first = ShelfEditingMotion.track(id:"app.one"), second = ShelfEditingMotion.track(id:"app.two")
         let a = try XCTUnwrap(first.animations?.first as? CAKeyframeAnimation)
@@ -50,6 +122,7 @@ final class ShelfRemovalTests: XCTestCase {
         XCTAssertEqual(overlay.frame,canvas.bounds,"Transparent animation padding must remain outside the scrim")
         XCTAssertEqual(overlay.layer?.cornerRadius,18)
         XCTAssertTrue(canvas.isAccessibilityHidden())
+        XCTAssertTrue(canvas.hitTest(NSPoint(x:canvas.frame.midX,y:canvas.frame.midY)) === overlay,"Waiting for authentication must block underlying app clicks")
         canvas.setModalDimmed(true)
         XCTAssertEqual(canvas.subviews.count,count+1,"Reopening must not accumulate dim layers")
         canvas.setModalDimmed(false)
@@ -79,6 +152,25 @@ final class ShelfRemovalTests: XCTestCase {
         confirmation.cancel(); XCTAssertEqual(responses.count,1)
         confirmation.present(); XCTAssertFalse(parent.ignoresMouseEvents)
         parent.orderOut(nil)
+    }
+    @MainActor func testPermissionAlertKeepsAllThreeActionsDistinctAndCancelRestoresParent() throws {
+        _ = NSApplication.shared
+        let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
+        let target = try ShelfRemovalTarget(url:fixture(root))
+        let parent = NSPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        parent.isReleasedWhenClosed = false
+        defer { parent.orderOut(nil) }
+        for (slot,response) in [NSApplication.ModalResponse.alertFirstButtonReturn,.alertSecondButtonReturn,.alertThirdButtonReturn].enumerated() {
+            let alert = ShelfRemovalFailure.alert(name:"Fixture",target:target,error:NSError(domain:NSCocoaErrorDomain,code:NSFileWriteNoPermissionError))
+            var result: NSApplication.ModalResponse?
+            let confirmation = ShelfRemovalConfirmation(alert:alert,parent:parent) { result = $0 }
+            confirmation.present()
+            alert.buttons[slot].performClick(nil)
+            XCTAssertEqual(result,response)
+            XCTAssertFalse(alert.window.isVisible)
+            XCTAssertFalse(parent.childWindows?.contains(alert.window) == true)
+            XCTAssertTrue(FileManager.default.fileExists(atPath:target.url.path))
+        }
     }
     private func fixture(_ root: URL, name: String = "Fixture") throws -> URL {
         let app = root.appendingPathComponent(name + ".app")
@@ -155,6 +247,23 @@ final class ShelfRemovalTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath:destination.path))
         // Restore the owned fixture from Trash for normal temporary-directory cleanup.
         try FileManager.default.moveItem(at:destination,to:app)
+    }
+    @MainActor func testNativeRecycleOfNonWritableDirectoryNeedsPermission() async throws {
+        guard ProcessInfo.processInfo.environment["TASKBAR_TEST_RECYCLE"] == "1" else { throw XCTSkip("Opt-in: exercise an owned read-only disposable app") }
+        let root = try root()
+        let app = try fixture(root,name:"MacTaskbar Read Only Test " + UUID().uuidString)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions:0o755],ofItemAtPath:app.path)
+            try? FileManager.default.removeItem(at:root)
+        }
+        try FileManager.default.setAttributes([.posixPermissions:0o555],ofItemAtPath:app.path)
+        do {
+            try await ShelfRemovalTarget(url:app).recycle()
+            XCTFail("Moving a non-writable directory between parents needs permission")
+        } catch {
+            XCTAssertTrue(ShelfRemovalFailure.needsPermission(error),"Actual error: \(error)")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath:app.path))
     }
     @MainActor func testLongPressEntersEditingWithoutLaunchingAndBadgeRespectsProtection() async throws {
         _ = NSApplication.shared

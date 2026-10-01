@@ -5,13 +5,15 @@ let package = Package(
     name: "MacTaskbar",
     platforms: [.macOS(.v14)],
     products: [.executable(name: "MacTaskbar", targets: ["MacTaskbar"]),
-               .executable(name: "TaskbarFixture", targets: ["TaskbarFixture"])],
+               .executable(name: "TaskbarFixture", targets: ["TaskbarFixture"]),
+               .executable(name: "TaskbarTrash", targets: ["TaskbarTrash"])],
     dependencies: [.package(path: "Vendor/GenieWarpMesh")],
     targets: [
         .target(name: "TaskbarCore"),
         .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore", .product(name: "GenieWarpMesh", package: "GenieWarpMesh")],
                           linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ScreenCaptureKit")]),
         .executableTarget(name: "TaskbarFixture"),
+        .executableTarget(name: "TaskbarTrash", dependencies:["TaskbarCore"],linkerSettings:[.linkedFramework("SystemConfiguration"),.linkedFramework("AppKit")]),
         .testTarget(name: "TaskbarCoreTests", dependencies: ["TaskbarCore"]),
         .testTarget(name: "ShelfRuntimeTests", dependencies: ["MacTaskbar", "TaskbarCore", .product(name: "GenieWarpMesh", package: "GenieWarpMesh")])
     ]

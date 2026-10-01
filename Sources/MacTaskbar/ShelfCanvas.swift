@@ -347,6 +347,7 @@ final class ShelfTile: NSView {
         removeButton.isHidden = canvas?.editingApps != true || kind == nil || kind == .protected
         updateRemovalAccessibility()
         removeButton.kind = kind ?? .ordinary
+        removeButton.renderingMode = canvas?.rendersLiquidGlass == true ? .liquidGlass : .normal
         removeButton.toolTip = kind == .storeReceipt ? "Move to Trash" : "Move to Trash — support files may remain"
         removeButton.setAccessibilityIdentifier("shelf-remove-" + (content?.id ?? ""))
         let art = visibleArtworkFrame
@@ -1058,8 +1059,6 @@ final class ShelfCell: NSCollectionViewItem {
         }
         if alphabetPresented && !searching { pageLayout.columns = 7; pageLayout.rows = 4 }
         pageLayout.invalidateLayout(); collection.frame.size = pageLayout.collectionViewContentSize
-        errorLabel.frame = NSRect(x: 24,y: bounds.height-29,width: max(30,bounds.width-104),height: 20)
-        retry.frame = NSRect(x: bounds.width-76,y: bounds.height-31,width: 52,height: 24)
         empty.frame = NSRect(x: 24,y: scroll.frame.minY+24,width: bounds.width-48,height: 40)
         layoutIndicators(); setOffset(offset); listSelection.update(animated:false)
         if oldCapacity != capacity { geometryChanged?() }
@@ -1327,10 +1326,20 @@ final class ShelfCell: NSCollectionViewItem {
     private func layoutIndicators() {
         let shown = indicators.count
         let width: CGFloat = min(18,max(12,(bounds.width-128)/CGFloat(max(1,shown))))
+        let statusBelowDots = !errorLabel.isHidden && pages > 1 && !folderPresented
         for (slot,button) in indicators.enumerated() {
             button.isHidden = pages <= 1
-            button.frame = NSRect(x: (bounds.width-CGFloat(shown)*width)/2+CGFloat(slot)*width,y: folderPresented ? folderFrame.maxY-32 : bounds.height-38,width: width,height: 24)
+            button.frame = NSRect(x: (bounds.width-CGFloat(shown)*width)/2+CGFloat(slot)*width,
+                y: folderPresented ? folderFrame.maxY-32 : bounds.height-(statusBelowDots ? 47 : 38),
+                width: width,height: statusBelowDots ? 20 : 24)
         }
+        // Both rows fit inside the existing 48pt footer; the app grid never
+        // moves when an asynchronous error arrives or clears.
+        let rightInset: CGFloat = retry.isHidden ? 24 : 88
+        errorLabel.frame = NSRect(x:24,y:bounds.height-(statusBelowDots ? 23 : 29),
+            width:max(0,bounds.width-24-rightInset),height:statusBelowDots ? 16 : 20)
+        retry.frame = NSRect(x:bounds.width-76,y:bounds.height-(statusBelowDots ? 25 : 31),
+            width:52,height:statusBelowDots ? 20 : 24)
     }
     private(set) lazy var browseTransition = ShelfBrowseTransition(canvas:self)
     private var performingBrowseChange = false
@@ -1472,6 +1481,7 @@ final class ShelfCell: NSCollectionViewItem {
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point,from: superview)
+        if let modalDimmer { return bounds.contains(local) ? modalDimmer : nil }
         if contentMotionActive { return bounds.contains(local) ? self : nil }
         // AppKit's private collection section can intercept hits on horizontal pages.
         // Resolve our tile geometry before traversing that section's backing views.
@@ -1497,6 +1507,7 @@ final class ShelfCell: NSCollectionViewItem {
     func showError(_ message: String?, retryable: Bool) {
         errorLabel.stringValue = message ?? ""; errorLabel.toolTip = message
         errorLabel.isHidden = message == nil; retry.isHidden = !retryable;
+        layoutIndicators()
     }
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
         collectionView === collection ? items.count : (retainedRoot?.items.count ?? 0)

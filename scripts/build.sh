@@ -11,7 +11,9 @@ esac
 source scripts/swift-sdk-options.sh
 swift build "${taskbar_sdk_options[@]}" --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
 build_dir="$(swift build "${taskbar_sdk_options[@]}" --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
-mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Taskbar Fixture.app/Contents/MacOS'
+mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Mac Taskbar.app/Contents/Helpers' 'dist/Taskbar Fixture.app/Contents/MacOS'
+cp "$build_dir/TaskbarTrash" 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new'
+mv 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new' 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'
 cp "$build_dir/MacTaskbar" 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new'
 mv 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new' 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar'
 cp "$build_dir/TaskbarFixture" 'dist/Taskbar Fixture.app/Contents/MacOS/TaskbarFixture.new'
@@ -21,5 +23,6 @@ sign_identity="${MAC_TASKBAR_SIGN_IDENTITY:-}"
 if [ -z "$sign_identity" ]; then
     sign_identity="$(python3 -c 'import re,subprocess; s=subprocess.run(["security","find-identity","-v","-p","codesigning"],capture_output=True,text=True).stdout; m=re.search(r"([A-F0-9]{40}) \"Apple Development:",s); print(m.group(1) if m else "-")')"
 fi
+codesign --force --sign "$sign_identity" --identifier app.mactaskbar.trash 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.local 'dist/Mac Taskbar.app'
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.fixture 'dist/Taskbar Fixture.app'

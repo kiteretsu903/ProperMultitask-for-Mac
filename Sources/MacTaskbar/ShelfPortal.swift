@@ -194,7 +194,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                       NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
                 // The launch completion chooses the launch-specific exit. Activation
                 // may arrive before that callback or while its animation is running.
-                if self.intent.launch != nil || self.launchDepartureActive { return }
+                if self.intent.launch != nil || self.launchDepartureActive || self.authorizingRemoval { return }
                 if self.canvas?.closingFolder == true, self.panel?.isKeyWindow == true { return }
                 self.dismiss(.outsideInteraction)
             }
@@ -533,6 +533,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard value != presence else { return }; presence = value; onPresenceChange?(value)
     }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
+        if authorizingRemoval {
+            switch reason { case .outsideInteraction,.escape: return; default: break }
+        }
         if intent.query.isEmpty {
             browseBookmarks[browsePreferences.mode] = (intent.folder == nil ? intent.page : intent.rootPage,intent.folder == nil ? intent.focus : intent.rootFocus)
         }
@@ -1343,7 +1346,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     try await target.recycle()
                     self.launchError = nil
                     self.requestScan()
-                } catch { self.launchError = "Could not remove \(app.name): \(error.localizedDescription)" }
+                } catch {
+                    ShelfRemovalFailure.record(error)
+                    self.launchError = "Could not remove \(app.name): \(error.localizedDescription)"
+                    if ShelfRemovalFailure.needsPermission(error) {
+                        self.presentRemovalPermission(name:app.name,target:target,error:error)
+                    }
+                }
                 self.updateError()
             }
         }
@@ -1354,6 +1363,63 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         details.resized = { [weak confirmation] in confirmation?.layout() }
         removalConfirmation = confirmation; canvas?.setModalDimmed(true)
         confirmation.present()
+    }
+    private func presentRemovalPermission(name: String, target: ShelfRemovalTarget, error: Error) {
+        guard let panel, intent.wantsVisible, removalAlert == nil else { return }
+        let alert = ShelfRemovalFailure.alert(name:name,target:target,error:error)
+        alert.window.appearance = panel.appearance
+        removalAlert = alert
+        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:panel) { [weak self] response in
+            guard let self else { return }
+            self.removalAlert = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
+            let index = response.rawValue-NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard alert.buttons.indices.contains(index) else { return }
+            switch ShelfRemovalRecoveryAction(rawValue:alert.buttons[index].tag) {
+            case .authorize:
+                self.authorizeRemoval(name:name,target:target)
+            case .finder:
+                do {
+                    // Permission recovery must never reveal a replaced copy.
+                    try target.validate()
+                    self.dismiss(.outsideInteraction)
+                    NSWorkspace.shared.activateFileViewerSelecting([target.url])
+                } catch { self.launchError = error.localizedDescription; self.updateError() }
+            case .appManagement:
+                self.dismiss(.settings)
+                NSWorkspace.shared.open(ShelfRemovalFailure.appManagementURL)
+            default: break
+            }
+        }
+        (alert.accessoryView as? ShelfRemovalDetails)?.resized = { [weak confirmation] in confirmation?.layout() }
+        removalConfirmation = confirmation; canvas?.setModalDimmed(true)
+        confirmation.present()
+    }
+    private var authorizingRemoval = false
+    private func authorizeRemoval(name: String, target: ShelfRemovalTarget) {
+        guard !removingApp, !authorizingRemoval else { return }
+        removingApp = true; authorizingRemoval = true; canvas?.setModalDimmed(true)
+        launchError = "Waiting for administrator validation…"; updateError()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.removingApp = false; self.authorizingRemoval = false
+                self.canvas?.setModalDimmed(false); self.updateError()
+                if self.intent.wantsVisible { NSApp.activate(ignoringOtherApps:true); self.panel?.makeKey() }
+            }
+            do {
+                try target.validate()
+                guard !NSWorkspace.shared.runningApplications.contains(where: {
+                    $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
+                }) else { throw ShelfRemovalError("The app is running again. Quit it and try removing it again.") }
+                try await ShelfAuthorizedTrash.recycle(target)
+                self.launchError = nil; self.requestScan()
+            } catch is CancellationError {
+                self.launchError = "Removal cancelled. The app was kept."
+            } catch {
+                ShelfRemovalFailure.record(error)
+                self.launchError = "Could not remove \(name): \(error.localizedDescription)"
+            }
+        }
     }
     private func contextMenu(_ id: String) -> NSMenu {
         let menu = NSMenu(), tree = browsing()
