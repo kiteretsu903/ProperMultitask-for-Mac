@@ -61,8 +61,10 @@ final class ShelfFolderTests: XCTestCase {
         canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
         canvas.project(items,scope:"folder:f",title:"F",searching:false,selection:nil)
         canvas.animateScopeChange(anchor:NSRect(x:40,y:80,width:75,height:75))
-        let opening = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform") as? CAAnimationGroup)
-        let moves = try XCTUnwrap(opening.animations as? [CABasicAnimation])
+        let opening = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CABasicAnimation)
+        let contracted = try XCTUnwrap(canvas.scroll.layer).transform
+        XCTAssertLessThan(contracted.m11,1)
+        XCTAssertEqual(canvas.folderSurface.frame,NSRect(x:40,y:80,width:75,height:75))
         try await Task.sleep(nanoseconds:450_000_000)
         var completed = false
         canvas.animateFolderClose { completed = true; canvas.project(items,scope:nil,title:"",searching:false,selection:nil) }
@@ -71,7 +73,8 @@ final class ShelfFolderTests: XCTestCase {
         let headerFade = try XCTUnwrap(canvas.modePicker.layer?.animation(forKey:"shelf-header-return") as? CABasicAnimation)
         XCTAssertEqual(headerFade.fromValue as? Float,0); XCTAssertEqual(headerFade.toValue as? Float,1)
         XCTAssertEqual(headerFade.duration,opening.duration)
-        let closing = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform") as? CAAnimationGroup)
+        let closing = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:"shelf-folder-opacity") as? CABasicAnimation)
+        XCTAssertTrue(canvas.folderSurfaceMotion.active)
         XCTAssertEqual(opening.duration,closing.duration)
         for index in 1...2 {
             var forward: [Float] = [0,0], backward: [Float] = [0,0]
@@ -79,12 +82,11 @@ final class ShelfFolderTests: XCTestCase {
             closing.timingFunction?.getControlPoint(at:index,values:&backward)
             XCTAssertEqual(forward,backward)
         }
-        let reverse = try XCTUnwrap(closing.animations as? [CABasicAnimation])
-        XCTAssertEqual(reverse[0].toValue as? NSPoint,moves[0].fromValue as? NSPoint)
-        XCTAssertEqual(reverse[1].toValue as? Double,moves[1].fromValue as? Double)
+        XCTAssertEqual(closing.toValue as? Float,0)
         try await Task.sleep(nanoseconds:450_000_000)
         XCTAssertTrue(completed);XCTAssertNil(canvas.scope);XCTAssertFalse(canvas.contentMotionActive)
         XCTAssertNil(canvas.scroll.layer?.animation(forKey:"shelf-folder-transform"))
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
         XCTAssertFalse(canvas.modePicker.isHidden)
         XCTAssertNil(canvas.modePicker.layer?.animation(forKey:"shelf-header-return"))
     }

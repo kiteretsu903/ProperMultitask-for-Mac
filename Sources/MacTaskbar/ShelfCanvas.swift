@@ -99,6 +99,7 @@ final class ShelfPanel: NSPanel {
             pointerTile = nil
             if let host = (contentView as? ShelfGenieSurface)?.revealHost ?? contentView as? ShelfRevealHost {
                 host.canvas.beforePointerHit?()
+                if host.canvas.exitEditingOnBlankClick(at:event.locationInWindow) { return }
                 if let parent = host.superview,
                let tile = host.hitTest(parent.convert(event.locationInWindow,from: nil)) as? ShelfTile {
                 pointerTile = tile; tile.mouseDown(with: event); return
@@ -320,7 +321,7 @@ final class ShelfTile: NSView {
     var chosen = false { didSet { if oldValue != chosen { setAccessibilitySelected(chosen); needsDisplay = true } } }
     var folderCandidate = false { didSet { if oldValue != folderCandidate { needsDisplay = true } } }
     var folderTarget = false { didSet { if oldValue != folderTarget { visual.feedback(tile:self) } } }
-    var pressed = false { didSet { if oldValue != pressed { visual.feedback(tile:self) } } }
+    var pressed = false { didSet { if oldValue != pressed { visual.feedback(tile:self); needsDisplay = true; canvas?.listSelection.update() } } }
     let removeButton = ShelfRemoveButton(frame: .zero)
     private var pageAccessible = true
     func setPageAccessible(_ visible: Bool) {
@@ -367,6 +368,12 @@ final class ShelfTile: NSView {
     let visual = ShelfTileVisual()
     private var visualSize = NSSize.zero
     private var dragConcealed = false
+    private var folderMorphConcealed = false
+    func setFolderMorphConcealed(_ hidden: Bool) {
+        folderMorphConcealed = hidden
+        alphaValue = hidden ? 0 : (canvas?.dragOpacity(for:content?.id ?? "") ?? 1)
+    }
+    func setMorphArtworkHidden(_ hidden: Bool) { artworkHost.isHidden = hidden }
     override var isFlipped: Bool { true }
     override var allowsVibrancy: Bool { false }
     override var acceptsFirstResponder: Bool { false }
@@ -424,6 +431,17 @@ final class ShelfTile: NSView {
         let gap = more.width*0.08, side = (more.width-gap)/2
         return NSRect(x:more.minX+CGFloat(index%2)*(side+gap),y:more.minY+CGFloat(index/2)*(side+gap),width:side,height:side)
     }
+    func containsEditingTarget(_ point: NSPoint) -> Bool {
+        guard content?.presentation == .grid else { return bounds.contains(point) }
+        let width = min(bounds.width-8,((content?.name ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:12)]).width+8)
+        let label = NSRect(x:(bounds.width-width)/2,y:labelY,width:width,height:min(34,max(14,bounds.height-labelY)))
+        return visibleArtworkFrame.contains(point) || label.contains(point)
+    }
+    var listSelectionFrame: NSRect {
+        let nameWidth = ((content?.name ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:15)]).width
+        let displayedWidth = min(max(0,bounds.width-100),ceil(nameWidth))
+        return NSRect(x:2,y:3,width:min(bounds.width-4,62+displayedWidth+12-2),height:bounds.height-6)
+    }
     func target(at point: NSPoint) -> String? {
         guard let item = content else { return nil }
         if item.folder && item.size != .small && canvas?.editingApps != true {
@@ -436,9 +454,9 @@ final class ShelfTile: NSView {
         if item.presentation != .grid {
             let letter = item.presentation == .letterHeader || item.presentation == .letterChoice
             let choice = item.presentation == .letterChoice
-            if choice || (chosen && canvas?.keyboardFocusVisible == true) || pressed {
+            if (choice || (chosen && canvas?.keyboardFocusVisible == true) || pressed) && !(item.presentation == .list && canvas?.rendersLiquidGlass == true) {
                 NSColor.labelColor.withAlphaComponent(pressed ? 0.13 : 0.055).setFill()
-                NSBezierPath(roundedRect:bounds.insetBy(dx:choice ? 8 : 2,dy:choice ? 8 : 3),xRadius:14,yRadius:14).fill()
+                NSBezierPath(roundedRect:item.presentation == .list ? listSelectionFrame : bounds.insetBy(dx:choice ? 8 : 2,dy:choice ? 8 : 3),xRadius:14,yRadius:14).fill()
             }
             let font = NSFont.systemFont(ofSize:choice ? 28 : 15,weight:letter ? .medium : .regular)
             let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail; style.alignment = choice ? .center : .left
@@ -524,7 +542,7 @@ final class ShelfTile: NSView {
         self.canvas = canvas
         isHidden = false
         setDragConcealed(canvas.dragOpacity(for:value.id) == 0,animated:false)
-        alphaValue = canvas.dragOpacity(for:value.id)
+        alphaValue = folderMorphConcealed ? 0 : canvas.dragOpacity(for:value.id)
         if alphaValue < 1 { canvas.trackDimmedTile(self) }
         folderCandidate = canvas.dropFolderCandidate == value.id
         folderTarget = canvas.dropFolderTarget == value.id
@@ -634,6 +652,7 @@ final class ShelfCell: NSCollectionViewItem {
     var removeApp: ((String) -> Void)?
     func setEditingApps(_ editing: Bool) {
         editingApps = editing
+        listSelection.update()
         letterIndex.isHidden = editing || !verticalList || letterIndex.available.isEmpty
         if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
         for item in collection.visibleItems() + (retainedRoot?.collection.visibleItems() ?? []) {
@@ -643,6 +662,16 @@ final class ShelfCell: NSCollectionViewItem {
         settingsButton.image = NSImage(systemSymbolName: editing ? "checkmark.circle.fill" : "gearshape",accessibilityDescription: editing ? "Done editing" : "Taskbar settings")
         settingsButton.toolTip = editing ? "Done editing" : "Taskbar settings"
         settingsButton.setAccessibilityLabel(editing ? "Done editing" : "Taskbar settings")
+    }
+    func exitEditingOnBlankClick(at windowPoint: NSPoint) -> Bool {
+        guard editingApps, let parent = superview, bounds.contains(convert(windowPoint,from:nil)) else { return false }
+        var hit = hitTest(parent.convert(windowPoint,from:nil))
+        while let view = hit, view !== self {
+            if view is ShelfTile || view is NSControl || view is NSTextView { return false }
+            hit = view.superview
+        }
+        setEditingApps(false)
+        return true
     }
     let modePicker = ShelfModePicker(frame:.zero)
     let densityPicker = NSButton()
@@ -749,7 +778,8 @@ final class ShelfCell: NSCollectionViewItem {
     var offset = 0.0
     var targetPage = 0
     var settledPage = 0
-    var keyboardFocusVisible = false { didSet { if oldValue != keyboardFocusVisible { collection.visibleItems().forEach { $0.view.needsDisplay = true } } } }
+    var keyboardFocusVisible = false { didSet { if oldValue != keyboardFocusVisible { collection.visibleItems().forEach { $0.view.needsDisplay = true }; listSelection.update() } } }
+    private(set) lazy var listSelection = ShelfListSelection(canvas:self)
     var folderPresented: Bool { scope != nil && !searching }
     private var folderFrame = NSRect.zero
     var selected: String?
@@ -1031,7 +1061,7 @@ final class ShelfCell: NSCollectionViewItem {
         errorLabel.frame = NSRect(x: 24,y: bounds.height-29,width: max(30,bounds.width-104),height: 20)
         retry.frame = NSRect(x: bounds.width-76,y: bounds.height-31,width: 52,height: 24)
         empty.frame = NSRect(x: 24,y: scroll.frame.minY+24,width: bounds.width-48,height: 40)
-        layoutIndicators(); setOffset(offset)
+        layoutIndicators(); setOffset(offset); listSelection.update(animated:false)
         if oldCapacity != capacity { geometryChanged?() }
     }
     var materialAppearanceChanged: (() -> Void)?
@@ -1145,6 +1175,7 @@ final class ShelfCell: NSCollectionViewItem {
             layer?.backgroundColor = opaque && !resolved.usesLiquidGlass ? NSColor.windowBackgroundColor.cgColor : NSColor.clear.cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
         }
+        listSelection.update(animated:false)
         folderSurface.layer?.borderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
         layer?.cornerRadius = 18; layer?.borderWidth = 0
         needsDisplay = true
@@ -1263,6 +1294,7 @@ final class ShelfCell: NSCollectionViewItem {
         }
     }
     private func updateCells() {
+        defer { listSelection.update() }
         for path in collection.indexPathsForVisibleItems() {
             guard path.item < items.count, let tile = collection.item(at: path)?.view as? ShelfTile else { continue }
             tile.configure(items[path.item],canvas: self); tile.chosen = items[path.item].id == selected
@@ -1319,11 +1351,18 @@ final class ShelfCell: NSCollectionViewItem {
     private var contentMotionEnd: DispatchWorkItem?
     private(set) var closingFolder = false
     private var scopeAnchor: NSRect?
+    private(set) var folderMorph: ShelfFolderMorph?
+    private(set) var folderSurfaceMotion = ShelfSurfaceMotion()
     func folderAnchor(_ id: String) -> NSRect? {
         guard let index = items.firstIndex(where: { $0.id == id }),
               let attributes = pageLayout.layoutAttributesForItem(at: IndexPath(item: index,section: 0)) else { return nil }
+        if let tile = collection.item(at:IndexPath(item:index,section:0))?.view as? ShelfTile {
+            folderMorph?.restoreSource()
+            folderMorph = ShelfFolderMorph(tile:tile,canvas:self)
+            return folderMorph?.anchor
+        }
         let tile = ShelfTile(frame: attributes.frame); tile.content = items[index]
-        return convert(tile.artworkFrame.offsetBy(dx: attributes.frame.minX,dy: attributes.frame.minY),from: collection)
+        return convert(tile.visibleArtworkFrame.offsetBy(dx: attributes.frame.minX,dy: attributes.frame.minY),from: collection)
     }
     func animateScopeChange(anchor: NSRect? = nil) {
         scopeAnchor = anchor
@@ -1335,16 +1374,35 @@ final class ShelfCell: NSCollectionViewItem {
         animateFolderTransition(closing:true,completion:completion)
     }
     private func animateFolderTransition(closing: Bool, completion: (() -> Void)? = nil) {
-        let views: [NSView] = [folderSurface,heading,folderSettingsButton,scroll]+indicators.filter { !$0.isHidden }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let views: [NSView] = (reduced ? [folderSurface] : [])+[heading,folderSettingsButton,scroll]+indicators.filter { !$0.isHidden }
         // Capture the displayed values before replacing an unfinished opening.
         let interrupted = contentMotionActive
+        let displayedSurfaceFrame = folderSurface.frame
+        let displayedSurfaceRadius = folderSurfaceMotion.radius
         let displayed = views.map { $0.layer?.presentation() }
         let backdropPresentation = rootBackdrop.layer?.presentation()
         cancelContentMotion()
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration = reduced ? 0.10 : 0.38
         let timing = ShelfReveal.timingFunction
         contentMotionActive = true; closingFolder = closing
+        if !reduced {
+            let source = scopeAnchor ?? folderFrame.insetBy(dx:folderFrame.width*0.06,dy:folderFrame.height*0.06)
+            let sourceRadius = min(source.width,source.height)*0.365
+            folderMorph?.begin(in:self)
+            let foreground = views.compactMap { view -> (CALayer, NSRect, Bool)? in
+                guard let layer = view.layer else { return nil }
+                return (layer,view.frame,view.isFlipped != self.isFlipped)
+            }
+            folderSurfaceMotion.animate(folderSurface,from:interrupted ? displayedSurfaceFrame : (closing ? folderFrame : source),to:closing ? source : folderFrame,
+                                        fromRadius:interrupted ? displayedSurfaceRadius : (closing ? 16 : sourceRadius),toRadius:closing ? sourceRadius : 16,duration:duration) { [weak self] frame in
+                guard let self else { return }
+                for (layer,restingFrame,inverted) in foreground {
+                    layer.transform = ShelfFolderGeometry.transform(frame:restingFrame,anchor:layer.anchorPoint,inverted:inverted,expanded:self.folderFrame,current:frame)
+                }
+                self.folderMorph?.update(outline:frame,expanded:self.folderFrame)
+            }
+        }
         if closing {
             // Restore the existing header during the retreat, not at the final
             // projection swap. Model opacity is already final for a clean handoff.
@@ -1386,21 +1444,6 @@ final class ShelfCell: NSCollectionViewItem {
             fade.duration = duration; fade.timingFunction = timing
             fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
             layer.add(fade,forKey:"shelf-folder-opacity")
-            if !reduced {
-                let scale = min(0.92,max(0.15,(scopeAnchor?.width ?? folderFrame.width*0.88)/folderFrame.width))
-                let source = scopeAnchor.map { NSPoint(x:$0.midX,y:$0.midY) } ?? NSPoint(x:folderFrame.midX,y:folderFrame.midY+12)
-                let center = NSPoint(x:folderFrame.midX,y:folderFrame.midY), position = layer.position
-                let contracted = NSPoint(x:source.x+(position.x-center.x)*scale,y:source.y+(position.y-center.y)*scale)
-                let move = CABasicAnimation(keyPath:"position")
-                move.fromValue = interrupted ? displayed[index]?.position : (closing ? position : contracted)
-                move.toValue = closing ? contracted : position
-                let grow = CABasicAnimation(keyPath:"transform.scale")
-                grow.fromValue = interrupted ? displayed[index]?.value(forKeyPath:"transform.scale") : (closing ? 1 : scale)
-                grow.toValue = closing ? scale : 1
-                let group = CAAnimationGroup(); group.animations = [move,grow]; group.duration = duration
-                group.timingFunction = timing; group.fillMode = .forwards; group.isRemovedOnCompletion = false
-                layer.add(group,forKey:"shelf-folder-transform")
-            }
         }
         let end = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1412,6 +1455,9 @@ final class ShelfCell: NSCollectionViewItem {
     }
     func cancelContentMotion() {
         if !performingBrowseChange { browseTransition.cancel() }
+        folderSurfaceMotion.cancel()
+        folderMorph?.endMotion()
+        if folderFrame.width > 0 && folderFrame.height > 0 { folderSurface.frame = folderFrame; folderSurface.setShape(radius:16) }
         contentMotionEnd?.cancel(); contentMotionEnd = nil; contentMotionActive = false; closingFolder = false
         for view in rootHeaderViews { view.layer?.removeAnimation(forKey:"shelf-header-return") }
         updateRootHeaderVisibility()
@@ -1419,6 +1465,7 @@ final class ShelfCell: NSCollectionViewItem {
         rootBackdrop.alphaValue = retainedRoot == nil ? 1 : 0; rootBackdrop.isHidden = retainedRoot != nil
         let views: [NSView] = [scroll,folderSurface,heading,folderSettingsButton,rootBackdrop]+indicators
         for view in views {
+            if view !== rootBackdrop && view !== folderSurface { view.layer?.transform = CATransform3DIdentity }
             view.layer?.removeAnimation(forKey:"shelf-folder-opacity")
             view.layer?.removeAnimation(forKey:"shelf-folder-transform")
         }
@@ -1438,11 +1485,14 @@ final class ShelfCell: NSCollectionViewItem {
                    let tile = collection.item(at:path)?.view as? ShelfTile {
                     let tilePoint = tile.convert(local,from: self)
                     if !tile.removeButton.isHidden && tile.removeButton.frame.contains(tilePoint) { return tile.removeButton }
+                    if editingApps && !tile.containsEditingTarget(tilePoint) { return self }
                     return tile
                 }
             }
         }
-        return super.hitTest(point)
+        let hit = super.hitTest(point)
+        if editingApps, hit == nil || hit === scroll || hit === scroll.contentView || hit === collection || hit === rootBackdrop { return bounds.contains(local) ? self : nil }
+        return hit
     }
     func showError(_ message: String?, retryable: Bool) {
         errorLabel.stringValue = message ?? ""; errorLabel.toolTip = message
@@ -1608,6 +1658,7 @@ final class ShelfCell: NSCollectionViewItem {
     }
     private func restoreRootPage() {
         guard let saved = retainedRoot else { return }
+        folderMorph?.restoreSource(); folderMorph = nil
         scroll.isHidden = true
         if draggingProjection { retiredDragScrolls.append(scroll) }
         else { scroll.removeFromSuperview() }

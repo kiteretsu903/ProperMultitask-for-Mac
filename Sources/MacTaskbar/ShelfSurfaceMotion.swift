@@ -1,0 +1,178 @@
+import AppKit
+
+/// Resize the actual native plate. Scaling its backing layer stretches an
+/// already-rendered material instead of letting AppKit resolve the new outline.
+@MainActor final class ShelfSurfaceMotion {
+    private var pulse: Timer?
+    private(set) var radius: CGFloat = 16
+    private(set) var active = false
+    func cancel() { pulse?.invalidate(); pulse = nil; active = false }
+    func animate(_ surface: MaterialSurface, from source: NSRect, to target: NSRect,
+                 fromRadius: CGFloat, toRadius: CGFloat, duration: Double,
+                 onFrame: ((NSRect) -> Void)? = nil) {
+        cancel(); active = true; radius = fromRadius
+        func apply(_ surface: MaterialSurface, _ progress: CGFloat) {
+            let rect = NSRect(x:source.minX+(target.minX-source.minX)*progress,
+                              y:source.minY+(target.minY-source.minY)*progress,
+                              width:source.width+(target.width-source.width)*progress,
+                              height:source.height+(target.height-source.height)*progress)
+            self.radius = fromRadius+(toRadius-fromRadius)*progress
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            surface.frame = rect; surface.setShape(radius:self.radius)
+            onFrame?(rect)
+            CATransaction.commit()
+        }
+        apply(surface,0)
+        let start = CACurrentMediaTime()
+        let timer = Timer(timeInterval:1/120,repeats:true) { [weak self, weak surface] timer in
+            MainActor.assumeIsolated {
+                guard let self, let surface else { timer.invalidate(); return }
+                let time = min(1,(CACurrentMediaTime()-start)/duration)
+                apply(surface,CGFloat(ShelfReveal.ease(time)))
+                if time >= 1 { self.cancel() }
+            }
+        }
+        pulse = timer; RunLoop.main.add(timer,forMode:.common)
+    }
+}
+
+/// One visible shell and identity-matched SDR artwork bridge the root preview
+/// and expanded collection. The real cells stay mounted for a clean handoff.
+@MainActor final class ShelfFolderMorph {
+    struct Seed { let id: String; let frame: NSRect; let contents: Any? }
+    struct Flight { let layer: CALayer; let source: NSRect; let target: NSRect; let previewed: Bool; var sourceOnly = false }
+    private weak var sourceTile: ShelfTile?
+    let anchor: NSRect
+    let seeds: [Seed]
+    let overlay = ShelfDragOverlay()
+    private(set) var flights: [Flight] = []
+    private var destinations: [ShelfTile] = []
+    // Normal folders use a flat icon plate at rest and a live menu material
+    // when expanded. Blend them along the geometry, rather than swapping them
+    // in the final frame. Glass retains its single native optical backing.
+    let sourcePlate = CAShapeLayer()
+    private let sourceCornerSize: CGFloat
+    private weak var normalSurface: MaterialSurface?
+    private var expandedAlpha: CGFloat = 1
+    init(tile: ShelfTile, canvas: ShelfCanvas) {
+        sourceTile = tile; anchor = canvas.convert(tile.visibleArtworkFrame,from:tile)
+        sourceCornerSize = tile.folderCornerReferenceSize
+        sourcePlate.fillColor = tile.visual.plate.fillColor
+        sourcePlate.strokeColor = tile.visual.plate.strokeColor
+        sourcePlate.lineWidth = tile.visual.plate.lineWidth
+        sourcePlate.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0, *) { sourcePlate.preferredDynamicRange = .standard }
+        let ids = tile.content?.previewIDs ?? []
+        seeds = zip(ids,tile.visual.icons).map { Seed(id:$0.0,frame:canvas.convert($0.1.frame,from:tile),contents:$0.1.contents) }
+        overlay.wantsLayer = true; overlay.layer?.isGeometryFlipped = true
+        overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
+    }
+    func begin(in canvas: ShelfCanvas) {
+        endMotion()
+        sourceTile?.setFolderMorphConcealed(true)
+        overlay.frame = canvas.bounds
+        canvas.addSubview(overlay,positioned:.below,relativeTo:canvas.liftOverlay)
+        if !canvas.rendersLiquidGlass {
+            normalSurface = canvas.folderSurface
+            expandedAlpha = canvas.folderSurface.alphaValue
+            overlay.layer?.addSublayer(sourcePlate)
+        }
+        let indexed = Dictionary(seeds.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+        for item in canvas.collection.visibleItems() {
+            guard let tile = item.view as? ShelfTile, let id = tile.content?.id,
+                  let artwork = tile.visual.icons.first else { continue }
+            let target = canvas.convert(artwork.frame,from:tile)
+            let seed = indexed[id]
+            let source = seed?.frame ?? NSRect(x:anchor.midX,y:anchor.midY,width:0,height:0)
+            let layer = CALayer(); layer.contents = seed?.contents ?? artwork.contents
+            layer.contentsGravity = .resizeAspect; layer.frame = source
+            overlay.layer?.addSublayer(layer)
+            flights.append(Flight(layer:layer,source:source,target:target,previewed:seed != nil))
+            destinations.append(tile); tile.setMorphArtworkHidden(true)
+        }
+        // After paging, previews absent from the current page still need to
+        // return before handing the small folder back to its real root cell.
+        let visible = Set(destinations.compactMap { $0.content?.id })
+        for seed in seeds where !visible.contains(seed.id) {
+            let layer = CALayer(); layer.contents = seed.contents; layer.contentsGravity = .resizeAspect
+            overlay.layer?.addSublayer(layer)
+            let target = NSRect(x:canvas.folderSurface.frame.midX,y:canvas.folderSurface.frame.midY,width:0,height:0)
+            flights.append(Flight(layer:layer,source:seed.frame,target:target,previewed:true,sourceOnly:true))
+        }
+    }
+    func update(outline: NSRect, expanded: NSRect) {
+        let delta = expanded.width-anchor.width
+        let heightDelta = expanded.height-anchor.height
+        let progress = min(1,max(0,abs(delta) > 0.001 ? (outline.width-anchor.width)/delta : (abs(heightDelta) > 0.001 ? (outline.height-anchor.height)/heightDelta : 1)))
+        if let normalSurface {
+            sourcePlate.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(16/0.365-sourceCornerSize)*progress)
+            sourcePlate.opacity = Float(1-progress)
+            normalSurface.alphaValue = expandedAlpha*progress
+        }
+        for flight in flights {
+            let a = flight.source, b = flight.target
+            flight.layer.frame = NSRect(x:a.minX+(b.minX-a.minX)*progress,y:a.minY+(b.minY-a.minY)*progress,
+                width:a.width+(b.width-a.width)*progress,height:a.height+(b.height-a.height)*progress)
+            flight.layer.opacity = flight.sourceOnly ? Float(1-progress) : (flight.previewed ? 1 : Float(progress))
+        }
+    }
+    func endMotion() {
+        normalSurface?.alphaValue = expandedAlpha; normalSurface = nil
+        sourcePlate.removeFromSuperlayer()
+        destinations.forEach { $0.setMorphArtworkHidden(false) }; destinations.removeAll()
+        flights.forEach { $0.layer.removeFromSuperlayer() }; flights.removeAll()
+        overlay.removeFromSuperview()
+    }
+    func restoreSource() { endMotion(); sourceTile?.setFolderMorphConcealed(false) }
+}
+
+/// Fit the foreground into the live outline without stretching app artwork.
+@MainActor enum ShelfFolderGeometry {
+    static func transform(frame: NSRect, anchor: CGPoint, inverted: Bool, expanded: NSRect, current: NSRect) -> CATransform3D {
+        let scale = min(current.width/max(1,expanded.width),current.height/max(1,expanded.height))
+        // NSView backing layers may have no public superlayer. Translate in the
+        // view's local orientation: an unflipped scroll view pivots at its bottom
+        // edge inside the flipped canvas, and positive layer y points upward.
+        let pivot = CGPoint(x:frame.minX+anchor.x*frame.width,y:frame.minY+(inverted ? 1-anchor.y : anchor.y)*frame.height)
+        var transform = CATransform3DMakeScale(scale,scale,1)
+        transform.m41 = current.midX+(pivot.x-expanded.midX)*scale-pivot.x
+        transform.m42 = (current.midY+(pivot.y-expanded.midY)*scale-pivot.y)*(inverted ? -1 : 1)
+        return transform
+    }
+}
+
+@MainActor final class ShelfListSelection {
+    let surface = MaterialSurface()
+    private let motion = ShelfSurfaceMotion()
+    private weak var canvas: ShelfCanvas?
+    init(canvas: ShelfCanvas) {
+        self.canvas = canvas
+        surface.wantsLayer = true; surface.alphaValue = 0
+        surface.tintColor = .clear
+        surface.interactive = true; surface.setAccessibilityElement(false)
+    }
+    func update(animated: Bool = true) {
+        guard let canvas else { return }
+        let tile = canvas.collection.visibleItems().compactMap { $0.view as? ShelfTile }.first {
+            $0.content?.presentation == .list && ($0.pressed || ($0.chosen && canvas.keyboardFocusVisible))
+        }
+        guard canvas.rendersLiquidGlass, canvas.verticalList, !canvas.editingApps,
+              let tile else {
+            motion.cancel()
+            if !canvas.rendersLiquidGlass || !canvas.verticalList { surface.removeFromSuperview(); surface.renderingMode = .normal }
+            ShelfInteractionMotion.set(surface.layer!,"opacity",Float(0),duration:0.12,animated:animated)
+            return
+        }
+        surface.renderingMode = .liquidGlass
+        let mounted = surface.superview === canvas.collection
+        if !mounted { surface.removeFromSuperview(); canvas.collection.addSubview(surface,positioned:.below,relativeTo:nil) }
+        let target = canvas.collection.convert(tile.listSelectionFrame,from:tile)
+        let visible = mounted && surface.layer!.opacity > 0
+        if animated && visible && !ShelfInteractionMotion.reduced && surface.frame != target {
+            motion.animate(surface,from:surface.frame,to:target,fromRadius:14,toRadius:14,duration:0.20)
+        } else if !motion.active || !animated {
+            motion.cancel(); surface.frame = target; surface.setShape(radius:14)
+        }
+        ShelfInteractionMotion.set(surface.layer!,"opacity",Float(1),duration:0.12,animated:animated)
+    }
+}
