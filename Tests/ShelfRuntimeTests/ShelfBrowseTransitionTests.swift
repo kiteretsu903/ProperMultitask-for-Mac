@@ -3,6 +3,45 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfBrowseTransitionTests: XCTestCase {
+    @MainActor func testReturningToLaterHomePagesRestoresVisibleTileGeometry() async throws {
+        for glass in [false,true] {
+            let (panel,canvas) = scene(glass:glass)
+            defer { canvas.cancelContentMotion(); panel.orderOut(nil); panel.contentView = nil }
+            let home: [ShelfTileContent] = (0..<120).map {
+                .init(id:"home\($0)",name:"Home \($0)",detail:"",folder:false,available:true)
+            }
+            func showHome(page: Int) {
+                canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
+                canvas.project(home,scope:nil,title:"",searching:false,selection:home.first?.id)
+                canvas.targetPage = page; canvas.settledPage = page; canvas.setOffset(Double(page)); canvas.updatePages()
+                canvas.pageLayout.invalidateLayout(); canvas.collection.layoutSubtreeIfNeeded()
+            }
+            for page in [0,1,2] {
+                showHome(page:page)
+                XCTAssertGreaterThan(canvas.pages,page)
+                for mode in [ShelfBrowseMode.categories,.list] {
+                    canvas.performBrowseChange(to:mode,reduced:false) { project(canvas,mode:mode) }
+                    try await Task.sleep(nanoseconds:300_000_000)
+                    canvas.performBrowseChange(to:.custom,reduced:false) { showHome(page:page) }
+                    try await Task.sleep(nanoseconds:300_000_000)
+                    panel.displayIfNeeded()
+                    XCTAssertEqual(canvas.scroll.contentView.bounds.minX,CGFloat(page)*canvas.pageLayout.width,accuracy:0.5)
+                    let viewport = canvas.scroll.documentVisibleRect
+                    for index in canvas.pageLayout.indices(on:page) {
+                        let path = IndexPath(item:index,section:0)
+                        let item = try XCTUnwrap(canvas.collection.item(at:path),"Missing cell at page \(page)")
+                        let tile = try XCTUnwrap(item.view as? ShelfTile)
+                        let frame = tile.convert(tile.bounds,to:canvas.collection)
+                        let expected = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:path)).frame
+                        XCTAssertFalse(tile.isHiddenOrHasHiddenAncestor)
+                        XCTAssertEqual(frame.minX,expected.minX,accuracy:0.5,"Wrong x on Home page \(page), returning from \(mode)")
+                        XCTAssertEqual(frame.minY,expected.minY,accuracy:0.5)
+                        XCTAssertTrue(frame.intersects(viewport),"Home page \(page) cell outside viewport: \(frame); viewport \(viewport)")
+                    }
+                }
+            }
+        }
+    }
     @MainActor func testLayoutAndRepeatedStyleDoNotResetNativeInteractiveSelection() throws {
         guard #available(macOS 26,*) else { throw XCTSkip("Native Glass requires macOS 26") }
         _ = NSApplication.shared

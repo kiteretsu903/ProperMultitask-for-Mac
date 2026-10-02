@@ -1594,6 +1594,12 @@ final class ShelfCell: NSCollectionViewItem {
         let cell = collectionView.makeItem(withIdentifier: .init("shelf-cell"),for: indexPath)
         if collectionView === collection, values.indices.contains(indexPath.item), let tile = takeBrowseTile(values[indexPath.item]) {
             cell.view = tile
+            // Retired tiles carry viewport-relative animation frames. AppKit can
+            // already consider the item's attributes applied when its view is
+            // replaced, so restore document coordinates before reusing the tile.
+            if let attributes = collectionView.collectionViewLayout?.layoutAttributesForItem(at:indexPath) {
+                tile.frame = attributes.frame
+            }
         }
         if values.indices.contains(indexPath.item), let tile = cell.view as? ShelfTile {
             tile.configure(values[indexPath.item],canvas: self)
