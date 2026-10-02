@@ -211,6 +211,11 @@ import TaskbarCore
             guard let self else { return }; Task { await self.restoreWhenIdle(); self.refresh() }
             }
         })
+        for name in [NSWorkspace.willSleepNotification,NSWorkspace.screensDidSleepNotification,NSWorkspace.sessionDidResignActiveNotification] {
+            tokens.append(workspace.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.preview.hide(animated:false) }
+            })
+        }
         refresh()
         if !parked.isEmpty { Task { await restoreAll(); refresh() } }
         if !AXIsProcessTrusted() && !shelfProof { showSettings() }
@@ -223,6 +228,7 @@ import TaskbarCore
         do { try p.run() } catch { notice = "Crash recovery could not start. Quit will still restore parked windows." }
     }
     func activeSpaceDidChange() {
+        preview.fullSize.cancel(animated:false)
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
         desktopPanelCache.cancelPreparation()
@@ -308,6 +314,12 @@ import TaskbarCore
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
         let pid = app?.processIdentifier
+        if let target = preview.fullSize.identity {
+            if (note.name == NSWorkspace.didActivateApplicationNotification && pid != nil && pid != target.pid) ||
+                (note.name == NSWorkspace.didHideApplicationNotification && pid == target.pid) {
+                preview.fullSize.cancel(animated:false)
+            }
+        }
         let kind: InventoryEvent.Kind
         switch note.name {
         case NSWorkspace.didLaunchApplicationNotification:
@@ -1025,6 +1037,7 @@ import TaskbarCore
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
+        preview.pointerEvent(event,at:previewPointerLocation())
         fileDragProbe.observe(event:event,pressed:NSEvent.pressedMouseButtons != 0,internalDrag:reorderDisplayID != nil)
         updatePreviewHoverSuppression(at: previewPointerLocation())
         if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0) { scheduleRefresh() }
@@ -1233,7 +1246,7 @@ import TaskbarCore
                          guard let self else { return false }
                          return await withCheckedContinuation { c in self.service.canCreateWindow(w.identity) { c.resume(returning: $0) } }
                      },
-                     choose: { [weak self] w in guard let self else { return }; self.activate(w) },
+                     choose: { [weak self] w in self?.activateFromPreview(w) },
                      perform: { [weak self] w,action in Task { await self?.performPreviewAction(action,on: w) } })
         schedulePreviewDismiss()
     }
@@ -1396,15 +1409,38 @@ import TaskbarCore
             }
         }
     }
-    func activate(_ window: TrackedWindow) {
+    func activateFromPreview(_ window: TrackedWindow) {
+        guard !busy, windows.contains(where:{ $0.identity == window.identity }) else {
+            preview.fullSize.cancel(animated:false); return
+        }
+        let id = window.identity
+        let token = preview.fullSize.beginActivation(id,smoothTransition:settings.previewSmoothTransition) { [weak self] in
+            guard let self, !self.inventoryStopped,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else { return false }
+            let focused = await withCheckedContinuation { c in self.service.isFocused(id) { c.resume(returning:$0) } }
+            guard focused, NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else { return false }
+            let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] ?? []
+            return rows.contains {
+                ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
+                ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid &&
+                ($0[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+            }
+        }
+        activate(window,previewHandoff:token)
+    }
+    func activate(_ window: TrackedWindow, previewHandoff: UUID? = nil) {
         guard !busy else { return }
         capsuleActionRevision &+= 1
         let revision = capsuleActionRevision
         let feedback = presentFocusFeedback(.focused(window.identity))
         Task {
             guard capsuleActionRevision == revision else { return }
-            if parked[window.identity] != nil { await restore(window.identity,animated: true,feedbackRevision: feedback) }
-            else { _ = await action(window.identity,"focus",feedbackRevision: feedback) }
+            let ok: Bool
+            if parked[window.identity] != nil {
+                await restore(window.identity,animated:true,feedbackRevision:feedback)
+                ok = parked[window.identity] == nil
+            } else { ok = await action(window.identity,"focus",feedbackRevision:feedback) }
+            if !ok, let previewHandoff { preview.fullSize.activationFailed(previewHandoff) }
             refresh()
         }
     }

@@ -68,6 +68,19 @@ import TaskbarCore
         model.resetGrid()
         XCTAssertEqual(s.shelfConfiguration,.init()); XCTAssertEqual(s.shelfAppearance,.light)
     }
+    func testSmoothPreviewTransitionDefaultsOnAndPersistsThroughNativeBinding() {
+        let suite = "app.mactaskbar.preview-transition-settings."+UUID().uuidString
+        let settings = Settings(suite:suite), model = SettingsPanelModel(settings:settings)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        XCTAssertTrue(settings.previewSmoothTransition)
+        var changes = 0; settings.changed = { changes += 1 }
+        model.refresh(); let revision = model.revision
+        model.binding(\Settings.previewSmoothTransition).wrappedValue = false
+        XCTAssertFalse(Settings(suite:suite).previewSmoothTransition)
+        XCTAssertGreaterThan(model.revision,revision); XCTAssertEqual(changes,1)
+        model.binding(\Settings.previewSmoothTransition).wrappedValue = true
+        XCTAssertTrue(Settings(suite:suite).previewSmoothTransition); XCTAssertEqual(changes,2)
+    }
     func testNativeLightAndDarkPages() async throws {
         guard let path = ProcessInfo.processInfo.environment["TASKBAR_SETTINGS_VISUAL"] else { throw XCTSkip("Opt-in native settings screenshots") }
         _ = NSApplication.shared

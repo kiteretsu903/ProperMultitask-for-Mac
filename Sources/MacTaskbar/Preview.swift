@@ -148,6 +148,30 @@ final class PreviewActionBar: NSView {
     @objc private func invoke(_ sender: PreviewActionButton) { perform?(sender.kind) }
 }
 
+// Nonblocking tracking lets the safety deadline run even while a click is held.
+final class PreviewSelectionButton: NSButton {
+    var pressBegan: (() -> Void)?
+    var pressCancelled: (() -> Void)?
+    private var pressing = false
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        pressing = true; highlight(true); pressBegan?()
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard pressing else { return }
+        let inside = bounds.contains(convert(event.locationInWindow,from:nil))
+        highlight(inside)
+        if !inside { pressCancelled?() }
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard pressing else { return }
+        pressing = false; highlight(false)
+        if isEnabled, window != nil, !isHidden, bounds.contains(convert(event.locationInWindow,from:nil)) {
+            _ = sendAction(action,to:target)
+        } else { pressCancelled?() }
+    }
+}
+
 final class PreviewCard: NSView {
     let identity: WindowIdentity
     let image = NSImageView()
@@ -156,14 +180,19 @@ final class PreviewCard: NSView {
     let statePill = NSView()
     let stateLabel = NSTextField(labelWithString: "")
     let titleLabel = NSTextField(labelWithString: "")
-    let select = NSButton()
+    let select = PreviewSelectionButton()
     let actions: PreviewActionBar
     private var tracking: NSTrackingArea?
     var choose: (() -> Void)?
     var hoverChanged: ((Bool) -> Void)?
     var pointerInside: Bool {
         guard let window, window.isVisible, !isHidden else { return false }
-        return visibleRect.contains(convert(window.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil)) && NSEvent.pressedMouseButtons == 0
+        return visibleRect.contains(convert(window.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil))
+    }
+    func selectionContains(_ point: NSPoint) -> Bool {
+        guard let window, window.isVisible, !isHidden else { return false }
+        let local = convert(window.convertPoint(fromScreen:point),from:nil)
+        return hitTest(convert(local,to:superview)) === select
     }
     init(window: TrackedWindow, parked: Bool, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
         identity = window.identity
@@ -300,11 +329,19 @@ private final class PreviewChrome: NSView {
     var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
     private weak var fullHoverCard: PreviewCard?
     func reconcileFullSizeHover() {
+        guard NSEvent.pressedMouseButtons == 0, !fullSize.selectionHeld else { return }
         let target = cards.first(where:{ $0.pointerInside })
         guard target !== fullHoverCard else { return }
         if let previous = fullHoverCard { previous.hoverChanged?(false) }
         fullHoverCard = target
         target?.hoverChanged?(true)
+    }
+    func pointerEvent(_ event: NSEvent.EventType?, at point: NSPoint) {
+        if event == .leftMouseDown {
+            if let card = cards.first(where:{ $0.identity == fullSize.identity && $0.selectionContains(point) }) {
+                fullSize.holdForSelection(card.identity)
+            } else { fullSize.cancel(animated:false) }
+        } else if event == .rightMouseDown { fullSize.cancel(animated:false) }
     }
     private(set) var panel: NSPanel?
     private(set) var cards: [PreviewCard] = []
@@ -375,8 +412,9 @@ private final class PreviewChrome: NSView {
         }
     }
 
-    func hide(animated: Bool = true) {
-        fullSize.reset(animated:animated); fullHoverCard = nil
+    func hide(animated: Bool = true, preservingActivation id: WindowIdentity? = nil) {
+        if !(id.map { fullSize.isActivating($0) } ?? false) { fullSize.reset(animated:animated) }
+        fullHoverCard = nil
         cancelPreparation()
         refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
         generation = UUID(); isPresenting = false; isSwitching = false
@@ -519,7 +557,12 @@ private final class PreviewChrome: NSView {
                 guard let self, let card else { return }
                 self.fullSizeHover?(card,window,entered)
             }
-            card.choose = { [weak self] in self?.hide(); choose(window) }
+            card.select.pressBegan = { [weak self] in self?.fullSize.holdForSelection(window.identity) }
+            card.select.pressCancelled = { [weak self] in self?.fullSize.cancel(for:window.identity) }
+            card.choose = { [weak self] in
+                choose(window)
+                self?.hide(preservingActivation:window.identity)
+            }
             card.actions.perform = { [weak self] action in self?.hide(); perform(window,action) }
             document.addSubview(card); cards.append(card)
             card.image.image = initialImages[window.identity] ?? snapshots.cached(window.identity)

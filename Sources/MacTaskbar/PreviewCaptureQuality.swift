@@ -50,6 +50,10 @@ enum PreviewCaptureQuality: String, CaseIterable {
 }
 
 extension Settings {
+    var previewSmoothTransition: Bool {
+        get { defaults.object(forKey:"previewSmoothTransition") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"previewSmoothTransition"); changed?() }
+    }
     var previewSmallQuality: PreviewCaptureQuality {
         get { (defaults.string(forKey:"previewSmallQuality").flatMap(PreviewCaptureQuality.init(rawValue:)) ?? .high).thumbnailChoice }
         set { defaults.set(newValue.thumbnailChoice.rawValue,forKey:"previewSmallQuality"); changed?() }

@@ -204,4 +204,121 @@ import ScreenCaptureKit
         full.cancel(); XCTAssertFalse(immediate.isVisible); XCTAssertTrue(full.retiring.isEmpty)
     }
 
+    func testDisabledSmoothTransitionRemovesImageImmediatelyWithoutReadinessQuery() async throws {
+        let item = try window(), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        var queries = 0
+        defer { full.reset(animated:false) }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle(); let panel = try XCTUnwrap(full.panel)
+        XCTAssertTrue(full.holdForSelection(item.identity))
+        let token = full.beginActivation(item.identity,smoothTransition:false) { queries += 1; return false }
+        XCTAssertNil(token); XCTAssertNil(full.panel); XCTAssertNil(full.identity)
+        XCTAssertFalse(panel.isVisible); XCTAssertTrue(full.retiring.isEmpty); XCTAssertFalse(full.selectionHeld)
+        await settle(); XCTAssertEqual(queries,0,"Disabled transitions must not wait for target readiness")
+    }
+
+    func testButtonStatePollingBeforeMouseEventsCannotRetireSelectionImage() async throws {
+        let item = try window(), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        var pressed = false
+        full.mousePressed = { pressed }
+        defer { full.reset(animated:false) }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle(); let panel = try XCTUnwrap(full.panel)
+        try await Task.sleep(for:.milliseconds(180))
+        // WindowServer reports the press before the local mouseDown arrives.
+        pressed = true
+        try await Task.sleep(for:.milliseconds(70))
+        XCTAssertTrue(full.panel === panel); XCTAssertEqual(panel.alphaValue,1)
+        XCTAssertTrue(full.selectionHeld)
+        XCTAssertTrue(full.holdForSelection(item.identity))
+        // Likewise, mouseUp can still be queued when the timer sees release.
+        pressed = false; full.leave(item.identity)
+        try await Task.sleep(for:.milliseconds(70))
+        XCTAssertTrue(full.panel === panel); XCTAssertEqual(panel.alphaValue,1)
+        _ = try XCTUnwrap(full.beginActivation(item.identity,ready:{ true }))
+        try await Task.sleep(for:.milliseconds(180))
+        XCTAssertNil(full.panel); XCTAssertTrue(full.retiring.isEmpty); XCTAssertFalse(panel.isVisible)
+    }
+
+    func testSelectionHoldsImageUntilTargetIsReadyAndThenRetires() async throws {
+        let item = try window(), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        var hovered = true, pressed = false, ready = false
+        full.mousePressed = { pressed }
+        defer { full.reset(animated:false) }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ hovered },resolve:{ item })
+        await settle(); let panel = try XCTUnwrap(full.panel)
+        try await Task.sleep(for:.milliseconds(180))
+        pressed = true; hovered = false
+        XCTAssertTrue(full.holdForSelection(item.identity))
+        try await Task.sleep(for:.milliseconds(70))
+        XCTAssertTrue(full.panel === panel); XCTAssertEqual(panel.alphaValue,1)
+        pressed = false
+        _ = try XCTUnwrap(full.beginActivation(item.identity,ready:{ ready }))
+        full.leave(item.identity)
+        try await Task.sleep(for:.milliseconds(80))
+        XCTAssertTrue(full.panel === panel,"Mouse exit and release must not remove the activation bridge")
+        ready = true
+        try await Task.sleep(for:.milliseconds(160))
+        XCTAssertNil(full.panel); XCTAssertTrue(full.retiring.isEmpty); XCTAssertFalse(panel.isVisible)
+    }
+
+    func testActivationDeadlineRemovesImageEvenWhenReadinessNeverReturns() async throws {
+        let item = try window(), full = FullSizePreviewController(animationFramesEnabled:false)
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        var query: CheckedContinuation<Bool,Never>?
+        defer { query?.resume(returning:false); full.reset(animated:false) }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle(); let panel = try XCTUnwrap(full.panel)
+        try await Task.sleep(for:.milliseconds(240))
+        XCTAssertEqual(panel.alphaValue,1,"Missing display frames must still settle the fade-in")
+        _ = try XCTUnwrap(full.beginActivation(item.identity,ready:{ await withCheckedContinuation { query = $0 } }))
+        try await Task.sleep(for:.milliseconds(560))
+        XCTAssertTrue(full.panel === panel,"Activation must remain visible beyond the former 500 ms deadline")
+        try await Task.sleep(for:.milliseconds(2560))
+        XCTAssertNil(full.panel); XCTAssertNil(full.identity); XCTAssertFalse(full.selectionHeld)
+        XCTAssertTrue(full.retiring.isEmpty); XCTAssertFalse(panel.isVisible)
+        query?.resume(returning:true); query = nil; await settle()
+        XCTAssertNil(full.panel,"Late readiness must never revive an expired bridge")
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle(); let closing = try XCTUnwrap(full.panel)
+        try await Task.sleep(for:.milliseconds(240))
+        full.cancel(); XCTAssertTrue(closing.isVisible)
+        try await Task.sleep(for:.milliseconds(180))
+        XCTAssertFalse(closing.isVisible); XCTAssertTrue(full.retiring.isEmpty)
+    }
+
+    func testOldActivationFailureAndReadinessCannotDismissReplacement() async throws {
+        let a = try window(), b = try window(2), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:a.frame.size) },permission:{ true })
+        var query: CheckedContinuation<Bool,Never>?
+        defer { query?.resume(returning:false); full.reset(animated:false) }
+        full.schedule(a,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ a }); await settle()
+        let old = try XCTUnwrap(full.beginActivation(a.identity,ready:{ await withCheckedContinuation { query = $0 } }))
+        await settle()
+        full.schedule(b,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ b }); await settle()
+        let panel = try XCTUnwrap(full.panel)
+        full.activationFailed(old); query?.resume(returning:true); query = nil
+        try await Task.sleep(for:.milliseconds(550))
+        XCTAssertTrue(full.panel === panel); XCTAssertEqual(full.identity,b.identity)
+        let current = try XCTUnwrap(full.beginActivation(b.identity,ready:{ false }))
+        full.activationFailed(current)
+        XCTAssertNil(full.panel); XCTAssertFalse(panel.isVisible); XCTAssertTrue(full.retiring.isEmpty)
+    }
+
+    func testLostMouseUpCannotKeepSelectionImageForever() async throws {
+        let item = try window(), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        full.mousePressed = { true }
+        defer { full.reset(animated:false) }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle(); let panel = try XCTUnwrap(full.panel)
+        XCTAssertTrue(full.holdForSelection(item.identity))
+        try await Task.sleep(for:.milliseconds(2150))
+        XCTAssertNil(full.panel); XCTAssertNil(full.identity); XCTAssertFalse(full.selectionHeld)
+        XCTAssertTrue(full.retiring.isEmpty); XCTAssertFalse(panel.isVisible)
+    }
+
 }

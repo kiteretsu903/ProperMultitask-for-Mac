@@ -71,7 +71,7 @@ import TaskbarCore
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
@@ -243,6 +243,10 @@ import TaskbarCore
                 }.accessibilityIdentifier("preview-full-quality")
                 slider("Full-size hover delay",model.fullPreviewDelay,range:0...2,step:0.1,unit:"s",id:"preview-full-delay")
                 note("Hold over a thumbnail to see the window at its actual size. It appears when its image is ready.")
+                VStack(alignment:.leading,spacing:5) {
+                    toggle("Smooth preview-to-window transition",\Settings.previewSmoothTransition,id:"preview-smooth-transition")
+                    note("Keep the full-size preview visible until the window is ready. Turn off if switching windows freezes or feels delayed.")
+                }
                 slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
                 note("Reuse captures within this interval. Zero captures a fresh image on each request.")
             }
