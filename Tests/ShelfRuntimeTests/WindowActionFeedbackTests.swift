@@ -106,7 +106,7 @@ final class WindowActionFeedbackTests: XCTestCase {
         }
     }
 
-    @MainActor func testImmediateFeedbackUpdatesBothMarkersOnExistingCapsule() throws {
+    @MainActor func testImmediateFeedbackDimsMinimizedAndRestoresFocusedCapsule() throws {
         try withController { controller, old, target in
             guard let display = DisplayState.read().first else { return XCTFail("Requires a display") }
             let panel = BarPanel(display: display,readPresentationSpace: { nil },attachFullscreenSpace: { _,_ in },
@@ -122,13 +122,16 @@ final class WindowActionFeedbackTests: XCTestCase {
             XCTAssertEqual(surface.focusDotFrame.width,8)
             controller.presentFocusFeedback(.minimized(old.identity))
             XCTAssertFalse(surface.focusDotVisible)
-            XCTAssertTrue(surface.minimizedIndicatorVisible)
+            XCTAssertEqual(surface.label.textColor,.secondaryLabelColor)
+            XCTAssertEqual(surface.iconView.alphaValue,0.6)
             controller.presentFocusFeedback(.focused(old.identity))
             XCTAssertTrue(surface.focusDotVisible)
-            XCTAssertFalse(surface.minimizedIndicatorVisible)
+            XCTAssertEqual(surface.label.textColor,.labelColor)
+            XCTAssertEqual(surface.iconView.alphaValue,1)
             controller.presentFocusFeedback(.focused(target.identity))
             XCTAssertFalse(surface.focusDotVisible)
-            XCTAssertFalse(surface.minimizedIndicatorVisible)
+            XCTAssertEqual(surface.label.textColor,.labelColor)
+            XCTAssertEqual(surface.iconView.alphaValue,1)
         }
     }
 

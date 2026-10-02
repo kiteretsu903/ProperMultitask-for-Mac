@@ -68,6 +68,15 @@ import TaskbarCore
         model.resetGrid()
         XCTAssertEqual(s.shelfConfiguration,.init()); XCTAssertEqual(s.shelfAppearance,.light)
     }
+    func testRectangleClosingComparesActualFinalGapIncludingNormalizedStorage() throws {
+        let xs = try RectangleGapValue(number:32), medium = try RectangleGapValue(number:48)
+        XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:xs,current:xs))
+        XCTAssertTrue(SettingsWindow.shouldPromptForRectangleRestart(opening:xs,current:medium))
+        let integerXS = RectangleGapValue(data:try PropertyListSerialization.data(fromPropertyList:["value":32],format:.binary,options:0))
+        XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:xs,current:integerXS))
+        XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:nil,current:xs))
+        XCTAssertTrue(SettingsWindow.shouldPromptForRectangleRestart(opening:RectangleGapValue(),current:xs))
+    }
     func testSmoothPreviewTransitionDefaultsOnAndPersistsThroughNativeBinding() {
         let suite = "app.mactaskbar.preview-transition-settings."+UUID().uuidString
         let settings = Settings(suite:suite), model = SettingsPanelModel(settings:settings)

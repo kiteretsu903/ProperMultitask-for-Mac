@@ -13,6 +13,8 @@ struct DesktopPanelContent: Equatable {
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
     let buttonWidth: Double
+    let widthMode: TaskbarWidthMode
+    let stableWidths: Bool
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
@@ -161,7 +163,7 @@ extension TaskbarController {
             for space in (cache.desktops[display.geometry.id] ?? []).sorted() {
                 guard space != activeSpace(for: display) else { continue }
                 let key = DesktopPanelKey(display: display.geometry.id,space: space)
-                let current = windows(on: display,space: space)
+                let current = taskbarWindows(on: display,space: space)
                 // The transparent variant waits for empty-desktop discovery;
                 // persistence also prepares empty desktops. Known custom fullscreen
                 // desktops stay hidden until their next active scan classifies them.
@@ -170,6 +172,7 @@ extension TaskbarController {
                 let snapshot = DesktopPanelContent(windows: current,parked: Set(parked.keys),
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
+                    widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,

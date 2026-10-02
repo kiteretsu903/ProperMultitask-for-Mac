@@ -39,6 +39,10 @@ import TaskbarCore
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     private var handlingSpaceChange = false
     var windowOrder = TaskbarOrder()
+    var itemWidths = TaskbarWidthCache()
+    var widthConfiguration: TaskbarWidthConfiguration?
+    var widthUpdate: DispatchWorkItem?
+    var itemWidthClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
     var parked: [WindowIdentity: ParkedWindow] = [:]
@@ -350,6 +354,7 @@ import TaskbarCore
         validityTimer?.tolerance = 0.03
     }
     func stopInventoryRefresh() {
+        widthUpdate?.cancel(); widthUpdate = nil
         preview.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
@@ -512,6 +517,7 @@ import TaskbarCore
         let oldHiddenDisplays = fullscreenHiddenDisplays
         let oldSpaceTransitions = pendingSpaceTransitions
         windows = next
+        itemWidths.retain(Set(next.map(\.token)))
         if let focusFeedback {
             let id: WindowIdentity
             switch focusFeedback { case .focused(let target), .minimized(let target): id = target }
@@ -689,6 +695,10 @@ import TaskbarCore
             let data = try JSONEncoder().encode(windowOrder)
             try data.write(to: orderURL,options: .atomic)
         } catch { notice = "Could not save taskbar order: \(error.localizedDescription)" }
+    }
+    func taskbarWindows(on display: DisplayState, space: UInt64?) -> [TrackedWindow] {
+        let excluded = Set(settings.excludedTaskbarApps)
+        return windows(on:display,space:space).filter { !excluded.contains($0.bundleID) }
     }
     func setGroupItemsByApp(_ enabled: Bool) {
         guard enabled != settings.groupItemsByApp else { return }
@@ -883,7 +893,7 @@ import TaskbarCore
         let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
         panel.configureFrame(display: display,height: metrics.barHeight)
-        let current = windows(on: display,space: space)
+        let current = taskbarWindows(on: display,space: space)
         if !preparing && shouldHideBar(on: display.geometry.id) {
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
             preview.hide(on: display.geometry.id)
@@ -911,10 +921,12 @@ import TaskbarCore
         let shelfSpace = buttonHeight+gap
         panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
         panel.rescue.isHidden = parked.isEmpty
+        let natural = adaptiveWidths(for:current)
         let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
             available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,
             previousGroups: panel.groups,spacing: gap/scale,buttonWidth: settings.buttonWidth,
-            groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode)
+            groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
+            preferredWidths:natural.windows,groupWidths:natural.groups)
         panel.groups = layout.collapsedApps
         var x = metrics.leadingInset+shelfSpace
         for (i,item) in layout.items.enumerated() {
@@ -1000,6 +1012,11 @@ import TaskbarCore
         }
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
         (panel.buttons + [panel.shelfButton,panel.rescue]).forEach { $0.applyStyle(style) }
+        if canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive {
+            for button in panel.buttons {
+                if let old = previousPositions[button.accessibilityIdentifier()] { button.animateCapsuleWidth(from:old.target.width) }
+            }
+        }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
@@ -1593,6 +1610,7 @@ import TaskbarCore
             "workAreaAdjustments":workArea.adjustmentCount,"workAreaPausedWindows":workArea.pausedCount,
             "lastWorkAreaAdjustment":workArea.lastAdjustment,
             "groupItemsByApp":settings.groupItemsByApp,
+            "itemWidthMode":settings.itemWidthMode.rawValue,"keepItemWidthsStable":settings.keepItemWidthsStable,
             "mergeMode":settings.mergeMode.rawValue,"showMergedAppName":settings.showMergedAppName,
             "fullscreenRevealDelay":settings.fullscreenRevealDelay,
             "fullscreenReasons":Dictionary(uniqueKeysWithValues: fullscreenDetector.reasons.map { (String($0.key),$0.value) }),

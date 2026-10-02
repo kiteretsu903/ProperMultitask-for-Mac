@@ -10,7 +10,7 @@ A native macOS taskbar with a button for each window, snapshot previews, and a b
 
 - Left or Center alignment for window capsules; Center is the default on each display, with a 250 ms glide as existing items relocate when windows appear or disappear.
 - Shared capsule sizes and outer margins, with separately adjustable spacing between floating capsules. Standard blur and Frosted work with either choice.
-- Window and app-group buttons use one fixed width in either layout (Settings → Button width: 80–400 pt, default 164 pt); title changes never resize them.
+- Window and app-group buttons support Fixed and Adaptive widths in both layouts (Settings → Taskbar → Item width). Fixed is the default; Adaptive fits the title, icon and indicators up to Maximum width (80–400 pt, default 164 pt). Keep item widths stable is enabled by default in Adaptive: title text updates without resizing the item. Turn it off to follow titles after a 500 ms settling delay.
 - Separate window buttons until crowded, then same-app grouping and overflow.
 - Current-desktop filtering by default, with an all-desktops toggle.
 - Original native blur by default; optional [experimental live blur across desktops](docs/PRODUCT.md#desktop-switch-background) on macOS 27+ (private API, off by default).

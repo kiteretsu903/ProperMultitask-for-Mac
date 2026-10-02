@@ -10,6 +10,7 @@ import TaskbarCore
     weak var controller: TaskbarController?
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
+    @Published var excludedAppError = ""
     private var fingerprint = ""
     init(settings: Settings, controller: TaskbarController? = nil) {
         self.settings = settings; self.controller = controller
@@ -74,6 +75,8 @@ import TaskbarCore
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
+            "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
+            s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status
         ]
@@ -177,7 +180,16 @@ import TaskbarCore
                 Picker("Alignment",selection:model.binding(\Settings.alignment)) {
                     Text("Left").tag(TaskbarAlignment.left); Text("Center").tag(TaskbarAlignment.center)
                 }.accessibilityIdentifier("taskbar-alignment")
-                slider("Capsule width",model.binding(\Settings.buttonWidth),range:Settings.buttonWidthRange,id:"button-width")
+                Picker("Item width",selection:model.binding(\Settings.itemWidthMode)) {
+                    ForEach(TaskbarWidthMode.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("item-width-mode")
+                slider(settings.itemWidthMode == .adaptive ? "Maximum width" : "Capsule width",model.binding(\Settings.buttonWidth),range:Settings.buttonWidthRange,id:"button-width")
+                if settings.itemWidthMode == .adaptive {
+                    VStack(alignment:.leading,spacing:5) {
+                        toggle("Keep item widths stable",\Settings.keepItemWidthsStable,id:"stable-item-widths")
+                        note("Size items when they first appear, then keep their widths as titles change.")
+                    }
+                }
             }
             Section {
                 disclosure("Spacing & icons",symbol:"arrow.left.and.right",extraHeight:140) {
@@ -195,6 +207,17 @@ import TaskbarCore
                 toggle("Show app name on merged items",\Settings.showMergedAppName,id:"merged-name")
                     .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
             }
+            Section {
+                disclosure("Excluded apps",symbol:"app.badge",extraHeight:250) {
+                    ExcludedAppsSettings(model:model)
+                }
+            }
+        }
+        .onChange(of:settings.itemWidthMode) { _, mode in
+            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:mode == .adaptive ? 65 : 0)
+        }
+        .onAppear {
+            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:settings.itemWidthMode == .adaptive ? 65 : 0)
         }
     }
     private var windows: some View {

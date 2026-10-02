@@ -29,6 +29,8 @@ public struct RectangleGapState: Codable {
     public var pending: RectangleGapValue?
     /// Identity of the Rectangle process that still has the previous configuration cached.
     public var restartToken: String?
+    /// Gap cached by restartToken's process before our first write. Optional for old journals.
+    public var restartBaseline: RectangleGapValue? = nil
 }
 
 public protocol RectangleGapPreferences {
@@ -65,21 +67,28 @@ public final class RectangleGapCoordinator {
         let current = try preferences.read()
         if current == pending { s.lastApplied = pending }
         else if current != s.lastApplied { throw RectangleGapError.externalChange }
-        s.pending = nil; try save(s)
+        s.pending = nil
+        if s.lastApplied == s.restartBaseline { s.restartToken = nil; s.restartBaseline = nil }
+        try save(s)
     }
     private func apply(_ value: RectangleGapValue, processToken: String?) throws {
         guard var s = state else { return }
         guard try preferences.read() == s.lastApplied else { throw RectangleGapError.externalChange }
         guard value != s.lastApplied else { return }
+        if s.restartToken != processToken || s.restartToken == nil {
+            s.restartBaseline = processToken == nil ? nil : s.lastApplied
+        }
         s.pending = value; s.restartToken = processToken
         try save(s) // Never change the external preference without a durable backup and intent.
         try preferences.write(value)
         guard try preferences.read() == value else { throw RectangleGapError.externalChange }
-        s.lastApplied = value; s.pending = nil; try save(s)
+        s.lastApplied = value; s.pending = nil
+        if value == s.restartBaseline { s.restartToken = nil; s.restartBaseline = nil }
+        try save(s)
     }
     public func observeProcess(_ token: String?) throws {
         guard var s = state, s.restartToken != nil, s.restartToken != token else { return }
-        s.restartToken = nil; try save(s)
+        s.restartToken = nil; s.restartBaseline = nil; try save(s)
     }
     public func enable(requiredGap: Double?, processToken: String?) throws {
         try recover()
@@ -89,7 +98,8 @@ public final class RectangleGapCoordinator {
                 guard let value = original.number, value.isFinite, value >= 0 else { throw RectangleGapError.invalidGap }
             }
             let pendingRestart = state?.restartToken
-            try save(RectangleGapState(enabled: true,original: original,lastApplied: original,pending: nil,restartToken: pendingRestart))
+            let restartBaseline = state?.restartBaseline
+            try save(RectangleGapState(enabled: true,original: original,lastApplied: original,pending: nil,restartToken: pendingRestart,restartBaseline: restartBaseline))
         }
         try reconcile(requiredGap: requiredGap,processToken: processToken)
     }
@@ -108,6 +118,7 @@ public final class RectangleGapCoordinator {
     /// A conflicting user edit is retained, including when turning compatibility off.
     @discardableResult public func disable(processToken: String?) throws -> Bool {
         do { try recover() } catch RectangleGapError.externalChange { /* relinquish without writing */ }
+        try observeProcess(processToken)
         guard var s = state, s.enabled else { return false }
         let current = try preferences.read()
         let owned = current == s.lastApplied && s.pending == nil

@@ -151,6 +151,66 @@ final class RectangleGapTests: XCTestCase {
             XCTAssertNil(c.state)
         }
     }
+    func testReturningToCachedGapClearsRestartIncludingAfterTaskbarRelaunch() throws {
+        let p = Preferences(), j = Journal()
+        p.value = try RectangleGapValue(number:32)
+        let c = try RectangleGapCoordinator(preferences:p,journal:j)
+        try c.enable(requiredGap:32,processToken:"p")
+        XCTAssertNil(c.state?.restartToken)
+        try c.reconcile(requiredGap:48,processToken:"p")
+        XCTAssertEqual(c.state?.restartBaseline?.number,32)
+        // Persist through a taskbar relaunch while Rectangle itself keeps running.
+        j.state = try JSONDecoder().decode(RectangleGapState.self,from:JSONEncoder().encode(try XCTUnwrap(j.state)))
+        let relaunched = try RectangleGapCoordinator(preferences:p,journal:j)
+        try relaunched.reconcile(requiredGap:32,processToken:"p")
+        XCTAssertEqual(p.value.number,32)
+        XCTAssertNil(relaunched.state?.restartToken)
+        XCTAssertNil(relaunched.state?.restartBaseline)
+        try relaunched.reconcile(requiredGap:40,processToken:"p")
+        XCTAssertEqual(relaunched.state?.restartToken,"p")
+        XCTAssertEqual(relaunched.state?.restartBaseline?.number,32)
+    }
+    func testRectangleRestartRebasesGapRatherThanUsingCompatibilityOriginal() throws {
+        let p = Preferences(), j = Journal()
+        p.value = try RectangleGapValue(number:8)
+        let c = try RectangleGapCoordinator(preferences:p,journal:j)
+        try c.enable(requiredGap:32,processToken:"p1")
+        try c.observeProcess("p2")
+        try c.reconcile(requiredGap:48,processToken:"p2")
+        try c.reconcile(requiredGap:32,processToken:"p2")
+        XCTAssertNil(c.state?.restartToken)
+        try c.disable(processToken:"p2")
+        XCTAssertEqual(p.value.number,8)
+        XCTAssertEqual(c.state?.restartToken,"p2","Restoring the original gap still changes the restarted process's cache")
+        XCTAssertEqual(c.state?.restartBaseline?.number,32)
+    }
+    func testInterruptedRevertAndFailedWriteRecoverRestartRequirement() throws {
+        for failure in [false,true] {
+            let p = Preferences(), j = Journal()
+            p.value = try RectangleGapValue(number:32)
+            let c = try RectangleGapCoordinator(preferences:p,journal:j)
+            try c.enable(requiredGap:48,processToken:"p")
+            if failure { p.failWrite = true } else { j.failAt = j.saves+2 }
+            XCTAssertThrowsError(try c.reconcile(requiredGap:32,processToken:"p"))
+            p.failWrite = false; j.failAt = nil
+            let relaunched = try RectangleGapCoordinator(preferences:p,journal:j)
+            try relaunched.reconcile(requiredGap: failure ? 48 : 32,processToken:"p")
+            XCTAssertEqual(relaunched.state?.restartToken,failure ? "p" : nil)
+        }
+    }
+    func testLegacyJournalWithPendingRestartStillDecodes() throws {
+        let p = Preferences(), j = Journal()
+        p.value = try RectangleGapValue(number:48)
+        let legacy = RectangleGapState(enabled:true,original:try RectangleGapValue(number:8),lastApplied:p.value,restartToken:"p")
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(legacy)) as? [String:Any])
+        object.removeValue(forKey:"restartBaseline")
+        j.state = try JSONDecoder().decode(RectangleGapState.self,from:JSONSerialization.data(withJSONObject:object))
+        let c = try RectangleGapCoordinator(preferences:p,journal:j)
+        try c.reconcile(requiredGap:48,processToken:"p")
+        XCTAssertEqual(c.state?.restartToken,"p","An old journal has no evidence of the running process's cached gap")
+        try c.observeProcess("new")
+        XCTAssertNil(c.state?.restartToken)
+    }
     func testDisplayInsetsAndFractionalBarHeight() {
         XCTAssertEqual(RectangleGapCoordinator.requiredGap(barHeight: 42,bottomInsets: [0,80]),42)
         XCTAssertEqual(RectangleGapCoordinator.requiredGap(barHeight: 42,bottomInsets: [80]),0)

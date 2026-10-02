@@ -105,7 +105,8 @@ public enum AppMergeMode: String, CaseIterable {
     }
 }
 public enum LayoutEngine {
-    public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull) -> BarLayout {
+    public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull,
+                              preferredWidths: [String:CGFloat]? = nil, groupWidths: [String:CGFloat] = [:]) -> BarLayout {
         let width = buttonWidth.isFinite ? max(1,buttonWidth) : 164
         let gap = max(0,spacing), room = max(0,available)
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
@@ -120,17 +121,32 @@ public enum LayoutEngine {
             }
             return result
         }
-        func required(_ count: Int) -> CGFloat { CGFloat(count)*(width+gap) }
+        func itemWidth(_ item: LayoutItem, grouped: Bool) -> CGFloat {
+            guard let preferredWidths else { return width }
+            let natural = grouped ? groupWidths[item.app] : item.windows.first.flatMap { preferredWidths[$0] }
+            guard let natural, natural.isFinite else { return width }
+            return min(width,max(1,natural))
+        }
+        func required(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
+            items.reduce(0) { $0+itemWidth($1,grouped:groups.contains($1.app))+gap }
+        }
         // Keep a spare slot before expanding existing groups, avoiding churn.
-        if mode == .whenFull && required(input.count+1) <= room { groups.removeAll() }
+        if mode == .whenFull && required(input,groups:[])+width+gap <= room { groups.removeAll() }
         let candidates = Dictionary(grouping: input,by: \.app).filter { $0.value.count > 1 }
             .sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }
-        for candidate in candidates where mode == .whenFull && required(make(groups).count) > room { groups.insert(candidate.key) }
+        for candidate in candidates where mode == .whenFull && required(make(groups),groups:groups) > room { groups.insert(candidate.key) }
         let items = make(groups)
-        let count = required(items.count) <= room ? items.count :
-            min(items.count,max(0,Int(floor(max(0,room-36)/(width+gap)))))
+        let widths = items.map { itemWidth($0,grouped:groups.contains($0.app)) }
+        var count = items.count
+        if required(items,groups:groups) > room {
+            count = 0; var used: CGFloat = 0
+            for natural in widths {
+                guard used+natural+gap <= max(0,room-36) else { break }
+                used += natural+gap; count += 1
+            }
+        }
         return BarLayout(items: Array(items.prefix(count)),overflow: Array(items.dropFirst(count)),
-                         widths: Array(repeating: width,count: count),collapsedApps: groups)
+                         widths: Array(widths.prefix(count)),collapsedApps: groups)
     }
 }
 

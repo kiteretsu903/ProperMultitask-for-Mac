@@ -87,6 +87,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         needsDisplay = true
     }
     var hasFrostSurface: Bool { controlSurface?.usesNativeFrost == true }
+    func animateCapsuleWidth(from width: CGFloat) { controlSurface?.animateCapsuleWidth(from:width/style.size.scale) }
     var usesNativeFrost: Bool { hasFrostSurface }
     var hasRoundedSurface: Bool { controlSurface?.superview === self }
     var iconRect: NSRect? {

@@ -334,7 +334,6 @@ final class ControlSurface: NSView {
     private let edge = SoftEdgeView()
     private let fill = CALayer()
     private let focusDot = CALayer()
-    private let minimizedIndicator = CALayer()
     private let softShadow = CALayer()
     private let surfaceOverlay = NSView()
     private var frost: MaterialSurface?
@@ -354,16 +353,26 @@ final class ControlSurface: NSView {
         edge.setAccessibilityElement(false); addSubview(edge)
         focusDot.zPosition = 10
         layer?.addSublayer(focusDot)
-        minimizedIndicator.zPosition = 10
-        layer?.addSublayer(minimizedIndicator)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     var interactionFillVisible: Bool { !surfaceOverlay.isHidden }
+    func animateCapsuleWidth(from width: CGFloat) {
+        guard abs(width-bounds.width) > 0.5, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        // Animate the background extent, leaving glyphs/icons at their normal scale.
+        let targets = [floatingSurface?.layer,frost?.layer,surfaceOverlay.layer].compactMap { $0 }
+        for target in targets {
+            let extent = CABasicAnimation(keyPath:"bounds.size.width")
+            extent.fromValue = width; extent.toValue = target.bounds.width
+            extent.duration = 0.18; extent.timingFunction = CAMediaTimingFunction(controlPoints:0.16,1,0.3,1)
+            let position = CABasicAnimation(keyPath:"position.x")
+            position.fromValue = target.position.x+(width-target.bounds.width)*target.anchorPoint.x
+            position.toValue = target.position.x; position.duration = extent.duration; position.timingFunction = extent.timingFunction
+            target.add(extent,forKey:"capsule-width"); target.add(position,forKey:"capsule-width-origin")
+        }
+    }
     var focusDotVisible: Bool { !focusDot.isHidden }
     var focusDotFrame: CGRect { focusDot.frame }
-    var minimizedIndicatorVisible: Bool { !minimizedIndicator.isHidden }
-    var minimizedIndicatorFrame: CGRect { minimizedIndicator.frame }
     var usesNativeFrost: Bool {
         let surface = floatingSurface ?? frost
         return surface?.material == .hudWindow && surface?.maskImage != nil
@@ -414,13 +423,6 @@ final class ControlSurface: NSView {
         focusDot.cornerRadius = dotSize/2
         focusDot.backgroundColor = (style.dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.72)).cgColor
         focusDot.isHidden = !button.selected || button.parked || button.isLaunchpadGrid
-        minimizedIndicator.frame = CGRect(x: bounds.width-19.5,
-            y: button.compactContent ? 6.5 : (bounds.height-2)/2,width: 8,height: 2)
-        minimizedIndicator.cornerRadius = 1
-        minimizedIndicator.backgroundColor = (style.dark
-            ? NSColor.white.withAlphaComponent(0.82)
-            : NSColor.black.withAlphaComponent(0.70)).cgColor
-        minimizedIndicator.isHidden = !button.parked || hasCount || button.isLaunchpadGrid
         CATransaction.commit()
         if useFloatingMaterial {
             frost?.removeFromSuperview(); frost = nil
@@ -458,6 +460,7 @@ final class ControlSurface: NSView {
                     scale: backingScale,template: true)
         iconView.imageScaling = edgeIcon ? .scaleAxesIndependently : .scaleProportionallyUpOrDown
         iconView.image = edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon
+        iconView.alphaValue = button.parked ? 0.6 : 1
         iconView.contentTintColor = button.isLaunchpadGrid ? (style.dark ? .white : .black) : (button.icon?.isTemplate == true ? .labelColor : nil)
         let showsTitle = !button.compactContent && !button.text.isEmpty
         let title = showsTitle ? button.text : ""

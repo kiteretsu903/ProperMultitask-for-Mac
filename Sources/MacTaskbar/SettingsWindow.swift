@@ -16,7 +16,7 @@ enum SettingsPage: String, CaseIterable {
     }
     var contentHeight: CGFloat {
         switch self {
-        case .taskbar: return 480
+        case .taskbar: return 575
         case .windows: return 340
         case .previews: return 470
         case .launchpad: return 290
@@ -47,6 +47,7 @@ enum SettingsPage: String, CaseIterable {
     let tabs = SettingsTabs()
     let model: SettingsPanelModel
     private var presentingRectangleRestart = false
+    private var openingRectangleGap: RectangleGapValue?
     private var pageSizes: [SettingsPage:NSSize] = [:]
     private var expansionHeights: [SettingsPage:[String:CGFloat]] = [:]
     private var sizedPage: SettingsPage?
@@ -115,6 +116,10 @@ enum SettingsPage: String, CaseIterable {
         pageSizes[page] = window.contentLayoutRect.size
     }
     func show(page: SettingsPage? = nil) {
+        if !window.isVisible {
+            controller.map { $0.rectangle.refresh($0) }
+            openingRectangleGap = controller?.rectangle.currentGap
+        }
         if let page { tabs.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of:page)! }
         updateStatus(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
     }
@@ -140,7 +145,8 @@ enum SettingsPage: String, CaseIterable {
               let c = controller, !c.rectangle.restarting else { return }
         c.rectangle.refresh(c)
         updateStatus()
-        guard c.rectangle.needsRestart, c.rectangle.error.isEmpty else {
+        guard c.rectangle.needsRestart, c.rectangle.error.isEmpty,
+              !closeAfter || Self.shouldPromptForRectangleRestart(opening:openingRectangleGap,current:c.rectangle.currentGap) else {
             if closeAfter { window.orderOut(nil) }
             return
         }
@@ -160,6 +166,10 @@ enum SettingsPage: String, CaseIterable {
             }
             if closeAfter { self.window.orderOut(nil) }
         }
+    }
+    static func shouldPromptForRectangleRestart(opening: RectangleGapValue?, current: RectangleGapValue?) -> Bool {
+        guard let opening, let current else { return false }
+        return opening != current
     }
     @objc func restoreAll() { Task { await controller?.restoreAll(); controller?.refresh(); updateStatus() } }
     @objc func close() { confirmRectangleRestart(closeAfter:true) }

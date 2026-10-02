@@ -23,6 +23,7 @@ import TaskbarCore
         return "\(app.processIdentifier):\(app.launchDate?.timeIntervalSince1970 ?? 0)"
     }
     var needsRestart: Bool { coordinator?.state?.restartToken != nil && running != nil }
+    var currentGap: RectangleGapValue? { allowed ? try? preferences.read() : nil }
     var canEnable: Bool { allowed && coordinator != nil && installed && !restarting }
     private func requiredGap(_ c: TaskbarController) -> Double? {
         guard !c.settings.autoHideTaskbar else { return nil }
