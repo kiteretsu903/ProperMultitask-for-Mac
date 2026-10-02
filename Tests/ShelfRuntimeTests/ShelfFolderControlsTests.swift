@@ -4,6 +4,90 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfFolderControlsTests: XCTestCase {
+    @MainActor func testCatalogueUpdateDuringFolderCloseCompletesCloseBeforeProjection() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let folderID = "folder:tools", appID = "app:inside"
+        var tree = ShelfArrangement(root:[folderID],folders:[folderID:ShelfFolder(name:"Tools",apps:[appID])])
+        tree.applePresetVersion = 1
+        try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
+        let apps = [ShelfApplication(id:appID,name:"Inside",url:directory.appendingPathComponent("Inside.app"),alternatives:[],revision:"1",keys:[])]
+        try JSONEncoder().encode(apps).write(to:directory.appendingPathComponent("shelf-catalogue.json"))
+        let badRoot = directory.appendingPathComponent("not-a-directory"); try Data().write(to:badRoot)
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[badRoot]))
+        portal.start(); try await Task.sleep(for:.milliseconds(180))
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:30,height:30),on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(450))
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.activate?(folderID); try await Task.sleep(for:.milliseconds(450))
+        canvas.goBack?()
+        XCTAssertTrue(canvas.closingFolder)
+        let closingCollection = canvas.collection
+        let added = ShelfApplication(id:"app:new",name:"New",url:directory.appendingPathComponent("New.app"),alternatives:[],revision:"1",keys:[])
+        // Deliver at the production catalogue boundary while the close owns its
+        // completion, without depending on filesystem scan or timer scheduling.
+        portal.applyCatalogue(apps+[added])
+        XCTAssertTrue(canvas.closingFolder,"Inventory refresh must not cancel the pending close")
+        XCTAssertTrue(canvas.collection === closingCollection)
+        for _ in 0..<100 where canvas.scope != nil { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertNil(canvas.scope)
+        XCTAssertNil(portal.intent.folder)
+        XCTAssertTrue(canvas.items.contains { $0.id == added.id },"The deferred catalogue must appear after closing")
+        XCTAssertTrue(canvas.items.contains { $0.id == folderID })
+        try await portal.stop()
+    }
+
+    @MainActor func testExpandedFolderRenamePreservesLaterHomePageBookmark() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let folderID = "folder:later", appID = "app:inside"
+        var tree = ShelfArrangement(root:["app:home",folderID],folders:[
+            folderID:ShelfFolder(name:"Later Folder",apps:[appID])])
+        tree.applePresetVersion = 1
+        tree.positions = ["app:home":.init(page:0,column:0,row:0),folderID:.init(page:1,column:0,row:0)]
+        let file = directory.appendingPathComponent("launcher-layout.json")
+        try JSONEncoder().encode(tree).write(to:file)
+        let apps = ["app:home",appID].map { ShelfApplication(id:$0,name:$0,url:directory.appendingPathComponent($0+".app"),alternatives:[],revision:"1",keys:[]) }
+        try JSONEncoder().encode(apps).write(to:directory.appendingPathComponent("shelf-catalogue.json"))
+        let badRoot = directory.appendingPathComponent("not-a-directory"); try Data().write(to:badRoot)
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[badRoot]))
+        portal.start(); try await Task.sleep(for:.milliseconds(180))
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:30,height:30),on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(450))
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.navigate?(1); try await Task.sleep(for:.milliseconds(450))
+        canvas.activate?(folderID); try await Task.sleep(for:.milliseconds(450))
+        XCTAssertEqual(portal.intent.rootPage,1)
+        XCTAssertEqual(portal.intent.rootFocus,folderID)
+
+        let menu = try XCTUnwrap(canvas.contextMenuForItem?(folderID))
+        let renameIndex = try XCTUnwrap(menu.items.firstIndex { $0.title == "Rename Folder…" })
+        menu.performActionForItem(at:renameIndex)
+        try await Task.sleep(for:.milliseconds(30))
+        XCTAssertFalse(canvas.rename.isHidden)
+        XCTAssertEqual(portal.intent.rootPage,1,"Renaming an expanded folder must retain its Home page")
+        XCTAssertEqual(portal.intent.rootFocus,folderID)
+        XCTAssertFalse(canvas.contentMotionActive,"Renaming the current folder must not open it again")
+        let editor = try XCTUnwrap(canvas.rename.currentEditor() as? NSTextView)
+        editor.string = "Renamed Folder"; canvas.rename.stringValue = editor.string
+        XCTAssertTrue(canvas.control(canvas.rename,textView:editor,doCommandBy:#selector(NSResponder.insertNewline(_:))))
+        await portal.drainSaves()
+        canvas.escape?(); try await Task.sleep(for:.milliseconds(450))
+        XCTAssertNil(canvas.scope)
+        XCTAssertEqual(portal.intent.page,1)
+        XCTAssertEqual(canvas.selected,folderID)
+        let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:file))
+        XCTAssertEqual(saved.folders[folderID]?.name,"Renamed Folder")
+        XCTAssertEqual(saved.positions?[folderID]?.page,1)
+        try await portal.stop()
+    }
+
     @MainActor func testHomeSizeMenuTargetsClickedFolderAndPersists() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

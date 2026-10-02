@@ -1,5 +1,23 @@
 import AppKit
+import Darwin
 import TaskbarCore
+
+/// The application and standalone recovery share ownership of the entire state
+/// directory. Keep this alive across recovery's read, window moves and write.
+final class TaskbarInstanceLock {
+    private let descriptor: Int32
+    init(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory,withIntermediateDirectories: true)
+        let fd = Darwin.open(directory.appendingPathComponent("instance.lock").path,O_CREAT | O_RDWR | O_CLOEXEC,0o600)
+        guard fd >= 0 else { throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno)) }
+        guard flock(fd,LOCK_EX | LOCK_NB) == 0 else {
+            let error = NSError(domain:NSPOSIXErrorDomain,code:Int(errno))
+            Darwin.close(fd); throw error
+        }
+        descriptor = fd
+    }
+    deinit { Darwin.close(descriptor) }
+}
 
 struct RecoveryJournal: Codable {
     var version = 1
@@ -18,8 +36,14 @@ struct RecoveryJournal: Codable {
 }
 
 enum Recovery {
-    static func run(journalURL: URL) -> Bool {
+    static func run(journalURL: URL, expectedOwner: Int32? = nil) -> Bool {
+        guard let ownership = try? TaskbarInstanceLock(directory: journalURL.deletingLastPathComponent()) else { return false }
+        return withExtendedLifetime(ownership) { recoverLocked(journalURL: journalURL,expectedOwner: expectedOwner) }
+    }
+    private static func recoverLocked(journalURL: URL, expectedOwner: Int32?) -> Bool {
         guard var journal = RecoveryJournal.read(journalURL) else { return true }
+        // Check ownership only after acquiring the same lock as a successor app.
+        if let expectedOwner, journal.ownerPID != expectedOwner { return true }
         let displays = DisplayState.read().map(\.geometry)
         journal.windows = journal.windows.filter { record in
             guard let app = NSRunningApplication(processIdentifier: record.identity.pid), !app.isTerminated else { return false }
@@ -49,7 +73,7 @@ enum Recovery {
         for _ in 0..<5 {
             // A new taskbar process may already have taken responsibility for recovery.
             guard RecoveryJournal.read(journalURL)?.ownerPID == parent else { return }
-            if run(journalURL: journalURL) { return }
+            if run(journalURL: journalURL,expectedOwner: parent) { return }
             usleep(500_000)
         }
     }

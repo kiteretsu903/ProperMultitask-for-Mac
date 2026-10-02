@@ -120,6 +120,13 @@ public struct WorkAreaActions {
         return Geometry.approximatelyEqual(candidate.frame,frame,tolerance: 1)
     }
     public mutating func consume(_ id: WindowIdentity) { candidates[id] = nil }
+    /// A cancelled AX request did not use the candidate. A later fresh scan can
+    /// retry it while it remains eligible, without losing a newer resize action.
+    public mutating func completeCorrection(_ id: WindowIdentity, expected: CGRect, result: Bool?) {
+        guard result != nil, let candidate = candidates[id],
+              Geometry.approximatelyEqual(candidate.frame,expected,tolerance: 1) else { return }
+        consume(id)
+    }
     public mutating func retain(_ ids: Set<WindowIdentity>) {
         frames = frames.filter { ids.contains($0.key) }
         gestureStart = gestureStart.filter { ids.contains($0.key) }

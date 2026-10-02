@@ -69,6 +69,52 @@ import TaskbarCore
             }
         }
     }
+    func testAdaptiveMergedItemsWithoutNamesKeepFocusDotClearOfIconAndCount() throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(DisplayState.read().first)
+        let suite = "app.mactaskbar.adaptive-compact."+UUID().uuidString
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
+        defer {
+            c.widthUpdate?.cancel(); c.panels.values.forEach { $0.stopPresentation() }
+            c.desktopPanelCache.removeAll(); c.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:dir)
+        }
+        c.displays = [display]; c.activeSpaces = [display.uuid:100]
+        c.settings.itemWidthMode = .adaptive; c.settings.mergeMode = .always
+        c.settings.showMergedAppName = false; c.settings.layout = .floating
+        c.settings.alignment = .left
+        c.panels[display.geometry.id] = c.makePanel(display:display)
+        let panel = try XCTUnwrap(c.panels[display.geometry.id])
+        for size in TaskbarSize.allCases {
+            c.settings.barSize = size
+            for edge in [false,true] {
+                c.settings.edgeToEdgeAppIcons = edge
+                for count in [1,2,12] {
+                    c.windows = (1...count).map { index in
+                        TrackedWindow(identity:.init(pid:42,launched:1,windowID:UInt32(index)),
+                            appName:"Fixture",bundleID:"test.compact",title:"Window \(index)",
+                            frame:display.geometry.frame.insetBy(dx:100,dy:100),spaces:[100],
+                            minimized:false,fullScreen:false,appHidden:false,focused:index == 1)
+                    }
+                    c.render()
+                    XCTAssertEqual(panel.buttons.count,1)
+                    let button = try XCTUnwrap(panel.buttons.first)
+                    XCTAssertTrue(button.isMergedApp); XCTAssertTrue(button.compactContent)
+                    let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+                    let badge = try XCTUnwrap(surface.subviews.compactMap { $0 as? WindowCountView }.first)
+                    XCTAssertTrue(surface.label.isHidden); XCTAssertTrue(surface.focusDotVisible)
+                    XCTAssertGreaterThanOrEqual(surface.focusDotFrame.minX,surface.iconView.frame.maxX,
+                        "Focus dot overlaps the icon: \(size), edge \(edge), count \(count)")
+                    XCTAssertTrue(surface.bounds.contains(surface.focusDotFrame))
+                    XCTAssertEqual(badge.isHidden,count == 1)
+                    if count > 1 {
+                        XCTAssertGreaterThanOrEqual(badge.frame.minX-surface.focusDotFrame.maxX,7)
+                    }
+                }
+            }
+        }
+    }
     func testAdaptiveSettingsNativeLightAndDark() async throws {
         guard let path = ProcessInfo.processInfo.environment["TASKBAR_ADAPTIVE_VISUAL"] else { throw XCTSkip("Opt-in native adaptive settings screenshots") }
         _ = NSApplication.shared

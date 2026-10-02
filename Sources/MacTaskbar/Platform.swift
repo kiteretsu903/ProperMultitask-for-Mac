@@ -16,6 +16,16 @@ struct ActiveSpace: Equatable {
     let kind: Kind
 }
 
+enum DisplaySpaceLookup {
+    /// A shared desktop is reported as "Main" for every physical display.
+    /// With separate Spaces, a missing secondary row remains unknown.
+    static func resolve<Value>(displayUUID: String, mainDisplay: Bool,
+                               separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces,
+                               valueForKey: (String) -> Value?) -> Value? {
+        valueForKey(displayUUID) ?? ((mainDisplay || !separateSpaces) ? valueForKey("Main") : nil)
+    }
+}
+
 // Signatures and Space membership parsing for WindowServer Space membership and AX window IDs.
 // Dynamic lookup and optional results are deliberate: a changed private API disables filtering,
 // rather than crashing the bar or treating a failed query as an empty desktop.
@@ -43,11 +53,12 @@ final class PrivateWindowAPI {
     }
     // Only our own taskbar panels: one prepared desktop at a time prevents the
     // compositor from exposing the previous desktop's contents on arrival.
-    func attachToDesktopSpace(windowNumber: Int, space: UInt64?, display: String, main: Bool) {
+    func attachToDesktopSpace(windowNumber: Int, space: UInt64?, display: String, main: Bool,
+                              separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
         guard windowNumber > 0, let connection, let getDisplays, let addWindowSpaces, let removeWindowSpaces,
               let rows = getDisplays(connection())?.takeRetainedValue() as? [[String:Any]],
-              let row = rows.first(where: { ($0["Display Identifier"] as? String) == display }) ??
-                (main ? rows.first(where: { ($0["Display Identifier"] as? String) == "Main" }) : nil),
+              let row = DisplaySpaceLookup.resolve(displayUUID: display,mainDisplay: main,separateSpaces: separateSpaces,
+                valueForKey: { key in rows.first { ($0["Display Identifier"] as? String) == key } }),
               let entries = row["Spaces"] as? [[String:Any]] else { return }
         let desktops = Set(entries.compactMap { entry -> UInt64? in
             guard (entry["type"] as? NSNumber)?.intValue == 0 else { return nil }
@@ -207,6 +218,10 @@ struct DisplayState {
     var geometry: DisplayGeometry
     var screen: NSScreen
     var uuid: String
+    func spaceValue<Value>(in values: [String:Value], separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) -> Value? {
+        DisplaySpaceLookup.resolve(displayUUID: uuid,mainDisplay: geometry.id == CGMainDisplayID(),
+                                   separateSpaces: separateSpaces) { values[$0] }
+    }
     static func read() -> [DisplayState] {
         NSScreen.screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
@@ -750,7 +765,8 @@ final class WindowService {
                   Geometry.approximatelyEqual(current,expected,tolerance: 1),
                   PrivateWindowAPI.shared.spaces(identity.windowID)?.contains(activeSpace) == true else { return }
             let spaces = PrivateWindowAPI.shared.activeSpaces()
-            guard (spaces[displayUUID] ?? (mainDisplay ? spaces["Main"] : nil)) == activeSpace else { return }
+            guard DisplaySpaceLookup.resolve(displayUUID: displayUUID,mainDisplay: mainDisplay,
+                valueForKey: { spaces[$0] }) == activeSpace else { return }
             var positionSettable = DarwinBoolean(false), sizeSettable = DarwinBoolean(false)
             let resize = abs(target.height-current.height) > 1
             guard AXUIElementIsAttributeSettable(e,kAXPositionAttribute as CFString,&positionSettable) == .success,

@@ -34,7 +34,9 @@ extension TaskButton {
         let height = style.metrics.controlHeight/style.size.scale
         let icon = style.edgeToEdgeAppIcons ? height : height*0.9
         let countWidth = count > 1 ? WindowCountView.width(for:count,fontScale:style.size.textCompensation) : 0
-        if text.isEmpty { return max(height,icon+10+countWidth) }
+        // Compact merged items still draw the foreground dot between their
+        // icon and badge, including when a singleton has no count badge.
+        if text.isEmpty { return max(height,icon+(count > 1 ? 32+countWidth : 28)) }
         let label = NSTextField(labelWithString:text)
         label.font = .systemFont(ofSize:12*style.size.textCompensation,weight:.medium)
         return ceil(label.cell!.cellSize.width)+icon+6+(count > 1 ? 32+countWidth : 28)

@@ -52,6 +52,7 @@ import TaskbarCore
     let desktopPanelCache = DesktopPanelCache()
     var activeSpaces: [String: UInt64] = [:]
     private let readActiveSpaces: () -> [String: ActiveSpace]
+    private let separateSpaces: Bool
     private(set) var pendingSpaceTransitions: [UInt32:ActiveSpace.Kind] = [:]
     private(set) var desktopDiscoveryPending = Set<UInt32>()
     private var deferredDesktopDiscovery: [UInt32:Set<Int32>] = [:]
@@ -99,11 +100,13 @@ import TaskbarCore
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
-         persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil) {
+         persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
+         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         self.preparedDesktopBars = preparedDesktopBars || persistentDesktopBars
         self.persistentDesktopBars = persistentDesktopBars
+        self.separateSpaces = separateSpaces
         // Own the lightweight query on the main thread independently of the AX
         // service, including its lazily resolved private symbols.
         let spaceAPI = PrivateWindowAPI()
@@ -284,9 +287,8 @@ import TaskbarCore
     }
     private func updateSpaceDestinations(_ next: [String:UInt64], states: [String:ActiveSpace]) {
         for display in displays {
-            let key = next[display.uuid] != nil ? display.uuid : (display.geometry.id == CGMainDisplayID() ? "Main" : display.uuid)
-            guard let id = next[key] else { continue }
-            let state = states[key].flatMap { $0.id == id ? $0 : nil }
+            guard let id = display.spaceValue(in: next,separateSpaces: separateSpaces) else { continue }
+            let state = display.spaceValue(in: states,separateSpaces: separateSpaces).flatMap { $0.id == id ? $0 : nil }
             if state?.kind == .desktop { desktopPanelCache.desktops[display.geometry.id,default: []].insert(id) }
             if activeSpace(for: display) != id {
                 desktopDiscoveryPending.insert(display.geometry.id)
@@ -458,7 +460,7 @@ import TaskbarCore
         DesktopTimingTrace.record("scan.accepted",revision: revision)
         if let catalog = result.desktopSpaces {
             for display in displays {
-                if let ids = catalog[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? catalog["Main"] : nil) {
+                if let ids = display.spaceValue(in: catalog,separateSpaces: separateSpaces) {
                     desktopPanelCache.desktops[display.geometry.id] = ids
                 }
             }
@@ -635,8 +637,7 @@ import TaskbarCore
         // into an ordinary current-desktop insertion animation.
         if result.fullscreenSurfaces != nil {
             for display in displays {
-                let state = result.spaceStates[display.uuid] ??
-                    (display.geometry.id == CGMainDisplayID() ? result.spaceStates["Main"] : nil)
+                let state = display.spaceValue(in: result.spaceStates,separateSpaces: separateSpaces)
                 if state?.id == activeSpace(for: display), state?.kind != .unknown {
                     let id = display.geometry.id
                     let waiting = desktopDiscoveryPending.remove(id) != nil ? result.runningPIDs :
@@ -673,11 +674,12 @@ import TaskbarCore
         fullscreenDetector.observe(windows: evidence, surfaces: result.fullscreenSurfaces,
             displays: displays.map(\.geometry), runningPIDs: result.runningPIDs,
             successfulPIDs: result.successfulPIDs, closed: result.confirmedClosed,
+            scannedPIDs: result.scannedPIDs, processLaunches: result.processLaunches,
             presentingPID: result.presentingPID, frontPID: result.frontPID,
             now: ProcessInfo.processInfo.systemUptime)
     }
     func activeSpace(for display: DisplayState) -> UInt64? {
-        activeSpaces[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? activeSpaces["Main"] : nil)
+        display.spaceValue(in: activeSpaces,separateSpaces: separateSpaces)
     }
     func windows(on display: DisplayState) -> [TrackedWindow] {
         windows(on: display,space: activeSpace(for: display))
@@ -742,7 +744,7 @@ import TaskbarCore
         return destination.markerX
     }
     func makePanel(display: DisplayState) -> BarPanel {
-        let p = BarPanel(display: display)
+        let p = BarPanel(display: display,separateSpaces: separateSpaces)
         p.background.contextMenuProvider = { [weak self] in self?.taskbarContextMenu() }
         p.background.reorderDestination = { [weak self,weak p] source,x,commit in
             guard let self, let p else { return nil }
@@ -820,8 +822,8 @@ import TaskbarCore
               !panels.values.contains(where: { $0.desktopArrivalPending || $0.isSliding }) else { return false }
         let latest = readActiveSpaces()
         return displays.allSatisfy { display in
-            let state = latest[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? latest["Main"] : nil)
-            return state?.id == activeSpace(for: display) && state?.kind != .unknown
+            guard let state = display.spaceValue(in: latest,separateSpaces: separateSpaces) else { return false }
+            return state.id == activeSpace(for: display) && state.kind != .unknown
         }
     }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {

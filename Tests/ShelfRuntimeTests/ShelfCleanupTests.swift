@@ -105,15 +105,18 @@ final class ShelfCleanupTests: XCTestCase {
     }
     @MainActor func testFolderHeightAdaptsToContentsAndAvailableWindowHeight() throws {
         _ = NSApplication.shared
-        for (height,count,minimumRows) in [(570,30,4),(720,30,4),(720,40,4),(720,48,4),(1000,48,4)] {
+        // The compact panel leaves room for three 84pt-or-larger icon rows;
+        // additional applications must paginate instead of shrinking the cells.
+        for (height,count,expectedRows,expectedPages) in [(570,30,3,2),(720,30,4,1),(720,40,4,2),(720,48,4,2),(1000,48,4,2)] {
             let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:height))
             let items = (0..<count).map { ShelfTileContent(id:"test.\($0)",name:"Application \($0)",detail:"",folder:false,available:true) }
             canvas.project(items,scope:"folder:f",title:"Tools",searching:false,selection:nil)
             canvas.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThanOrEqual(canvas.pageLayout.rows,minimumRows)
+            XCTAssertEqual(canvas.pageLayout.rows,expectedRows)
+            XCTAssertEqual(canvas.pageLayout.pageCount,expectedPages)
             XCTAssertTrue(canvas.bounds.contains(canvas.folderSurface.frame))
             XCTAssertTrue(canvas.folderSurface.frame.contains(canvas.scroll.frame))
-            if height >= 720 { XCTAssertEqual(canvas.pageLayout.pageCount,count > 32 ? 2 : 1);XCTAssertGreaterThan(canvas.folderSurface.frame.height,384) }
+            if height >= 720 { XCTAssertGreaterThan(canvas.folderSurface.frame.height,384) }
             for index in canvas.pageLayout.indices(on:0) {
                 let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:index,section:0))).frame
                 XCTAssertLessThanOrEqual(frame.maxY,canvas.scroll.bounds.height+0.01)

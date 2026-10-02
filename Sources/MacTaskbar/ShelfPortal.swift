@@ -232,8 +232,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         rescanWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.4,execute: work)
     }
-    private func applyCatalogue(_ values: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
-        if intent.drag != nil || presentationAnimating || pagePlayback != nil {
+    func applyCatalogue(_ values: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
+        if intent.drag != nil || presentationAnimating || pagePlayback != nil || canvas?.closingFolder == true {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
         }
@@ -978,7 +978,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         metrics.record("preparedImageApplication",since: started)
     }
     private func flushDeferredPresentation() {
-        guard intent.drag == nil, !presentationAnimating, pagePlayback == nil else { return }
+        guard intent.drag == nil, !presentationAnimating, pagePlayback == nil, canvas?.closingFolder != true else { return }
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
@@ -1130,6 +1130,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let tree = browsing()
         if tree.folders[id] != nil {
+            // Expanded-folder menus may ask to open their own folder before
+            // renaming. Keep its original Home bookmark and current page.
+            guard intent.folder != id else { return }
             if browsePreferences.mode == .categories { canvas?.setEditingApps(false) }
             interruptPagePlayback()
             let anchor = canvas?.folderAnchor(id)
@@ -1179,6 +1182,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch, self.intent.folder == folder else { return }
             self.intent.back(); self.project(); self.reflow()
             if let canvas = self.canvas { canvas.window?.makeFirstResponder(canvas.collection) }
+            self.flushDeferredPresentation()
         }
     }
     private func beginDrag(_ id: String) -> UUID? {

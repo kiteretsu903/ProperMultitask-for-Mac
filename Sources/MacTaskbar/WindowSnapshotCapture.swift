@@ -65,9 +65,8 @@ final class WindowSnapshotProvider: @unchecked Sendable {
         connection = handle.flatMap { dlsym($0,"CGSMainConnectionID") }.map { unsafeBitCast($0,to:Connection.self) }
         captureWindows = handle.flatMap { dlsym($0,"WindowSnapshotCaptureList") }.map { unsafeBitCast($0,to:Capture.self) }
     }
-    private func ownsWindow(_ id: WindowIdentity) -> Bool {
-        guard let app = NSRunningApplication(processIdentifier:id.pid), !app.isTerminated,
-              app.launchDate?.timeIntervalSince1970 == id.launched,
+    func ownsWindow(_ id: WindowIdentity) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier:id.pid), ProcessLaunch.matches(id,app:app),
               let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] else { return false }
         return rows.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
             ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid }

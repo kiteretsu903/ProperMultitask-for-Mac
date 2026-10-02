@@ -34,6 +34,29 @@ final class WorkAreaActionTests: XCTestCase {
         a.observe(id,frame: moved,visible: visible,now: 1.1)
         XCTAssertFalse(a.shouldCorrect(id,frame: moved,now: 1.5))
     }
+    func testCancelledCorrectionRemainsEligibleAfterAnUnchangedFreshScan() {
+        var actions = WorkAreaActions()
+        actions.observe(id,frame: small,visible: visible,now: 0)
+        actions.observe(id,frame: visible,visible: visible,now: 1)
+        XCTAssertTrue(actions.shouldCorrect(id,frame: visible,now: 1.35))
+        // An inventory event cancels the permit before the AX queue writes.
+        actions.completeCorrection(id,expected: visible,result: nil)
+        actions.observe(id,frame: visible,visible: visible,now: 1.4)
+        XCTAssertTrue(actions.shouldCorrect(id,frame: visible,now: 1.75))
+        actions.completeCorrection(id,expected: visible,result: true)
+        XCTAssertFalse(actions.shouldCorrect(id,frame: visible,now: 1.8))
+    }
+    func testOldCorrectionCompletionDoesNotConsumeANewerTileAction() {
+        var actions = WorkAreaActions()
+        actions.observe(id,frame: small,visible: visible,now: 0)
+        actions.observe(id,frame: visible,visible: visible,now: 1)
+        let half = CGRect(x:visible.minX,y:visible.minY,width:visible.width/2,height:visible.height)
+        actions.observe(id,frame: half,visible: visible,now: 1.4)
+        actions.completeCorrection(id,expected: visible,result: true)
+        XCTAssertTrue(actions.shouldCorrect(id,frame: half,now: 1.75))
+        actions.completeCorrection(id,expected: half,result: false)
+        XCTAssertFalse(actions.shouldCorrect(id,frame: half,now: 1.8))
+    }
     func testNormalResizeIntoOverlapIsNotTiling() {
         var a = WorkAreaActions()
         a.observe(id,frame: small,visible: visible,now: 0)

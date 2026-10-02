@@ -77,10 +77,10 @@ final class WorkAreaPermit: @unchecked Sendable {
                                           barHeight: c.settings.style.metrics.barHeight)
             guard let target = WorkArea.correction(frame: w.frame,display: owner.frame,available: area),
                   attempts.begin(w.identity,now: ProcessInfo.processInfo.systemUptime) else { continue }
-            actions.consume(w.identity)
             c.service.clearWorkArea(w.identity,expected: w.frame,target: target,displayUUID: display.uuid,
                                     mainDisplay: owner.id == CGMainDisplayID(),activeSpace: space,permit: ticket) { [weak self, weak c] result in
                 guard let self, let c, currentGeneration == self.generation else { return }
+                self.actions.completeCorrection(w.identity,expected: w.frame,result: result)
                 self.lastAdjustment = ["windowID":w.identity.windowID,"expected":NSStringFromRect(w.frame),
                     "target":NSStringFromRect(target),"result":result.map { $0 ? "applied" : "refused" } ?? "stale"]
                 if result == true { self.adjustmentCount += 1 }

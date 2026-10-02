@@ -68,6 +68,34 @@ import TaskbarCore
         model.resetGrid()
         XCTAssertEqual(s.shelfConfiguration,.init()); XCTAssertEqual(s.shelfAppearance,.light)
     }
+    func testScreenClampedExpansionReturnsToBaseHeightAfterTabRoundTrips() throws {
+        _ = NSApplication.shared
+        let suite = "app.mactaskbar.clamped-settings."+UUID().uuidString
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
+        let ui = SettingsWindow(controller:c)
+        defer {
+            ui.window.orderOut(nil); c.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:dir)
+        }
+        ui.show(page:.taskbar)
+        let baseline = ui.window.frame.size
+        let screen = try XCTUnwrap(ui.window.screen ?? NSScreen.main)
+        // Exceed the actual screen budget independently of the test display's
+        // resolution, just as multiple expanded sections do on a small display.
+        let expansion = screen.visibleFrame.height
+        for _ in 0..<3 {
+            ui.setExpansionHeight(page:.taskbar,key:"clamped-disclosure",height:expansion)
+            let expanded = ui.window.frame.size
+            XCTAssertLessThan(expanded.height,baseline.height+expansion)
+            ui.show(page:.windows); ui.show(page:.taskbar)
+            XCTAssertEqual(ui.window.frame.height,expanded.height,accuracy:1)
+            ui.setExpansionHeight(page:.taskbar,key:"clamped-disclosure",height:0)
+            XCTAssertEqual(ui.window.frame.height,baseline.height,accuracy:1,
+                "A screen clamp must not become the stored expanded height")
+            XCTAssertEqual(ui.window.frame.width,baseline.width,accuracy:1)
+        }
+    }
     func testRectangleClosingComparesActualFinalGapIncludingNormalizedStorage() throws {
         let xs = try RectangleGapValue(number:32), medium = try RectangleGapValue(number:48)
         XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:xs,current:xs))

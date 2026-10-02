@@ -46,6 +46,7 @@ public struct FullscreenDetector {
     public mutating func observe(windows: [FullscreenWindow], surfaces: [FullscreenSurface]?,
                                 displays: [DisplayGeometry], runningPIDs: Set<Int32>,
                                 successfulPIDs: Set<Int32>, closed: Set<WindowIdentity> = [],
+                                scannedPIDs: Set<Int32>? = nil, processLaunches: [Int32:TimeInterval] = [:],
                                 presentingPID: Int32?, frontPID: Int32?, now: TimeInterval) {
         let previousHidden = hiddenDisplays
         var next: [WindowIdentity: State] = [:]
@@ -53,6 +54,7 @@ public struct FullscreenDetector {
         hiddenDisplays = []; fullscreenWindows = []; unconfirmedDisplays = []
         reasons = [:]; needsFollowup = false; followupInterval = 1
         for id in Set(fresh.keys).union(states.keys) where runningPIDs.contains(id.pid) && !closed.contains(id) {
+            if let launched = processLaunches[id.pid], launched != id.launched { continue }
             let w = fresh[id]
             let previous = states[id]
             let surfaceIndex = surfaces?.firstIndex { $0.id == id.windowID && $0.pid == id.pid }
@@ -61,7 +63,16 @@ public struct FullscreenDetector {
             if w?.eligible == false { continue }
             let uncertain = surfaces == nil || w?.native == nil || (w?.native == false && w?.customStructure == nil)
             var state: State
-            if uncertain {
+            if w == nil, let scannedPIDs, !scannedPIDs.contains(id.pid),
+               let old = previous, let index = surfaceIndex, let surfaces,
+               displays.contains(old.display) {
+                // A local scan deliberately omitted this app; it did not fail AX.
+                // Preserve its classification without confirming or refreshing its
+                // evidence age. Fresh server absence, geometry and stacking still apply.
+                guard old.native || (Self.covers(surfaces[index].frame, old.display.frame) &&
+                    (presentingPID == id.pid || frontPID != id.pid)) else { continue }
+                state = old; needsFollowup = true; followupInterval = min(followupInterval, 0.2)
+            } else if uncertain {
                 // Never confirm from missing evidence; expire prior confirmation after one second.
                 guard let old = previous, old.confirmed, now-old.lastValid < 1,
                       displays.contains(old.display),

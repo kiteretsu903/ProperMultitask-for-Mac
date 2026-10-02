@@ -95,7 +95,9 @@ enum SettingsPage: String, CaseIterable {
         let page = selectedPage
         window.title = page.title
         guard sizedPage != page || force else { return }
-        if let old = sizedPage, old != page { pageSizes[old] = window.contentLayoutRect.size }
+        // User resizes are saved by windowDidResize. Keep the requested height
+        // here: the displayed height may have been clamped to the screen, and
+        // collapsing a disclosure must still remove its full requested height.
         sizedPage = page
         let requested = pageSizes[page] ?? NSSize(width:580,height:page.contentHeight)
         let top = window.frame.maxY

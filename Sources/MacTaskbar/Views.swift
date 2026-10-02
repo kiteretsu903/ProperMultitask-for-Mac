@@ -641,22 +641,23 @@ final class BarPanel: NSPanel {
          attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
          attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil,
          readDesktopMembership: ((Int) -> [UInt64]?)? = nil,
-         readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil) {
+         readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil,
+         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
         displayID = display.geometry.id
         displayUUID = display.uuid
         let spaceAPI = PrivateWindowAPI()
         self.readPresentationSpace = readPresentationSpace ?? {
             let states = spaceAPI.activeSpaceStates()
-            return states[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? states["Main"] : nil)
+            return display.spaceValue(in: states,separateSpaces: separateSpaces)
         }
         self.attachDesktopSpace = attachDesktopSpace ?? { windowNumber, space in
             spaceAPI.attachToDesktopSpace(windowNumber: windowNumber,space: space,display: display.uuid,
-                                           main: display.geometry.id == CGMainDisplayID())
+                                           main: display.geometry.id == CGMainDisplayID(),separateSpaces: separateSpaces)
         }
         self.readDesktopMembership = readDesktopMembership ?? { spaceAPI.spaces(UInt32($0)) }
         self.readOrdinaryDesktopSpaces = readOrdinaryDesktopSpaces ?? {
-            let catalog = spaceAPI.desktopSpaceIDs()
-            return catalog?[display.uuid] ?? (display.geometry.id == CGMainDisplayID() ? catalog?["Main"] : nil)
+            guard let catalog = spaceAPI.desktopSpaceIDs() else { return nil }
+            return display.spaceValue(in: catalog,separateSpaces: separateSpaces)
         }
         self.attachFullscreenSpace = attachFullscreenSpace ?? { windowNumber, space in
             spaceAPI.attachToFullscreenSpace(windowNumber: windowNumber,space: space)
