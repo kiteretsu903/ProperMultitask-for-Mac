@@ -93,6 +93,25 @@ import XCTest
         XCTAssertTrue(preview.cards.first?.image.image === image)
         XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
     }
+    func testOffSkipsPrefetchButColdMinimizedPreviewStillOwnsItsImage() async throws {
+        _ = NSApplication.shared
+        let preview = PreviewController()
+        var item = window(1); item.minimized = true
+        var captures = 0
+        let image = NSImage(size:item.frame.size)
+        let snapshots = SnapshotService(captureImage:{ _ in captures += 1; return image },permission:{ true })
+        snapshots.maximumCacheBytes = 0
+        defer { preview.hide(animated:false) }
+        await PreviewController.prefetch([item],screen:try XCTUnwrap(NSScreen.main),snapshots:snapshots,parked:[],height:180)
+        XCTAssertEqual(captures,0,"Off must not capture and discard speculative images")
+        try show(preview,[item],snapshots); await settle()
+        XCTAssertTrue(preview.cards.first?.image.image === image)
+        XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
+        XCTAssertEqual(snapshots.cachedBytes,0); XCTAssertEqual(captures,1)
+        preview.hide(animated:false)
+        try show(preview,[item],snapshots); await settle()
+        XCTAssertEqual(captures,2,"The next preview must capture again")
+    }
     func testPrefetchIncludesMinimizedAndHiddenButSkipsParkedWindows() async throws {
         _ = NSApplication.shared
         var minimized = window(1); minimized.minimized = true

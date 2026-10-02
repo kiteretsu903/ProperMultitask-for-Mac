@@ -863,7 +863,18 @@ final class WindowService {
         }
     }
     var cacheLifespan: Double = 30
-    var maximumCacheBytes = PreviewCacheBudget.balanced.bytes { didSet { trimCache() } }
+    var maximumCacheBytes = PreviewCacheBudget.economical.bytes { didSet { trimCache() } }
+    private var minimizedWindows: Set<WindowIdentity> = []
+    private var nativeFullscreenWindows: Set<WindowIdentity> = []
+    private var windowSizes: [WindowIdentity:CGSize] = [:]
+    func updateWindowStates(_ windows: [TrackedWindow]) {
+        minimizedWindows = Set(windows.filter(\.minimized).map(\.identity))
+        nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen ?? $0.fullScreen }.map(\.identity))
+        for window in windows where window.frame.width > 1 && window.frame.height > 1 {
+            windowSizes[window.identity] = window.frame.size
+        }
+        trimCache()
+    }
     private var protections: [UUID:Key] = [:]
     private var cacheGeneration: UInt64 = 0
     private var reclaimOnRelease: Set<Key> = []
@@ -940,10 +951,20 @@ final class WindowService {
             let fullCount = cache.count-smallCount
             let fullFirst = fullCount > 128 || (smallCount <= 128 && fullSizeCacheBytes > limit-limit/8)
             let available = cache.filter { !protected.contains($0.key) }
-            let preferred = available.filter { $0.key.fullSize == fullFirst }
+            var candidates = available.isEmpty ? cache : available
+            // Entry caps still apply to each pool, including minimized windows.
+            if smallCount > 128 { candidates = candidates.filter { !$0.key.fullSize } }
+            else if fullCount > 128 { candidates = candidates.filter { $0.key.fullSize } }
+            if candidates.isEmpty { candidates = cache.filter { $0.key.fullSize == fullFirst } }
+            // Preserve one useful thumbnail before a minimized window's large image.
+            // This is an eviction preference, never a reservation beyond the hard limit.
+            func priority(_ key: Key) -> Int { minimizedWindows.contains(key.id) ? (key.fullSize ? 1 : 2) : 0 }
+            let lowest = candidates.keys.map(priority).min() ?? 0
+            candidates = candidates.filter { priority($0.key) == lowest }
+            let preferred = candidates.filter { $0.key.fullSize == fullFirst }
             // If a smaller budget cannot hold even the displayed images, their
             // panels still own them. Drop cache references to keep the hard bound.
-            guard let oldest = (preferred.isEmpty ? (available.isEmpty ? cache : available) : preferred)
+            guard let oldest = (preferred.isEmpty ? candidates : preferred)
                 .min(by:{ $0.value.accessed < $1.value.accessed })?.key else { break }
             cache[oldest] = nil
         }
@@ -1013,7 +1034,7 @@ final class WindowService {
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
                     // be resurrected by this completion.
-                    if let image {
+                    if let image, maximumCacheBytes > 0 {
                         let rep = image.representations.first
                         let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
                         cacheGeneration &+= 1
@@ -1030,6 +1051,14 @@ final class WindowService {
         }
     }
     private func nativeCapture(_ id: WindowIdentity, quality: PreviewCaptureQuality, size: CGSize?, retryMissing: Bool = true) async -> NSImage? {
+        guard permitted, !Task.isCancelled else { return nil }
+        let logicalSize = size ?? windowSizes[id]
+        let backend = WindowSnapshotBackend.select(majorVersion:ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                                                    nativeFullscreen:nativeFullscreenWindows.contains(id))
+        if backend == .skyLight {
+            guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), permitted, !Task.isCancelled else { return nil }
+            return PreviewImageValidation.previewImage(cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
+        }
         let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
         do {
             if content == nil || now().timeIntervalSince(contentDate) > 2 {
@@ -1055,14 +1084,16 @@ final class WindowService {
                 let x = a.frame.intersection(nsFrame), y = b.frame.intersection(nsFrame)
                 return (x.isNull ? 0 : x.width*x.height) < (y.isNull ? 0 : y.width*y.height)
             }
-            let pixels = quality.pixels(for:size ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
+            let pixels = quality.pixels(for:logicalSize ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
             config.width = Int(pixels.width); config.height = Int(pixels.height)
             config.showsCursor = false; config.ignoreShadowsSingleWindow = true
-            let cg = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
-            return NSImage(cgImage:cg,size:size ?? window.frame.size)
+            guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
+            return PreviewImageValidation.previewImage(cg,size:logicalSize ?? window.frame.size)
         } catch { return nil }
     }
     func retain(_ ids: Set<WindowIdentity>) {
+        minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
+        windowSizes = windowSizes.filter { ids.contains($0.key) }
         cache = cache.filter { ids.contains($0.key.id) }
         protections = protections.filter { ids.contains($0.value.id) }
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }

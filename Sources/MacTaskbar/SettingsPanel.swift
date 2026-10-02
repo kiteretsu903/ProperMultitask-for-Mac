@@ -33,6 +33,7 @@ import TaskbarCore
         Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000; self.refresh() })
     }
     var previewCacheUsage: String {
+        guard settings.previewCacheBudget != .off else { return "Off" }
         let bytes = controller?.snapshots.cachedBytes ?? 0
         return String(format:"%.1f MiB of %d MiB",Double(bytes)/1048576,settings.previewCacheBudget.rawValue)
     }
@@ -280,14 +281,16 @@ import TaskbarCore
                 Picker("Preview memory limit",selection:model.binding(\Settings.previewCacheBudget)) {
                     ForEach(PreviewCacheBudget.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("preview-cache-budget")
-                LabeledContent("Cached images",value:model.previewCacheUsage)
-                    .accessibilityIdentifier("preview-cache-usage")
-                Button("Clear preview cache") { model.clearPreviewCache() }
-                    .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
-                    .accessibilityIdentifier("preview-cache-clear")
-                note("Previews stay in memory and are never saved to disk. This limit applies to cached images, not the app’s total memory.")
-                slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
-                note("Reuse captures within this interval. Zero captures a fresh image on each request.")
+                if settings.previewCacheBudget != .off {
+                    LabeledContent("Cached images",value:model.previewCacheUsage)
+                        .accessibilityIdentifier("preview-cache-usage")
+                    Button("Clear preview cache") { model.clearPreviewCache() }
+                        .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
+                        .accessibilityIdentifier("preview-cache-clear")
+                    note("Previews stay in memory and are never saved to disk. This limit applies to cached images, not the app’s total memory.")
+                    slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
+                    note("Reuse captures within this interval. Zero captures a fresh image on each request.")
+                }
             }
             Section {
                 disclosure("Timing",symbol:"clock",extraHeight:100) {

@@ -2,6 +2,14 @@ import Foundation
 
 /// Equal-height previews with aspect-based widths, wrapped to the display.
 public struct PreviewLayout {
+    // Nested insets keep the image's sides and bottom equally spaced from the plate.
+    public static let chromeInset: Double = 4
+    public static let documentInset: Double = 4
+    public static let cardInset: Double = 8
+    public static let plateCornerRadius: Double = 24
+    // Optical balance with the outer plate; fixed across preview sizes.
+    public static let imageCornerRadius: Double = 12
+    public static var imageInset: Double { chromeInset+documentInset+cardInset }
     // Four hover controls (92 pt), two 12 pt insets, and the card padding.
     public static let minimumCardWidth: Double = 132
     public static let defaultHeight: Double = 180
@@ -30,8 +38,10 @@ public struct PreviewLayout {
         }
         let contentHeight = Double(rows.count)*(cardHeight+8)
         frames = rows.enumerated().flatMap { row,items in
-            items.map { $0.offsetBy(dx: 4,dy: contentHeight-Double(row+1)*(cardHeight+8)+4) }
+            items.map { $0.offsetBy(dx: Self.documentInset,dy: contentHeight-Double(row+1)*(cardHeight+8)+Self.documentInset) }
         }
-        size = CGSize(width: (frames.map(\.maxX).max() ?? 4)+12,height: contentHeight+8)
+        let rightEdge = frames.map(\.maxX).max().map(Double.init) ?? Self.documentInset
+        let outerWidth = rightEdge+Self.documentInset+2*Self.chromeInset
+        size = CGSize(width:outerWidth,height:contentHeight+2*Self.chromeInset)
     }
 }

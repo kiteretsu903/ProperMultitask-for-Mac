@@ -199,7 +199,8 @@ final class PreviewCard: NSView {
         actions = PreviewActionBar(appName: window.appName,title: window.title,style: style)
         super.init(frame: NSRect(origin: .zero,size: size))
         appearance = style.appearance
-        image.frame = NSRect(x: 8,y: 8,width: size.width-16,height: imageHeight)
+        let inset = CGFloat(PreviewLayout.cardInset)
+        image.frame = NSRect(x: inset,y: inset,width: size.width-2*inset,height: imageHeight)
         actions.frame.origin = NSPoint(x: image.frame.minX+12,y: image.frame.maxY-actions.frame.height-12)
         titleLabel.stringValue = window.title.isEmpty ? window.appName : window.title
         titleLabel.font = .systemFont(ofSize: 12,weight: .medium)
@@ -207,8 +208,8 @@ final class PreviewCard: NSView {
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.maximumNumberOfLines = 1
         titleLabel.toolTip = titleLabel.stringValue
-        let titleWidth = size.width-16
-        let titlePill = NSView(frame: NSRect(x: 8,y: imageHeight+16,width: titleWidth,height: 32))
+        let titleWidth = size.width-2*inset
+        let titlePill = NSView(frame: NSRect(x: inset,y: imageHeight+2*inset,width: titleWidth,height: 32))
         let titleSurface = MaterialSurface(frame: titlePill.bounds)
         titleSurface.renderingMode = style.renderingMode
         titleSurface.setShape(radius: 16); titleSurface.tintColor = style.tintColor
@@ -221,13 +222,15 @@ final class PreviewCard: NSView {
         titlePill.addSubview(titleSurface); titlePill.addSubview(titleEdge); titleSurface.addContent(titleLabel)
         addSubview(titlePill)
         image.imageScaling = .scaleProportionallyUpOrDown
-        image.wantsLayer = true; image.layer?.cornerRadius = 16; image.layer?.cornerCurve = .continuous
+        image.wantsLayer = true
+        image.layer?.cornerRadius = CGFloat(PreviewLayout.imageCornerRadius)
+        image.layer?.cornerCurve = .continuous
         image.preferredImageDynamicRange = .standard
         image.layer?.masksToBounds = true
         image.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
         stateOverlay.frame = image.frame
         stateOverlay.wantsLayer = true
-        stateOverlay.layer?.cornerRadius = 16
+        stateOverlay.layer?.cornerRadius = CGFloat(PreviewLayout.imageCornerRadius)
         stateOverlay.layer?.cornerCurve = .continuous
         stateOverlay.layer?.masksToBounds = true
         stateOverlay.layer?.backgroundColor = (style.dark ? NSColor.black.withAlphaComponent(0.20) : NSColor.white.withAlphaComponent(0.24)).cgColor
@@ -317,9 +320,10 @@ private final class PreviewChrome: NSView {
         let plate = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset)
         shadowBacking.frame = bounds
         softShadow.frame = shadowBacking.bounds
-        softShadow.shadowPath = CGPath(roundedRect:plate,cornerWidth:24,cornerHeight:24,transform:nil)
-        surface.frame = plate; surface.setShape(radius: 24)
-        scroll.frame = plate.insetBy(dx: 4,dy: 4)
+        let radius = CGFloat(PreviewLayout.plateCornerRadius), inset = CGFloat(PreviewLayout.chromeInset)
+        softShadow.shadowPath = CGPath(roundedRect:plate,cornerWidth:radius,cornerHeight:radius,transform:nil)
+        surface.frame = plate; surface.setShape(radius: radius)
+        scroll.frame = plate.insetBy(dx: inset,dy: inset)
         CATransaction.commit()
     }
 }
@@ -391,6 +395,8 @@ private final class PreviewChrome: NSView {
     }
     static func prefetch(_ windows: [TrackedWindow], screen: NSScreen, snapshots: SnapshotService,
                          parked: Set<WindowIdentity>, height: CGFloat) async {
+        // With caching off, speculative captures would be discarded before show().
+        guard snapshots.maximumCacheBytes > 0 else { return }
         await withTaskGroup(of:Void.self) { group in
             for window in firstViewport(windows,screen:screen,snapshots:snapshots,height:height)
                 where !parked.contains(window.identity) {
@@ -535,8 +541,10 @@ private final class PreviewChrome: NSView {
                                    availableHeight: screen.visibleFrame.height-80)
         let width = layout.size.width
         let height = min(layout.size.height,screen.visibleFrame.height-80)
-        let plateFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8),
-                                y: min(anchor.maxY+8,screen.frame.maxY-height-8),width: width,height: height)
+        // PanelMotion integralizes the destination. Align the origin first so
+        // odd preview widths cannot gain an extra point of right-hand padding.
+        let plateFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8).rounded(),
+                                y: min(anchor.maxY+8,screen.frame.maxY-height-8).rounded(),width: width,height: height)
         let finalFrame = plateFrame.insetBy(dx:-PreviewChrome.shadowInset,dy:-PreviewChrome.shadowInset)
         let p = existing ?? NSPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = "Window previews"; p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
@@ -548,7 +556,8 @@ private final class PreviewChrome: NSView {
         let scroll = chrome.scroll
         scroll.hasVerticalScroller = layout.size.height > height
         scroll.scrollerStyle = .overlay
-        let document = NSView(frame: NSRect(x: 0,y: 0,width: width-8,height: layout.size.height-8))
+        let viewportInset = CGFloat(PreviewLayout.chromeInset)
+        let document = NSView(frame: NSRect(x: 0,y: 0,width: width-2*viewportInset,height: layout.size.height-2*viewportInset))
         var newWindowQueries: [Int32:Task<Bool,Never>] = [:]
         for (i,window) in windows.enumerated() {
             let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)

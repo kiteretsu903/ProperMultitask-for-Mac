@@ -51,10 +51,11 @@ enum PreviewCaptureQuality: String, CaseIterable {
 
 /// Pixel-cache budget, independent of capture quality and freshness.
 enum PreviewCacheBudget: Int, CaseIterable {
-    case economical = 128, balanced = 256, generous = 512
+    case off = 0, economical = 128, balanced = 256, generous = 512
     var bytes: Int { rawValue * 1024 * 1024 }
     var title: String {
         switch self {
+        case .off: return "Off"
         case .economical: return "Save memory (128 MiB)"
         case .balanced: return "Balanced (256 MiB)"
         case .generous: return "More cached previews (512 MiB)"
@@ -64,7 +65,7 @@ enum PreviewCacheBudget: Int, CaseIterable {
 
 extension Settings {
     var previewCacheBudget: PreviewCacheBudget {
-        get { PreviewCacheBudget(rawValue:defaults.integer(forKey:"previewCacheBudget")) ?? .balanced }
+        get { (defaults.object(forKey:"previewCacheBudget") as? Int).flatMap(PreviewCacheBudget.init(rawValue:)) ?? .economical }
         set { defaults.set(newValue.rawValue,forKey:"previewCacheBudget"); changed?() }
     }
     var previewSmoothTransition: Bool {

@@ -1,0 +1,107 @@
+import AppKit
+import CoreImage
+import ScreenCaptureKit
+import TaskbarCore
+
+enum WindowSnapshotBackend: Equatable {
+    case skyLight, screenshot, sampleBuffer
+    static func select(majorVersion: Int, nativeFullscreen: Bool) -> Self {
+        majorVersion < 26 ? .skyLight : nativeFullscreen ? .sampleBuffer : .screenshot
+    }
+}
+
+/// Routing between legacy window capture and macOS 26+
+/// one-shot screenshot API handles ordinary windows. Native fullscreen uses
+/// the sample-buffer API because the new API fails on inactive fullscreen Spaces.
+enum WindowSnapshotCapture {
+    private static let imageContext = CIContext(options:[.cacheIntermediates:false])
+    static func capture(window: SCWindow, configuration: SCStreamConfiguration,
+                        backend: WindowSnapshotBackend) async -> CGImage? {
+        let filter = SCContentFilter(desktopIndependentWindow:window)
+        if backend == .screenshot, #available(macOS 26.0, *) {
+            let config = SCScreenshotConfiguration()
+            config.width = configuration.width; config.height = configuration.height
+            config.showsCursor = false; config.ignoreShadows = true; config.dynamicRange = .sdr
+            config.includeChildWindows = false
+            return await withCheckedContinuation { continuation in
+                SCScreenshotManager.captureScreenshot(contentFilter:filter,configuration:config) { output,error in
+                    continuation.resume(returning:error == nil ? output?.sdrImage : nil)
+                }
+            }
+        }
+        guard backend == .sampleBuffer else { return nil }
+        return await withCheckedContinuation { continuation in
+            SCScreenshotManager.captureSampleBuffer(contentFilter:filter,configuration:configuration) { sample,error in
+                continuation.resume(returning:error == nil ? sample.flatMap(imageFromSampleBuffer) : nil)
+            }
+        }
+    }
+    static func imageFromSampleBuffer(_ sample: CMSampleBuffer) -> CGImage? {
+        guard CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
+              let pixels = CMSampleBufferGetImageBuffer(sample),
+              CVPixelBufferGetWidth(pixels) > 0, CVPixelBufferGetHeight(pixels) > 0 else { return nil }
+        // One-shot screenshot buffers can omit SCStream's frame attachments.
+        // If the OS supplies a status, honor it; otherwise inspect the actual image.
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]],
+           let raw = attachments.first?[.status] as? Int,
+           raw != SCFrameStatus.complete.rawValue && raw != SCFrameStatus.started.rawValue { return nil }
+        let image = CIImage(cvPixelBuffer:pixels)
+        guard let cg = imageContext.createCGImage(image,from:image.extent), PreviewImageValidation.hasVisiblePixels(cg) else { return nil }
+        return cg
+    }
+}
+
+/// Optional symbols and a serial queue keep a missing SPI from breaking startup
+/// and keep the synchronous WindowServer call off the UI thread.
+final class WindowSnapshotProvider: @unchecked Sendable {
+    static let shared = WindowSnapshotProvider()
+    private typealias Connection = @convention(c) () -> UInt32
+    private typealias Capture = @convention(c) (UInt32,UnsafeMutablePointer<CGWindowID>,UInt32,UInt32) -> Unmanaged<CFArray>?
+    private let queue = DispatchQueue(label:"app.mactaskbar.private-snapshots",qos:.userInitiated)
+    private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",RTLD_LAZY)
+    private let connection: Connection?
+    private let captureWindows: Capture?
+    private init() {
+        connection = handle.flatMap { dlsym($0,"CGSMainConnectionID") }.map { unsafeBitCast($0,to:Connection.self) }
+        captureWindows = handle.flatMap { dlsym($0,"WindowSnapshotCaptureList") }.map { unsafeBitCast($0,to:Capture.self) }
+    }
+    private func ownsWindow(_ id: WindowIdentity) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier:id.pid), !app.isTerminated,
+              app.launchDate?.timeIntervalSince1970 == id.launched,
+              let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] else { return false }
+        return rows.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid }
+    }
+    func capture(_ id: WindowIdentity, quality: PreviewCaptureQuality) async -> CGImage? {
+        let pid = id.pid, launched = id.launched, number = id.windowID
+        return await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let id = WindowIdentity(pid:pid,launched:launched,windowID:number)
+                guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let connection, let captureWindows else {
+                    continuation.resume(returning:nil); return
+                }
+                var windowID = id.windowID
+                // Flags and ABI for window snapshot capture.
+                // fullSize prevents Stage Manager from returning a scaled surface.
+                let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
+                let images = captureWindows(connection(),&windowID,1,options)?.takeRetainedValue() as? [CGImage]
+                guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let image = images?.first,
+                      PreviewImageValidation.hasVisiblePixels(image) else {
+                    continuation.resume(returning:nil); return
+                }
+                let pixels = quality.pixels(for:CGSize(width:image.width,height:image.height),scale:1)
+                guard Int(pixels.width) < image.width || Int(pixels.height) < image.height else {
+                    continuation.resume(returning:image); return
+                }
+                guard let context = CGContext(data:nil,width:Int(pixels.width),height:Int(pixels.height),bitsPerComponent:8,
+                                              bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                    continuation.resume(returning:nil); return
+                }
+                context.interpolationQuality = .high
+                context.draw(image,in:CGRect(origin:.zero,size:pixels))
+                continuation.resume(returning:context.makeImage())
+            }
+        }
+    }
+}

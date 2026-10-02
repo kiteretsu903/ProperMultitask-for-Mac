@@ -4,6 +4,46 @@ import XCTest
 @testable import TaskbarCore
 
 final class PreviewInteractionTests: XCTestCase {
+    @MainActor func testImageInsetsStayEqualAcrossPreviewSizesAndMaterials() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { throw XCTSkip("Requires a display") }
+        let preview = PreviewController()
+        defer { preview.hide(animated:false) }
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            for height in [120.0,180.0,320.0] {
+                for size in [CGSize(width:600,height:900),CGSize(width:1600,height:900)] {
+                    let window = TrackedWindow(identity:.init(pid:42,launched:1,windowID:1),appName:"Fixture",bundleID:"test.fixture",
+                                               title:"Preview",frame:CGRect(origin:.zero,size:size),spaces:[],
+                                               minimized:true,fullScreen:false,appHidden:false,focused:false)
+                    preview.hide(animated:false)
+                    preview.show(windows:[window],anchor:CGRect(x:screen.frame.midX,y:screen.frame.minY+40,width:80,height:32),
+                                 screen:screen,snapshots:SnapshotService(permission:{false}),parked:[],
+                                 style:TaskbarStyle(renderingMode:mode),previewHeight:height,
+                                 canCreateWindow:{_ in false},choose:{_ in},perform:{_,_ in})
+                    try await Task.sleep(nanoseconds:260_000_000)
+                    let panel = try XCTUnwrap(preview.panel), card = try XCTUnwrap(preview.cards.first)
+                    let root = try XCTUnwrap(panel.contentView)
+                    root.layoutSubtreeIfNeeded()
+                    let plate = root.bounds.insetBy(dx:32,dy:32)
+                    let image = card.image.convert(card.image.bounds,to:root)
+                    XCTAssertEqual(image.minX-plate.minX,16,accuracy:0.001)
+                    XCTAssertEqual(plate.maxX-image.maxX,16,accuracy:0.001)
+                    XCTAssertEqual(image.minY-plate.minY,16,accuracy:0.001)
+                    // Image and minimized/hidden overlays must keep the same native
+                    // continuous clipping at every size, without generated masks.
+                    for view in [card.image as NSView, card.stateOverlay] {
+                        let layer = try XCTUnwrap(view.layer)
+                        XCTAssertEqual(layer.cornerRadius,12)
+                        XCTAssertEqual(layer.cornerCurve,.continuous)
+                        XCTAssertTrue(layer.masksToBounds)
+                        XCTAssertNil(layer.mask)
+                    }
+                    XCTAssertEqual(card.stateOverlay.frame,card.image.frame)
+                    XCTAssertEqual(card.stateOverlay.layer?.cornerRadius,card.image.layer?.cornerRadius)
+                }
+            }
+        }
+    }
     @MainActor func testPortraitPreviewFitsContentAndHoverControls() {
         _ = NSApplication.shared
         let window = TrackedWindow(identity: .init(pid: 42,launched: 1,windowID: 1),

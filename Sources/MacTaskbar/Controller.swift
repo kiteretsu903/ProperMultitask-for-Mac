@@ -625,6 +625,7 @@ import TaskbarCore
             persistJournal()
         }
         if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
+        snapshots.updateWindowStates(next)
         snapshots.retain(Set(next.map(\.identity)).union(parked.keys))
         if !fullscreenCheck || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays || oldSpaceTransitions != pendingSpaceTransitions {
             render()
