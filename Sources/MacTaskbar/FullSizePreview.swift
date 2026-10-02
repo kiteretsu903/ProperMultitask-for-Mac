@@ -43,6 +43,7 @@ import TaskbarCore
     private var localKey: Any?
     private var globalKey: Any?
     private var suppressedIdentity: WindowIdentity?
+    private var cacheReleases: [Int:() -> Void] = [:]
     private var fades: [Int:FullSizePreviewFade] = [:]
     private(set) var retiring: [NSPanel] = []
     private enum Phase { case hover, pressing, activating }
@@ -141,14 +142,14 @@ import TaskbarCore
             guard !Task.isCancelled, hovered(), let current = await resolve(), current.identity == window.identity else {
                 if self?.revision == token { self?.cancel() }; return
             }
-            // Never substitute the thumbnail. Hidden/minimized windows may only
-            // use a previously captured image from this full-size specification.
-            let image: NSImage?
-            if current.minimized || current.appHidden {
-                image = snapshots.permitted ? snapshots.cached(current.identity,quality:quality,fullSize:true,size:current.frame.size) : nil
-            } else {
-                image = await snapshots.capture(current.identity,quality:quality,fullSize:true,allowStale:false,size:current.frame.size)
-            }
+            // Capture full quality on demand, including hidden/minimized windows.
+            // If the OS cannot capture that window, only a matching full-size
+            // image may be reused. Never enlarge the thumbnail as a substitute.
+            let release = snapshots.protectFullSize(current.identity,quality:quality,size:current.frame.size)
+            var transferred = false
+            defer { if !transferred { release() } }
+            let image = await snapshots.capture(current.identity,quality:quality,fullSize:true,
+                                                allowStale:current.minimized || current.appHidden,size:current.frame.size)
             guard !Task.isCancelled, let self, self.revision == token else { return }
             guard hovered(), snapshots.permitted, let image, let final = await resolve(),
                   !Task.isCancelled, self.revision == token, final.identity == window.identity, final.frame.size == current.frame.size, hovered() else {
@@ -169,6 +170,7 @@ import TaskbarCore
             view.image = image; view.imageScaling = .scaleProportionallyUpOrDown
             view.preferredImageDynamicRange = .standard
             view.setAccessibilityLabel("Full-size preview of \(final.title.isEmpty ? final.appName : final.title)")
+            self.cacheReleases[panel.windowNumber] = release; transferred = true
             panel.contentView = view; self.panel = panel; self.isPreparing = false; self.request = nil
             panel.alphaValue = self.reduceMotion() ? 1 : 0
             panel.orderFrontRegardless()
@@ -190,7 +192,7 @@ import TaskbarCore
         if let localKey { NSEvent.removeMonitor(localKey) }; localKey = nil
         if let globalKey { NSEvent.removeMonitor(globalKey) }; globalKey = nil
         if !animated {
-            for old in retiring { fades.removeValue(forKey:old.windowNumber)?.cancel(); old.orderOut(nil) }
+            for old in retiring { fades.removeValue(forKey:old.windowNumber)?.cancel(); old.orderOut(nil); cacheReleases.removeValue(forKey:old.windowNumber)?() }
             retiring.removeAll()
         }
         if let old = panel {
@@ -198,9 +200,9 @@ import TaskbarCore
             if animated && old.alphaValue > 0 && !reduceMotion() {
                 retiring.append(old)
                 fade(old,alpha:0,duration:fadeDuration) { [weak self] in
-                    old.orderOut(nil); self?.retiring.removeAll { $0 === old }
+                    old.orderOut(nil); self?.cacheReleases.removeValue(forKey:old.windowNumber)?(); self?.retiring.removeAll { $0 === old }
                 }
-            } else { old.orderOut(nil) }
+            } else { old.orderOut(nil); cacheReleases.removeValue(forKey:old.windowNumber)?() }
         }
         panel = nil; identity = nil; isPreparing = false
     }
@@ -210,7 +212,7 @@ import TaskbarCore
             if let localKey { NSEvent.removeMonitor(localKey) }
             if let globalKey { NSEvent.removeMonitor(globalKey) }
             fades.values.forEach { $0.cancel() }
-            panel?.orderOut(nil); retiring.forEach { $0.orderOut(nil) }
+            panel?.orderOut(nil); retiring.forEach { $0.orderOut(nil) }; cacheReleases.values.forEach { $0() }
         }
     }
 }

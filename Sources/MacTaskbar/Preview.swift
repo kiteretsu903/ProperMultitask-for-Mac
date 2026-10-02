@@ -393,7 +393,7 @@ private final class PreviewChrome: NSView {
                          parked: Set<WindowIdentity>, height: CGFloat) async {
         await withTaskGroup(of:Void.self) { group in
             for window in firstViewport(windows,screen:screen,snapshots:snapshots,height:height)
-                where !parked.contains(window.identity) && !window.minimized && !window.appHidden {
+                where !parked.contains(window.identity) {
                 group.addTask { _ = await snapshots.capture(window.identity) }
             }
         }
@@ -475,7 +475,7 @@ private final class PreviewChrome: NSView {
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
         let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
-            snapshots.cached($0.identity) == nil && !parked.contains($0.identity) && !$0.minimized && !$0.appHidden
+            snapshots.cached($0.identity) == nil && !parked.contains($0.identity)
         }
         guard snapshots.permitted && !missing.isEmpty else {
             guard isStillValid() else { return }
@@ -569,7 +569,9 @@ private final class PreviewChrome: NSView {
             card.badge.isHidden = card.image.image != nil
             refreshTasks.append(Task { [weak self,weak card] in
                 guard !prepared.contains(window.identity) else { return }
-                let image = parked.contains(window.identity) || window.minimized || window.appHidden
+                // Minimized/hidden windows can still be captured without restoring
+                // them. Only parked windows use their pre-parking image exclusively.
+                let image = parked.contains(window.identity)
                     ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
                 guard self?.generation == token, let card else { return }
                 if let image { card.image.image = image }

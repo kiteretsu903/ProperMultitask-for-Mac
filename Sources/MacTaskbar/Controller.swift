@@ -115,6 +115,7 @@ import TaskbarCore
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
         snapshots.smallQuality = settings.previewSmallQuality
         snapshots.cacheLifespan = settings.previewCacheLifespan
+        snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
         if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
         if let data = try? Data(contentsOf: orderURL), let saved = try? JSONDecoder().decode(TaskbarOrder.self,from: data) {
@@ -146,6 +147,7 @@ import TaskbarCore
             guard let self else { return }
             self.snapshots.smallQuality = self.settings.previewSmallQuality
             self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
+            self.snapshots.maximumCacheBytes = self.settings.previewCacheBudget.bytes
             self.preview.fullSize.cancel()
             let modeChanged = self.appliedRenderingMode != self.settings.style.renderingMode
             let themeChanged = self.appliedTheme != self.settings.theme
@@ -1667,6 +1669,7 @@ import TaskbarCore
         return menu
     }
     func showSettings(page: SettingsPage? = nil) {
+        cancelPreviewHover(); preview.hide(animated:false)
         shelf.dismiss(.settings)
         if settingsWindow == nil { settingsWindow = SettingsWindow(controller: self) }
         settingsWindow?.show(page:page)

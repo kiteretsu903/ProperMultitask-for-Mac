@@ -77,6 +77,55 @@ import ScreenCaptureKit
         full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item }); await settle()
         XCTAssertEqual(count,2); XCTAssertNil(full.panel)
     }
+    func testMinimizedColdCaptureAndMatchingStaleFallbackNeverUseThumbnail() async throws {
+        var date = Date(timeIntervalSince1970:100), count = 0
+        var item = try window(); item.minimized = true
+        let image = NSImage(size:item.frame.size), full = FullSizePreviewController()
+        let snapshots = SnapshotService(captureImage:{ _ in count += 1; return count <= 2 ? image : nil },permission:{ true },now:{ date })
+        defer { full.cancel(animated:false) }
+        _ = await snapshots.capture(item.identity)
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item }); await settle()
+        XCTAssertEqual(count,2,"A minimized cache miss must attempt a separate high-resolution capture")
+        XCTAssertTrue((full.panel?.contentView as? NSImageView)?.image === image)
+        full.cancel(animated:false); date += 31
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item }); await settle()
+        XCTAssertEqual(count,3)
+        XCTAssertTrue((full.panel?.contentView as? NSImageView)?.image === image,"Use the compatible full-size cache if native capture fails")
+        full.cancel(animated:false)
+        full.schedule(item,snapshots:snapshots,quality:.retina,delay:0,hovered:{ true },resolve:{ item }); await settle()
+        XCTAssertNil(full.panel,"A thumbnail or a different full-size specification is not a fallback")
+        XCTAssertTrue(snapshots.cached(item.identity,quality:.native,fullSize:true,size:item.frame.size) === image,
+                      "A failed replacement capture must preserve the previous full-size image")
+    }
+    func testHiddenColdCaptureCancelledCompletionDoesNotResurrectPanel() async throws {
+        let source = Captures(); var item = try window(); item.appHidden = true
+        let snapshots = SnapshotService(captureQualityImage:source.capture,permission:{ true }), full = FullSizePreviewController()
+        defer { full.cancel(animated:false); source.finishAll() }
+        full.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item }); await settle()
+        XCTAssertEqual(source.qualities,[.native])
+        full.cancel(animated:false); source.finish(.native,NSImage(size:item.frame.size)); await settle()
+        snapshots.releaseUnusedImages()
+        XCTAssertNil(full.panel); XCTAssertEqual(snapshots.cachedBytes,0,"Cancelled hover must release its cache protection")
+    }
+    func testOpeningSettingsClosesPreviewAndReleasesItsCacheProtection() async throws {
+        let suite = "app.mactaskbar.settings-preview-test."+UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let item = try window()
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        let controller = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,shelfProof:true,snapshotService:snapshots)
+        defer {
+            controller.settingsWindow?.window.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:directory)
+        }
+        controller.preview.fullSize.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle()
+        let panel = try XCTUnwrap(controller.preview.fullSize.panel)
+        controller.showSettings(page:.previews)
+        XCTAssertNil(controller.preview.fullSize.panel); XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(controller.settingsWindow?.window.isVisible == true)
+        snapshots.releaseUnusedImages(); XCTAssertEqual(snapshots.cachedBytes,0)
+    }
     func testCacheSpecificationsExpiryZeroAndMemoryBound() async throws {
         var date = Date(timeIntervalSince1970:100), count = 0
         let id = try window().identity

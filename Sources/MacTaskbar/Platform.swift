@@ -854,12 +854,24 @@ final class WindowService {
         }
         var size: CGSize? { width == 0 ? nil : CGSize(width:width,height:height) }
     }
-    private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int }
+    private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64 }
     private var cache: [Key:Cached] = [:]
-    var smallQuality: PreviewCaptureQuality = .high
+    var smallQuality: PreviewCaptureQuality = .high {
+        didSet {
+            guard oldValue != smallQuality else { return }
+            cache = cache.filter { $0.key.fullSize || $0.key.quality == smallQuality }
+        }
+    }
     var cacheLifespan: Double = 30
-    var maximumCacheBytes = 128 * 1024 * 1024
+    var maximumCacheBytes = PreviewCacheBudget.balanced.bytes { didSet { trimCache() } }
+    private var protections: [UUID:Key] = [:]
+    private var cacheGeneration: UInt64 = 0
+    private var reclaimOnRelease: Set<Key> = []
+    private var memoryPressure: DispatchSourceMemoryPressure?
     var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
+    var thumbnailCacheBytes: Int { cache.filter { !$0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
+    var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
+    var cacheEntryCount: Int { cache.count }
     private let captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
     private var content: SCShareableContent?
     private var contentDate = Date.distantPast
@@ -882,23 +894,76 @@ final class WindowService {
          permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
          now: @escaping () -> Date = Date.init) {
         self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.now = now
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
+        pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
+        memoryPressure = pressure; pressure.resume()
     }
+    deinit { memoryPressure?.cancel() }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
     }
     func cached(_ id: WindowIdentity, quality: PreviewCaptureQuality? = nil, fullSize: Bool = false, size: CGSize? = nil) -> NSImage? {
-        cache[Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)]?.image
+        let key = Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)
+        guard var entry = cache[key] else { return nil }
+        entry.accessed = now(); cache[key] = entry
+        return entry.image
     }
     func isFresh(_ id: WindowIdentity, quality: PreviewCaptureQuality, fullSize: Bool, size: CGSize? = nil) -> Bool {
         guard cacheLifespan > 0, let entry = cache[Key(id:id,quality:quality,fullSize:fullSize,size:size)] else { return false }
         return now().timeIntervalSince(entry.captured) < cacheLifespan
     }
+    /// Protect the request and displayed image until its panel has finished fading.
+    /// The returned release action is idempotent and does not retain the service.
+    func protectFullSize(_ id: WindowIdentity, quality: PreviewCaptureQuality, size: CGSize) -> () -> Void {
+        let token = UUID()
+        protections[token] = Key(id:id,quality:quality,fullSize:true,size:size)
+        return { [weak self] in
+            guard let self, let key = self.protections.removeValue(forKey:token) else { return }
+            if !self.protections.values.contains(key), self.reclaimOnRelease.remove(key) != nil { self.cache[key] = nil }
+            self.removeSupersededFullSizes(for:key.id)
+            self.trimCache()
+        }
+    }
+    private func removeSupersededFullSizes(for id: WindowIdentity) {
+        let variants = cache.filter { $0.key.id == id && $0.key.fullSize }
+        guard let newest = variants.max(by:{ $0.value.generation < $1.value.generation })?.key else { return }
+        let protected = Set(protections.values)
+        for old in variants.keys where old != newest && !protected.contains(old) { cache[old] = nil }
+    }
     func trimCache() {
-        while cache.count > 24 || cachedBytes > maximumCacheBytes {
-            guard let oldest = cache.min(by:{ $0.value.accessed < $1.value.accessed })?.key else { break }
+        let limit = max(0,maximumCacheBytes), protected = Set(protections.values)
+        // Reserve 1/8 for thumbnails; either class can borrow all unused capacity.
+        // Evict from the class over its share before touching the other class.
+        while cachedBytes > limit || cache.filter({ !$0.key.fullSize }).count > 128 || cache.filter({ $0.key.fullSize }).count > 128 {
+            let smallCount = cache.filter { !$0.key.fullSize }.count
+            let fullCount = cache.count-smallCount
+            let fullFirst = fullCount > 128 || (smallCount <= 128 && fullSizeCacheBytes > limit-limit/8)
+            let available = cache.filter { !protected.contains($0.key) }
+            let preferred = available.filter { $0.key.fullSize == fullFirst }
+            // If a smaller budget cannot hold even the displayed images, their
+            // panels still own them. Drop cache references to keep the hard bound.
+            guard let oldest = (preferred.isEmpty ? (available.isEmpty ? cache : available) : preferred)
+                .min(by:{ $0.value.accessed < $1.value.accessed })?.key else { break }
             cache[oldest] = nil
         }
+    }
+    func clearCachedImages() {
+        cache.removeAll(); reclaimOnRelease.removeAll()
+        // An already submitted screenshot can finish after Clear. Retire its
+        // request so that completion cannot repopulate the cleared cache.
+        let retired = requests.values
+        requests.removeAll(); waiting.removeAll()
+        for request in retired {
+            let waiters = request.waiters; request.waiters.removeAll()
+            for waiter in waiters.values { waiter.resume(returning:nil) }
+        }
+    }
+    func releaseUnusedImages() {
+        let protected = Set(protections.values)
+        reclaimOnRelease.formUnion(protected)
+        cache = cache.filter { protected.contains($0.key) }
+        trimCache()
     }
     func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
                  fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil) async -> NSImage? {
@@ -907,7 +972,7 @@ final class WindowService {
         if !fresh, isFresh(id,quality:key.quality,fullSize:fullSize,size:size), var entry = cache[key] {
             entry.accessed = now(); cache[key] = entry; return entry.image
         }
-        guard permitted else { return allowStale ? cache[key]?.image : nil }
+        guard permitted else { return allowStale ? cached(id,quality:key.quality,fullSize:fullSize,size:size) : nil }
         let waiter = UUID()
         let result: NSImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -920,7 +985,7 @@ final class WindowService {
         } onCancel: {
             Task { @MainActor [weak self] in self?.cancel(key,waiter:waiter) }
         }
-        return result ?? (allowStale && !Task.isCancelled ? cache[key]?.image : nil)
+        return result ?? (allowStale && !Task.isCancelled ? cached(id,quality:key.quality,fullSize:fullSize,size:size) : nil)
     }
     private func cancel(_ key: Key, waiter: UUID) {
         guard let request = requests[key] else { return }
@@ -951,7 +1016,9 @@ final class WindowService {
                     if let image {
                         let rep = image.representations.first
                         let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
-                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4)
+                        cacheGeneration &+= 1
+                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration)
+                        if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
                         trimCache()
                     }
                     let result = image
@@ -997,6 +1064,8 @@ final class WindowService {
     }
     func retain(_ ids: Set<WindowIdentity>) {
         cache = cache.filter { ids.contains($0.key.id) }
+        protections = protections.filter { ids.contains($0.value.id) }
+        reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
         for (key,request) in requests where !ids.contains(key.id) {
             requests[key] = nil
             let waiters = request.waiters; request.waiters.removeAll()

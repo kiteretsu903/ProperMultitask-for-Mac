@@ -32,6 +32,11 @@ import TaskbarCore
     var fullPreviewDelay: Binding<Double> {
         Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000; self.refresh() })
     }
+    var previewCacheUsage: String {
+        let bytes = controller?.snapshots.cachedBytes ?? 0
+        return String(format:"%.1f MiB of %d MiB",Double(bytes)/1048576,settings.previewCacheBudget.rawValue)
+    }
+    func clearPreviewCache() { controller?.snapshots.clearCachedImages(); refresh() }
     func grid(_ key: WritableKeyPath<ShelfConfiguration,Int>) -> Binding<Double> {
         Binding(get:{ Double(self.settings.shelfConfiguration[keyPath:key]) },set:{ value in
             var config = self.settings.shelfConfiguration; config[keyPath:key] = Int(value.rounded())
@@ -72,7 +77,7 @@ import TaskbarCore
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
@@ -270,6 +275,17 @@ import TaskbarCore
                     toggle("Smooth preview-to-window transition",\Settings.previewSmoothTransition,id:"preview-smooth-transition")
                     note("Keep the full-size preview visible until the window is ready. Turn off if switching windows freezes or feels delayed.")
                 }
+            }
+            Section {
+                Picker("Preview memory limit",selection:model.binding(\Settings.previewCacheBudget)) {
+                    ForEach(PreviewCacheBudget.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.accessibilityIdentifier("preview-cache-budget")
+                LabeledContent("Cached images",value:model.previewCacheUsage)
+                    .accessibilityIdentifier("preview-cache-usage")
+                Button("Clear preview cache") { model.clearPreviewCache() }
+                    .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
+                    .accessibilityIdentifier("preview-cache-clear")
+                note("Previews stay in memory and are never saved to disk. This limit applies to cached images, not the app’s total memory.")
                 slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
                 note("Reuse captures within this interval. Zero captures a fresh image on each request.")
             }

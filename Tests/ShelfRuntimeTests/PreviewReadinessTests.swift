@@ -60,6 +60,54 @@ import XCTest
         source.finish(b.identity,NSImage(size:b.frame.size)); await settle()
         XCTAssertEqual(preview.cards.map(\.identity),[b.identity])
     }
+    func testColdMinimizedAndHiddenThumbnailsCaptureBeforePresenting() async throws {
+        for hidden in [false,true] {
+            let source = Captures(), preview = PreviewController()
+            var item = window(hidden ? 2 : 1)
+            item.minimized = !hidden; item.appHidden = hidden
+            let snapshots = SnapshotService(captureImage:source.capture,permission:{ true })
+            defer { preview.hide(animated:false); source.finishAll() }
+            try show(preview,[item],snapshots); await settle()
+            XCTAssertEqual(source.started,[item.identity])
+            XCTAssertNil(preview.panel,"Wait for the first thumbnail instead of showing an unavailable placeholder")
+            let image = NSImage(size:item.frame.size)
+            source.finish(item.identity,image); await settle()
+            XCTAssertTrue(preview.cards.first?.image.image === image)
+            XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
+            XCTAssertEqual(source.started.count,1)
+        }
+    }
+    func testMinimizedThumbnailRefreshFailureKeepsCachedImage() async throws {
+        let source = Captures(), preview = PreviewController()
+        var item = window(1); item.minimized = true
+        var date = Date(timeIntervalSince1970:100)
+        let snapshots = SnapshotService(captureImage:source.capture,permission:{ true },now:{ date })
+        defer { preview.hide(animated:false); source.finishAll() }
+        let first = Task { await snapshots.capture(item.identity) }; await settle()
+        let image = NSImage(size:item.frame.size); source.finish(item.identity,image); _ = await first.value
+        date += 31
+        try show(preview,[item],snapshots)
+        XCTAssertTrue(preview.cards.first?.image.image === image)
+        await settle(); XCTAssertEqual(source.started.count,2,"A stale minimized image also attempts a fresh capture")
+        source.finish(item.identity,nil); await settle()
+        XCTAssertTrue(preview.cards.first?.image.image === image)
+        XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
+    }
+    func testPrefetchIncludesMinimizedAndHiddenButSkipsParkedWindows() async throws {
+        _ = NSApplication.shared
+        var minimized = window(1); minimized.minimized = true
+        var hidden = window(2); hidden.appHidden = true
+        let parked = window(3)
+        var captured = Set<WindowIdentity>()
+        let snapshots = SnapshotService(captureImage:{ id in
+            captured.insert(id); return NSImage(size:CGSize(width:480,height:320))
+        },permission:{ true })
+        await PreviewController.prefetch([minimized,hidden,parked],screen:try XCTUnwrap(NSScreen.main),
+                                         snapshots:snapshots,parked:[parked.identity],height:180)
+        XCTAssertEqual(captured,[minimized.identity,hidden.identity])
+        XCTAssertNotNil(snapshots.cached(minimized.identity)); XCTAssertNotNil(snapshots.cached(hidden.identity))
+        XCTAssertNil(snapshots.cached(parked.identity))
+    }
     func testInvalidatedTargetDoesNotOpenAndExplicitFailureSettles() async throws {
         let source = Captures(), preview = PreviewController(), item = window(1)
         let snapshots = SnapshotService(captureImage:source.capture,permission:{ true })
@@ -183,7 +231,7 @@ import XCTest
         let result = await task.value; await settle()
         XCTAssertNil(result); XCTAssertNil(snapshots.cached(id))
     }
-    func testMissingPermissionAndMinimizedWindowDoNotWaitForever() throws {
+    func testMissingPermissionAndFailedMinimizedCaptureSettle() async throws {
         let preview = PreviewController()
         defer { preview.hide(animated:false) }
         let denied = SnapshotService(permission:{ false })
@@ -191,8 +239,10 @@ import XCTest
         XCTAssertNotNil(preview.panel); XCTAssertFalse(preview.isPreparing)
         preview.hide(animated:false)
         var minimized = window(2); minimized.minimized = true
-        try show(preview,[minimized],SnapshotService(permission:{ true }))
+        try show(preview,[minimized],SnapshotService(captureImage:{ _ in nil },permission:{ true }))
+        await settle()
         XCTAssertNotNil(preview.panel); XCTAssertFalse(preview.isPreparing)
+        XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
     }
     func testGroupWaitsForVisibleCardsButNotOffscreenCards() async throws {
         let screen = try XCTUnwrap(NSScreen.main), preview = PreviewController()

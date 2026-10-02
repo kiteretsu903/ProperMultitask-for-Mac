@@ -18,7 +18,7 @@ enum SettingsPage: String, CaseIterable {
         switch self {
         case .taskbar: return 575
         case .windows: return 340
-        case .previews: return 470
+        case .previews: return 560
         case .launchpad: return 290
         case .advanced: return 350
         }

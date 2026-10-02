@@ -14,7 +14,8 @@ A native macOS taskbar with a button for each window, snapshot previews, and a b
 - Separate window buttons until crowded, then same-app grouping and overflow.
 - Current-desktop filtering by default, with an all-desktops toggle.
 - Original native blur by default; optional [experimental live blur across desktops](docs/PRODUCT.md#desktop-switch-background) on macOS 27+ (private API, off by default).
-- Snapshot previews with window-title capsules, flexible widths and a shared adjustable image height (120–320 pt; default 180).
+- Snapshot previews with window-title capsules, flexible widths and a shared adjustable image height (120–320 pt; default 180). Hover a thumbnail for an on-demand full-size capture; minimized windows also attempt capture, falling back to a matching retained full-size image if unavailable.
+- Preview images stay in memory. Choose a 128, 256 (default), or 512 MiB cache limit in Settings → Previews, view current usage, or clear the cache. Thumbnails and full-size images share unused capacity while keeping separate eviction priorities; unused images are released under memory pressure.
 - Compact colored Quit, Close, Minimize and New Window controls; enabled symbols appear on group hover.
 - Eased opening/collapse and smooth sliding between already-open previews.
 - Experimental selected-window corner parking toward the taskbar, with recovery safeguards.
