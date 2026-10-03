@@ -1557,13 +1557,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
             menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
         }
-        if browsePreferences.mode == .categories, customCategories {
+        if browsePreferences.mode == .categories {
             menu.addItem(.separator())
-            let manager = shelfAction("Manage Groups…") { [weak self] in
+            let manager = shelfAction("Manage Apps…") { [weak self] in
                 self?.onManageCategories?(tree.folders[id] != nil ? id : tree.parent(of:id))
             }
             manager.isEnabled = categoryControlsReady; menu.addItem(manager)
-            if apps[id] != nil, let custom = categorySnapshot.state.custom {
+            if customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
                 let destinations = NSMenu(title:"Move to Group")
                 for group in custom.groups {
                     let item = shelfAction(group.name) { [weak self] in

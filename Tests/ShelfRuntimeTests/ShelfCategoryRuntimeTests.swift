@@ -114,7 +114,7 @@ import XCTest
             portal.switchBrowseMode(.categories)
             try await Task.sleep(for:.milliseconds(300))
             let canvas = try XCTUnwrap(portal.canvas)
-            XCTAssertTrue(canvas.categoryManagerButton.isHidden)
+            XCTAssertFalse(canvas.categoryManagerButton.isHidden)
             let automatic = canvas.items.map(\.id)
             XCTAssertEqual(Set(automatic),["category:Music","category:Utilities",ShelfCategoryLayout.otherID])
             XCTAssertFalse(canvas.contextMenuForItem?("test.category.a").items.contains { $0.title == "Move to Group" } ?? true)
@@ -134,7 +134,7 @@ import XCTest
             try await wait { !portal.categoryBusy && portal.categorySnapshot.state.custom?.assignments["test.category.a"] == "category:custom:work" }
             XCTAssertEqual(canvas.items.first { $0.id == "category:custom:work" }?.previewIDs,["test.category.a"])
             let off = await portal.changeCategories(.grouping(.automatic))
-            XCTAssertTrue(off); XCTAssertTrue(canvas.categoryManagerButton.isHidden)
+            XCTAssertTrue(off); XCTAssertFalse(canvas.categoryManagerButton.isHidden)
             XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Music")
             let on = await portal.changeCategories(.grouping(.custom))
             XCTAssertTrue(on); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
@@ -184,6 +184,44 @@ import XCTest
         settings.model.categoryGrouping.wrappedValue = .automatic
         try await wait { !controller.shelf.customCategories && !controller.shelf.categoryBusy }
         XCTAssertEqual(settings.window.frame.height,automaticHeight,accuracy:1)
+        try await controller.shelf.stop()
+    }
+    func testManagerAllAppsUsesActiveGroupingAndPreservesScopeAcrossBatchMoves() async throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = try fixture(at:dir), suite = "app.mactaskbar.all-apps."+UUID().uuidString
+        let controller = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true,shelfProofAppRoot:root)
+        let settings = SettingsWindow(controller:controller); controller.settingsWindow = settings
+        controller.shelf.onCategoriesChanged = { [weak settings] in settings?.updateStatus() }
+        controller.shelf.start()
+        defer {
+            settings.categoryManager?.close(); settings.window.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:dir)
+        }
+        try await wait { controller.shelf.categoryControlsReady }
+        settings.show(page:.launchpad)
+        settings.showCategoryManager()
+        let manager = try XCTUnwrap(settings.categoryManager)
+        XCTAssertTrue(manager.window.sheetParent === settings.window)
+        XCTAssertEqual(manager.selection.group,ShelfCategoryManagerSelection.allAppsID)
+        XCTAssertEqual(settings.model.categoryManagerApplications.map(\.id),["test.category.a","test.category.b","test.category.c"])
+        XCTAssertEqual(settings.model.categoryGroupName(for:"test.category.a"),"Music")
+        let enabled = await controller.shelf.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
+        let created = await controller.shelf.changeCategories(.edit(.create("Work",id:"category:custom:work"))); XCTAssertTrue(created)
+        let moved = await controller.shelf.changeCategories(.edit(.moveApps(["test.category.a","test.category.b"],to:"category:custom:work")))
+        XCTAssertTrue(moved); settings.model.refresh()
+        manager.selection.reconcile(groups:settings.model.categoryGroups)
+        XCTAssertEqual(manager.selection.group,ShelfCategoryManagerSelection.allAppsID)
+        XCTAssertEqual(settings.model.categoryApps(in:"category:custom:work").map(\.id),["test.category.a","test.category.b"])
+        manager.close(); settings.showCategoryManager(selecting:"category:custom:work")
+        XCTAssertEqual(manager.selection.group,"category:custom:work")
+        let automatic = await controller.shelf.changeCategories(.grouping(.automatic)); XCTAssertTrue(automatic)
+        manager.selection.reconcile(groups:settings.model.categoryGroups)
+        XCTAssertEqual(manager.selection.group,ShelfCategoryManagerSelection.allAppsID)
+        XCTAssertEqual(settings.model.categoryGroupName(for:"test.category.a"),"Music","Automatic mode must not display inactive custom assignments")
+        manager.close(); settings.showCategoryManager()
+        XCTAssertEqual(manager.selection.group,ShelfCategoryManagerSelection.allAppsID)
         try await controller.shelf.stop()
     }
 }

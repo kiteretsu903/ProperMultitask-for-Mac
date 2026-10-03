@@ -141,7 +141,7 @@ enum SettingsPage: String, CaseIterable {
         }
     }
     func showCategoryManager(selecting group: String? = nil) {
-        guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil else { return }
+        guard model.categoryControlsReady, window.attachedSheet == nil else { return }
         controller?.shelf.refreshCategoryCatalogue()
         if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model:model) }
         categoryManager?.show(parent:window,selecting:group)

@@ -3,7 +3,14 @@ import SwiftUI
 import TaskbarCore
 
 @MainActor final class ShelfCategoryManagerSelection: ObservableObject {
-    @Published var group: String?
+    static let allAppsID = "manager:all-apps"
+    @Published var group: String? = allAppsID
+    func select(_ requested: String?, groups: [ShelfCategoryGroup]) {
+        group = requested.flatMap { id in groups.contains { $0.id == id } ? id : nil } ?? Self.allAppsID
+    }
+    func reconcile(groups: [ShelfCategoryGroup]) {
+        if group != Self.allAppsID && !groups.contains(where:{ $0.id == group }) { group = Self.allAppsID }
+    }
 }
 
 @MainActor final class ShelfCategoryManagerWindow: NSObject, NSWindowDelegate {
@@ -15,17 +22,14 @@ import TaskbarCore
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:520),
                           styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         super.init()
-        window.title = "Category Groups"; window.identifier = .init("category-groups-manager")
+        window.title = "Manage Apps"; window.identifier = .init("category-groups-manager")
         window.isReleasedWhenClosed = false; window.delegate = self
         window.contentMinSize = NSSize(width:680,height:420)
         window.contentViewController = NSHostingController(rootView:
             ShelfCategoryManagerView(model:model,selection:selection,close:{ [weak self] in self?.close() }))
     }
     func show(parent: NSWindow, selecting group: String?) {
-        let available = Set(model.categoryGroups.map(\.id))
-        selection.group = group.flatMap { available.contains($0) ? $0 : nil }
-            ?? selection.group.flatMap { available.contains($0) ? $0 : nil }
-            ?? model.categoryGroups.first?.id
+        selection.select(group,groups:model.categoryGroups)
         if window.sheetParent == nil { parent.beginSheet(window) }
         window.makeKeyAndOrderFront(nil)
     }
@@ -47,26 +51,39 @@ import TaskbarCore
     @State private var pendingDeletion: ShelfCategoryGroup?
     @FocusState private var editingName: Bool
     private var group: ShelfCategoryGroup? { model.categoryGroups.first { $0.id == selection.group } }
-    private var apps: [ShelfApplication] { selection.group.map { model.categoryApps(in:$0) } ?? [] }
-    private var filteredApps: [ShelfApplication] {
+    private var allApps: Bool { selection.group == ShelfCategoryManagerSelection.allAppsID }
+    private func filtered(_ apps: [ShelfApplication]) -> [ShelfApplication] {
         let value = query.trimmingCharacters(in:.whitespacesAndNewlines)
         return value.isEmpty ? apps : apps.filter { $0.name.localizedStandardContains(value) }
     }
     var body: some View {
+        let data = model.categoryManagerData
+        let group = data.layout.groups.first { $0.id == selection.group }
+        let apps = allApps ? data.applications : selection.group.flatMap { data.members[$0] } ?? []
+        let filteredApps = filtered(apps)
         VStack(spacing:0) {
             HSplitView {
                 VStack(alignment:.leading,spacing:10) {
-                    Text("Groups").font(.headline).padding(.horizontal,12).padding(.top,14)
-                    List(model.categoryGroups,selection:$selection.group) { item in
+                    List(selection:$selection.group) {
                         HStack {
-                            Text(item.name).lineLimit(1).help(item.name)
+                            Text("All Apps")
                             Spacer()
-                            Text("\(model.categoryApps(in:item.id).count)").foregroundStyle(.secondary).monospacedDigit()
-                        }.tag(item.id).accessibilityIdentifier("category-group-"+item.id)
-                    }.listStyle(.sidebar).accessibilityLabel("Category groups")
+                            Text("\(data.applications.count)").foregroundStyle(.secondary).monospacedDigit()
+                        }.tag(ShelfCategoryManagerSelection.allAppsID).accessibilityIdentifier("category-all-apps")
+                        Section("Groups") {
+                            ForEach(data.layout.groups) { item in
+                                HStack {
+                                    Text(item.name).lineLimit(1).help(item.name)
+                                    Spacer()
+                                    Text("\(data.members[item.id]?.count ?? 0)").foregroundStyle(.secondary).monospacedDigit()
+                                }.tag(item.id).accessibilityIdentifier("category-group-"+item.id)
+                            }
+                        }
+                    }.listStyle(.sidebar).accessibilityLabel("Application scopes")
                     HStack(spacing:8) {
                         Button("New Group") { nameEditor = "new"; name = ""; editingName = true }
                             .accessibilityIdentifier("category-group-new")
+                            .disabled(!model.customCategories)
                         Spacer()
                         Button { moveGroup(-1) } label: { Image(systemName:"arrow.up") }
                             .help("Move group up").accessibilityLabel("Move group up")
@@ -81,7 +98,7 @@ import TaskbarCore
                         }.accessibilityIdentifier("category-group-rename")
                         Button("Delete…") { pendingDeletion = group }
                             .accessibilityIdentifier("category-group-delete")
-                    }.disabled(group == nil || group?.id == ShelfCategoryLayout.otherID)
+                    }.disabled(!model.customCategories || group == nil || group?.id == ShelfCategoryLayout.otherID)
                         .padding(.horizontal,12)
                     if nameEditor != nil {
                         VStack(alignment:.leading,spacing:8) {
@@ -102,15 +119,24 @@ import TaskbarCore
                 }.frame(minWidth:220,idealWidth:245,maxWidth:290)
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
-                        Text(group?.name ?? "Select a group").font(.headline).lineLimit(1)
+                        Text(allApps ? "All Apps" : group?.name ?? "Select a group").font(.headline).lineLimit(1)
                         Spacer()
                         Text(apps.count == 1 ? "1 app" : "\(apps.count) apps").foregroundStyle(.secondary)
                     }
-                    TextField("Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
+                    if !model.customCategories {
+                        HStack {
+                            Text("Switch to Custom to organize groups.").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Switch to Custom") { model.categoryGrouping.wrappedValue = .custom }
+                                .accessibilityIdentifier("category-manager-enable-custom")
+                        }
+                    }
+                    TextField(allApps ? "Search all apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("category-app-search")
                     List(filteredApps,id:\.id,selection:$selectedApps) { app in
-                        ShelfCategoryAppRow(app:app).tag(app.id).accessibilityIdentifier("category-app-"+app.id)
-                    }.listStyle(.inset).accessibilityLabel("Apps in selected group")
+                        ShelfCategoryAppRow(app:app,groupName:allApps ? data.groupName(for:app.id) : nil)
+                            .tag(app.id).accessibilityIdentifier("category-app-"+app.id)
+                    }.listStyle(.inset).accessibilityLabel(allApps ? "All installed apps" : "Apps in selected group")
                         .overlay {
                             if filteredApps.isEmpty {
                                 Text(query.isEmpty ? "No apps in this group" : "No matching apps")
@@ -122,14 +148,14 @@ import TaskbarCore
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Menu("Move to Group") {
-                            ForEach(model.categoryGroups.filter { $0.id != selection.group }) { target in
+                            ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
                                 Button(target.name) {
                                     model.changeCategories(.edit(.moveApps(Array(selectedApps),to:target.id))) { success in
                                         if success { selectedApps.removeAll() }
                                     }
                                 }
                             }
-                        }.disabled(selectedApps.isEmpty).accessibilityIdentifier("category-app-move")
+                        }.disabled(!model.customCategories || selectedApps.isEmpty).accessibilityIdentifier("category-app-move")
                     }
                 }.padding(16).frame(minWidth:380,maxWidth:.infinity,maxHeight:.infinity)
             }.disabled(!model.categoryControlsReady)
@@ -147,10 +173,8 @@ import TaskbarCore
             .onChange(of:selection.group) { _,_ in selectedApps.removeAll(); query = ""; nameEditor = nil }
             .onChange(of:query) { _,_ in selectedApps.removeAll() }
             .onChange(of:model.revision) { _,_ in
-                if !model.categoryGroups.contains(where:{ $0.id == selection.group }) {
-                    selection.group = model.categoryGroups.first?.id
-                }
-                selectedApps.formIntersection(Set(apps.map(\.id)))
+                selection.reconcile(groups:data.layout.groups)
+                selectedApps.formIntersection(Set(filteredApps.map(\.id)))
             }
             .alert("Delete this group?",isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion = nil } })) {
                 Button("Cancel",role:.cancel) { pendingDeletion = nil }
@@ -171,7 +195,7 @@ import TaskbarCore
         }
     }
     private func canMoveGroup(_ offset: Int) -> Bool {
-        guard let index = model.categoryGroups.firstIndex(where:{ $0.id == selection.group }) else { return false }
+        guard model.customCategories, let index = model.categoryGroups.firstIndex(where:{ $0.id == selection.group }) else { return false }
         return model.categoryGroups.indices.contains(index+offset)
     }
     private func moveGroup(_ offset: Int) {
@@ -182,12 +206,17 @@ import TaskbarCore
 
 @MainActor private struct ShelfCategoryAppRow: View {
     let app: ShelfApplication
+    var groupName: String?
     @State private var icon: NSImage?
     var body: some View {
         HStack(spacing:10) {
             if let icon { Image(nsImage:icon).resizable().scaledToFit().frame(width:28,height:28) }
             else { Image(systemName:"app").frame(width:28,height:28) }
             Text(app.name).lineLimit(1).help(app.name)
+            if let groupName {
+                Spacer()
+                Text(groupName).foregroundStyle(.secondary).lineLimit(1).help(groupName)
+            }
         }.padding(.vertical,3).onAppear {
             if icon == nil { icon = NSWorkspace.shared.icon(forFile:app.url.path) }
         }

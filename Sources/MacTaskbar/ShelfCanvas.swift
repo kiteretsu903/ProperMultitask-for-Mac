@@ -1031,9 +1031,9 @@ final class ShelfCell: NSCollectionViewItem {
         densityPicker.setAccessibilityIdentifier("shelf-category-density")
         categoryManagerButton.target = self; categoryManagerButton.action = #selector(manageCategoryGroups)
         categoryManagerButton.isBordered = false; categoryManagerButton.imagePosition = .imageOnly
-        categoryManagerButton.image = NSImage(systemSymbolName:"folder.badge.gearshape",accessibilityDescription:"Manage groups")
-        categoryManagerButton.toolTip = "Manage groups"
-        categoryManagerButton.setAccessibilityLabel("Manage groups")
+        categoryManagerButton.image = NSImage(systemSymbolName:"folder.badge.gearshape",accessibilityDescription:"Manage apps")
+        categoryManagerButton.toolTip = "Manage apps"
+        categoryManagerButton.setAccessibilityLabel("Manage apps")
         categoryManagerButton.setAccessibilityIdentifier("shelf-category-manager")
         letterButton.target = self; letterButton.action = #selector(chooseLetter); letterButton.isBordered = false
         letterButton.setAccessibilityIdentifier("shelf-alphabet"); letterButton.setAccessibilityLabel("Choose letter")
@@ -1102,7 +1102,7 @@ final class ShelfCell: NSCollectionViewItem {
         let searchTransition = searching || searchHeaderAnimating
         modePicker.isHidden = searchTransition || hidden
         densityPicker.isHidden = browseMode != .categories || searchTransition || hidden
-        categoryManagerButton.isHidden = browseMode != .categories || !customCategoryGrouping || searchTransition || hidden
+        categoryManagerButton.isHidden = browseMode != .categories || searchTransition || hidden
         letterButton.isHidden = browseMode != .list || !alphabetPresented || searchTransition || hidden
         letterIndex.isHidden = !verticalList || editingApps || hidden || !items.contains(where: { $0.presentation == .letterHeader })
         if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }

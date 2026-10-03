@@ -3,6 +3,19 @@ import SwiftUI
 import ApplicationServices
 import TaskbarCore
 
+struct ShelfCategoryManagerData {
+    let applications: [ShelfApplication]
+    let layout: ShelfCategoryLayout
+    let members: [String:[ShelfApplication]]
+    let names: [String:String]
+    init(applications: [ShelfApplication], layout: ShelfCategoryLayout) {
+        self.applications = applications; self.layout = layout
+        members = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
+        names = Dictionary(uniqueKeysWithValues:layout.groups.map { ($0.id,$0.name) })
+    }
+    func groupName(for app: String) -> String? { layout.assignments[app].flatMap { names[$0] } }
+}
+
 /// Bind the native forms to the existing settings and action paths. No second
 /// preference store, and no per-refresh invalidation when nothing changed.
 @MainActor final class SettingsPanelModel: ObservableObject {
@@ -73,7 +86,22 @@ import TaskbarCore
     }
     var customCategories: Bool { controller?.shelf.customCategories ?? false }
     var categoryControlsReady: Bool { controller?.shelf.categoryControlsReady ?? false }
-    var categoryGroups: [ShelfCategoryGroup] { controller?.shelf.categorySnapshot.state.custom?.groups ?? [] }
+    var categoryManagerLayout: ShelfCategoryLayout? {
+        guard let shelf = controller?.shelf else { return nil }
+        if shelf.customCategories { return shelf.categorySnapshot.state.custom }
+        return .baseline(ShelfLibrary.categoryApplications(shelf.categoryApplications))
+    }
+    var categoryGroups: [ShelfCategoryGroup] { categoryManagerLayout?.groups ?? [] }
+    var categoryManagerApplications: [ShelfApplication] { controller?.shelf.categoryApplications ?? [] }
+    var categoryManagerData: ShelfCategoryManagerData {
+        let applications = categoryManagerApplications
+        let layout = customCategories ? controller?.shelf.categorySnapshot.state.custom : nil
+        return .init(applications:applications,layout:layout ?? .baseline(ShelfLibrary.categoryApplications(applications)))
+    }
+    func categoryGroupName(for app: String) -> String? {
+        guard let layout = categoryManagerLayout, let id = layout.assignments[app] else { return nil }
+        return layout.groups.first { $0.id == id }?.name
+    }
     var categoryStatus: String? {
         guard let shelf = controller?.shelf else { return nil }
         if let error = shelf.categoryError { return error }
@@ -81,8 +109,8 @@ import TaskbarCore
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
     }
     func categoryApps(in group: String) -> [ShelfApplication] {
-        guard let shelf = controller?.shelf, let custom = shelf.categorySnapshot.state.custom else { return [] }
-        return shelf.categoryApplications.filter { custom.assignments[$0.id] == group }
+        guard let layout = categoryManagerLayout else { return [] }
+        return categoryManagerApplications.filter { layout.assignments[$0.id] == group }
     }
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
         guard let shelf = controller?.shelf, shelf.categoryControlsReady else { completion?(false); return }
@@ -383,13 +411,13 @@ import TaskbarCore
                         ForEach(ShelfNewApplicationGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
                     }.accessibilityIdentifier("category-new-apps").disabled(!model.categoryControlsReady)
                     note("Only new apps use this choice. Existing assignments stay as you set them.")
-                    Button("Manage Groups…") { model.owner?.showCategoryManager() }
-                        .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
                     Button("Reset Groups…") { model.owner?.confirmCategoryReset() }
                         .accessibilityIdentifier("category-reset").disabled(!model.categoryControlsReady)
                 } else {
                     note("Uses each app’s category. Group names and app membership are fixed; card positions can be arranged.")
                 }
+                Button("Manage Apps…") { model.owner?.showCategoryManager() }
+                    .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
                 if let status = model.categoryStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         .accessibilityIdentifier("category-status")
