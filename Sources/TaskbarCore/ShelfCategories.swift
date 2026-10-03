@@ -19,12 +19,28 @@ public struct ShelfCategoryApplication: Equatable, Sendable {
     }
 }
 
+public enum ShelfCategoryAppSort: String, Codable, CaseIterable, Sendable {
+    case name, custom
+    public var title: String { self == .name ? "Name" : "Custom" }
+}
+
 public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public var name: String
     public let sourceCategoryID: String?
+    public var appSort: ShelfCategoryAppSort = .name
+    public var appOrder: [String] = []
     public init(id: String, name: String, sourceCategoryID: String? = nil) {
         self.id = id; self.name = name; self.sourceCategoryID = sourceCategoryID
+    }
+    private enum CodingKeys: String, CodingKey { case id, name, sourceCategoryID, appSort, appOrder }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy:CodingKeys.self)
+        id = try values.decode(String.self,forKey:.id)
+        name = try values.decode(String.self,forKey:.name)
+        sourceCategoryID = try values.decodeIfPresent(String.self,forKey:.sourceCategoryID)
+        appSort = try values.decodeIfPresent(ShelfCategoryAppSort.self,forKey:.appSort) ?? .name
+        appOrder = try values.decodeIfPresent([String].self,forKey:.appOrder) ?? []
     }
 }
 
@@ -88,6 +104,10 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             guard names.insert(Self.nameKey(name)).inserted else {
                 throw ShelfDataError.invalid("A group with that name already exists.")
             }
+            guard Set(group.appOrder).count == group.appOrder.count,
+                  group.appOrder.allSatisfy({ assignments[$0] == group.id }) else {
+                throw ShelfDataError.invalid("Invalid application order. The original file was kept.")
+            }
         }
         if let placement {
             guard (2...256).contains(placement.columns), (2...256).contains(placement.rows),
@@ -116,6 +136,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                                                       policy: ShelfNewApplicationGrouping) -> Bool {
         let before = self
         for app in apps where assignments[app.id] == nil {
+            defer { appendToSavedOrder(app.id,to:assignments[app.id] ?? Self.otherID) }
             guard policy == .metadata, app.categoryID != Self.otherID,
                   !deletedSources.contains(app.categoryID) else {
                 assignments[app.id] = Self.otherID; continue
@@ -140,8 +161,21 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         // available in the manager but doesn't add a card to the initial copy.
         let visible = groups.filter { $0.id != Self.otherID || !(members[$0.id] ?? []).isEmpty }
         return ShelfArrangement(root:visible.map(\.id),folders:Dictionary(uniqueKeysWithValues:visible.map {
-            ($0.id,ShelfFolder(name:$0.name,apps:members[$0.id] ?? [],size:size))
+            ($0.id,ShelfFolder(name:$0.name,apps:orderedApplications(members[$0.id] ?? [],in:$0.id),size:size))
         }))
+    }
+
+    /// Input follows current name order; only Custom uses the saved identity order.
+    public func orderedApplications(_ ids: [String], in group: String) -> [String] {
+        guard let definition = groups.first(where:{ $0.id == group }), definition.appSort == .custom else { return ids }
+        let available = Set(ids), ranked = Set(definition.appOrder)
+        return definition.appOrder.filter { available.contains($0) }+ids.filter { !ranked.contains($0) }
+    }
+    private mutating func appendToSavedOrder(_ id: String, to group: String) {
+        guard let index = groups.firstIndex(where:{ $0.id == group }),
+              groups[index].appSort == .custom || !groups[index].appOrder.isEmpty,
+              !groups[index].appOrder.contains(id) else { return }
+        groups[index].appOrder.append(id)
     }
 
     public enum Change: Equatable, Sendable {
@@ -149,6 +183,8 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case rename(String, String)
         case delete(String)
         case moveApps([String], to: String)
+        case sortApps(String, ShelfCategoryAppSort)
+        case reorderApps(String, [String])
         case moveGroup(String, offset: Int)
         case place(ShelfCategoryGridPlacement)
     }
@@ -176,16 +212,45 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
             next.groups.removeAll { $0.id == id }
             if let source = group.sourceCategoryID { next.deletedSources.insert(source) }
-            for (app, target) in assignments where target == id { next.assignments[app] = Self.otherID }
+            let available = Set(installed.map(\.id))
+            let moved = installed.map(\.id).filter { assignments[$0] == id }
+                + assignments.keys.filter { assignments[$0] == id && !available.contains($0) }.sorted()
+            for app in moved { next.assignments[app] = Self.otherID; next.appendToSavedOrder(app,to:Self.otherID) }
             if let placement { next.placement = .init(columns:placement.columns,rows:placement.rows,
                 positions:placement.positions.filter { $0.key != id }) }
         case let .moveApps(ids, to):
             let available = Set(installed.map(\.id))
             guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
+                  Set(ids).count == ids.count,
                   ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
                 throw ShelfDataError.invalid("The selected apps or destination group changed.")
             }
-            for id in ids { next.assignments[id] = to }
+            for id in ids where assignments[id] != to {
+                for index in next.groups.indices { next.groups[index].appOrder.removeAll { $0 == id } }
+                next.assignments[id] = to; next.appendToSavedOrder(id,to:to)
+            }
+        case let .sortApps(id, sort):
+            guard let index = next.groups.firstIndex(where:{ $0.id == id }) else {
+                throw ShelfDataError.invalid("The group no longer exists.")
+            }
+            if sort == .custom && next.groups[index].appOrder.isEmpty {
+                next.groups[index].appOrder = installed.map(\.id).filter { assignments[$0] == id }
+            }
+            next.groups[index].appSort = sort
+        case let .reorderApps(id, order):
+            guard let index = next.groups.firstIndex(where:{ $0.id == id }), next.groups[index].appSort == .custom,
+                  Set(order).count == order.count,
+                  Set(order) == Set(installed.map(\.id).filter { assignments[$0] == id }) else {
+                throw ShelfDataError.invalid("The group or its applications changed. Nothing was reordered.")
+            }
+            // Absent identities keep their slots when present apps are rearranged.
+            let present = Set(order)
+            var cursor = 0
+            next.groups[index].appOrder = next.groups[index].appOrder.map { old in
+                guard present.contains(old) else { return old }
+                defer { cursor += 1 }; return order[cursor]
+            }
+            next.groups[index].appOrder.append(contentsOf:order.dropFirst(cursor))
         case let .moveGroup(id, offset):
             guard let index = groups.firstIndex(where:{ $0.id == id }), abs(offset) == 1,
                   groups.indices.contains(index+offset) else { return false }

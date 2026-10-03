@@ -12,7 +12,12 @@ struct ShelfCategoryManagerData {
     init(applications: [ShelfApplication], layout: ShelfCategoryLayout, hiddenApplications: Set<String> = []) {
         self.applications = applications; self.layout = layout
         self.hiddenApplications = hiddenApplications
-        members = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
+        let grouped = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
+        let byID = Dictionary(uniqueKeysWithValues:applications.map { ($0.id,$0) })
+        members = grouped.mapValues { values in
+            let group = layout.assignments[values[0].id] ?? ShelfCategoryLayout.otherID
+            return layout.orderedApplications(values.map(\.id),in:group).compactMap { byID[$0] }
+        }
         names = Dictionary(uniqueKeysWithValues:layout.groups.map { ($0.id,$0.name) })
     }
     func groupName(for app: String) -> String? { layout.assignments[app].flatMap { names[$0] } }
@@ -112,8 +117,7 @@ struct ShelfCategoryManagerData {
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
     }
     func categoryApps(in group: String) -> [ShelfApplication] {
-        guard let layout = categoryManagerLayout else { return [] }
-        return categoryManagerApplications.filter { layout.assignments[$0.id] == group }
+        categoryManagerData.members[group] ?? []
     }
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
         guard let shelf = controller?.shelf, shelf.categoryControlsReady else { completion?(false); return }

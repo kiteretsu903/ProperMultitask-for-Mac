@@ -143,6 +143,22 @@ import TaskbarCore
                                 .accessibilityIdentifier("category-manager-enable-custom")
                         }
                     }
+                    if let group {
+                        HStack {
+                            Picker("App order",selection:Binding(get:{ group.appSort },set:{ model.changeCategories(.edit(.sortApps(group.id,$0))) })) {
+                                ForEach(ShelfCategoryAppSort.allCases,id:\.self) { Text($0.title).tag($0) }
+                            }.pickerStyle(.segmented).accessibilityIdentifier("category-app-order")
+                                .disabled(!model.customCategories)
+                            Button { moveApps(-1,apps:apps,group:group) } label: { Image(systemName:"arrow.up") }
+                                .help("Move selected apps up").accessibilityLabel("Move selected apps up")
+                                .accessibilityIdentifier("category-app-up")
+                                .disabled(!canMoveApps(-1,apps:apps,group:group))
+                            Button { moveApps(1,apps:apps,group:group) } label: { Image(systemName:"arrow.down") }
+                                .help("Move selected apps down").accessibilityLabel("Move selected apps down")
+                                .accessibilityIdentifier("category-app-down")
+                                .disabled(!canMoveApps(1,apps:apps,group:group))
+                        }
+                    }
                     TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("category-app-search")
                     List(filteredApps,id:\.id,selection:$selectedApps) { app in
@@ -156,7 +172,7 @@ import TaskbarCore
                             }
                         }
                     VStack(alignment:.leading,spacing:8) {
-                        Text(selectedApps.isEmpty ? "Select apps to move them." : "\(selectedApps.count) selected")
+                        Text(selectedApps.isEmpty ? "Select apps to move or hide them." : "\(selectedApps.count) selected")
                             .font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Button("Hide") { changeVisibility(toHide,hidden:true) }
@@ -169,7 +185,7 @@ import TaskbarCore
                         Menu("Move to Group") {
                             ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
                                 Button(target.name) {
-                                    model.changeCategories(.edit(.moveApps(Array(selectedApps),to:target.id))) { success in
+                                    model.changeCategories(.edit(.moveApps(selected.map(\.id),to:target.id))) { success in
                                         if success { selectedApps.removeAll() }
                                     }
                                 }
@@ -210,6 +226,23 @@ import TaskbarCore
         model.changeCategories(.visibility(ids,hidden:hidden)) { success in
             if success { selectedApps.removeAll() }
         }
+    }
+    private func reordered(_ offset: Int, apps: [ShelfApplication]) -> [String] {
+        var result = apps.map(\.id)
+        guard result.count > 1 else { return result }
+        let indices = offset < 0 ? Array(1..<result.count) : Array((0..<result.count-1).reversed())
+        for i in indices where selectedApps.contains(result[i]) && !selectedApps.contains(result[i+offset]) {
+            result.swapAt(i,i+offset)
+        }
+        return result
+    }
+    private func canMoveApps(_ offset: Int, apps: [ShelfApplication], group: ShelfCategoryGroup) -> Bool {
+        model.customCategories && group.appSort == .custom && query.isEmpty && !selectedApps.isEmpty
+            && reordered(offset,apps:apps) != apps.map(\.id)
+    }
+    private func moveApps(_ offset: Int, apps: [ShelfApplication], group: ShelfCategoryGroup) {
+        guard canMoveApps(offset,apps:apps,group:group) else { return }
+        model.changeCategories(.edit(.reorderApps(group.id,reordered(offset,apps:apps))))
     }
     private func saveName() {
         guard let editor = nameEditor, model.categoryControlsReady else { return }

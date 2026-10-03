@@ -2,6 +2,51 @@ import TaskbarCore
 import XCTest
 
 final class ShelfCategoryModelTests: XCTestCase {
+    func testCustomAppOrderSurvivesNameModeAbsenceAndNewMembers() throws {
+        let apps = [app("a"),app("b"),app("c","Utilities")]
+        var layout = ShelfCategoryLayout.baseline(apps)
+        try layout.apply(.sortApps("category:Music",.custom),installed:apps)
+        try layout.apply(.reorderApps("category:Music",["b","a"]),installed:apps)
+        XCTAssertEqual(layout.projection(apps,size:.nine).folders["category:Music"]?.apps,["b","a"])
+        try layout.apply(.sortApps("category:Music",.name),installed:apps)
+        XCTAssertEqual(layout.projection(apps,size:.nine).folders["category:Music"]?.apps,["a","b"])
+        layout.reconcile(apps+[app("new")],policy:.metadata)
+        try layout.apply(.moveApps(["c"],to:"category:Music"),installed:apps)
+        try layout.apply(.sortApps("category:Music",.custom),installed:apps)
+        XCTAssertEqual(layout.groups.first { $0.id == "category:Music" }?.appOrder,["b","a","new","c"])
+        let available = [app("a"),app("new"),app("c")]
+        try layout.apply(.reorderApps("category:Music",["c","a","new"]),installed:available)
+        XCTAssertEqual(layout.groups.first { $0.id == "category:Music" }?.appOrder,["b","c","a","new"],"Missing b retains its slot")
+        XCTAssertEqual(layout.projection(available+[app("b")],size:.four).folders["category:Music"]?.apps,["b","c","a","new"])
+        try layout.apply(.moveApps(["c"],to:"category:Utilities"),installed:available)
+        try layout.apply(.moveApps(["c"],to:"category:Music"),installed:available)
+        XCTAssertEqual(layout.groups.first { $0.id == "category:Music" }?.appOrder,["b","a","new","c"])
+        try layout.validate()
+    }
+    func testLegacyGroupsDefaultToNameAndRejectStaleOrDuplicateReorder() throws {
+        let data = Data(#"{"id":"category:Music","name":"Music","sourceCategoryID":"category:Music"}"#.utf8)
+        let old = try JSONDecoder().decode(ShelfCategoryGroup.self,from:data)
+        XCTAssertEqual(old.appSort,.name); XCTAssertTrue(old.appOrder.isEmpty)
+        let apps = [app("a"),app("b")]
+        var layout = ShelfCategoryLayout.baseline(apps)
+        try layout.apply(.sortApps("category:Music",.custom),installed:apps)
+        let accepted = layout
+        for order in [["a","a"],["b"],["b","missing"]] {
+            XCTAssertThrowsError(try layout.apply(.reorderApps("category:Music",order),installed:apps))
+            XCTAssertEqual(layout,accepted)
+        }
+        var corrupt = layout; corrupt.groups[0].appOrder = ["missing"]
+        XCTAssertThrowsError(try corrupt.validate())
+    }
+    func testDeletingOrderedGroupAppendsMembersToOrderedOther() throws {
+        let apps = [app("a"),app("b"),app("c","Other")]
+        var layout = ShelfCategoryLayout.baseline(apps)
+        try layout.apply(.sortApps("category:Music",.custom),installed:apps)
+        try layout.apply(.sortApps(ShelfCategoryLayout.otherID,.custom),installed:apps)
+        try layout.apply(.delete("category:Music"),installed:apps)
+        XCTAssertEqual(layout.projection(apps,size:.nine).folders[ShelfCategoryLayout.otherID]?.apps,["c","a","b"])
+        try layout.validate()
+    }
     func testDeletingAnEarlierGroupPreservesSparseLaterPagePositions() throws {
         let apps = [app("a","Music"),app("b","Utilities"),app("c","Other")]
         var layout = ShelfCategoryLayout.baseline(apps)

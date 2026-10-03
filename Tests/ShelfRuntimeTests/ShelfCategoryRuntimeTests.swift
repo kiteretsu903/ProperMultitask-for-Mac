@@ -4,6 +4,44 @@ import XCTest
 @testable import MacTaskbar
 
 @MainActor final class ShelfCategoryRuntimeTests: XCTestCase {
+    func testCategoryMemberOrderSharesPreviewManagerAndExpandedProjectionAndPersists() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let root = try fixture(at:dir), homeURL = dir.appendingPathComponent("launcher-layout.json")
+        var home = ShelfArrangement(root:["test.category.a","test.category.b","test.category.c"]); home.applePresetVersion = 1
+        let bytes = try JSONEncoder().encode(home); try bytes.write(to:homeURL)
+        let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        portal.start(); try await wait { portal.categoryControlsReady }
+        let enabled = await portal.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
+        let moved = await portal.changeCategories(.edit(.moveApps(["test.category.b"],to:"category:Music"))); XCTAssertTrue(moved)
+        let sorted = await portal.changeCategories(.edit(.sortApps("category:Music",.custom))); XCTAssertTrue(sorted)
+        let reordered = await portal.changeCategories(.edit(.reorderApps("category:Music",["test.category.b","test.category.a"]))); XCTAssertTrue(reordered)
+        portal.switchBrowseMode(.categories)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init())
+        try await wait { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.previewIDs,["test.category.b","test.category.a"])
+        let snapshot = ShelfCategoryManagerData(applications:portal.categoryApplications,layout:try XCTUnwrap(portal.categorySnapshot.state.custom))
+        XCTAssertEqual(snapshot.members["category:Music"]?.map(\.id),["test.category.b","test.category.a"])
+        canvas.activate?("category:Music"); try await Task.sleep(for:.milliseconds(450))
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.b","test.category.a"])
+        let name = await portal.changeCategories(.edit(.sortApps("category:Music",.name))); XCTAssertTrue(name)
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.a","test.category.b"])
+        let hidden = await portal.changeCategories(.visibility(["test.category.b"],hidden:true)); XCTAssertTrue(hidden)
+        let custom = await portal.changeCategories(.edit(.sortApps("category:Music",.custom))); XCTAssertTrue(custom)
+        let show = await portal.changeCategories(.visibility(["test.category.b"],hidden:false)); XCTAssertTrue(show)
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.b","test.category.a"])
+        let appended = await portal.changeCategories(.edit(.moveApps(["test.category.c"],to:"category:Music"))); XCTAssertTrue(appended)
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.b","test.category.a","test.category.c"])
+        try await portal.stop()
+        XCTAssertEqual(try Data(contentsOf:homeURL),bytes)
+        let resumed = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        resumed.start(); try await wait { resumed.categoryControlsReady }
+        XCTAssertEqual(resumed.categorySnapshot.state.custom?.groups.first { $0.id == "category:Music" }?.appOrder,["test.category.b","test.category.a","test.category.c"])
+        try await resumed.stop()
+    }
     func testFailedCategoryDragRollsBackProjectionAndPreservesDisk() async throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
