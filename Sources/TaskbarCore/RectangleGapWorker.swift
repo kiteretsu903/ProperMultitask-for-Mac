@@ -1,0 +1,173 @@
+import Foundation
+
+/// AppKit values are captured on the main actor; the worker never reads a screen or process object.
+public struct RectangleGapContext: Equatable, Sendable {
+    public var barHeight: Double?
+    public var bottomInsets: [Double]
+    public var mainScreenBottomInsets: [Double]
+    public var processToken: String?
+    public init(barHeight: Double?, bottomInsets: [Double], mainScreenBottomInsets: [Double], processToken: String?) {
+        self.barHeight = barHeight; self.bottomInsets = bottomInsets
+        self.mainScreenBottomInsets = mainScreenBottomInsets; self.processToken = processToken
+    }
+    fileprivate func requiredGap(mainScreenOnly: Bool) -> Double? {
+        barHeight.map { RectangleGapCoordinator.requiredGap(barHeight: $0,
+            bottomInsets: mainScreenOnly ? mainScreenBottomInsets : bottomInsets) }
+    }
+}
+
+public struct RectangleGapSnapshot: Equatable, Sendable {
+    public var ready = false
+    public var state: RectangleGapState?
+    public var currentGap: RectangleGapValue?
+    public var mainScreenOnly = false
+    public var preservedEdit = false
+    public var error = ""
+    public init() {}
+}
+
+/// Owns all preference/journal access on one serial queue, including initial journal recovery.
+/// Explicit commands are FIFO barriers. Only adjacent periodic refreshes may replace one another.
+@MainActor public final class RectangleGapWorker {
+    private enum Command {
+        case load, refresh(RectangleGapContext), setEnabled(Bool, RectangleGapContext)
+        case observeProcess(String?), drain
+    }
+    private struct Request {
+        var command: Command
+        var periodic: Bool
+        var completion: ((RectangleGapSnapshot) -> Void)?
+    }
+    // The storage and its injected dependencies are accessed only by `queue` after construction.
+    private final class Storage: @unchecked Sendable {
+        let preferences: RectangleGapPreferences
+        let journal: RectangleGapJournal
+        var coordinator: RectangleGapCoordinator?
+        var snapshot = RectangleGapSnapshot()
+        init(preferences: RectangleGapPreferences, journal: RectangleGapJournal) {
+            self.preferences = preferences; self.journal = journal
+        }
+        func execute(_ command: Command, periodic: Bool) -> RectangleGapSnapshot {
+            if case .load = command {
+                do {
+                    coordinator = try RectangleGapCoordinator(preferences: preferences,journal: journal)
+                    snapshot.ready = true
+                } catch {
+                    snapshot.error = "Rectangle backup could not be read. \(error.localizedDescription)"
+                    return snapshot
+                }
+            }
+            if case .drain = command { return snapshot }
+            guard let coordinator else { return snapshot }
+            // Disabled compatibility has no gap to reconcile. Periodic inventory refreshes only
+            // observe process changes; explicit snapshots below still synchronize the real value.
+            if periodic, case .refresh(let context) = command, coordinator.state?.enabled != true {
+                do { try coordinator.observeProcess(context.processToken) }
+                catch { snapshot.error = error.localizedDescription }
+                snapshot.state = coordinator.state
+                return snapshot
+            }
+            do {
+                // Synchronize before reading Rectangle's display-scope preference as well.
+                snapshot.currentGap = try preferences.read()
+                snapshot.mainScreenOnly = preferences.mainScreenOnly
+                switch command {
+                case .load: break
+                case .refresh(let context):
+                    try coordinator.reconcile(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                case .setEnabled(let enabled, let context):
+                    if enabled {
+                        try coordinator.enable(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                        snapshot.preservedEdit = false
+                    } else { snapshot.preservedEdit = try coordinator.disable(processToken: context.processToken) }
+                case .observeProcess(let token): try coordinator.observeProcess(token)
+                case .drain: break
+                }
+                // Confirmation gets the actual external preference after the transaction, not lastApplied.
+                snapshot.currentGap = try preferences.read()
+                snapshot.error = ""
+            } catch {
+                snapshot.currentGap = nil
+                snapshot.error = error.localizedDescription
+            }
+            snapshot.state = coordinator.state
+            return snapshot
+        }
+    }
+    private let queue = DispatchQueue(label: "app.mactaskbar.rectangle-preferences",qos: .utility)
+    private let storage: Storage
+    private var pending: [Request] = []
+    private var active = false
+    private var delayedRefresh: Task<Void, Never>?
+    private var nextPeriodicRefresh = ProcessInfo.processInfo.systemUptime
+    private let refreshInterval: TimeInterval
+    public private(set) var snapshot = RectangleGapSnapshot()
+    public var changed: ((RectangleGapSnapshot) -> Void)?
+
+    public init(preferences: RectangleGapPreferences, journal: RectangleGapJournal, refreshInterval: TimeInterval = 1) {
+        storage = Storage(preferences: preferences,journal: journal)
+        self.refreshInterval = max(0,refreshInterval)
+        enqueue(.load)
+    }
+    public func refresh(_ context: RectangleGapContext) { enqueue(.refresh(context),periodic: true) }
+    public func setEnabled(_ enabled: Bool, context: RectangleGapContext, completion: ((RectangleGapSnapshot) -> Void)? = nil) {
+        enqueue(.setEnabled(enabled,context),completion: completion)
+    }
+    /// Enqueue synchronously so a settings-opening snapshot precedes the first user edit.
+    public func flush(_ context: RectangleGapContext, completion: @escaping (RectangleGapSnapshot) -> Void) {
+        enqueue(.refresh(context),completion: completion)
+    }
+    public func flush(_ context: RectangleGapContext) async -> RectangleGapSnapshot {
+        await withCheckedContinuation { continuation in flush(context) { continuation.resume(returning: $0) } }
+    }
+    /// UI edits can arrive while a flush is in flight. Confirm only a snapshot whose input is still current.
+    /// Bound retries so ongoing edits cannot indefinitely prevent the settings window from closing.
+    public func flushLatest(context: () -> RectangleGapContext, revision: () -> Int, maximumPasses: Int = 8) async -> RectangleGapSnapshot {
+        var latest = snapshot
+        for _ in 0..<max(1,maximumPasses) {
+            let requestedContext = context(), requestedRevision = revision()
+            latest = await flush(requestedContext)
+            if requestedRevision == revision(), requestedContext == context() { return latest }
+        }
+        latest.error = "Rectangle settings are still changing. Finish changing them before restarting."
+        return latest
+    }
+    public func observeProcess(_ token: String?) async -> RectangleGapSnapshot {
+        await withCheckedContinuation { continuation in
+            enqueue(.observeProcess(token),completion: { continuation.resume(returning: $0) })
+        }
+    }
+    public func drain() async {
+        await withCheckedContinuation { continuation in enqueue(.drain,completion: { _ in continuation.resume() }) }
+    }
+    private func enqueue(_ command: Command, periodic: Bool = false, completion: ((RectangleGapSnapshot) -> Void)? = nil) {
+        let request = Request(command: command,periodic: periodic,completion: completion)
+        if periodic, pending.last?.periodic == true { pending[pending.count - 1] = request }
+        else { pending.append(request) }
+        startNext()
+    }
+    private func startNext() {
+        guard !active, !pending.isEmpty else { return }
+        delayedRefresh?.cancel(); delayedRefresh = nil
+        let delay = nextPeriodicRefresh - ProcessInfo.processInfo.systemUptime
+        if pending.count == 1, pending[0].periodic, delay > 0 {
+            delayedRefresh = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
+                self?.startNext()
+            }
+            return
+        }
+        let request = pending.removeFirst()
+        active = true
+        queue.async { [storage] in
+            let result = storage.execute(request.command,periodic: request.periodic)
+            Task { @MainActor [self] in
+                self.active = false
+                self.nextPeriodicRefresh = ProcessInfo.processInfo.systemUptime + self.refreshInterval
+                if self.snapshot != result { self.snapshot = result; self.changed?(result) }
+                request.completion?(result)
+                self.startNext()
+            }
+        }
+    }
+}

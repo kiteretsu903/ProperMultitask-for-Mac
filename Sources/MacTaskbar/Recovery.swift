@@ -19,7 +19,7 @@ final class TaskbarInstanceLock {
     deinit { Darwin.close(descriptor) }
 }
 
-struct RecoveryJournal: Codable {
+struct RecoveryJournal: Codable, Equatable {
     var version = 1
     var ownerPID: Int32
     var windows: [ParkedWindow]

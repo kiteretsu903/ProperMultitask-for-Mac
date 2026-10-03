@@ -125,14 +125,19 @@ final class PrivateWindowAPI {
 }
 
 enum AX {
+    static let messagingTimeout: Float = 0.18
     static func value(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(e, attribute as CFString, &value) == .success else { return nil }
         return value
     }
-    static func element(_ e: AXUIElement, _ attribute: String) -> AXUIElement? {
+    static func element(_ e: AXUIElement, _ attribute: String, timeout: Float = messagingTimeout) -> AXUIElement? {
         guard let v = value(e, attribute), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-        return unsafeBitCast(v, to: AXUIElement.self)
+        let element = unsafeBitCast(v, to: AXUIElement.self)
+        // AX timeouts belong to this exact reference; they are not inherited
+        // from the app/window that returned a focused window, parent or button.
+        AXUIElementSetMessagingTimeout(element,timeout)
+        return element
     }
     static func absent(_ e: AXUIElement, _ attr: String) -> Bool? {
         var value: CFTypeRef?
@@ -174,7 +179,12 @@ enum AX {
     }
     static func windows(_ app: AXUIElement) -> [AXUIElement]? {
         guard let values = value(app, kAXWindowsAttribute) as? [AnyObject] else { return nil }
-        return values.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? unsafeBitCast($0, to: AXUIElement.self) : nil }
+        return values.compactMap {
+            guard CFGetTypeID($0) == AXUIElementGetTypeID() else { return nil }
+            let element = unsafeBitCast($0,to:AXUIElement.self)
+            AXUIElementSetMessagingTimeout(element,messagingTimeout)
+            return element
+        }
     }
 }
 
@@ -292,9 +302,9 @@ final class WindowService {
     private let queue = DispatchQueue(label: "app.mactaskbar.accessibility", qos: .userInitiated)
     private var elements: [WindowIdentity: AXUIElement] = [:]
     private var observers: [Int32: AXObserver] = [:] // Main-thread owned.
-    private var observedWindows: [Int32:[UInt32:(element: AXUIElement,token: UUID)]] = [:]
+    private var observedWindows: [Int32:[UInt32:(element: AXUIElement,lifetime: WindowNotificationLifetime)]] = [:]
     private var observerGenerations: [Int32:TimeInterval] = [:]
-    private var observerTokens: [Int32:UUID] = [:]
+    private var observerLifetimes: [Int32:WindowNotificationLifetime] = [:]
     private var registrations: [String:(token: UUID,state: NotificationRegistration)] = [:]
     private var pendingRegistrations: [String:UUID] = [:] // Main-thread owned.
     private let notificationTransport: WindowNotificationTransport
@@ -313,9 +323,12 @@ final class WindowService {
     private var validityBusy = false // Main-thread scheduling, one queued probe at most.
     private var validityCursor = 0 // Worker-owned below.
     private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
+    private let commandLookup: ((WindowIdentity,WindowCommandRequest) -> Bool)?
 
-    init(notificationTransport: WindowNotificationTransport = WindowNotificationTransport()) {
+    init(notificationTransport: WindowNotificationTransport = WindowNotificationTransport(),
+         commandLookup: ((WindowIdentity,WindowCommandRequest) -> Bool)? = nil) {
         self.notificationTransport = notificationTransport
+        self.commandLookup = commandLookup
     }
 
     private func emit(_ event: InventoryEvent) {
@@ -365,7 +378,7 @@ final class WindowService {
                         ordinary: owner.int32Value != getpid() && regularPIDs.contains(owner.int32Value) && (row[kCGWindowLayer as String] as? Int ?? 0) == 0)
                 }
             }
-            var successful = Set<Int32>(), all: [TrackedWindow] = [], observed: [(Int32, AXUIElement)] = []
+            var successful = Set<Int32>(), all: [TrackedWindow] = [], observed: [(WindowIdentity, AXUIElement)] = []
             var launches: [Int32:TimeInterval] = [:], seen = Set<WindowIdentity>()
             var excluded: [WindowIdentity:String] = [:]
             var eligibilityFollowup = false
@@ -430,20 +443,20 @@ final class WindowService {
                         self.admission.invalidate(identity)
                         // Keep observation/recovery identity, but do not publish a task.
                         self.elements[identity] = w
-                        observed.append((pid,w))
+                        observed.append((identity,w))
                         continue
                     }
                     guard self.eligibilityHistory.includes(eligibility,identity:identity,
                         now:ProcessInfo.processInfo.systemUptime) else {
                         eligibilityFollowup = true
                         self.elements[identity] = w
-                        observed.append((pid,w))
+                        observed.append((identity,w))
                         continue
                     }
                     self.contentAdmission.allow(identity)
                     guard seen.insert(identity).inserted else { continue }
                     self.elements[identity] = w
-                    observed.append((pid, w))
+                    observed.append((identity, w))
                     let minimized = AX.bool(w,kAXMinimizedAttribute)
                     guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
                                                   minimized: minimized,appHidden: app.isHidden,
@@ -472,17 +485,8 @@ final class WindowService {
             }
             let pids = Set(apps.map(\.processIdentifier))
             let present = Set(all.map(\.identity))
-            var closed = Set<WindowIdentity>()
-            for (id,e) in self.elements where !present.contains(id) && pids.contains(id.pid) {
-                if let requestedPIDs, !requestedPIDs.contains(id.pid) { continue }
-                var value: CFTypeRef?
-                // An invalid AX window is stronger closure evidence than server-list
-                // presence: AppKit can keep an ordered-out backing window after close.
-                // Validate each cached reference even if another element failed to scan.
-                // Timeouts and other inconclusive errors still retain the window.
-                if AXUIElementCopyAttributeValue(e,kAXRoleAttribute as CFString,&value) == .invalidUIElement,
-                   successful.contains(id.pid) { closed.insert(id) }
-            }
+            let closed = WindowClosureValidation.confirmedClosed(elements:self.elements,present:present,
+                runningPIDs:pids,successfulPIDs:successful,requestedPIDs:requestedPIDs)
             // Retain failed apps' references for recovery, remove only terminated processes here.
             self.elements = self.elements.filter { pids.contains($0.key.pid) && !closed.contains($0.key) }
             self.processIdentities.retain(pids)
@@ -610,7 +614,7 @@ final class WindowService {
         contentRetries.removeAll(); contentAdmission.retain([]); contentBroker?.retain([])
     }
 
-    private func updateObservers(_ pids: [Int32], windows: [(Int32, AXUIElement)]) {
+    private func updateObservers(_ pids: [Int32], windows: [(WindowIdentity, AXUIElement)]) {
         for pid in Array(observers.keys) where !pids.contains(pid) {
             forgetObserver(pid)
         }
@@ -637,37 +641,43 @@ final class WindowService {
             RefreshDiagnostics.shared.record("observer.creation",fields: ["pid":pid,"error":creation.rawValue])
             if creation == .success, let observer {
                 observers[pid] = observer
-                observerGenerations[pid] = kernel; observerTokens[pid] = UUID()
+                observerGenerations[pid] = kernel; observerLifetimes[pid] = WindowNotificationLifetime()
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
             }
         }
         for pid in pids {
-            guard let observer = observers[pid], let token = observerTokens[pid] else { continue }
+            guard let observer = observers[pid], let lifetime = observerLifetimes[pid] else { continue }
             let element = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(element,0.18)
             for name in [kAXWindowCreatedNotification,kAXFocusedWindowChangedNotification,kAXApplicationHiddenNotification,kAXApplicationShownNotification] {
-                registerNotification(observer,element: element,pid: pid,id: 0,token: token,name: name)
+                registerNotification(observer,element: element,pid: pid,id: 0,lifetime: lifetime,name: name)
             }
         }
-        for (pid, e) in windows {
-            guard let observer = observers[pid], let id = PrivateWindowAPI.shared.id(e) else { continue }
+        for (identity, e) in windows {
+            let pid = identity.pid, id = identity.windowID
+            // The inventory worker already read this ID. Publishing observer
+            // state must not query a foreign AX element again on the main thread.
+            guard let observer = observers[pid] else { continue }
             if let previous = observedWindows[pid]?[id], !CFEqual(previous.element,e) {
                 removeWindowObserver(pid: pid,id: id)
             }
-            if observedWindows[pid]?[id] == nil { observedWindows[pid,default: [:]][id] = (e,UUID()) }
-            let token = observedWindows[pid]![id]!.token
+            if observedWindows[pid]?[id] == nil { observedWindows[pid,default: [:]][id] = (e,WindowNotificationLifetime()) }
+            let lifetime = observedWindows[pid]![id]!.lifetime
             for name in [kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
                          kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification] {
-                registerNotification(observer,element: e,pid: pid,id: id,token: token,name: name)
+                registerNotification(observer,element: e,pid: pid,id: id,lifetime: lifetime,name: name)
             }
         }
     }
-    private func registerNotification(_ observer: AXObserver, element: AXUIElement, pid: Int32, id: UInt32, token: UUID, name: String) {
+    private func registerNotification(_ observer: AXObserver, element: AXUIElement, pid: Int32, id: UInt32,
+                                      lifetime: WindowNotificationLifetime, name: String) {
+        guard !lifetime.isCancelled else { return }
+        let token = lifetime.token
         let key = "\(pid):\(id):\(name)", now = ProcessInfo.processInfo.systemUptime
         let slot = registrations[key].flatMap { $0.token == token ? $0 : nil } ?? (token,NotificationRegistration())
         guard pendingRegistrations[key] != token, slot.1.shouldAttempt(now: now) else { return }
         registrations[key] = slot; pendingRegistrations[key] = token
-        notificationTransport.register(observer,element:element,name:name,context:Unmanaged.passUnretained(self).toOpaque()) { [weak self] error in
+        notificationTransport.register(observer,element:element,name:name,context:Unmanaged.passUnretained(self).toOpaque(),lifetime:lifetime) { [weak self] error in
             guard let self, self.pendingRegistrations[key] == token,
                   var current = self.registrations[key], current.token == token,
                   self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
@@ -682,7 +692,7 @@ final class WindowService {
                 DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-finished)) { [weak self] in
                     guard let self, self.registrations[key]?.token == token,
                           self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
-                    self.registerNotification(observer,element:element,pid:pid,id:id,token:token,name:name)
+                    self.registerNotification(observer,element:element,pid:pid,id:id,lifetime:lifetime,name:name)
                 }
             }
         }
@@ -703,12 +713,17 @@ final class WindowService {
     }
     func forgetObserver(_ pid: Int32) {
         if let observer = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes) }
-        observedWindows[pid] = nil; observerGenerations[pid] = nil; observerTokens[pid] = nil; startupTickets[pid] = nil
+        observerLifetimes.removeValue(forKey:pid)?.cancel()
+        if let windows = observedWindows[pid] {
+            for window in windows.values { window.lifetime.cancel() }
+        }
+        observedWindows[pid] = nil; observerGenerations[pid] = nil; startupTickets[pid] = nil
         registrations = registrations.filter { !$0.key.hasPrefix("\(pid):") }
         pendingRegistrations = pendingRegistrations.filter { !$0.key.hasPrefix("\(pid):") }
     }
     private func removeWindowObserver(pid: Int32, id: UInt32) {
         if let observer = observers[pid], let previous = observedWindows[pid]?[id] {
+            previous.lifetime.cancel()
             for name in [kAXUIElementDestroyedNotification,kAXWindowMiniaturizedNotification,kAXWindowDeminiaturizedNotification,kAXMovedNotification,kAXResizedNotification,kAXTitleChangedNotification] {
                 notificationTransport.unregister(observer,element:previous.element,name:name)
             }
@@ -830,16 +845,17 @@ final class WindowService {
         queue.asyncAfter(deadline: .now()+0.1) { self.confirmMinimized(identity,attempts: attempts-1,completion: completion) }
     }
 
-    private func newWindowCommand(_ identity: WindowIdentity) -> AXUIElement? {
-        guard resolve(identity) != nil else { return nil }
+    private func newWindowCommand(_ identity: WindowIdentity, request: WindowCommandRequest? = nil) -> AXUIElement? {
+        guard request?.isCancelled != true, resolve(identity) != nil, request?.isCancelled != true else { return nil }
         let app = AXUIElementCreateApplication(identity.pid)
         AXUIElementSetMessagingTimeout(app,0.1)
         guard let menu = AX.element(app,kAXMenuBarAttribute) else { return nil }
         var pending = [(menu,0)], visited = 0
         var shortcut: AXUIElement?
-        let deadline = Date().addingTimeInterval(1.5)
+        let deadline = ProcessInfo.processInfo.systemUptime+1.5
         let titles: Set<String> = ["new window","新建窗口","新建视窗","新增視窗","新規ウインドウ","新規ウィンドウ","새 윈도우","새 창"]
-        while !pending.isEmpty && visited < 400 && Date() < deadline {
+        while !pending.isEmpty && visited < 400 && ProcessInfo.processInfo.systemUptime < deadline {
+            guard request?.isCancelled != true else { return nil }
             let (item,depth) = pending.removeFirst(); visited += 1
             AXUIElementSetMessagingTimeout(item,0.1)
             let children = AX.value(item,kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -855,10 +871,27 @@ final class WindowService {
         }
         return shortcut
     }
-    func canCreateWindow(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
+    @discardableResult func canCreateWindow(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) -> WindowCommandRequest {
+        let request = WindowCommandRequest()
+        request.setCompletion(completion)
+        enqueueWindowCommandLookup(identity,request:request)
+        return request
+    }
+    func canCreateWindow(_ identity: WindowIdentity) async -> Bool {
+        let request = WindowCommandRequest()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.setCompletion { continuation.resume(returning:$0) }
+                if Task.isCancelled { request.cancel() }
+                enqueueWindowCommandLookup(identity,request:request)
+            }
+        } onCancel: { request.cancel() }
+    }
+    private func enqueueWindowCommandLookup(_ identity: WindowIdentity, request: WindowCommandRequest) {
         queue.async {
-            let available = self.newWindowCommand(identity) != nil
-            DispatchQueue.main.async { completion(available) }
+            guard !request.isCancelled else { return }
+            let available = self.commandLookup?(identity,request) ?? (self.newWindowCommand(identity,request:request) != nil)
+            request.complete(available)
         }
     }
     func createWindow(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
@@ -917,7 +950,7 @@ final class WindowService {
     private let captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
     private var content: SCShareableContent?
     private var contentDate = Date.distantPast
-    private var contentRequest: Task<SCShareableContent?,Never>?
+    private var contentRequest: (token: UUID,task: Task<SCShareableContent?,Never>)?
     private let captureImage: ((WindowIdentity) async -> NSImage?)?
     private let permission: () -> Bool
     private let now: () -> Date
@@ -926,16 +959,24 @@ final class WindowService {
         var id: WindowIdentity { key.id }
         var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
         var running = false
+        var deadline: DispatchWorkItem?
+        var task: Task<Void,Never>?
         init(_ key: Key) { self.key = key }
     }
     private var requests: [Key:Request] = [:]
     private var waiting: [Request] = []
     private var active = 0
+    private let maximumWaiting: Int
+    private let captureTimeout: TimeInterval
+    var activeCaptureCount: Int { active }
+    var waitingCaptureCount: Int { waiting.count }
     init(captureImage: ((WindowIdentity) async -> NSImage?)? = nil,
          captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)? = nil,
          permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init, maximumWaiting: Int = 64, captureTimeout: TimeInterval = 8) {
         self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.now = now
+        self.maximumWaiting = max(0,maximumWaiting)
+        self.captureTimeout = captureTimeout.isFinite ? max(0,captureTimeout) : 8
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
         pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
         memoryPressure = pressure; pressure.resume()
@@ -1007,6 +1048,8 @@ final class WindowService {
         let retired = requests.values
         requests.removeAll(); waiting.removeAll()
         for request in retired {
+            request.deadline?.cancel(); request.deadline = nil
+            request.task?.cancel()
             let waiters = request.waiters; request.waiters.removeAll()
             for waiter in waiters.values { waiter.resume(returning:nil) }
         }
@@ -1030,7 +1073,25 @@ final class WindowService {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning:nil); return }
                 let request = requests[key] ?? Request(key)
-                if requests[key] == nil { requests[key] = request; waiting.append(request) }
+                if requests[key] == nil {
+                    // Cancelled/retired requests leave waiting immediately. When
+                    // genuine demand still fills the queue, prefer the newest
+                    // hover over an older capture that has not been submitted.
+                    if active >= 2 && waiting.count >= maximumWaiting {
+                        RefreshDiagnostics.shared.record("snapshot.queue-limit",fields:["pid":id.pid,"window":id.windowID])
+                        guard let oldest = waiting.first else { continuation.resume(returning:nil); return }
+                        retire(oldest)
+                    }
+                    requests[key] = request; waiting.append(request)
+                    let deadline = DispatchWorkItem { [weak self,weak request] in
+                        guard let self, let request, self.requests[key] === request else { return }
+                        RefreshDiagnostics.shared.record("snapshot.logical-timeout",fields:["pid":id.pid,"window":id.windowID,
+                            "physicallyRunning":request.running])
+                        self.retire(request)
+                    }
+                    request.deadline = deadline
+                    DispatchQueue.main.asyncAfter(deadline:.now()+captureTimeout,execute:deadline)
+                }
                 request.waiters[waiter] = continuation
                 startWaiting()
             }
@@ -1043,24 +1104,37 @@ final class WindowService {
         guard let request = requests[key] else { return }
         request.waiters.removeValue(forKey:waiter)?.resume(returning:nil)
         if request.waiters.isEmpty && !request.running {
-            requests[key] = nil; waiting.removeAll { $0 === request }
+            retire(request)
         }
         // An already submitted system capture owns its slot until completion.
         // A new waiter for the same identity can reuse it without duplicate work.
+    }
+    private func retire(_ request: Request) {
+        guard requests[request.key] === request else { return }
+        requests[request.key] = nil
+        request.deadline?.cancel(); request.deadline = nil
+        request.task?.cancel()
+        waiting.removeAll { $0 === request }
+        let waiters = request.waiters; request.waiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning:nil) }
+        // A timeout only completes the UI wait. An unresponsive system call
+        // keeps its physical slot until its callback actually returns.
     }
     private func startWaiting() {
         while active < 2 && !waiting.isEmpty {
             let request = waiting.removeFirst()
             guard requests[request.key] === request, !request.waiters.isEmpty else { continue }
             request.running = true; active += 1
-            Task { [self] in
+            request.task = Task { [self] in
                 let image: NSImage?
                 if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
                 else if let captureImage { image = await captureImage(request.id) }
                 else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
                 active -= 1
+                request.task = nil
                 if requests[request.key] === request {
                     requests[request.key] = nil
+                    request.deadline?.cancel(); request.deadline = nil
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
@@ -1088,18 +1162,25 @@ final class WindowService {
                                                     nativeFullscreen:nativeFullscreenWindows.contains(id))
         if backend == .skyLight {
             guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), permitted, !Task.isCancelled else { return nil }
-            return PreviewImageValidation.previewImage(cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
+            return NSImage(cgImage:cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
         }
         let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
         do {
             if content == nil || now().timeIntervalSince(contentDate) > 2 {
                 if contentRequest == nil {
-                    contentRequest = Task { try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false) }
+                    contentRequest = (UUID(),Task { try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false) })
                 }
-                let result = await contentRequest?.value
-                contentRequest = nil
-                if let result { content = result; contentDate = now() }
+                if let request = contentRequest {
+                    let result = await request.task.value
+                    // Another waiter may already be refreshing a missing window.
+                    // Completion of this generation cannot erase its newer task.
+                    if contentRequest?.token == request.token {
+                        contentRequest = nil
+                        if let result { content = result; contentDate = now() }
+                    }
+                }
             }
+            guard !Task.isCancelled else { return nil }
             guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else {
                 // A newly opened window can be absent from the two-second list cache.
                 if hadRecentContent && retryMissing {
@@ -1119,7 +1200,7 @@ final class WindowService {
             config.width = Int(pixels.width); config.height = Int(pixels.height)
             config.showsCursor = false; config.ignoreShadowsSingleWindow = true
             guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
-            return PreviewImageValidation.previewImage(cg,size:logicalSize ?? window.frame.size)
+            return NSImage(cgImage:cg,size:logicalSize ?? window.frame.size)
         } catch { return nil }
     }
     func retain(_ ids: Set<WindowIdentity>) {
@@ -1130,6 +1211,8 @@ final class WindowService {
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
         for (key,request) in requests where !ids.contains(key.id) {
             requests[key] = nil
+            request.deadline?.cancel(); request.deadline = nil
+            request.task?.cancel()
             let waiters = request.waiters; request.waiters.removeAll()
             for waiter in waiters.values { waiter.resume(returning:nil) }
         }

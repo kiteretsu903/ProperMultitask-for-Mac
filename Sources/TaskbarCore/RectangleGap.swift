@@ -2,7 +2,7 @@ import Foundation
 import CoreFoundation
 
 /// Exact property-list value, including an absent key. Backups retain the user's type.
-public struct RectangleGapValue: Codable, Equatable {
+public struct RectangleGapValue: Codable, Equatable, Sendable {
     public var data: Data?
     public init(data: Data? = nil) { self.data = data }
     public init(number: Double) throws {
@@ -22,7 +22,7 @@ public struct RectangleGapValue: Codable, Equatable {
     }
 }
 
-public struct RectangleGapState: Codable {
+public struct RectangleGapState: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var original: RectangleGapValue
     public var lastApplied: RectangleGapValue
@@ -36,7 +36,9 @@ public struct RectangleGapState: Codable {
 public protocol RectangleGapPreferences {
     func read() throws -> RectangleGapValue
     func write(_ value: RectangleGapValue) throws
+    var mainScreenOnly: Bool { get }
 }
+public extension RectangleGapPreferences { var mainScreenOnly: Bool { false } }
 public protocol RectangleGapJournal {
     func load() throws -> RectangleGapState?
     func save(_ state: RectangleGapState) throws

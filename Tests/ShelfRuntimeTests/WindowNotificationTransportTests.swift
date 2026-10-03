@@ -43,7 +43,7 @@ final class WindowNotificationTransportTests: XCTestCase {
         let transport = WindowNotificationTransport(add: { _,_,_,_ in
             let index = calls.append("add")
             if index == 1 { entered.fulfill(); _ = release.wait(timeout:.now()+2) }
-            return index <= 4 ? .cannotComplete : .success
+            return index == 1 ? .cannotComplete : .success
         })
         let service = WindowService(notificationTransport:transport)
         defer { release.signal(); service.resetObservers() }
@@ -53,8 +53,40 @@ final class WindowNotificationTransportTests: XCTestCase {
         service.observeApplicationEarly(getpid())
         release.signal()
         try await Task.sleep(nanoseconds:650_000_000)
-        // Four old failures cannot retry or overwrite the four new successes.
-        XCTAssertEqual(calls.values.count,8)
+        // Only the old IPC already in progress may finish. Three queued old
+        // requests are cancelled, and cannot delay or retry over the replacement.
+        XCTAssertEqual(calls.values.count,5)
+    }
+
+    @MainActor func testCancelledBacklogDoesNotEnterAXBeforeReplacement() async throws {
+        var observer: AXObserver?
+        XCTAssertEqual(AXObserverCreate(getpid(), { _,_,_,_ in },&observer),.success)
+        let observerValue = try XCTUnwrap(observer)
+        let element = AXUIElementCreateApplication(getpid()), calls = Calls()
+        let entered = expectation(description:"first registration entered AX")
+        let replacement = expectation(description:"replacement passed retired backlog")
+        let release = DispatchSemaphore(value:0), lifetime = WindowNotificationLifetime()
+        defer { release.signal() }
+        let transport = WindowNotificationTransport(add: { _,_,name,_ in
+            let index = calls.append(name as String)
+            if index == 1 { entered.fulfill(); _ = release.wait(timeout:.now()+2) }
+            return .success
+        })
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        transport.register(observerValue,element:element,name:"current",context:context,lifetime:lifetime) { _ in }
+        await fulfillment(of:[entered],timeout:1)
+        // Closing/resetting a many-window app used to leave all of these queued
+        // IPCs ahead of the new observer, even though every result was stale.
+        for index in 0..<48 {
+            transport.register(observerValue,element:element,name:"retired-\(index)",context:context,lifetime:lifetime) { _ in
+                XCTFail("A retired queued registration should never complete")
+            }
+        }
+        lifetime.cancel()
+        transport.register(observerValue,element:element,name:"replacement",context:context) { _ in replacement.fulfill() }
+        release.signal()
+        await fulfillment(of:[replacement],timeout:1)
+        XCTAssertEqual(calls.values,["current","replacement"])
     }
 
     @MainActor func testRemovalStaysOffMainAndFollowsPendingAdd() async throws {

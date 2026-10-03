@@ -53,6 +53,27 @@ struct WindowServerEvidence {
     var onScreen: Bool?
 }
 
+enum WindowClosureValidation {
+    static func confirmedClosed(elements: [WindowIdentity:AXUIElement], present: Set<WindowIdentity>,
+                                runningPIDs: Set<Int32>, successfulPIDs: Set<Int32>, requestedPIDs: Set<Int32>?,
+                                readRole: (AXUIElement) -> AXError = { element in
+                                    var value: CFTypeRef?
+                                    return AXUIElementCopyAttributeValue(element,kAXRoleAttribute as CFString,&value)
+                                }) -> Set<WindowIdentity> {
+        var closed = Set<WindowIdentity>()
+        for (id,element) in elements {
+            // An unsuccessful enumeration cannot confirm closure. Check before
+            // IPC, otherwise one hung app costs another timeout per cached window.
+            guard !present.contains(id), runningPIDs.contains(id.pid), successfulPIDs.contains(id.pid),
+                  requestedPIDs?.contains(id.pid) ?? true else { continue }
+            // Invalid AX is stronger than server-list presence: AppKit may keep
+            // an ordered-out backing window after close. Other errors are unknown.
+            if readRole(element) == .invalidUIElement { closed.insert(id) }
+        }
+        return closed
+    }
+}
+
 struct WindowAdmission {
     private var admitted = Set<WindowIdentity>()
     private var deferred: [WindowIdentity:TimeInterval] = [:]

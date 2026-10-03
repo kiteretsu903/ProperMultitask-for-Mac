@@ -14,22 +14,56 @@ extension Settings {
     }
 }
 
-@MainActor struct ExcludedTaskbarApp: Identifiable {
+struct ExcludedTaskbarApp: Identifiable {
     let id: String
     let name: String
     let icon: NSImage?
-    init(id: String) {
-        self.id = id
+    init(id: String, name: String? = nil, icon: NSImage? = nil) {
+        self.id = id; self.name = name ?? id; self.icon = icon
+    }
+    static func load(_ id: String) -> Self {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:id) {
-            name = (FileManager.default.displayName(atPath:url.path) as NSString).deletingPathExtension
-            icon = NSWorkspace.shared.icon(forFile:url.path)
-        } else { name = id; icon = nil }
+            return Self(id: id,name: (FileManager.default.displayName(atPath:url.path) as NSString).deletingPathExtension,
+                        icon: NSWorkspace.shared.icon(forFile:url.path))
+        }
+        return Self(id: id)
+    }
+}
+
+/// SwiftUI may evaluate the list several times per status update. Path and icon
+/// lookups belong on a worker, with one active batch and the latest requested IDs.
+@MainActor final class ExcludedAppMetadataLoader {
+    private let queue = DispatchQueue(label: "app.mactaskbar.excluded-app-metadata",qos: .utility)
+    private let load: (String) -> ExcludedTaskbarApp
+    private var requested = Set<String>()
+    private var loading = false
+    private(set) var entries: [String:ExcludedTaskbarApp] = [:]
+    var changed: (() -> Void)?
+    init(load: @escaping (String) -> ExcludedTaskbarApp = ExcludedTaskbarApp.load) { self.load = load }
+    func request(_ ids: [String]) {
+        requested = Set(ids)
+        entries = entries.filter { requested.contains($0.key) }
+        guard !loading else { return }
+        let missing = requested.subtracting(entries.keys).sorted()
+        guard !missing.isEmpty else { return }
+        loading = true
+        let load = load
+        queue.async {
+            let loaded = missing.map(load)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                for entry in loaded where self.requested.contains(entry.id) { self.entries[entry.id] = entry }
+                self.loading = false
+                self.changed?()
+                self.request(Array(self.requested))
+            }
+        }
     }
 }
 
 extension SettingsPanelModel {
     var excludedApps: [ExcludedTaskbarApp] {
-        settings.excludedTaskbarApps.map { ExcludedTaskbarApp(id:$0) }
+        settings.excludedTaskbarApps.map { excludedAppMetadata.entries[$0] ?? ExcludedTaskbarApp(id:$0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func addExcludedApps(_ urls: [URL]) {
@@ -99,5 +133,6 @@ extension SettingsPanelModel {
                 Text(model.excludedAppError).font(.caption).foregroundStyle(.secondary)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
+        .onAppear { model.excludedAppMetadata.request(model.settings.excludedTaskbarApps) }
     }
 }

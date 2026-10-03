@@ -24,4 +24,27 @@ final class RefreshDiagnosticsTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 1000) { _ in trace.record("capture.completed") }
         XCTAssertEqual((trace.snapshot()["counts"] as? [String:Int])?["capture.completed"],1000)
     }
+    func testSlowTraceDestinationRetainsOneBoundedBufferAndAutomaticallyDrainsIt() async {
+        let entered = expectation(description: "First trace batch started")
+        let drained = expectation(description: "Pending trace batch drained without another flush")
+        let release = DispatchSemaphore(value: 0)
+        let trace = RefreshDiagnostics(url: URL(fileURLWithPath: "/unused-test-trace")) { rows,_ in
+            if rows.first?["sample"] as? Int == 0 {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now()+5),.success)
+            } else {
+                XCTAssertEqual(rows.count,512)
+                XCTAssertEqual(rows.first?["sample"] as? Int,489)
+                XCTAssertEqual(rows.last?["sample"] as? Int,1000)
+                drained.fulfill()
+            }
+        }
+        trace.record("sample",fields: ["sample":0]); trace.flush()
+        await fulfillment(of: [entered],timeout: 2)
+        for sample in 1...1000 { trace.record("sample",fields: ["sample":sample]); trace.flush() }
+        XCTAssertEqual(trace.snapshot()["bufferedTraceRows"] as? Int,512)
+        XCTAssertEqual(trace.snapshot()["droppedTraceRows"] as? Int,488)
+        release.signal()
+        await fulfillment(of: [drained],timeout: 2)
+    }
 }

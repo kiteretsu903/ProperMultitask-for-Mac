@@ -25,6 +25,19 @@ import TaskbarCore
     let shelf: ShelfPortal
     let shelfProof: Bool
     private let statusWriter = StatusSnapshotWriter()
+    private lazy var orderWriter: StateFileWriter<TaskbarOrder> = {
+        let url = orderURL
+        let writer = StateFileWriter<TaskbarOrder>(label: "app.mactaskbar.order-writer") { order in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
+            try JSONEncoder().encode(order).write(to: url,options: .atomic)
+        }
+        writer.onFailure = { [weak self] error in self?.notice = "Could not save taskbar order: \(error.localizedDescription)" }
+        return writer
+    }()
+    private lazy var journalWriter: StateFileWriter<RecoveryJournal> = {
+        let url = journalURL
+        return StateFileWriter(label: "app.mactaskbar.recovery-writer") { try $0.write(url) }
+    }()
     private var deferredFullscreenCheck = false
     private(set) lazy var motionWork: MotionWorkGate = {
         let gate = MotionWorkGate()
@@ -624,7 +637,7 @@ import TaskbarCore
                     parked[window.identity] = nil
                 }
             }
-            persistJournal()
+            journalWriter.submit(recoveryJournal)
         }
         if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
         snapshots.updateWindowStates(next)
@@ -696,10 +709,7 @@ import TaskbarCore
             .flatMap(\.windows).compactMap { byToken[$0] }
     }
     func persistWindowOrder() {
-        do {
-            let data = try JSONEncoder().encode(windowOrder)
-            try data.write(to: orderURL,options: .atomic)
-        } catch { notice = "Could not save taskbar order: \(error.localizedDescription)" }
+        orderWriter.submit(windowOrder)
     }
     func taskbarWindows(on display: DisplayState, space: UInt64?) -> [TrackedWindow] {
         let excluded = Set(settings.excludedTaskbarApps)
@@ -1266,7 +1276,7 @@ import TaskbarCore
                      },
                      canCreateWindow: { [weak self] w in
                          guard let self else { return false }
-                         return await withCheckedContinuation { c in self.service.canCreateWindow(w.identity) { c.resume(returning: $0) } }
+                         return await self.service.canCreateWindow(w.identity)
                      },
                      choose: { [weak self] w in self?.activateFromPreview(w) },
                      perform: { [weak self] w,action in Task { await self?.performPreviewAction(action,on: w) } })
@@ -1504,7 +1514,15 @@ import TaskbarCore
         let record = ParkedWindow(identity: window.identity,original: original,parked: target,
                                   displayID: display.id,spaces: window.spaces,title: window.title)
         parked[window.identity] = record
-        guard persistJournal() else { parked[window.identity] = nil; notice = "Could not save recovery information. Window left in place."; return }
+        guard await persistJournal() else { parked[window.identity] = nil; notice = "Could not save recovery information. Window left in place."; return }
+        // Saving can suspend for a slow disk. Recheck both the window and the
+        // display topology before acting on the geometry captured before it.
+        guard parked[window.identity] == record, displays.map(\.geometry) == geometry,
+              let afterSave = await liveFrame(window.identity), Geometry.approximatelyEqual(afterSave,original) else {
+            parked[window.identity] = nil; await persistJournal()
+            notice = "The window or display changed while saving recovery information. Window left in place."
+            return
+        }
         let cover = animation.cover(image: image,rect: original)
         let result = await move(window.identity,to: target,positionOnly: true)
         // Some applications accept AX writes, then asynchronously clamp or undo them.
@@ -1516,7 +1534,7 @@ import TaskbarCore
             var rolledBack = false
             if case let .success(actual) = rollback, Geometry.approximatelyEqual(actual,original) { parked[window.identity] = nil; rolledBack = true }
             animation.remove(cover)
-            let journalSaved = persistJournal()
+            let journalSaved = await persistJournal()
             if rolledBack && journalSaved {
                 let minimized = await action(window.identity,"minimize")
                 notice = minimized
@@ -1527,7 +1545,7 @@ import TaskbarCore
             }
             return
         }
-        parked[window.identity]?.parked = actual; persistJournal()
+        parked[window.identity]?.parked = actual; await persistJournal()
         if let i = windows.firstIndex(where: { $0.identity == window.identity }) { windows[i].frame = actual; windows[i].focused = false }
         // Give focus to another visible window; never hide or minimize siblings.
         if let next = windows.first(where: { $0.identity != window.identity && parked[$0.identity] == nil && !$0.minimized && !$0.appHidden &&
@@ -1556,7 +1574,7 @@ import TaskbarCore
         try? await Task.sleep(nanoseconds: 80_000_000)
         let verified = await liveFrame(id)
         if case .success = result, let actual = verified, Geometry.approximatelyEqual(actual,target) {
-            parked[id] = nil; persistJournal()
+            parked[id] = nil; await persistJournal()
             if let i = windows.firstIndex(where: { $0.identity == id }) { windows[i].frame = actual }
             if animated { _ = await action(id,"focus",feedbackRevision: feedback) }
         } else {
@@ -1576,9 +1594,21 @@ import TaskbarCore
         while busy { try? await Task.sleep(nanoseconds: 100_000_000) }
         await restoreAll()
     }
-    @discardableResult func persistJournal() -> Bool {
-        do { try RecoveryJournal(ownerPID: getpid(),windows: Array(parked.values)).write(journalURL); return true }
+    private var recoveryJournal: RecoveryJournal {
+        RecoveryJournal(ownerPID: getpid(),windows: parked.values.sorted { $0.identity.token < $1.identity.token })
+    }
+    @discardableResult func persistJournal() async -> Bool {
+        do { try await journalWriter.write(recoveryJournal); return true }
         catch { return false }
+    }
+    func flushPendingStateWrites() async {
+        // Final values follow any older queued snapshots. Normal termination
+        // must not exit while a reorder or recovery update is still in flight.
+        orderWriter.submit(windowOrder)
+        journalWriter.submit(recoveryJournal)
+        await orderWriter.flush()
+        await journalWriter.flush()
+        await rectangle.drain()
     }
     func writeStatus() {
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }

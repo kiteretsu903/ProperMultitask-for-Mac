@@ -48,6 +48,7 @@ enum SettingsPage: String, CaseIterable {
     let model: SettingsPanelModel
     private var presentingRectangleRestart = false
     private var openingRectangleGap: RectangleGapValue?
+    private var rectangleOpeningSession = 0
     private var pageSizes: [SettingsPage:NSSize] = [:]
     private var expansionHeights: [SettingsPage:[String:CGFloat]] = [:]
     private var sizedPage: SettingsPage?
@@ -119,8 +120,15 @@ enum SettingsPage: String, CaseIterable {
     }
     func show(page: SettingsPage? = nil) {
         if !window.isVisible {
-            controller.map { $0.rectangle.refresh($0) }
-            openingRectangleGap = controller?.rectangle.currentGap
+            rectangleOpeningSession += 1
+            let session = rectangleOpeningSession
+            openingRectangleGap = nil
+            if let c = controller {
+                c.rectangle.flush(c) { [weak self] snapshot in
+                    guard let self, self.rectangleOpeningSession == session else { return }
+                    self.openingRectangleGap = snapshot.currentGap
+                }
+            }
         }
         if let page { tabs.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of:page)! }
         updateStatus(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
@@ -145,28 +153,37 @@ enum SettingsPage: String, CaseIterable {
     private func confirmRectangleRestart(closeAfter: Bool) {
         guard !presentingRectangleRestart, window.attachedSheet == nil,
               let c = controller, !c.rectangle.restarting else { return }
-        c.rectangle.refresh(c)
-        updateStatus()
-        guard c.rectangle.needsRestart, c.rectangle.error.isEmpty,
-              !closeAfter || Self.shouldPromptForRectangleRestart(opening:openingRectangleGap,current:c.rectangle.currentGap) else {
-            if closeAfter { window.orderOut(nil) }
-            return
-        }
         presentingRectangleRestart = true
-        let alert = NSAlert()
-        alert.messageText = "Restart Rectangle to apply the gap?"
-        alert.informativeText = "Your updated gap is saved. Restart Rectangle to use it for new window arrangements."
-        alert.addButton(withTitle: "Restart Rectangle")
-        alert.addButton(withTitle: closeAfter ? "Later" : "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
+        Task { [weak self] in
             guard let self else { return }
-            self.presentingRectangleRestart = false
-            if response == .alertFirstButtonReturn {
-                c.rectangle.refresh(c)
-                guard c.rectangle.error.isEmpty else { self.updateStatus(); return }
-                if c.rectangle.needsRestart { c.rectangle.restart() }
+            let snapshot = await c.rectangle.flush(c)
+            self.updateStatus()
+            guard snapshot.error.isEmpty else {
+                self.presentingRectangleRestart = false
+                if closeAfter { self.window.orderOut(nil) }
+                return
             }
-            if closeAfter { self.window.orderOut(nil) }
+            guard c.rectangle.needsRestart,
+                  !closeAfter || Self.shouldPromptForRectangleRestart(opening:self.openingRectangleGap,current:snapshot.currentGap) else {
+                self.presentingRectangleRestart = false
+                if closeAfter { self.window.orderOut(nil) }
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Restart Rectangle to apply the gap?"
+            alert.informativeText = "Your updated gap is saved. Restart Rectangle to use it for new window arrangements."
+            alert.addButton(withTitle: "Restart Rectangle")
+            alert.addButton(withTitle: closeAfter ? "Later" : "Cancel")
+            alert.beginSheetModal(for: self.window) { [weak self] response in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.presentingRectangleRestart = false; self.updateStatus() }
+                    if response == .alertFirstButtonReturn {
+                        guard await c.rectangle.restart(c) else { return }
+                    }
+                    if closeAfter { self.window.orderOut(nil) }
+                }
+            }
         }
     }
     static func shouldPromptForRectangleRestart(opening: RectangleGapValue?, current: RectangleGapValue?) -> Bool {

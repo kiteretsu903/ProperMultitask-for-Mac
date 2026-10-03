@@ -752,13 +752,17 @@ enum ShelfReveal {
                                   final: NSRect, seed: NSRect, duration: TimeInterval) {
         let motion = softFocusMotion
         let times = (0...90).map { Double($0)/90 }
-        func frame(_ t: Double) -> NSRect {
-            ShelfSoftFocusMotion.frame(motion.value(at:t*duration),seed:seed,final:final)
-        }
-        func track(_ key: String, _ value: (Double) -> Any) -> CAKeyframeAnimation {
+        // Every track uses the same timeline. Evaluate the spring and geometry
+        // once per sample, rather than again for each foreground/plate track.
+        let progress = times.map { motion.value(at:$0*duration) }
+        let frames = progress.map { ShelfSoftFocusMotion.frame($0,seed:seed,final:final) }
+        let opacities = progress.map { motion.contentOpacity($0) }
+        let keyTimes = times.map { NSNumber(value:$0) }
+        let last = times.count-1
+        func track(_ key: String, _ value: (Int) -> Any) -> CAKeyframeAnimation {
             let animation = CAKeyframeAnimation(keyPath:key)
-            animation.keyTimes = times.map { NSNumber(value:$0) }
-            animation.values = times.map(value)
+            animation.keyTimes = keyTimes
+            animation.values = times.indices.map(value)
             animation.duration = duration; animation.calculationMode = .linear
             return animation
         }
@@ -775,47 +779,46 @@ enum ShelfReveal {
         }
         // Same 10 pt Gaussian radius and staged opacity as the accepted Pow
         // prototype, ported to AppKit so native controls remain native at rest.
-        func opacity(_ t: Double) -> Double { motion.contentOpacity(motion.value(at:t*duration)) }
-        content.opacity = Float(opacity(1))
-        var contentTracks: [CAAnimation] = [track("opacity") { opacity($0) }]
+        content.opacity = Float(opacities[last])
+        var contentTracks: [CAAnimation] = [track("opacity") { opacities[$0] }]
         if focusInstalled {
-            content.setValue(10*(1-opacity(1)),forKeyPath:Self.focusPath)
-            contentTracks.append(track(Self.focusPath) { 10*(1-opacity($0)) })
+            content.setValue(10*(1-opacities[last]),forKeyPath:Self.focusPath)
+            contentTracks.append(track(Self.focusPath) { 10*(1-opacities[$0]) })
         }
         content.add(group(contentTracks,duration:duration),forKey:"shelf-reveal")
-        let end = frame(1)
+        let end = frames[last]
         // Mask only the foreground. The native material rim/glow and shadow
         // stay unmasked during the entire motion and its final handoff.
         clipView.layer?.mask = nil
         outlineMask.anchorPoint = .zero; content.mask = outlineMask
-        func contentMaskOrigin(_ t: Double) -> NSPoint {
-            let f = frame(t)
+        func contentMaskOrigin(_ index: Int) -> NSPoint {
+            let f = frames[index]
             return NSPoint(x:f.minX-final.minX,y:f.minY-final.minY)
         }
         outlineMask.transform = CATransform3DIdentity; outlineMask.opacity = 1
-        outlineMask.position = contentMaskOrigin(1); outlineMask.bounds = CGRect(origin:.zero,size:end.size)
+        outlineMask.position = contentMaskOrigin(last); outlineMask.bounds = CGRect(origin:.zero,size:end.size)
         outlineMask.cornerRadius = 17+min(1,max(0,motion.to))
         outlineMask.add(group([
             track("position") { NSValue(point:contentMaskOrigin($0)) },
-            track("bounds") { NSValue(rect:NSRect(origin:.zero,size:frame($0).size)) },
-            track("cornerRadius") { 17+min(1,max(0,motion.value(at:$0*duration))) }
+            track("bounds") { NSValue(rect:NSRect(origin:.zero,size:frames[$0].size)) },
+            track("cornerRadius") { 17+min(1,max(0,progress[$0])) }
         ],duration:duration),forKey:"shelf-reveal")
         for layer in [revealPlate?.layer,softShadow].compactMap({ $0 }) {
             let plate = layer !== softShadow
-            func position(_ t: Double) -> NSPoint {
-                let f = frame(t)
+            func position(_ index: Int) -> NSPoint {
+                let f = frames[index]
                 return plate ? NSPoint(x:f.minX-final.minX,y:f.minY-final.minY) : f.origin
             }
-            func transform(_ t: Double) -> CATransform3D {
-                let f = frame(t)
+            func transform(_ index: Int) -> CATransform3D {
+                let f = frames[index]
                 return CATransform3DMakeScale(f.width/logicalSize.width,f.height/logicalSize.height,1)
             }
-            layer.anchorPoint = .zero; layer.position = position(1); layer.transform = transform(1)
+            layer.anchorPoint = .zero; layer.position = position(last); layer.transform = transform(last)
             layer.opacity = Float(min(1,max(0,motion.to*8)))
             layer.add(group([
                 track("position") { NSValue(point:position($0)) },
                 track("transform") { NSValue(caTransform3D:transform($0)) },
-                track("opacity") { min(1,max(0,motion.value(at:$0*duration)*8)) }
+                track("opacity") { min(1,max(0,progress[$0]*8)) }
             ],duration:duration),forKey:"shelf-reveal")
         }
     }

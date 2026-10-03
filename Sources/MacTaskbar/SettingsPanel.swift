@@ -11,9 +11,11 @@ import TaskbarCore
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
     @Published var excludedAppError = ""
+    let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
     init(settings: Settings, controller: TaskbarController? = nil) {
         self.settings = settings; self.controller = controller
+        excludedAppMetadata.changed = { [weak self] in self?.objectWillChange.send() }
     }
     func binding<Value>(_ key: ReferenceWritableKeyPath<Settings,Value>) -> Binding<Value> {
         Binding(get:{ self.settings[keyPath:key] },set:{ value in
@@ -82,6 +84,7 @@ import TaskbarCore
     }
     func refresh() {
         let s = settings
+        excludedAppMetadata.request(s.excludedTaskbarApps)
         let values: [String] = [
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",

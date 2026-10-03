@@ -3,6 +3,35 @@ import XCTest
 @testable import MacTaskbar
 
 final class UnifiedMaterialTests: XCTestCase {
+    @MainActor private final class AttachmentProbe: NSView {
+        var attachments = 0
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview(); attachments += 1
+        }
+    }
+
+    @MainActor func testRepeatedForegroundAttachmentKeepsNativeTreeAndOrder() throws {
+        _ = NSApplication.shared
+        let surface = MaterialSurface(frame: NSRect(x: 0,y: 0,width: 164,height: 32))
+        let first = AttachmentProbe(), second = AttachmentProbe()
+        surface.addContent(first); surface.addContent(second)
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass,.normal] {
+            surface.renderingMode = mode
+            let content = try XCTUnwrap(first.superview)
+            let order = content.subviews.map(ObjectIdentifier.init)
+            let firstAttachments = first.attachments, secondAttachments = second.attachments
+            for _ in 0..<25 {
+                surface.addContent(first)
+                XCTAssertEqual(content.subviews.map(ObjectIdentifier.init),order,
+                               "Reapplying content must not temporarily raise it above its siblings")
+                surface.addContent(second)
+            }
+            XCTAssertTrue(first.superview === content); XCTAssertTrue(second.superview === content)
+            XCTAssertEqual(first.attachments,firstAttachments)
+            XCTAssertEqual(second.attachments,secondAttachments)
+        }
+    }
+
     @MainActor func testDefaultAndLegacyTintMigration() {
         let suite = "app.mactaskbar.overlay-test."+UUID().uuidString
         let settings = Settings(suite: suite)

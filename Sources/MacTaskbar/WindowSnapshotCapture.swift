@@ -15,6 +15,14 @@ enum WindowSnapshotBackend: Equatable {
 /// the sample-buffer API because the new API fails on inactive fullscreen Spaces.
 enum WindowSnapshotCapture {
     private static let imageContext = CIContext(options:[.cacheIntermediates:false])
+    private static let imageQueue = DispatchQueue(label:"app.mactaskbar.snapshot-pixels",qos:.userInitiated)
+    /// Screenshot callbacks do not promise a particular executor. Decode and
+    /// inspect pixels on this worker before returning an image to the UI actor.
+    static func processImage(_ operation: @escaping () -> CGImage?) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            imageQueue.async { continuation.resume(returning:operation()) }
+        }
+    }
     static func capture(window: SCWindow, configuration: SCStreamConfiguration,
                         backend: WindowSnapshotBackend) async -> CGImage? {
         let filter = SCContentFilter(desktopIndependentWindow:window)
@@ -23,18 +31,23 @@ enum WindowSnapshotCapture {
             config.width = configuration.width; config.height = configuration.height
             config.showsCursor = false; config.ignoreShadows = true; config.dynamicRange = .sdr
             config.includeChildWindows = false
-            return await withCheckedContinuation { continuation in
+            let image: CGImage? = await withCheckedContinuation { continuation in
                 SCScreenshotManager.captureScreenshot(contentFilter:filter,configuration:config) { output,error in
                     continuation.resume(returning:error == nil ? output?.sdrImage : nil)
                 }
             }
-        }
-        guard backend == .sampleBuffer else { return nil }
-        return await withCheckedContinuation { continuation in
-            SCScreenshotManager.captureSampleBuffer(contentFilter:filter,configuration:configuration) { sample,error in
-                continuation.resume(returning:error == nil ? sample.flatMap(imageFromSampleBuffer) : nil)
+            return await processImage {
+                guard let image, PreviewImageValidation.hasVisiblePixels(image) else { return nil }
+                return image
             }
         }
+        guard backend == .sampleBuffer else { return nil }
+        let sample: CMSampleBuffer? = await withCheckedContinuation { continuation in
+            SCScreenshotManager.captureSampleBuffer(contentFilter:filter,configuration:configuration) { sample,error in
+                continuation.resume(returning:error == nil ? sample : nil)
+            }
+        }
+        return await processImage { sample.flatMap(imageFromSampleBuffer) }
     }
     static func imageFromSampleBuffer(_ sample: CMSampleBuffer) -> CGImage? {
         guard CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
@@ -99,7 +112,8 @@ final class WindowSnapshotProvider: @unchecked Sendable {
                 }
                 context.interpolationQuality = .high
                 context.draw(image,in:CGRect(origin:.zero,size:pixels))
-                continuation.resume(returning:context.makeImage())
+                let resized = context.makeImage()
+                continuation.resume(returning:resized.flatMap { PreviewImageValidation.hasVisiblePixels($0) ? $0 : nil })
             }
         }
     }

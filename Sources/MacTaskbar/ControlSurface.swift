@@ -24,7 +24,12 @@ final class SDROverlayView: NSView {
 final class MaterialSurface: NSView {
     private let blur = PassiveBlurView()
     private let content = SurfaceContentView()
-    func addContent(_ view: NSView) { content.addSubview(view) }
+    func addContent(_ view: NSView) {
+        // Hover/press updates revisit the same foreground views. Keep their
+        // existing attachment and order instead of re-adding the native tree.
+        guard view.superview !== content else { return }
+        content.addSubview(view)
+    }
     // Reparenting an active text field ends its field-editor/IME session.
     // Editable surfaces keep their content attached while the native backing changes.
     var preservesContentAttachment = false

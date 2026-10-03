@@ -5,6 +5,35 @@ import TaskbarCore
 @testable import MacTaskbar
 
 @MainActor final class ExcludedAppsTests: XCTestCase {
+    func testMetadataLoadsOffMainAndKeepsOnlyLatestRequestedApps() async {
+        let entered = expectation(description: "Slow app lookup started")
+        let latest = expectation(description: "Latest app metadata published")
+        let heartbeat = expectation(description: "Main loop remains responsive")
+        let release = DispatchSemaphore(value: 0)
+        let loader = ExcludedAppMetadataLoader { id in
+            XCTAssertFalse(Thread.isMainThread)
+            if id == "old" {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now()+5),.success)
+            }
+            return ExcludedTaskbarApp(id: id,name: "Resolved "+id)
+        }
+        loader.changed = { if loader.entries["new"] != nil { latest.fulfill() } }
+        loader.request(["old"])
+        await fulfillment(of: [entered],timeout: 2)
+        for _ in 0..<1000 { loader.request(["new"]) }
+        DispatchQueue.main.async { heartbeat.fulfill() }
+        await fulfillment(of: [heartbeat],timeout: 1)
+        XCTAssertTrue(loader.entries.isEmpty)
+        release.signal()
+        await fulfillment(of: [latest],timeout: 2)
+        XCTAssertEqual(Set(loader.entries.keys),["new"])
+        XCTAssertEqual(loader.entries["new"]?.name,"Resolved new")
+        loader.changed = nil
+        loader.request([])
+        XCTAssertTrue(loader.entries.isEmpty)
+    }
+
     func testAppPickerModelDeduplicatesPersistsAndRejectsInvalidBundles() throws {
         let suite = "app.mactaskbar.exclusions."+UUID().uuidString
         let settings = Settings(suite:suite), model = SettingsPanelModel(settings:settings)

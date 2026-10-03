@@ -12,7 +12,9 @@ final class RefreshDiagnostics: @unchecked Sendable {
     private var dropped = 0
     private var writing = false
     private let url: URL?
-    init(url: URL? = nil) {
+    private let writeRows: ([[String:Any]],URL) -> Void
+    init(url: URL? = nil, writeRows: (([[String:Any]],URL) -> Void)? = nil) {
+        self.writeRows = writeRows ?? Self.appendRows
         let args = ProcessInfo.processInfo.arguments
         if let url { self.url = url }
         else if let index = args.firstIndex(of: "--refresh-trace"), index+1 < args.count {
@@ -45,16 +47,11 @@ final class RefreshDiagnostics: @unchecked Sendable {
         if let url, !writing, !rows.isEmpty {
             let batch = rows; rows.removeAll(keepingCapacity: true); writing = true
             writer.async {
-                defer { self.lock.lock(); self.writing = false; self.lock.unlock() }
-                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
-                if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path,contents: nil) }
-                guard let file = try? FileHandle(forWritingTo: url) else { return }
-                defer { try? file.close() }
-                _ = try? file.seekToEnd()
-                for row in batch {
-                    guard var data = try? JSONSerialization.data(withJSONObject: row,options: [.sortedKeys]) else { continue }
-                    data.append(10); try? file.write(contentsOf: data)
-                }
+                self.writeRows(batch,url)
+                self.lock.lock(); self.writing = false; self.lock.unlock()
+                // Flushes received during disk I/O leave at most one bounded
+                // buffer. Drain it even when no later UI update arrives.
+                self.flush()
             }
         }
         lock.unlock()
@@ -63,6 +60,17 @@ final class RefreshDiagnostics: @unchecked Sendable {
             // A previous batch may have been writing when this call started.
             flush()
             writer.sync {}
+        }
+    }
+    private static func appendRows(_ rows: [[String:Any]], to url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path,contents: nil) }
+        guard let file = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? file.close() }
+        _ = try? file.seekToEnd()
+        for row in rows {
+            guard var data = try? JSONSerialization.data(withJSONObject: row,options: [.sortedKeys]) else { continue }
+            data.append(10); try? file.write(contentsOf: data)
         }
     }
 }

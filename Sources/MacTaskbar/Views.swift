@@ -3,7 +3,9 @@ import TaskbarCore
 
 final class TaskButton: NSButton, NSDraggingSource {
     static let reorderType = NSPasteboard.PasteboardType("app.mactaskbar.window-order")
-    var reorderItem: LayoutItem?
+    var reorderItem: LayoutItem? {
+        didSet { if oldValue != reorderItem { cancelPointerPress() } }
+    }
     var groupsReorderPreview = true
     private(set) var draggedItem: LayoutItem?
     var reorderStarted: (() -> Void)?
@@ -24,7 +26,11 @@ final class TaskButton: NSButton, NSDraggingSource {
     var roundedSquare = false
     var fillsControlWithIcon = false
     var isLaunchpadGrid = false
-    private var launchpadPressActive = false
+    private struct PointerPress {
+        let origin: NSPoint
+        let reorderItem: LayoutItem?
+    }
+    private var pointerPress: PointerPress?
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
@@ -99,49 +105,12 @@ final class TaskButton: NSButton, NSDraggingSource {
     }
     @objc private func invoke() { clicked?() }
     override func mouseDown(with event: NSEvent) {
-        guard (window as? BarPanel)?.isSettlingLayout != true else { return }
-        if isLaunchpadGrid && reorderItem == nil {
-            // NSButton's synchronous tracking loop stalls main-queue work and
-            // display-link delivery while the next toggle is held. Let the
-            // normal event loop deliver the drag/up instead, preserving release
-            // activation and leaving capsule drag/reorder behavior unchanged.
-            guard isEnabled else { return }
-            launchpadPressActive = true
-            highlight(true)
-            return
-        }
-        guard reorderItem != nil else { super.mouseDown(with: event); return }
-        // NSButton normally consumes mouseDragged in its own tracking loop.
-        // Keep ordinary click-on-release semantics until a deliberate movement.
-        let origin = event.locationInWindow
+        guard isEnabled, (window as? BarPanel)?.isSettlingLayout != true else { return }
+        // A held press must return to the normal event loop so inventory work,
+        // display links and animation completions can continue. The same path
+        // handles capsules and utility buttons, with activation still on release.
+        pointerPress = PointerPress(origin: event.locationInWindow,reorderItem: reorderItem)
         highlight(true)
-        defer { highlight(false) }
-        while let next = NSApp.nextEvent(matching: [.leftMouseDragged,.leftMouseUp],
-                                          until: .distantFuture,inMode: .eventTracking,dequeue: true) {
-            let inside = bounds.contains(convert(next.locationInWindow,from: nil))
-            if next.type == .leftMouseUp {
-                if inside { clicked?() }
-                return
-            }
-            highlight(inside)
-            if hypot(next.locationInWindow.x-origin.x,next.locationInWindow.y-origin.y) >= 5 {
-                guard let item = reorderItem else { return }
-                draggedItem = item
-                highlight(false); hovered = false; controlSurface?.update(button: self)
-                reorderStarted?()
-                let pasteboardItem = NSPasteboardItem()
-                pasteboardItem.setString(item.app,forType: Self.reorderType)
-                let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-                prepareReorderPreviews(app: item.app)
-                let preview = singleReorderPreview!
-                draggingItem.setDraggingFrame(preview.frame,contents: preview.image)
-                let session = beginDraggingSession(with: [draggingItem],event: next,source: self)
-                reorderSession = session
-                session.draggingFormation = .none
-                session.animatesToStartingPositionsOnCancelOrFail = true
-                return
-            }
-        }
     }
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? .move : []
@@ -203,23 +172,41 @@ final class TaskButton: NSButton, NSDraggingSource {
         return offset
     }
     override func mouseDragged(with event: NSEvent) {
-        guard launchpadPressActive else { super.mouseDragged(with:event); return }
-        highlight(isEnabled && bounds.contains(convert(event.locationInWindow,from:nil)))
+        guard let press = pointerPress else { return }
+        guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { cancelPointerPress(); return }
+        highlight(bounds.contains(convert(event.locationInWindow,from:nil)))
+        guard let item = press.reorderItem,
+              hypot(event.locationInWindow.x-press.origin.x,event.locationInWindow.y-press.origin.y) >= 5 else { return }
+        // Consume the press before handing over to AppKit. The drag's eventual
+        // mouse-up cannot also activate the window, including a cancelled drag.
+        pointerPress = nil; draggedItem = item
+        highlight(false); hovered = false; controlSurface?.update(button: self)
+        reorderStarted?()
+        guard window != nil, !isHiddenOrHasHiddenAncestor, reorderItem == item else {
+            draggedItem = nil; reorderEnded?(); return
+        }
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(item.app,forType: Self.reorderType)
+        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+        prepareReorderPreviews(app: item.app)
+        let preview = singleReorderPreview!
+        draggingItem.setDraggingFrame(preview.frame,contents: preview.image)
+        let session = beginDraggingSession(with: [draggingItem],event: event,source: self)
+        reorderSession = session
+        session.draggingFormation = .none
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
     override func mouseUp(with event: NSEvent) {
-        guard launchpadPressActive else {
-            if !isLaunchpadGrid { super.mouseUp(with:event) }
-            return
-        }
-        launchpadPressActive = false
-        let activate = isEnabled && window != nil && !isHidden &&
+        guard pointerPress != nil else { return }
+        pointerPress = nil
+        let activate = isEnabled && window != nil && !isHiddenOrHasHiddenAncestor &&
             bounds.contains(convert(event.locationInWindow,from:nil))
         highlight(false)
         if activate { clicked?() }
     }
-    private func cancelLaunchpadPress() {
-        guard launchpadPressActive else { return }
-        launchpadPressActive = false
+    private func cancelPointerPress() {
+        guard pointerPress != nil else { return }
+        pointerPress = nil
         highlight(false)
     }
     override func updateTrackingAreas() {
@@ -256,7 +243,8 @@ final class TaskButton: NSButton, NSDraggingSource {
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { endFileDrag(); cancelLaunchpadPress() }
+        if newWindow == nil { endFileDrag() }
+        if newWindow !== window { cancelPointerPress() }
         super.viewWillMove(toWindow: newWindow)
     }
     func endFileDrag() {

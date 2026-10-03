@@ -30,7 +30,7 @@ import ApplicationServices
         // desktops. Bound AX work so a hung target cannot delay click feedback.
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element,0.015)
-        let focused = AX.element(element,kAXFocusedWindowAttribute).flatMap { PrivateWindowAPI.shared.id($0) }
+        let focused = AX.element(element,kAXFocusedWindowAttribute,timeout:0.015).flatMap { PrivateWindowAPI.shared.id($0) }
         return requiresSwitch(active:active,memberships:memberships,preferred:focused)
     }
     // Match taskbar admission: macOS 27 also reports menu-bar backing surfaces

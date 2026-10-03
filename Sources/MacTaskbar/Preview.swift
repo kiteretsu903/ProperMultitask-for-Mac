@@ -357,6 +357,7 @@ private final class PreviewChrome: NSView {
     private(set) var isSwitching = false
     private var displayID: UInt32?
     private var refreshTasks: [Task<Void,Never>] = []
+    private var newWindowQueries: [Int32:Task<Bool,Never>] = [:]
     private var preparation: Task<Void,Never>?
     private var preparationID = UUID()
     private var preparationDisplay: UInt32?
@@ -408,6 +409,10 @@ private final class PreviewChrome: NSView {
     private func cancelMotion(_ panel: NSPanel) {
         motions.removeValue(forKey: panel.windowNumber)?.cancel()
     }
+    private func cancelRefreshTasks() {
+        refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
+        newWindowQueries.values.forEach { $0.cancel() }; newWindowQueries.removeAll()
+    }
     private func animate(_ panel: NSPanel, to frame: NSRect, alpha: CGFloat, duration: Double,
                          opening: Bool, completion: @escaping () -> Void) {
         cancelMotion(panel)
@@ -422,7 +427,7 @@ private final class PreviewChrome: NSView {
         if !(id.map { fullSize.isActivating($0) } ?? false) { fullSize.reset(animated:animated) }
         fullHoverCard = nil
         cancelPreparation()
-        refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
+        cancelRefreshTasks()
         generation = UUID(); isPresenting = false; isSwitching = false
         if !animated {
             retiring.forEach { cancelMotion($0); $0.orderOut(nil) }
@@ -527,7 +532,7 @@ private final class PreviewChrome: NSView {
         guard !windows.isEmpty else { hide(); return }
         let existing = displayID == destinationID ? panel : nil
         if let existing {
-            refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
+            cancelRefreshTasks()
             cancelMotion(existing); generation = UUID(); cards = []
             isPresenting = false; isSwitching = false
         } else {
@@ -558,7 +563,6 @@ private final class PreviewChrome: NSView {
         scroll.scrollerStyle = .overlay
         let viewportInset = CGFloat(PreviewLayout.chromeInset)
         let document = NSView(frame: NSRect(x: 0,y: 0,width: width-2*viewportInset,height: layout.size.height-2*viewportInset))
-        var newWindowQueries: [Int32:Task<Bool,Never>] = [:]
         for (i,window) in windows.enumerated() {
             let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
@@ -586,14 +590,17 @@ private final class PreviewChrome: NSView {
                 if let image { card.image.image = image }
                 card.badge.isHidden = card.image.image != nil
             })
-            let query = newWindowQueries[window.identity.pid] ?? Task { await canCreateWindow(window) }
+            let query = newWindowQueries[window.identity.pid] ?? Task {
+                guard !Task.isCancelled else { return false }
+                return await canCreateWindow(window)
+            }
             newWindowQueries[window.identity.pid] = query
-            Task { [weak self,weak card] in
+            refreshTasks.append(Task { [weak self,weak card] in
                 let available = await query.value
-                guard self?.generation == token, let card else { return }
+                guard !Task.isCancelled, self?.generation == token, let card else { return }
                 card.actions.newWindow.isEnabled = available
                 card.actions.newWindow.toolTip = available ? "New window in \(window.appName)" : "This app does not expose an available New Window command."
-            }
+            })
         }
         scroll.documentView = document
         scroll.contentView.scroll(to: NSPoint(x: 0,y: max(0,document.bounds.height-scroll.contentView.bounds.height)))

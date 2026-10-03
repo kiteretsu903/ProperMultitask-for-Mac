@@ -8,9 +8,13 @@ struct ShelfSoftFocusMotion {
     let from: Double
     let to: Double
     let velocity: Double
-    var fast = false
-    private var springDuration: TimeInterval {
-        max(0.12, Self.spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
+    let fast: Bool
+    private let springDuration: TimeInterval
+    init(from: Double, to: Double, velocity: Double, fast: Bool = false) {
+        self.from = from; self.to = to; self.velocity = velocity; self.fast = fast
+        // Retargeting changes this duration, sampling the same motion does not.
+        // Solve once before preparing the compositor tracks or display callbacks.
+        springDuration = max(0.12, Self.spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
     }
     var duration: TimeInterval { springDuration / (fast ? 1.3 : 1) }
     // Retain the original launch/arrival rate, concentrate the extra speed in
@@ -33,7 +37,9 @@ struct ShelfSoftFocusMotion {
         return from+Self.spring.value(target:to-from,initialVelocity:velocity,time:clock(at:time).time)
     }
     func velocity(at time: TimeInterval) -> Double {
-        time >= duration ? 0 : Self.spring.velocity(target:to-from,initialVelocity:velocity,time:clock(at:time).time)*clock(at:time).rate
+        guard time < duration else { return 0 }
+        let sample = clock(at:time)
+        return Self.spring.velocity(target:to-from,initialVelocity:velocity,time:sample.time)*sample.rate
     }
     static func contentOpacity(_ progress: Double) -> Double {
         min(1,max(0,(progress-0.62)/0.36))

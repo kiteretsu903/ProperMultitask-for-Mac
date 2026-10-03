@@ -78,6 +78,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.stopInventoryRefresh()
             while controller.busy { try? await Task.sleep(nanoseconds: 100_000_000) }
             await controller.restoreAll()
+            await controller.flushPendingStateWrites()
             controller.animation.removeAll()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

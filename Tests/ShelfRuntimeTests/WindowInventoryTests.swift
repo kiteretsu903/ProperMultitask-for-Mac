@@ -15,6 +15,29 @@ final class WindowInventoryTests: XCTestCase {
         WindowScan(windows: windows,successfulPIDs: [42],runningPIDs: [42],activeSpaces: [:],confirmedClosed: [],
                    serverWindowIDs: server,fullscreenSurfaces: [],frontPID: nil,presentingPID: nil)
     }
+    func testFailedEnumerationDoesNotProbeEveryCachedWindowForClosure() {
+        let element = AXUIElementCreateApplication(getpid())
+        let elements = Dictionary(uniqueKeysWithValues:(1...80).map { (window(UInt32($0)).identity,element) })
+        var calls = 0
+        let closed = WindowClosureValidation.confirmedClosed(elements:elements,present:[],runningPIDs:[42],
+            successfulPIDs:[],requestedPIDs:nil) { _ in calls += 1; return .cannotComplete }
+        XCTAssertTrue(closed.isEmpty)
+        XCTAssertEqual(calls,0,"An inconclusive app scan must not amplify its timeout by the number of cached windows")
+    }
+    func testClosureProbeRequiresSuccessfulScopedEnumerationAndInvalidElement() {
+        let missing = window(1).identity, present = window(2).identity
+        let foreign = WindowIdentity(pid:43,launched:1,windowID:3)
+        let element = AXUIElementCreateApplication(getpid())
+        let elements = [missing:element,present:element,foreign:element]
+        var calls = 0
+        let closed = WindowClosureValidation.confirmedClosed(elements:elements,present:[present],runningPIDs:[42,43],
+            successfulPIDs:[42,43],requestedPIDs:[42]) { _ in calls += 1; return .invalidUIElement }
+        XCTAssertEqual(closed,[missing])
+        XCTAssertEqual(calls,1)
+        let unknown = WindowClosureValidation.confirmedClosed(elements:elements,present:[present],runningPIDs:[42,43],
+            successfulPIDs:[42,43],requestedPIDs:[42]) { _ in .cannotComplete }
+        XCTAssertTrue(unknown.isEmpty,"A timeout is never proof of closure")
+    }
     func testLateLaunchDateAndTemporaryMetadataFailureNeverChangeIdentity() {
         var cache = ProcessIdentityCache()
         XCTAssertEqual(cache.resolve(pid: 42,launchDate: nil,kernel: 10),10)

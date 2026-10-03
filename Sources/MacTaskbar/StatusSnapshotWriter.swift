@@ -1,7 +1,7 @@
 import Foundation
 
 /// Diagnostic snapshots are disposable. The recovery journal deliberately does not use
-/// this writer: journal writes must still succeed synchronously before moving a window.
+/// this writer: journal writes must be awaited successfully before moving a window.
 final class StatusSnapshotWriter: @unchecked Sendable {
     // Callers hand over freshly assembled JSON value trees, never mutable AppKit objects.
     private struct Snapshot { let object: [String:Any]; let url: URL }
