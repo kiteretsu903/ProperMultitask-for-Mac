@@ -438,8 +438,10 @@ final class ControlSurface: NSView {
         let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
         selectionTintVisible = button.selected && !button.parked && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
         let selection = selectionTintVisible ? style.selectionColor.withAlphaComponent(style.selectionStrength) : nil
-        let customContour = !button.text.isEmpty && !button.isLaunchpadGrid && !button.fillsControlWithIcon
-        let reference = customContour ? bounds.height * (edgeIcon ? 1 : 0.75) : nil
+        // The tucked contour is exclusive to fill icons. Padded icons keep
+        // the accepted outward-parallel ConcentricCapsule boundary.
+        let customContour = edgeIcon && !button.fillsControlWithIcon
+        let reference = customContour ? bounds.height : nil
         let leadingInset = customContour && edgeIcon ? 0.5/style.size.scale : 0
         if let reference {
             let mask = CAShapeLayer()

@@ -22,7 +22,7 @@ import TaskbarCore
         XCTAssertGreaterThan(model.revision,revision)
         XCTAssertEqual(s.style.tintColor.alphaComponent,0.37,accuracy:0.001)
         XCTAssertEqual(s.style.appearance?.name,.aqua)
-        XCTAssertEqual(s.shelfAnimation,.scale)
+        XCTAssertEqual(s.shelfAnimation,.softFocusFast)
         model.binding(\Settings.theme).wrappedValue = "black"
         XCTAssertEqual(s.style.appearance?.name,.darkAqua); XCTAssertTrue(s.style.dark)
         model.binding(\Settings.theme).wrappedValue = "white"

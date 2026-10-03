@@ -8,15 +8,32 @@ struct ShelfSoftFocusMotion {
     let from: Double
     let to: Double
     let velocity: Double
-    var duration: TimeInterval {
+    var fast = false
+    private var springDuration: TimeInterval {
         max(0.12, Self.spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
+    }
+    var duration: TimeInterval { springDuration / (fast ? 1.3 : 1) }
+    // Retain the original launch/arrival rate, concentrate the extra speed in
+    // the middle, and keep clock acceleration zero at both endpoints. This is
+    // not uniform playback scaling. The original Soft Focus is unchanged.
+    private func clock(at time: TimeInterval) -> (time: Double, rate: Double) {
+        guard fast else { return (max(0,time),1) }
+        let u = min(1,max(0,time/duration))
+        let amount = 1-1/1.3, angle = 2*Double.pi*u
+        return (springDuration*(u-amount*sin(angle)/(2*Double.pi)),
+                1.3*(1-amount*cos(angle)))
+    }
+    func contentOpacity(_ progress: Double) -> Double {
+        guard fast else { return Self.contentOpacity(progress) }
+        let p = min(1,max(0,(progress-0.60)/0.39))
+        return p*p*(3-2*p)
     }
     func value(at time: TimeInterval) -> Double {
         if time >= duration { return to }
-        return from+Self.spring.value(target:to-from,initialVelocity:velocity,time:max(0,time))
+        return from+Self.spring.value(target:to-from,initialVelocity:velocity,time:clock(at:time).time)
     }
     func velocity(at time: TimeInterval) -> Double {
-        time >= duration ? 0 : Self.spring.velocity(target:to-from,initialVelocity:velocity,time:max(0,time))
+        time >= duration ? 0 : Self.spring.velocity(target:to-from,initialVelocity:velocity,time:clock(at:time).time)*clock(at:time).rate
     }
     static func contentOpacity(_ progress: Double) -> Double {
         min(1,max(0,(progress-0.62)/0.36))

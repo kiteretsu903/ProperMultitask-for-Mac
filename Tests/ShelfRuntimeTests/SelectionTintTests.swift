@@ -98,6 +98,30 @@ import TaskbarCore
         }
     }
 
+    func testPaddedCapsulesKeepAcceptedConcentricContourAfterFillToggle() throws {
+        _ = NSApplication.shared
+        let button = TaskButton(); button.frame = NSRect(x:0,y:0,width:180,height:32)
+        button.text = "Padded icon"; button.icon = NSWorkspace.shared.icon(forFile:"/System/Applications/Notes.app")
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            var style = TaskbarStyle(layout:.floating,renderingMode:mode)
+            for fill in [false,true,false] {
+                style.edgeToEdgeAppIcons = fill; button.applyStyle(style)
+                let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+                let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
+                let mask = try XCTUnwrap(material.overlay.layer?.mask as? CAShapeLayer)
+                if fill {
+                    XCTAssertEqual(mask.path,TaskbarCapsuleContour.path(in:surface.bounds,reference:surface.bounds.height,leadingInset:0.5/style.size.scale))
+                    XCTAssertEqual(mask.lineWidth,1)
+                } else {
+                    let shape = ConcentricCapsule.geometry(in:surface.bounds,artworkFraction:ConcentricCapsule.paddedArtworkFraction)
+                    XCTAssertEqual(mask.path,shape.path)
+                    XCTAssertEqual(mask.lineWidth,shape.padding*2,accuracy:0.000001)
+                    XCTAssertEqual(mask.lineJoin,.round)
+                }
+            }
+        }
+    }
+
     func testLeadingMaterialInsetKeepsTrailingCurveAndOriginalSize() {
         let rect = CGRect(x:0,y:0,width:164,height:32)
         let original = TaskbarCapsuleContour.path(in:rect,reference:32,leadingInset:0)

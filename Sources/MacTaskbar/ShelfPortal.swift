@@ -586,15 +586,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let epoch = intent.presentationEpoch, to = intent.wantsVisible ? 1.0 : 0.0
         let previousFocus = softFocusPlayback
         let focusTime = previousFocus.map { CACurrentMediaTime()-$0.start } ?? 0
-        let from = animation == .softFocus ? (previousFocus?.motion.value(at:focusTime) ?? revealProgress) : revealProgress
+        let from = animation.usesSoftFocus ? (previousFocus?.motion.value(at:focusTime) ?? revealProgress) : revealProgress
         let focusVelocity = previousFocus?.motion.velocity(at:focusTime) ?? 0
         softFocusPlayback = nil
         if genieEnabled { animateGenie(epoch:epoch,opening:to > 0); return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
         if revealHost?.isRevealing != true && (reduced || revealHost?.keepsFlatSurface != true) { applyReveal(reduced: reduced) }
-        let flatScale = animation == .scale, softFocus = animation == .softFocus
-        let focusMotion = ShelfSoftFocusMotion(from:from,to:to,velocity:focusVelocity)
+        let flatScale = animation == .scale, softFocus = animation.usesSoftFocus
+        let focusMotion = ShelfSoftFocusMotion(from:from,to:to,velocity:focusVelocity,fast:animation == .softFocusFast)
         revealHost?.revealStyle = softFocus ? .softFocus : (flatScale ? .flatScale : .compositorTilt)
         revealHost?.softFocusMotion = focusMotion
         let duration = reduced ? 0.10 : softFocus ? focusMotion.duration : max(0.08 / 1.2,flatScale

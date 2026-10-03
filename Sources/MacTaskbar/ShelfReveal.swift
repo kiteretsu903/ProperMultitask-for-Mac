@@ -332,8 +332,8 @@ enum ShelfReveal {
         plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
         plate.material = canvas.material.material
         plate.renderingMode = canvas.material.renderingMode
-        plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
-        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
+        plate.setShape(radius:canvas.usesLiquidGlass || revealStyle == .softFocus ? 18 : 0)
+        clipView.layer?.mask = canvas.usesLiquidGlass || revealStyle == .softFocus ? nil : outlineMask
         plate.setBackdropVisible(!canvas.material.isHidden)
         plate.tintColor = canvas.material.isHidden
             ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
@@ -629,7 +629,7 @@ enum ShelfReveal {
             }
             // Normal relies on the moving mask. Glass needs its own native
             // curved edge so the settled corner includes the system highlight.
-            plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
+            plate.setShape(radius:canvas.usesLiquidGlass || revealStyle == .softFocus ? 18 : 0)
             plate.layer?.shouldRasterize = false
             // These siblings stay flat; their common parent owns perspective.
             // The native backdrop must remain behind the cached artwork.
@@ -775,7 +775,7 @@ enum ShelfReveal {
         }
         // Same 10 pt Gaussian radius and staged opacity as the accepted Pow
         // prototype, ported to AppKit so native controls remain native at rest.
-        func opacity(_ t: Double) -> Double { ShelfSoftFocusMotion.contentOpacity(motion.value(at:t*duration)) }
+        func opacity(_ t: Double) -> Double { motion.contentOpacity(motion.value(at:t*duration)) }
         content.opacity = Float(opacity(1))
         var contentTracks: [CAAnimation] = [track("opacity") { opacity($0) }]
         if focusInstalled {
@@ -784,12 +784,19 @@ enum ShelfReveal {
         }
         content.add(group(contentTracks,duration:duration),forKey:"shelf-reveal")
         let end = frame(1)
-        outlineMask.anchorPoint = .zero; clipView.layer?.mask = outlineMask
+        // Mask only the foreground. The native material rim/glow and shadow
+        // stay unmasked during the entire motion and its final handoff.
+        clipView.layer?.mask = nil
+        outlineMask.anchorPoint = .zero; content.mask = outlineMask
+        func contentMaskOrigin(_ t: Double) -> NSPoint {
+            let f = frame(t)
+            return NSPoint(x:f.minX-final.minX,y:f.minY-final.minY)
+        }
         outlineMask.transform = CATransform3DIdentity; outlineMask.opacity = 1
-        outlineMask.position = end.origin; outlineMask.bounds = CGRect(origin:.zero,size:end.size)
+        outlineMask.position = contentMaskOrigin(1); outlineMask.bounds = CGRect(origin:.zero,size:end.size)
         outlineMask.cornerRadius = 17+min(1,max(0,motion.to))
         outlineMask.add(group([
-            track("position") { NSValue(point:frame($0).origin) },
+            track("position") { NSValue(point:contentMaskOrigin($0)) },
             track("bounds") { NSValue(rect:NSRect(origin:.zero,size:frame($0).size)) },
             track("cornerRadius") { 17+min(1,max(0,motion.value(at:$0*duration))) }
         ],duration:duration),forKey:"shelf-reveal")

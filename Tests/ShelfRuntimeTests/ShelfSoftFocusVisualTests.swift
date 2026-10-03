@@ -51,25 +51,39 @@ final class ShelfSoftFocusVisualTests: XCTestCase {
         config.minimumFrameInterval = CMTime(value:1,timescale:60)
         config.showsCursor = false; config.colorSpaceName = CGColorSpace.sRGB
         let final = NSRect(x:80,y:50,width:800,height:600), seed = NSRect(x:460,y:704,width:40,height:34)
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+        for (mode,fast) in [SurfaceRenderingMode.normal,.liquidGlass].flatMap({ mode in
+            [false,true].map { (mode,$0) }
+        }) {
             host.present(final); canvas.style(.init(renderingMode:mode),appearance:.dark)
             canvas.layoutSubtreeIfNeeded(); host.setHeaderVisible(true)
             let recording = SCRecordingOutputConfiguration()
-            recording.outputURL = directory.appendingPathComponent(mode.rawValue+".mp4")
+            let name = mode.rawValue+(fast ? "-fast" : "-standard")
+            recording.outputURL = directory.appendingPathComponent(name+".mp4")
             XCTAssertFalse(FileManager.default.fileExists(atPath:recording.outputURL.path))
             recording.videoCodecType = .h264; recording.outputFileType = .mp4
             let delegate = SoftFocusRecordingDelegate()
             let stream = SCStream(filter:SCContentFilter(display:display,excludingWindows:[]),configuration:config,delegate:nil)
             try stream.addRecordingOutput(SCRecordingOutput(configuration:recording,delegate:delegate))
             try await stream.startCapture()
+            for _ in 0..<50 {
+                if delegate.started != nil { break }
+                try await Task.sleep(for:.milliseconds(10))
+            }
+            let recordingStart = try XCTUnwrap(delegate.started)
+            var markers: [[String:Any]] = []
             for open in [false,true,false,true] {
-                host.softFocusMotion = .init(from:open ? 0:1,to:open ? 1:0,velocity:0)
+                host.softFocusMotion = .init(from:open ? 0:1,to:open ? 1:0,velocity:0,fast:fast)
                 let duration = host.softFocusMotion.duration
+                let began = CACurrentMediaTime()
                 host.animate(from:open ? seed:final,to:open ? final:seed,fromOpacity:open ? 0:1,toOpacity:open ? 1:0,
                              duration:duration,destination:final,origin:seed)
                 CATransaction.flush()
-                try await Task.sleep(for:.seconds(duration+0.12))
+                try await Task.sleep(for:.seconds(duration))
+                let handoff = CACurrentMediaTime()
                 if open { XCTAssertTrue(host.settleFlatReveal()) }
+                CATransaction.flush()
+                markers.append(["opening":open,"begin":began-recordingStart,"duration":duration,"handoff":handoff-recordingStart])
+                try await Task.sleep(for:.milliseconds(250))
             }
             try await stream.stopCapture()
             for _ in 0..<30 {
@@ -77,14 +91,18 @@ final class ShelfSoftFocusVisualTests: XCTestCase {
                 try await Task.sleep(for:.milliseconds(100))
             }
             XCTAssertTrue(delegate.finished); XCTAssertNil(delegate.failure)
+            try JSONSerialization.data(withJSONObject:markers,options:[.prettyPrinted,.sortedKeys])
+                .write(to:directory.appendingPathComponent(name+".json"))
             host.cancelReveal()
         }
     }
 }
 
 @available(macOS 15.0, *) private final class SoftFocusRecordingDelegate: NSObject, SCRecordingOutputDelegate {
+    var started: TimeInterval?
     var finished = false
     var failure: Error?
+    func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) { started = CACurrentMediaTime() }
     func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) { finished = true }
     func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) { failure = error }
 }

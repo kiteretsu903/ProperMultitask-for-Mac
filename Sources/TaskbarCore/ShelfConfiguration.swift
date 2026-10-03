@@ -51,12 +51,13 @@ public enum ShelfAppearance: String, CaseIterable, Sendable {
     }
 }
 
-/// The accepted Genie animation remains the default for existing installations.
+/// Existing explicit choices remain available; settings default to Soft Focus Fast.
 public enum ShelfAnimation: String, CaseIterable, Sendable {
-    case genie, genieFast, scale, softFocus
+    case genie, genieFast, scale, softFocus, softFocusFast
     public var usesGenie: Bool { self == .genie || self == .genieFast }
+    public var usesSoftFocus: Bool { self == .softFocus || self == .softFocusFast }
     public var playbackRate: Double { self == .genieFast ? 1.25 : 1 }
     public var title: String {
-        switch self { case .genie: return "Genie"; case .genieFast: return "Genie Fast"; case .scale: return "Scale"; case .softFocus: return "Soft Focus" }
+        switch self { case .genie: return "Genie"; case .genieFast: return "Genie Fast"; case .scale: return "Scale"; case .softFocus: return "Soft Focus"; case .softFocusFast: return "Soft Focus Fast" }
     }
 }

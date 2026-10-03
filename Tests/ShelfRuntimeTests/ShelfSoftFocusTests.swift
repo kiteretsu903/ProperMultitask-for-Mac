@@ -23,13 +23,30 @@ import TaskbarCore
         XCTAssertEqual(ShelfSoftFocusMotion.contentOpacity(1),1)
     }
 
+    func testFastRedistributesSpeedAndKeepsRetargetVelocity() {
+        let normal = ShelfSoftFocusMotion(from:0,to:1,velocity:0)
+        let fast = ShelfSoftFocusMotion(from:0,to:1,velocity:0,fast:true)
+        XCTAssertEqual(normal.duration/fast.duration,1.3,accuracy:0.000001)
+        // A simple 1.3x time scale would be equal at every normalized time.
+        XCTAssertLessThan(fast.value(at:fast.duration*0.2),normal.value(at:normal.duration*0.2))
+        XCTAssertGreaterThan(fast.value(at:fast.duration*0.7),normal.value(at:normal.duration*0.7))
+        for t in [0.04,0.12,0.25] {
+            let reversed = ShelfSoftFocusMotion(from:fast.value(at:t),to:0,velocity:fast.velocity(at:t),fast:true)
+            XCTAssertEqual(reversed.value(at:0),fast.value(at:t),accuracy:0.000001)
+            XCTAssertEqual(reversed.velocity(at:0),fast.velocity(at:t),accuracy:0.000001)
+            XCTAssertEqual(reversed.value(at:reversed.duration),0)
+        }
+        XCTAssertEqual(fast.contentOpacity(0.60),0)
+        XCTAssertEqual(fast.contentOpacity(0.99),1,accuracy:0.000001)
+    }
+
     func testGlassAndNormalRememberIndependentSelections() {
         let suite = "app.mactaskbar.soft-focus."+UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         settings.shelfAnimation = .genieFast
         settings.liquidGlassEnabled = true
-        XCTAssertEqual(settings.shelfAnimation,.scale)
+        XCTAssertEqual(settings.shelfAnimation,.softFocusFast)
         settings.shelfAnimation = .softFocus
         XCTAssertEqual(Settings(suite:suite).shelfAnimation,.softFocus)
         settings.liquidGlassEnabled = false
@@ -46,12 +63,14 @@ import TaskbarCore
         _ = NSApplication.shared
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         let screen = try XCTUnwrap(NSScreen.main)
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+        for (mode,animation) in [SurfaceRenderingMode.normal,.liquidGlass].flatMap({ mode in
+            [ShelfAnimation.softFocus,.softFocusFast].map { (mode,$0) }
+        }) {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
             defer { try? FileManager.default.removeItem(at:directory) }
             let style = TaskbarStyle(renderingMode:mode)
-            portal.configure(.init(),alignment:.center,animation:.softFocus,style:style)
+            portal.configure(.init(),alignment:.center,animation:animation,style:style)
             portal.start()
             let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:38,height:32)
             for cycle in 0..<3 {
@@ -63,6 +82,9 @@ import TaskbarCore
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.layer?.presentation()).transform))
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.superview?.layer).transform))
                 XCTAssertNotNil(canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
+                XCTAssertNil(canvas.superview?.superview?.layer?.mask,"Native material must not be clipped during motion")
+                let mask = try XCTUnwrap(canvas.layer?.mask)
+                XCTAssertTrue(mask === host.outlineMask)
                 if cycle == 1 {
                     let window = portal.panel
                     for _ in 0..<6 {
@@ -74,6 +96,8 @@ import TaskbarCore
                 try await wait { !portal.presentationAnimating }
                 XCTAssertEqual(portal.revealProgress,1)
                 XCTAssertTrue(host.keepsFlatSurface)
+                XCTAssertTrue(canvas.layer?.mask === mask,"Content mask must survive the final frame")
+                XCTAssertNil(canvas.superview?.superview?.layer?.mask,"Material clipping must not change at handoff")
                 XCTAssertNil(canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
                 let control = canvas.settingsButton
                 let point = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:host.superview)

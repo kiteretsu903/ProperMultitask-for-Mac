@@ -335,9 +335,9 @@ import TaskbarCore
                     ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-appearance")
                 Picker("Animation",selection:model.binding(\Settings.shelfAnimation)) {
-                    ForEach(settings.liquidGlassEnabled ? [.scale, .softFocus] : ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
+                    ForEach(settings.liquidGlassEnabled ? [.scale, .softFocus, .softFocusFast] : ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-animation")
-                if settings.liquidGlassEnabled { note("Liquid Glass supports Scale and Soft Focus. Your normal-mode animation is preserved.") }
+                if settings.liquidGlassEnabled { note("Liquid Glass supports Scale, Soft Focus and Soft Focus Fast. Each mode remembers its animation.") }
             }
             Section {
                 slider("Columns",model.grid(\ShelfConfiguration.columns),range:6...12,unit:"",id:"shelf-setting-0")

@@ -4,11 +4,11 @@ import XCTest
 import TaskbarCore
 
 final class ShelfAnimationSettingsTests: XCTestCase {
-    @MainActor func testExistingAndInvalidPreferencesKeepGenieAndSelectionPersists() {
+    @MainActor func testDefaultsAndInvalidPreferencesUseSoftFocusFastAndSelectionPersists() {
         let suite = "app.mactaskbar.test.animation."+UUID().uuidString
         let settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
-        XCTAssertEqual(settings.shelfAnimation,.genie)
+        XCTAssertEqual(settings.shelfAnimation,.softFocusFast)
         settings.shelfAppearance = .light
         settings.shelfConfiguration = .init(columns: 10,rows: 6,width: 1200,height: 850)
         let size = settings.shelfConfiguration
@@ -22,7 +22,7 @@ final class ShelfAnimationSettingsTests: XCTestCase {
         }
         XCTAssertEqual(changes,ShelfAnimation.allCases.count)
         settings.defaults.set("unknown",forKey: "shelfAnimation")
-        XCTAssertEqual(settings.shelfAnimation,.genie)
+        XCTAssertEqual(settings.shelfAnimation,.softFocusFast)
     }
 
     @MainActor func testAnimationBindingDoesNotChangeGridOrAppearance() {
