@@ -91,10 +91,15 @@ final class Settings {
     }
     var shelfAnimation: ShelfAnimation {
         get {
-            if renderingMode.resolved == .liquidGlass { return .scale }
+            if renderingMode.resolved == .liquidGlass {
+                return defaults.string(forKey:"glassShelfAnimation") == ShelfAnimation.softFocus.rawValue ? .softFocus : .scale
+            }
             return defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .genie
         }
-        set { defaults.set(newValue.rawValue,forKey: "shelfAnimation"); changed?() }
+        set {
+            defaults.set(newValue.rawValue,forKey:liquidGlassEnabled ? "glassShelfAnimation" : "shelfAnimation")
+            changed?()
+        }
     }
     var shelfAppearance: ShelfAppearance {
         get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .dark }

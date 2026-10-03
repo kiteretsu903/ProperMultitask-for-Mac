@@ -19,3 +19,4 @@ resources.mkdir(parents=True,exist_ok=True)
 shutil.copy2("Resources/LaunchpadRocket.png",resources / "LaunchpadRocket.png")
 
 shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
+
