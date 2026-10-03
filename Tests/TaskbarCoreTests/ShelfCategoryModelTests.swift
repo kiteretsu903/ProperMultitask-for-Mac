@@ -2,6 +2,24 @@ import TaskbarCore
 import XCTest
 
 final class ShelfCategoryModelTests: XCTestCase {
+    func testDragTransferAndInsertionCommitOneMembershipAndOrderChange() throws {
+        let apps = [app("a"),app("b"),app("c","Utilities")]
+        var layout = ShelfCategoryLayout.baseline(apps)
+        try layout.apply(.sortApps("category:Music",.custom),installed:apps)
+        try layout.apply(.insertApps(["c"],to:"category:Music",index:1),installed:apps)
+        XCTAssertEqual(layout.assignments["c"],"category:Music")
+        XCTAssertEqual(layout.projection(apps,size:.nine).folders["category:Music"]?.apps,["a","c","b"])
+        try layout.apply(.insertApps(["a"],to:"category:Music",index:3),installed:apps)
+        XCTAssertEqual(layout.projection(apps,size:.nine).folders["category:Music"]?.apps,["c","b","a"])
+        let accepted = layout
+        XCTAssertThrowsError(try layout.apply(.insertApps(["a"],to:"category:Utilities",index:0),installed:apps))
+        XCTAssertEqual(layout,accepted,"Name ordered targets reject manual insertion without moving membership")
+        XCTAssertThrowsError(try layout.apply(.insertApps(["a"],to:"category:Music",index:99),installed:apps))
+        XCTAssertEqual(layout,accepted)
+        try layout.apply(.insertApps(["a"],to:"category:Utilities",index:nil),installed:apps)
+        XCTAssertEqual(layout.assignments["a"],"category:Utilities")
+        XCTAssertEqual(layout.groups.first { $0.id == "category:Music" }?.appOrder,["c","b"])
+    }
     func testCustomAppOrderSurvivesNameModeAbsenceAndNewMembers() throws {
         let apps = [app("a"),app("b"),app("c","Utilities")]
         var layout = ShelfCategoryLayout.baseline(apps)

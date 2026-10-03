@@ -853,6 +853,7 @@ final class ShelfCell: NSCollectionViewItem {
     let rootBackdrop = ShelfRootBackdrop()
     let folderSurface = MaterialSurface()
     let heading = NSButton(title: "",target: nil,action: nil)
+    let allCategoriesButton = ShelfCategoryBackButton(frame:.zero)
     let rename = NSTextField()
     private(set) var scroll = ShelfScrollView()
     private var retainedRoot: (scroll: ShelfScrollView, collection: ShelfCollection, layout: ShelfPageLayout, items: [ShelfTileContent])?
@@ -916,6 +917,9 @@ final class ShelfCell: NSCollectionViewItem {
     var dragBackAction: (() -> Void)?
     var dragValid: ((String,UUID) -> Bool)?
     var dragSourceIsFolder: ((String) -> Bool)?
+    var canReorderCategoryScope: ((String) -> Bool)?
+    var dragResolution: (([String:Any]) -> Void)?
+    private var lastDragResolution: TimeInterval = 0
     var commitFolderDrop: ((String,String,[String:ShelfGrid.Position]?) -> Bool)?
     var commitDrop: ((String,String?,Int,String?) -> Bool)?
     var rootInsertionPlan: ((String,ShelfGrid.Position) -> [String:ShelfGrid.Position]?)?
@@ -974,6 +978,7 @@ final class ShelfCell: NSCollectionViewItem {
         let source = ShelfNativeDragSource { [weak self] in
             guard let self else { return }
             self.nativeSources[nonce] = nil
+            self.allCategoriesButton.cancelHover()
             guard self.dragValid?(id,nonce) == true else { self.finishLiftImmediately(); return }
             self.finishingFrames = self.displayedFrames()
             self.endDrag?(); self.clearDrop(); self.dragGrabOffset = nil
@@ -1062,6 +1067,12 @@ final class ShelfCell: NSCollectionViewItem {
         heading.font = .systemFont(ofSize: 16,weight: .semibold)
         heading.isBordered = false; heading.target = self; heading.action = #selector(renamePressed)
         heading.setAccessibilityHelp("Rename folder")
+        allCategoriesButton.canvas = self
+        allCategoriesButton.title = "All Categories"; allCategoriesButton.bezelStyle = .inline
+        allCategoriesButton.font = .systemFont(ofSize:12)
+        allCategoriesButton.target = self; allCategoriesButton.action = #selector(allCategoriesPressed)
+        allCategoriesButton.setAccessibilityIdentifier("shelf-all-categories")
+        allCategoriesButton.toolTip = "Return to all categories. Hold a dragged app here to change groups."
         rootBackdrop.wantsLayer = true; rootBackdrop.alphaValue = 1
         rootBackdrop.setAccessibilityElement(false)
         folderSurface.wantsLayer = true; folderSurface.isHidden = true
@@ -1083,7 +1094,7 @@ final class ShelfCell: NSCollectionViewItem {
         errorLabel.font = .systemFont(ofSize: 11); errorLabel.textColor = .secondaryLabelColor; errorLabel.lineBreakMode = .byTruncatingTail
         retry.target = self; retry.action = #selector(retryPressed)
         empty.alignment = .center; empty.textColor = .secondaryLabelColor
-        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,categoryManagerButton,letterButton,heading,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,categoryManagerButton,letterButton,heading,allCategoriesButton,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
         rootBackdrop.addSubview(scroll)
         // Keep reusable artwork and native folder hosts in the same appearance
         // hierarchy, hidden and outside accessibility, between settled switches.
@@ -1097,6 +1108,8 @@ final class ShelfCell: NSCollectionViewItem {
     private var rootHeaderViews: [NSView] { [searchSurface ?? search,settingsButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
+        allCategoriesButton.isHidden = !hidden || browseMode != .categories
+        if allCategoriesButton.isHidden { allCategoriesButton.cancelHover() }
         searchSurface?.isHidden = hidden; search.isHidden = hidden
         settingsButton.isHidden = hidden
         let searchTransition = searching || searchHeaderAnimating
@@ -1148,8 +1161,9 @@ final class ShelfCell: NSCollectionViewItem {
         folderFrame = NSRect(x: 40,y: (bounds.height-folderHeight)/2,width: folderWidth,height: folderHeight)
         folderSurface.frame = folderFrame; folderSurface.setFolderShape(cornerReferenceSize:ShelfFolderMorph.expandedCornerReference)
         heading.frame = NSRect(x: folderFrame.minX+20,y: folderFrame.minY+14,width: folderFrame.width-40,height: 26)
-        let titleWidth = min(folderFrame.width-100,(heading.title as NSString).size(withAttributes: [.font:heading.font!]).width+20)
+        let titleWidth = min(max(40,folderFrame.width-(browseMode == .categories ? 340 : 100)),(heading.title as NSString).size(withAttributes: [.font:heading.font!]).width+20)
         heading.frame = NSRect(x:folderFrame.midX-titleWidth/2,y:folderFrame.minY+14,width:titleWidth,height:26)
+        allCategoriesButton.frame = NSRect(x:folderFrame.minX+16,y:folderFrame.minY+14,width:140,height:26)
         layoutRename()
         let oldCapacity = capacity
         scroll.frame = folderPresented
@@ -1761,6 +1775,7 @@ final class ShelfCell: NSCollectionViewItem {
     }
     @objc private func indicatorPressed(_ sender: NSButton) { keyboardFocusVisible = false; navigate?(sender.tag) }
     @objc private func renamePressed() { renameFolder?() }
+    @objc private func allCategoriesPressed() { goBack?() }
     override func mouseDown(with event: NSEvent) {
         if editingApps { setEditingApps(false); return }
         if !contentMotionActive && folderPresented && !folderFrame.contains(convert(event.locationInWindow,from: nil)) { goBack?() }
@@ -1832,7 +1847,15 @@ final class ShelfCell: NSCollectionViewItem {
     }
     private func updateDrop(_ info: NSDraggingInfo) -> NSDragOperation {
         guard validDrag(info), let source = info.draggingPasteboard.string(forType:Self.dragType) else { clearDrop(); return [] }
-        return updateDrop(source:source,point:collection.convert(info.draggingLocation,from:nil),time:ProcessInfo.processInfo.systemUptime)
+        let point = collection.convert(info.draggingLocation,from:nil), now = ProcessInfo.processInfo.systemUptime
+        let result = updateDrop(source:source,point:point,time:now)
+        if now-lastDragResolution >= 0.15, dragResolution != nil {
+            lastDragResolution = now
+            dragResolution?(["source":source,"scope":scope ?? "root","x":point.x,"y":point.y,
+                             "operation":result.rawValue,"proposal":dropProposal.map { String(describing:$0.action) } ?? "none",
+                             "contentMotion":contentMotionActive,"offset":offset,"targetPage":targetPage])
+        }
+        return result
     }
     /// Same resolver for native motion, hover ticks and the final mouse release.
     @discardableResult func updateDrop(source: String, point: NSPoint, time: Double) -> NSDragOperation {
@@ -1885,6 +1908,16 @@ final class ShelfCell: NSCollectionViewItem {
             }
             dropProposal = ShelfDropProposal(source:source,identities:items.map(\.id),scope:scope,page:targetPage,action:.folder(folder))
             return .move
+        }
+        if browseMode == .categories, !sourceIsFolder {
+            // Category members never become Home icons or new folders. Name
+            // ordered destinations accept membership without an insertion gap.
+            guard let scope else { resetDropFeedback(); return [] }
+            if canReorderCategoryScope?(scope) != true {
+                resetDropFeedback()
+                dropProposal = ShelfDropProposal(source:source,identities:items.map(\.id),scope:scope,page:targetPage,action:.folder(scope))
+                return .move
+            }
         }
         folderPreviewPlan = nil
         // Holding the opened gap must not repeatedly retarget its displaced

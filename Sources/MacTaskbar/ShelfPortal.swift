@@ -602,6 +602,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.endDrag = { [weak self] in guard let self else { return }; self.cancelDrag(restore: !self.dragCommitted,nativeEnded:true) }
         c.dragBackAction = { [weak self] in self?.dragBack() }
         c.dragSourceIsFolder = { [weak self] id in self?.browsing().folders[id] != nil }
+        c.canReorderCategoryScope = { [weak self] id in
+            self?.categorySnapshot.state.custom?.groups.first { $0.id == id }?.appSort == .custom
+        }
+        if metrics.enabled { c.dragResolution = { [weak self] in self?.recordEvent("dragResolution",details:$0) } }
         c.dragValid = { [weak self] id,nonce in self?.dragID == id && self?.intent.drag == nonce }
         c.commitSpatialDrop = { [weak self] id,positions,columns,rows in
             guard let self, self.intent.drag != nil, self.dragID == id, self.intent.folder == nil, !self.dragCommitted else { return false }
@@ -1329,8 +1333,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func beginDrag(_ id: String) -> UUID? {
         let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing().folders[id] != nil
-        if categoryCard && customCategories && !categoryControlsReady { return nil }
-        guard browsePreferences.mode == .custom || categoryCard, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
+        let categoryMember = browsePreferences.mode == .categories && customCategories && apps[id] != nil && categoryControlsReady
+        if browsePreferences.mode == .categories && customCategories && !categoryControlsReady { return nil }
+        guard browsePreferences.mode == .custom || categoryCard || categoryMember, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
@@ -1366,10 +1371,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         return true
     }
     private func dragBack() {
-        guard let nonce = intent.drag else { return }; cancelNavigation(); intent.back(); intent.drag = nonce; project()
+        guard let nonce = intent.drag else { return }
+        recordEvent("dragBack",details:["id":dragID ?? "","scope":intent.folder ?? ""])
+        cancelNavigation(); intent.back(); intent.drag = nonce; project()
     }
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
+        canvas?.allCategoriesButton.cancelHover()
         interruptPagePlayback(); gestureToken = nil
         recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
@@ -1384,6 +1392,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func drop(_ id: String, scope: String?, index: Int, target: String?, positions: [String:ShelfGrid.Position]? = nil) -> Bool {
         guard intent.drag != nil, dragID == id, !dragCommitted else { return false }
+        if browsePreferences.mode == .categories {
+            guard customCategories, categoryControlsReady, var custom = categorySnapshot.state.custom,
+                  apps[id] != nil, let destination = target ?? scope,
+                  custom.groups.contains(where:{ $0.id == destination }) else { return false }
+            let insertion = target == nil ? browsing().insertionIndex(index,in:destination,hiding:hiddenApplications) : nil
+            let action = ShelfCategoryLayout.Change.insertApps([id],to:destination,index:insertion)
+            do {
+                guard try custom.apply(action,installed:ShelfLibrary.categoryApplications(catalogue)) else { return false }
+                var optimistic = categorySnapshot.state; optimistic.custom = custom
+                let accepted = beginCategoryCommand(.edit(action),optimistic:optimistic) != nil
+                if accepted { dragCommitted = true }; return accepted
+            } catch { categoryError = error.localizedDescription; updateError(); return false }
+        }
         let tree = browsing(), action: ShelfArrangement.Change
         if let target, tree.folders[target] != nil { action = .move(id,folder: target,index: tree.folders[target]!.apps.count) }
         else if let target, tree.folders[id] == nil, scope == nil { action = .combine(id,target,folderID: "folder:"+UUID().uuidString,name: ShelfFolderNaming.name(categories: [apps[id]?.category,apps[target]?.category])) }

@@ -44,3 +44,27 @@ struct ShelfFolderHover {
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { finished() }
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 }
+
+@MainActor final class ShelfCategoryBackButton: NSButton {
+    weak var canvas: ShelfCanvas?
+    private var hover: DispatchWorkItem?
+    override init(frame: NSRect) {
+        super.init(frame:frame)
+        registerForDraggedTypes([ShelfCanvas.dragType,ShelfCanvas.nonceType])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let canvas, canvas.scope != nil, canvas.browseMode == .categories, canvas.validDrag(sender) else { return [] }
+        hover?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.canvas?.scope != nil, self.canvas?.draggingProjection == true else { return }
+            self.hover = nil; self.canvas?.dragBack()
+        }
+        hover = work; DispatchQueue.main.asyncAfter(deadline:.now()+0.45,execute:work)
+        return .move
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { canvas?.validDrag(sender) == true ? .move : [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { cancelHover() }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
+    func cancelHover() { hover?.cancel(); hover = nil }
+}

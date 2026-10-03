@@ -185,6 +185,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case moveApps([String], to: String)
         case sortApps(String, ShelfCategoryAppSort)
         case reorderApps(String, [String])
+        case insertApps([String], to: String, index: Int?)
         case moveGroup(String, offset: Int)
         case place(ShelfCategoryGridPlacement)
     }
@@ -228,6 +229,24 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             for id in ids where assignments[id] != to {
                 for index in next.groups.indices { next.groups[index].appOrder.removeAll { $0 == id } }
                 next.assignments[id] = to; next.appendToSavedOrder(id,to:to)
+            }
+        case let .insertApps(ids, to, index):
+            let sourceOrder = installed.map(\.id).filter { assignments[$0] == to }
+            let displayed = orderedApplications(sourceOrder,in:to)
+            guard let target = groups.first(where:{ $0.id == to }),
+                  index == nil || target.appSort == .custom else {
+                throw ShelfDataError.invalid("Choose Custom app order before rearranging this group.")
+            }
+            _ = try next.apply(.moveApps(ids,to:to),installed:installed)
+            if let index {
+                guard index >= 0, index <= displayed.count else {
+                    throw ShelfDataError.invalid("The insertion position changed.")
+                }
+                let moving = Set(ids)
+                let insertion = displayed.prefix(index).filter { !moving.contains($0) }.count
+                var order = displayed.filter { !moving.contains($0) }
+                order.insert(contentsOf:ids,at:insertion)
+                _ = try next.apply(.reorderApps(to,order),installed:installed)
             }
         case let .sortApps(id, sort):
             guard let index = next.groups.firstIndex(where:{ $0.id == id }) else {

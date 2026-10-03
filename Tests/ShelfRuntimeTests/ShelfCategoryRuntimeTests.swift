@@ -4,6 +4,132 @@ import XCTest
 @testable import MacTaskbar
 
 @MainActor final class ShelfCategoryRuntimeTests: XCTestCase {
+    func testNativeCategoryMemberDragTransfersCancelsAndRollsBackFailedSave() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let root = try fixture(at:dir), gate = CategoryWriteGate(), categoryURL = dir.appendingPathComponent("category-groups.json")
+        var home = ShelfArrangement(root:["test.category.a","test.category.b","test.category.c"]); home.applePresetVersion = 1
+        let homeURL = dir.appendingPathComponent("launcher-layout.json"), homeBytes = try JSONEncoder().encode(home)
+        try homeBytes.write(to:homeURL)
+        let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]),categoryStorage:ShelfCategoryStore(url:categoryURL,write:gate.write))
+        portal.start(); try await wait { portal.categoryControlsReady }
+        portal.switchBrowseMode(.categories)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init())
+        try await wait { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertNil(canvas.beginDrag?("test.category.a"),"Automatic category membership stays fixed")
+        let enabled = await portal.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
+        func open(_ group: String) async throws {
+            canvas.activate?(group); try await Task.sleep(for:.milliseconds(450))
+            XCTAssertEqual(canvas.scope,group)
+        }
+        func startAndBack(_ id: String) throws -> ShelfNativeDragSource {
+            let nonce = try XCTUnwrap(canvas.beginDrag?(id))
+            let source = canvas.nativeDragSource(id:id,nonce:nonce)
+            canvas.dragBack(); XCTAssertNil(canvas.scope)
+            return source
+        }
+        func dropOn(_ group: String) throws {
+            let i = try XCTUnwrap(canvas.items.firstIndex { $0.id == group })
+            let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))).frame
+            let tile = ShelfTile(frame:frame); tile.content = canvas.items[i]
+            let art = tile.visibleArtworkFrame.offsetBy(dx:frame.minX,dy:frame.minY)
+            _ = canvas.updateDrop(source:"test.category.a",point:NSPoint(x:art.midX,y:art.midY),time:1)
+            XCTAssertEqual(canvas.dropFolderTarget,group)
+            XCTAssertTrue(canvas.commitPreparedDrop(source:"test.category.a"))
+            XCTAssertFalse(canvas.commitPreparedDrop(source:"test.category.a"))
+        }
+        try await open("category:Music")
+        let canceled = try startAndBack("test.category.a"); canceled.finished()
+        XCTAssertEqual(canvas.scope,"category:Music")
+        XCTAssertEqual(portal.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Music")
+        let transferred = try startAndBack("test.category.a"); try dropOn("category:Utilities"); transferred.finished()
+        try await wait { !portal.categoryBusy }
+        XCTAssertEqual(portal.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
+        let accepted = portal.categorySnapshot.state, bytes = try Data(contentsOf:categoryURL)
+        try await open("category:Utilities")
+        gate.failNext()
+        let failed = try startAndBack("test.category.a"); try dropOn("category:Music"); failed.finished()
+        try await wait { !portal.categoryBusy }
+        XCTAssertEqual(portal.categorySnapshot.state,accepted)
+        XCTAssertEqual(try Data(contentsOf:categoryURL),bytes)
+        XCTAssertNotNil(portal.categoryError)
+        try await portal.stop()
+        XCTAssertEqual(try Data(contentsOf:homeURL),homeBytes)
+    }
+    func testNativeCategoryInsertionKeepsHiddenMembersAndAcceptsNameGroupAfterSpringOpen() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let root = try fixture(at:dir)
+        let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        portal.start(); try await wait { portal.categoryControlsReady }
+        let enabled = await portal.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
+        portal.switchBrowseMode(.categories)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init())
+        try await wait { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.activate?("category:Music"); try await Task.sleep(for:.milliseconds(450))
+        let nonce = try XCTUnwrap(canvas.beginDrag?("test.category.a")), native = canvas.nativeDragSource(id:"test.category.a",nonce:nonce)
+        canvas.dragBack(); canvas.activate?("category:Utilities"); try await Task.sleep(for:.milliseconds(450))
+        let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        _ = canvas.updateDrop(source:"test.category.a",point:NSPoint(x:frame.midX,y:frame.midY),time:1)
+        XCTAssertTrue(canvas.commitPreparedDrop(source:"test.category.a")); native.finished()
+        try await wait { !portal.categoryBusy }
+        XCTAssertEqual(portal.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
+        let moved = await portal.changeCategories(.edit(.moveApps(["test.category.c"],to:"category:Utilities"))); XCTAssertTrue(moved)
+        let custom = await portal.changeCategories(.edit(.sortApps("category:Utilities",.custom))); XCTAssertTrue(custom)
+        let hidden = await portal.changeCategories(.visibility(["test.category.b"],hidden:true)); XCTAssertTrue(hidden)
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.a","test.category.c"])
+        let reorderNonce = try XCTUnwrap(canvas.beginDrag?("test.category.c")), reordered = canvas.nativeDragSource(id:"test.category.c",nonce:reorderNonce)
+        let first = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        let point = NSPoint(x:first.minX+2,y:first.midY)
+        _ = canvas.updateDrop(source:"test.category.c",point:point,time:2)
+        _ = canvas.updateDrop(source:"test.category.c",point:point,time:2.21)
+        XCTAssertTrue(canvas.commitPreparedDrop(source:"test.category.c")); reordered.finished()
+        try await wait { !portal.categoryBusy }
+        XCTAssertEqual(portal.categorySnapshot.state.custom?.groups.first { $0.id == "category:Utilities" }?.appOrder,["test.category.c","test.category.a","test.category.b"])
+        let shown = await portal.changeCategories(.visibility(["test.category.b"],hidden:false)); XCTAssertTrue(shown)
+        XCTAssertEqual(canvas.items.map(\.id),["test.category.c","test.category.a","test.category.b"])
+        try await portal.stop()
+    }
+    func testManagerDragProviderMovesBatchOnceAndClosingInvalidatesPendingDrop() async throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = try fixture(at:dir), suite = "app.mactaskbar.manager-drag."+UUID().uuidString
+        let controller = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true,shelfProofAppRoot:root)
+        let settings = SettingsWindow(controller:controller); controller.settingsWindow = settings
+        controller.shelf.start()
+        defer {
+            settings.categoryManager?.close(); settings.window.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:dir)
+        }
+        try await wait { controller.shelf.categoryControlsReady }
+        let enabled = await controller.shelf.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
+        settings.show(page:.launchpad); settings.showCategoryManager()
+        let drag = try XCTUnwrap(settings.categoryManager).drag
+        var completed = 0
+        let provider = drag.provider(["test.category.a","test.category.c"])
+        XCTAssertTrue(drag.accept([provider],to:"category:Utilities",model:settings.model) { completed += 1 })
+        XCTAssertTrue(drag.pending)
+        drag.finishSession()
+        try await wait { completed == 1 }
+        XCTAssertFalse(drag.pending,"Accepted delivery survives the native drag-ended callback")
+        XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
+        XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.c"],"category:Utilities")
+        XCTAssertFalse(drag.accept([provider],to:"category:Music",model:settings.model) { completed += 1 })
+        let pending = drag.provider(["test.category.a"])
+        XCTAssertTrue(drag.accept([pending],to:"category:Music",model:settings.model) { completed += 1 })
+        settings.categoryManager?.close()
+        try await Task.sleep(for:.milliseconds(150))
+        XCTAssertEqual(completed,1)
+        XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
+        try await controller.shelf.stop()
+    }
     func testCategoryMemberOrderSharesPreviewManagerAndExpandedProjectionAndPersists() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

@@ -2,6 +2,71 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
+private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
+    let nonce: UUID
+    let applications: [String]
+}
+
+@MainActor final class ShelfCategoryManagerDrag: ObservableObject {
+    static let type = "app.mactaskbar.category-apps"
+    private var active: ShelfCategoryManagerDragPayload?
+    private var generation: UInt64 = 0
+    private(set) var pending = false
+    func data(_ applications: [String], reuse: Bool = false) -> Data? {
+        guard !pending else { return nil }
+        if !reuse || active?.applications != applications {
+            active = .init(nonce:UUID(),applications:applications)
+        }
+        return active.flatMap { try? JSONEncoder().encode($0) }
+    }
+    func provider(_ applications: [String]) -> NSItemProvider {
+        guard let data = data(applications) else { return NSItemProvider() }
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier:Self.type,visibility:.ownProcess) { completion in
+            completion(data,nil); return nil
+        }
+        return provider
+    }
+    func finishSession() { active = nil }
+    func clear() { generation &+= 1; active = nil; pending = false }
+    func validates(_ data: Data?) -> Bool {
+        guard !pending, let active, let data,
+              let payload = try? JSONDecoder().decode(ShelfCategoryManagerDragPayload.self,from:data) else { return false }
+        return payload == active
+    }
+    func accept(_ data: Data, to group: String, model: SettingsPanelModel,
+                completion: @escaping @MainActor () -> Void) -> Bool {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier:Self.type,visibility:.ownProcess) { callback in
+            callback(data,nil); return nil
+        }
+        return accept([provider],to:group,model:model,completion:completion)
+    }
+    func accept(_ providers: [NSItemProvider], to group: String, model: SettingsPanelModel,
+                completion: @escaping @MainActor () -> Void) -> Bool {
+        guard model.customCategories, model.categoryControlsReady,
+              let provider = providers.first(where:{ $0.hasItemConformingToTypeIdentifier(Self.type) }),
+              let expected = active, !pending else { return false }
+        let epoch = generation
+        active = nil; pending = true
+        provider.loadDataRepresentation(forTypeIdentifier:Self.type) { [weak self, weak model] data,_ in
+            Task { @MainActor in
+                guard let self, self.generation == epoch else { return }
+                guard let model, let data,
+                      let payload = try? JSONDecoder().decode(ShelfCategoryManagerDragPayload.self,from:data),
+                      expected == payload, model.customCategories, model.categoryControlsReady else {
+                    self.pending = false; return
+                }
+                model.changeCategories(.edit(.moveApps(payload.applications,to:group))) { success in
+                    if self.generation == epoch { self.pending = false }
+                    if success { completion() }
+                }
+            }
+        }
+        return true
+    }
+}
+
 @MainActor final class ShelfCategoryManagerSelection: ObservableObject {
     static let allAppsID = "manager:all-apps"
     static let hiddenAppsID = "manager:hidden-apps"
@@ -17,6 +82,7 @@ import TaskbarCore
 @MainActor final class ShelfCategoryManagerWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     let selection = ShelfCategoryManagerSelection()
+    let drag = ShelfCategoryManagerDrag()
     private let model: SettingsPanelModel
     init(model: SettingsPanelModel) {
         self.model = model
@@ -27,15 +93,17 @@ import TaskbarCore
         window.isReleasedWhenClosed = false; window.delegate = self
         window.contentMinSize = NSSize(width:680,height:420)
         window.contentViewController = NSHostingController(rootView:
-            ShelfCategoryManagerView(model:model,selection:selection,close:{ [weak self] in self?.close() }))
+            ShelfCategoryManagerView(model:model,selection:selection,drag:drag,close:{ [weak self] in self?.close() }))
     }
     func show(parent: NSWindow, selecting group: String?) {
+        drag.clear()
         selection.select(group,groups:model.categoryGroups)
         if window.sheetParent == nil { parent.beginSheet(window) }
         window.makeKeyAndOrderFront(nil)
     }
     func close() {
         guard model.controller?.shelf.categoryBusy != true else { return }
+        drag.clear()
         window.sheetParent?.endSheet(window); window.orderOut(nil)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { close(); return false }
@@ -44,8 +112,10 @@ import TaskbarCore
 @MainActor struct ShelfCategoryManagerView: View {
     @ObservedObject var model: SettingsPanelModel
     @ObservedObject var selection: ShelfCategoryManagerSelection
+    @ObservedObject var drag: ShelfCategoryManagerDrag
     let close: () -> Void
     @State private var selectedApps = Set<String>()
+    @State private var hoveredGroup: String?
     @State private var query = ""
     @State private var nameEditor: String?
     @State private var name = ""
@@ -82,13 +152,20 @@ import TaskbarCore
                         }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
                         Section("Groups") {
                             ForEach(data.layout.groups) { item in
-                                HStack {
-                                    Text(item.name).lineLimit(1).help(item.name)
-                                    Spacer()
-                                    let members = data.members[item.id] ?? []
-                                    let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
-                                    Text(visible == members.count ? "\(visible)" : "\(visible)/\(members.count)").foregroundStyle(.secondary).monospacedDigit()
-                                }.tag(item.id).accessibilityIdentifier("category-group-"+item.id)
+                                let members = data.members[item.id] ?? []
+                                let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
+                                ShelfCategoryGroupTarget(name:item.name,count:visible == members.count ? "\(visible)" : "\(visible)/\(members.count)",
+                                    identifier:"category-group-"+item.id,available:model.customCategories && model.categoryControlsReady,
+                                    enabled:model.categoryControlsReady,
+                                    drag:drag,select:{ selection.group = item.id },receive:{ data in
+                                        drag.accept(data,to:item.id,model:model) { selectedApps.removeAll() }
+                                    },hover:{ value in
+                                        if value { hoveredGroup = item.id }
+                                        else if hoveredGroup == item.id { hoveredGroup = nil }
+                                    })
+                                    .frame(maxWidth:.infinity).frame(height:24)
+                                    .background(hoveredGroup == item.id ? Color.accentColor.opacity(0.18) : Color.clear)
+                                    .tag(item.id)
                             }
                         }
                     }.listStyle(.sidebar).accessibilityLabel("Application scopes")
@@ -161,10 +238,11 @@ import TaskbarCore
                     }
                     TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("category-app-search")
-                    List(filteredApps,id:\.id,selection:$selectedApps) { app in
-                        ShelfCategoryAppRow(app:app,groupName:allApps || hiddenApps ? data.groupName(for:app.id) : nil,hidden:data.hiddenApplications.contains(app.id))
-                            .tag(app.id).accessibilityIdentifier("category-app-"+app.id)
-                    }.listStyle(.inset).accessibilityLabel(allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected group")
+                    ShelfCategoryAppTable(applications:filteredApps,data:data,showsGroups:allApps || hiddenApps,
+                                          selection:$selectedApps,drag:drag,canDrag:model.customCategories && model.categoryControlsReady,
+                                          enabled:model.categoryControlsReady,
+                                          label:allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected group")
+                        .frame(minHeight:80,maxHeight:.infinity)
                         .overlay {
                             if filteredApps.isEmpty {
                                 Text(query.isEmpty ? "No apps in this group" : "No matching apps")
@@ -206,6 +284,7 @@ import TaskbarCore
                     .disabled(model.controller?.shelf.categoryBusy == true).accessibilityIdentifier("category-manager-done")
             }.padding(12)
         }.frame(minWidth:680,minHeight:420)
+            .onDisappear { drag.clear(); hoveredGroup = nil }
             .onChange(of:selection.group) { _,_ in selectedApps.removeAll(); query = ""; nameEditor = nil }
             .onChange(of:query) { _,_ in selectedApps.removeAll() }
             .onChange(of:model.revision) { _,_ in
@@ -259,29 +338,5 @@ import TaskbarCore
     private func moveGroup(_ offset: Int) {
         guard let id = selection.group else { return }
         model.changeCategories(.edit(.moveGroup(id,offset:offset)))
-    }
-}
-
-@MainActor private struct ShelfCategoryAppRow: View {
-    let app: ShelfApplication
-    var groupName: String?
-    var hidden = false
-    @State private var icon: NSImage?
-    var body: some View {
-        HStack(spacing:10) {
-            if let icon { Image(nsImage:icon).resizable().scaledToFit().frame(width:28,height:28) }
-            else { Image(systemName:"app").frame(width:28,height:28) }
-            Text(app.name).lineLimit(1).help(app.name)
-            if hidden {
-                Image(systemName:"eye.slash").foregroundStyle(.secondary)
-                    .accessibilityLabel("Hidden from App Panel").help("Hidden from App Panel")
-            }
-            if let groupName {
-                Spacer()
-                Text(groupName).foregroundStyle(.secondary).lineLimit(1).help(groupName)
-            }
-        }.padding(.vertical,3).onAppear {
-            if icon == nil { icon = NSWorkspace.shared.icon(forFile:app.url.path) }
-        }
     }
 }
