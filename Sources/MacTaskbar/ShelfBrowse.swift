@@ -25,18 +25,16 @@ struct ShelfBrowsePreferences: Codable {
         return value
     }
 }
-struct ShelfCategoryPlacement: Codable {
-    let columns: Int
-    let rows: Int
-    let positions: [String:ShelfGrid.Position]
-    func positions(for ids:[String],columns:Int,rows:Int) -> [String:ShelfGrid.Position]? {
-        guard self.columns == columns, self.rows == rows else { return nil }
-        let available = Set(ids)
-        return positions.filter { available.contains($0.key) }
-    }
-}
+typealias ShelfCategoryPlacement = ShelfCategoryGridPlacement
 enum ShelfTilePresentation { case grid, list, letterHeader, letterChoice }
 enum ShelfLibrary {
+    static func categoryApplications(_ apps: [ShelfApplication]) -> [ShelfCategoryApplication] {
+        sorted(apps).map { app in
+            let category = ShelfFolderNaming.name(categories:[app.category])
+            let name = category == "New Folder" ? "Other" : category
+            return .init(id:app.id,categoryID:"category:"+name,categoryName:name)
+        }
+    }
     static let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init) + ["#"]
     static func letter(_ name: String) -> String {
         let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)

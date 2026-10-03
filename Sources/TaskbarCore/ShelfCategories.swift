@@ -1,0 +1,253 @@
+import Foundation
+
+public enum ShelfCategoryGrouping: String, Codable, CaseIterable, Sendable {
+    case automatic, custom
+    public var title: String { self == .automatic ? "Automatic" : "Custom" }
+}
+
+public enum ShelfNewApplicationGrouping: String, Codable, CaseIterable, Sendable {
+    case metadata, other
+    public var title: String { self == .metadata ? "Use app categories" : "Add to Other" }
+}
+
+public struct ShelfCategoryApplication: Equatable, Sendable {
+    public let id: String
+    public let categoryID: String
+    public let categoryName: String
+    public init(id: String, categoryID: String, categoryName: String) {
+        self.id = id; self.categoryID = categoryID; self.categoryName = categoryName
+    }
+}
+
+public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var name: String
+    public let sourceCategoryID: String?
+    public init(id: String, name: String, sourceCategoryID: String? = nil) {
+        self.id = id; self.name = name; self.sourceCategoryID = sourceCategoryID
+    }
+}
+
+public struct ShelfCategoryGridPlacement: Codable, Equatable, Sendable {
+    public let columns: Int
+    public let rows: Int
+    public let positions: [String:ShelfGrid.Position]
+    public init(columns: Int, rows: Int, positions: [String:ShelfGrid.Position]) {
+        self.columns = columns; self.rows = rows; self.positions = positions
+    }
+    public func positions(for ids: [String], columns: Int, rows: Int) -> [String:ShelfGrid.Position]? {
+        guard self.columns == columns, self.rows == rows else { return nil }
+        let available = Set(ids)
+        return positions.filter { available.contains($0.key) }
+    }
+}
+
+/// Categories have their own membership, independent of Home folders. Saved
+/// app identities survive temporary absence and reinstalling the same app.
+public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
+    public static let otherID = "category:Other"
+    public var groups: [ShelfCategoryGroup]
+    public var assignments: [String:String]
+    public var deletedSources: Set<String>
+    public var placement: ShelfCategoryGridPlacement?
+
+    public init(groups: [ShelfCategoryGroup], assignments: [String:String] = [:],
+                deletedSources: Set<String> = [], placement: ShelfCategoryGridPlacement? = nil) {
+        self.groups = groups; self.assignments = assignments
+        self.deletedSources = deletedSources; self.placement = placement
+    }
+
+    public static func baseline(_ apps: [ShelfCategoryApplication], order: [String] = [],
+                                placement: ShelfCategoryGridPlacement? = nil) -> Self {
+        var definitions: [String:String] = [otherID:"Other"]
+        for app in apps { definitions[app.categoryID] = app.categoryName }
+        let sorted = definitions.keys.sorted { a,b in
+            if a == otherID { return false }; if b == otherID { return true }
+            return definitions[a]!.localizedStandardCompare(definitions[b]!) == .orderedAscending
+        }
+        var seen = Set<String>()
+        let ids = (order+sorted).filter { definitions[$0] != nil && seen.insert($0).inserted }
+        return Self(groups:ids.map { .init(id:$0,name:definitions[$0]!,sourceCategoryID:$0) },
+                    assignments:Dictionary(apps.map { ($0.id,$0.categoryID) },uniquingKeysWith:{ first,_ in first }),
+                    placement:placement.map { .init(columns:$0.columns,rows:$0.rows,
+                        positions:$0.positions.filter { definitions[$0.key] != nil }) })
+    }
+
+    public func validate() throws {
+        let ids = Set(groups.map(\.id)), sources = groups.compactMap(\.sourceCategoryID)
+        guard ids.count == groups.count, groups.allSatisfy({ $0.id.hasPrefix("category:") }),
+              Set(sources).count == sources.count,
+              groups.filter({ $0.id == Self.otherID && $0.name == "Other" && $0.sourceCategoryID == Self.otherID }).count == 1,
+              !deletedSources.contains(Self.otherID), Set(sources).isDisjoint(with:deletedSources),
+              assignments.allSatisfy({ !$0.key.isEmpty && ids.contains($0.value) }) else {
+            throw ShelfDataError.invalid("Invalid category membership. The original file was kept.")
+        }
+        var names = Set<String>()
+        for group in groups {
+            let name = try Self.checkedName(group.name)
+            guard names.insert(Self.nameKey(name)).inserted else {
+                throw ShelfDataError.invalid("A group with that name already exists.")
+            }
+        }
+        if let placement {
+            guard (2...256).contains(placement.columns), (2...256).contains(placement.rows),
+                  Set(placement.positions.keys).isSubset(of:ids),
+                  placement.positions.values.allSatisfy({ $0.page >= 0 && $0.page <= max(1024,groups.count) &&
+                      $0.column >= 0 && $0.row >= 0 &&
+                      $0.column <= placement.columns-2 && $0.row <= placement.rows-2 }) else {
+                throw ShelfDataError.invalid("Invalid category positions. The original file was kept.")
+            }
+            var occupied = Set<String>()
+            for position in placement.positions.values {
+                for row in position.row..<(position.row+2) {
+                    for column in position.column..<(position.column+2) {
+                        guard occupied.insert("\(position.page):\(column):\(row)").inserted else {
+                            throw ShelfDataError.invalid("Overlapping category positions. The original file was kept.")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Only previously unseen identities consult metadata. Updates and manual
+    /// moves cannot be undone by a later scan or a policy change.
+    @discardableResult public mutating func reconcile(_ apps: [ShelfCategoryApplication],
+                                                      policy: ShelfNewApplicationGrouping) -> Bool {
+        let before = self
+        for app in apps where assignments[app.id] == nil {
+            guard policy == .metadata, app.categoryID != Self.otherID,
+                  !deletedSources.contains(app.categoryID) else {
+                assignments[app.id] = Self.otherID; continue
+            }
+            if let group = groups.first(where:{ $0.sourceCategoryID == app.categoryID }) {
+                assignments[app.id] = group.id
+            } else {
+                let id = groups.contains(where:{ $0.id == app.categoryID })
+                    ? "category:custom:"+UUID().uuidString : app.categoryID
+                groups.insert(.init(id:id,name:uniqueName(app.categoryName),sourceCategoryID:app.categoryID),
+                              at:groups.firstIndex(where:{ $0.id == Self.otherID }) ?? groups.count)
+                assignments[app.id] = id
+            }
+        }
+        return self != before
+    }
+
+    public func projection(_ apps: [ShelfCategoryApplication], size: ShelfFolderSize) -> ShelfArrangement {
+        var members: [String:[String]] = [:]
+        for app in apps { members[assignments[app.id] ?? Self.otherID,default:[]].append(app.id) }
+        // Keep deliberately empty custom groups. An empty catch-all is still
+        // available in the manager but doesn't add a card to the initial copy.
+        let visible = groups.filter { $0.id != Self.otherID || !(members[$0.id] ?? []).isEmpty }
+        return ShelfArrangement(root:visible.map(\.id),folders:Dictionary(uniqueKeysWithValues:visible.map {
+            ($0.id,ShelfFolder(name:$0.name,apps:members[$0.id] ?? [],size:size))
+        }))
+    }
+
+    public enum Change: Equatable, Sendable {
+        case create(String, id: String)
+        case rename(String, String)
+        case delete(String)
+        case moveApps([String], to: String)
+        case moveGroup(String, offset: Int)
+        case place(ShelfCategoryGridPlacement)
+    }
+
+    @discardableResult public mutating func apply(_ change: Change,
+                                                  installed: [ShelfCategoryApplication]) throws -> Bool {
+        try validate()
+        var next = self
+        switch change {
+        case let .create(raw, id):
+            let name = try checkedUniqueName(raw)
+            guard id.hasPrefix("category:"), !groups.contains(where:{ $0.id == id }) else {
+                throw ShelfDataError.invalid("This group already exists.")
+            }
+            next.groups.insert(.init(id:id,name:name),at:groups.firstIndex(where:{ $0.id == Self.otherID }) ?? groups.count)
+            next.placement = nil
+        case let .rename(id, raw):
+            guard id != Self.otherID, let index = groups.firstIndex(where:{ $0.id == id }) else {
+                throw ShelfDataError.invalid("Other is the catch-all group and cannot be renamed.")
+            }
+            next.groups[index].name = try checkedUniqueName(raw,excluding:id)
+        case let .delete(id):
+            guard id != Self.otherID, let group = groups.first(where:{ $0.id == id }) else {
+                throw ShelfDataError.invalid("Other is the catch-all group and cannot be deleted.")
+            }
+            next.groups.removeAll { $0.id == id }
+            if let source = group.sourceCategoryID { next.deletedSources.insert(source) }
+            for (app, target) in assignments where target == id { next.assignments[app] = Self.otherID }
+            if let placement { next.placement = .init(columns:placement.columns,rows:placement.rows,
+                positions:placement.positions.filter { $0.key != id }) }
+        case let .moveApps(ids, to):
+            let available = Set(installed.map(\.id))
+            guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
+                  ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
+                throw ShelfDataError.invalid("The selected apps or destination group changed.")
+            }
+            for id in ids { next.assignments[id] = to }
+        case let .moveGroup(id, offset):
+            guard let index = groups.firstIndex(where:{ $0.id == id }), abs(offset) == 1,
+                  groups.indices.contains(index+offset) else { return false }
+            next.groups.swapAt(index,index+offset); next.placement = nil
+        case let .place(placement):
+            let root = projection(installed,size:.nine).root
+            guard Set(placement.positions.keys) == Set(root), placement.columns >= 2, placement.rows >= 2 else {
+                throw ShelfDataError.invalid("The category grid changed during the drag.")
+            }
+            let grid = ShelfGrid(spans:root.map { _ in 2 },columns:placement.columns,rows:placement.rows,
+                                 anchors:root.map { placement.positions[$0] })
+            guard zip(root,grid.placements).allSatisfy({ placement.positions[$0.0] == $0.1.position }) else {
+                throw ShelfDataError.invalid("The destination is occupied.")
+            }
+            let ordered = root.sorted { a,b in
+                let x = placement.positions[a]!, y = placement.positions[b]!
+                return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
+            }
+            let definitions = Dictionary(uniqueKeysWithValues:groups.map { ($0.id,$0) })
+            next.groups = (ordered+groups.map(\.id).filter { !ordered.contains($0) }).compactMap { definitions[$0] }
+            next.placement = placement
+        }
+        try next.validate()
+        guard next != self else { return false }
+        self = next; return true
+    }
+
+    public static func checkedName(_ raw: String) throws -> String {
+        let name = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 80, !name.contains(where:{ $0.isNewline }) else {
+            throw ShelfDataError.invalid("Enter a group name of 1–80 characters on one line.")
+        }
+        return name
+    }
+    private static func nameKey(_ name: String) -> String {
+        name.folding(options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+    }
+    private func checkedUniqueName(_ raw: String, excluding: String? = nil) throws -> String {
+        let name = try Self.checkedName(raw)
+        guard !groups.contains(where:{ $0.id != excluding && Self.nameKey($0.name) == Self.nameKey(name) }) else {
+            throw ShelfDataError.invalid("A group with that name already exists.")
+        }
+        return name
+    }
+    private func uniqueName(_ name: String) -> String {
+        let used = Set(groups.map { Self.nameKey($0.name) })
+        var candidate = name, suffix = 2
+        while used.contains(Self.nameKey(candidate)) { candidate = "\(name) (\(suffix))"; suffix += 1 }
+        return candidate
+    }
+}
+
+public struct ShelfCategoryState: Codable, Equatable, Sendable {
+    public var version = 1
+    public var grouping: ShelfCategoryGrouping = .automatic
+    public var newApplications: ShelfNewApplicationGrouping = .metadata
+    public var custom: ShelfCategoryLayout?
+    public init() {}
+    public func validate() throws {
+        guard version == 1, grouping != .custom || custom != nil else {
+            throw ShelfDataError.invalid("Unsupported category grouping data. The original file was kept.")
+        }
+        try custom?.validate()
+    }
+}

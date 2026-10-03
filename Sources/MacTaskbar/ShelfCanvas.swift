@@ -772,6 +772,14 @@ final class ShelfCell: NSCollectionViewItem {
     }
     let modePicker = ShelfModePicker(frame:.zero)
     let densityPicker = NSButton()
+    let categoryManagerButton = NSButton()
+    var manageCategories: (() -> Void)?
+    private var customCategoryGrouping = false
+    func configureCategoryEditing(_ custom: Bool, available: Bool) {
+        customCategoryGrouping = custom
+        categoryManagerButton.isEnabled = available
+        updateRootHeaderVisibility()
+    }
     private var categorySize: ShelfFolderSize = .nine
     let letterButton = NSButton(title:"A–Z",target:nil,action:nil)
     let letterIndex = ShelfLetterIndex(frame:.zero)
@@ -839,6 +847,7 @@ final class ShelfCell: NSCollectionViewItem {
         densityPicker.toolTip = size == .nine ? "Switch to 4-grid" : "Switch to 9-grid"
     }
     @objc private func changeDensity() { categorySizeChanged?(categorySize == .nine ? .four : .nine) }
+    @objc private func manageCategoryGroups() { manageCategories?() }
     @objc private func chooseLetter() { showAlphabet?() }
     let settingsButton = NSButton()
     let rootBackdrop = ShelfRootBackdrop()
@@ -1020,6 +1029,12 @@ final class ShelfCell: NSCollectionViewItem {
         densityPicker.isBordered = false; densityPicker.imagePosition = .imageOnly
         densityPicker.setAccessibilityLabel("Category layout")
         densityPicker.setAccessibilityIdentifier("shelf-category-density")
+        categoryManagerButton.target = self; categoryManagerButton.action = #selector(manageCategoryGroups)
+        categoryManagerButton.isBordered = false; categoryManagerButton.imagePosition = .imageOnly
+        categoryManagerButton.image = NSImage(systemSymbolName:"folder.badge.gearshape",accessibilityDescription:"Manage groups")
+        categoryManagerButton.toolTip = "Manage groups"
+        categoryManagerButton.setAccessibilityLabel("Manage groups")
+        categoryManagerButton.setAccessibilityIdentifier("shelf-category-manager")
         letterButton.target = self; letterButton.action = #selector(chooseLetter); letterButton.isBordered = false
         letterButton.setAccessibilityIdentifier("shelf-alphabet"); letterButton.setAccessibilityLabel("Choose letter")
         letterIndex.jump = { [weak self] letter in self?.scrollToListItem("section:"+letter,animated:true) }
@@ -1068,7 +1083,7 @@ final class ShelfCell: NSCollectionViewItem {
         errorLabel.font = .systemFont(ofSize: 11); errorLabel.textColor = .secondaryLabelColor; errorLabel.lineBreakMode = .byTruncatingTail
         retry.target = self; retry.action = #selector(retryPressed)
         empty.alignment = .center; empty.textColor = .secondaryLabelColor
-        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,letterButton,heading,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,modePicker,searchSurface ?? search,settingsButton,densityPicker,categoryManagerButton,letterButton,heading,rename,errorLabel,retry,empty,letterIndex].forEach { addSubview($0) }
         rootBackdrop.addSubview(scroll)
         // Keep reusable artwork and native folder hosts in the same appearance
         // hierarchy, hidden and outside accessibility, between settled switches.
@@ -1079,7 +1094,7 @@ final class ShelfCell: NSCollectionViewItem {
         addSubview(liftOverlay)
     }
     required init?(coder: NSCoder) { fatalError() }
-    private var rootHeaderViews: [NSView] { [searchSurface ?? search,settingsButton,modePicker,densityPicker,letterButton] }
+    private var rootHeaderViews: [NSView] { [searchSurface ?? search,settingsButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
         searchSurface?.isHidden = hidden; search.isHidden = hidden
@@ -1087,6 +1102,7 @@ final class ShelfCell: NSCollectionViewItem {
         let searchTransition = searching || searchHeaderAnimating
         modePicker.isHidden = searchTransition || hidden
         densityPicker.isHidden = browseMode != .categories || searchTransition || hidden
+        categoryManagerButton.isHidden = browseMode != .categories || !customCategoryGrouping || searchTransition || hidden
         letterButton.isHidden = browseMode != .list || !alphabetPresented || searchTransition || hidden
         letterIndex.isHidden = !verticalList || editingApps || hidden || !items.contains(where: { $0.presentation == .letterHeader })
         if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
@@ -1105,9 +1121,10 @@ final class ShelfCell: NSCollectionViewItem {
         let auxiliarySize: CGFloat = usesLiquidGlass ? surfaceHeight : 28
         let auxiliaryY = headerY+(surfaceHeight-auxiliarySize)/2
         densityPicker.frame = NSRect(x:modePicker.frame.minX-auxiliarySize-10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
+        categoryManagerButton.frame = NSRect(x:densityPicker.frame.minX-auxiliarySize-8,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
         letterButton.frame = NSRect(x:modePicker.frame.minX-66,y:auxiliaryY,width:54,height:auxiliarySize)
         // Reserve the wider auxiliary slot even when its control is hidden.
-        let controlsLeft = letterButton.frame.minX
+        let controlsLeft = min(letterButton.frame.minX,categoryManagerButton.frame.minX)
         let searchWidth = searching ? max(80,contentRight-contentLeft-auxiliarySize-10) : min(320,max(80,controlsLeft-contentLeft-auxiliarySize-22))
         let searchFrame = NSRect(x:contentLeft,y:headerY,width:searchWidth,height:surfaceHeight)
         let settingsFrame = NSRect(x:searchFrame.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
@@ -1248,7 +1265,7 @@ final class ShelfCell: NSCollectionViewItem {
             }
             modePicker.renderingMode = resolved.renderingMode
             letterIndex.renderingMode = resolved.renderingMode
-            for button in [settingsButton,densityPicker,letterButton] {
+            for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
                 if #available(macOS 26.0, *) {
                     button.bezelStyle = resolved.usesLiquidGlass ? .glass : .regularSquare
                     button.borderShape = usesLiquidGlass ? (button === letterButton ? .capsule : .circle) : .automatic

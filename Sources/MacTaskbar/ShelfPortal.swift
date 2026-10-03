@@ -11,6 +11,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
 @MainActor final class ShelfPortal {
     var onPresenceChange: ((ShelfPresence) -> Void)?
     var onSettings: (() -> Void)?
+    var onManageCategories: ((String?) -> Void)?
+    var onCategoriesChanged: (() -> Void)?
     private(set) var intent = ShelfIntent()
     private(set) var panel: ShelfPanel?
     private(set) var canvas: ShelfCanvas?
@@ -22,6 +24,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private let directory: URL
     private var catalogue: [ShelfApplication] = []
     private(set) var browsePreferences: ShelfBrowsePreferences
+    private let categoryStore: ShelfCategoryStore
+    private(set) var categorySnapshot = ShelfCategorySnapshot(state:.init(),revision:0,loadError:nil)
+    private(set) var categoryBusy = false
+    private(set) var categoryError: String?
+    private(set) var categoryUIRevision: UInt64 = 0
+    private var categoryLoaded = false
+    private var categoryCatalogueReady = false
+    private var categoryTask: Task<Bool,Never>?
+    var categoryControlsReady: Bool { intent.lifecycle == .running && categoryLoaded && categoryCatalogueReady && !categoryBusy && categorySnapshot.loadError == nil }
+    var customCategories: Bool { categorySnapshot.state.grouping == .custom }
+    var categoryApplications: [ShelfApplication] { ShelfLibrary.sorted(catalogue) }
     private var librarySnapshot: ShelfArrangement?
     private var librarySnapshotGrid: (columns:Int,rows:Int)?
     private var cachedSections: [(letter:String,apps:[ShelfApplication])]?
@@ -142,7 +155,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var artworkUsers: [String:Set<Int>] = [:]
     private var scanAgain = false
     private var proofEvents: [[String:Any]] = []
-    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil) {
+    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil) {
         self.usesGenie = usesGenie; self.genie = genieEffect ?? GenieEffect()
         preferLayerGenie = genieEffect == nil
         self.requiresSpaceSwitch = requiresSpaceSwitch ?? ShelfLaunchSpacePolicy.requiresSwitch
@@ -153,6 +166,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         self.directory = directory; browsePreferences = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json")); artwork = ArtworkQueue(directory: directory.appendingPathComponent("shelf-icons-v1"))
+        categoryStore = categoryStorage ?? ShelfCategoryStore(url:directory.appendingPathComponent("category-groups.json"))
         index = catalogueProvider ?? ApplicationIndex(directory: directory)
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
         metrics = ShelfMetrics(enabled: proof)
@@ -162,12 +176,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var displayID: UInt32? { presence.displayID }
     func start() {
         guard intent.lifecycle == .stopped else { return }
+        categoryCatalogueReady = false
         intent.start(); artwork.resume(); onPresenceChange?(presence)
         let generation = intent.generation
         artwork.shouldDefer = { [weak self] in self?.presentationAnimating == true }
         artwork.delivered = { [weak self] keys in self?.applyPreparedArtwork(keys) }
         discovery = Task(priority: .utility) { [weak self] in
             guard let self else { return }
+            let category = await categoryStore.load()
+            guard intent.generation == generation, intent.lifecycle == .running else { return }
+            categoryLoaded = true; acceptCategorySnapshot(category)
             if !loaded {
                 let saved = await writer.load()
                 guard intent.generation == generation, intent.lifecycle == .running else { return }
@@ -234,7 +252,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         rescanWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.4,execute: work)
     }
     func applyCatalogue(_ values: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
-        if intent.drag != nil || presentationAnimating || pagePlayback != nil || canvas?.closingFolder == true {
+        if intent.drag != nil || presentationAnimating || pagePlayback != nil || canvas?.closingFolder == true || categoryBusy {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
         }
@@ -255,15 +273,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         let changed = catalogue != values
+        if confirmed { categoryCatalogueReady = true }
         if changed { librarySnapshot = nil; cachedSections = nil }
         let needsPreset = applyPreset && loaded && loadError == nil && layout.applePresetVersion == nil && !values.isEmpty
-        guard changed || needsPreset || organizationChanged else { artwork.retryFailuresIfDue(); return }
+        guard changed || needsPreset || organizationChanged else {
+            if confirmed { synchronizeCategories() }
+            artwork.retryFailuresIfDue(); return
+        }
         let presentationChanged = catalogue.count != values.count || !zip(catalogue,values).allSatisfy { $0.hasSamePresentation(as: $1) }
         if changed {
             catalogue = values; browsingSnapshot = nil
             artwork.preload(values)
             apps = Dictionary(values.map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
         }
+        if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, layout.applePresetVersion == nil, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
             layout = preset.layout; layout.applePresetVersion = 1; layout.pageBreakBefore = nil
@@ -280,8 +303,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if browsePreferences.mode == .categories {
             let dimensions = canvas?.categoryGridDimensions ?? (columns:10,rows:6)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
-            var tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize,order:browsePreferences.categoryOrder)
-            tree.positions = browsePreferences.categoryPlacement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows)
+            let placement: ShelfCategoryPlacement?
+            var tree: ShelfArrangement
+            if customCategories, let custom = categorySnapshot.state.custom {
+                tree = custom.projection(ShelfLibrary.categoryApplications(catalogue),size:browsePreferences.categorySize)
+                placement = custom.placement
+            } else {
+                tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize,order:browsePreferences.categoryOrder)
+                placement = browsePreferences.categoryPlacement
+            }
+            tree.positions = placement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows)
             librarySnapshotGrid = dimensions
             librarySnapshot = tree
             return tree
@@ -291,6 +322,75 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let tree = layout.browsing(appending: catalogue.map(\.id)).fillingRootGaps(columns:columns,rows:rows)
         browsingSnapshot = (tree,ShelfArrangementIndex(tree),columns,rows)
         return tree
+    }
+    private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot) {
+        guard snapshot.revision >= categorySnapshot.revision else { return }
+        categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
+        canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
+        notifyCategoriesChanged()
+        if occupied, intent.drag == nil, !presentationAnimating { project() }
+    }
+    private func synchronizeCategories() {
+        guard categoryControlsReady, let custom = categorySnapshot.state.custom,
+              catalogue.contains(where:{ custom.assignments[$0.id] == nil }) else {
+            notifyCategoriesChanged(); return
+        }
+        _ = beginCategoryCommand(.reconcile)
+    }
+    private func notifyCategoriesChanged() {
+        categoryUIRevision &+= 1; onCategoriesChanged?()
+    }
+    func refreshCategoryCatalogue() { requestScan() }
+    @discardableResult func changeCategories(_ command: ShelfCategoryCommand) async -> Bool {
+        guard let task = beginCategoryCommand(command) else { return false }
+        return await task.value
+    }
+    private func beginCategoryCommand(_ command: ShelfCategoryCommand,
+                                      optimistic: ShelfCategoryState? = nil) -> Task<Bool,Never>? {
+        guard categoryControlsReady else { return nil }
+        let previous = categorySnapshot
+        let records = ShelfLibrary.categoryApplications(catalogue)
+        let order = browsePreferences.categoryOrder, placement = browsePreferences.categoryPlacement
+        categoryBusy = true; categoryError = nil
+        if let optimistic {
+            categorySnapshot = .init(state:optimistic,revision:previous.revision,loadError:nil)
+            librarySnapshot = nil
+        }
+        canvas?.configureCategoryEditing(customCategories,available:false); notifyCategoriesChanged()
+        let task = Task { [weak self] in
+            guard let self else { return false }
+            defer {
+                categoryBusy = false
+                canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
+                notifyCategoriesChanged(); flushDeferredPresentation(); updateError()
+            }
+            do {
+                var currentRecords = records
+                if case .reset = command {
+                    let fresh = try await index.completeScan()
+                    guard intent.lifecycle == .running else { return false }
+                    // Keep the projection in step with the catalogue used by
+                    // the reset. Busy defers its publication until this saves.
+                    applyCatalogue(fresh,applyPreset:true,confirmed:true)
+                    currentRecords = ShelfLibrary.categoryApplications(fresh)
+                }
+                let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
+                acceptCategorySnapshot(result)
+                return true
+            } catch {
+                if optimistic != nil { acceptCategorySnapshot(previous) }
+                categoryError = "Groups were not saved. Your previous grouping was kept. \(error.localizedDescription)"
+                if occupied, intent.drag == nil { project() }
+                return false
+            }
+        }
+        categoryTask = task; return task
+    }
+    func retryCategoryLoad() async {
+        guard !categoryBusy else { return }
+        let snapshot = await categoryStore.load(retry:true)
+        categoryLoaded = true; acceptCategorySnapshot(snapshot)
+        if categoryControlsReady { _ = await changeCategories(.reconcile) }
     }
     private func saveBrowsePreferences() {
         let value = browsePreferences, url = browsePreferencesURL, previous = browseSave
@@ -454,6 +554,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
         c.browseModeChanged = { [weak self] in self?.switchBrowseMode($0) }
         c.categorySizeChanged = { [weak self] in self?.setCategorySize($0) }
+        c.manageCategories = { [weak self] in self?.onManageCategories?(nil) }
         c.showAlphabet = { [weak self] in self?.toggleAlphabet() }
         c.verticalScrollChanged = { [weak self] in
             guard let self, !self.projectingView, self.canvas?.verticalList == true else { return }
@@ -917,6 +1018,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let restoreY = listScroll
         defer { projectingView = false }
         canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize,alphabet:alphabetPresented)
+        canvas.configureCategoryEditing(customCategories,available:categoryControlsReady)
         let tree = browsing()
         if let folder = intent.folder, tree.folders[folder] == nil { intent.back() }
         var ids = tree.items(in: intent.folder)
@@ -1002,7 +1104,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         metrics.record("preparedImageApplication",since: started)
     }
     private func flushDeferredPresentation() {
-        guard intent.drag == nil, !presentationAnimating, pagePlayback == nil, canvas?.closingFolder != true else { return }
+        guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, pagePlayback == nil, canvas?.closingFolder != true, !categoryBusy else { return }
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
@@ -1211,6 +1313,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func beginDrag(_ id: String) -> UUID? {
         let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing().folders[id] != nil
+        if categoryCard && customCategories && !categoryControlsReady { return nil }
         guard browsePreferences.mode == .custom || categoryCard, loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
@@ -1224,6 +1327,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard Set(positions.keys) == Set(tree.root), columns >= 2, rows >= 2 else { return false }
         let grid = ShelfGrid(spans:tree.root.map { _ in 2 },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
         guard zip(tree.root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { return false }
+        if customCategories {
+            guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
+            var next = categorySnapshot.state
+            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,positions:positions)
+            do {
+                _ = try custom.apply(.place(placement),installed:ShelfLibrary.categoryApplications(catalogue))
+                next.custom = custom
+                return beginCategoryCommand(.edit(.place(placement)),optimistic:next) != nil
+            } catch { categoryError = error.localizedDescription; updateError(); return false }
+        }
         browsePreferences.categoryOrder = tree.root.sorted { a,b in
             let x = positions[a]!, y = positions[b]!
             return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
@@ -1316,7 +1429,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func retrySave() {
         guard saveError != nil else { return }; saveError = nil; enqueueSave(layout,sequence: sequence)
     }
-    private func updateError() { canvas?.showError(loadError ?? saveError ?? launchError ?? (sequence > durable ? "Saving arrangement…" : nil),retryable: saveError != nil) }
+    private func updateError() { canvas?.showError(loadError ?? saveError ?? categoryError ?? launchError ?? (sequence > durable ? "Saving arrangement…" : nil),retryable: saveError != nil) }
     private func confirmRemoval(_ id: String) {
         guard !removingApp, removalAlert == nil, intent.wantsVisible, loaded, loadError == nil, saveError == nil,
               intent.drag == nil, let app = apps[id], let panel else { return }
@@ -1444,6 +1557,26 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
             menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
         }
+        if browsePreferences.mode == .categories, customCategories {
+            menu.addItem(.separator())
+            let manager = shelfAction("Manage Groups…") { [weak self] in
+                self?.onManageCategories?(tree.folders[id] != nil ? id : tree.parent(of:id))
+            }
+            manager.isEnabled = categoryControlsReady; menu.addItem(manager)
+            if apps[id] != nil, let custom = categorySnapshot.state.custom {
+                let destinations = NSMenu(title:"Move to Group")
+                for group in custom.groups {
+                    let item = shelfAction(group.name) { [weak self] in
+                        Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
+                    }
+                    item.state = custom.assignments[id] == group.id ? .on : .off
+                    item.isEnabled = categoryControlsReady && custom.assignments[id] != group.id
+                    destinations.addItem(item)
+                }
+                let move = NSMenuItem(title:"Move to Group",action:nil,keyEquivalent:"")
+                move.submenu = destinations; move.isEnabled = categoryControlsReady; menu.addItem(move)
+            }
+        }
         guard browsePreferences.mode == .custom else { return menu }
         if let folder = tree.folders[id] {
             menu.addItem(.separator())
@@ -1477,10 +1610,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func drainSaves() async { await saveTail?.value }
     func stop() async throws {
         guard intent.lifecycle != .stopped else { return }
+        categoryCatalogueReady = false
+        deferredCatalogue = nil; scanAgain = false
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); await saveTail?.value; await browseSave?.value
+        artwork.stop(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }

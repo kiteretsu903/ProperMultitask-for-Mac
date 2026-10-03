@@ -145,6 +145,11 @@ import TaskbarCore
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
+        shelf.onManageCategories = { [weak self] group in
+            guard let self else { return }
+            self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
+        }
+        shelf.onCategoriesChanged = { [weak self] in self?.settingsWindow?.updateStatus() }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }

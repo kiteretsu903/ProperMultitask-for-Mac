@@ -19,7 +19,7 @@ enum SettingsPage: String, CaseIterable {
         case .taskbar: return 625
         case .windows: return 340
         case .previews: return 560
-        case .launchpad: return 290
+        case .launchpad: return 450
         case .advanced: return 350
         }
     }
@@ -53,6 +53,7 @@ enum SettingsPage: String, CaseIterable {
     private var expansionHeights: [SettingsPage:[String:CGFloat]] = [:]
     private var sizedPage: SettingsPage?
     private var resizingPage = false
+    private(set) var categoryManager: ShelfCategoryManagerWindow?
     var selectedPage: SettingsPage { SettingsPage.allCases[tabs.selectedTabViewItemIndex] }
     init(controller: TaskbarController) {
         self.controller = controller
@@ -133,7 +134,30 @@ enum SettingsPage: String, CaseIterable {
         if let page { tabs.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of:page)! }
         updateStatus(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
     }
-    func updateStatus() { model.refresh() }
+    func updateStatus() {
+        model.refresh()
+        if tabs.selectedTabViewItemIndex >= 0 {
+            setExpansionHeight(page:.launchpad,key:"custom-categories",height:model.customCategories ? 135 : 0)
+        }
+    }
+    func showCategoryManager(selecting group: String? = nil) {
+        guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil else { return }
+        controller?.shelf.refreshCategoryCatalogue()
+        if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model:model) }
+        categoryManager?.show(parent:window,selecting:group)
+    }
+    func confirmCategoryReset() {
+        guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Reset custom groups?"
+        alert.informativeText = "Added groups, renamed groups and manual app assignments will be replaced with the current app categories. Custom mode and the new app setting will be kept."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle:"Cancel"); alert.addButton(withTitle:"Reset Groups")
+        alert.beginSheetModal(for:window) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            Task { @MainActor [weak self] in self?.model.changeCategories(.reset) }
+        }
+    }
     @objc func openAX() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)

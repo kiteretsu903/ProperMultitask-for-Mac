@@ -25,6 +25,13 @@ actor ApplicationIndex {
            saved.allSatisfy({ !$0.id.isEmpty && $0.url.isFileURL }) { last = saved }
         return last
     }
+    func completeScan() throws -> [ShelfApplication] {
+        let values = scan()
+        guard lastScanComplete else {
+            throw ShelfDataError.invalid("The installed app scan did not finish. Try again when all app locations are available.")
+        }
+        return values
+    }
     func scan() -> [ShelfApplication] {
         lastScanComplete = false
         let fm = FileManager.default
@@ -47,7 +54,11 @@ actor ApplicationIndex {
                     let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
                     let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
                     let revision = "\(modified):\(bundle.object(forInfoDictionaryKey: "CFBundleVersion") ?? "")"
-                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String))
+                    // Bundle caches Info.plist by path, including after an app
+                    // updates in place. Reset must use its current metadata.
+                    let currentInfo = (try? Data(contentsOf:canonical.appendingPathComponent("Contents/Info.plist")))
+                        .flatMap { try? PropertyListSerialization.propertyList(from:$0,format:nil) as? [String:Any] }
+                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),currentInfo?["LSApplicationCategoryType"] as? String))
                 } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
             }
         }

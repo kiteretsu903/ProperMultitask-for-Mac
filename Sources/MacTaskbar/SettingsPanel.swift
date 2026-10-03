@@ -61,6 +61,36 @@ import TaskbarCore
         })
     }
     func resetGrid() { settings.shelfConfiguration = .init(); refresh() }
+    var categoryGrouping: Binding<ShelfCategoryGrouping> {
+        Binding(get:{ self.controller?.shelf.categorySnapshot.state.grouping ?? .automatic },set:{
+            self.changeCategories(.grouping($0))
+        })
+    }
+    var newApplicationGrouping: Binding<ShelfNewApplicationGrouping> {
+        Binding(get:{ self.controller?.shelf.categorySnapshot.state.newApplications ?? .metadata },set:{
+            self.changeCategories(.newApplications($0))
+        })
+    }
+    var customCategories: Bool { controller?.shelf.customCategories ?? false }
+    var categoryControlsReady: Bool { controller?.shelf.categoryControlsReady ?? false }
+    var categoryGroups: [ShelfCategoryGroup] { controller?.shelf.categorySnapshot.state.custom?.groups ?? [] }
+    var categoryStatus: String? {
+        guard let shelf = controller?.shelf else { return nil }
+        if let error = shelf.categoryError { return error }
+        if shelf.categoryBusy { return "Saving groups…" }
+        return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
+    }
+    func categoryApps(in group: String) -> [ShelfApplication] {
+        guard let shelf = controller?.shelf, let custom = shelf.categorySnapshot.state.custom else { return [] }
+        return shelf.categoryApplications.filter { custom.assignments[$0.id] == group }
+    }
+    func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
+        guard let shelf = controller?.shelf, shelf.categoryControlsReady else { completion?(false); return }
+        Task { [weak self] in
+            let success = await shelf.changeCategories(command)
+            self?.refresh(); completion?(success)
+        }
+    }
     var rectangleEnabled: Binding<Bool> {
         Binding(get:{ self.controller?.rectangle.enabled ?? false },set:{ value in
             guard let controller = self.controller else { return }
@@ -91,6 +121,7 @@ import TaskbarCore
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
+            "\(controller?.shelf.categoryUIRevision ?? 0)",
             "\(s.cornerAnimation)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
@@ -341,6 +372,33 @@ import TaskbarCore
                     ForEach(settings.liquidGlassEnabled ? [.scale, .softFocus, .softFocusFast] : ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-animation")
                 if settings.liquidGlassEnabled { note("Liquid Glass supports Scale, Soft Focus and Soft Focus Fast. Each mode remembers its animation.") }
+            }
+            Section("Categories") {
+                Picker("Grouping",selection:model.categoryGrouping) {
+                    ForEach(ShelfCategoryGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.accessibilityIdentifier("category-grouping").disabled(!model.categoryControlsReady)
+                if model.customCategories {
+                    note("Starts from your automatic categories. Switching to Automatic keeps your custom groups.")
+                    Picker("Newly installed apps",selection:model.newApplicationGrouping) {
+                        ForEach(ShelfNewApplicationGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("category-new-apps").disabled(!model.categoryControlsReady)
+                    note("Only new apps use this choice. Existing assignments stay as you set them.")
+                    Button("Manage Groups…") { model.owner?.showCategoryManager() }
+                        .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
+                    Button("Reset Groups…") { model.owner?.confirmCategoryReset() }
+                        .accessibilityIdentifier("category-reset").disabled(!model.categoryControlsReady)
+                } else {
+                    note("Uses each app’s category. Group names and app membership are fixed; card positions can be arranged.")
+                }
+                if let status = model.categoryStatus {
+                    Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        .accessibilityIdentifier("category-status")
+                    if model.controller?.shelf.categorySnapshot.loadError != nil {
+                        Button("Retry Loading Groups") {
+                            Task { await model.controller?.shelf.retryCategoryLoad(); model.refresh() }
+                        }.disabled(model.controller?.shelf.categoryBusy == true)
+                    }
+                }
             }
             Section {
                 slider("Columns",model.grid(\ShelfConfiguration.columns),range:6...12,unit:"",id:"shelf-setting-0")
