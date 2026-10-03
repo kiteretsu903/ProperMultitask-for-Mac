@@ -4,12 +4,13 @@ import TaskbarCore
 
 @MainActor final class ShelfCategoryManagerSelection: ObservableObject {
     static let allAppsID = "manager:all-apps"
+    static let hiddenAppsID = "manager:hidden-apps"
     @Published var group: String? = allAppsID
     func select(_ requested: String?, groups: [ShelfCategoryGroup]) {
         group = requested.flatMap { id in groups.contains { $0.id == id } ? id : nil } ?? Self.allAppsID
     }
     func reconcile(groups: [ShelfCategoryGroup]) {
-        if group != Self.allAppsID && !groups.contains(where:{ $0.id == group }) { group = Self.allAppsID }
+        if group != Self.allAppsID && group != Self.hiddenAppsID && !groups.contains(where:{ $0.id == group }) { group = Self.allAppsID }
     }
 }
 
@@ -52,6 +53,7 @@ import TaskbarCore
     @FocusState private var editingName: Bool
     private var group: ShelfCategoryGroup? { model.categoryGroups.first { $0.id == selection.group } }
     private var allApps: Bool { selection.group == ShelfCategoryManagerSelection.allAppsID }
+    private var hiddenApps: Bool { selection.group == ShelfCategoryManagerSelection.hiddenAppsID }
     private func filtered(_ apps: [ShelfApplication]) -> [ShelfApplication] {
         let value = query.trimmingCharacters(in:.whitespacesAndNewlines)
         return value.isEmpty ? apps : apps.filter { $0.name.localizedStandardContains(value) }
@@ -59,8 +61,11 @@ import TaskbarCore
     var body: some View {
         let data = model.categoryManagerData
         let group = data.layout.groups.first { $0.id == selection.group }
-        let apps = allApps ? data.applications : selection.group.flatMap { data.members[$0] } ?? []
+        let apps = allApps ? data.applications : hiddenApps ? data.applications.filter { data.hiddenApplications.contains($0.id) } : selection.group.flatMap { data.members[$0] } ?? []
         let filteredApps = filtered(apps)
+        let selected = filteredApps.filter { selectedApps.contains($0.id) }
+        let toHide = selected.filter { !data.hiddenApplications.contains($0.id) }.map(\.id)
+        let toShow = selected.filter { data.hiddenApplications.contains($0.id) }.map(\.id)
         VStack(spacing:0) {
             HSplitView {
                 VStack(alignment:.leading,spacing:10) {
@@ -70,12 +75,19 @@ import TaskbarCore
                             Spacer()
                             Text("\(data.applications.count)").foregroundStyle(.secondary).monospacedDigit()
                         }.tag(ShelfCategoryManagerSelection.allAppsID).accessibilityIdentifier("category-all-apps")
+                        HStack {
+                            Text("Hidden")
+                            Spacer()
+                            Text("\(data.applications.filter { data.hiddenApplications.contains($0.id) }.count)").foregroundStyle(.secondary).monospacedDigit()
+                        }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
                         Section("Groups") {
                             ForEach(data.layout.groups) { item in
                                 HStack {
                                     Text(item.name).lineLimit(1).help(item.name)
                                     Spacer()
-                                    Text("\(data.members[item.id]?.count ?? 0)").foregroundStyle(.secondary).monospacedDigit()
+                                    let members = data.members[item.id] ?? []
+                                    let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
+                                    Text(visible == members.count ? "\(visible)" : "\(visible)/\(members.count)").foregroundStyle(.secondary).monospacedDigit()
                                 }.tag(item.id).accessibilityIdentifier("category-group-"+item.id)
                             }
                         }
@@ -119,7 +131,7 @@ import TaskbarCore
                 }.frame(minWidth:220,idealWidth:245,maxWidth:290)
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
-                        Text(allApps ? "All Apps" : group?.name ?? "Select a group").font(.headline).lineLimit(1)
+                        Text(allApps ? "All Apps" : hiddenApps ? "Hidden Apps" : group?.name ?? "Select a group").font(.headline).lineLimit(1)
                         Spacer()
                         Text(apps.count == 1 ? "1 app" : "\(apps.count) apps").foregroundStyle(.secondary)
                     }
@@ -131,22 +143,29 @@ import TaskbarCore
                                 .accessibilityIdentifier("category-manager-enable-custom")
                         }
                     }
-                    TextField(allApps ? "Search all apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
+                    TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("category-app-search")
                     List(filteredApps,id:\.id,selection:$selectedApps) { app in
-                        ShelfCategoryAppRow(app:app,groupName:allApps ? data.groupName(for:app.id) : nil)
+                        ShelfCategoryAppRow(app:app,groupName:allApps || hiddenApps ? data.groupName(for:app.id) : nil,hidden:data.hiddenApplications.contains(app.id))
                             .tag(app.id).accessibilityIdentifier("category-app-"+app.id)
-                    }.listStyle(.inset).accessibilityLabel(allApps ? "All installed apps" : "Apps in selected group")
+                    }.listStyle(.inset).accessibilityLabel(allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected group")
                         .overlay {
                             if filteredApps.isEmpty {
                                 Text(query.isEmpty ? "No apps in this group" : "No matching apps")
                                     .foregroundStyle(.secondary)
                             }
                         }
-                    HStack {
+                    VStack(alignment:.leading,spacing:8) {
                         Text(selectedApps.isEmpty ? "Select apps to move them." : "\(selectedApps.count) selected")
                             .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
+                        HStack {
+                            Button("Hide") { changeVisibility(toHide,hidden:true) }
+                                .help("Hide from App Panel").accessibilityLabel("Hide from App Panel")
+                                .accessibilityIdentifier("category-app-hide").disabled(toHide.isEmpty)
+                            Button("Show") { changeVisibility(toShow,hidden:false) }
+                                .help("Show in App Panel").accessibilityLabel("Show in App Panel")
+                                .accessibilityIdentifier("category-app-show").disabled(toShow.isEmpty)
+                            Spacer()
                         Menu("Move to Group") {
                             ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
                                 Button(target.name) {
@@ -156,6 +175,7 @@ import TaskbarCore
                                 }
                             }
                         }.disabled(!model.customCategories || selectedApps.isEmpty).accessibilityIdentifier("category-app-move")
+                        }
                     }
                 }.padding(16).frame(minWidth:380,maxWidth:.infinity,maxHeight:.infinity)
             }.disabled(!model.categoryControlsReady)
@@ -186,6 +206,11 @@ import TaskbarCore
                 Text("Apps in “\(pendingDeletion?.name ?? "")” will move to Other. New apps will not recreate this group automatically.")
             }
     }
+    private func changeVisibility(_ ids: [String], hidden: Bool) {
+        model.changeCategories(.visibility(ids,hidden:hidden)) { success in
+            if success { selectedApps.removeAll() }
+        }
+    }
     private func saveName() {
         guard let editor = nameEditor, model.categoryControlsReady else { return }
         let id = editor == "new" ? "category:custom:"+UUID().uuidString : editor
@@ -207,12 +232,17 @@ import TaskbarCore
 @MainActor private struct ShelfCategoryAppRow: View {
     let app: ShelfApplication
     var groupName: String?
+    var hidden = false
     @State private var icon: NSImage?
     var body: some View {
         HStack(spacing:10) {
             if let icon { Image(nsImage:icon).resizable().scaledToFit().frame(width:28,height:28) }
             else { Image(systemName:"app").frame(width:28,height:28) }
             Text(app.name).lineLimit(1).help(app.name)
+            if hidden {
+                Image(systemName:"eye.slash").foregroundStyle(.secondary)
+                    .accessibilityLabel("Hidden from App Panel").help("Hidden from App Panel")
+            }
             if let groupName {
                 Spacer()
                 Text(groupName).foregroundStyle(.secondary).lineLimit(1).help(groupName)

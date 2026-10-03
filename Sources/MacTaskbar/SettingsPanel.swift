@@ -8,8 +8,10 @@ struct ShelfCategoryManagerData {
     let layout: ShelfCategoryLayout
     let members: [String:[ShelfApplication]]
     let names: [String:String]
-    init(applications: [ShelfApplication], layout: ShelfCategoryLayout) {
+    let hiddenApplications: Set<String>
+    init(applications: [ShelfApplication], layout: ShelfCategoryLayout, hiddenApplications: Set<String> = []) {
         self.applications = applications; self.layout = layout
+        self.hiddenApplications = hiddenApplications
         members = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
         names = Dictionary(uniqueKeysWithValues:layout.groups.map { ($0.id,$0.name) })
     }
@@ -96,7 +98,8 @@ struct ShelfCategoryManagerData {
     var categoryManagerData: ShelfCategoryManagerData {
         let applications = categoryManagerApplications
         let layout = customCategories ? controller?.shelf.categorySnapshot.state.custom : nil
-        return .init(applications:applications,layout:layout ?? .baseline(ShelfLibrary.categoryApplications(applications)))
+        return .init(applications:applications,layout:layout ?? .baseline(ShelfLibrary.categoryApplications(applications)),
+                     hiddenApplications:controller?.shelf.categorySnapshot.state.hiddenApplications ?? [])
     }
     func categoryGroupName(for app: String) -> String? {
         guard let layout = categoryManagerLayout, let id = layout.assignments[app] else { return nil }

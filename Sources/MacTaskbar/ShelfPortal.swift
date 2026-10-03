@@ -35,12 +35,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var categoryControlsReady: Bool { intent.lifecycle == .running && categoryLoaded && categoryCatalogueReady && !categoryBusy && categorySnapshot.loadError == nil }
     var customCategories: Bool { categorySnapshot.state.grouping == .custom }
     var categoryApplications: [ShelfApplication] { ShelfLibrary.sorted(catalogue) }
+    var hiddenApplications: Set<String> { categorySnapshot.state.hiddenApplications }
+    private var visibleCatalogue: [ShelfApplication] { catalogue.filter { !hiddenApplications.contains($0.id) } }
     private var librarySnapshot: ShelfArrangement?
     private var librarySnapshotGrid: (columns:Int,rows:Int)?
     private var cachedSections: [(letter:String,apps:[ShelfApplication])]?
     private var alphabetSections: [(letter:String,apps:[ShelfApplication])] {
         if let cachedSections { return cachedSections }
-        let sections = ShelfLibrary.sections(catalogue); cachedSections = sections; return sections
+        let sections = ShelfLibrary.sections(visibleCatalogue); cachedSections = sections; return sections
     }
     private var browseBookmarks: [ShelfBrowseMode:(page:Int,focus:String?)] = [:]
     private var listScroll: CGFloat = 0
@@ -266,7 +268,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let retained = Set(cleaned.root)
                 cleaned.positions = Dictionary(uniqueKeysWithValues:zip(layout.root,grid.placements).filter { retained.contains($0.0) }.map { ($0.0,$0.1.position) })
             }
-            cleaned = cleaned.fillingRootGaps(columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows)
+            if cleaned.root != layout.root {
+                cleaned = cleaned.fillingRootGaps(columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows)
+            }
             if cleaned != layout {
                 layout = cleaned; sequence &+= 1; organizationChanged = true
                 enqueueSave(cleaned,sequence:sequence)
@@ -319,13 +323,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let columns = canvas?.rootGridColumns ?? configuration.columns, rows = canvas?.rootGridRows ?? configuration.rows
         if let browsingSnapshot, browsingSnapshot.columns == columns, browsingSnapshot.rows == rows { return browsingSnapshot.tree }
-        let tree = layout.browsing(appending: catalogue.map(\.id)).fillingRootGaps(columns:columns,rows:rows)
+        var tree = layout.browsing(appending: catalogue.map(\.id))
+        // Resolve the full Home grid before filtering. Hidden items reserve their
+        // original cells, so a visible drag uses the same coordinates as its commit.
+        let grid = ShelfGrid(spans:tree.root.map { tree.folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:tree.root.map { tree.positions?[$0] })
+        tree.positions = Dictionary(uniqueKeysWithValues:zip(tree.root,grid.placements.map(\.position)))
         browsingSnapshot = (tree,ShelfArrangementIndex(tree),columns,rows)
         return tree
     }
     private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot) {
         guard snapshot.revision >= categorySnapshot.revision else { return }
         categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
+        cachedSections = nil
         canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
         notifyCategoriesChanged()
         if occupied, intent.drag == nil, !presentationAnimating { project() }
@@ -615,7 +624,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard let self, let c else { return nil }
             var next = self.browsing()
             guard (try? next.apply(.extractToRoot(id,position,columns:c.rootGridColumns,rows:c.rootGridRows))) == true else { return nil }
-            return next.fillingRootGaps(columns:c.rootGridColumns,rows:c.rootGridRows).positions
+            let placed = next.fillingRootGaps(columns:c.rootGridColumns,rows:c.rootGridRows)
+            let visible = Set(placed.visibleItems(in:nil,hiding:self.hiddenApplications))
+            return placed.positions?.filter { visible.contains($0.key) }
         }
         c.commitRootInsertion = { [weak self, weak c] id,position in
             guard let self, let c, self.intent.drag != nil, self.dragID == id, !self.dragCommitted else { return false }
@@ -1020,8 +1031,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize,alphabet:alphabetPresented)
         canvas.configureCategoryEditing(customCategories,available:categoryControlsReady)
         let tree = browsing()
-        if let folder = intent.folder, tree.folders[folder] == nil { intent.back() }
-        var ids = tree.items(in: intent.folder)
+        if let folder = intent.folder, tree.folders[folder] == nil ||
+            tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
+        var ids = tree.visibleItems(in:intent.folder,hiding:hiddenApplications)
         let sections = browsePreferences.mode == .list ? alphabetSections : []
         let list = browsePreferences.mode == .list && intent.query.isEmpty
         if list {
@@ -1030,7 +1042,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         if !intent.query.isEmpty {
             let normalizedQuery = ShelfSearch.normalize(intent.query)
-            ids = catalogue.compactMap { app -> (String,Int)? in ShelfSearch.rank(normalizedQuery: normalizedQuery,keys: app.keys).map { (app.id,$0) } }
+            ids = visibleCatalogue.compactMap { app -> (String,Int)? in ShelfSearch.rank(normalizedQuery: normalizedQuery,keys: app.keys).map { (app.id,$0) } }
                 .sorted { a,b in a.1 == b.1 ? (apps[a.0]?.name ?? a.0).localizedStandardCompare(apps[b.0]?.name ?? b.0) == .orderedAscending : a.1 < b.1 }.map { $0.0 }
         }
         if intent.focus == nil || !ids.contains(intent.focus!) { intent.focus = ids.first }
@@ -1039,14 +1051,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let letter = String(id.split(separator:":").last!)
                 return ShelfTileContent(id:id,name:letter,detail:alphabetPresented ? "Jump to letter" : "Choose another letter",folder:false,available:sections.contains(where:{$0.letter == letter}),presentation:alphabetPresented ? .letterChoice : .letterHeader)
             }
-            if let folder = tree.folders[id] { return ShelfTileContent(id: id,name: folder.name,detail: "Folder, \(folder.apps.count) applications",folder: true,available: true,size: folder.size,previewIDs: Array(folder.apps.prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3)),category:browsePreferences.mode == .categories) }
+            if let folder = tree.folders[id] {
+                let members = tree.visibleItems(in:id,hiding:hiddenApplications)
+                return ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,size:folder.size,
+                                        previewIDs:Array(members.prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3)),category:browsePreferences.mode == .categories)
+            }
             let app = apps[id], parent = browsingSnapshot?.index.parents[id].flatMap { tree.folders[$0]?.name }
             return ShelfTileContent(id: id,name: app?.name ?? id,detail: app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",folder: false,available: app != nil,presentation:list ? .list : .grid)
         }
         tileArtworkIDs = ids.map { id in
             if list, id.hasPrefix("section:") || id.hasPrefix("letter:") { return [] }
             guard let folder = tree.folders[id] else { return [id] }
-            return Array(folder.apps.prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3))
+            return Array(tree.visibleItems(in:id,hiding:hiddenApplications).prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3))
         }
         canvas.rootPositions = tree.positions ?? [:]
         artworkUsers.removeAll(keepingCapacity: true)
@@ -1314,16 +1330,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func beginDrag(_ id: String) -> UUID? {
         let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing().folders[id] != nil
         if categoryCard && customCategories && !categoryControlsReady { return nil }
-        guard browsePreferences.mode == .custom || categoryCard, loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
+        guard browsePreferences.mode == .custom || categoryCard, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
         dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus)
         recordEvent("dragStarted",details:["id":id,"mode":browsePreferences.mode.rawValue]); return nonce
     }
-    @discardableResult func reorderCategories(_ positions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
+    @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
         guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
         let tree = browsing()
+        let positions: [String:ShelfGrid.Position]
+        do { positions = try tree.includingHiddenPositions(inputPositions,hiding:hiddenApplications,columns:columns,rows:rows) }
+        catch { categoryError = error.localizedDescription; updateError(); return false }
         guard Set(positions.keys) == Set(tree.root), columns >= 2, rows >= 2 else { return false }
         let grid = ShelfGrid(spans:tree.root.map { _ in 2 },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
         guard zip(tree.root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { return false }
@@ -1368,7 +1387,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let tree = browsing(), action: ShelfArrangement.Change
         if let target, tree.folders[target] != nil { action = .move(id,folder: target,index: tree.folders[target]!.apps.count) }
         else if let target, tree.folders[id] == nil, scope == nil { action = .combine(id,target,folderID: "folder:"+UUID().uuidString,name: ShelfFolderNaming.name(categories: [apps[id]?.category,apps[target]?.category])) }
-        else { action = .move(id,folder: scope,index: index) }
+        else { action = .move(id,folder:scope,index:tree.insertionIndex(index,in:scope,hiding:hiddenApplications)) }
         let result = change(action,placing:positions)
         if result { dragCommitted = true }; return result
     }
@@ -1376,7 +1395,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard browsePreferences.mode == .custom, loaded, loadError == nil, saveError == nil else { return false }
         do {
             var next = browsing()
-            if let placing, let canvas { try next.apply(.placeRoot(placing,columns:canvas.rootGridColumns,rows:canvas.rootGridRows)) }
+            var change = action
+            if let placing, let canvas {
+                let complete = try next.includingHiddenPositions(placing,hiding:hiddenApplications,columns:canvas.rootGridColumns,rows:canvas.rootGridRows)
+                try next.apply(.placeRoot(complete,columns:canvas.rootGridColumns,rows:canvas.rootGridRows))
+            }
+            if case let .placeRoot(positions,columns,rows) = action {
+                change = .placeRoot(try next.includingHiddenPositions(positions,hiding:hiddenApplications,columns:columns,rows:rows),columns:columns,rows:rows)
+            }
             if case .combine = action, let canvas {
                 let grid = ShelfGrid(spans:next.root.map { next.folders[$0]?.size.span ?? 1 },columns:canvas.rootGridColumns,rows:canvas.rootGridRows,anchors:next.root.map { next.positions?[$0] })
                 next.positions = Dictionary(uniqueKeysWithValues:zip(next.root,grid.placements.map(\.position)))
@@ -1389,9 +1415,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     resizedPage = positions[source].page
                 }
             }
-            guard try next.apply(action) else { return false }
+            guard try next.apply(change) else { return false }
             if let resizedPositions { next.positions = resizedPositions }
             if case .placeRoot = action { /* Commit the exact visible insertion plan. */ }
+            else if case .rename = action { /* A label edit does not change grid geometry. */ }
             else if resizedPositions != nil { /* The resize already packed only its affected page. */ }
             else { next = next.fillingRootGaps(columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows) }
             layout = next; sequence &+= 1
@@ -1556,6 +1583,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         menu.addItem(shelfAction(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) })
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
             menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
+        }
+        if apps[id] != nil {
+            let hide = shelfAction("Hide from App Panel") { [weak self] in
+                Task { await self?.changeCategories(.visibility([id],hidden:true)) }
+            }
+            hide.isEnabled = categoryControlsReady; menu.addItem(hide)
         }
         if browsePreferences.mode == .categories {
             menu.addItem(.separator())

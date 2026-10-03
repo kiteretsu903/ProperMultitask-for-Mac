@@ -186,6 +186,95 @@ import XCTest
         XCTAssertEqual(settings.window.frame.height,automaticHeight,accuracy:1)
         try await controller.shelf.stop()
     }
+    func testHiddenAppsStayInCanonicalHomeAndDisappearFromEveryBrowseAndSearch() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let root = try fixture(at:dir), url = dir.appendingPathComponent("launcher-layout.json")
+        var home = ShelfArrangement(root:["folder:test","test.category.c"],folders:["folder:test":.init(name:"Work",apps:["test.category.a","test.category.b"])])
+        home.applePresetVersion = 1
+        let bytes = try JSONEncoder().encode(home); try bytes.write(to:url)
+        let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        portal.configure(.init(),alignment:.center,animation:.scale,style:.init())
+        portal.start(); try await wait { portal.categoryControlsReady }
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init())
+        try await wait { !portal.presentationAnimating }
+        let hidden = await portal.changeCategories(.visibility(["test.category.a"],hidden:true)); XCTAssertTrue(hidden)
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertEqual(canvas.items.first { $0.id == "folder:test" }?.previewIDs,["test.category.b"])
+        portal.switchBrowseMode(.list)
+        XCTAssertFalse(canvas.items.contains { $0.id == "test.category.a" })
+        XCTAssertTrue(canvas.items.contains { $0.id == "test.category.b" })
+        canvas.queryChanged?("Alpha"); try await Task.sleep(for:.milliseconds(250))
+        XCTAssertTrue(canvas.items.isEmpty)
+        canvas.queryChanged?(""); try await Task.sleep(for:.milliseconds(250))
+        portal.switchBrowseMode(.categories)
+        XCTAssertFalse(canvas.items.contains { $0.id == "category:Music" })
+        portal.switchBrowseMode(.custom)
+        let both = await portal.changeCategories(.visibility(["test.category.b"],hidden:true)); XCTAssertTrue(both)
+        XCTAssertFalse(canvas.items.contains { $0.id == "folder:test" })
+        let show = await portal.changeCategories(.visibility(["test.category.a"],hidden:false)); XCTAssertTrue(show)
+        XCTAssertEqual(canvas.items.first { $0.id == "folder:test" }?.previewIDs,["test.category.a"])
+        try await portal.stop()
+        XCTAssertEqual(try Data(contentsOf:url),bytes,"Hide/show must never rewrite Home membership or positions")
+        let resumed = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        resumed.start(); try await wait { resumed.categoryControlsReady }
+        XCTAssertEqual(resumed.hiddenApplications,["test.category.b"])
+        try await resumed.stop()
+    }
+    func testEditingVisibleHomeDoesNotEraseHiddenAppsOrFolderMembers() async throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let root = try fixture(at:dir), url = dir.appendingPathComponent("launcher-layout.json")
+        var home = ShelfArrangement(root:["test.category.c","folder:test"],folders:["folder:test":.init(name:"Work",apps:["test.category.a","test.category.b"])])
+        home.applePresetVersion = 1
+        try JSONEncoder().encode(home).write(to:url)
+        let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        portal.start(); try await wait { portal.categoryControlsReady }
+        let hidden = await portal.changeCategories(.visibility(["test.category.b","test.category.c"],hidden:true)); XCTAssertTrue(hidden)
+        XCTAssertTrue(portal.change(.placeRoot(["folder:test":.init(page:0,column:2,row:0)],columns:8,rows:5)))
+        XCTAssertTrue(portal.change(.rename("folder:test","Renamed")))
+        try await portal.stop()
+        let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url))
+        XCTAssertEqual(Set(saved.root),["test.category.c","folder:test"])
+        XCTAssertEqual(saved.folders["folder:test"]?.apps,["test.category.a","test.category.b"])
+        XCTAssertEqual(saved.folders["folder:test"]?.name,"Renamed")
+        XCTAssertEqual(saved.positions?["folder:test"],.init(page:0,column:2,row:0))
+        XCTAssertEqual(portal.hiddenApplications,["test.category.b","test.category.c"])
+    }
+    func testHiddenLeadingHomeItemUsesSameCoordinatesForExtractionPreviewAndCommit() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        for anchored in [false,true] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:dir) }
+            let root = try fixture(at:dir), url = dir.appendingPathComponent("launcher-layout.json")
+            var home = ShelfArrangement(root:["test.category.c","test.category.a","folder:test"],folders:["folder:test":.init(name:"Work",apps:["test.category.b"])])
+            home.applePresetVersion = 1
+            if anchored { home.positions = ["test.category.a":.init(page:0,column:3,row:0)] }
+            try JSONEncoder().encode(home).write(to:url)
+            let portal = ShelfPortal(directory:dir,usesGenie:false,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+            portal.start(); try await wait { portal.categoryControlsReady }
+            portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init())
+            try await wait { !portal.presentationAnimating }
+            let hidden = await portal.changeCategories(.visibility(["test.category.c"],hidden:true)); XCTAssertTrue(hidden)
+            let canvas = try XCTUnwrap(portal.canvas)
+            let anchor = try XCTUnwrap(canvas.rootPositions["test.category.a"])
+            XCTAssertGreaterThan(anchor.column,0,"The hidden Home item keeps its reserved cell")
+            XCTAssertNotNil(canvas.beginDrag?("test.category.b"))
+            let destination = ShelfGrid.Position(page:anchor.page,column:anchor.column+1,row:anchor.row)
+            let preview = try XCTUnwrap(canvas.rootInsertionPlan?("test.category.b",destination))
+            XCTAssertGreaterThan(try XCTUnwrap(preview["test.category.b"]).column,try XCTUnwrap(preview["test.category.a"]).column)
+            XCTAssertTrue(canvas.commitRootInsertion?("test.category.b",destination) == true)
+            canvas.endDrag?()
+            try await portal.stop()
+            let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url))
+            XCTAssertEqual(saved.positions?["test.category.b"],preview["test.category.b"])
+            XCTAssertEqual(Set(saved.root),["test.category.a","test.category.b","test.category.c"])
+        }
+    }
     func testManagerAllAppsUsesActiveGroupingAndPreservesScopeAcrossBatchMoves() async throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

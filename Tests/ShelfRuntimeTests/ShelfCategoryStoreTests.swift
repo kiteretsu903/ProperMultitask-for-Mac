@@ -4,6 +4,22 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfCategoryStoreTests: XCTestCase {
+    func testHiddenAppsPersistAcrossGroupingResetAbsenceAndReinstall() async throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at:dir) }
+        let url = dir.appendingPathComponent("category-groups.json"), store = ShelfCategoryStore(url:url)
+        let apps = [app("a"),app("b","Utilities")]
+        let hidden = try await store.update(.visibility(["a"],hidden:true),apps:apps)
+        XCTAssertEqual(hidden.state.grouping,.automatic)
+        XCTAssertEqual(hidden.state.hiddenApplications,["a"])
+        _ = try await store.update(.reconcile,apps:[apps[1]])
+        _ = try await store.update(.grouping(.custom),apps:apps)
+        let reset = try await store.update(.reset,apps:apps)
+        XCTAssertEqual(reset.state.hiddenApplications,["a"])
+        let restored = await ShelfCategoryStore(url:url).load()
+        XCTAssertEqual(restored.state.hiddenApplications,["a"])
+        let shown = try await store.update(.visibility(["a"],hidden:false),apps:apps)
+        XCTAssertTrue(shown.state.hiddenApplications.isEmpty)
+    }
     func testExtremeAndOverlappingDiskCoordinatesArePreservedWithAnError() async throws {
         for positions in [
             ["category:Music":ShelfGrid.Position(page:0,column:Int.max,row:0)],

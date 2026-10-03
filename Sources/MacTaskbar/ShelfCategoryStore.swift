@@ -11,6 +11,7 @@ enum ShelfCategoryCommand: Sendable {
     case grouping(ShelfCategoryGrouping)
     case newApplications(ShelfNewApplicationGrouping)
     case edit(ShelfCategoryLayout.Change)
+    case visibility([String], hidden: Bool)
     case reset
     case reconcile
 }
@@ -77,6 +78,13 @@ actor ShelfCategoryStore {
                 throw ShelfDataError.invalid("Automatic grouping cannot be edited.")
             }
             _ = try next.custom?.apply(change,installed:apps)
+        case let .visibility(ids, hidden):
+            let available = Set(apps.map(\.id))
+            guard !ids.isEmpty, ids.allSatisfy({ available.contains($0) }) else {
+                throw ShelfDataError.invalid("The selected apps changed. Refresh the application list and try again.")
+            }
+            if hidden { next.hiddenApplications.formUnion(ids) }
+            else { next.hiddenApplications.subtract(ids) }
         case .reset:
             guard next.grouping == .custom else { throw ShelfDataError.invalid("Enable Custom grouping first.") }
             next.custom = .baseline(apps)
