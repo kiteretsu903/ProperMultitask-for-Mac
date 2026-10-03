@@ -650,7 +650,11 @@ enum ShelfReveal {
         if rasterizedSurface == nil {
             rasterizedSurface = (content,content.shouldRasterize,content.rasterizationScale)
             content.rasterizationScale = window?.backingScaleFactor ?? 2
-            content.shouldRasterize = !canvas.usesLiquidGlass
+            // Core Image already renders Soft Focus into an intermediate
+            // texture. A second rasterized foreground can cache an opaque
+            // background on its cold first frame and reveal the live material
+            // only when that cache is released at settlement.
+            content.shouldRasterize = !canvas.usesLiquidGlass && revealStyle != .softFocus
         }
         if shadowRasterization == nil {
             shadowRasterization = (softShadow.shouldRasterize,softShadow.rasterizationScale)

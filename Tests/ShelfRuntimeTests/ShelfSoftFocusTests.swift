@@ -129,6 +129,8 @@ import TaskbarCore
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.layer?.presentation()).transform))
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.superview?.layer).transform))
                 XCTAssertNotNil(canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
+                XCTAssertFalse(canvas.layer?.shouldRasterize ?? true,
+                    "Soft Focus must not cache an opaque cold-frame background over its live material")
                 XCTAssertNil(canvas.superview?.superview?.layer?.mask,"Native material must not be clipped during motion")
                 let mask = try XCTUnwrap(canvas.layer?.mask)
                 XCTAssertTrue(mask === host.outlineMask)

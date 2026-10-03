@@ -118,9 +118,47 @@ final class ShelfSoftFocusVisualTests: XCTestCase {
                 try await Task.sleep(for:.milliseconds(100))
             }
             XCTAssertTrue(delegate.finished); XCTAssertNil(delegate.failure)
+            // Sample an empty foreground region around each opening handoff.
+            // A cold rasterized CI foreground previously painted this region
+            // opaque until settlement, even though geometry assertions passed.
+            let generator = AVAssetImageGenerator(asset:AVURLAsset(url:recording.outputURL))
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            for index in markers.indices where markers[index]["opening"] as? Bool == true {
+                let handoff = try XCTUnwrap(markers[index]["handoff"] as? Double)
+                let before = try await generator.image(at:CMTime(seconds:handoff-0.05,preferredTimescale:600)).image
+                let after = try await generator.image(at:CMTime(seconds:handoff+0.10,preferredTimescale:600)).image
+                // Encoded pixels: final frame is (120,75,1200,900); this patch
+                // is below the icon rows and clear of controls and corners.
+                let patch = CGRect(x:700,y:820,width:40,height:40)
+                let pre = try backgroundRGB(before,patch:patch)
+                let post = try backgroundRGB(after,patch:patch)
+                let delta = zip(pre,post).map { abs($0-$1) }.max() ?? 0
+                XCTAssertLessThanOrEqual(delta,4,
+                    "\(name) background must not flash at opening handoff (RGB delta \(delta)/255)")
+                markers[index]["backgroundBeforeHandoffRGB"] = pre
+                markers[index]["backgroundAfterHandoffRGB"] = post
+                markers[index]["backgroundHandoffMaxDelta"] = delta
+            }
             try JSONSerialization.data(withJSONObject:markers,options:[.prettyPrinted,.sortedKeys])
                 .write(to:directory.appendingPathComponent(name+".json"))
             host.cancelReveal()
+        }
+    }
+
+    private func backgroundRGB(_ image: CGImage, patch: CGRect) throws -> [Double] {
+        let crop = try XCTUnwrap(image.cropping(to:patch))
+        let width = crop.width, height = crop.height
+        var pixels = [UInt8](repeating:0,count:width*height*4)
+        let colorSpace = try XCTUnwrap(CGColorSpace(name:CGColorSpace.sRGB))
+        try pixels.withUnsafeMutableBytes { storage in
+            let context = try XCTUnwrap(CGContext(data:storage.baseAddress,width:width,height:height,
+                bitsPerComponent:8,bytesPerRow:width*4,space:colorSpace,
+                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(crop,in:CGRect(x:0,y:0,width:width,height:height))
+        }
+        return (0..<3).map { channel in
+            Double(stride(from:channel,to:pixels.count,by:4).reduce(0) { $0+Int(pixels[$1]) })/Double(width*height)
         }
     }
 }
