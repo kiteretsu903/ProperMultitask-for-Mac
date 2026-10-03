@@ -26,6 +26,14 @@ import TaskbarCore
     var overlay: Binding<Double> {
         Binding(get:{ self.settings.backgroundOpacity*100 },set:{ self.settings.backgroundOpacity = $0/100; self.refresh() })
     }
+    var selectionStrength: Binding<Double> {
+        Binding(get:{ self.settings.selectionStrength*100 },set:{ self.settings.selectionStrength = $0/100; self.refresh() })
+    }
+    var selectionColor: Binding<Color> {
+        Binding(get:{ Color(nsColor:SelectionTint.color(hex:self.settings.selectionCustomColor) ?? .controlAccentColor) },set:{
+            self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0)); self.refresh()
+        })
+    }
     var revealDelay: Binding<Double> {
         Binding(get:{ self.settings.fullscreenRevealDelay*1000 },set:{ self.settings.fullscreenRevealDelay = ($0/100).rounded()/10; self.refresh() })
     }
@@ -82,6 +90,7 @@ import TaskbarCore
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
+            "\(s.selectionUsesSystemColor)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status
@@ -195,6 +204,16 @@ import TaskbarCore
                         toggle("Keep item widths stable",\Settings.keepItemWidthsStable,id:"stable-item-widths")
                         note("Size items when they first appear, then keep their widths as titles change.")
                     }
+                }
+            }
+            Section {
+                disclosure("Selected item",symbol:"paintpalette",extraHeight:140) {
+                    Picker("Tint",selection:model.binding(\Settings.selectionUsesSystemColor)) {
+                        Text("System accent").tag(true); Text("Custom color").tag(false)
+                    }.accessibilityIdentifier("selection-tint-source")
+                    ColorPicker("Custom color",selection:model.selectionColor,supportsOpacity:false)
+                        .disabled(settings.selectionUsesSystemColor).accessibilityIdentifier("selection-tint-color")
+                    slider("Tint strength",model.selectionStrength,range:0...100,unit:"%",id:"selection-tint-strength")
                 }
             }
             Section {

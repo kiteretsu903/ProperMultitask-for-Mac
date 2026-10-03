@@ -53,7 +53,7 @@ import TaskbarCore
         c.settings.itemWidthMode = .fixed; c.render()
         XCTAssertEqual(try XCTUnwrap(panel.buttons.first).frame.width,cap,accuracy:0.01)
     }
-    func testNativeMeasurementIncludesFullTextIconDotAndCount() {
+    func testNativeMeasurementIncludesFullTextIconAndCount() {
         for size in TaskbarSize.allCases {
             var style = TaskbarStyle(); style.size = size
             for edge in [false,true] {
@@ -63,13 +63,13 @@ import TaskbarCore
                 label.font = .systemFont(ofSize:12*size.textCompensation,weight:.medium)
                 let natural = TaskButton.naturalCapsuleWidth(text,style:style)
                 let height = style.metrics.controlHeight/size.scale
-                let labelRoom = natural-(edge ? height : height*0.9)-6-28
+                let labelRoom = natural-(edge ? height : height*0.9)-6-10
                 XCTAssertGreaterThanOrEqual(labelRoom,ceil(label.cell!.cellSize.width))
                 XCTAssertGreaterThan(TaskButton.naturalCapsuleWidth(text,count:12,style:style),natural)
             }
         }
     }
-    func testAdaptiveMergedItemsWithoutNamesKeepFocusDotClearOfIconAndCount() throws {
+    func testAdaptiveMergedItemsWithoutNamesKeepIconAndCountClear() throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(DisplayState.read().first)
         let suite = "app.mactaskbar.adaptive-compact."+UUID().uuidString
@@ -103,13 +103,11 @@ import TaskbarCore
                     XCTAssertTrue(button.isMergedApp); XCTAssertTrue(button.compactContent)
                     let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
                     let badge = try XCTUnwrap(surface.subviews.compactMap { $0 as? WindowCountView }.first)
-                    XCTAssertTrue(surface.label.isHidden); XCTAssertTrue(surface.focusDotVisible)
-                    XCTAssertGreaterThanOrEqual(surface.focusDotFrame.minX,surface.iconView.frame.maxX,
-                        "Focus dot overlaps the icon: \(size), edge \(edge), count \(count)")
-                    XCTAssertTrue(surface.bounds.contains(surface.focusDotFrame))
+                    XCTAssertTrue(surface.label.isHidden); XCTAssertTrue(surface.selectionTintVisible)
+                    XCTAssertGreaterThanOrEqual(surface.bounds.maxX-surface.iconView.frame.maxX,10-0.001)
                     XCTAssertEqual(badge.isHidden,count == 1)
                     if count > 1 {
-                        XCTAssertGreaterThanOrEqual(badge.frame.minX-surface.focusDotFrame.maxX,7)
+                        XCTAssertGreaterThanOrEqual(badge.frame.minX-surface.iconView.frame.maxX,8-0.001)
                     }
                 }
             }

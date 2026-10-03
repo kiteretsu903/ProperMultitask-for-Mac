@@ -29,6 +29,27 @@ final class MaterialSurface: NSView {
     // Editable surfaces keep their content attached while the native backing changes.
     var preservesContentAttachment = false
     private var glass: NSView?
+    private var controlCornerReference: CGFloat?
+    private var controlLeadingInset: CGFloat = 0
+    private var shapeReference: CGFloat? { controlCornerReference ?? folderCornerReference }
+    private var surfaceOutline: CGPath? {
+        shapeReference.map { TaskbarCapsuleContour.path(in:bounds,reference:$0,leadingInset:controlLeadingInset) }
+    }
+    var nativeTint: NSColor? {
+        didSet {
+            guard oldValue != nativeTint else { return }
+            if #available(macOS 26.0, *) { (glass as? NSGlassEffectView)?.tintColor = nativeTint }
+            if let glass = glass as? FolderGlassSurface, let reference = shapeReference {
+                glass.configure(cornerReferenceSize:reference,tint:nativeTint,leadingInset:controlLeadingInset)
+            }
+        }
+    }
+    func setControlShape(reference: CGFloat?, leadingInset: CGFloat = 0) {
+        guard reference != controlCornerReference || leadingInset != controlLeadingInset else { return }
+        let changesBackend = (reference == nil) != (controlCornerReference == nil)
+        controlCornerReference = reference; controlLeadingInset = leadingInset; maskSize = .zero
+        if changesBackend && usesLiquidGlass { updateBackend() }
+    }
     private var showsBackdrop = true
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {
@@ -80,18 +101,19 @@ final class MaterialSurface: NSView {
     private func updateBackend() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if #available(macOS 26.0, *), renderingMode.resolved == .liquidGlass {
-            if let reference = folderCornerReference {
+            if let reference = shapeReference {
                 glass?.removeFromSuperview()
                 let view = FolderGlassSurface(frame:bounds)
-                view.configure(cornerReferenceSize:reference)
+                view.configure(cornerReferenceSize:reference,tint:nativeTint,leadingInset:controlLeadingInset)
                 view.autoresizingMask = [.width,.height]
                 addSubview(view,positioned:.above,relativeTo:blur); glass = view
                 if overlay.superview !== self { addSubview(overlay,positioned:.above,relativeTo:view) }
                 if content.superview !== self { addSubview(content,positioned:.above,relativeTo:overlay) }
             } else {
+                glass?.removeFromSuperview()
                 let view = PassiveGlassView(frame: bounds)
                 view.style = .regular
-                view.tintColor = nil
+                view.tintColor = nativeTint
                 view.clipsToBounds = false
                 if !preservesContentAttachment {
                     // Keep the user overlay below foreground content, inside the
@@ -159,14 +181,14 @@ final class MaterialSurface: NSView {
         let outset = max(0,backdropSamplingOutset)
         blur.frame = bounds.insetBy(dx:-outset,dy:-outset); overlay.frame = bounds
         content.frame = bounds
-        if let glass = glass as? FolderGlassSurface, let reference = folderCornerReference {
-            glass.frame = bounds; glass.configure(cornerReferenceSize:reference)
+        if let glass = glass as? FolderGlassSurface, let reference = shapeReference {
+            glass.frame = bounds; glass.configure(cornerReferenceSize:reference,tint:nativeTint,leadingInset:controlLeadingInset)
         }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
             glass.frame = bounds
             glass.cornerRadius = template || concentricArtworkFraction != nil ? min(bounds.width,bounds.height)*0.375 : radius
         }
-        overlay.layer?.mask = folderOutline.map { path in
+        overlay.layer?.mask = surfaceOutline.map { path in
             let mask = CAShapeLayer(); mask.path = path; mask.fillColor = NSColor.white.cgColor; return mask
         } ?? concentricArtworkFraction.map { ConcentricCapsule.mask(in: bounds,artworkFraction: $0) }
             ?? (template ? TemplateCapsule.mask(in: bounds) : nil)
@@ -188,7 +210,8 @@ final class MaterialSurface: NSView {
                 layer?.cornerRadius = 0; layer?.masksToBounds = false
                 clipsExpandedBackdrop = false
             }
-            let reference = folderCornerReference
+            let reference = shapeReference
+            let inset = controlLeadingInset
             blur.maskImage = NSImage(size: bounds.size,flipped: false) { rect in
                 guard let context = NSGraphicsContext.current?.cgContext else { return false }
                 if let fraction = concentricArtworkFraction {
@@ -196,7 +219,7 @@ final class MaterialSurface: NSView {
                     return true
                 }
                 if template {
-                    context.addPath(TemplateCapsule.path(in: rect,cornerReferenceSize:reference)); context.setFillColor(NSColor.white.cgColor); context.fillPath()
+                    context.addPath(TaskbarCapsuleContour.path(in:rect,reference:reference ?? min(rect.width,rect.height),leadingInset:inset)); context.setFillColor(NSColor.white.cgColor); context.fillPath()
                     return true
                 }
                 let shape = CALayer(); shape.frame = rect; shape.backgroundColor = NSColor.white.cgColor
@@ -333,7 +356,6 @@ final class ControlSurface: NSView {
     private let windowCount = WindowCountView()
     private let edge = SoftEdgeView()
     private let fill = CALayer()
-    private let focusDot = CALayer()
     private let softShadow = CALayer()
     private let surfaceOverlay = NSView()
     private var frost: MaterialSurface?
@@ -351,8 +373,6 @@ final class ControlSurface: NSView {
         addSubview(surfaceOverlay); addSubview(iconView); addSubview(label); addSubview(windowCount)
         windowCount.setAccessibilityElement(false)
         edge.setAccessibilityElement(false); addSubview(edge)
-        focusDot.zPosition = 10
-        layer?.addSublayer(focusDot)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -371,8 +391,7 @@ final class ControlSurface: NSView {
             target.add(extent,forKey:"capsule-width"); target.add(position,forKey:"capsule-width-origin")
         }
     }
-    var focusDotVisible: Bool { !focusDot.isHidden }
-    var focusDotFrame: CGRect { focusDot.frame }
+    private(set) var selectionTintVisible = false
     var usesNativeFrost: Bool {
         let surface = floatingSurface ?? frost
         return surface?.material == .hudWindow && surface?.maskImage != nil
@@ -417,12 +436,27 @@ final class ControlSurface: NSView {
         fill.backgroundColor = style.usesLiquidGlass ? nil : style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
         let hasCount = button.count > 1
         let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
-        let dotSize: CGFloat = 8
-        let dotCenterX = hasCount ? bounds.width-10-countWidth-11.5 : bounds.width-15.5
-        focusDot.frame = CGRect(x: dotCenterX-dotSize/2,y: button.compactContent ? 7.5-dotSize/2 : (bounds.height-dotSize)/2,width: dotSize,height: dotSize)
-        focusDot.cornerRadius = dotSize/2
-        focusDot.backgroundColor = (style.dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.72)).cgColor
-        focusDot.isHidden = !button.selected || button.parked || button.isLaunchpadGrid
+        selectionTintVisible = button.selected && !button.parked && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
+        let selection = selectionTintVisible ? style.selectionColor.withAlphaComponent(style.selectionStrength) : nil
+        let customContour = !button.text.isEmpty && !button.isLaunchpadGrid && !button.fillsControlWithIcon
+        let reference = customContour ? bounds.height * (edgeIcon ? 1 : 0.75) : nil
+        let leadingInset = customContour && edgeIcon ? 0.5/style.size.scale : 0
+        if let reference {
+            let mask = CAShapeLayer()
+            let path = TaskbarCapsuleContour.path(in:bounds,reference:reference,leadingInset:leadingInset)
+            mask.path = path; softShadow.shadowPath = path
+            surfaceOverlay.layer?.mask = mask
+        }
+        func configure(_ surface: MaterialSurface) {
+            surface.frame = bounds
+            surface.setControlShape(reference:reference,leadingInset:leadingInset)
+            surface.nativeTint = selection
+            surface.tintColor = style.controlTint(selected:selectionTintVisible)
+            surface.renderingMode = style.renderingMode
+            surface.interactive = true
+            surface.setShape(radius:radius,continuous:!circular,template:customContour || !useFloatingMaterial,
+                             concentricArtworkFraction:customContour || !useFloatingMaterial ? nil : artworkFraction)
+        }
         CATransaction.commit()
         if useFloatingMaterial {
             frost?.removeFromSuperview(); frost = nil
@@ -432,21 +466,15 @@ final class ControlSurface: NSView {
                 floatingSurface = surface
             }
             floatingSurface?.material = style.controlMaterial ?? .hudWindow
-            floatingSurface?.renderingMode = style.renderingMode
-            floatingSurface?.interactive = true
-            floatingSurface?.frame = bounds
-            floatingSurface?.tintColor = style.controlTint
-            floatingSurface?.setShape(radius: 0,concentricArtworkFraction: artworkFraction)
+            if let surface = floatingSurface { configure(surface) }
         } else if let material = style.controlMaterial {
             floatingSurface?.removeFromSuperview(); floatingSurface = nil
             if frost == nil {
                 let surface = MaterialSurface(frame: bounds)
                 addSubview(surface,positioned: .below,relativeTo: surfaceOverlay); frost = surface
             }
-            frost?.material = material; frost?.tintColor = style.controlTint
-            frost?.renderingMode = style.renderingMode
-            frost?.interactive = true
-            frost?.frame = bounds; frost?.setShape(radius: radius,continuous: !circular,template: true)
+            frost?.material = material
+            if let surface = frost { configure(surface) }
         } else {
             frost?.removeFromSuperview(); frost = nil
         }
@@ -479,7 +507,7 @@ final class ControlSurface: NSView {
             let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
             iconView.frame = NSRect(x: iconInset,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
             let titleX = iconInset + iconSize + 6
-            let titleEnd = hasCount ? bounds.width-10-countWidth-22 : bounds.width-28
+            let titleEnd = hasCount ? bounds.width-10-countWidth-8 : bounds.width-10
             label.frame = NSRect(x: titleX,y: (bounds.height-titleHeight)/2,width: max(0,titleEnd-titleX),height: titleHeight)
             windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         } else {
@@ -491,11 +519,9 @@ final class ControlSurface: NSView {
             iconView.frame = bounds
             iconView.layer?.mask = TemplateCapsule.mask(in: iconView.bounds)
             label.isHidden = true; windowCount.isHidden = true
-        } else if edgeIcon {
-            iconView.layer?.mask = TemplateCapsule.mask(in: bounds)
-        } else { iconView.layer?.mask = nil }
+        } else { iconView.layer?.mask = nil } // Cropped artwork retains its own four corners.
         frost?.isHidden = button.fillsControlWithIcon
-        edge.isHidden = style.usesLiquidGlass || useFloatingMaterial || button.fillsControlWithIcon
+        edge.isHidden = style.usesLiquidGlass || useFloatingMaterial || customContour || button.fillsControlWithIcon
         surfaceOverlay.isHidden = style.usesLiquidGlass || button.fillsControlWithIcon ||
             (useFloatingMaterial && !(button.isHighlighted || button.hovered))
         floatingSurface?.isHidden = button.fillsControlWithIcon

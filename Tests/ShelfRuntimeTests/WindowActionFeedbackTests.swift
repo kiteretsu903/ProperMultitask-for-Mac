@@ -4,7 +4,7 @@ import XCTest
 @testable import TaskbarCore
 
 final class WindowActionFeedbackTests: XCTestCase {
-    @MainActor func testRestoreMovesDotImmediatelyWithoutMutatingInventory() throws {
+    @MainActor func testRestoreMovesTintImmediatelyWithoutMutatingInventory() throws {
         try withController { controller, old, target in
             var target = target; target.minimized = true; target.appHidden = true
             controller.windows = [old,target]
@@ -118,24 +118,23 @@ final class WindowActionFeedbackTests: XCTestCase {
             button.selected = true; button.applyStyle(TaskbarStyle(layout: .floating))
             panel.buttons = [button]
             let surface = button.subviews.compactMap { $0 as? ControlSurface }.first!
-            XCTAssertTrue(surface.focusDotVisible)
-            XCTAssertEqual(surface.focusDotFrame.width,8)
+            XCTAssertTrue(surface.selectionTintVisible)
             controller.presentFocusFeedback(.minimized(old.identity))
-            XCTAssertFalse(surface.focusDotVisible)
+            XCTAssertFalse(surface.selectionTintVisible)
             XCTAssertEqual(surface.label.textColor,.secondaryLabelColor)
             XCTAssertEqual(surface.iconView.alphaValue,0.6)
             controller.presentFocusFeedback(.focused(old.identity))
-            XCTAssertTrue(surface.focusDotVisible)
+            XCTAssertTrue(surface.selectionTintVisible)
             XCTAssertEqual(surface.label.textColor,.labelColor)
             XCTAssertEqual(surface.iconView.alphaValue,1)
             controller.presentFocusFeedback(.focused(target.identity))
-            XCTAssertFalse(surface.focusDotVisible)
+            XCTAssertFalse(surface.selectionTintVisible)
             XCTAssertEqual(surface.label.textColor,.labelColor)
             XCTAssertEqual(surface.iconView.alphaValue,1)
         }
     }
 
-    @MainActor func testRecordedRestoreBounceKeepsDotUntilStable() throws {
+    @MainActor func testRecordedRestoreBounceKeepsTintUntilStable() throws {
         try withController { controller, old, target in
             var now: TimeInterval = 0
             controller.focusFeedbackClock = { now }

@@ -37,6 +37,8 @@ struct TaskbarStyle: Equatable {
     var floatingGap: CGFloat = TaskbarSpacing.defaultGap
     var capsuleGap: CGFloat = TaskbarSpacing.defaultCapsuleGap
     var edgeToEdgeAppIcons = false
+    var selectionCustomColor: String?
+    var selectionStrength: Double = 0.24
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
@@ -52,6 +54,18 @@ struct TaskbarStyle: Equatable {
     var controlMaterial: NSVisualEffectView.Material? { .hudWindow }
     var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
     var controlTint: NSColor { tintColor }
+    var selectionColor: NSColor { SelectionTint.color(hex:selectionCustomColor) ?? .controlAccentColor }
+    func controlTint(selected: Bool) -> NSColor {
+        guard selected else { return controlTint }
+        // Keep a faint SDR tone visible when an inactive native glass loses tint.
+        let accent = selectionColor.usingColorSpace(.sRGB) ?? .systemBlue
+        let base = controlTint.usingColorSpace(.sRGB) ?? .clear
+        let a = CGFloat(selectionStrength)*0.28, b = base.alphaComponent*(1-a), total = a+b
+        guard total > 0 else { return .clear }
+        return NSColor(srgbRed:(accent.redComponent*a+base.redComponent*b)/total,
+                       green:(accent.greenComponent*a+base.greenComponent*b)/total,
+                       blue:(accent.blueComponent*a+base.blueComponent*b)/total,alpha:total)
+    }
     var shadowOpacity: Float { dark ? 0.14 : 0.07 }
     func interactionFill(pressed: Bool, hovered: Bool) -> NSColor {
         let opacity: CGFloat = pressed ? (dark ? 0.11 : 0.09) :
@@ -67,6 +81,6 @@ extension Settings {
     }
     var style: TaskbarStyle {
         let mode = renderingMode.resolved
-        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,renderingMode:mode,followsSystemAppearance:theme == "system")
+        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,selectionCustomColor:selectionUsesSystemColor ? nil : selectionCustomColor,selectionStrength:selectionStrength,renderingMode:mode,followsSystemAppearance:theme == "system")
     }
 }
