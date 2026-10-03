@@ -9,30 +9,59 @@ import TaskbarCore
         let suite = "app.mactaskbar.selection-test."+UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
-        XCTAssertTrue(settings.selectionUsesSystemColor)
-        XCTAssertEqual(settings.selectionStrength,0.24)
+        XCTAssertEqual(settings.selectionTintMode,.system)
+        XCTAssertEqual(settings.selectionStrength,0.75)
         XCTAssertFalse(settings.edgeToEdgeAppIcons)
         XCTAssertNil(settings.defaults.persistentDomain(forName:suite))
         let model = SettingsPanelModel(settings:settings)
         var changes = 0; settings.changed = { changes += 1 }
         model.selectionStrength.wrappedValue = 63
         model.selectionColor.wrappedValue = Color(nsColor:NSColor(srgbRed:1,green:0.2,blue:0.4,alpha:1))
-        model.binding(\MacTaskbar.Settings.selectionUsesSystemColor).wrappedValue = false
+        model.binding(\MacTaskbar.Settings.selectionTintMode).wrappedValue = .custom
         let reopened = Settings(suite:suite)
         XCTAssertEqual(reopened.selectionStrength,0.63)
         XCTAssertEqual(reopened.style.selectionCustomColor,"FF3366")
         XCTAssertEqual(changes,3)
         let revision = model.revision
-        model.binding(\MacTaskbar.Settings.selectionUsesSystemColor).wrappedValue = true
+        model.binding(\MacTaskbar.Settings.selectionTintMode).wrappedValue = .system
         XCTAssertNil(settings.style.selectionCustomColor)
         XCTAssertEqual(settings.selectionCustomColor,"FF3366")
         XCTAssertGreaterThan(model.revision,revision)
-        settings.selectionStrength = .nan; XCTAssertEqual(settings.selectionStrength,0.24)
+        settings.selectionStrength = .nan; XCTAssertEqual(settings.selectionStrength,0.75)
         settings.selectionStrength = 3; XCTAssertEqual(settings.selectionStrength,1)
         settings.selectionStrength = -1; XCTAssertEqual(settings.selectionStrength,0)
         settings.selectionCustomColor = "invalid"; XCTAssertEqual(settings.selectionCustomColor,"FF3366")
         settings.defaults.set("invalid",forKey:"selectionCustomColor")
         XCTAssertNotNil(SelectionTint.color(hex:settings.selectionCustomColor))
+    }
+
+    func testDisablePreservesSavedStrengthAndColorAcrossRestart() throws {
+        _ = NSApplication.shared
+        let suite = "app.mactaskbar.selection-modes."+UUID().uuidString
+        let s = Settings(suite:suite)
+        defer { s.defaults.removePersistentDomain(forName:suite) }
+        // Migrate the old color choice without overwriting an explicit strength.
+        s.defaults.set(false,forKey:"selectionUsesSystemColor")
+        s.defaults.set(0.24,forKey:"selectionStrength")
+        s.selectionCustomColor = "FF3366"
+        XCTAssertEqual(s.selectionTintMode,.custom)
+        XCTAssertEqual(s.selectionStrength,0.24)
+        let button = TaskButton(); button.text = "Selected"; button.selected = true
+        button.frame = NSRect(x:0,y:0,width:180,height:32)
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            s.renderingMode = mode
+            s.selectionTintMode = .disabled; button.applyStyle(s.style)
+            let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+            let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
+            XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
+            let reopened = Settings(suite:suite)
+            XCTAssertEqual(reopened.selectionTintMode,.disabled)
+            XCTAssertEqual(reopened.selectionStrength,0.24)
+            XCTAssertEqual(reopened.selectionCustomColor,"FF3366")
+            s.selectionTintMode = .custom; button.applyStyle(s.style)
+            XCTAssertTrue(surface.selectionTintVisible)
+            XCTAssertEqual(material.nativeTint?.alphaComponent,0.24)
+        }
     }
 
     func testReusedNativeSurfacesClearSelectionAndPreserveArtwork() throws {
@@ -101,7 +130,7 @@ import TaskbarCore
                     for column in 0..<3 {
                         var style = TaskbarStyle(layout:.floating,dark:dark,edgeToEdgeAppIcons:filled,renderingMode:mode,followsSystemAppearance:false)
                         if column == 2 { style.selectionCustomColor = "C43DA0"; style.selectionStrength = 0.6 }
-                        let button = TaskButton(); button.text = ["Selected · 24%","Other window","Custom · 60%"][column]
+                        let button = TaskButton(); button.text = ["Selected · 75%","Other window","Custom · 60%"][column]
                         button.icon = NSWorkspace.shared.icon(forFile:"/System/Applications/Notes.app")
                         button.selected = column != 1
                         button.frame = NSRect(x:28+CGFloat(column)*218,y:CGFloat(285-row*155),width:200,height:32)

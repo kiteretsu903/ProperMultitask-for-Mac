@@ -38,7 +38,7 @@ struct TaskbarStyle: Equatable {
     var capsuleGap: CGFloat = TaskbarSpacing.defaultCapsuleGap
     var edgeToEdgeAppIcons = false
     var selectionCustomColor: String?
-    var selectionStrength: Double = 0.24
+    var selectionStrength: Double = SelectionTint.defaultStrength
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
@@ -81,6 +81,6 @@ extension Settings {
     }
     var style: TaskbarStyle {
         let mode = renderingMode.resolved
-        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,selectionCustomColor:selectionUsesSystemColor ? nil : selectionCustomColor,selectionStrength:selectionStrength,renderingMode:mode,followsSystemAppearance:theme == "system")
+        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,selectionCustomColor:selectionTintMode == .custom ? selectionCustomColor : nil,selectionStrength:selectionTintMode == .disabled ? 0 : selectionStrength,renderingMode:mode,followsSystemAppearance:theme == "system")
     }
 }

@@ -90,7 +90,7 @@ import TaskbarCore
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(s.cornerAnimation)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
-            "\(s.selectionUsesSystemColor)|\(s.selectionCustomColor)|\(s.selectionStrength)",
+            "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status
@@ -104,6 +104,7 @@ import TaskbarCore
 @MainActor struct SettingsDisclosure<Content: View>: View {
     let title: String
     let symbol: String
+    var expansionHeight: CGFloat = 0
     var onExpansion: (Bool) -> Void = { _ in }
     @ViewBuilder let content: () -> Content
     @State private var expanded = false
@@ -130,6 +131,9 @@ import TaskbarCore
                     .padding(.top,12).padding(.leading,20).transition(.opacity)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
+            .onChange(of:expansionHeight) { _, _ in
+                if expanded { DispatchQueue.main.async { onExpansion(true) } }
+            }
     }
 }
 
@@ -152,7 +156,7 @@ import TaskbarCore
     }
     private func disclosure<Content: View>(_ title: String, symbol: String, extraHeight: CGFloat,
                                            @ViewBuilder content: @escaping () -> Content) -> some View {
-        SettingsDisclosure(title:title,symbol:symbol,onExpansion:{ expanded in
+        SettingsDisclosure(title:title,symbol:symbol,expansionHeight:extraHeight,onExpansion:{ expanded in
             model.owner?.setExpansionHeight(page:page,key:symbol,height:expanded ? extraHeight : 0)
         },content:content)
     }
@@ -207,13 +211,17 @@ import TaskbarCore
                 }
             }
             Section {
-                disclosure("Selected item",symbol:"paintpalette",extraHeight:140) {
-                    Picker("Tint",selection:model.binding(\Settings.selectionUsesSystemColor)) {
-                        Text("System accent").tag(true); Text("Custom color").tag(false)
+                disclosure("Selected item",symbol:"paintpalette",extraHeight:settings.selectionTintMode.settingsHeight) {
+                    Picker("Tint",selection:model.binding(\Settings.selectionTintMode)) {
+                        ForEach(SelectionTintMode.allCases,id:\.self) { Text($0.title).tag($0) }
                     }.accessibilityIdentifier("selection-tint-source")
-                    ColorPicker("Custom color",selection:model.selectionColor,supportsOpacity:false)
-                        .disabled(settings.selectionUsesSystemColor).accessibilityIdentifier("selection-tint-color")
-                    slider("Tint strength",model.selectionStrength,range:0...100,unit:"%",id:"selection-tint-strength")
+                    if settings.selectionTintMode == .custom {
+                        ColorPicker("Custom color",selection:model.selectionColor,supportsOpacity:false)
+                            .accessibilityIdentifier("selection-tint-color")
+                    }
+                    if settings.selectionTintMode != .disabled {
+                        slider("Tint strength",model.selectionStrength,range:0...100,unit:"%",id:"selection-tint-strength")
+                    }
                 }
             }
             Section {

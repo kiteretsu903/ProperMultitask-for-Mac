@@ -2,7 +2,26 @@ import AppKit
 
 // Store a color independently of the system/custom choice so switching back
 // to the system accent does not discard the user's custom color.
+enum SelectionTintMode: String, CaseIterable {
+    case disabled, system, custom
+    var title: String {
+        switch self {
+        case .disabled: return "Disabled"
+        case .system: return "System accent"
+        case .custom: return "Custom color"
+        }
+    }
+    var settingsHeight: CGFloat {
+        switch self {
+        case .disabled: return 44
+        case .system: return 90
+        case .custom: return 140
+        }
+    }
+}
+
 enum SelectionTint {
+    static let defaultStrength = 0.75
     static func color(hex: String?) -> NSColor? {
         guard let hex, hex.count == 6, let value = UInt32(hex,radix:16) else { return nil }
         return NSColor(srgbRed:CGFloat((value >> 16) & 255)/255,
@@ -13,13 +32,16 @@ enum SelectionTint {
         func byte(_ value: CGFloat) -> Int { Int((min(1,max(0,value))*255).rounded()) }
         return String(format:"%02X%02X%02X",byte(rgb.redComponent),byte(rgb.greenComponent),byte(rgb.blueComponent))
     }
-    static func strength(_ value: Double) -> Double { value.isFinite ? min(1,max(0,value)) : 0.24 }
+    static func strength(_ value: Double) -> Double { value.isFinite ? min(1,max(0,value)) : defaultStrength }
 }
 
 extension Settings {
-    var selectionUsesSystemColor: Bool {
-        get { defaults.object(forKey:"selectionUsesSystemColor") as? Bool ?? true }
-        set { defaults.set(newValue,forKey:"selectionUsesSystemColor"); changed?() }
+    var selectionTintMode: SelectionTintMode {
+        get {
+            if let raw = defaults.string(forKey:"selectionTintMode"), let mode = SelectionTintMode(rawValue:raw) { return mode }
+            return defaults.object(forKey:"selectionUsesSystemColor") as? Bool == false ? .custom : .system
+        }
+        set { defaults.set(newValue.rawValue,forKey:"selectionTintMode"); changed?() }
     }
     var selectionCustomColor: String {
         get {
@@ -32,7 +54,7 @@ extension Settings {
         }
     }
     var selectionStrength: Double {
-        get { SelectionTint.strength(defaults.object(forKey:"selectionStrength") as? Double ?? 0.24) }
+        get { SelectionTint.strength(defaults.object(forKey:"selectionStrength") as? Double ?? SelectionTint.defaultStrength) }
         set { defaults.set(SelectionTint.strength(newValue),forKey:"selectionStrength"); changed?() }
     }
 }
