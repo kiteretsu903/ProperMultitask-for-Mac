@@ -296,6 +296,8 @@ final class WindowService {
     private var observerGenerations: [Int32:TimeInterval] = [:]
     private var observerTokens: [Int32:UUID] = [:]
     private var registrations: [String:(token: UUID,state: NotificationRegistration)] = [:]
+    private var pendingRegistrations: [String:UUID] = [:] // Main-thread owned.
+    private let notificationTransport: WindowNotificationTransport
     private var startupTickets: [Int32:UUID] = [:]
     var onEvent: (() -> Void)?
     var onInventoryEvent: ((InventoryEvent) -> Void)?
@@ -311,6 +313,10 @@ final class WindowService {
     private var validityBusy = false // Main-thread scheduling, one queued probe at most.
     private var validityCursor = 0 // Worker-owned below.
     private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
+
+    init(notificationTransport: WindowNotificationTransport = WindowNotificationTransport()) {
+        self.notificationTransport = notificationTransport
+    }
 
     private func emit(_ event: InventoryEvent) {
         onInventoryEvent?(event)
@@ -611,7 +617,6 @@ final class WindowService {
         for pid in pids {
             if let existing = observerGenerations[pid], let current = ProcessLaunch.kernelTime(pid), existing != current { forgetObserver(pid) }
         }
-        let context = Unmanaged.passUnretained(self).toOpaque()
         for pid in pids where observers[pid] == nil {
             guard let kernel = ProcessLaunch.kernelTime(pid) else { continue }
             var observer: AXObserver?
@@ -639,6 +644,7 @@ final class WindowService {
         for pid in pids {
             guard let observer = observers[pid], let token = observerTokens[pid] else { continue }
             let element = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(element,0.18)
             for name in [kAXWindowCreatedNotification,kAXFocusedWindowChangedNotification,kAXApplicationHiddenNotification,kAXApplicationShownNotification] {
                 registerNotification(observer,element: element,pid: pid,id: 0,token: token,name: name)
             }
@@ -658,19 +664,26 @@ final class WindowService {
     }
     private func registerNotification(_ observer: AXObserver, element: AXUIElement, pid: Int32, id: UInt32, token: UUID, name: String) {
         let key = "\(pid):\(id):\(name)", now = ProcessInfo.processInfo.systemUptime
-        var slot = registrations[key].flatMap { $0.token == token ? $0 : nil } ?? (token,NotificationRegistration())
-        guard slot.1.shouldAttempt(now: now) else { return }
-        let error = AXObserverAddNotification(observer,element,name as CFString,Unmanaged.passUnretained(self).toOpaque())
-        let outcome: NotificationRegistration.Outcome = error == .success || error == .notificationAlreadyRegistered ? .registered :
-            (error == .notificationUnsupported ? .unsupported : .transientFailure)
-        slot.1.completed(outcome,now: now); registrations[key] = slot
-        RefreshDiagnostics.shared.record("observer.registration",fields: ["pid":pid,"window":id,"notification":name,
-            "error":error.rawValue,"attempt":slot.1.attempts,"retryAt":slot.1.nextAttempt ?? -1])
-        if slot.1.fastRetry, let next = slot.1.nextAttempt {
-            DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-now)) { [weak self] in
-                guard let self, self.registrations[key]?.token == token,
-                      self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
-                self.registerNotification(observer,element: element,pid: pid,id: id,token: token,name: name)
+        let slot = registrations[key].flatMap { $0.token == token ? $0 : nil } ?? (token,NotificationRegistration())
+        guard pendingRegistrations[key] != token, slot.1.shouldAttempt(now: now) else { return }
+        registrations[key] = slot; pendingRegistrations[key] = token
+        notificationTransport.register(observer,element:element,name:name,context:Unmanaged.passUnretained(self).toOpaque()) { [weak self] error in
+            guard let self, self.pendingRegistrations[key] == token,
+                  var current = self.registrations[key], current.token == token,
+                  self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
+            self.pendingRegistrations[key] = nil
+            let finished = ProcessInfo.processInfo.systemUptime
+            let outcome: NotificationRegistration.Outcome = error == .success || error == .notificationAlreadyRegistered ? .registered :
+                (error == .notificationUnsupported ? .unsupported : .transientFailure)
+            current.state.completed(outcome,now:finished); self.registrations[key] = current
+            RefreshDiagnostics.shared.record("observer.registration",fields: ["pid":pid,"window":id,"notification":name,
+                "error":error.rawValue,"attempt":current.state.attempts,"retryAt":current.state.nextAttempt ?? -1],elapsed:finished-now)
+            if current.state.fastRetry, let next = current.state.nextAttempt {
+                DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-finished)) { [weak self] in
+                    guard let self, self.registrations[key]?.token == token,
+                          self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
+                    self.registerNotification(observer,element:element,pid:pid,id:id,token:token,name:name)
+                }
             }
         }
     }
@@ -692,15 +705,17 @@ final class WindowService {
         if let observer = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes) }
         observedWindows[pid] = nil; observerGenerations[pid] = nil; observerTokens[pid] = nil; startupTickets[pid] = nil
         registrations = registrations.filter { !$0.key.hasPrefix("\(pid):") }
+        pendingRegistrations = pendingRegistrations.filter { !$0.key.hasPrefix("\(pid):") }
     }
     private func removeWindowObserver(pid: Int32, id: UInt32) {
         if let observer = observers[pid], let previous = observedWindows[pid]?[id] {
             for name in [kAXUIElementDestroyedNotification,kAXWindowMiniaturizedNotification,kAXWindowDeminiaturizedNotification,kAXMovedNotification,kAXResizedNotification,kAXTitleChangedNotification] {
-                AXObserverRemoveNotification(observer,previous.element,name as CFString)
+                notificationTransport.unregister(observer,element:previous.element,name:name)
             }
         }
         observedWindows[pid]?[id] = nil
         registrations = registrations.filter { !$0.key.hasPrefix("\(pid):\(id):") }
+        pendingRegistrations = pendingRegistrations.filter { !$0.key.hasPrefix("\(pid):\(id):") }
     }
     func resetObservers() { for pid in Array(observers.keys) { forgetObserver(pid) } }
 
