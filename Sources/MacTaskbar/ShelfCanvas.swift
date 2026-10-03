@@ -148,7 +148,7 @@ final class ShelfPageLayout: NSCollectionViewLayout {
         let headers = Set(listHeaders), columns = listColumns
         let body = listBodyWidth, x = (width-body)/2, gap: CGFloat = 36
         let cell = (body-CGFloat(columns-1)*gap)/CGFloat(columns)
-        var frames: [NSRect] = []; var y: CGFloat = 0; var column = 0
+        var frames: [NSRect] = []; var y: CGFloat = 12; var column = 0
         for index in 0..<count {
             if headers.contains(index) {
                 if column != 0 { y += 50; column = 0 }
@@ -161,11 +161,11 @@ final class ShelfPageLayout: NSCollectionViewLayout {
             }
         }
         if column != 0 { y += 50 }
-        listContentHeight = y; listFrames = frames; return frames
+        listContentHeight = count == 0 ? 0 : y+16; listFrames = frames; return frames
     }
     func listHeader(at y: CGFloat) -> Int? {
         let frames = prepareList()
-        return listHeaders.last { frames.indices.contains($0) && frames[$0].minY <= y+1 }
+        return listHeaders.last { frames.indices.contains($0) && frames[$0].minY <= max(12,y+1) }
     }
     private var packing: ShelfGrid?
     var anchors: [ShelfGrid.Position?] = [] { didSet { if oldValue != anchors { packing = nil } } }
@@ -239,6 +239,26 @@ final class ShelfPageLayout: NSCollectionViewLayout {
 }
 
 final class ShelfScrollView: NSScrollView {
+    private let listEdgeMask = CAGradientLayer()
+    func updateListEdges() {
+        guard let canvas, canvas.scroll === self, canvas.verticalList else {
+            layer?.mask = nil; return
+        }
+        let maximum = max(0,canvas.collection.bounds.height-contentView.bounds.height)
+        let top = contentView.bounds.minY > 1
+        let bottom = contentView.bounds.minY < maximum-1
+        guard top || bottom else { layer?.mask = nil; return }
+        let fade = min(14,max(1,bounds.height/2))/max(1,bounds.height)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        listEdgeMask.frame = CGRect(origin:.zero,size:bounds.size)
+        listEdgeMask.startPoint = CGPoint(x:0.5,y:isFlipped ? 0 : 1)
+        listEdgeMask.endPoint = CGPoint(x:0.5,y:isFlipped ? 1 : 0)
+        listEdgeMask.locations = [0,NSNumber(value:Double(fade)),NSNumber(value:Double(1-fade)),1]
+        let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+        listEdgeMask.colors = [top ? clear : opaque,opaque,opaque,bottom ? clear : opaque]
+        layer?.mask = listEdgeMask
+        CATransaction.commit()
+    }
     // The letter index is the visible list navigation; native wheel scrolling
     // stays enabled without a scrollbar. Reject automatic scroller setup before it changes the
     // clip geometry. Toggling scrollers during layout resets horizontal paging.
@@ -786,7 +806,7 @@ final class ShelfCell: NSCollectionViewItem {
         let previous = listScrollY
         let displayed = collection.layer?.presentation()?.transform.m42 ?? 0
         indexTargetLetter = items[i].presentation == .letterHeader ? items[i].name : nil
-        setListScroll(frame.minY)
+        setListScroll(i == 0 ? 0 : frame.minY)
         // Materialize the target before playback. A small directional glide is
         // independent of section distance, so fast scrubbing never chases a
         // long scroll animation or snapshots hundreds of intermediate rows.
@@ -799,6 +819,7 @@ final class ShelfCell: NSCollectionViewItem {
         layer.add(glide,forKey:"shelf-letter-jump")
     }
     func verticalScrolled() {
+        scroll.updateListEdges()
         guard verticalList else { return }
         let maximum = max(0,collection.bounds.height-scroll.contentView.bounds.height)
         if let letter = indexTargetLetter, letterIndex.available.contains(letter) {
@@ -968,6 +989,10 @@ final class ShelfCell: NSCollectionViewItem {
         // One header row ends at 64pt; keep a 20pt gap and the footer at 48pt.
         NSRect(x:0,y:84,width:max(136,bounds.width),height:max(96,bounds.height-132))
     }
+    private var listContentFrame: NSRect {
+        // Keep the header fixed, but let rows reach the panel's inner edge.
+        NSRect(x:0,y:72,width:max(136,bounds.width),height:max(96,bounds.height-80))
+    }
     // Reclaim header space as row spacing without changing saved grid density.
     private var rootDensityHeight: CGFloat { max(96,bounds.height-172) }
     var categoryGridDimensions: (columns:Int,rows:Int) {
@@ -1091,8 +1116,9 @@ final class ShelfCell: NSCollectionViewItem {
         letterButton.title = alphabetPresented ? "Back" : "A–Z"
         letterButton.setAccessibilityLabel(alphabetPresented ? "Back to application list" : "Choose letter")
         let listWidth = ShelfPageLayout.listBodyWidth(bounds.width)
-        let indexHeight = min(rootContentFrame.height,CGFloat(letterIndex.letters.count)*19)
-        letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:rootContentFrame.minY+(rootContentFrame.height-indexHeight)/2,width:26,height:indexHeight)
+        let listFrame = verticalList ? listContentFrame : rootContentFrame
+        let indexHeight = min(listFrame.height,CGFloat(letterIndex.letters.count)*19)
+        letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:listFrame.minY+(listFrame.height-indexHeight)/2,width:26,height:indexHeight)
         let folderWidth = max(120,bounds.width-80)
         let folderColumns = max(1,min(configuration.columns,Int((folderWidth-32)/72)))
         let maxFolderHeight = max(160,bounds.height-164)
@@ -1111,7 +1137,7 @@ final class ShelfCell: NSCollectionViewItem {
         let oldCapacity = capacity
         scroll.frame = folderPresented
             ? NSRect(x: folderFrame.minX,y: folderFrame.minY+56,width: max(120,folderFrame.width),height: max(96,folderFrame.height-96))
-            : rootContentFrame
+            : (verticalList ? listContentFrame : rootContentFrame)
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.verticalList = verticalList
         scroll.hasVerticalScroller = false
@@ -1135,7 +1161,7 @@ final class ShelfCell: NSCollectionViewItem {
         if alphabetPresented && !searching { pageLayout.columns = 7; pageLayout.rows = 4 }
         pageLayout.invalidateLayout(); collection.frame.size = pageLayout.collectionViewContentSize
         empty.frame = NSRect(x: 24,y: scroll.frame.minY+24,width: bounds.width-48,height: 40)
-        layoutIndicators(); setOffset(offset); listSelection.update(animated:false)
+        layoutIndicators(); setOffset(offset); scroll.updateListEdges(); listSelection.update(animated:false)
         if oldCapacity != capacity { geometryChanged?() }
     }
     var materialAppearanceChanged: (() -> Void)?

@@ -308,6 +308,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         else { update() }
     }
     private func applyBrowseMode(_ mode:ShelfBrowseMode) {
+        if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
         if !intent.query.isEmpty { intent.search("") }
@@ -337,11 +338,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-        let wasOccupied = occupied, sameDisplay = displayID == id
+        let wasOccupied = occupied, wasVisible = intent.wantsVisible, sameDisplay = displayID == id
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         intent.toggle(display: id); opener = anchor; currentStyle = style
+        if intent.wantsVisible && !wasVisible {
+            // List remembers its position only within this opening, including
+            // when the next opening starts in Home or Categories.
+            browseBookmarks[.list] = nil
+        }
         if !intent.wantsVisible { canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion() }
         if intent.wantsVisible { alphabetPresented = false }
         if intent.wantsVisible {
@@ -370,7 +376,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 panel?.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display: false)
                 revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
             }
-            canvas?.style(style,appearance: shelfAppearance); project()
+            canvas?.style(style,appearance: shelfAppearance)
+            // Preparing the retained window can report its old clip position.
+            // Reset after that preparation, immediately before projecting rows.
+            if !wasVisible { listScroll = 0 }
+            project()
             canvas?.layoutSubtreeIfNeeded()
             if !wasOccupied || !sameDisplay {
                 revealProgress = 0; revealHost?.setHeaderVisible(false)

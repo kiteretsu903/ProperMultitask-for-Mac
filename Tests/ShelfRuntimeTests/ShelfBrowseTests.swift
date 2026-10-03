@@ -241,11 +241,35 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.search.stringValue = ""; canvas.queryChanged?("")
         try await Task.sleep(nanoseconds:100_000_000)
         XCTAssertTrue(canvas.verticalList); XCTAssertEqual(canvas.listScrollY,savedY,accuracy:1)
+        for mode in [ShelfBrowseMode.custom,.categories] {
+            portal.switchBrowseMode(mode)
+            try await Task.sleep(nanoseconds:300_000_000)
+            portal.switchBrowseMode(.list)
+            try await Task.sleep(nanoseconds:300_000_000)
+            XCTAssertEqual(canvas.listScrollY,savedY,accuracy:1,"Switching views within one opening retains List position")
+        }
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32)
+        // Test both a settled close and a reversal before the close finishes.
+        for closeDelay: UInt64 in [600_000_000,0] {
+            canvas.restoreListScroll(savedY)
+            portal.toggle(at:anchor,on:screen,style:.init())
+            if closeDelay > 0 { try await Task.sleep(nanoseconds:closeDelay) }
+            portal.toggle(at:anchor,on:screen,style:.init())
+            try await Task.sleep(nanoseconds:600_000_000)
+            XCTAssertEqual(canvas.listScrollY,0,accuracy:1,"A fresh opening starts List at the top")
+        }
+        canvas.restoreListScroll(savedY)
         portal.switchBrowseMode(.custom)
         XCTAssertEqual(canvas.items.first?.id,"folder:owned")
         XCTAssertEqual(portal.persistenceState.layout,initial)
         XCTAssertEqual(portal.persistenceState.accepted,accepted)
         XCTAssertEqual(try Data(contentsOf:layoutURL),original)
+        portal.dismiss(.settings)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        try await Task.sleep(nanoseconds:600_000_000)
+        portal.switchBrowseMode(.list)
+        try await Task.sleep(nanoseconds:300_000_000)
+        XCTAssertEqual(canvas.listScrollY,0,accuracy:1,"Reopening in Home also clears the previous List position")
         portal.switchBrowseMode(.categories)
         try await portal.stop()
         let preferences = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json"))
