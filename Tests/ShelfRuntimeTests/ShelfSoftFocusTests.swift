@@ -19,7 +19,7 @@ import TaskbarCore
         XCTAssertEqual(closing.value(at:0),position,accuracy:0.000001)
         XCTAssertEqual(closing.velocity(at:0),velocity,accuracy:0.000001)
         XCTAssertEqual(closing.value(at:closing.duration),0)
-        XCTAssertEqual(ShelfSoftFocusMotion.contentOpacity(0.62),0)
+        XCTAssertEqual(ShelfSoftFocusMotion.contentOpacity(0.60),0)
         XCTAssertEqual(ShelfSoftFocusMotion.contentOpacity(1),1)
     }
 
@@ -38,6 +38,51 @@ import TaskbarCore
         }
         XCTAssertEqual(fast.contentOpacity(0.60),0)
         XCTAssertEqual(fast.contentOpacity(0.99),1,accuracy:0.000001)
+    }
+
+    func testStandardClockInheritsPreviousFastForSuppliedVelocity() {
+        // Frozen Fast equations from 52b536c: promotion must preserve the entire
+        // trajectory, not just its nominal duration or the settings label.
+        for (from,to,velocity) in [(0.0,1.0,0.0),(1,0,0),(0.35,0,2.5),(0.8,1,-1.4)] {
+            let motion = ShelfSoftFocusMotion(from:from,to:to,velocity:velocity)
+            let spring = ShelfSoftFocusMotion.spring
+            let settling = max(0.12,spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
+            let duration = settling/1.3
+            XCTAssertEqual(motion.duration,duration)
+            for index in 0...100 {
+                let u = Double(index)/100, time = u*duration
+                let normalized = min(1,max(0,time/duration)), amount = 1-1/1.3
+                let angle = 2*Double.pi*normalized
+                let clock = settling*(normalized-amount*sin(angle)/(2*Double.pi))
+                let rate = 1.3*(1-amount*cos(angle))
+                let value = time >= duration ? to : from+spring.value(target:to-from,initialVelocity:velocity,time:clock)
+                let speed = time >= duration ? 0 : spring.velocity(target:to-from,initialVelocity:velocity,time:clock)*rate
+                XCTAssertEqual(motion.value(at:time),value)
+                XCTAssertEqual(motion.velocity(at:time),speed)
+                let opacity = min(1,max(0,(u-0.60)/0.39))
+                XCTAssertEqual(motion.contentOpacity(u),opacity*opacity*(3-2*opacity))
+            }
+        }
+    }
+
+    func testFreshTapMovesOnFirstFramesWithoutKickingReversals() {
+        let standard = ShelfSoftFocusMotion(from:0,to:1)
+        let fast = ShelfSoftFocusMotion(from:0,to:1,fast:true)
+        XCTAssertEqual(standard.duration/fast.duration,1.3,accuracy:0.000001)
+        for motion in [standard,fast] {
+            let stationary = ShelfSoftFocusMotion(from:0,to:1,velocity:0,fast:motion.fast)
+            XCTAssertEqual(motion.value(at:0),0,"The opening must not jump to an advanced pose")
+            XCTAssertGreaterThan(motion.value(at:1.0/60),0.05,"First-frame travel must visibly respond to the tap")
+            XCTAssertGreaterThan(motion.value(at:1.0/60),stationary.value(at:1.0/60)*3)
+            let t = 0.08
+            let reversal = ShelfSoftFocusMotion(from:motion.value(at:t),to:0,velocity:motion.velocity(at:t),fast:motion.fast)
+            XCTAssertEqual(reversal.value(at:0),motion.value(at:t),accuracy:0.000001)
+            XCTAssertEqual(reversal.velocity(at:0),motion.velocity(at:t),accuracy:0.000001)
+            XCTAssertEqual(ShelfSoftFocusMotion(from:0,to:1,velocity:0,fast:motion.fast).velocity,0,
+                "A supplied reversal velocity, including zero, must never be replaced")
+            XCTAssertEqual(ShelfSoftFocusMotion(from:1,to:0,fast:motion.fast).velocity,0,
+                "Ordinary close retains its gentle start")
+        }
     }
 
     func testGlassAndNormalRememberIndependentSelections() {
@@ -77,6 +122,8 @@ import TaskbarCore
                 portal.toggle(at:anchor,on:screen,style:style)
                 let canvas = try XCTUnwrap(portal.canvas)
                 let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
+                XCTAssertGreaterThan(host.softFocusMotion.value(at:1.0/60),0.05,
+                    "The real Portal opening must use the responsive fresh-tap trajectory")
                 try await wait { canvas.layer?.animation(forKey:"shelf-reveal") != nil }
                 try await Task.sleep(for:.milliseconds(110))
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.layer?.presentation()).transform))

@@ -10,27 +10,30 @@ struct ShelfSoftFocusMotion {
     let velocity: Double
     let fast: Bool
     private let springDuration: TimeInterval
-    init(from: Double, to: Double, velocity: Double, fast: Bool = false) {
-        self.from = from; self.to = to; self.velocity = velocity; self.fast = fast
+    init(from: Double, to: Double, velocity: Double? = nil, fast: Bool = false) {
+        self.from = from; self.to = to; self.fast = fast
+        // A fresh tap should produce visible travel on its first frames. A
+        // zero-speed spring plus the nonlinear clock otherwise spends them
+        // almost stationary. Reversals always supply their actual velocity.
+        self.velocity = velocity ?? (from == 0 && to == 1 ? 4 : 0)
         // Retargeting changes this duration, sampling the same motion does not.
         // Solve once before preparing the compositor tracks or display callbacks.
-        springDuration = max(0.12, Self.spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
+        springDuration = max(0.12, Self.spring.settlingDuration(target:to-from,initialVelocity:self.velocity,epsilon:0.0005))
     }
-    var duration: TimeInterval { springDuration / (fast ? 1.3 : 1) }
-    // Retain the original launch/arrival rate, concentrate the extra speed in
-    // the middle, and keep clock acceleration zero at both endpoints. This is
-    // not uniform playback scaling. The original Soft Focus is unchanged.
+    // Standard inherits the previous Fast curve exactly. The new Fast takes
+    // another 1.3x step, concentrating speed in the middle instead of scaling
+    // the whole playback. Both clocks start/end at rate 1 with zero acceleration,
+    // preserving incoming velocity when an in-flight motion is retargeted.
+    private var speed: Double { fast ? 1.3*1.3 : 1.3 }
+    var duration: TimeInterval { springDuration / speed }
     private func clock(at time: TimeInterval) -> (time: Double, rate: Double) {
-        guard fast else { return (max(0,time),1) }
         let u = min(1,max(0,time/duration))
-        let amount = 1-1/1.3, angle = 2*Double.pi*u
+        let amount = 1-1/speed, angle = 2*Double.pi*u
         return (springDuration*(u-amount*sin(angle)/(2*Double.pi)),
-                1.3*(1-amount*cos(angle)))
+                speed*(1-amount*cos(angle)))
     }
     func contentOpacity(_ progress: Double) -> Double {
-        guard fast else { return Self.contentOpacity(progress) }
-        let p = min(1,max(0,(progress-0.60)/0.39))
-        return p*p*(3-2*p)
+        Self.contentOpacity(progress)
     }
     func value(at time: TimeInterval) -> Double {
         if time >= duration { return to }
@@ -42,7 +45,8 @@ struct ShelfSoftFocusMotion {
         return Self.spring.velocity(target:to-from,initialVelocity:velocity,time:sample.time)*sample.rate
     }
     static func contentOpacity(_ progress: Double) -> Double {
-        min(1,max(0,(progress-0.62)/0.36))
+        let p = min(1,max(0,(progress-0.60)/0.39))
+        return p*p*(3-2*p)
     }
     static func frame(_ progress: Double, seed: NSRect, final: NSRect) -> NSRect {
         let p = min(1,max(0,progress))

@@ -191,6 +191,7 @@ final class ShelfBrowseTests: XCTestCase {
         let layoutURL = directory.appendingPathComponent("launcher-layout.json")
         let original = try JSONEncoder().encode(tree); try original.write(to:layoutURL)
         let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[root]))
+        portal.configure(.init(),alignment:.center,animation:.scale)
         portal.start(); try await Task.sleep(nanoseconds:350_000_000)
         let screen = try XCTUnwrap(NSScreen.main)
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())

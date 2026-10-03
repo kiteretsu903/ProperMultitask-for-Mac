@@ -4,10 +4,10 @@ import XCTest
 @testable import MacTaskbar
 
 @MainActor final class ShelfSoftFocusPreparationTests: XCTestCase {
-    func testCachedMotionMatchesLegacyClockForOpeningClosingAndReversals() {
+    func testCachedMotionMatchesReferenceClockForOpeningClosingAndReversals() {
         for fast in [false,true] {
             for (from,to,velocity) in [(0.0,1.0,0.0),(1,0,0),(0.35,0,2.5),(0.8,1,-1.4),(0.4,0.4,0)] {
-                let old = LegacySoftFocusMotion(from:from,to:to,velocity:velocity,fast:fast)
+                let old = UncachedSoftFocusMotion(from:from,to:to,velocity:velocity,fast:fast)
                 let motion = ShelfSoftFocusMotion(from:from,to:to,velocity:velocity,fast:fast)
                 XCTAssertEqual(motion.duration,old.duration)
                 for sample in -1...101 {
@@ -26,7 +26,7 @@ import XCTest
         }
     }
 
-    func testPreparedTracksPreserveEveryLegacyGeometryAndOpacitySample() throws {
+    func testPreparedTracksPreserveEveryReferenceGeometryAndOpacitySample() throws {
         _ = NSApplication.shared
         let final = NSRect(x:80,y:50,width:800,height:600), seed = NSRect(x:460,y:704,width:40,height:34)
         for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
@@ -39,7 +39,7 @@ import XCTest
             for fast in [false,true] {
                 for (from,to,velocity) in [(0.0,1.0,0.0),(1,0,0),(0.35,0,2.5),(0.8,1,-1.4)] {
                     host.present(final)
-                    let old = LegacySoftFocusMotion(from:from,to:to,velocity:velocity,fast:fast)
+                    let old = UncachedSoftFocusMotion(from:from,to:to,velocity:velocity,fast:fast)
                     host.softFocusMotion = .init(from:from,to:to,velocity:velocity,fast:fast)
                     host.animate(from:seed,to:final,fromOpacity:from,toOpacity:to,
                         duration:old.duration,destination:final,origin:seed)
@@ -96,7 +96,7 @@ import XCTest
             let times = (0...90).map { Double($0)/90 }
             for _ in 0..<31 {
                 let oldStart = CACurrentMediaTime()
-                let old = LegacySoftFocusMotion(from:0,to:1,velocity:0,fast:fast), duration = old.duration
+                let old = UncachedSoftFocusMotion(from:0,to:1,velocity:0,fast:fast), duration = old.duration
                 let repeated = (0..<11).map { _ in times.map { old.value(at:$0*duration) } }
                 oldSamples.append((CACurrentMediaTime()-oldStart)*1000)
                 let sharedStart = CACurrentMediaTime()
@@ -107,7 +107,7 @@ import XCTest
                 XCTAssertEqual(repeated,shared)
                 checksum += repeated.reduce(0) { $0+$1.reduce(0,+) } + shared.reduce(0) { $0+$1.reduce(0,+) }
             }
-            sampling.append(["fast":fast,"legacyRepeatedSpringSamplingMilliseconds":oldSamples,
+            sampling.append(["fast":fast,"uncachedRepeatedSpringSamplingMilliseconds":oldSamples,
                 "cachedSharedSpringSamplingMilliseconds":sharedSamples,"checksum":checksum])
         }
         for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
@@ -136,7 +136,7 @@ import XCTest
         try JSONSerialization.data(withJSONObject:[
             "measurement":"main-thread keyframe preparation, without display submission or frame capture",
             "results":results,"springSamplingOnly":sampling,
-            "comparisonScope":"legacy versus shared spring evaluation only; host preparation has no legacy host comparator"
+            "comparisonScope":"uncached versus shared spring evaluation only; host preparation has no old host comparator"
         ],options:[.prettyPrinted,.sortedKeys]).write(to:url)
     }
 
@@ -152,9 +152,9 @@ import XCTest
     }
 }
 
-/// Frozen pre-cache equations from 03ee33b. Deliberately keep its repeated
-/// duration/clock calls so equality checks do not reuse the optimized path.
-private struct LegacySoftFocusMotion {
+/// Uncached reference with the promoted speed tiers. Keep repeated duration/clock
+/// calls so prepared-track and caching checks do not reuse the optimized path.
+private struct UncachedSoftFocusMotion {
     let from: Double
     let to: Double
     let velocity: Double
@@ -162,11 +162,11 @@ private struct LegacySoftFocusMotion {
     private var springDuration: TimeInterval {
         max(0.12,ShelfSoftFocusMotion.spring.settlingDuration(target:to-from,initialVelocity:velocity,epsilon:0.0005))
     }
-    var duration: TimeInterval { springDuration/(fast ? 1.3 : 1) }
+    private var speed: Double { fast ? 1.3*1.3 : 1.3 }
+    var duration: TimeInterval { springDuration/speed }
     private func clock(at time: TimeInterval) -> (time:Double,rate:Double) {
-        guard fast else { return (max(0,time),1) }
-        let u = min(1,max(0,time/duration)), amount = 1-1/1.3, angle = 2*Double.pi*u
-        return (springDuration*(u-amount*sin(angle)/(2*Double.pi)),1.3*(1-amount*cos(angle)))
+        let u = min(1,max(0,time/duration)), amount = 1-1/speed, angle = 2*Double.pi*u
+        return (springDuration*(u-amount*sin(angle)/(2*Double.pi)),speed*(1-amount*cos(angle)))
     }
     func value(at time: TimeInterval) -> Double {
         if time >= duration { return to }
@@ -176,7 +176,6 @@ private struct LegacySoftFocusMotion {
         time >= duration ? 0 : ShelfSoftFocusMotion.spring.velocity(target:to-from,initialVelocity:velocity,time:clock(at:time).time)*clock(at:time).rate
     }
     func contentOpacity(_ progress: Double) -> Double {
-        guard fast else { return min(1,max(0,(progress-0.62)/0.36)) }
         let p = min(1,max(0,(progress-0.60)/0.39))
         return p*p*(3-2*p)
     }

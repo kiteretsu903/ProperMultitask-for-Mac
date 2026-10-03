@@ -587,7 +587,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let previousFocus = softFocusPlayback
         let focusTime = previousFocus.map { CACurrentMediaTime()-$0.start } ?? 0
         let from = animation.usesSoftFocus ? (previousFocus?.motion.value(at:focusTime) ?? revealProgress) : revealProgress
-        let focusVelocity = previousFocus?.motion.velocity(at:focusTime) ?? 0
+        let focusVelocity = previousFocus?.motion.velocity(at:focusTime)
         softFocusPlayback = nil
         if genieEnabled { animateGenie(epoch:epoch,opening:to > 0); return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

@@ -56,6 +56,10 @@ final class ShelfSoftFocusVisualTests: XCTestCase {
         }) {
             host.present(final); canvas.style(.init(renderingMode:mode),appearance:.dark)
             canvas.layoutSubtreeIfNeeded(); host.setHeaderVisible(true)
+            // Keep the pre-opening recording blank without installing/warming
+            // the animated blur. The first visible reveal must be a fresh open.
+            canvas.isHidden = true; host.softShadow.opacity = 0
+            CATransaction.flush()
             let recording = SCRecordingOutputConfiguration()
             let name = mode.rawValue+(fast ? "-fast" : "-standard")
             recording.outputURL = directory.appendingPathComponent(name+".mp4")
@@ -71,18 +75,41 @@ final class ShelfSoftFocusVisualTests: XCTestCase {
             }
             let recordingStart = try XCTUnwrap(delegate.started)
             var markers: [[String:Any]] = []
-            for open in [false,true,false,true] {
-                host.softFocusMotion = .init(from:open ? 0:1,to:open ? 1:0,velocity:0,fast:fast)
+            // Record a fresh opening first so cold blur/setup work cannot be
+            // hidden by warming the renderer with an initial close animation.
+            for open in [true,false,true,false] {
+                canvas.isHidden = false
+                host.softFocusMotion = .init(from:open ? 0:1,to:open ? 1:0,fast:fast)
                 let duration = host.softFocusMotion.duration
                 let began = CACurrentMediaTime()
                 host.animate(from:open ? seed:final,to:open ? final:seed,fromOpacity:open ? 0:1,toOpacity:open ? 1:0,
                              duration:duration,destination:final,origin:seed)
                 CATransaction.flush()
-                try await Task.sleep(for:.seconds(duration))
+                // Inspect displayed intermediate poses, not only the settled
+                // model. Soft Focus must never invoke the retired depth/tilt
+                // candidates, and its foreground must remain at native scale.
+                var poses: [[String:Any]] = []
+                while CACurrentMediaTime()-began < duration {
+                    try await Task.sleep(for:.milliseconds(16))
+                    if let foreground = canvas.layer?.presentation(),
+                       let plane = canvas.superview?.layer?.presentation() {
+                        for transform in [foreground.transform,plane.transform] {
+                            XCTAssertTrue(CATransform3DIsIdentity(transform),"Soft Focus content/parent must stay flat and unscaled")
+                        }
+                        poses.append(["time":CACurrentMediaTime()-began,
+                            "foregroundOpacity":foreground.opacity,
+                            "foregroundScale":foreground.transform.m11,
+                            "parentScale":plane.transform.m11,
+                            "foregroundDepth":foreground.transform.m44,
+                            "parentDepth":plane.transform.m44])
+                    }
+                }
+                XCTAssertGreaterThan(poses.count,8,"Need intermediate presentation evidence")
                 let handoff = CACurrentMediaTime()
                 if open { XCTAssertTrue(host.settleFlatReveal()) }
                 CATransaction.flush()
-                markers.append(["opening":open,"begin":began-recordingStart,"duration":duration,"handoff":handoff-recordingStart])
+                markers.append(["opening":open,"begin":began-recordingStart,"duration":duration,"handoff":handoff-recordingStart,
+                    "presentationPoses":poses])
                 try await Task.sleep(for:.milliseconds(250))
             }
             try await stream.stopCapture()
