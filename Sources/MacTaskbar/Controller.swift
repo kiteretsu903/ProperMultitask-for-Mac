@@ -137,6 +137,7 @@ import TaskbarCore
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
         journalURL = stateDirectory.appendingPathComponent("recovery.json")
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
+        snapshots.stageManagerProtection = settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
         snapshots.cacheLifespan = settings.previewCacheLifespan
         snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
@@ -179,6 +180,7 @@ import TaskbarCore
         settings.changed = { [weak self] in
             guard let self else { return }
             self.configureOpeningShortcut()
+            self.snapshots.stageManagerProtection = self.settings.previewStageManagerProtection
             self.snapshots.smallQuality = self.settings.previewSmallQuality
             self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
             self.snapshots.maximumCacheBytes = self.settings.previewCacheBudget.bytes
@@ -1692,7 +1694,7 @@ import TaskbarCore
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
-        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
+        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"pid": getpid(),
             "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,
             "loginStartupStatus":loginLaunch.status,"launchedAtLogin":launchedAtLogin,
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,

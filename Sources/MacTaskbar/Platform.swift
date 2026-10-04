@@ -918,7 +918,7 @@ final class WindowService {
         }
         var size: CGSize? { width == 0 ? nil : CGSize(width:width,height:height) }
     }
-    private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64 }
+    private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64; let guardApproved: Bool; let focusRevision: UInt64 }
     private var cache: [Key:Cached] = [:]
     var smallQuality: PreviewCaptureQuality = .high {
         didSet {
@@ -926,12 +926,61 @@ final class WindowService {
             cache = cache.filter { $0.key.fullSize || $0.key.quality == smallQuality }
         }
     }
+    var stageManagerProtection = false {
+        didSet {
+            guard oldValue != stageManagerProtection else { return }
+            // Retire requests submitted under a different policy. On enabling,
+            // only previously guarded images are known safe to reuse.
+            let preserved = stageManagerProtection ? cache.filter { $0.value.guardApproved } : cache
+            clearCachedImages(); cache = preserved; rejectedWindows.removeAll()
+            focusRefreshTask?.cancel(); focusRefreshTask=nil
+            if stageManagerProtection { queueFocusedRefresh(focusedWindows) }; trimCache()
+        }
+    }
+    private var rejectedWindows: Set<WindowIdentity> = []
+    private var focusedWindows: Set<WindowIdentity> = []
+    private var focusRevisions: [WindowIdentity:UInt64] = [:]
+    private var focusRefreshTask: Task<Void,Never>?
+    private func queueFocusedRefresh(_ ids: Set<WindowIdentity>) {
+        guard !ids.isEmpty else { return }
+        for id in ids { focusRevisions[id,default:0] &+= 1 }
+        focusRefreshTask?.cancel()
+        focusRefreshTask=Task { [weak self] in
+            // Allow the system's sidebar-to-window transition to complete.
+            do { try await Task.sleep(for:.milliseconds(200)) } catch { return }
+            guard let self else { return }
+            for id in ids {
+                guard !Task.isCancelled, self.stageManagerProtection, self.focusedWindows.contains(id), self.permitted else { return }
+                let image=await self.capture(id,fresh:true)
+                if image == nil || self.rejectedWindows.contains(id) {
+                    do { try await Task.sleep(for:.milliseconds(350)) } catch { return }
+                    guard !Task.isCancelled, self.stageManagerProtection, self.focusedWindows.contains(id), self.permitted else { return }
+                    _=await self.capture(id,fresh:true)
+                }
+            }
+        }
+    }
+    private let readServerSize: (WindowIdentity) async -> CGSize?
+    func placeholder(_ id: WindowIdentity) -> String {
+        if !permitted { return "Allow Screen Recording for previews" }
+        if stageManagerProtection && rejectedWindows.contains(id) { return "Bring this window to the front once" }
+        return "Preview unavailable"
+    }
+    private func noteRejected(_ id: WindowIdentity) {
+        if rejectedWindows.count >= 128, !rejectedWindows.contains(id), let first=rejectedWindows.first { rejectedWindows.remove(first) }
+        rejectedWindows.insert(id)
+    }
     var cacheLifespan: Double = 30
     var maximumCacheBytes = PreviewCacheBudget.economical.bytes { didSet { trimCache() } }
     private var minimizedWindows: Set<WindowIdentity> = []
     private var nativeFullscreenWindows: Set<WindowIdentity> = []
     private var windowSizes: [WindowIdentity:CGSize] = [:]
     func updateWindowStates(_ windows: [TrackedWindow]) {
+        let focused=Set(windows.filter(\.focused).map(\.identity))
+        let newlyFocused=focused.subtracting(focusedWindows)
+        if focused != focusedWindows { focusRefreshTask?.cancel(); focusRefreshTask=nil }
+        focusedWindows=focused
+        if stageManagerProtection { queueFocusedRefresh(newlyFocused) }
         minimizedWindows = Set(windows.filter(\.minimized).map(\.identity))
         nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen ?? $0.fullScreen }.map(\.identity))
         for window in windows where window.frame.width > 1 && window.frame.height > 1 {
@@ -973,15 +1022,16 @@ final class WindowService {
     init(captureImage: ((WindowIdentity) async -> NSImage?)? = nil,
          captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)? = nil,
          permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+         serverSize: @escaping (WindowIdentity) async -> CGSize? = StageManagerPreviewGuard.serverSize,
          now: @escaping () -> Date = Date.init, maximumWaiting: Int = 64, captureTimeout: TimeInterval = 8) {
-        self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.now = now
+        self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.readServerSize = serverSize; self.now = now
         self.maximumWaiting = max(0,maximumWaiting)
         self.captureTimeout = captureTimeout.isFinite ? max(0,captureTimeout) : 8
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
         pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
         memoryPressure = pressure; pressure.resume()
     }
-    deinit { memoryPressure?.cancel() }
+    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel() }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
@@ -994,7 +1044,7 @@ final class WindowService {
     }
     func isFresh(_ id: WindowIdentity, quality: PreviewCaptureQuality, fullSize: Bool, size: CGSize? = nil) -> Bool {
         guard cacheLifespan > 0, let entry = cache[Key(id:id,quality:quality,fullSize:fullSize,size:size)] else { return false }
-        return now().timeIntervalSince(entry.captured) < cacheLifespan
+        return (!stageManagerProtection || entry.focusRevision == (focusRevisions[id] ?? 0)) && now().timeIntervalSince(entry.captured) < cacheLifespan
     }
     /// Protect the request and displayed image until its panel has finished fading.
     /// The returned release action is idempotent and does not retain the service.
@@ -1042,6 +1092,7 @@ final class WindowService {
         }
     }
     func clearCachedImages() {
+        focusRefreshTask?.cancel(); focusRefreshTask=nil
         cache.removeAll(); reclaimOnRelease.removeAll()
         // An already submitted screenshot can finish after Clear. Retire its
         // request so that completion cannot repopulate the cleared cache.
@@ -1126,15 +1177,33 @@ final class WindowService {
             guard requests[request.key] === request, !request.waiters.isEmpty else { continue }
             request.running = true; active += 1
             request.task = Task { [self] in
-                let image: NSImage?
-                if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
-                else if let captureImage { image = await captureImage(request.id) }
-                else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
+                let guarded = stageManagerProtection, focusRevision = focusRevisions[request.id] ?? 0
+                var image: NSImage?, rejected = false
+                if guarded, StageManagerPreviewGuard.isMiniature(server:await readServerSize(request.id),accessibility:windowSizes[request.id]) {
+                    rejected = true
+                } else {
+                    if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
+                    else if let captureImage { image = await captureImage(request.id) }
+                    else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
+                    if guarded, let candidate=image {
+                        let cg=candidate.cgImage(forProposedRect:nil,context:nil,hints:nil)
+                        let usable=await WindowSnapshotCapture.processImage {
+                            guard let cg, StageManagerPreviewGuard.isUsable(cg) else { return nil }; return cg
+                        }
+                        // A window can enter the sidebar while the capture is in
+                        // flight. Check geometry again before publishing pixels.
+                        let miniature=StageManagerPreviewGuard.isMiniature(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
+                        if usable == nil || miniature { image=nil; rejected=true }
+                    }
+                }
+                if guarded && image == nil { rejected=true }
                 active -= 1
                 request.task = nil
                 if requests[request.key] === request {
                     requests[request.key] = nil
                     request.deadline?.cancel(); request.deadline = nil
+                    if guarded && rejected { noteRejected(request.id) }
+                    if image != nil { rejectedWindows.remove(request.id) }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
@@ -1143,7 +1212,7 @@ final class WindowService {
                         let rep = image.representations.first
                         let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
                         cacheGeneration &+= 1
-                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration)
+                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration,guardApproved:guarded,focusRevision:focusRevision)
                         if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
                         trimCache()
                     }
@@ -1206,6 +1275,9 @@ final class WindowService {
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
         windowSizes = windowSizes.filter { ids.contains($0.key) }
+        rejectedWindows.formIntersection(ids); focusedWindows.formIntersection(ids)
+        focusRevisions=focusRevisions.filter { ids.contains($0.key) }
+        if focusedWindows.isEmpty { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         cache = cache.filter { ids.contains($0.key.id) }
         protections = protections.filter { ids.contains($0.value.id) }
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }

@@ -247,6 +247,8 @@ final class PreviewCard: NSView {
         badge.frame = NSRect(x: 18,y: 8+(imageHeight-44)/2,width: size.width-36,height: 44)
         badge.font = .systemFont(ofSize: 11); badge.textColor = .secondaryLabelColor
         badge.alignment = .center; badge.stringValue = status
+        badge.maximumNumberOfLines=3; badge.cell?.wraps=true; badge.cell?.usesSingleLineMode=false
+        badge.lineBreakMode = .byWordWrapping
         select.frame = image.frame; select.isTransparent = true
         select.target = self; select.action = #selector(chosen)
         addSubview(image); addSubview(stateOverlay); addSubview(badge); addSubview(select); addSubview(actions)
@@ -564,7 +566,7 @@ private final class PreviewChrome: NSView {
         let viewportInset = CGFloat(PreviewLayout.chromeInset)
         let document = NSView(frame: NSRect(x: 0,y: 0,width: width-2*viewportInset,height: layout.size.height-2*viewportInset))
         for (i,window) in windows.enumerated() {
-            let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.permitted ? "Preview unavailable" : "Allow Screen Recording for previews",style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
+            let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.placeholder(window.identity),style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
             card.hoverChanged = { [weak self,weak card] entered in
                 guard let self, let card else { return }
@@ -588,6 +590,7 @@ private final class PreviewChrome: NSView {
                     ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
                 guard self?.generation == token, let card else { return }
                 if let image { card.image.image = image }
+                card.badge.stringValue = snapshots.placeholder(window.identity)
                 card.badge.isHidden = card.image.image != nil
             })
             let query = newWindowQueries[window.identity.pid] ?? Task {
