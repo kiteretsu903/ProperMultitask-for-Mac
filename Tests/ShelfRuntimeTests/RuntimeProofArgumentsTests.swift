@@ -2,6 +2,12 @@ import XCTest
 @testable import MacTaskbar
 
 final class RuntimeProofArgumentsTests: XCTestCase {
+    func testReliabilityBundleCannotStartOutsideItsIsolatedMode() {
+        for arguments in [[],["--state-dir",isolated],["--e2e","--state-dir",isolated],["--shelf-proof"],["--shelf-proof","--state-dir",normal.path]] {
+            XCTAssertThrowsError(try RuntimeProofArguments.validate(arguments,normalDirectory:normal,currentBundleIdentifier:"app.mactaskbar.reliability-proof",bundleIdentifier:{ _ in nil }))
+        }
+        XCTAssertNoThrow(try RuntimeProofArguments.validate(["--shelf-proof","--state-dir",isolated],normalDirectory:normal,currentBundleIdentifier:"app.mactaskbar.reliability-proof",bundleIdentifier:{ _ in nil }))
+    }
     private let normal = URL(fileURLWithPath:"/private/tmp/proof-argument-tests/normal")
     private let isolated = "/private/tmp/proof-argument-tests/isolated"
     private func validate(_ arguments: [String]) throws -> Int32? {

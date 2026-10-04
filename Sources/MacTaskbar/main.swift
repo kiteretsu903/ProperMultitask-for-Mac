@@ -15,7 +15,7 @@ if (loginItemProof || isLoginProofBundle) && (!loginItemProof || !shelfProof || 
 let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
 let workAreaProofPID: Int32?
 do {
-    workAreaProofPID = try RuntimeProofArguments.validate(arguments,normalDirectory: normalDirectory) {
+    workAreaProofPID = try RuntimeProofArguments.validate(arguments,normalDirectory: normalDirectory,currentBundleIdentifier:Bundle.main.bundleIdentifier) {
         NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
     }
 } catch { print(error.localizedDescription); exit(2) }
