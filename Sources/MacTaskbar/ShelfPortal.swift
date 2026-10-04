@@ -443,20 +443,33 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         alphabetPresented.toggle(); project(); canvas?.animateBrowseChange()
         canvas?.window?.makeFirstResponder(canvas?.collection)
     }
-    func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle) {
+    func toggleFromShortcut(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle) {
+        toggle(at:anchor,on:display,style:style,preserveBrowsePosition:true)
+        if intent.wantsVisible {
+            canvas?.focusSearch()
+            recordEvent("shortcutOpened",details:["frontBundle":NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"])
+        }
+    }
+    func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle, preserveBrowsePosition: Bool = false) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("toggleHandler",since: start) }
         recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let wasOccupied = occupied, wasVisible = intent.wantsVisible, sameDisplay = displayID == id
+        if wasVisible { rememberBrowsePosition() }
+        let bookmark = preserveBrowsePosition && !wasVisible ? browseBookmarks[browsePreferences.mode] : nil
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         intent.toggle(display: id); opener = anchor; currentStyle = style
+        if intent.wantsVisible, let bookmark {
+            intent.page = bookmark.page; intent.target = bookmark.page; intent.rootPage = bookmark.page
+            intent.offset = Double(bookmark.page); intent.focus = bookmark.focus; intent.rootFocus = bookmark.focus
+        }
         if intent.wantsVisible && !wasVisible {
             // List remembers its position only within this opening, including
             // when the next opening starts in Home or Categories.
-            browseBookmarks[.list] = nil
+            if !preserveBrowsePosition { browseBookmarks[.list] = nil }
         }
         if !intent.wantsVisible { canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion() }
         if intent.wantsVisible { alphabetPresented = false }
@@ -489,7 +502,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             canvas?.style(style,appearance: shelfAppearance)
             // Preparing the retained window can report its old clip position.
             // Reset after that preparation, immediately before projecting rows.
-            if !wasVisible { listScroll = 0 }
+            if !wasVisible && !preserveBrowsePosition { listScroll = 0 }
             project()
             canvas?.layoutSubtreeIfNeeded()
             if !wasOccupied || !sameDisplay {
@@ -654,13 +667,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let value = ShelfPresence(displayID: intent.display,occupiesTaskbar: intent.occupied)
         guard value != presence else { return }; presence = value; onPresenceChange?(value)
     }
+    private func rememberBrowsePosition() {
+        guard intent.wantsVisible else { return }
+        if intent.query.isEmpty {
+            browseBookmarks[browsePreferences.mode] = (intent.folder == nil ? intent.page : intent.rootPage,intent.folder == nil ? intent.focus : intent.rootFocus)
+        } else { browseBookmarks[browsePreferences.mode] = (intent.rootPage,intent.rootFocus) }
+    }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
         if authorizingRemoval {
             switch reason { case .outsideInteraction,.escape: return; default: break }
         }
-        if intent.query.isEmpty {
-            browseBookmarks[browsePreferences.mode] = (intent.folder == nil ? intent.page : intent.rootPage,intent.folder == nil ? intent.focus : intent.rootFocus)
-        }
+        rememberBrowsePosition()
         recordEvent("dismiss",details: ["reason":String(describing: reason)])
         guard intent.lifecycle == .running else { return }
         let immediate: Bool
@@ -991,7 +1008,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive { return nil }
-            if self.presentationAnimating && event.keyCode != 53 { return nil }
+            // Opening by shortcut focuses the native editor immediately. Keep
+            // ordinary typing/IME available while the reveal is still settling.
+            if self.presentationAnimating && event.keyCode != 53 &&
+                (self.canvas?.search.currentEditor() == nil || [36,76].contains(event.keyCode)) { return nil }
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { self.canvas?.focusSearch(); return nil }
             if event.keyCode == 53 { self.escape(); return nil }
             return event

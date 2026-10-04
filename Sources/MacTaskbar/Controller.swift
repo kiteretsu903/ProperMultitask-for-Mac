@@ -24,6 +24,11 @@ import TaskbarCore
     private var capsuleActionRevision = 0
     let shelf: ShelfPortal
     let shelfProof: Bool
+    let globalShortcut: ShelfGlobalShortcut
+    private var openingInputSuspensions = Set<Notification.Name>()
+    private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
+    private var shortcutRecording = false
+    private var openingInputsStopped = false
     private let statusWriter = StatusSnapshotWriter()
     private lazy var orderWriter: StateFileWriter<TaskbarOrder> = {
         let url = orderURL
@@ -133,6 +138,7 @@ import TaskbarCore
         snapshots.cacheLifespan = settings.previewCacheLifespan
         snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
+        globalShortcut = ShelfGlobalShortcut(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
         if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
         if let data = try? Data(contentsOf: orderURL), let saved = try? JSONDecoder().decode(TaskbarOrder.self,from: data) {
             windowOrder = saved
@@ -166,6 +172,7 @@ import TaskbarCore
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
+            self.configureOpeningShortcut()
             self.snapshots.smallQuality = self.settings.previewSmallQuality
             self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
             self.snapshots.maximumCacheBytes = self.settings.previewCacheBudget.bytes
@@ -199,6 +206,9 @@ import TaskbarCore
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         createStatusItem()
         rebuildPanels()
+        globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
+        globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
+        configureOpeningShortcut()
         let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
             MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
@@ -233,14 +243,19 @@ import TaskbarCore
             }
             }
         })
-        tokens.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification,object: nil,queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-            guard let self else { return }; Task { await self.restoreWhenIdle(); self.refresh() }
-            }
-        })
-        for name in [NSWorkspace.willSleepNotification,NSWorkspace.screensDidSleepNotification,NSWorkspace.sessionDidResignActiveNotification] {
-            tokens.append(workspace.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.preview.hide(animated:false) }
+        for (sleep,wake) in [(NSWorkspace.willSleepNotification,NSWorkspace.didWakeNotification),
+                             (NSWorkspace.screensDidSleepNotification,NSWorkspace.screensDidWakeNotification),
+                             (NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.sessionDidBecomeActiveNotification)] {
+            tokens.append(workspace.addObserver(forName:sleep,object:nil,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.preview.hide(animated:false); self?.suspendOpeningInputs(sleep)
+                }
+            })
+            tokens.append(workspace.addObserver(forName:wake,object:nil,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }; self.resumeOpeningInputs(sleep)
+                    Task { await self.restoreWhenIdle(); self.refresh() }
+                }
             })
         }
         refresh()
@@ -253,6 +268,31 @@ import TaskbarCore
         p.arguments = ["--watchdog",String(getpid()),"--state-dir",stateDirectory.path]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { notice = "Crash recovery could not start. Quit will still restore parked windows." }
+    }
+    func recordOpeningShortcut(_ recording: Bool) {
+        shortcutRecording = recording; configureOpeningShortcut()
+    }
+    var canRetryOpeningShortcut: Bool {
+        settings.shelfShortcutEnabled && !globalShortcut.registered && !openingInputsStopped && !openingInputSuspended && !shortcutRecording
+    }
+    func retryOpeningShortcut() { configureOpeningShortcut() }
+    func suspendOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.insert(reason); configureOpeningShortcut() }
+    func resumeOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.remove(reason); configureOpeningShortcut() }
+    func stopOpeningInputs() { openingInputsStopped = true; shortcutRecording = false; globalShortcut.stop() }
+    func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
+    private func configureOpeningShortcut() {
+        if openingInputsStopped { globalShortcut.stop() }
+        else if openingInputSuspended { globalShortcut.pause() }
+        else if shortcutRecording { globalShortcut.pauseForRecording() }
+        else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,shortcut:settings.shelfShortcut) }
+    }
+    private func toggleShelfFromShortcut() {
+        guard !openingInputSuspended, !shortcutRecording else { return }
+        if shelf.intent.wantsVisible { shelf.dismiss(.escape); return }
+        let point = NSEvent.mouseLocation
+        guard let display = displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
+              let bar = panels[display.geometry.id] else { return }
+        shelf.toggleFromShortcut(at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
     }
     func activeSpaceDidChange() {
         preview.fullSize.cancel(animated:false)
@@ -1620,6 +1660,8 @@ import TaskbarCore
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
+            "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
+            "appPanelShortcutStatus":globalShortcut.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,
                 "displayName":$0.screen.localizedName,

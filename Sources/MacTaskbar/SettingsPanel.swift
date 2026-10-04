@@ -162,7 +162,8 @@ struct ShelfCategoryManagerData {
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
-            rectangleSummary,status
+            rectangleSummary,status,
+            "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")"
         ]
         let next = values.joined(separator:"\n")
         guard next != fingerprint else { return }
@@ -399,6 +400,29 @@ struct ShelfCategoryManagerData {
     }
     private var launchpad: some View {
         Group {
+            Section("Open App Panel") {
+                toggle("Global keyboard shortcut",\Settings.shelfShortcutEnabled,id:"shelf-shortcut-enabled")
+                HStack {
+                    Text("Shortcut"); Spacer()
+                    ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0; model.refresh() },
+                                          recordingChanged:{ model.controller?.recordOpeningShortcut($0) })
+                        .frame(width:170,height:28)
+                    Button("Use Launchpad Default") { settings.shelfShortcut = nil; model.refresh() }
+                        .accessibilityIdentifier("shelf-shortcut-default")
+                }
+                note(model.controller?.globalShortcut.status ?? "Off")
+                    .accessibilityIdentifier("shelf-shortcut-status")
+                if model.controller?.canRetryOpeningShortcut == true {
+                    Button("Retry Shortcut") {
+                        model.controller?.retryOpeningShortcut()
+                        model.refresh()
+                    }.accessibilityIdentifier("shelf-shortcut-retry")
+                }
+                note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling or quitting restores it.")
+                if (ShelfSystemHotKey.shared.read()?.keyCode ?? 65535) >= 128 {
+                    note("No system Launchpad shortcut is configured. The default is F4.")
+                }
+            }
             Section {
                 Picker("Appearance",selection:model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }

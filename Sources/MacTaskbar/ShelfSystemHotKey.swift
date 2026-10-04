@@ -1,0 +1,71 @@
+import Foundation
+import Darwin
+
+struct ShelfSystemHotKeyState: Codable, Equatable {
+    let keyCode: UInt32
+    let modifiers: UInt64
+    let enabled: Bool
+    func matches(_ value: ShelfShortcut) -> Bool { keyCode == value.keyCode && modifiers == value.modifiers }
+    func sameBinding(_ value: Self) -> Bool { keyCode == value.keyCode && modifiers == value.modifiers }
+}
+protocol ShelfSystemHotKeyControlling {
+    func read() -> ShelfSystemHotKeyState?
+    func setEnabled(_ value: Bool) -> Bool
+}
+final class ShelfSystemHotKey: ShelfSystemHotKeyControlling {
+    static let shared = ShelfSystemHotKey()
+    private typealias Value = @convention(c) (UInt32,UnsafeMutablePointer<Int32>,UnsafeMutablePointer<Int32>,UnsafeMutablePointer<Int32>) -> Int32
+    private typealias Enabled = @convention(c) (UInt32) -> Bool
+    private typealias SetEnabled = @convention(c) (UInt32,Bool) -> Int32
+    private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",RTLD_LAZY)
+    private func function<T>(_ name: String, _ type: T.Type) -> T? {
+        guard let handle, let symbol = dlsym(handle,name) else { return nil }
+        return unsafeBitCast(symbol,to:type)
+    }
+    func read() -> ShelfSystemHotKeyState? {
+        guard let value = function("CGSGetSymbolicHotKeyValue",Value.self), let enabled = function("CGSIsSymbolicHotKeyEnabled",Enabled.self) else { return nil }
+        var character:Int32 = 0, key:Int32 = 0, modifiers:Int32 = 0
+        guard value(160,&character,&key,&modifiers) == 0, key >= 0 else { return nil }
+        return .init(keyCode:UInt32(key),modifiers:UInt64(UInt32(bitPattern:modifiers)),enabled:enabled(160))
+    }
+    func setEnabled(_ value: Bool) -> Bool { function("CGSSetSymbolicHotKeyEnabled",SetEnabled.self)?(160,value) == 0 }
+}
+
+/// The file is durable before takeover. Recovery changes only the binding and
+/// enabled value still owned by this lease, preserving later system changes.
+final class ShelfSystemHotKeyLease {
+    private struct Journal: Codable { let ownerPID: Int32; let original: ShelfSystemHotKeyState }
+    let url: URL
+    let control: any ShelfSystemHotKeyControlling
+    var pending: Bool { FileManager.default.fileExists(atPath:url.path) }
+    func owned(by pid: Int32) -> Bool {
+        guard let data = try? Data(contentsOf:url), let value = try? JSONDecoder().decode(Journal.self,from:data) else { return false }
+        return value.ownerPID == pid
+    }
+    init(directory: URL, control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared) {
+        url = directory.appendingPathComponent("shortcut-ownership.json"); self.control = control
+    }
+    func acquire(_ shortcut: ShelfShortcut, allowed: Bool) throws {
+        guard let current = control.read(), current.enabled, current.matches(shortcut) else { return }
+        guard allowed else { throw Failure("This test instance cannot override the system shortcut.") }
+        guard release() else { throw Failure("The original Launchpad shortcut could not be restored.") }
+        let journal = Journal(ownerPID:getpid(),original:current)
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(journal).write(to:url,options:.atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
+        guard control.setEnabled(false), control.read()?.enabled == false else {
+            _ = release(); throw Failure("The system Launchpad shortcut could not be taken over.")
+        }
+    }
+    @discardableResult func release(expectedOwner: Int32? = nil) -> Bool {
+        guard FileManager.default.fileExists(atPath:url.path) else { return true }
+        guard let data = try? Data(contentsOf:url), let journal = try? JSONDecoder().decode(Journal.self,from:data) else { return false }
+        if let expectedOwner, journal.ownerPID != expectedOwner { return true }
+        guard let current = control.read() else { return false }
+        if current.sameBinding(journal.original), !current.enabled {
+            guard control.setEnabled(journal.original.enabled), control.read()?.enabled == journal.original.enabled else { return false }
+        }
+        do { try FileManager.default.removeItem(at:url); return true } catch { return false }
+    }
+    struct Failure: LocalizedError { let message: String; init(_ message: String) { self.message = message }; var errorDescription: String? { message } }
+}

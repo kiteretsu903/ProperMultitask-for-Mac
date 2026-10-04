@@ -19,7 +19,7 @@ enum SettingsPage: String, CaseIterable {
         case .taskbar: return 625
         case .windows: return 340
         case .previews: return 560
-        case .launchpad: return 450
+        case .launchpad: return 640
         case .advanced: return 350
         }
     }

@@ -64,6 +64,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }
         terminating = true
+        controller.stopOpeningInputs()
         controller.admissionFollowup?.cancel()
         controller.workArea.cancel()
         Task {
@@ -72,6 +73,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
                 let alert = NSAlert(); alert.messageText = "App Panel arrangement could not be saved"
                 alert.informativeText = error.localizedDescription; alert.addButton(withTitle: "Keep App Open")
                 alert.runModal(); terminating = false; controller.shelf.start()
+                controller.resumeOpeningInputs()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
             controller.workArea.stop()

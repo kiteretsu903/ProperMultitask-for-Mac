@@ -41,9 +41,10 @@ enum Recovery {
         return withExtendedLifetime(ownership) { recoverLocked(journalURL: journalURL,expectedOwner: expectedOwner) }
     }
     private static func recoverLocked(journalURL: URL, expectedOwner: Int32?) -> Bool {
-        guard var journal = RecoveryJournal.read(journalURL) else { return true }
+        let inputRecovered = ShelfSystemHotKeyLease(directory:journalURL.deletingLastPathComponent()).release(expectedOwner:expectedOwner)
+        guard var journal = RecoveryJournal.read(journalURL) else { return inputRecovered }
         // Check ownership only after acquiring the same lock as a successor app.
-        if let expectedOwner, journal.ownerPID != expectedOwner { return true }
+        if let expectedOwner, journal.ownerPID != expectedOwner { return inputRecovered }
         let displays = DisplayState.read().map(\.geometry)
         journal.windows = journal.windows.filter { record in
             guard let app = NSRunningApplication(processIdentifier: record.identity.pid), !app.isTerminated else { return false }
@@ -65,14 +66,15 @@ enum Recovery {
             return false
         }
         try? journal.write(journalURL)
-        return journal.windows.isEmpty
+        return journal.windows.isEmpty && inputRecovered
     }
     static func watchdog(parent: Int32, journalURL: URL) {
         while kill(parent, 0) == 0 { usleep(500_000) }
         // Run on the initial thread so NSScreen is read on the main thread.
         for _ in 0..<5 {
             // A new taskbar process may already have taken responsibility for recovery.
-            guard RecoveryJournal.read(journalURL)?.ownerPID == parent else { return }
+            guard RecoveryJournal.read(journalURL)?.ownerPID == parent ||
+                ShelfSystemHotKeyLease(directory:journalURL.deletingLastPathComponent()).owned(by:parent) else { return }
             if run(journalURL: journalURL,expectedOwner: parent) { return }
             usleep(500_000)
         }
