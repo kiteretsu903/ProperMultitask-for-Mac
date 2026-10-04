@@ -9,6 +9,7 @@ struct ShelfPresence: Equatable {
 enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, taskbarRebuild, displayRemoved, spaceChanged, hostShutdown }
 
 @MainActor final class ShelfPortal {
+    var onGestureInterruption: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
     var onPresenceChange: ((ShelfPresence) -> Void)?
     var onSettings: (() -> Void)?
@@ -83,6 +84,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var currentStyle = TaskbarStyle()
     private var softFocusPlayback: (motion: ShelfSoftFocusMotion, start: TimeInterval)?
     private var visibilityTimer: ShelfDisplayPulse?
+    private struct GestureSession { var token:UInt; var direction:ShelfPinchDirection; var visibility:Double; var finishing=false }
+    private var gestureSession: GestureSession?
+    private var preparingGesture = false
+
     private let genie: GenieEffect
     private let layerGenie = GenieLayerEffect()
     private var genieSurface: ShelfGenieSurface?
@@ -101,10 +106,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var genieEnabled: Bool { !currentStyle.usesLiquidGlass && usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
-    var presentationAnimating: Bool { visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
+    var presentationAnimating: Bool { gestureSession != nil || visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
     var animationDiagnostics: [String:Any] {
         let frames = genie.diagnostics
-        return ["selectedAnimation":animation.rawValue,"backend":genieEnabled ? (layerGenieEnabled ? "genieCoreAnimation" : "genie") : "coreAnimation", "animating":presentationAnimating,
+        return ["gestureActive":gestureSession != nil,"gestureVisibility":gestureSession?.visibility ?? -1,"selectedAnimation":animation.rawValue,"backend":genieEnabled ? (layerGenieEnabled ? "genieCoreAnimation" : "genie") : "coreAnimation", "animating":presentationAnimating,
                 "meshKeyframes":layerGenie.keyframeCount,"meshPreparation":layerGenie.preparationDuration,
                 "warpFailures":genieFailureCount,"lastWarpError":genie.lastWarpError.rawValue,
                 "firstCallbackDelay":genieEnabled ? (layerGenieEnabled ? layerGenie.firstCallbackDelay : frames.firstCallbackDelay ?? 0) : scaleFirstCallbackDelay,
@@ -134,6 +139,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let styleChanged = style.map { $0 != currentStyle } ?? false
         let backendChanged = style.map { $0.usesLiquidGlass != currentStyle.usesLiquidGlass } ?? false
         guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged else { return }
+        if gestureSession != nil { cancelGesturePresentation(notify:true) }
         // A settled material switch also changes the effective animation. Keep
         // that panel/editor in place; only active motion needs cancellation.
         if (geometryChanged || (animationChanged && (!backendChanged || presentationAnimating))) && occupied { dismiss(.settings) }
@@ -224,7 +230,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             observe(workspace,name) { [weak self] in self?.requestScan() }
         }
         observe(workspace,NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
-            guard let self else { return }; canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
+            guard let self else { return }; cancelGesturePresentation(notify:true); canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 visibilityTimer?.invalidate(); visibilityTimer = nil; cancelGenie(); canvas?.cancelContentMotion()
                 if intent.wantsVisible {
@@ -444,6 +450,66 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         alphabetPresented.toggle(); project(); canvas?.animateBrowseChange()
         canvas?.window?.makeFirstResponder(canvas?.collection)
     }
+    func trackGesture(_ sample: ShelfPinchSnapshot, at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle) {
+        guard let direction=sample.direction, sample.amount.isFinite, sample.velocity.isFinite else { return }
+        if sample.phase == .cancelled {
+            if gestureSession?.token == sample.token { cancelGesturePresentation(notify:false) }; return
+        }
+        if let session=gestureSession, session.token != sample.token { cancelGesturePresentation(notify:false) }
+        if gestureSession == nil {
+            guard sample.ownsGesture, intent.lifecycle == .running,
+                  direction == .inward ? !intent.wantsVisible : intent.wantsVisible else { return }
+            visibilityTimer?.invalidate(); visibilityTimer = nil; cancelGenie(); revealHost?.cancelReveal(); revealHost?.cancelDeparture()
+            if direction == .inward {
+                preparingGesture=true; toggle(at:anchor,on:screen,style:style,preserveBrowsePosition:true); preparingGesture=false
+            }
+            guard panel != nil else { return }
+            settleReveal(visibleOpacity:direction == .inward ? 0 : 1)
+            revealHost?.setHeaderVisible(true)
+            revealHost?.beginGestureFade(reduced:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            gestureSession = .init(token:sample.token,direction:direction,visibility:direction == .inward ? 0 : 1)
+            recordEvent("gestureStarted",details:["direction":direction.rawValue])
+        }
+        guard gestureSession?.finishing == false, let panel else { return }
+        let amount=min(1,max(0,sample.amount)), visible=direction == .inward ? amount : 1-amount
+        gestureSession?.visibility=visible; revealProgress=visible
+        revealHost?.setGestureVisibility(visible); panel.alphaValue=1; opacity=visible
+        if sample.phase == .ended {
+            let commit=amount >= 0.65 || (amount >= 0.35 && sample.velocity > 1.6)
+            let target = direction == .inward ? (commit ? 1.0 : 0) : (commit ? 0.0 : 1)
+            gestureSession?.finishing=true
+            let start=CACurrentMediaTime(), duration=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.10 : 0.08+0.16*abs(target-visible)
+            let token=sample.token
+            visibilityTimer=ShelfDisplayPulse(window:panel) { [weak self] link in
+                guard let self, self.gestureSession?.token == token else { return }
+                let t=min(1,max(0,(link.targetTimestamp-start)/duration)), eased=t*t*(3-2*t)
+                let value=visible+(target-visible)*eased
+                self.revealProgress=value; self.opacity=value; self.revealHost?.setGestureVisibility(value)
+                if t >= 1 { self.finishGesture(wantsVisible:target == 1,token:token) }
+            }
+        }
+    }
+    private func finishGesture(wantsVisible:Bool, token:UInt) {
+        guard gestureSession?.token == token else { return }
+        visibilityTimer?.invalidate(); visibilityTimer=nil
+        if !wantsVisible { panel?.orderOut(nil) }
+        gestureSession=nil; revealHost?.cancelDeparture()
+        if wantsVisible {
+            revealProgress=1; settleReveal(); revealHost?.setHeaderVisible(true)
+            _=intent.presented(epoch:intent.presentationEpoch); canvas?.focusSearch(); flushDeferredPresentation()
+        } else {
+            intent.dismiss(immediate:false); onVisibilityChange?(false); finishClose(epoch:intent.presentationEpoch)
+        }
+        recordEvent("gestureSettled",details:["visible":wantsVisible])
+    }
+    func cancelGesture(_ token:UInt) {
+        if gestureSession?.token == token { cancelGesturePresentation(notify:false) }
+    }
+    private func cancelGesturePresentation(notify:Bool) {
+        guard let session=gestureSession else { return }
+        finishGesture(wantsVisible:session.direction == .outward,token:session.token)
+        if notify { onGestureInterruption?() }
+    }
     func toggleFromShortcut(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle) {
         toggle(at:anchor,on:display,style:style,preserveBrowsePosition:true)
         if intent.wantsVisible {
@@ -452,6 +518,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     func toggle(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle, preserveBrowsePosition: Bool = false) {
+        if !preparingGesture { cancelGesturePresentation(notify:true) }
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("toggleHandler",since: start) }
         recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
@@ -522,9 +589,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             installVisibleSession()
         }
-        animateVisibility()
+        if !preparingGesture { animateVisibility() }
     }
     func updateVisibleFrame(on screen: NSScreen) {
+        cancelGesturePresentation(notify:true)
         guard occupied, intent.wantsVisible else { return }
         let destination = Self.frame(anchor: opener,visible: screen.visibleFrame,configuration: configuration,alignment: alignment)
         guard destination != revealFrame else { return }
@@ -676,6 +744,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else { browseBookmarks[browsePreferences.mode] = (intent.rootPage,intent.rootFocus) }
     }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
+        cancelGesturePresentation(notify:true)
         if authorizingRemoval {
             switch reason { case .outsideInteraction,.escape: return; default: break }
         }
@@ -967,7 +1036,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         opacity = reduced ? revealProgress : min(1,revealProgress/0.35)
         panel.alphaValue = opacity
     }
-    private func settleReveal() {
+    private func settleReveal(visibleOpacity: Double = 1) {
         softFocusPlayback = nil
         unwrapGenieSurface()
         // Commit native window geometry and the untransformed content together.
@@ -977,7 +1046,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         panel?.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display:false)
         revealHost?.present(NSRect(origin:.zero,size:revealFrame.size))
         revealHost?.layoutSubtreeIfNeeded()
-        opacity = 1; panel?.alphaValue = 1
+        opacity = visibleOpacity; panel?.alphaValue = visibleOpacity
         CATransaction.commit(); CATransaction.flush()
         panel?.displayIfNeeded()
     }
@@ -1010,7 +1079,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
-            if self.launchDepartureActive { return nil }
+            if self.launchDepartureActive || (self.gestureSession != nil && event.keyCode != 53) { return nil }
             // Opening by shortcut focuses the native editor immediately. Keep
             // ordinary typing/IME available while the reveal is still settling.
             if self.presentationAnimating && event.keyCode != 53 &&

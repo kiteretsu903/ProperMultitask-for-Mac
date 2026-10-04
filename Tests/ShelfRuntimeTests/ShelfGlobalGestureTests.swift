@@ -399,20 +399,51 @@ final class ShelfGlobalGestureTests: XCTestCase {
         setting.launchpad = false; service.refreshSystemSettings(); XCTAssertTrue(input.inward)
         service.stop()
     }
+    @MainActor func testLateNativeOwnershipCapturesReleaseBeforeRetirement() async {
+        let input=Input(), capture=Capture(), monitor=Monitor()
+        let service=ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ _ in monitor })
+        var values:[ShelfPinchSnapshot]=[]; service.progress={ values.append($0) }; service.configure(enabled:true)
+        capture.rawFallback=false
+        let sample=ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:0.9,phase:.ended)
+        input.current=sample; input.update?(sample)
+        try? await Task.sleep(for:.milliseconds(20)); XCTAssertTrue(values.isEmpty)
+        capture.ownedToken=input.token; capture.decisionChanged?(.own,input.token)
+        input.finishCapture(input.token); capture.ownedToken=nil
+        try? await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[sample]); service.stop()
+        XCTAssertEqual(values.last?.phase,.cancelled,"Suspending during release settlement cancels presentation")
+    }
+    @MainActor func testEitherRevokedDirectionCancelsActiveAndSettlingProgress() async {
+        for ended in [false,true] {
+            let input=Input(), capture=Capture(), monitor=Monitor()
+            var settings=ShelfGestureSystemSettings(launchpad:false,showDesktop:false)
+            let service=ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ settings },permission:{ true },makeMonitor:{ _ in monitor })
+            var values:[ShelfPinchSnapshot]=[]; service.progress={ values.append($0) }; service.configure(enabled:true)
+            input.update?(.init(token:input.token,direction:.outward,ownsGesture:true,amount:0.5,phase:ended ? .ended : .tracking))
+            try? await Task.sleep(for:.milliseconds(20)); XCTAssertEqual(values.count,1)
+            settings.launchpad=true; service.refreshSystemSettings()
+            XCTAssertEqual(values.last?.phase,.cancelled); service.stop()
+        }
+    }
     private final class Input: ShelfTrackpadInputProviding, @unchecked Sendable {
         var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
+        var update: (@Sendable (ShelfPinchSnapshot) -> Void)?
+        var current: ShelfPinchSnapshot?
         var deviceCount = 1, starts = 0
         var token: UInt = 0
-        var inward = true
-        func updateEligibility(inward:Bool,outward:Bool) { self.inward = inward }
+        var inward = true, outward = true
+        func updateEligibility(inward:Bool,outward:Bool) {
+            if (self.inward && !inward) || (self.outward && !outward) { invalidateSession() }
+            self.inward = inward; self.outward = outward
+        }
         var running = false
         func start() -> Bool { starts += 1; token += 1; running = true; return true }
         func stop() { token += 1; running = false }
         func updateVisible(_ value: Bool) {}
         func invalidateSession() { token += 1 }
         func cancelSession(_ token: UInt) { if self.token == token { invalidateSession() } }
-        func finishCapture(_ token: UInt) {}
-        func snapshot() -> ShelfPinchSnapshot { .init(token:token) }
+        func finishCapture(_ token: UInt) { if current?.token == token { current = nil } }
+        func snapshot() -> ShelfPinchSnapshot { current ?? .init(token:token) }
         func accepts(_ token: UInt) -> Bool { running && token == self.token }
     }
     @MainActor private final class Capture: ShelfGestureCapture {

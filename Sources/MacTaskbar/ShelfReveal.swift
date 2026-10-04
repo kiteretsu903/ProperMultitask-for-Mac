@@ -349,6 +349,7 @@ enum ShelfReveal {
     var isRevealing: Bool { windowWarpActive || motionView.layer?.animation(forKey: "shelf-reveal") != nil || canvas.layer?.animation(forKey: "shelf-reveal") != nil }
     private(set) var departure: ShelfLaunchDeparture?
     private(set) var glassDeparture: ShelfGlassDepartureHandoff?
+    private(set) var gestureFade: ShelfGestureFade?
     init(canvas: ShelfCanvas, shadowInset: CGFloat = 0) {
         self.shadowInset = shadowInset
         self.canvas = canvas; logicalSize = canvas.bounds.size
@@ -418,11 +419,22 @@ enum ShelfReveal {
         softShadow.shadowPath = CGPath(roundedRect:softShadow.bounds,cornerWidth:18,cornerHeight:18,transform:nil)
     }
     func cancelDeparture() {
+        gestureFade?.cancel(); gestureFade = nil
         departure?.cancel(); departure = nil
         glassDeparture?.cancel(); glassDeparture = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         softShadow.removeAnimation(forKey:"shelf-shadow-departure"); softShadow.opacity = 1
         CATransaction.commit()
+    }
+    func beginGestureFade(reduced: Bool) {
+        cancelDeparture(); cancelReveal(keepingFlatBackdrop:canvas.usesLiquidGlass && keepsFlatSurface)
+        let handoff = !reduced ? ShelfGlassDepartureHandoff(canvas:canvas,backing:revealPlate ?? canvas.material) : nil
+        if let handoff { glassDeparture = handoff; handoff.begin(duration:0) }
+        gestureFade = ShelfGestureFade(canvas:canvas,reduced:reduced,surface:handoff?.surface)
+    }
+    func setGestureVisibility(_ value: Double) {
+        gestureFade?.apply(visibility:value)
+        CATransaction.begin(); CATransaction.setDisableActions(true); softShadow.opacity = Float(value); CATransaction.commit()
     }
     func depart(reduced: Bool, speed: Double = 1, completion: @escaping () -> Void) {
         cancelDeparture()
@@ -992,7 +1004,7 @@ enum ShelfReveal {
         return group
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard departure == nil, glassDeparture == nil, !isRevealing else { return nil }
+        guard departure == nil, glassDeparture == nil, gestureFade == nil, !isRevealing else { return nil }
         guard canvas.layer?.affineTransform().isIdentity == true, canvas.layer?.position == .zero else { return nil }
         let hit = super.hitTest(point)
         if let hit, headerViews.contains(where: { hit === $0 || hit.isDescendant(of:$0) }), headerOpacity < 0.95 { return nil }

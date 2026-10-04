@@ -21,6 +21,11 @@ import ApplicationServices
     private(set) var registered = false
     var deviceCount: Int { source.deviceCount }
     var trigger: ((ShelfPinchDirection) -> Void)?
+    var progress: ((ShelfPinchSnapshot) -> Void)?
+    private var activeProgress: ShelfPinchSnapshot?
+    private var finishedProgressToken: UInt?
+    private var settlingProgress: ShelfPinchSnapshot?
+
     var changed: (() -> Void)?
     init(source: (any ShelfTrackpadInputProviding)? = nil, capture: (any ShelfGestureCapture)? = nil,
          desktop: (any ShelfDesktopMonitoring)? = nil,
@@ -38,14 +43,24 @@ import ApplicationServices
                self.source.snapshot().token == token, self.source.snapshot().direction == .outward {
                 self.desktop.noteSystemSpread()
             }
+            if decision == .own, self.progress != nil {
+                let sample = self.source.snapshot(), queued = ProcessInfo.processInfo.systemUptime
+                guard sample.token == token else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.receiveProgress(sample,queued:queued,ownershipGranted:true)
+                }
+            } else if decision == .pass, self.activeProgress?.token == token || self.settlingProgress?.token == token { self.abortProgress() }
             guard self.pendingAction?.token == token else { return }
             if decision == .own { self.deliverPending(requireOwnership:true) }
             else if decision == .pass { self.clearPending() }
         }
+        let mailbox = ShelfGestureMailbox()
+        mailbox.deliver = { [weak self] sample, queued in self?.receiveProgress(sample,queued:queued) }
+        input.update = { sample in mailbox.publish(sample) }
         input.action = { [weak self] direction, token in
             let scheduled = ProcessInfo.processInfo.systemUptime
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.registered, self.directionAllowed(direction), self.source.accepts(token),
+                guard let self, self.progress == nil, self.registered, self.directionAllowed(direction), self.source.accepts(token),
                       ProcessInfo.processInfo.systemUptime-scheduled < 0.4 else { return }
                 self.clearPending(); self.pendingAction = (direction,token,scheduled)
                 if self.eventTap.owns(token) { self.deliverPending(requireOwnership:true); return }
@@ -57,6 +72,31 @@ import ApplicationServices
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.22,execute:work)
             }
         }
+    }
+    private func receiveProgress(_ sample: ShelfPinchSnapshot, queued: Double, ownershipGranted: Bool = false) {
+        guard let progress, let direction = sample.direction else { return }
+        if sample.phase == .cancelled {
+            if activeProgress?.token == sample.token || settlingProgress?.token == sample.token { abortProgress() }; return
+        }
+        guard sample.token != finishedProgressToken else { return }
+        if sample.phase == .ended, activeProgress?.token == sample.token {
+            activeProgress = nil; settlingProgress = sample; finishedProgressToken = sample.token
+            if !eventTap.owns(sample.token) { source.finishCapture(sample.token) }
+            progress(sample); return
+        }
+        guard registered, eventTap.active, source.accepts(sample.token), directionAllowed(direction), sample.ownsGesture,
+              ProcessInfo.processInfo.systemUptime-queued < 0.4,
+              ownershipGranted || eventTap.owns(sample.token) || eventTap.allowsRawFallback(direction) else { return }
+        if let old = activeProgress ?? settlingProgress, old.token != sample.token { abortProgress() }
+        if activeProgress == sample { return }
+        activeProgress = sample.phase == .tracking ? sample : nil
+        if sample.phase == .ended { settlingProgress = sample; finishedProgressToken = sample.token }
+        progress(sample)
+        if sample.phase == .ended, !eventTap.owns(sample.token) { source.finishCapture(sample.token) }
+    }
+    private func abortProgress() {
+        guard var sample = activeProgress ?? settlingProgress else { return }; activeProgress = nil; settlingProgress = nil; finishedProgressToken = sample.token
+        sample.phase = .cancelled; progress?(sample)
     }
     private func clearPending() { actionDeadline?.cancel(); actionDeadline = nil; pendingAction = nil }
     private func deliverPending(requireOwnership: Bool) {
@@ -77,7 +117,7 @@ import ApplicationServices
         _ = desktop.start(); refreshEligibility()
         guard eventTap.start() else { status = "System gesture capture unavailable. Check Accessibility permission, then retry."; changed?(); return }
         eventTap.failed = { [weak self] in
-            guard let self else { return }; self.clearPending(); self.source.stop(); self.desktop.stop(); self.registered = false
+            guard let self else { return }; self.abortProgress(); self.clearPending(); self.source.stop(); self.desktop.stop(); self.registered = false
             self.status = "Gesture capture stopped. Retry to reconnect."; self.changed?()
         }
         guard source.start() else { eventTap.stop(); status = "Trackpad input unavailable on this Mac."; changed?(); return }
@@ -87,7 +127,7 @@ import ApplicationServices
     }
     private func restartDevices() {
         guard requested, !paused, registered else { return }
-        clearPending(); source.stop()
+        abortProgress(); clearPending(); source.stop()
         // Keep the active tap across device enumeration so the tail of an
         // already-owned native pinch cannot leak to Dock during hotplug.
         guard permission(), eventTap.active, source.start() else {
@@ -100,13 +140,13 @@ import ApplicationServices
         desktop.check()
         if ProcessInfo.processInfo.systemUptime-lastSettingsRead >= 1 { refreshSystemSettings() }
         if !permission() || !eventTap.active {
-            clearPending(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check Accessibility permission, then retry."; changed?()
+            abortProgress(); clearPending(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check Accessibility permission, then retry."; changed?()
         }
     }
     func updateVisible(_ visible: Bool) { source.updateVisible(visible) }
-    func invalidateSession() { eventTap.invalidateSession() }
+    func invalidateSession() { abortProgress(); eventTap.invalidateSession() }
     func stop() {
-        clearPending(); monitor?.stop(); monitor = nil
+        abortProgress(); clearPending(); monitor?.stop(); monitor = nil
         source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Off"
     }
     func refreshSystemSettings() {
@@ -119,7 +159,9 @@ import ApplicationServices
         desktop.mode == .normal && (direction == .outward || systemSettings.launchpad == false)
     }
     private func refreshEligibility() {
+        if let sample = activeProgress, let direction = sample.direction, !directionAllowed(direction) { abortProgress() }
         source.updateEligibility(inward:directionAllowed(.inward),outward:directionAllowed(.outward))
+        if let sample = activeProgress ?? settlingProgress, !source.accepts(sample.token) || !directionAllowed(sample.direction ?? .inward) { abortProgress() }
         if let action = pendingAction, !directionAllowed(action.direction) { clearPending() }
         guard registered else { return }
         updateStatus(); changed?()
@@ -131,5 +173,32 @@ import ApplicationServices
         else if systemSettings.launchpad != false { status = "Opening gesture paused. Turn off Launchpad’s pinch gesture in Trackpad Settings, then check again." }
         else if desktop.mode == .unknown { status = "Waiting for a normal application window. Desktop state is uncertain, so the system keeps the gesture." }
         else { status = "Ready — pinch in to open, spread out to close." }
+    }
+}
+
+/// Keep only the newest pose per session, preserving terminals across a quick
+/// next gesture. The queue stays bounded if the main thread is busy.
+final class ShelfGestureMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [(ShelfPinchSnapshot,Double)] = []
+    private var scheduled = false
+    var deliver: (@MainActor (ShelfPinchSnapshot,Double) -> Void)?
+    func publish(_ sample: ShelfPinchSnapshot) {
+        lock.lock()
+        if let last = pending.last?.0, last.token == sample.token {
+            // A late publication from an unlocked raw callback cannot replace
+            // an already queued release or cancellation with an older pose.
+            if last.phase == .cancelled || (last.phase == .ended && sample.phase != .cancelled) { lock.unlock(); return }
+            pending.removeLast()
+        }
+        pending.append((sample,ProcessInfo.processInfo.systemUptime))
+        if pending.count > 4 { pending.removeFirst() }
+        let submit = !scheduled; scheduled = true; lock.unlock()
+        guard submit else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let values = self.pending; self.pending = []; self.scheduled = false; self.lock.unlock()
+            MainActor.assumeIsolated { for (sample,time) in values { self.deliver?(sample,time) } }
+        }
     }
 }

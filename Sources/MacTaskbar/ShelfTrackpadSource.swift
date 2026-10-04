@@ -3,6 +3,7 @@ import IOKit
 import TrackpadInput
 
 protocol ShelfTrackpadInputProviding: AnyObject {
+    var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get set }
     var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)? { get set }
     var deviceCount: Int { get }
     func start() -> Bool
@@ -16,6 +17,7 @@ protocol ShelfTrackpadInputProviding: AnyObject {
     func accepts(_ token: UInt) -> Bool
 }
 extension ShelfTrackpadInputProviding {
+    var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get { nil } set {} }
     func updateEligibility(inward: Bool, outward: Bool) {}
 }
 protocol ShelfGestureDeviceMonitor: AnyObject {
@@ -60,6 +62,7 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     private var deviceList: CFArray?
     private var devices: [UnsafeMutableRawPointer] = []
     private var api: ShelfMultitouchAPI?
+    var update: (@Sendable (ShelfPinchSnapshot) -> Void)?
     var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
     init(acceptingFrames: Bool = false) { accepting = acceptingFrames }
     var deviceCount: Int { devices.count } // Main-thread lifecycle only.
@@ -136,17 +139,25 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
             lock.unlock(); return
         }
         lastFrameEpoch[device] = callbackEpoch
-        let previous = recognizer.snapshot, wasBlocked = recognizer.isBlocked
+        let previous = recognizer.releaseSnapshot(at:time), wasBlocked = recognizer.isBlocked, priorToken = generation
         if !recognizer.hasContacts, !contacts.isEmpty { generation &+= 1; completedSnapshot = nil }
         var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:inwardAllowed,outwardAllowed:outwardAllowed)
         if !wasBlocked, recognizer.isBlocked { generation &+= 1; completedSnapshot = nil }
         let token = generation; state.token = token
         if !recognizer.hasContacts, previous.direction != nil, finishedToken != token {
-            var completed = previous; completed.token = token; completed.trigger = nil
+            var completed = previous; completed.token = token; completed.trigger = nil; completed.phase = .ended
             completedSnapshot = completed; completedAt = ProcessInfo.processInfo.systemUptime
         }
-        let action = self.action
+        var progress = state
+        if !recognizer.hasContacts, previous.direction != nil {
+            progress = previous; progress.token = token; progress.trigger = nil; progress.phase = .ended
+        }
+        else if recognizer.isBlocked, previous.direction != nil {
+            progress = previous; progress.token = priorToken; progress.phase = .cancelled
+        }
+        let action = self.action, update = self.update
         lock.unlock()
+        if progress.direction != nil { update?(progress) }
         if let trigger = state.trigger { action?(trigger,token) }
     }
     deinit { stop() }

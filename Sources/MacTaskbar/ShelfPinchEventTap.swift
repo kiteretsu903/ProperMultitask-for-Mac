@@ -100,7 +100,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
     private var captureToken: UInt?
     private var ownedToken: UInt?
     func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool {
-        guard active else { return false }
+        guard active, !capture.active else { return false }
         let domain = "com.apple.dock" as CFString
         CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
         let key = direction == .inward ? "showLaunchpadGestureEnabled" : "showDesktopGestureEnabled"

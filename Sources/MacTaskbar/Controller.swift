@@ -213,6 +213,8 @@ import TaskbarCore
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         createStatusItem()
         rebuildPanels()
+        shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
+        globalGesture.progress = { [weak self] sample in self?.handleShelfGestureProgress(sample) }
         globalGesture.trigger = { [weak self] direction in self?.handleShelfGesture(direction) }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
@@ -306,6 +308,14 @@ import TaskbarCore
         guard let display = displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
               let bar = panels[display.geometry.id] else { return }
         shelf.toggleFromShortcut(at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
+    }
+    private func handleShelfGestureProgress(_ sample:ShelfPinchSnapshot) {
+        if sample.phase == .cancelled { shelf.cancelGesture(sample.token); return }
+        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
+        let point=NSEvent.mouseLocation
+        guard let display=displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
+              let bar=panels[display.geometry.id] else { return }
+        shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
     }
     private func handleShelfGesture(_ direction: ShelfPinchDirection) {
         guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }

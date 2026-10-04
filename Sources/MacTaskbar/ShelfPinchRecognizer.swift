@@ -1,12 +1,16 @@
 import Foundation
 
-enum ShelfPinchDirection: String { case inward, outward }
+enum ShelfPinchDirection: String, Sendable { case inward, outward }
 struct ShelfPinchContact { let id: Int; let x: Double; let y: Double }
-struct ShelfPinchSnapshot {
+struct ShelfPinchSnapshot: Equatable, Sendable {
+    enum Phase: Sendable { case tracking, ended, cancelled }
     var token: UInt = 0
     var direction: ShelfPinchDirection?
     var ownsGesture = false
     var trigger: ShelfPinchDirection?
+    var amount = 0.0
+    var velocity = 0.0
+    var phase: Phase = .tracking
 }
 
 /// Recognition uses changing radial spread, never the scrolling inversion flag.
@@ -23,6 +27,7 @@ struct ShelfPinchRecognizer {
     private var inwardAtStart = true
     private var outwardAtStart = true
     private var previousTime: Double?
+    private var motionTime: Double?
     private(set) var snapshot = ShelfPinchSnapshot()
     mutating func reset() { self = .init() }
     var isBlocked: Bool { blocked }
@@ -51,8 +56,13 @@ struct ShelfPinchRecognizer {
         previousTime = time
         if contacts.count > 4 { blocked = true }
         guard !blocked else { snapshot.direction = nil; snapshot.ownsGesture = false; return snapshot }
-        if fired {
+        if snapshot.phase == .ended {
             if !Set(contacts.map(\.id)).isSubset(of:Set(baseline.map(\.id))) { blocked = true; snapshot = .init() }
+            return snapshot
+        }
+        if snapshot.direction != nil, contacts.count < 4 {
+            if !Set(contacts.map(\.id)).isSubset(of:Set(baseline.map(\.id))) { blocked = true; snapshot = .init() }
+            else { snapshot = releaseSnapshot(at:time); snapshot.phase = .ended }
             return snapshot
         }
         if baseline.isEmpty {
@@ -72,17 +82,27 @@ struct ShelfPinchRecognizer {
             blocked = true; snapshot.direction = nil; snapshot.ownsGesture = false; return snapshot
         }
         let change = (spread-radius)/radius
-        if abs(change) >= 0.035 {
+        if snapshot.direction == nil, abs(change) >= 0.035 {
             let direction: ShelfPinchDirection = change < 0 ? .inward : .outward
-            if let old = snapshot.direction, old != direction { blocked = true; snapshot = .init(); return snapshot }
             snapshot.direction = direction
             snapshot.ownsGesture = direction == .inward ? inwardAtStart : visibleAtStart && outwardAtStart
-            if abs(change) >= 0.20, abs(spread-radius) >= 0.025 {
+        }
+        if let direction = snapshot.direction {
+            let previous = snapshot.amount
+            snapshot.amount = min(1,max(0,(direction == .inward ? -change : change)/max(0.30,0.025/radius)))
+            snapshot.velocity = motionTime.map { min(8,max(-8,(snapshot.amount-previous)/max(0.008,time-$0))) } ?? 0
+            motionTime = time
+            if !fired, (direction == .inward ? -change : change) >= 0.20, abs(spread-radius) >= 0.025 {
                 fired = true
                 if snapshot.ownsGesture { snapshot.trigger = direction }
             }
         }
         return snapshot
+    }
+    func releaseSnapshot(at time: Double) -> ShelfPinchSnapshot {
+        var value = snapshot
+        if snapshot.phase != .ended, let motionTime, !time.isFinite || time-motionTime > 0.10 { value.velocity = 0 }
+        return value
     }
     private static func center(_ points: [ShelfPinchContact]) -> (x:Double,y:Double) {
         (points.map(\.x).reduce(0,+)/Double(points.count),points.map(\.y).reduce(0,+)/Double(points.count))
