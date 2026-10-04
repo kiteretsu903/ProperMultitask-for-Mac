@@ -1007,7 +1007,6 @@ final class WindowService {
         return "Preview unavailable"
     }
     private func noteRejected(_ id: WindowIdentity) {
-        if rejectedWindows.count >= 128, !rejectedWindows.contains(id), let first=rejectedWindows.first { rejectedWindows.remove(first) }
         rejectedWindows.insert(id)
     }
     var cacheLifespan: Double = 30

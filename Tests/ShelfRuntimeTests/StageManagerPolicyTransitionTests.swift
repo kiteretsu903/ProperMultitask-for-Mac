@@ -4,6 +4,38 @@ import XCTest
 @testable import TaskbarCore
 
 @MainActor final class StageManagerPolicyTransitionTests: XCTestCase {
+    func testExplicitReplacementDoesNotReplayPreviousShowDuringPolicyChange() async throws {
+        let fixture=StageManagerPreviewTests(), good=try fixture.image(), helper=PreviewReadinessTests()
+        let old=helper.window(1), replacement=helper.window(2), preview=PreviewController()
+        var enabled=false, oldValidations=0
+        let service=SnapshotService(captureImage:{ _ in good },permission:{true},
+            serverSize:{ _ in CGSize(width:480,height:320) },stageManagerEnabled:{enabled})
+        service.stageManagerProtection=true; service.updateWindowStates([old,replacement])
+        _=await service.capture(old.identity); _=await service.capture(replacement.identity)
+        defer { preview.hide(animated:false) }
+        try helper.show(preview,[old],service,valid:{ oldValidations += 1; return true })
+        let before=oldValidations
+        enabled=true
+        try helper.show(preview,[replacement],service)
+        XCTAssertEqual(oldValidations,before,"A new explicit show must not re-enter the previous request")
+        XCTAssertEqual(preview.cards.map(\.identity),[replacement.identity])
+        XCTAssertTrue(service.protectionActive)
+    }
+
+    func testRejectedHintsFollowLiveWindowLifetimeWithoutAnArbitraryCap() async throws {
+        let fixture=StageManagerPreviewTests()
+        let windows=(1...129).map { fixture.tracked(.init(pid:42,launched:1,windowID:UInt32($0))) }
+        let service=SnapshotService(captureImage:{ _ in nil },permission:{true},
+            serverSize:{ _ in nil },stageManagerEnabled:{true})
+        service.stageManagerProtection=true; service.updateWindowStates(windows)
+        for window in windows { _=await service.capture(window.identity) }
+        XCTAssertTrue(windows.allSatisfy { service.placeholder($0.identity).contains("front once") })
+        let survivor=try XCTUnwrap(windows.last)
+        service.retain([survivor.identity])
+        XCTAssertTrue(service.placeholder(survivor.identity).contains("front once"))
+        XCTAssertEqual(service.placeholder(windows[0].identity),"Preview unavailable")
+    }
+
     func testSystemEnableThenFocusShouldSeedBeforeAnyHover() async throws {
         let fixture=StageManagerPreviewTests(), good=try fixture.image()
         var enabled=false, reads=0, captures=0

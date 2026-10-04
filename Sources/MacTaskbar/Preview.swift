@@ -516,10 +516,10 @@ private final class PreviewChrome: NSView {
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
         observeProtection(snapshots)
-        // Refresh before replacing replayShow: a mode transition can replay the
-        // previous request, which this new request then supersedes below.
+        // This explicit show owns the replacement; only external policy changes
+        // need to replay the last request.
+        replayShow=nil
         if !sessionAlreadyStarted { snapshots.beginPreviewSession() }
-        cancelPreparation()
         presentationStyle=style
         replayShow = { [weak self,weak snapshots] in
             guard let self, let snapshots else { return }
