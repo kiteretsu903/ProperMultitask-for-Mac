@@ -8,7 +8,7 @@ import XCTest
         let fixture=StageManagerPreviewTests(), good=try fixture.image()
         var enabled=false, reads=0, captures=0
         let service=SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{true},
-            serverSize:{ _ in nil },stageManagerEnabled:{ reads += 1; return enabled })
+            serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{ reads += 1; return enabled })
         service.stageManagerProtection=true
         service.updateWindowStates([fixture.tracked()])
         enabled=true
@@ -32,9 +32,9 @@ import XCTest
         let item=fixture.tracked(), preview=PreviewController(), helper=PreviewReadinessTests()
         var enabled=false
         let service=SnapshotService(captureImage:{ _ in bad },permission:{true},
-            serverSize:{ _ in nil },stageManagerEnabled:{enabled})
+            serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
         defer { preview.hide(animated:false) }
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         try helper.show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(350))
         XCTAssertTrue(preview.cards.first?.image.image === bad)
@@ -51,9 +51,9 @@ import XCTest
         let preview=PreviewController(), helper=PreviewReadinessTests()
         var enabled=true
         let service=SnapshotService(captureImage:{ _ in nil },permission:{true},
-            serverSize:{ _ in nil },stageManagerEnabled:{enabled})
+            serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
         defer { preview.hide(animated:false) }
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         try helper.show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(350))
         XCTAssertTrue(preview.cards.first?.badge.stringValue.contains("front once") == true)
@@ -66,8 +66,8 @@ import XCTest
     func testModeChangeWhileVisibleRefreshesWithoutAnotherShow() async throws {
         let fixture=StageManagerPreviewTests(), item=fixture.tracked(), preview=PreviewController()
         var enabled=true
-        let service=SnapshotService(captureImage:{ _ in nil },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{enabled})
-        service.stageManagerProtection=true
+        let service=SnapshotService(captureImage:{ _ in nil },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         defer { preview.hide(animated:false) }
         try PreviewReadinessTests().show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(300))
@@ -86,9 +86,9 @@ import XCTest
         let fixture=StageManagerPreviewTests(), item=fixture.tracked(), preview=PreviewController()
         var enabled=false, pending:[CheckedContinuation<NSImage?,Never>]=[]
         let service=SnapshotService(captureImage:{ _ in await withCheckedContinuation { pending.append($0) } },
-            permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{enabled})
+            permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
         defer { preview.hide(animated:false); pending.forEach { $0.resume(returning:nil) } }
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         try PreviewReadinessTests().show(preview,[item],service)
         for _ in 0..<100 { await Task.yield() }
         XCTAssertEqual(pending.count,1); XCTAssertNil(preview.panel)
@@ -121,9 +121,9 @@ import XCTest
         let fixture=StageManagerPreviewTests(), good=try fixture.image(), preview=PreviewController()
         let screen=try XCTUnwrap(NSScreen.main)
         var enabled=false, queries=0
-        let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{enabled})
+        let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
         let windows=(1...40).map { fixture.tracked(.init(pid:42,launched:1,windowID:UInt32($0))) }
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates(windows)
         defer { preview.hide(animated:false) }
         XCTAssertLessThan(PreviewController.firstViewport(windows,screen:screen,snapshots:service,height:180).count,windows.count)
         preview.show(windows:windows,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
@@ -142,12 +142,12 @@ import XCTest
         _=NSApplication.shared
         let display=try XCTUnwrap(DisplayState.read().first), fixture=StageManagerPreviewTests(), good=try fixture.image()
         var enabled=false, candidate:NSImage?=nil
-        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{enabled})
+        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
         let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite="app.mactaskbar.policy-hover."+UUID().uuidString
         let controller=TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,shelfProof:true,readActiveSpaces:{[:]},snapshotService:service)
         controller.settings.previews=true; controller.settings.previewStageManagerProtection=true
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         let panel=BarPanel(display:display,readPresentationSpace:{nil},attachFullscreenSpace:{_,_ in},attachDesktopSpace:{_,_ in},readDesktopMembership:{_ in []},readOrdinaryDesktopSpaces:{[]})
         let button=TaskButton(); button.frame=NSRect(x:20,y:0,width:180,height:32)
         panel.background.controls.addSubview(button); panel.buttons=[button]; panel.orderFrontRegardless()
@@ -186,7 +186,7 @@ import XCTest
         })
         for _ in 0..<200 { await Task.yield() }
         XCTAssertEqual(calls,2); XCTAssertNotNil(finish)
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         let old=finish; finish=nil; old?.resume(returning:item)
         try await Task.sleep(for:.milliseconds(100))
         XCTAssertNil(full.panel)
@@ -197,7 +197,7 @@ import XCTest
         let fixture=StageManagerPreviewTests(), preview=PreviewController(), item=fixture.tracked()
         var enabled=false
         let service=SnapshotService(captureImage:{ _ in nil },permission:{true},stageManagerEnabled:{enabled})
-        service.stageManagerProtection=true
+        service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         defer { preview.hide(animated:false) }
         try PreviewReadinessTests().show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(250))

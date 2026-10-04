@@ -11,11 +11,11 @@ import TaskbarCore
 /// WindowServer vs AX dimension checks. Work on logical
 /// server/AX sizes, not output pixels, so Retina and quality scaling agree.
 enum StageManagerPreviewGuard {
-    static func isMiniature(server: CGSize?, accessibility: CGSize?) -> Bool {
+    static func hasNormalGeometry(server: CGSize?, accessibility: CGSize?) -> Bool {
         guard let server, let accessibility,
               server.width.isFinite, server.height.isFinite, accessibility.width.isFinite, accessibility.height.isFinite,
               server.width > 0, server.height > 0, accessibility.width > 0, accessibility.height > 0 else { return false }
-        return server.width < accessibility.width*0.7 && server.height < accessibility.height*0.7
+        return !(server.width < accessibility.width*0.7 && server.height < accessibility.height*0.7)
     }
     static func isUsable(_ image: CGImage) -> Bool {
         guard image.width >= 10, image.height >= 10 else { return false }

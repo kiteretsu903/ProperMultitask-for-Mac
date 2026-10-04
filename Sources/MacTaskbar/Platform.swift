@@ -1234,7 +1234,7 @@ final class WindowService {
             request.task = Task { [self] in
                 let guarded = protectionActive, focusRevision = focusRevisions[request.id] ?? 0
                 var image: NSImage?, rejected = false
-                if guarded, StageManagerPreviewGuard.isMiniature(server:await readServerSize(request.id),accessibility:windowSizes[request.id]) {
+                if guarded, !StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id]) {
                     rejected = true
                 } else {
                     if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
@@ -1247,8 +1247,8 @@ final class WindowService {
                         }
                         // A window can enter the sidebar while the capture is in
                         // flight. Check geometry again before publishing pixels.
-                        let miniature=StageManagerPreviewGuard.isMiniature(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
-                        if usable == nil || miniature { image=nil; rejected=true }
+                        let normalGeometry=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
+                        if usable == nil || !normalGeometry { image=nil; rejected=true }
                     }
                 }
                 if guarded && image == nil { rejected=true }
