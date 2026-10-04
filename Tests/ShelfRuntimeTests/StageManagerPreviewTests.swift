@@ -33,7 +33,7 @@ import ScreenCaptureKit
     }
     func testDisabledProtectionKeepsExistingCaptureBehavior() async throws {
         let bad=try image(coverage:0.01); var geometryCalls=0
-        let service=SnapshotService(captureImage:{ _ in bad },permission:{true},serverSize:{ _ in geometryCalls += 1; return CGSize(width:20,height:20) })
+        let service=SnapshotService(captureImage:{ _ in bad },permission:{true},serverSize:{ _ in geometryCalls += 1; return CGSize(width:20,height:20) },stageManagerEnabled:{true})
         service.updateWindowStates([tracked()])
         let result=await service.capture(identity,fresh:true)
         XCTAssertTrue(result === bad); XCTAssertEqual(geometryCalls,0)
@@ -42,7 +42,7 @@ import ScreenCaptureKit
     func testRejectedRefreshPreservesLastGoodIdentityAndOriginalFreshness() async throws {
         let good=try image(),bad=try image(coverage:0.01)
         var candidate=good, server=CGSize(width:800,height:600), captures=0, date=Date(timeIntervalSince1970:100)
-        let service=SnapshotService(captureImage:{ _ in captures += 1; return candidate },permission:{true},serverSize:{ _ in server },now:{date})
+        let service=SnapshotService(captureImage:{ _ in captures += 1; return candidate },permission:{true},serverSize:{ _ in server },stageManagerEnabled:{true},now:{date})
         service.stageManagerProtection=true; service.updateWindowStates([tracked()])
         let first=await service.capture(identity,fresh:true); XCTAssertTrue(first === good)
         date += 40; server=CGSize(width:200,height:100)
@@ -53,14 +53,15 @@ import ScreenCaptureKit
         let noStale=await service.capture(identity,fresh:true,allowStale:false); XCTAssertNil(noStale)
         XCTAssertTrue(service.cached(identity) === good)
         service.maximumCacheBytes=0; XCTAssertNil(service.cached(identity)); XCTAssertEqual(service.cachedBytes,0)
-        let empty=await service.capture(identity,fresh:true); XCTAssertNil(empty)
+        let preserved=await service.capture(identity,fresh:true); XCTAssertNotNil(preserved)
+        XCTAssertEqual(service.protectedPreviewCount,1,"The independent backup survives ordinary cache Off")
         XCTAssertTrue(service.placeholder(identity).contains("front once"))
         let reused=WindowIdentity(pid:42,launched:2,windowID:10)
         service.retain([reused]); XCTAssertEqual(service.placeholder(reused),"Preview unavailable"); XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
     }
     func testMidCaptureTransitionCannotPublishAndFocusReturnForcesRefresh() async throws {
         let good=try image(); var server=CGSize(width:800,height:600), calls=0, moveDuringCapture=false
-        let service=SnapshotService(captureImage:{ _ in calls += 1; if moveDuringCapture { server=CGSize(width:100,height:80) }; return good },permission:{true},serverSize:{ _ in server })
+        let service=SnapshotService(captureImage:{ _ in calls += 1; if moveDuringCapture { server=CGSize(width:100,height:80) }; return good },permission:{true},serverSize:{ _ in server },stageManagerEnabled:{true})
         service.stageManagerProtection=true; service.updateWindowStates([tracked()])
         _=await service.capture(identity); XCTAssertEqual(calls,1)
         moveDuringCapture=true
@@ -74,7 +75,7 @@ import ScreenCaptureKit
     }
     func testPolicyToggleRetiresOldRequestAndOnlyReusesGuardedCache() async throws {
         let captures=FullSizePreviewTests.Captures(); let good=try image()
-        let service=SnapshotService(captureQualityImage:captures.capture,permission:{true},serverSize:{ _ in nil })
+        let service=SnapshotService(captureQualityImage:captures.capture,permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
         service.updateWindowStates([tracked()])
         let pending=Task { await service.capture(identity,quality:.native,fullSize:true,size:CGSize(width:800,height:600)) }
         for _ in 0..<80 { await Task.yield() }
@@ -83,7 +84,7 @@ import ScreenCaptureKit
         captures.finish(.native,good)
         for _ in 0..<80 { await Task.yield() }
         XCTAssertEqual(service.cacheEntryCount,0)
-        let safe=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in nil })
+        let safe=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
         safe.stageManagerProtection=true; _=await safe.capture(identity)
         safe.stageManagerProtection=false; safe.stageManagerProtection=true
         XCTAssertTrue(safe.cached(identity) === good,"A known guarded capture survives toggling")
@@ -91,7 +92,7 @@ import ScreenCaptureKit
     }
     func testBothThumbnailAndFullSizeShareGuardAndHint() async throws {
         let bad=try image(coverage:0.01)
-        let service=SnapshotService(captureQualityImage:{ _,_ in bad },permission:{true},serverSize:{ _ in nil })
+        let service=SnapshotService(captureQualityImage:{ _,_ in bad },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
         service.stageManagerProtection=true
         for full in [false,true] {
             let captured=await service.capture(identity,fresh:true,quality:.native,fullSize:full,size:full ? CGSize(width:800,height:600) : nil)
@@ -103,7 +104,7 @@ import ScreenCaptureKit
     }
     func testBringMissingWindowToFrontSeedsItWithoutHoverAndClearCancelsDebounce() async throws {
         let good=try image(); var captures=0
-        let service=SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{true},serverSize:{ _ in nil })
+        let service=SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
         service.stageManagerProtection=true; service.updateWindowStates([tracked(focused:true)])
         XCTAssertNil(service.cached(identity)); try await Task.sleep(for:.milliseconds(300))
         XCTAssertEqual(captures,1); XCTAssertTrue(service.cached(identity) === good)
@@ -112,7 +113,7 @@ import ScreenCaptureKit
         XCTAssertEqual(captures,1); XCTAssertNil(service.cached(identity),"Clear must also retire a delayed activation capture")
     }
     func testEmptyNativeResultHasHintAndNarrowCardsWrapIt() async {
-        let service=SnapshotService(captureImage:{ _ in nil },permission:{true},serverSize:{ _ in nil })
+        let service=SnapshotService(captureImage:{ _ in nil },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
         service.stageManagerProtection=true
         let result=await service.capture(identity); XCTAssertNil(result)
         let card=PreviewCard(window:tracked(),parked:false,status:service.placeholder(identity),style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
@@ -124,13 +125,78 @@ import ScreenCaptureKit
         let good=try image(); var server=CGSize(width:800,height:600), date=Date(timeIntervalSince1970:100)
         let item=try FullSizePreviewTests().window(), full=FullSizePreviewController()
         defer { full.reset() }
-        let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in server },now:{ date })
+        let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in server },stageManagerEnabled:{true},now:{ date })
         service.stageManagerProtection=true; service.updateWindowStates([item])
         _=await service.capture(item.identity,quality:.native,fullSize:true,size:item.frame.size)
         date += 40; server=CGSize(width:50,height:30)
         full.schedule(item,snapshots:service,quality:.native,delay:0,hovered:{ true },resolve:{ item })
         try await Task.sleep(for:.milliseconds(120))
         XCTAssertTrue((full.panel?.contentView as? NSImageView)?.image === good)
+    }
+    func testIndependentBackupsSurviveZeroBudgetExpiryClearAndPressure() async throws {
+        let good=try image(); var candidate: NSImage?=good
+        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
+        service.stageManagerProtection=true; service.maximumCacheBytes=0; service.cacheLifespan=0
+        _=await service.capture(identity,fresh:true)
+        XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,1)
+        XCTAssertGreaterThan(service.protectedPreviewDiskBytes,0)
+        candidate=try image(coverage:0.01)
+        for clear in [false,true] {
+            if clear { service.clearCachedImages() }
+            service.releaseUnusedImages()
+            let captured=await service.capture(identity,fresh:true)
+            let fallback=try XCTUnwrap(captured)
+            let cg=try XCTUnwrap(fallback.cgImage(forProposedRect:nil,context:nil,hints:nil))
+            XCTAssertTrue(StageManagerPreviewGuard.isUsable(cg)); XCTAssertEqual(cg.width,256)
+            XCTAssertEqual(fallback.size,good.size); XCTAssertEqual(service.cachedBytes,0)
+        }
+        let noFallback=await service.capture(identity,fresh:true,allowStale:false); XCTAssertNil(noFallback)
+        candidate=nil
+        let nilCapture=await service.capture(identity,fresh:true); XCTAssertNotNil(nilCapture)
+        service.retain([]); XCTAssertEqual(service.protectedPreviewCount,0)
+        let retired=await service.capture(identity,fresh:true); XCTAssertNil(retired)
+    }
+    func testProtectionOffClearsBackupsAndDoesNotUpscaleThumbnailIntoFullSize() async throws {
+        let good=try image(); var candidate: NSImage?=good
+        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in nil },stageManagerEnabled:{true})
+        service.stageManagerProtection=true; service.maximumCacheBytes=0
+        _=await service.capture(identity,fresh:true)
+        candidate=nil
+        let full=await service.capture(identity,fresh:true,quality:.native,fullSize:true,size:CGSize(width:800,height:600))
+        XCTAssertNil(full)
+        candidate=good
+        _=await service.capture(identity,fresh:true,quality:.native,fullSize:true,size:CGSize(width:800,height:600))
+        XCTAssertEqual(service.protectedPreviewCount,2)
+        _=await service.capture(identity,fresh:true,quality:.high,fullSize:true,size:CGSize(width:400,height:300))
+        XCTAssertEqual(service.protectedPreviewCount,2,"One latest variant per class, not an unbounded size history")
+        candidate=nil
+        let changedSize=await service.capture(identity,fresh:true,quality:.native,fullSize:true,size:CGSize(width:800,height:600))
+        XCTAssertNotNil(changedSize,"Full-size backups survive quality and target-size changes")
+        service.smallQuality = .low
+        let changedQuality=await service.capture(identity,fresh:true)
+        XCTAssertNotNil(changedQuality,"Thumbnail backups survive quality changes")
+        service.stageManagerProtection=false; XCTAssertEqual(service.protectedPreviewCount,0)
+        candidate=nil; service.stageManagerProtection=true
+        let gone=await service.capture(identity,fresh:true); XCTAssertNil(gone)
+    }
+    func testOnDemandSystemGateReadsOncePerSessionAndDropsExceptionsWhenOff() async throws {
+        let good=try image(), bad=try image(coverage:0.01)
+        var enabled=false, reads=0, geometries=0, candidate=good
+        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in geometries += 1; return nil },stageManagerEnabled:{ reads += 1; return enabled })
+        service.maximumCacheBytes=0; service.stageManagerProtection=true
+        XCTAssertEqual(reads,1); XCTAssertFalse(service.protectionActive)
+        service.beginPreviewSession(); XCTAssertEqual(reads,2)
+        for _ in 0..<5 { _=await service.capture(identity,fresh:true) }
+        XCTAssertEqual(reads,2); XCTAssertEqual(geometries,0); XCTAssertEqual(service.protectedPreviewCount,0)
+        enabled=true; service.beginPreviewSession(); XCTAssertTrue(service.protectionActive)
+        _=await service.capture(identity,fresh:true); XCTAssertEqual(service.protectedPreviewCount,1)
+        candidate=bad
+        let fallback=await service.capture(identity,fresh:true); XCTAssertNotNil(fallback)
+        let before=reads
+        enabled=false; service.beginPreviewSession()
+        XCTAssertEqual(reads,before+1); XCTAssertFalse(service.protectionActive); XCTAssertEqual(service.protectedPreviewCount,0)
+        let unguarded=await service.capture(identity,fresh:true); XCTAssertTrue(unguarded === bad)
+        XCTAssertEqual(service.cachedBytes,0); XCTAssertEqual(reads,before+1)
     }
     func testNativeWindowCapturePassesGuardAndRetainsClearPixelsWhenGeometryShrinks() async throws {
         guard ProcessInfo.processInfo.environment["TASKBAR_STAGE_MANAGER_NATIVE"] != nil else { throw XCTSkip("Opt-in native window capture") }
@@ -143,17 +209,25 @@ import ScreenCaptureKit
         let id=WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(window.windowNumber))
         var record=tracked(id); record.frame=window.frame
         var shrink=false
-        let service=SnapshotService(serverSize:{ id in shrink ? CGSize(width:40,height:30) : await StageManagerPreviewGuard.serverSize(id) })
+        let service=SnapshotService(serverSize:{ id in shrink ? CGSize(width:40,height:30) : await StageManagerPreviewGuard.serverSize(id) },stageManagerEnabled:{true})
         service.stageManagerProtection=true; service.updateWindowStates([record])
         let captured=await service.capture(id,fresh:true)
         let good=try XCTUnwrap(captured)
         XCTAssertTrue(StageManagerPreviewGuard.isUsable(try XCTUnwrap(good.cgImage(forProposedRect:nil,context:nil,hints:nil))))
         shrink=true; let retained=await service.capture(id,fresh:true); XCTAssertTrue(retained === good)
         XCTAssertTrue(service.cached(id) === good)
+        service.maximumCacheBytes=0; service.cacheLifespan=0; service.clearCachedImages(); service.releaseUnusedImages()
+        let restoredCapture=await service.capture(id,fresh:true)
+        let restored=try XCTUnwrap(restoredCapture)
+        let restoredPixels=try XCTUnwrap(restored.cgImage(forProposedRect:nil,context:nil,hints:nil))
+        XCTAssertTrue(StageManagerPreviewGuard.isUsable(restoredPixels))
+        XCTAssertEqual(restoredPixels.width,good.cgImage(forProposedRect:nil,context:nil,hints:nil)?.width)
+        XCTAssertEqual(service.cachedBytes,0); XCTAssertEqual(service.protectedPreviewCount,1)
         if let path=ProcessInfo.processInfo.environment["TASKBAR_STAGE_MANAGER_NATIVE"] {
             let data=try XCTUnwrap(NSBitmapImageRep(cgImage:good.cgImage(forProposedRect:nil,context:nil,hints:nil)!).representation(using:.png,properties:[:]))
             let root=URL(fileURLWithPath:path)
             try data.write(to:root.appendingPathComponent("native-clear-preview.png"))
+            try XCTUnwrap(NSBitmapImageRep(cgImage:restoredPixels).representation(using:.png,properties:[:])).write(to:root.appendingPathComponent("native-disk-restored-preview.png"))
             let hint=PreviewCard(window:tracked(),parked:false,status:"Bring this window to the front once",style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
             let panel=NSPanel(contentRect:NSRect(x:650,y:260,width:132,height:210),styleMask:.borderless,backing:.buffered,defer:false)
             panel.isOpaque=true; panel.backgroundColor = .darkGray; panel.level = .screenSaver; panel.contentView=hint; panel.orderFrontRegardless(); panel.displayIfNeeded()

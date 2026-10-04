@@ -99,13 +99,12 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
     private var prefix: [CGEvent] = []
     private var captureToken: UInt?
     private var ownedToken: UInt?
+    private var fallbackSettings: (token:UInt,value:ShelfGestureSystemSettings)?
     func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool {
         guard active, !capture.active else { return false }
-        let domain = "com.apple.dock" as CFString
-        CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-        let key = direction == .inward ? "showLaunchpadGestureEnabled" : "showDesktopGestureEnabled"
-        let value = CFPreferencesCopyValue(key as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-        return Self.systemGestureExplicitlyDisabled(value)
+        let token=source.snapshot().token
+        if fallbackSettings?.token != token { fallbackSettings=(token,ShelfGestureSystemSettings.read()) }
+        return fallbackSettings?.value.allowsRawFallback(direction) == true
     }
     static func systemGestureExplicitlyDisabled(_ value: Any?) -> Bool {
         guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
@@ -133,7 +132,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
     func stop() {
         if let tap { CGEvent.tapEnable(tap:tap,enable:false); CFMachPortInvalidate(tap) }
         if let runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(),runLoopSource,.commonModes) }
-        tap = nil; runLoopSource = nil; decoder = nil; capture.abandon(); prefix = []; captureToken = nil; ownedToken = nil
+        tap = nil; runLoopSource = nil; decoder = nil; capture.abandon(); prefix = []; captureToken = nil; ownedToken = nil; fallbackSettings=nil
     }
     func invalidateSession() { source.invalidateSession() }
     func receive(proxy: CGEventTapProxy,type: CGEventType,event: CGEvent) -> Unmanaged<CGEvent>? {

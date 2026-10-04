@@ -49,6 +49,14 @@ import SwiftUI
     override func viewWillMove(toWindow newWindow: NSWindow?) { if newWindow == nil && recording { finish() }; super.viewWillMove(toWindow:newWindow) }
     override func keyDown(with event: NSEvent) {
         guard recording else { super.keyDown(with:event); return }
+        recordKey(event)
+    }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard recording, window?.firstResponder === self else { return super.performKeyEquivalent(with:event) }
+        recordKey(event)
+        return true
+    }
+    private func recordKey(_ event: NSEvent) {
         if event.keyCode == 53 { finish(); return }
         let shortcut = ShelfShortcut(keyCode:UInt32(event.keyCode),modifiers:UInt64(event.modifierFlags.rawValue & ShelfShortcut.modifierMask),keyName:ShelfShortcut.name(UInt32(event.keyCode)))
         guard shortcut.valid else { title = "Use a modifier or F-key"; NSSound.beep(); return }

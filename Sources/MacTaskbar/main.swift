@@ -88,6 +88,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             await controller.restoreAll()
             await controller.flushPendingStateWrites()
             controller.animation.removeAll()
+            controller.snapshots.stopProtectedPreviews()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

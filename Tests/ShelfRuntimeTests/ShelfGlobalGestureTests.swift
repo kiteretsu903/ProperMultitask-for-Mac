@@ -4,6 +4,41 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfGlobalGestureTests: XCTestCase {
+    func testVersionedSettingsUseEffectiveAppsAndNeverRequireTahoeSwitch() {
+        let off=ShelfGestureSystemSettings.resolve(majorVersion:27,legacyDock:true,deviceStates:[false,false],showDesktop:false)
+        XCTAssertEqual(off.launchpad,false); XCTAssertTrue(off.summary.contains("System Apps: Off"))
+        XCTAssertTrue(off.allowsRawFallback(.inward)); XCTAssertFalse(off.openingConflict)
+        for version in [14,15] {
+            let old=ShelfGestureSystemSettings.resolve(majorVersion:version,legacyDock:true,deviceStates:[false],showDesktop:true)
+            XCTAssertTrue(old.openingConflict); XCTAssertEqual(old.openingName,"Launchpad")
+            XCTAssertFalse(old.allowsRawFallback(.inward))
+        }
+        let tahoe=ShelfGestureSystemSettings.resolve(majorVersion:26,legacyDock:true,deviceStates:[true],showDesktop:true)
+        XCTAssertNil(tahoe.openingName); XCTAssertFalse(tahoe.openingConflict); XCTAssertFalse(tahoe.openingUnknown)
+        XCTAssertFalse(tahoe.allowsRawFallback(.inward),"No separate switch is not proof the system gesture is disabled")
+        XCTAssertFalse(tahoe.summary.contains("Apps")); XCTAssertFalse(tahoe.summary.contains("Launchpad"))
+        XCTAssertNil(ShelfGestureSystemSettings.combine([])); XCTAssertNil(ShelfGestureSystemSettings.combine([false,nil]))
+        XCTAssertEqual(ShelfGestureSystemSettings.combine([false,true]),true)
+        XCTAssertEqual(ShelfGestureSystemSettings.pinchState(NSNumber(value:0)),false)
+        XCTAssertEqual(ShelfGestureSystemSettings.pinchState(NSNumber(value:2)),true)
+        for value: Any in ["0",NSNumber(value:true),NSNumber(value:-1),NSNumber(value:0.5)] {
+            XCTAssertNil(ShelfGestureSystemSettings.pinchState(value))
+        }
+    }
+    @MainActor func testEnabledAndUnknownSystemPinchWarnButOnlyOwnedGesturesOpen() async {
+        for setting in [true,nil] as [Bool?] {
+            let input=Input(), capture=Capture(), monitor=Monitor()
+            let service=ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:setting,showDesktop:true) },permission:{true},makeMonitor:{ _ in monitor })
+            var actions=0; service.trigger={ _ in actions += 1 }; service.configure(enabled:true)
+            XCTAssertTrue(service.registered); XCTAssertTrue(input.inward); XCTAssertTrue(service.status.hasPrefix("Ready"))
+            XCTAssertTrue(service.needsAttention)
+            input.action?(.inward,input.token); try? await Task.sleep(for:.milliseconds(260))
+            XCTAssertEqual(actions,0,"Even a permissive raw source cannot bypass native ownership")
+            input.invalidateSession(); capture.ownedToken=input.token
+            input.action?(.inward,input.token); try? await Task.sleep(for:.milliseconds(20))
+            XCTAssertEqual(actions,1); service.stop()
+        }
+    }
     func points(_ scale: Double = 1, dx: Double = 0) -> [ShelfPinchContact] {
         [(-0.22,-0.20),(0.22,-0.20),(-0.22,0.20),(0.22,0.20)].enumerated().map {
             .init(id:$0.offset,x:0.5+$0.element.0*scale+dx,y:0.5+$0.element.1*scale)
@@ -126,11 +161,13 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testIndependentSystemDirectionSettingsKeepRawOnlyCloseAvailable() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var settings=ShelfGestureSystemSettings(launchpad:false,showDesktop:true)
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ settings },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions: [ShelfPinchDirection] = []; service.trigger = { actions.append($0) }
         service.configure(enabled:true)
         for disabled in [ShelfPinchDirection.outward,.inward] {
             capture.disabledDirections = [disabled]
+            settings.launchpad = disabled != .inward; settings.showDesktop = disabled != .outward; service.refreshSystemSettings()
             let native: ShelfPinchDirection = disabled == .inward ? .outward : .inward
             input.invalidateSession(); capture.ownedToken = input.token
             input.action?(native,input.token)
@@ -394,7 +431,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
         XCTAssertEqual(actions,0); XCTAssertFalse(input.inward)
         desktop.mode = .unknown; desktop.changed?(); XCTAssertFalse(input.inward)
         desktop.mode = .normal; desktop.changed?(); XCTAssertTrue(input.inward)
-        setting.launchpad = true; service.refreshSystemSettings(); XCTAssertFalse(input.inward)
+        setting.launchpad = true; service.refreshSystemSettings(); XCTAssertTrue(input.inward)
         XCTAssertTrue(service.needsAttention)
         setting.launchpad = false; service.refreshSystemSettings(); XCTAssertTrue(input.inward)
         service.stop()
@@ -413,15 +450,18 @@ final class ShelfGlobalGestureTests: XCTestCase {
         XCTAssertEqual(values,[sample]); service.stop()
         XCTAssertEqual(values.last?.phase,.cancelled,"Suspending during release settlement cancels presentation")
     }
-    @MainActor func testEitherRevokedDirectionCancelsActiveAndSettlingProgress() async {
+    @MainActor func testDesktopRevocationCancelsActiveAndSettlingProgress() async {
         for ended in [false,true] {
             let input=Input(), capture=Capture(), monitor=Monitor()
             var settings=ShelfGestureSystemSettings(launchpad:false,showDesktop:false)
-            let service=ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ settings },permission:{ true },makeMonitor:{ _ in monitor })
+            let desktop=Desktop()
+            let service=ShelfGlobalGesture(source:input,capture:capture,desktop:desktop,systemSettings:{ settings },permission:{ true },makeMonitor:{ _ in monitor })
             var values:[ShelfPinchSnapshot]=[]; service.progress={ values.append($0) }; service.configure(enabled:true)
             input.update?(.init(token:input.token,direction:.outward,ownsGesture:true,amount:0.5,phase:ended ? .ended : .tracking))
             try? await Task.sleep(for:.milliseconds(20)); XCTAssertEqual(values.count,1)
             settings.launchpad=true; service.refreshSystemSettings()
+            XCTAssertNotEqual(values.last?.phase,.cancelled,"System conflict is advisory and must not revoke an owned gesture")
+            desktop.mode = .showDesktop; desktop.changed?()
             XCTAssertEqual(values.last?.phase,.cancelled); service.stop()
         }
     }

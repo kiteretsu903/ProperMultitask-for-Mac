@@ -21,7 +21,7 @@ private final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         let suite = "app.mactaskbar.shortcut-tests."+UUID().uuidString, settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         XCTAssertFalse(settings.shelfShortcutEnabled)
-        XCTAssertNotNil(settings.shelfShortcut)
+        XCTAssertEqual(settings.shelfShortcut,.defaultBinding)
         settings.defaults.set(Data("bad".utf8),forKey:"shelfShortcut")
         XCTAssertNil(settings.shelfShortcut)
         let key = ShelfShortcut(keyCode:49,modifiers:UInt64(NSEvent.ModifierFlags([.command,.shift]).rawValue),keyName:"Space")
@@ -29,57 +29,53 @@ private final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertEqual(key.title,"⇧⌘Space"); XCTAssertEqual(key.carbonModifiers,UInt32(cmdKey|shiftKey))
         XCTAssertFalse(ShelfShortcut(keyCode:0,modifiers:0,keyName:"A").valid)
     }
-    func testLegacyKeyboardBindingAndExplicitLaunchpadKindRoundTrip() throws {
-        let legacy = Data(#"{"keyCode":118,"modifiers":0,"keyName":"F4"}"#.utf8)
-        let decoded = try JSONDecoder().decode(ShelfShortcut.self,from:legacy)
-        XCTAssertEqual(decoded.kind,.keyboard); XCTAssertEqual(decoded.title,"F4"); XCTAssertTrue(decoded.valid)
-        let special = try JSONDecoder().decode(ShelfShortcut.self,from:JSONEncoder().encode(ShelfShortcut.launchpad))
-        XCTAssertEqual(special,.launchpad); XCTAssertTrue(special.valid)
-        XCTAssertFalse(ShelfShortcut(keyCode:118,modifiers:0,keyName:"F4",kind:.launchpad).valid)
+    func testLegacyBindingsMigrateDedicatedKeyToF4AndKeepNormalCombinations() throws {
+        let legacy=Data(#"{"keyCode":118,"modifiers":0,"keyName":"F4"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:legacy),.defaultBinding)
+        let dedicated=Data(#"{"keyCode":0,"modifiers":0,"keyName":"Launchpad key","kind":"launchpad"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:dedicated),.defaultBinding)
+        let invalid=Data(#"{"keyCode":118,"modifiers":0,"keyName":"F4","kind":"launchpad"}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(ShelfShortcut.self,from:invalid))
+        let custom=ShelfShortcut(keyCode:0,modifiers:UInt64(NSEvent.ModifierFlags([.command,.shift]).rawValue),keyName:"A")
+        XCTAssertTrue(custom.valid)
+        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:JSONEncoder().encode(custom)),custom)
     }
-    func testNativeHIDPayloadAcceptsOnlyUnambiguousLaunchpadUsages() throws {
-        typealias Create = @convention(c) (CFAllocator?,UInt64,UInt32,UInt32,UInt8,UInt32) -> Unmanaged<CFTypeRef>?
-        let handle = try XCTUnwrap(dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_LAZY|RTLD_LOCAL))
-        defer { dlclose(handle) }
-        let symbol = try XCTUnwrap(dlsym(handle,"IOHIDEventCreateKeyboardEvent"))
-        let create = unsafeBitCast(symbol,to:Create.self), decoder = ShelfLaunchpadKeyDecoder()
-        XCTAssertTrue(decoder.available)
-        for (page,usage,accept) in [(UInt32(0xff01),UInt32(4),true),(0x0c,0x2a2,true),(0xff01,1,false),(0xff01,2,false),(0x07,0x3d,false),(0x0c,0x2a0,false)] {
-            for down in [UInt8(0),1] {
-                let payload = try XCTUnwrap(create(nil,mach_absolute_time(),page,usage,down,0)?.takeRetainedValue())
-                XCTAssertEqual(decoder.decodePayload(payload),accept ? down == 1 : nil,"page \(page) usage \(usage)")
-            }
+    func testRecorderAcceptsFunctionKeyAndCombinationAndRejectsUnmodifiedLetter() throws {
+        _=NSApplication.shared
+        let button=ShelfShortcutRecordButton()
+        var received: [ShelfShortcut]=[]; button.changed={ received.append($0) }
+        func record(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
+            button.performClick(nil)
+            button.keyDown(with:try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:0,windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code)))
         }
-        typealias Append = @convention(c) (CFTypeRef,CFTypeRef,UInt32) -> Void
-        let append = unsafeBitCast(try XCTUnwrap(dlsym(handle,"IOHIDEventAppendEvent")),to:Append.self)
-        let mappedF4 = try XCTUnwrap(create(nil,mach_absolute_time(),7,0x3d,1,0)?.takeRetainedValue())
-        let originalLaunchpad = try XCTUnwrap(create(nil,mach_absolute_time(),0xff01,4,1,0)?.takeRetainedValue())
-        append(mappedF4,originalLaunchpad,0)
-        XCTAssertNil(decoder.decodePayload(mappedF4),"A remapping-history child must not override the effective keyboard usage")
-        let ordinary = try XCTUnwrap(CGEvent(keyboardEventSource:nil,virtualKey:118,keyDown:true))
-        XCTAssertNil(decoder.decode(ordinary))
+        try record(118,[]); XCTAssertEqual(received.last,.defaultBinding)
+        try record(0,[.command,.shift]); XCTAssertEqual(received.last?.title,"⇧⌘A")
+        let count=received.count
+        try record(0,[]); XCTAssertEqual(received.count,count); XCTAssertTrue(button.recording)
+        try record(53,[]); XCTAssertFalse(button.recording)
     }
-    func testPhysicalKeyCaptureRepeatsAndDisabledOwnedRelease() throws {
-        let capture = ShelfLaunchpadKeyCapture()
-        guard capture.start() else { throw XCTSkip("Physical-key capture requires trusted native event taps") }
-        defer { capture.stop() }
-        var count=0; capture.trigger={ count += 1 }
-        XCTAssertFalse(capture.receiveKey(down:true,modifiers:UInt64(NSEvent.ModifierFlags.command.rawValue)))
-        XCTAssertFalse(capture.receiveKey(down:true)); XCTAssertFalse(capture.receiveKey(down:false)); XCTAssertEqual(count,0)
-        XCTAssertTrue(capture.receiveKey(down:true)); XCTAssertTrue(capture.receiveKey(down:true)); XCTAssertEqual(count,1)
-        capture.stop(); XCTAssertFalse(capture.active)
-        XCTAssertTrue(capture.receiveKey(down:false)); XCTAssertFalse(capture.receiveKey(down:true)); XCTAssertEqual(count,1)
-    }
-    func testRetiredSpecialTapFailureCannotClearCurrentCarbonBinding() throws {
-        _ = NSApplication.shared
-        let dir=directory(), capture=ShelfLaunchpadKeyCapture()
-        defer { try? FileManager.default.removeItem(at:dir) }
-        let service=ShelfGlobalShortcut(directory:dir,allowSystemOverride:false,launchpadCapture:capture)
-        defer { service.stop() }
-        service.configure(enabled:true,shortcut:.launchpad)
-        let custom=ShelfShortcut(keyCode:84,modifiers:UInt64(NSEvent.ModifierFlags([.command,.control,.option,.shift]).rawValue),keyName:"Keypad 2")
-        service.configure(enabled:true,shortcut:custom); XCTAssertTrue(service.registered,service.status)
-        capture.failed?(); XCTAssertTrue(service.registered); XCTAssertEqual(service.shortcut,custom)
+    func testRecorderInterceptsMenuCommandCombinationsThroughWindowDispatch() throws {
+        _=NSApplication.shared
+        let oldMenu=NSApp.mainMenu, menu=NSMenu(), edit=NSMenu(title:"Edit"), root=NSMenuItem(title:"Edit",action:nil,keyEquivalent:"")
+        root.submenu=edit; menu.addItem(root)
+        for (title,action,key) in [("Select All","selectAll:","a"),("Copy","copy:","c")] {
+            edit.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
+        }
+        NSApp.mainMenu=menu
+        let window=NSWindow(contentRect:NSRect(x:120,y:160,width:250,height:100),styleMask:.titled,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        let button=ShelfShortcutRecordButton(frame:NSRect(x:20,y:20,width:190,height:30))
+        window.contentView?.addSubview(button); window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); NSApp.mainMenu=oldMenu }
+        var received:[ShelfShortcut]=[]; button.changed={ received.append($0) }
+        for (code,character,flags) in [(UInt16(0),"a",NSEvent.ModifierFlags.command),(UInt16(8),"c",NSEvent.ModifierFlags.command),(UInt16(0),"A",NSEvent.ModifierFlags([.command,.shift]))] {
+            button.performClick(nil)
+            let event=try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:0,windowNumber:window.windowNumber,context:nil,characters:character,charactersIgnoringModifiers:character,isARepeat:false,keyCode:code))
+            XCTAssertTrue(window.firstResponder === button)
+            XCTAssertTrue(window.performKeyEquivalent(with:event))
+            XCTAssertFalse(button.recording); XCTAssertEqual(received.last?.keyCode,UInt32(code)); XCTAssertEqual(received.last?.modifiers,UInt64(flags.rawValue))
+        }
+        XCTAssertEqual(received.count,3)
     }
     func testTakeoverPersistsBeforeDisablingAndRestoresOnQuitOrRestart() throws {
         let dir = directory(), fixture = SystemHotKeyFixture(), lease = ShelfSystemHotKeyLease(directory:dir,control:fixture)

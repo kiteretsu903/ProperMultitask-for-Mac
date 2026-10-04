@@ -440,7 +440,6 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
-                self.globalShortcut.checkCapture()
                 guard !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
@@ -1298,6 +1297,7 @@ import TaskbarCore
         guard previewHoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
         cancelPreviewHover()
         previewHoverButton = button; previewHoverWindows = identities
+        snapshots.beginPreviewSession()
         let revision = previewHoverRevision
         let snapshotService = snapshots, parkedIDs = Set(parked.keys), height = settings.previewHeight
         previewWarmup = Task {
@@ -1347,6 +1347,7 @@ import TaskbarCore
             })
         }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,parked: Set(parked.keys),style: settings.style,previewHeight: settings.previewHeight,
+                     sessionAlreadyStarted:fromHover,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,
                                !self.shelf.occupied, !self.shouldHideBar(on:display.geometry.id),

@@ -1,6 +1,13 @@
 import AppKit
 import TaskbarCore
 
+/// Rectangle's on-demand preference lookup. Reuse one defaults object; callers
+/// refresh once per preview interaction, never on a timer or per image/frame.
+@MainActor enum StageManagerSystemSettings {
+    private static let defaults=UserDefaults(suiteName:"com.apple.WindowManager")
+    static func enabled() -> Bool { defaults?.object(forKey:"GloballyEnabled") as? Bool ?? false }
+}
+
 /// WindowServer vs AX dimension checks. Work on logical
 /// server/AX sizes, not output pixels, so Retina and quality scaling agree.
 enum StageManagerPreviewGuard {

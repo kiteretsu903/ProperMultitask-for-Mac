@@ -9,7 +9,7 @@ import ApplicationServices
     private var lastSettingsRead = 0.0
     private(set) var systemSettings = ShelfGestureSystemSettings(launchpad:nil,showDesktop:nil)
     var desktopMode: ShelfDesktopMode { desktop.mode }
-    var needsAttention: Bool { !registered || deviceCount == 0 || systemSettings.launchpad != false || desktop.mode != .normal }
+    var needsAttention: Bool { !registered || deviceCount == 0 || systemSettings.openingConflict || systemSettings.openingUnknown || desktop.mode != .normal }
     private var monitor: (any ShelfGestureDeviceMonitor)?
     private let permission: () -> Bool
     private let makeMonitor: (@escaping () -> Void) -> any ShelfGestureDeviceMonitor
@@ -86,7 +86,7 @@ import ApplicationServices
         }
         guard registered, eventTap.active, source.accepts(sample.token), directionAllowed(direction), sample.ownsGesture,
               ProcessInfo.processInfo.systemUptime-queued < 0.4,
-              ownershipGranted || eventTap.owns(sample.token) || eventTap.allowsRawFallback(direction) else { return }
+              ownershipGranted || eventTap.owns(sample.token) || (systemSettings.allowsRawFallback(direction) && eventTap.allowsRawFallback(direction)) else { return }
         if let old = activeProgress ?? settlingProgress, old.token != sample.token { abortProgress() }
         if activeProgress == sample { return }
         activeProgress = sample.phase == .tracking ? sample : nil
@@ -103,7 +103,7 @@ import ApplicationServices
         guard let pending = pendingAction else { return }
         guard registered, eventTap.active, directionAllowed(pending.direction), source.accepts(pending.token),
               ProcessInfo.processInfo.systemUptime-pending.time < 0.5,
-              (eventTap.owns(pending.token) || (!requireOwnership && eventTap.allowsRawFallback(pending.direction))) else { clearPending(); return }
+              (eventTap.owns(pending.token) || (!requireOwnership && systemSettings.allowsRawFallback(pending.direction) && eventTap.allowsRawFallback(pending.direction))) else { clearPending(); return }
         if !eventTap.owns(pending.token) { source.finishCapture(pending.token) }
         clearPending(); trigger?(pending.direction)
     }
@@ -156,7 +156,9 @@ import ApplicationServices
         desktop.check()
     }
     private func directionAllowed(_ direction: ShelfPinchDirection) -> Bool {
-        desktop.mode == .normal && (direction == .outward || systemSettings.launchpad == false)
+        // System settings are advisory. Actual event ownership decides whether
+        // we can open without also triggering the native system action.
+        desktop.mode == .normal
     }
     private func refreshEligibility() {
         if let sample = activeProgress, let direction = sample.direction, !directionAllowed(direction) { abortProgress() }
@@ -170,8 +172,9 @@ import ApplicationServices
         if source.deviceCount == 0 { status = "Waiting for a trackpad…" }
         else if desktop.mode == .showDesktop { status = "System Show Desktop is active — pinch in restores your windows." }
         else if desktop.mode == .missionControl { status = "Paused while Mission Control is active." }
-        else if systemSettings.launchpad != false { status = "Opening gesture paused. Turn off Launchpad’s pinch gesture in Trackpad Settings, then check again." }
         else if desktop.mode == .unknown { status = "Waiting for a normal application window. Desktop state is uncertain, so the system keeps the gesture." }
+        else if systemSettings.openingConflict { status = "Ready — system \(systemSettings.openingName!) pinch is on. Turn it off in Trackpad Settings to avoid conflicts. Only captured gestures open App Panel." }
+        else if systemSettings.openingUnknown { status = "Ready — system \(systemSettings.openingName!) pinch setting is unknown. Only captured gestures open App Panel." }
         else { status = "Ready — pinch in to open, spread out to close." }
     }
 }

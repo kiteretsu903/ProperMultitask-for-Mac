@@ -381,6 +381,7 @@ struct ShelfCategoryManagerData {
             Section {
                 toggle("Protect previews from Stage Manager distortion",\Settings.previewStageManagerProtection,id:"preview-stage-manager-protection")
                 note("Keep the last clear image when Stage Manager returns a shrunken or nearly empty capture. Bring a window to the front once if its preview is missing. Off by default.")
+                note("Active only while system Stage Manager is on, checked when opening or switching previews. Clear images are kept separately from cache limits, expiry, clearing and memory reclamation. Uses temporary disk space and display memory; removed when the window closes, protection is turned off, Stage Manager is detected off or the app quits.")
                 Picker("Thumbnail quality",selection:model.binding(\Settings.previewSmallQuality)) {
                     ForEach(PreviewCaptureQuality.thumbnailOptions,id:\.self) { Text($0.thumbnailTitle).tag($0) }
                 }.accessibilityIdentifier("preview-small-quality")
@@ -404,7 +405,7 @@ struct ShelfCategoryManagerData {
                     Button("Clear preview cache") { model.clearPreviewCache() }
                         .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
                         .accessibilityIdentifier("preview-cache-clear")
-                    note("Previews stay in memory and are never saved to disk. This limit applies to cached images, not the app’s total memory.")
+                    note("The regular preview cache stays in memory. Stage Manager protection can keep clear images in temporary disk files while active. This limit applies to cached images, not the app’s total memory.")
                     slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
                     note("Reuse captures within this interval. Zero captures a fresh image on each request.")
                 }
@@ -427,10 +428,9 @@ struct ShelfCategoryManagerData {
                     ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0; model.refresh() },
                                           recordingChanged:{ model.controller?.recordOpeningShortcut($0) })
                         .frame(width:170,height:28)
-                    Button("Use Launchpad Default") { settings.shelfShortcut = nil; model.refresh() }
+                    Button("Reset to F4") { settings.shelfShortcut = nil; model.refresh() }
                         .accessibilityIdentifier("shelf-shortcut-default")
-                    Button("Use Launchpad Key") { settings.shelfShortcut = .launchpad; model.refresh() }
-                        .accessibilityIdentifier("shelf-shortcut-launchpad-key")
+
                 }
                 note(model.controller?.globalShortcut.status ?? "Off")
                     .accessibilityIdentifier("shelf-shortcut-status")
@@ -441,12 +441,10 @@ struct ShelfCategoryManagerData {
                     }.accessibilityIdentifier("shelf-shortcut-retry")
                 }
                 note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling or quitting restores it.")
-                if (ShelfSystemHotKey.shared.read()?.keyCode ?? 65535) >= 128 {
-                    note("The Launchpad key is the keyboard’s dedicated Launchpad action. Fn-F4 and newer Spotlight keys are separate; record a keyboard shortcut to use those instead.")
-                }
+                note("Record a keyboard shortcut or a standard function key such as F4. If the key performs a system action, use Fn/Globe to send the function key.")
             }
             Section("Trackpad gesture") {
-                toggle("Launchpad pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
+                toggle("Four-finger pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
                 note(model.controller?.globalGesture.status ?? "Off").accessibilityIdentifier("shelf-gesture-status")
                 if settings.shelfGestureEnabled {
                     note(model.controller?.globalGesture.systemSettings.summary ?? "System gesture settings unavailable.")

@@ -480,6 +480,7 @@ private final class PreviewChrome: NSView {
     }
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
+              sessionAlreadyStarted: Bool = false,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
@@ -487,6 +488,7 @@ private final class PreviewChrome: NSView {
         fullSize.reset(); fullHoverCard = nil
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
+        if !sessionAlreadyStarted { snapshots.beginPreviewSession() }
         let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
             snapshots.cached($0.identity) == nil && !parked.contains($0.identity)
         }

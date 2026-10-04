@@ -1,11 +1,16 @@
 import AppKit
 import ApplicationServices
+import IOKit
 
 enum ShelfDesktopMode: String { case unknown, normal, showDesktop, missionControl }
 
 struct ShelfGestureSystemSettings: Equatable {
     var launchpad: Bool?
     var showDesktop: Bool?
+    var majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    var openingName: String? { majorVersion >= 27 ? "Apps" : majorVersion <= 15 ? "Launchpad" : nil }
+    var openingConflict: Bool { openingName != nil && launchpad == true }
+    var openingUnknown: Bool { openingName != nil && launchpad == nil }
     static func read() -> Self {
         let domain = "com.apple.dock" as CFString
         CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
@@ -14,11 +19,55 @@ struct ShelfGestureSystemSettings: Equatable {
                   CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
             return value.boolValue
         }
-        return .init(launchpad:flag("showLaunchpadGestureEnabled"),showDesktop:flag("showDesktopGestureEnabled"))
+        let version=ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        // macOS 27's Apps switch updates the trackpad's effective preferences;
+        // the old Dock Launchpad flag can remain true after Apps is turned off.
+        return resolve(majorVersion:version,legacyDock:version <= 15 ? flag("showLaunchpadGestureEnabled") : nil,
+                       deviceStates:version >= 27 ? trackpadOpeningStates() : [],showDesktop:flag("showDesktopGestureEnabled"))
+    }
+    static func resolve(majorVersion: Int, legacyDock: Bool?, deviceStates: [Bool?], showDesktop: Bool?) -> Self {
+        let opening=majorVersion >= 27 ? combine(deviceStates) : majorVersion <= 15 ? legacyDock : nil
+        return .init(launchpad:opening,showDesktop:showDesktop,majorVersion:majorVersion)
+    }
+    static func pinchState(_ value: Any?) -> Bool? {
+        guard let value=value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        let number=value.doubleValue
+        guard number.isFinite, number >= 0, number.rounded() == number else { return nil }
+        return number > 0
+    }
+    static func combine(_ states: [Bool?]) -> Bool? {
+        if states.contains(where:{ $0 == true }) { return true }
+        return !states.isEmpty && states.allSatisfy { $0 == false } ? false : nil
+    }
+    private static func trackpadOpeningStates() -> [Bool?] {
+        var iterator: io_iterator_t=0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("AppleMultitouchDevice"),&iterator) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var states: [Bool?]=[]
+        while case let device=IOIteratorNext(iterator), device != 0 {
+            defer { IOObjectRelease(device) }
+            // Ignore multitouch mice and other surfaces with no four-finger capability.
+            guard (IORegistryEntryCreateCFProperty(device,"TrackpadFourFingerGestures" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? NSNumber)?.boolValue == true else { continue }
+            let effective=IORegistryEntryCreateCFProperty(device,"MultitouchPreferences" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String:Any]
+            if let value=effective?["TrackpadFourFingerPinchGesture"] { states.append(pinchState(value)); continue }
+            let builtIn=(IORegistryEntryCreateCFProperty(device,"MT Built-In" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? NSNumber)?.boolValue
+            guard let builtIn else { states.append(nil); continue }
+            let domain=(builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad") as CFString
+            CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesCurrentHost)
+            CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
+            let value=CFPreferencesCopyValue("TrackpadFourFingerPinchGesture" as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesCurrentHost)
+                ?? CFPreferencesCopyValue("TrackpadFourFingerPinchGesture" as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
+            states.append(pinchState(value))
+        }
+        return states
+    }
+    func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool {
+        direction == .inward ? openingName != nil && launchpad == false : showDesktop == false
     }
     var summary: String {
         func title(_ value: Bool?) -> String { value.map { $0 ? "On" : "Off" } ?? "Unknown" }
-        return "System Launchpad: \(title(launchpad)) · Show Desktop: \(title(showDesktop))"
+        let opening=openingName.map { "System \($0): \(title(launchpad)) · " } ?? ""
+        return opening+"Show Desktop: \(title(showDesktop))"
     }
 }
 
