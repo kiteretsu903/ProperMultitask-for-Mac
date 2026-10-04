@@ -7,6 +7,11 @@ func argument(_ key: String) -> String? {
     return arguments[i+1]
 }
 let shelfProof = arguments.contains("--shelf-proof")
+let loginItemProof = arguments.contains("--login-item-proof")
+let isLoginProofBundle = Bundle.main.bundleIdentifier == "app.mactaskbar.login-proof"
+if (loginItemProof || isLoginProofBundle) && (!loginItemProof || !shelfProof || !isLoginProofBundle) {
+    print("--login-item-proof requires its signed isolated login-proof app and --shelf-proof"); exit(2)
+}
 let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
 let workAreaProofPID: Int32?
 do {
@@ -37,7 +42,8 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (workAreaProofPID == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
             // Ordinary desktops own preloaded, persistent bars on every launch.
             // Auto-hide and fullscreen retain their existing visibility policies.
-            persistentDesktopBars: true,shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil)
+            persistentDesktopBars: true,shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil,
+            loginLaunchService: loginItemProof ? LoginLaunchService() : nil)
         if isE2E { controller.service.onlyPID = -1 }
         if shelfProof {
             controller.service.onlyPID = -1
@@ -51,7 +57,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.settings.keepTaskbarSpaceClear = true
             controller.settings.autoHideTaskbar = false
         }
-        controller.start()
+        controller.start(launchedAtLogin:LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent))
         if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
            let bar = controller.panels[display.geometry.id] {
             controller.shelf.showProof(on: display.screen,anchor: controller.screenRect(bar.shelfButton),style: controller.settings.style)

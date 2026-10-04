@@ -26,6 +26,8 @@ import TaskbarCore
     let shelfProof: Bool
     let globalGesture = ShelfGlobalGesture()
     let globalShortcut: ShelfGlobalShortcut
+    let loginLaunch: LoginLaunchService
+    private(set) var launchedAtLogin = false
     private var openingInputSuspensions = Set<Notification.Name>()
     private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
     private var shortcutRecording = false
@@ -120,7 +122,7 @@ import TaskbarCore
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
          persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
-         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
+         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, loginLaunchService: LoginLaunchService? = nil, globalShortcutService: ShelfGlobalShortcut? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         self.preparedDesktopBars = preparedDesktopBars || persistentDesktopBars
@@ -139,13 +141,15 @@ import TaskbarCore
         snapshots.cacheLifespan = settings.previewCacheLifespan
         snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
-        globalShortcut = ShelfGlobalShortcut(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
+        globalShortcut = globalShortcutService ?? ShelfGlobalShortcut(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
+        loginLaunch = loginLaunchService ?? LoginLaunchService(allowed:!e2e && settingsSuite == nil && !shelfProof)
         if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
         if let data = try? Data(contentsOf: orderURL), let saved = try? JSONDecoder().decode(TaskbarOrder.self,from: data) {
             windowOrder = saved
         }
     }
-    func start() {
+    func start(launchedAtLogin: Bool = false) {
+        self.launchedAtLogin = launchedAtLogin
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
@@ -205,6 +209,7 @@ import TaskbarCore
             } else { self.preview.hide() }
             self.render(); self.writeStatus()
         }
+        loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         createStatusItem()
         rebuildPanels()
@@ -265,7 +270,7 @@ import TaskbarCore
         }
         refresh()
         if !parked.isEmpty { Task { await restoreAll(); refresh() } }
-        if !AXIsProcessTrusted() && !shelfProof { showSettings() }
+        if LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
     private func startWatchdog() {
         guard let path = Bundle.main.executableURL else { return }
@@ -483,6 +488,7 @@ import TaskbarCore
             return
         }
         deferredFullscreenCheck = false
+        loginLaunch.refresh()
         rectangle.refresh(self)
         settingsWindow?.updateStatus()
         guard AXIsProcessTrusted() else {
@@ -1676,8 +1682,10 @@ import TaskbarCore
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
+            "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,
+            "loginStartupStatus":loginLaunch.status,"launchedAtLogin":launchedAtLogin,
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
-            "appPanelShortcutStatus":globalShortcut.status,
+            "appPanelShortcutStatus":globalShortcut.status,"appPanelShortcutRestorationRequired":globalShortcut.restorationRequired,
             "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
             "appPanelGestureDevices":globalGesture.deviceCount,"appPanelGestureStatus":globalGesture.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,

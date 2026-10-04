@@ -22,6 +22,8 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
     private(set) var status = "Off"
     private(set) var registered = false
     private var pressed = false
+    private var recording = false
+    var restorationRequired: Bool { lease.pending && !registered && !recording }
     var trigger: (() -> Void)?
     var changed: (() -> Void)?
     init(directory: URL, allowSystemOverride: Bool, control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared) {
@@ -55,6 +57,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         else if kind == UInt32(kEventHotKeyPressed), !pressed { pressed = true; trigger?() }
     }
     func stop() {
+        recording = false
         unregister()
         status = lease.release() ? "Off" : "The original Launchpad shortcut still needs restoration."
     }
@@ -64,7 +67,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         shortcut = nil; registered = false; pressed = false
     }
     func pause() { stop(); if !lease.pending { status = "Paused" }; changed?() }
-    func pauseForRecording() { unregister(); status = "Recording shortcut…"; changed?() }
+    func pauseForRecording() { recording = true; unregister(); status = "Recording shortcut…"; changed?() }
     deinit {
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }

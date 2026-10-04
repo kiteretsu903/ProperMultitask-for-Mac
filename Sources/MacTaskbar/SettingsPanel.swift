@@ -138,6 +138,21 @@ struct ShelfCategoryManagerData {
     }
     var rectangleSummary: String { controller.map { $0.rectangle.summary($0) } ?? "Rectangle is not available." }
     var restartAvailable: Bool { controller.map { $0.rectangle.needsRestart && !$0.rectangle.restarting } ?? false }
+    var loginStartup: Binding<Bool> {
+        Binding(get:{ self.controller?.loginLaunch.enabled ?? false },set:{ self.controller?.loginLaunch.setEnabled($0); self.refresh() })
+    }
+    var shortcutNeedsRecovery: Bool {
+        guard let c = controller else { return false }
+        return c.globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !c.globalShortcut.registered && c.globalShortcut.status != "Paused")
+    }
+    var runningSummary: String {
+        guard let c = controller else { return "Status unavailable" }
+        let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
+        let inputIssue = shortcutNeedsRecovery ||
+            (settings.shelfGestureEnabled && (!c.globalGesture.registered || c.globalGesture.deviceCount == 0) && c.globalGesture.status != "Paused")
+        return limited || inputIssue || c.loginLaunch.needsApproval || c.loginLaunch.error != nil
+            ? "Running — attention needed" : "Running normally"
+    }
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller?.snapshots.permitted ?? CGPreflightScreenCaptureAccess() }
     var status: String {
@@ -162,7 +177,8 @@ struct ShelfCategoryManagerData {
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
-            rectangleSummary,status,
+            rectangleSummary,status,runningSummary,controller?.loginLaunch.status ?? "",
+            "\(controller?.displays.count ?? 0)|\(controller?.panels.count ?? 0)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
             "\(s.shelfGestureEnabled)|\(controller?.globalGesture.status ?? "")"
         ]
@@ -215,6 +231,7 @@ struct ShelfCategoryManagerData {
     var body: some View {
         Form {
             switch page {
+            case .general: general
             case .taskbar: taskbar
             case .windows: windows
             case .previews: previews
@@ -481,6 +498,39 @@ struct ShelfCategoryManagerData {
                     slider("Height",model.dimension(\ShelfConfiguration.height),range:570...1000,step:10,id:"shelf-setting-3")
                     note("Fits smaller displays automatically. Position follows the taskbar alignment.")
                     Button("Reset Size & Grid") { model.resetGrid() }.accessibilityIdentifier("shelf-reset-grid")
+                }
+            }
+        }
+    }
+    private var general: some View {
+        Group {
+            Section("Startup") {
+                Toggle("Launch at login",isOn:model.loginStartup).accessibilityIdentifier("login-startup-enabled")
+                    .disabled(model.controller?.loginLaunch.allowed != true)
+                note(model.controller?.loginLaunch.status ?? "Status unavailable").accessibilityIdentifier("login-startup-status")
+                note("Starts the taskbar quietly. App Panel and settings stay closed.")
+                if model.controller?.loginLaunch.needsApproval == true {
+                    Button("Open Login Items Settings") { model.controller?.loginLaunch.openSettings() }
+                        .accessibilityIdentifier("login-startup-settings")
+                }
+                if model.controller?.loginLaunch.canRetry == true {
+                    Button("Retry Login Startup") { model.controller?.loginLaunch.retry(); model.refresh() }
+                        .accessibilityIdentifier("login-startup-retry")
+                }
+            }
+            Section("Running status") {
+                Label(model.runningSummary,systemImage:"circle.fill").accessibilityIdentifier("runtime-summary")
+                if let c = model.controller { note("\(c.displays.count) displays · \(c.panels.count) taskbars") }
+                permissionRow("Window control",granted:model.accessibilityGranted,id:"general-permission-window-control") { model.owner?.openAX() }
+                permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"general-permission-screen-recording") { model.owner?.openSC() }
+                if !model.screenRecordingGranted { note(settings.previews ? "Window previews need Screen Recording permission." : "Window previews are turned off.") }
+                HStack { Text("App Panel shortcut"); Spacer(); Text(model.controller?.globalShortcut.status ?? "Off").foregroundStyle(.secondary) }
+                    .accessibilityIdentifier("runtime-shortcut")
+                HStack { Text("App Panel gesture"); Spacer(); Text(model.controller?.globalGesture.status ?? "Off").foregroundStyle(.secondary) }
+                    .accessibilityIdentifier("runtime-gesture")
+                if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
+                    Button("Configure App Panel Inputs…") { model.owner?.show(page:.launchpad) }
+                        .accessibilityIdentifier("runtime-configure-inputs")
                 }
             }
         }

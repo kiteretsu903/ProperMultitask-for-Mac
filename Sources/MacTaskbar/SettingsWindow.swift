@@ -4,9 +4,10 @@ import ApplicationServices
 import TaskbarCore
 
 enum SettingsPage: String, CaseIterable {
-    case taskbar, windows, previews, launchpad, advanced
+    case general, taskbar, windows, previews, launchpad, advanced
     var title: String {
         switch self {
+        case .general: return "General"
         case .taskbar: return "Taskbar"
         case .windows: return "Windows"
         case .previews: return "Previews"
@@ -16,6 +17,7 @@ enum SettingsPage: String, CaseIterable {
     }
     var contentHeight: CGFloat {
         switch self {
+        case .general: return 580
         case .taskbar: return 625
         case .windows: return 340
         case .previews: return 560
@@ -25,6 +27,7 @@ enum SettingsPage: String, CaseIterable {
     }
     var symbol: String {
         switch self {
+        case .general: return "gearshape"
         case .taskbar: return "dock.rectangle"
         case .windows: return "macwindow.on.rectangle"
         case .previews: return "rectangle.on.rectangle"
@@ -58,7 +61,7 @@ enum SettingsPage: String, CaseIterable {
     init(controller: TaskbarController) {
         self.controller = controller
         model = SettingsPanelModel(settings:controller.settings,controller:controller)
-        let height = SettingsPage.taskbar.contentHeight
+        let height = SettingsPage.general.contentHeight
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:580,height:height),
                           styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         super.init()
@@ -76,7 +79,7 @@ enum SettingsPage: String, CaseIterable {
         }
         window.contentViewController = tabs
         window.toolbarStyle = .preference
-        window.title = SettingsPage.taskbar.title
+        window.title = SettingsPage.general.title
         window.delegate = self; window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width:540,height:220)
         window.setContentSize(NSSize(width:580,height:height)); window.center()

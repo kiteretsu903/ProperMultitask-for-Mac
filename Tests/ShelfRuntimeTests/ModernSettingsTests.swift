@@ -14,7 +14,7 @@ import TaskbarCore
         let before = c.settings.defaults.persistentDomain(forName:suite)! as NSDictionary
         let ui = SettingsWindow(controller:c); c.settingsWindow = ui
         defer { ui.window.orderOut(nil); c.settings.defaults.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:dir) }
-        XCTAssertEqual(ui.tabs.tabStyle,.toolbar); XCTAssertEqual(ui.tabs.tabViewItems.count,5)
+        XCTAssertEqual(ui.tabs.tabStyle,.toolbar); XCTAssertEqual(ui.tabs.tabViewItems.count,6)
         var heights: [SettingsPage:CGFloat] = [:]
         for page in SettingsPage.allCases {
             ui.show(page:page); ui.window.contentView?.layoutSubtreeIfNeeded()
