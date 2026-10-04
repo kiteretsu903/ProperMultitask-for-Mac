@@ -78,12 +78,9 @@ import SwiftUI
             let item = NSPasteboardItem(); item.setData(data,forType:.init(ShelfCategoryManagerDrag.type)); return item
         }
         func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
-            let title = dragIDs.count == 1 ? owner.applications.first { $0.id == dragIDs[0] }?.name ?? "1 app" : "\(dragIDs.count) apps"
-            let image = NSImage(size:NSSize(width:180,height:40))
-            image.lockFocus()
-            NSColor.windowBackgroundColor.setFill(); NSBezierPath(roundedRect:NSRect(origin:.zero,size:image.size),xRadius:8,yRadius:8).fill()
-            (title as NSString).draw(in:NSRect(x:12,y:10,width:156,height:22),withAttributes:[.font:NSFont.systemFont(ofSize:13),.foregroundColor:NSColor.labelColor])
-            image.unlockFocus()
+            let apps = dragIDs.compactMap { id in owner.applications.first { $0.id == id } }
+            let images = apps.prefix(3).map { app in icons[app.id] ?? NSWorkspace.shared.icon(forFile:app.url.path) }
+            let image = ShelfManagerDragArtwork.image(title:apps.count == 1 ? apps[0].name : "\(apps.count) apps",icons:images,appearance:tableView.effectiveAppearance)
             session.enumerateDraggingItems(options:[],for:nil,classes:[NSPasteboardItem.self],searchOptions:[:]) { item,_,_ in
                 item.setDraggingFrame(NSRect(origin:item.draggingFrame.origin,size:image.size),contents:image)
             }
@@ -91,6 +88,28 @@ import SwiftUI
         func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             owner.drag.finishSession(); dragIDs = []
         }
+    }
+}
+
+@MainActor enum ShelfManagerDragArtwork {
+    static func image(title: String, icons: [NSImage], appearance: NSAppearance) -> NSImage {
+        let count = min(3,icons.count), iconWidth = CGFloat(max(1,count)-1)*9+30
+        let font = NSFont.systemFont(ofSize:13,weight:.medium)
+        let width = min(300,max(150,ceil((title as NSString).size(withAttributes:[.font:font]).width)+iconWidth+38))
+        let image = NSImage(size:NSSize(width:width,height:46))
+        appearance.performAsCurrentDrawingAppearance {
+            image.lockFocus()
+            let card = NSBezierPath(roundedRect:NSRect(origin:.zero,size:image.size).insetBy(dx:0.5,dy:0.5),xRadius:11,yRadius:11)
+            NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill(); card.fill()
+            NSColor.separatorColor.withAlphaComponent(0.45).setStroke(); card.lineWidth = 1; card.stroke()
+            for index in (0..<count).reversed() {
+                icons[index].draw(in:NSRect(x:10+CGFloat(index)*9,y:8,width:30,height:30),from:.zero,operation:.sourceOver,fraction:1)
+            }
+            let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
+            (title as NSString).draw(in:NSRect(x:20+iconWidth,y:14,width:width-iconWidth-30,height:18),withAttributes:[.font:font,.foregroundColor:NSColor.labelColor,.paragraphStyle:paragraph])
+            image.unlockFocus()
+        }
+        return image
     }
 }
 

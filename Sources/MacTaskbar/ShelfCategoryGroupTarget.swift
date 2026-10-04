@@ -34,6 +34,7 @@ import SwiftUI
         isBordered = false; alignment = .left; font = .systemFont(ofSize:13)
         title = ""
         setButtonType(.momentaryChange); target = self; action = #selector(pressed)
+        (cell as? NSButtonCell)?.highlightsBy = []
         count.font = .monospacedDigitSystemFont(ofSize:12,weight:.regular)
         count.textColor = .secondaryLabelColor; count.alignment = .right
         name.font = .systemFont(ofSize:13); name.lineBreakMode = .byTruncatingTail

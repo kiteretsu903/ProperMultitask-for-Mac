@@ -164,7 +164,12 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                                         else if hoveredGroup == item.id { hoveredGroup = nil }
                                     })
                                     .frame(maxWidth:.infinity).frame(height:24)
-                                    .background(hoveredGroup == item.id ? Color.accentColor.opacity(0.18) : Color.clear)
+                                    .background {
+                                        RoundedRectangle(cornerRadius:9,style:.continuous)
+                                            .fill(Color.accentColor.opacity(hoveredGroup == item.id ? 0.13 : 0))
+                                            .overlay(RoundedRectangle(cornerRadius:9,style:.continuous).strokeBorder(Color.accentColor.opacity(hoveredGroup == item.id ? 0.65 : 0),lineWidth:1))
+                                            .padding(.horizontal,-8).padding(.vertical,-5)
+                                    }
                                     .tag(item.id)
                             }
                         }

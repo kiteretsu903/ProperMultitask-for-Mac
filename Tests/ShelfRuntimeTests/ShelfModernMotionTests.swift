@@ -96,7 +96,7 @@ final class ShelfModernMotionTests: XCTestCase {
             canvas.style(.init(renderingMode:mode),appearance:.dark)
             let content = [ShelfTileContent(id:"marker",name:"Orientation",detail:"",folder:false,available:true,artwork:[marker]),
                            ShelfTileContent(id:"messages",name:"Messages",detail:"",folder:false,available:true,artwork:[messages]),
-                           ShelfTileContent(id:"folder:f",name:"Folder",detail:"",folder:true,available:true,artwork:[marker,messages],previewIDs:["marker","messages"])]
+                           ShelfTileContent(id:"folder:f",name:"Folder",detail:"",folder:true,available:true,artwork:[marker,messages],size:.nine,previewIDs:["marker","messages"],category:true)]
             canvas.project(content,scope:nil,title:"",searching:false,selection:nil)
             canvas.layoutSubtreeIfNeeded(); canvas.collection.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
             try await Task.sleep(for:.milliseconds(180))

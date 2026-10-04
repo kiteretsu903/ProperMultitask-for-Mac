@@ -585,6 +585,18 @@ final class ShelfTile: NSView {
             c.scaleBy(x:scale,y:scale)
         }
         c.translateBy(x:-art.minX,y:-art.minY)
+        // Native Glass lives outside visual.root and cannot render into a
+        // bitmap. Give its drag surrogate the same folder silhouette before
+        // drawing the icon layers; never modify the live material or plate.
+        if content?.folder == true, visual.plate.opacity == 0, let outline = visual.plate.path {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                c.addPath(outline)
+                c.setFillColor(visual.plate.fillColor ?? NSColor.controlBackgroundColor.cgColor); c.fillPath()
+                c.addPath(outline)
+                c.setStrokeColor(visual.plate.strokeColor ?? NSColor.separatorColor.cgColor)
+                c.setLineWidth(max(1/scale,visual.plate.lineWidth)); c.strokePath()
+            }
+        }
         visual.root.render(in:c); return c.makeImage()
     }
     var folderCornerReferenceSize: CGFloat {
