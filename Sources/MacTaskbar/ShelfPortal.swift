@@ -9,6 +9,7 @@ struct ShelfPresence: Equatable {
 enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, taskbarRebuild, displayRemoved, spaceChanged, hostShutdown }
 
 @MainActor final class ShelfPortal {
+    var onVisibilityChange: ((Bool) -> Void)?
     var onPresenceChange: ((ShelfPresence) -> Void)?
     var onSettings: (() -> Void)?
     var onManageCategories: ((String?) -> Void)?
@@ -461,7 +462,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
-        intent.toggle(display: id); opener = anchor; currentStyle = style
+        intent.toggle(display: id); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
         if intent.wantsVisible, let bookmark {
             intent.page = bookmark.page; intent.target = bookmark.page; intent.rootPage = bookmark.page
             intent.offset = Double(bookmark.page); intent.focus = bookmark.focus; intent.rootFocus = bookmark.focus
@@ -664,6 +665,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.geometryChanged = { [weak self] in self?.reflow() }
     }
     private func publishPresence() {
+        onVisibilityChange?(intent.wantsVisible)
         let value = ShelfPresence(displayID: intent.display,occupiesTaskbar: intent.occupied)
         guard value != presence else { return }; presence = value; onPresenceChange?(value)
     }
@@ -692,6 +694,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.cancelRename(); renameID = nil
         queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
+        onVisibilityChange?(intent.wantsVisible)
         if immediate {
             visibilityTimer?.invalidate(); visibilityTimer = nil; panel?.orderOut(nil); cancelGenie(resetWarp:false)
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false

@@ -163,7 +163,8 @@ struct ShelfCategoryManagerData {
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status,
-            "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")"
+            "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
+            "\(s.shelfGestureEnabled)|\(controller?.globalGesture.status ?? "")"
         ]
         let next = values.joined(separator:"\n")
         guard next != fingerprint else { return }
@@ -421,6 +422,17 @@ struct ShelfCategoryManagerData {
                 note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling or quitting restores it.")
                 if (ShelfSystemHotKey.shared.read()?.keyCode ?? 65535) >= 128 {
                     note("No system Launchpad shortcut is configured. The default is F4.")
+                }
+            }
+            Section("Trackpad gesture") {
+                toggle("Launchpad pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
+                note(model.controller?.globalGesture.status ?? "Off").accessibilityIdentifier("shelf-gesture-status")
+                note("Pinch your thumb and three fingers together to open. Spread them apart to close an open panel. When the panel is closed, spreading keeps the system action. Two-finger gestures and directional swipes stay available.")
+                if settings.shelfGestureEnabled, !model.accessibilityGranted {
+                    Button("Open Accessibility Settings") { model.owner?.openAX() }.accessibilityIdentifier("shelf-gesture-permission")
+                }
+                if model.controller?.canRetryOpeningGesture == true {
+                    Button(model.controller?.globalGesture.registered == true ? "Reconnect Gesture" : "Retry Gesture") { model.controller?.retryOpeningGesture(); model.refresh() }.accessibilityIdentifier("shelf-gesture-retry")
                 }
             }
             Section {

@@ -24,6 +24,7 @@ import TaskbarCore
     private var capsuleActionRevision = 0
     let shelf: ShelfPortal
     let shelfProof: Bool
+    let globalGesture = ShelfGlobalGesture()
     let globalShortcut: ShelfGlobalShortcut
     private var openingInputSuspensions = Set<Notification.Name>()
     private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
@@ -156,6 +157,7 @@ import TaskbarCore
             self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
         }
         shelf.onCategoriesChanged = { [weak self] in self?.settingsWindow?.updateStatus() }
+        shelf.onVisibilityChange = { [weak self] in self?.globalGesture.updateVisible($0) }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
@@ -206,6 +208,8 @@ import TaskbarCore
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         createStatusItem()
         rebuildPanels()
+        globalGesture.trigger = { [weak self] direction in self?.handleShelfGesture(direction) }
+        globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
         globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         configureOpeningShortcut()
@@ -238,6 +242,7 @@ import TaskbarCore
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
             guard let self else { return }
+            self.globalGesture.invalidateSession()
             if self.screenParametersDidChange(DisplayState.read()) {
                 Task { await self.restoreWhenIdle(); self.refresh() }
             }
@@ -278,9 +283,12 @@ import TaskbarCore
     func retryOpeningShortcut() { configureOpeningShortcut() }
     func suspendOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.insert(reason); configureOpeningShortcut() }
     func resumeOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.remove(reason); configureOpeningShortcut() }
-    func stopOpeningInputs() { openingInputsStopped = true; shortcutRecording = false; globalShortcut.stop() }
+    func stopOpeningInputs() { openingInputsStopped = true; shortcutRecording = false; globalShortcut.stop(); globalGesture.stop() }
     func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
+    var canRetryOpeningGesture: Bool { settings.shelfGestureEnabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
+    func retryOpeningGesture() { guard canRetryOpeningGesture else { return }; globalGesture.stop(); configureOpeningShortcut() }
     private func configureOpeningShortcut() {
+        globalGesture.configure(enabled:settings.shelfGestureEnabled && !openingInputsStopped,paused:openingInputSuspended || shortcutRecording)
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
@@ -294,7 +302,13 @@ import TaskbarCore
               let bar = panels[display.geometry.id] else { return }
         shelf.toggleFromShortcut(at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
     }
+    private func handleShelfGesture(_ direction: ShelfPinchDirection) {
+        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
+        if direction == .inward, !shelf.intent.wantsVisible { toggleShelfFromShortcut() }
+        else if direction == .outward, shelf.intent.wantsVisible { shelf.dismiss(.escape) }
+    }
     func activeSpaceDidChange() {
+        globalGesture.invalidateSession()
         preview.fullSize.cancel(animated:false)
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
@@ -407,7 +421,9 @@ import TaskbarCore
         validityTimer?.invalidate()
         validityTimer = Timer.scheduledTimer(withTimeInterval: 0.2,repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
+                guard let self else { return }
+                self.globalGesture.checkPermission()
+                guard !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
                 self.service.checkValidity(Array(Set(visible.map(\.identity))))
@@ -1662,6 +1678,8 @@ import TaskbarCore
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"pid": getpid(),
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
             "appPanelShortcutStatus":globalShortcut.status,
+            "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
+            "appPanelGestureDevices":globalGesture.deviceCount,"appPanelGestureStatus":globalGesture.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,
                 "displayName":$0.screen.localizedName,

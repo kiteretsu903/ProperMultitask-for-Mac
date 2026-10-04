@@ -1,0 +1,398 @@
+import AppKit
+import XCTest
+import TaskbarCore
+@testable import MacTaskbar
+
+final class ShelfGlobalGestureTests: XCTestCase {
+    func points(_ scale: Double = 1, dx: Double = 0) -> [ShelfPinchContact] {
+        [(-0.22,-0.20),(0.22,-0.20),(-0.22,0.20),(0.22,0.20)].enumerated().map {
+            .init(id:$0.offset,x:0.5+$0.element.0*scale+dx,y:0.5+$0.element.1*scale)
+        }
+    }
+    func testContractionFiresOnceUntilEveryFingerLifts() {
+        var recognizer = ShelfPinchRecognizer()
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(),time:0,visible:false).trigger)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(0.94),time:0.01,visible:false).direction,.inward)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(0.75),time:0.02,visible:false).trigger,.inward)
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(0.5),time:0.03,visible:true).trigger)
+        XCTAssertNil(recognizer.receive(device:1,contacts:Array(points().prefix(2)),time:0.04,visible:true).trigger)
+        _ = recognizer.receive(device:1,contacts:[],time:0.05,visible:true)
+        _ = recognizer.receive(device:1,contacts:points(),time:0.06,visible:true)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(1.25),time:0.07,visible:true).trigger,.outward)
+    }
+    func testClosedOutwardPassesAndVisibilityIsLatched() {
+        var recognizer = ShelfPinchRecognizer()
+        _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+        let result = recognizer.receive(device:1,contacts:points(1.25),time:0.01,visible:true)
+        XCTAssertEqual(result.direction,.outward); XCTAssertFalse(result.ownsGesture); XCTAssertNil(result.trigger)
+    }
+    func testTwoFingerZoomAndFourFingerTranslationDoNotTrigger() {
+        var recognizer = ShelfPinchRecognizer()
+        _ = recognizer.receive(device:1,contacts:Array(points().prefix(2)),time:0,visible:false)
+        XCTAssertNil(recognizer.receive(device:1,contacts:Array(points(0.5).prefix(2)),time:0.01,visible:false).direction)
+        _ = recognizer.receive(device:1,contacts:[],time:0.02,visible:false)
+        _ = recognizer.receive(device:1,contacts:points(),time:0.03,visible:false)
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(1,dx:0.10),time:0.04,visible:false).direction)
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(0.5),time:0.05,visible:false).trigger)
+    }
+    func testAddedFingerReplacementAndPartialLiftContaminateSession() {
+        for modification in [points()+[.init(id:5,x:0.5,y:0.5)],
+                             points().enumerated().map { ShelfPinchContact(id:$0.offset+10,x:$0.element.x,y:$0.element.y) },
+                             Array(points().prefix(3))] {
+            var recognizer = ShelfPinchRecognizer()
+            _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+            _ = recognizer.receive(device:1,contacts:modification,time:0.01,visible:false)
+            XCTAssertNil(recognizer.receive(device:1,contacts:points(0.5),time:0.02,visible:false).trigger)
+        }
+    }
+    func testOverlappingDevicesMustBothLift() {
+        var recognizer = ShelfPinchRecognizer()
+        _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+        _ = recognizer.receive(device:2,contacts:points(),time:0.01,visible:false)
+        _ = recognizer.receive(device:1,contacts:[],time:0.02,visible:false)
+        XCTAssertNil(recognizer.receive(device:2,contacts:points(0.5),time:0.03,visible:false).trigger)
+        _ = recognizer.receive(device:2,contacts:[],time:0.04,visible:false)
+        _ = recognizer.receive(device:2,contacts:points(),time:0.05,visible:false)
+        XCTAssertEqual(recognizer.receive(device:2,contacts:points(0.7),time:0.06,visible:false).trigger,.inward)
+    }
+    func testInvalidFramesStaleTimeAndCancellationFailClosed() {
+        for time in [-1.0,1.0,Double.nan] {
+            var recognizer = ShelfPinchRecognizer()
+            _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+            XCTAssertNil(recognizer.receive(device:1,contacts:points(0.5),time:time,visible:false).trigger)
+        }
+        var recognizer = ShelfPinchRecognizer()
+        _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+        _ = recognizer.receive(device:1,contacts:points(0.9),time:0.01,visible:false)
+        recognizer.cancelUntilLift()
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(0.5),time:0.02,visible:false).trigger)
+        _ = recognizer.receive(device:1,contacts:[],time:0.03,visible:false)
+        _ = recognizer.receive(device:1,contacts:points(),time:0.04,visible:false)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(0.5),time:0.05,visible:false).trigger,.inward)
+    }
+    func testIdleOtherDeviceFramesAndIdleCancellationDoNotPoisonPinch() {
+        var recognizer = ShelfPinchRecognizer()
+        recognizer.cancelUntilLift()
+        _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+        _ = recognizer.receive(device:2,contacts:[],time:0.01,visible:false)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(0.7),time:0.02,visible:false).trigger,.inward)
+        _ = recognizer.receive(device:1,contacts:[],time:0.03,visible:true)
+        recognizer.cancelUntilLift() // Late native Ended / idle Space invalidation.
+        _ = recognizer.receive(device:1,contacts:points(),time:0.04,visible:true)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(1.3),time:0.05,visible:true).trigger,.outward)
+    }
+    func testRetainedDeviceRestartKeepsAllLiftBarrier() {
+        var recognizer = ShelfPinchRecognizer()
+        _ = recognizer.receive(device:1,contacts:points(),time:0,visible:false)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(0.7),time:0.01,visible:false).trigger,.inward)
+        recognizer.cancelUntilLift(); recognizer.retainDevices([1])
+        _ = recognizer.receive(device:1,contacts:points(0.7),time:0.02,visible:true)
+        XCTAssertNil(recognizer.receive(device:1,contacts:points(1.3),time:0.03,visible:true).trigger)
+        _ = recognizer.receive(device:1,contacts:[],time:0.04,visible:true)
+        _ = recognizer.receive(device:1,contacts:points(),time:0.05,visible:true)
+        XCTAssertEqual(recognizer.receive(device:1,contacts:points(1.3),time:0.06,visible:true).trigger,.outward)
+    }
+    @MainActor func testRawActionWaitsForMatchingCaptureAndPassthroughCancelsFallback() async {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var actions = 0; service.trigger = { _ in actions += 1 }
+        service.configure(enabled:true)
+        input.action?(.inward,input.token)
+        try? await Task.sleep(nanoseconds:20_000_000)
+        XCTAssertEqual(actions,0)
+        capture.ownedToken = input.token; capture.decisionChanged?(.own,input.token)
+        XCTAssertEqual(actions,1)
+        input.invalidateSession(); capture.ownedToken = nil
+        let token = input.token
+        input.action?(.outward,token)
+        try? await Task.sleep(nanoseconds:20_000_000)
+        input.cancelSession(token); capture.decisionChanged?(.pass,token)
+        try? await Task.sleep(nanoseconds:260_000_000)
+        XCTAssertEqual(actions,1)
+        service.stop()
+    }
+    @MainActor func testNativeStreamBeforeRawSessionForbidsRawOnlyFallback() async {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var actions = 0; service.trigger = { _ in actions += 1 }
+        service.configure(enabled:true)
+        let idle = input.token
+        capture.rawFallback = false // Native Began/passthrough predates raw contact.
+        capture.decisionChanged?(.pass,idle)
+        input.token += 1; input.action?(.inward,input.token)
+        try? await Task.sleep(nanoseconds:260_000_000)
+        XCTAssertEqual(actions,0,"Enabled system input always requires captured ownership")
+        service.stop()
+    }
+    @MainActor func testIndependentSystemDirectionSettingsKeepRawOnlyCloseAvailable() async {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var actions: [ShelfPinchDirection] = []; service.trigger = { actions.append($0) }
+        service.configure(enabled:true)
+        for disabled in [ShelfPinchDirection.outward,.inward] {
+            capture.disabledDirections = [disabled]
+            let native: ShelfPinchDirection = disabled == .inward ? .outward : .inward
+            input.invalidateSession(); capture.ownedToken = input.token
+            input.action?(native,input.token)
+            try? await Task.sleep(nanoseconds:20_000_000)
+            input.invalidateSession(); capture.ownedToken = nil
+            input.action?(disabled,input.token)
+            try? await Task.sleep(nanoseconds:260_000_000)
+            XCTAssertEqual(Array(actions.suffix(2)),[native,disabled])
+        }
+        input.invalidateSession(); let token = input.token
+        input.action?(.inward,token); try? await Task.sleep(nanoseconds:20_000_000)
+        input.cancelSession(token); capture.decisionChanged?(.pass,token)
+        try? await Task.sleep(nanoseconds:260_000_000)
+        XCTAssertEqual(actions.count,4,"Known passthrough cancels even when system setting is off")
+        service.stop()
+    }
+    @MainActor func testRawFallbackRequiresExplicitBooleanDisabledSystemSetting() {
+        XCTAssertTrue(ShelfPinchEventTap.systemGestureExplicitlyDisabled(NSNumber(value:false)))
+        for value: Any? in [nil,NSNumber(value:true),NSNumber(value:0),"false",""] {
+            XCTAssertFalse(ShelfPinchEventTap.systemGestureExplicitlyDisabled(value))
+        }
+    }
+    func testRawOnlyCompletionRetiresBeforeNextNativeGestureBegins() {
+        for finishBeforeLift in [true,false] {
+            let source = ShelfTrackpadSource(acceptingFrames:true)
+            func frame(_ contacts: [ShelfPinchContact], _ time: Double) {
+                let token = source.beginCallback()!
+                source.receive(device:1,contacts:contacts,time:time,expectedGeneration:token); source.endCallback()
+            }
+            frame(points(),0); frame(points(0.7),0.01)
+            let token = source.snapshot().token
+            if finishBeforeLift { source.finishCapture(token) }
+            frame([],0.02)
+            if !finishBeforeLift { source.finishCapture(token) }
+            XCTAssertNil(source.snapshot().direction)
+            var capture = ShelfPinchCapture()
+            XCTAssertEqual(capture.receive(phase:1,snapshot:source.snapshot(),time:0.03),.pending)
+            source.updateVisible(true); frame(points(),0.03); frame(points(1.3),0.04)
+            XCTAssertEqual(source.snapshot().direction,.outward)
+            XCTAssertNotEqual(source.snapshot().token,token)
+            XCTAssertEqual(capture.receive(phase:2,snapshot:source.snapshot(),time:0.04),.own)
+            source.stop()
+        }
+    }
+    func testCancellationPreservesEnteredLiftButRejectsStaleRecognition() {
+        for cancelMatchingSession in [true,false] {
+            let source = ShelfTrackpadSource(acceptingFrames:true)
+            func frame(_ contacts: [ShelfPinchContact], _ time: Double) {
+                let epoch = source.beginCallback()!
+                source.receive(device:1,contacts:contacts,time:time,expectedGeneration:epoch); source.endCallback()
+            }
+            frame(points(),0)
+            let staleRecognition = source.beginCallback()!, enteredLift = source.beginCallback()!
+            if cancelMatchingSession { source.cancelSession(source.snapshot().token) }
+            else { source.invalidateSession() }
+            source.receive(device:1,contacts:points(0.5),time:0.01,expectedGeneration:staleRecognition)
+            source.endCallback(); XCTAssertNil(source.snapshot().direction)
+            source.receive(device:1,contacts:[],time:0.02,expectedGeneration:enteredLift)
+            source.endCallback()
+            frame(points(),0.03); frame(points(0.7),0.04)
+            XCTAssertEqual(source.snapshot().direction,.inward,"Old all-lift must release cancellation barrier")
+            source.stop()
+        }
+    }
+    func testStaleLiftCannotEraseNewEpochContacts() {
+        let source = ShelfTrackpadSource(acceptingFrames:true)
+        func frame(_ contacts: [ShelfPinchContact], _ time: Double) {
+            let epoch = source.beginCallback()!
+            source.receive(device:1,contacts:contacts,time:time,expectedGeneration:epoch); source.endCallback()
+        }
+        frame(points(),0); let oldLift = source.beginCallback()!
+        source.invalidateSession(); frame([],0.01); frame(points(),0.02)
+        source.receive(device:1,contacts:[],time:0.005,expectedGeneration:oldLift); source.endCallback()
+        frame(points(0.7),0.03)
+        XCTAssertEqual(source.snapshot().direction,.inward)
+        source.stop()
+    }
+    func testConcurrentDeviceCallbackEntriesCannotLoseOverlappingContacts() {
+        let source = ShelfTrackpadSource(acceptingFrames:true)
+        let first = source.beginCallback()!, second = source.beginCallback()!
+        source.receive(device:1,contacts:points(),time:0,expectedGeneration:first)
+        source.receive(device:2,contacts:points(),time:0,expectedGeneration:second)
+        source.endCallback(); source.endCallback()
+        let next = source.beginCallback()!
+        source.receive(device:1,contacts:points(0.7),time:0.01,expectedGeneration:next)
+        source.endCallback()
+        XCTAssertNil(source.snapshot().direction)
+        source.stop()
+    }
+    func testActualSourceContaminationInvalidatesPendingActionToken() {
+        for extra in [points()+[.init(id:5,x:0.5,y:0.5)],
+                      points().enumerated().map { ShelfPinchContact(id:$0.offset+10,x:$0.element.x,y:$0.element.y) }] {
+            let source = ShelfTrackpadSource(acceptingFrames:true)
+            func frame(_ contacts: [ShelfPinchContact], _ time: Double, device: UInt = 1) {
+                let token = source.beginCallback()!
+                source.receive(device:device,contacts:contacts,time:time,expectedGeneration:token); source.endCallback()
+            }
+            frame(points(),0); frame(points(0.7),0.01)
+            let token = source.snapshot().token
+            frame(extra,0.02)
+            XCTAssertFalse(source.accepts(token)); XCTAssertNil(source.snapshot().direction)
+            source.stop()
+        }
+        let source = ShelfTrackpadSource(acceptingFrames:true)
+        for (device,contacts,time) in [(UInt(1),points(),0.0),(UInt(1),points(0.7),0.01),(UInt(2),points(),0.02)] {
+            let token = source.beginCallback()!
+            source.receive(device:device,contacts:contacts,time:time,expectedGeneration:token); source.endCallback()
+        }
+        XCTAssertNil(source.snapshot().direction); source.stop()
+    }
+    @MainActor func testRawOnlyFallbackRequiresLiveCaptureAndCannotSurviveNewSession() async {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var actions = 0; service.trigger = { _ in actions += 1 }
+        service.configure(enabled:true)
+        input.action?(.inward,input.token)
+        try? await Task.sleep(nanoseconds:260_000_000)
+        XCTAssertEqual(actions,1)
+        input.action?(.outward,input.token)
+        try? await Task.sleep(nanoseconds:20_000_000)
+        input.invalidateSession() // Next raw contact session owns a new identity.
+        try? await Task.sleep(nanoseconds:260_000_000)
+        XCTAssertEqual(actions,1)
+        service.stop()
+    }
+    func testCaptureBuffersUnknownPrefixThenLocksOwnershipUntilEnd() {
+        var capture = ShelfPinchCapture()
+        XCTAssertEqual(capture.receive(phase:1,snapshot:.init(),time:0),.pending)
+        XCTAssertEqual(capture.receive(phase:2,snapshot:.init(direction:.inward,ownsGesture:true),time:0.01),.own)
+        XCTAssertEqual(capture.receive(phase:4,snapshot:.init(),time:0.02),.own)
+        XCTAssertEqual(capture.receive(phase:1,snapshot:.init(direction:.outward,ownsGesture:false),time:0.03),.pass)
+        XCTAssertEqual(capture.receive(phase:2,snapshot:.init(direction:.outward,ownsGesture:true),time:0.04),.pass)
+    }
+    func testUnknownOrCancelledPinchPrefixIsPassedThrough() {
+        var capture = ShelfPinchCapture()
+        _ = capture.receive(phase:1,snapshot:.init(),time:0)
+        XCTAssertEqual(capture.receive(phase:2,snapshot:.init(),time:0.19),.pass)
+        _ = capture.receive(phase:1,snapshot:.init(),time:1)
+        XCTAssertEqual(capture.receive(phase:8,snapshot:.init(),time:1.01),.pass)
+    }
+    @MainActor func testDefaultOffMissingPermissionAndCaptureFailureDoNotStartDeviceInput() {
+        let suite = "gesture-test-\(UUID())", settings = Settings(suite:suite)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        XCTAssertFalse(settings.shelfGestureEnabled)
+        let input = Input(), capture = Capture()
+        var trusted = false
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ trusted })
+        service.configure(enabled:false); XCTAssertEqual(input.starts,0); XCTAssertEqual(capture.starts,0)
+        service.configure(enabled:true); XCTAssertFalse(service.registered); XCTAssertEqual(input.starts,0)
+        trusted = true; capture.succeeds = false
+        service.configure(enabled:true); XCTAssertFalse(service.registered); XCTAssertEqual(input.starts,0)
+        service.stop()
+    }
+    @MainActor func testNoDeviceWaitHotplugPauseAndPermissionRevocation() {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        var trusted = true
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ trusted },makeMonitor:{ monitor.changed = $0; return monitor })
+        input.deviceCount = 0; service.configure(enabled:true)
+        XCTAssertTrue(service.registered); XCTAssertEqual(service.status,"Waiting for a trackpad…")
+        input.deviceCount = 1; monitor.changed?()
+        XCTAssertTrue(service.status.hasPrefix("Ready")); XCTAssertEqual(input.starts,2)
+        service.configure(enabled:true,paused:true); XCTAssertFalse(service.registered); XCTAssertFalse(capture.active)
+        let before = input.starts; monitor.changed?(); XCTAssertEqual(input.starts,before)
+        service.configure(enabled:true); XCTAssertTrue(service.registered)
+        trusted = false; service.checkPermission(); XCTAssertFalse(service.registered); XCTAssertFalse(capture.active)
+        service.configure(enabled:false); XCTAssertEqual(service.status,"Off")
+    }
+    @MainActor func testQueuedActionAfterStopCannotTrigger() async {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        var actions = 0; service.trigger = { _ in actions += 1 }
+        service.configure(enabled:true)
+        input.action?(.inward,input.token)
+        service.stop()
+        try? await Task.sleep(nanoseconds:20_000_000)
+        XCTAssertEqual(actions,0)
+    }
+    @MainActor func testGestureVisibilityChangesBeforeClosingAnimationCompletes() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first else { throw XCTSkip("A native display is required") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gesture-visibility-\(UUID())")
+        let root = directory.appendingPathComponent("Apps")
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[root]))
+        portal.configure(.init(),alignment:.center,style:.init()); portal.start()
+        let end = Date().addingTimeInterval(6)
+        while !portal.categoryControlsReady, Date() < end { try await Task.sleep(for:.milliseconds(20)) }
+        XCTAssertTrue(portal.categoryControlsReady)
+        var visible: Bool?; portal.onVisibilityChange = { visible = $0 }
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32)
+        portal.toggleFromShortcut(at:anchor,on:screen,style:.init()); XCTAssertEqual(visible,true)
+        portal.dismiss(.escape); XCTAssertFalse(portal.intent.wantsVisible); XCTAssertEqual(visible,false)
+        portal.toggleFromShortcut(at:anchor,on:screen,style:.init()); XCTAssertEqual(visible,true)
+        portal.toggle(at:anchor,on:screen,style:.init()); XCTAssertEqual(visible,false)
+        try await portal.stop()
+    }
+    func testActualSourceRetainsCompletedDirectionAndRejectsOldSessionCallbacks() {
+        let source = ShelfTrackpadSource(acceptingFrames:true)
+        defer { source.stop() }
+        func frame(_ contacts: [ShelfPinchContact], _ time: Double) {
+            guard let token = source.beginCallback() else { XCTFail("Source must accept frames"); return }
+            source.receive(device:1,contacts:contacts,time:time,expectedGeneration:token)
+            source.endCallback()
+        }
+        frame(points(),0); frame(points(0.7),0.01)
+        let owned = source.snapshot(); XCTAssertEqual(owned.direction,.inward)
+        frame([],0.02)
+        XCTAssertEqual(source.snapshot().direction,.inward,"Tap must still see the completed raw direction")
+        XCTAssertEqual(source.snapshot().token,owned.token)
+        frame(points(),0.03)
+        XCTAssertFalse(source.accepts(owned.token),"A new contact session invalidates a queued old action")
+        frame([],0.05)
+        source.cancelSession(owned.token) // Late native Ended belongs to the old session.
+        frame(points(),0.06); frame(points(0.7),0.07)
+        XCTAssertEqual(source.snapshot().direction,.inward)
+    }
+    func testNativeTrackpadEnumerationCanBeStoppedAndRestarted() throws {
+        let source = ShelfTrackpadSource()
+        defer { source.stop() }
+        guard source.start() else { throw XCTSkip("MultitouchSupport unavailable on this host") }
+        guard source.deviceCount > 0 else { throw XCTSkip("No physical trackpad enumerated") }
+        source.stop(); XCTAssertEqual(source.deviceCount,0)
+        XCTAssertFalse(source.accepts(0)); XCTAssertNil(source.snapshot().direction)
+        XCTAssertTrue(source.start()); XCTAssertGreaterThan(source.deviceCount,0)
+    }
+    func testCurrentPlatformDecoderRejectsUnrelatedEvents() throws {
+        let decoder = ShelfDockPinchDecoder()
+        XCTAssertTrue(decoder.available,"Current host must provide the current Dock HID decoder")
+        let event = try XCTUnwrap(CGEvent(source:nil)); event.type = .mouseMoved
+        XCTAssertNil(decoder.decode(event))
+    }
+    private final class Input: ShelfTrackpadInputProviding, @unchecked Sendable {
+        var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
+        var deviceCount = 1, starts = 0
+        var token: UInt = 0
+        var running = false
+        func start() -> Bool { starts += 1; token += 1; running = true; return true }
+        func stop() { token += 1; running = false }
+        func updateVisible(_ value: Bool) {}
+        func invalidateSession() { token += 1 }
+        func cancelSession(_ token: UInt) { if self.token == token { invalidateSession() } }
+        func finishCapture(_ token: UInt) {}
+        func snapshot() -> ShelfPinchSnapshot { .init(token:token) }
+        func accepts(_ token: UInt) -> Bool { running && token == self.token }
+    }
+    @MainActor private final class Capture: ShelfGestureCapture {
+        var failed: (() -> Void)?
+        var decisionChanged: ((ShelfPinchCapture.Decision,UInt) -> Void)?
+        var rawFallback = true
+        var disabledDirections: Set<ShelfPinchDirection>?
+        func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool { disabledDirections?.contains(direction) ?? rawFallback }
+        var ownedToken: UInt?
+        func owns(_ token: UInt) -> Bool { ownedToken == token }
+        var active = false, succeeds = true, starts = 0
+        func start() -> Bool { starts += 1; active = succeeds; return active }
+        func stop() { active = false; ownedToken = nil }
+        func invalidateSession() {}
+    }
+    private final class Monitor: ShelfGestureDeviceMonitor {
+        var changed: (() -> Void)?
+        func start() -> Bool { true }
+        func stop() { changed = nil }
+    }
+}

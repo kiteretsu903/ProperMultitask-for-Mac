@@ -10,7 +10,8 @@ let package = Package(
     dependencies: [.package(path: "Vendor/GenieWarpMesh")],
     targets: [
         .target(name: "TaskbarCore"),
-        .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore", .product(name: "GenieWarpMesh", package: "GenieWarpMesh")],
+        .target(name: "TrackpadInput"),
+        .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore", "TrackpadInput", .product(name: "GenieWarpMesh", package: "GenieWarpMesh")],
                           linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ScreenCaptureKit")]),
         .executableTarget(name: "TaskbarFixture"),
         .executableTarget(name: "TaskbarTrash", dependencies:["TaskbarCore"],linkerSettings:[.linkedFramework("SystemConfiguration"),.linkedFramework("AppKit")]),
