@@ -1687,6 +1687,7 @@ import TaskbarCore
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
             "appPanelShortcutStatus":globalShortcut.status,"appPanelShortcutRestorationRequired":globalShortcut.restorationRequired,
             "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
+            "appPanelGestureDesktopMode":globalGesture.desktopMode.rawValue,"appPanelGestureSystemSettings":globalGesture.systemSettings.summary,
             "appPanelGestureDevices":globalGesture.deviceCount,"appPanelGestureStatus":globalGesture.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,

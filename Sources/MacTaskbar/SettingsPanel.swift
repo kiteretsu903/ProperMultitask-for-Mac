@@ -149,7 +149,7 @@ struct ShelfCategoryManagerData {
         guard let c = controller else { return "Status unavailable" }
         let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
         let inputIssue = shortcutNeedsRecovery ||
-            (settings.shelfGestureEnabled && (!c.globalGesture.registered || c.globalGesture.deviceCount == 0) && c.globalGesture.status != "Paused")
+            (settings.shelfGestureEnabled && c.globalGesture.needsAttention && c.globalGesture.status != "Paused")
         return limited || inputIssue || c.loginLaunch.needsApproval || c.loginLaunch.error != nil
             ? "Running — attention needed" : "Running normally"
     }
@@ -444,6 +444,13 @@ struct ShelfCategoryManagerData {
             Section("Trackpad gesture") {
                 toggle("Launchpad pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
                 note(model.controller?.globalGesture.status ?? "Off").accessibilityIdentifier("shelf-gesture-status")
+                if settings.shelfGestureEnabled {
+                    note(model.controller?.globalGesture.systemSettings.summary ?? "System gesture settings unavailable.")
+                    HStack {
+                        Button("Open Trackpad Settings") { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!) }.accessibilityIdentifier("shelf-gesture-system-settings")
+                        Button("Check System Gestures") { model.controller?.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
+                    }
+                }
                 note("Pinch your thumb and three fingers together to open. Spread them apart to close an open panel. When the panel is closed, spreading keeps the system action. Two-finger gestures and directional swipes stay available.")
                 if settings.shelfGestureEnabled, !model.accessibilityGranted {
                     Button("Open Accessibility Settings") { model.owner?.openAX() }.accessibilityIdentifier("shelf-gesture-permission")

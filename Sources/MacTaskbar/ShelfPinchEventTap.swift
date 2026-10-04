@@ -167,7 +167,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
                 // A terminal event may arrive after all-lift or after a new raw
                 // session. Cancel only the session associated with this prefix.
                 let token = !ended && snapshot.direction != nil ? snapshot.token : captureToken ?? snapshot.token
-                source.cancelSession(token); decisionChanged?(.pass,token)
+                decisionChanged?(.pass,token); source.cancelSession(token)
             }
             if ended, let token = captureToken { source.finishCapture(token) }
             return Unmanaged.passUnretained(event)

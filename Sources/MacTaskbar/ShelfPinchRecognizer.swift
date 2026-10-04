@@ -20,6 +20,8 @@ struct ShelfPinchRecognizer {
     private var blocked = false
     private var fired = false
     private var visibleAtStart = false
+    private var inwardAtStart = true
+    private var outwardAtStart = true
     private var previousTime: Double?
     private(set) var snapshot = ShelfPinchSnapshot()
     mutating func reset() { self = .init() }
@@ -33,9 +35,12 @@ struct ShelfPinchRecognizer {
         devices = devices.filter { available.contains($0.key) }
         if devices.isEmpty { reset() }
     }
-    mutating func receive(device: UInt, contacts: [ShelfPinchContact], time: Double, visible: Bool) -> ShelfPinchSnapshot {
+    mutating func receive(device: UInt, contacts: [ShelfPinchContact], time: Double, visible: Bool, inwardAllowed: Bool = true, outwardAllowed: Bool = true) -> ShelfPinchSnapshot {
         snapshot.trigger = nil
         if contacts.isEmpty, devices[device] == nil, hasContacts { return snapshot }
+        if devices.isEmpty, !contacts.isEmpty {
+            visibleAtStart = visible; inwardAtStart = inwardAllowed; outwardAtStart = outwardAllowed
+        }
         devices[device] = contacts.count
         devices = devices.filter { $0.value > 0 }
         if devices.isEmpty { reset(); return snapshot }
@@ -54,7 +59,6 @@ struct ShelfPinchRecognizer {
             guard contacts.count == 4 else { return snapshot }
             baseline = contacts.sorted { $0.id < $1.id }
             center = Self.center(baseline); radius = Self.radius(baseline,center:center)
-            visibleAtStart = visible
             if radius < 0.07 { blocked = true }
             return snapshot
         }
@@ -72,7 +76,7 @@ struct ShelfPinchRecognizer {
             let direction: ShelfPinchDirection = change < 0 ? .inward : .outward
             if let old = snapshot.direction, old != direction { blocked = true; snapshot = .init(); return snapshot }
             snapshot.direction = direction
-            snapshot.ownsGesture = direction == .inward || visibleAtStart
+            snapshot.ownsGesture = direction == .inward ? inwardAtStart : visibleAtStart && outwardAtStart
             if abs(change) >= 0.20, abs(spread-radius) >= 0.025 {
                 fired = true
                 if snapshot.ownsGesture { snapshot.trigger = direction }

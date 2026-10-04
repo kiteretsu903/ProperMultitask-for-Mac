@@ -8,11 +8,15 @@ protocol ShelfTrackpadInputProviding: AnyObject {
     func start() -> Bool
     func stop()
     func updateVisible(_ value: Bool)
+    func updateEligibility(inward: Bool, outward: Bool)
     func invalidateSession()
     func cancelSession(_ token: UInt)
     func finishCapture(_ token: UInt)
     func snapshot() -> ShelfPinchSnapshot
     func accepts(_ token: UInt) -> Bool
+}
+extension ShelfTrackpadInputProviding {
+    func updateEligibility(inward: Bool, outward: Bool) {}
 }
 protocol ShelfGestureDeviceMonitor: AnyObject {
     func start() -> Bool
@@ -48,6 +52,8 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     private var lastFrameEpoch: [UInt:UInt] = [:]
     private var recognizer = ShelfPinchRecognizer()
     private var visible = false
+    private var inwardAllowed = true
+    private var outwardAllowed = true
     private var completedSnapshot: ShelfPinchSnapshot?
     private var completedAt = 0.0
     private var finishedToken: UInt?
@@ -84,6 +90,13 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         shelfSourceRoutingLock.unlock()
     }
     func updateVisible(_ value: Bool) { lock.lock(); visible = value; lock.unlock() }
+    func updateEligibility(inward: Bool, outward: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if (inwardAllowed && !inward) || (outwardAllowed && !outward) {
+            callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil
+        }
+        inwardAllowed = inward; outwardAllowed = outward
+    }
     func invalidateSession() { lock.lock(); callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; lock.unlock() }
     func cancelSession(_ token: UInt) {
         lock.lock(); defer { lock.unlock() }
@@ -125,7 +138,7 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         lastFrameEpoch[device] = callbackEpoch
         let previous = recognizer.snapshot, wasBlocked = recognizer.isBlocked
         if !recognizer.hasContacts, !contacts.isEmpty { generation &+= 1; completedSnapshot = nil }
-        var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible)
+        var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:inwardAllowed,outwardAllowed:outwardAllowed)
         if !wasBlocked, recognizer.isBlocked { generation &+= 1; completedSnapshot = nil }
         let token = generation; state.token = token
         if !recognizer.hasContacts, previous.direction != nil, finishedToken != token {

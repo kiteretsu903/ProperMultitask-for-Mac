@@ -94,7 +94,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testRawActionWaitsForMatchingCaptureAndPassthroughCancelsFallback() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions = 0; service.trigger = { _ in actions += 1 }
         service.configure(enabled:true)
         input.action?(.inward,input.token)
@@ -113,7 +113,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testNativeStreamBeforeRawSessionForbidsRawOnlyFallback() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions = 0; service.trigger = { _ in actions += 1 }
         service.configure(enabled:true)
         let idle = input.token
@@ -126,7 +126,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testIndependentSystemDirectionSettingsKeepRawOnlyCloseAvailable() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions: [ShelfPinchDirection] = []; service.trigger = { actions.append($0) }
         service.configure(enabled:true)
         for disabled in [ShelfPinchDirection.outward,.inward] {
@@ -243,7 +243,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testRawOnlyFallbackRequiresLiveCaptureAndCannotSurviveNewSession() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions = 0; service.trigger = { _ in actions += 1 }
         service.configure(enabled:true)
         input.action?(.inward,input.token)
@@ -277,7 +277,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
         XCTAssertFalse(settings.shelfGestureEnabled)
         let input = Input(), capture = Capture()
         var trusted = false
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ trusted })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ trusted })
         service.configure(enabled:false); XCTAssertEqual(input.starts,0); XCTAssertEqual(capture.starts,0)
         service.configure(enabled:true); XCTAssertFalse(service.registered); XCTAssertEqual(input.starts,0)
         trusted = true; capture.succeeds = false
@@ -287,7 +287,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     @MainActor func testNoDeviceWaitHotplugPauseAndPermissionRevocation() {
         let input = Input(), capture = Capture(), monitor = Monitor()
         var trusted = true
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ trusted },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ trusted },makeMonitor:{ monitor.changed = $0; return monitor })
         input.deviceCount = 0; service.configure(enabled:true)
         XCTAssertTrue(service.registered); XCTAssertEqual(service.status,"Waiting for a trackpad…")
         input.deviceCount = 1; monitor.changed?()
@@ -300,7 +300,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
     }
     @MainActor func testQueuedActionAfterStopCannotTrigger() async {
         let input = Input(), capture = Capture(), monitor = Monitor()
-        let service = ShelfGlobalGesture(source:input,capture:capture,permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),systemSettings:{ .init(launchpad:false,showDesktop:true) },permission:{ true },makeMonitor:{ monitor.changed = $0; return monitor })
         var actions = 0; service.trigger = { _ in actions += 1 }
         service.configure(enabled:true)
         input.action?(.inward,input.token)
@@ -363,10 +363,48 @@ final class ShelfGlobalGestureTests: XCTestCase {
         let event = try XCTUnwrap(CGEvent(source:nil)); event.type = .mouseMoved
         XCTAssertNil(decoder.decode(event))
     }
+    @MainActor private final class Desktop: ShelfDesktopMonitoring {
+        var mode: ShelfDesktopMode = .normal
+        var changed: (() -> Void)?
+        func start() -> Bool { true }
+        func stop() {}
+        func check() {}
+        func noteSystemSpread() { mode = .unknown; changed?() }
+    }
+    func testRestoringPinchStaysSystemOwnedUntilEveryFingerLifts() {
+        var r = ShelfPinchRecognizer()
+        _ = r.receive(device:1,contacts:Array(points().prefix(2)),time:-0.01,visible:false,inwardAllowed:false)
+        _ = r.receive(device:1,contacts:points(),time:0,visible:false,inwardAllowed:true)
+        let denied = r.receive(device:1,contacts:points(0.7),time:0.01,visible:false,inwardAllowed:true)
+        XCTAssertFalse(denied.ownsGesture); XCTAssertNil(denied.trigger)
+        XCTAssertNil(r.receive(device:1,contacts:points(0.5),time:0.02,visible:false,inwardAllowed:true).trigger)
+        _ = r.receive(device:1,contacts:[],time:0.03,visible:false)
+        _ = r.receive(device:1,contacts:points(),time:0.04,visible:false,inwardAllowed:true)
+        XCTAssertEqual(r.receive(device:1,contacts:points(0.7),time:0.05,visible:false).trigger,.inward)
+    }
+    @MainActor func testDesktopAndSystemSettingChangesGatePendingAndLaterGestures() async {
+        let input = Input(), capture = Capture(), desktop = Desktop(), monitor = Monitor()
+        var setting = ShelfGestureSystemSettings(launchpad:false,showDesktop:true)
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:desktop,systemSettings:{ setting },permission:{ true },makeMonitor:{ _ in monitor })
+        var actions = 0; service.trigger = { _ in actions += 1 }; service.configure(enabled:true)
+        XCTAssertTrue(input.inward)
+        input.action?(.inward,input.token); try? await Task.sleep(for:.milliseconds(20))
+        desktop.mode = .showDesktop; desktop.changed?()
+        capture.ownedToken = input.token; capture.decisionChanged?(.own,input.token)
+        XCTAssertEqual(actions,0); XCTAssertFalse(input.inward)
+        desktop.mode = .unknown; desktop.changed?(); XCTAssertFalse(input.inward)
+        desktop.mode = .normal; desktop.changed?(); XCTAssertTrue(input.inward)
+        setting.launchpad = true; service.refreshSystemSettings(); XCTAssertFalse(input.inward)
+        XCTAssertTrue(service.needsAttention)
+        setting.launchpad = false; service.refreshSystemSettings(); XCTAssertTrue(input.inward)
+        service.stop()
+    }
     private final class Input: ShelfTrackpadInputProviding, @unchecked Sendable {
         var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
         var deviceCount = 1, starts = 0
         var token: UInt = 0
+        var inward = true
+        func updateEligibility(inward:Bool,outward:Bool) { self.inward = inward }
         var running = false
         func start() -> Bool { starts += 1; token += 1; running = true; return true }
         func stop() { token += 1; running = false }
