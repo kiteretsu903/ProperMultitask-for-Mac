@@ -23,10 +23,10 @@ import ScreenCaptureKit
         XCTAssertFalse(SnapshotService().protectionActive)
         let ax=CGSize(width:800,height:600)
         XCTAssertFalse(StageManagerPreviewGuard.hasNormalGeometry(server:CGSize(width:300,height:200),accessibility:ax))
-        for server in [CGSize(width:560,height:420),CGSize(width:300,height:600),CGSize(width:800,height:200)] {
+        for server in [CGSize(width:720,height:540),ax,CGSize(width:900,height:700)] {
             XCTAssertTrue(StageManagerPreviewGuard.hasNormalGeometry(server:server,accessibility:ax))
         }
-        for server in [nil,CGSize.zero,CGSize(width:CGFloat.nan,height:200),CGSize(width:CGFloat.infinity,height:200)] {
+        for server in [nil,CGSize.zero,CGSize(width:719,height:600),CGSize(width:800,height:539),CGSize(width:560,height:420),CGSize(width:66,height:98),CGSize(width:CGFloat.nan,height:200),CGSize(width:CGFloat.infinity,height:200)] {
             XCTAssertFalse(StageManagerPreviewGuard.hasNormalGeometry(server:server,accessibility:ax))
         }
         XCTAssertFalse(StageManagerPreviewGuard.hasNormalGeometry(server:ax,accessibility:nil))
@@ -291,9 +291,11 @@ import ScreenCaptureKit
         let id=WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(window.windowNumber))
         var record=tracked(id); record.frame=window.frame
         var shrink=false, missingGeometry=false, missingAfterCapture=false, geometryReads=0, systemEnabled=false
+        var geometryOverride:CGSize?
         let service=SnapshotService(serverSize:{ id in
             geometryReads += 1
             if missingGeometry || (missingAfterCapture && geometryReads == 2) { return nil }
+            if let geometryOverride { return geometryOverride }
             return shrink ? CGSize(width:40,height:30) : await StageManagerPreviewGuard.serverSize(id)
         },stageManagerEnabled:{systemEnabled})
         service.stageManagerProtection=true; service.updateWindowStates([record])
@@ -323,15 +325,38 @@ import ScreenCaptureKit
         XCTAssertFalse(recovered === good)
         XCTAssertTrue(StageManagerPreviewGuard.isUsable(try XCTUnwrap(recovered.cgImage(forProposedRect:nil,context:nil,hints:nil))))
         print("NATIVE GEOMETRY: missing-before and missing-after retained clear image; next valid capture recovered")
-        shrink=true; let retained=await service.capture(id,fresh:true); XCTAssertTrue(retained === recovered)
-        XCTAssertTrue(service.cached(id) === recovered)
+        for fullSize in [false,true] {
+            geometryOverride=nil
+            let initialResult=await service.capture(id,fresh:true,fullSize:fullSize)
+            let initial=try XCTUnwrap(initialResult)
+            window.backgroundColor = fullSize ? .systemOrange : .systemRed; window.displayIfNeeded()
+            try await Task.sleep(for:.milliseconds(120))
+            for ratio in [CGSize(width:0.85,height:1),CGSize(width:1,height:0.85)] {
+                geometryOverride=CGSize(width:record.frame.width*ratio.width,height:record.frame.height*ratio.height)
+                let rejected=await service.capture(id,fresh:true,fullSize:fullSize)
+                XCTAssertTrue(rejected === initial,"Either compressed axis must retain the previous native image")
+            }
+            geometryOverride=nil
+            let replacementResult=await service.capture(id,fresh:true,fullSize:fullSize)
+            let replacement=try XCTUnwrap(replacementResult)
+            XCTAssertFalse(replacement === initial,"A restored window must publish a fresh native capture")
+            let before=try XCTUnwrap(initial.cgImage(forProposedRect:nil,context:nil,hints:nil))
+            let after=try XCTUnwrap(replacement.cgImage(forProposedRect:nil,context:nil,hints:nil))
+            XCTAssertNotEqual(NSBitmapImageRep(cgImage:before).representation(using:.png,properties:[:]),
+                              NSBitmapImageRep(cgImage:after).representation(using:.png,properties:[:]),"Recovered capture must contain the changed window pixels")
+        }
+        print("NATIVE THRESHOLD: width-only and height-only 85% retain pixels; normal geometry refreshes changed pixels for thumbnail and full size")
+        let currentResult=await service.capture(id,fresh:true)
+        let current=try XCTUnwrap(currentResult)
+        shrink=true; let retained=await service.capture(id,fresh:true); XCTAssertTrue(retained === current)
+        XCTAssertTrue(service.cached(id) === current)
         service.maximumCacheBytes=0; service.cacheLifespan=0; service.clearCachedImages(); service.releaseUnusedImages()
         let restoredCapture=await service.capture(id,fresh:true)
         let restored=try XCTUnwrap(restoredCapture)
         let restoredPixels=try XCTUnwrap(restored.cgImage(forProposedRect:nil,context:nil,hints:nil))
         XCTAssertTrue(StageManagerPreviewGuard.isUsable(restoredPixels))
         XCTAssertEqual(restoredPixels.width,good.cgImage(forProposedRect:nil,context:nil,hints:nil)?.width)
-        XCTAssertEqual(service.cachedBytes,0); XCTAssertEqual(service.protectedPreviewCount,1)
+        XCTAssertEqual(service.cachedBytes,0); XCTAssertEqual(service.protectedPreviewCount,2,"Thumbnail and full-size images remain protected")
         if let path=ProcessInfo.processInfo.environment["TASKBAR_STAGE_MANAGER_NATIVE"] {
             let data=try XCTUnwrap(NSBitmapImageRep(cgImage:good.cgImage(forProposedRect:nil,context:nil,hints:nil)!).representation(using:.png,properties:[:]))
             let root=URL(fileURLWithPath:path)
