@@ -427,6 +427,8 @@ struct ShelfCategoryManagerData {
                         .frame(width:170,height:28)
                     Button("Use Launchpad Default") { settings.shelfShortcut = nil; model.refresh() }
                         .accessibilityIdentifier("shelf-shortcut-default")
+                    Button("Use Launchpad Key") { settings.shelfShortcut = .launchpad; model.refresh() }
+                        .accessibilityIdentifier("shelf-shortcut-launchpad-key")
                 }
                 note(model.controller?.globalShortcut.status ?? "Off")
                     .accessibilityIdentifier("shelf-shortcut-status")
@@ -438,7 +440,7 @@ struct ShelfCategoryManagerData {
                 }
                 note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling or quitting restores it.")
                 if (ShelfSystemHotKey.shared.read()?.keyCode ?? 65535) >= 128 {
-                    note("No system Launchpad shortcut is configured. The default is F4.")
+                    note("The Launchpad key is the keyboard’s dedicated Launchpad action. Fn-F4 and newer Spotlight keys are separate; record a keyboard shortcut to use those instead.")
                 }
             }
             Section("Trackpad gesture") {

@@ -428,6 +428,7 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
+                self.globalShortcut.checkCapture()
                 guard !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
