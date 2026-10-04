@@ -41,8 +41,39 @@ import ScreenCaptureKit
         let service=SnapshotService(captureImage:{ _ in bad },permission:{true},serverSize:{ _ in geometryCalls += 1; return CGSize(width:20,height:20) },stageManagerEnabled:{true})
         service.updateWindowStates([tracked()])
         let result=await service.capture(identity,fresh:true)
-        XCTAssertTrue(result === bad); XCTAssertEqual(geometryCalls,0)
+        XCTAssertTrue(result === bad); XCTAssertEqual(geometryCalls,1)
         XCTAssertTrue(service.cached(identity) === bad)
+    }
+    func testOrdinaryVerifiedPreviewsSurviveSystemActivationWithoutRefocusing() async throws {
+        for fullSize in [false,true] {
+            let good=try image(); var enabled=false, small=false, captures=0
+            let service=SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{true},
+                serverSize:{ _ in small ? CGSize(width:20,height:20) : CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
+            service.stageManagerProtection=true; service.updateWindowStates([tracked()])
+            let ordinary=await service.capture(identity,fresh:true,fullSize:fullSize)
+            XCTAssertTrue(ordinary === good); XCTAssertFalse(service.protectionActive)
+            XCTAssertEqual(service.protectedPreviewCount,0,"System Off retains only the ordinary cache")
+            enabled=true; small=true; service.beginPreviewSession()
+            XCTAssertEqual(service.protectedPreviewCount,1)
+            service.clearCachedImages(); service.maximumCacheBytes=0; service.releaseUnusedImages()
+            let inherited=await service.capture(identity,fresh:true,fullSize:fullSize)
+            XCTAssertTrue(inherited === good); XCTAssertEqual(captures,1,"No refocus or recapture is needed")
+        }
+    }
+    func testOrdinaryUnverifiedPixelsCannotBecomeTrustedOnActivation() async throws {
+        for failure in ["before","after","pixels"] {
+            let candidate=try image(coverage:failure == "pixels" ? 0.01 : 1)
+            var enabled=false, reads=0
+            let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in
+                reads += 1
+                return failure == "before" || (failure == "after" && reads == 2) ? nil : CGSize(width:800,height:600)
+            },stageManagerEnabled:{enabled})
+            service.stageManagerProtection=true; service.updateWindowStates([tracked()])
+            let ordinary=await service.capture(identity,fresh:true)
+            XCTAssertTrue(ordinary === candidate,"Ordinary display stays compatible when verification is unavailable")
+            enabled=true; service.beginPreviewSession()
+            XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,0)
+        }
     }
     func testRejectedRefreshPreservesLastGoodIdentityAndOriginalFreshness() async throws {
         let good=try image(),bad=try image(coverage:0.01)
@@ -199,7 +230,7 @@ import ScreenCaptureKit
         XCTAssertEqual(reads,1); XCTAssertFalse(service.protectionActive)
         service.beginPreviewSession(); XCTAssertEqual(reads,2)
         for _ in 0..<5 { _=await service.capture(identity,fresh:true) }
-        XCTAssertEqual(reads,2); XCTAssertEqual(geometries,0); XCTAssertEqual(service.protectedPreviewCount,0)
+        XCTAssertEqual(reads,2); XCTAssertEqual(geometries,10); XCTAssertEqual(service.protectedPreviewCount,0)
         enabled=true; service.beginPreviewSession(); XCTAssertTrue(service.protectionActive)
         _=await service.capture(identity,fresh:true); XCTAssertEqual(service.protectedPreviewCount,1)
         candidate=bad
@@ -259,18 +290,29 @@ import ScreenCaptureKit
         try await Task.sleep(for:.milliseconds(240))
         let id=WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(window.windowNumber))
         var record=tracked(id); record.frame=window.frame
-        var shrink=false, missingGeometry=false, missingAfterCapture=false, geometryReads=0
+        var shrink=false, missingGeometry=false, missingAfterCapture=false, geometryReads=0, systemEnabled=false
         let service=SnapshotService(serverSize:{ id in
             geometryReads += 1
             if missingGeometry || (missingAfterCapture && geometryReads == 2) { return nil }
             return shrink ? CGSize(width:40,height:30) : await StageManagerPreviewGuard.serverSize(id)
-        },stageManagerEnabled:{true})
+        },stageManagerEnabled:{systemEnabled})
         service.stageManagerProtection=true; service.updateWindowStates([record])
         let captured=await service.capture(id,fresh:true)
         let good=try XCTUnwrap(captured)
         XCTAssertTrue(StageManagerPreviewGuard.isUsable(try XCTUnwrap(good.cgImage(forProposedRect:nil,context:nil,hints:nil))))
+        XCTAssertFalse(service.protectionActive); XCTAssertEqual(service.protectedPreviewCount,0)
+        systemEnabled=true; service.beginPreviewSession()
+        XCTAssertEqual(service.protectedPreviewCount,1)
+        XCTAssertTrue(service.cached(id) === good,"A real ordinary capture is inherited without refocusing")
+        print("NATIVE ACTIVATION: ordinary captured pixels inherited on system activation")
         missingGeometry=true
         let unknownBefore=await service.capture(id,fresh:true); XCTAssertTrue(unknownBefore === good)
+        let preview=PreviewController()
+        try PreviewReadinessTests().show(preview,[record],service)
+        try await Task.sleep(for:.milliseconds(220))
+        XCTAssertTrue(preview.cards.first?.image.image === good)
+        XCTAssertEqual(preview.cards.first?.badge.isHidden,true,"Inherited native pixels do not show the refocus hint")
+        preview.hide(animated:false)
         missingGeometry=false; missingAfterCapture=true; geometryReads=0
         window.backgroundColor = .systemGreen; window.displayIfNeeded()
         let unknownAfter=await service.capture(id,fresh:true); XCTAssertTrue(unknownAfter === good)

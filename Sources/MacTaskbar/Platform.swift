@@ -967,7 +967,7 @@ final class WindowService {
         clearCachedImages(); cache=preserved; rejectedWindows.removeAll()
         if !enabled { protectedPreviews.removeAll() }
         if enabled {
-            // A prior guarded regular entry can survive an off/on transition.
+            // Verified regular images can predate Stage Manager activation.
             // Protect its reference before a fresh cache hit or trim bypasses capture.
             for (key,entry) in cache.sorted(by:{ $0.value.generation < $1.value.generation }) {
                 protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)]=entry.image
@@ -1233,14 +1233,18 @@ final class WindowService {
             request.running = true; active += 1
             request.task = Task { [self] in
                 let guarded = protectionActive, focusRevision = focusRevisions[request.id] ?? 0
-                var image: NSImage?, rejected = false
-                if guarded, !StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id]) {
+                var image: NSImage?, rejected = false, approved = false
+                let normalBefore: Bool
+                if let size=windowSizes[request.id] {
+                    normalBefore=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:size)
+                } else { normalBefore=false }
+                if guarded && !normalBefore {
                     rejected = true
                 } else {
                     if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
                     else if let captureImage { image = await captureImage(request.id) }
                     else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
-                    if guarded, let candidate=image {
+                    if normalBefore, let candidate=image {
                         let cg=candidate.cgImage(forProposedRect:nil,context:nil,hints:nil)
                         let usable=await WindowSnapshotCapture.processImage {
                             guard let cg, StageManagerPreviewGuard.isUsable(cg) else { return nil }; return cg
@@ -1248,7 +1252,8 @@ final class WindowService {
                         // A window can enter the sidebar while the capture is in
                         // flight. Check geometry again before publishing pixels.
                         let normalGeometry=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
-                        if usable == nil || !normalGeometry { image=nil; rejected=true }
+                        approved=usable != nil && normalGeometry
+                        if guarded && !approved { image=nil; rejected=true }
                     }
                 }
                 if guarded && image == nil { rejected=true }
@@ -1270,7 +1275,7 @@ final class WindowService {
                         let rep = image.representations.first
                         let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
                         cacheGeneration &+= 1
-                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration,guardApproved:guarded,focusRevision:focusRevision)
+                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration,guardApproved:approved,focusRevision:focusRevision)
                         if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
                         trimCache()
                     }
