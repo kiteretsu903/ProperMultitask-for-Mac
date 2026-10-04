@@ -363,9 +363,34 @@ private final class PreviewChrome: NSView {
     private var preparation: Task<Void,Never>?
     private var preparationID = UUID()
     private var preparationDisplay: UInt32?
+    private weak var observedSnapshots: SnapshotService?
+    private var stopObservingProtection: (() -> Void)?
+    private var replayShow: (() -> Void)?
+    private var presentationStyle=TaskbarStyle()
+
+    deinit { MainActor.assumeIsolated { stopObservingProtection?() } }
+
+    private func observeProtection(_ snapshots: SnapshotService) {
+        guard observedSnapshots !== snapshots else { return }
+        stopObservingProtection?(); observedSnapshots=snapshots
+        stopObservingProtection=snapshots.observeProtectionChanges { [weak self,weak snapshots] in
+            guard let self, let snapshots else { return }
+            self.cancelRefreshTasks()
+            self.fullSize.reset(animated:false); self.fullHoverCard=nil
+            // Visible cards own pixels independently of the cache. Explicitly
+            // replace those pixels and hints before replaying a pending show.
+            for card in self.cards {
+                card.image.image=snapshots.cached(card.identity)
+                card.badge.stringValue=snapshots.placeholder(card.identity)
+                card.badge.isHidden=card.image.image != nil
+            }
+            self.replayShow?()
+        }
+    }
     private(set) var isPreparing = false
 
     func applyStyle(_ style: TaskbarStyle) {
+        presentationStyle=style
         fullSize.reset()
         // Cancel a pending request carrying the previous mode. Visible cards and
         // retiring windows keep their identity/geometry while their material changes.
@@ -428,6 +453,7 @@ private final class PreviewChrome: NSView {
     func hide(animated: Bool = true, preservingActivation id: WindowIdentity? = nil) {
         if !(id.map { fullSize.isActivating($0) } ?? false) { fullSize.reset(animated:animated) }
         fullHoverCard = nil
+        replayShow=nil; stopObservingProtection?(); stopObservingProtection=nil; observedSnapshots=nil
         cancelPreparation()
         cancelRefreshTasks()
         generation = UUID(); isPresenting = false; isSwitching = false
@@ -471,7 +497,8 @@ private final class PreviewChrome: NSView {
     private var visibleFrame: NSRect? {
         presentationFrame?.insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
     }
-    var containsMouse: Bool { visibleFrame?.contains(NSEvent.mouseLocation) ?? false }
+    func containsPoint(_ point: NSPoint) -> Bool { visibleFrame?.contains(point) ?? false }
+    var containsMouse: Bool { containsPoint(NSEvent.mouseLocation) }
     func updateMousePassthrough(at point: NSPoint) {
         guard let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
         // The window includes transparent shadow padding. It must not steal
@@ -488,7 +515,18 @@ private final class PreviewChrome: NSView {
         fullSize.reset(); fullHoverCard = nil
         cancelPreparation()
         guard !windows.isEmpty else { hide(); return }
+        observeProtection(snapshots)
+        // Refresh before replacing replayShow: a mode transition can replay the
+        // previous request, which this new request then supersedes below.
         if !sessionAlreadyStarted { snapshots.beginPreviewSession() }
+        cancelPreparation()
+        presentationStyle=style
+        replayShow = { [weak self,weak snapshots] in
+            guard let self, let snapshots else { return }
+            self.show(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,
+                      style:self.presentationStyle,previewHeight:previewHeight,sessionAlreadyStarted:true,isStillValid:isStillValid,
+                      canCreateWindow:canCreateWindow,choose:choose,perform:perform)
+        }
         let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
             snapshots.cached($0.identity) == nil && !parked.contains($0.identity)
         }
@@ -525,11 +563,13 @@ private final class PreviewChrome: NSView {
         applyStyle(style)
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
+            cancelRefreshTasks()
             for (window,card) in zip(windows,cards) {
                 card.updateWindowState(window,parked:parked.contains(window.identity))
-                if let image = initialImages[window.identity] ?? snapshots.cached(window.identity) {
-                    card.image.image = image; card.badge.isHidden = true
-                }
+                if let image=initialImages[window.identity] ?? snapshots.cached(window.identity) { card.image.image=image }
+                card.badge.stringValue=snapshots.placeholder(window.identity)
+                card.badge.isHidden=card.image.image != nil
+                refresh(card:card,window:window,snapshots:snapshots,parked:parked,prepared:prepared,canCreateWindow:canCreateWindow)
             }
             return
         }
@@ -542,7 +582,10 @@ private final class PreviewChrome: NSView {
         } else {
             // Separate monitors may have different scales or a gap between them.
             // Start on the destination display instead of flying across desktops.
+            let replay=replayShow, service=observedSnapshots
             hide(animated: false)
+            replayShow=replay
+            if let service { observeProtection(service) }
         }
         let token = generation
         let layout = PreviewLayout(windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
@@ -584,28 +627,7 @@ private final class PreviewChrome: NSView {
             document.addSubview(card); cards.append(card)
             card.image.image = initialImages[window.identity] ?? snapshots.cached(window.identity)
             card.badge.isHidden = card.image.image != nil
-            refreshTasks.append(Task { [weak self,weak card] in
-                guard !prepared.contains(window.identity) else { return }
-                // Minimized/hidden windows can still be captured without restoring
-                // them. Only parked windows use their pre-parking image exclusively.
-                let image = parked.contains(window.identity)
-                    ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
-                guard self?.generation == token, let card else { return }
-                if let image { card.image.image = image }
-                card.badge.stringValue = snapshots.placeholder(window.identity)
-                card.badge.isHidden = card.image.image != nil
-            })
-            let query = newWindowQueries[window.identity.pid] ?? Task {
-                guard !Task.isCancelled else { return false }
-                return await canCreateWindow(window)
-            }
-            newWindowQueries[window.identity.pid] = query
-            refreshTasks.append(Task { [weak self,weak card] in
-                let available = await query.value
-                guard !Task.isCancelled, self?.generation == token, let card else { return }
-                card.actions.newWindow.isEnabled = available
-                card.actions.newWindow.toolTip = available ? "New window in \(window.appName)" : "This app does not expose an available New Window command."
-            })
+            refresh(card:card,window:window,snapshots:snapshots,parked:parked,prepared:prepared,canCreateWindow:canCreateWindow)
         }
         scroll.documentView = document
         scroll.contentView.scroll(to: NSPoint(x: 0,y: max(0,document.bounds.height-scroll.contentView.bounds.height)))
@@ -629,4 +651,31 @@ private final class PreviewChrome: NSView {
             if self?.generation == token { self?.isPresenting = false }
         }
     }
+    private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,parked:Set<WindowIdentity>,
+                         prepared:Set<WindowIdentity>,canCreateWindow:@escaping (TrackedWindow) async -> Bool) {
+        let token=generation, policyRevision=snapshots.protectionRevision
+        refreshTasks.append(Task { [weak self,weak card] in
+            guard !prepared.contains(window.identity) else { return }
+            // Minimized/hidden windows can still be captured without restoring
+            // them. Only parked windows use their pre-parking image exclusively.
+            let image = parked.contains(window.identity)
+                ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
+            guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
+            if let image { card.image.image = image }
+            card.badge.stringValue = snapshots.placeholder(window.identity)
+            card.badge.isHidden = card.image.image != nil
+        })
+        let query = newWindowQueries[window.identity.pid] ?? Task {
+            guard !Task.isCancelled else { return false }
+            return await canCreateWindow(window)
+        }
+        newWindowQueries[window.identity.pid] = query
+        refreshTasks.append(Task { [weak self,weak card] in
+            let available = await query.value
+            guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
+            card.actions.newWindow.isEnabled = available
+            card.actions.newWindow.toolTip = available ? "New window in \(window.appName)" : "This app does not expose an available New Window command."
+        })
+    }
+
 }

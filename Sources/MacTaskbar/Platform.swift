@@ -921,13 +921,22 @@ final class WindowService {
     private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64; let guardApproved: Bool; let focusRevision: UInt64 }
     private var cache: [Key:Cached] = [:]
     private struct ProtectedKey: Hashable { let id: WindowIdentity; let fullSize: Bool }
-    private let protectedPreviews = ProtectedPreviewStore<ProtectedKey>()
+    // Latest normal thumbnail and full-size image per live window. These are
+    // shared NSImage references, exempt from ordinary cache eviction while active.
+    private var protectedPreviews: [ProtectedKey:NSImage] = [:]
     var protectedPreviewCount: Int { protectedPreviews.count }
-    var protectedPreviewDiskBytes: Int { protectedPreviews.diskBytes }
+    var protectedPreviewBytes: Int {
+        var seen=Set<ObjectIdentifier>()
+        return protectedPreviews.values.reduce(0) { bytes,image in
+            guard seen.insert(ObjectIdentifier(image)).inserted else { return bytes }
+            let rep=image.representations.first
+            return bytes+max(1,rep?.pixelsWide ?? Int(image.size.width))*max(1,rep?.pixelsHigh ?? Int(image.size.height))*4
+        }
+    }
     func stopProtectedPreviews() {
         stageManagerProtection=false
         clearCachedImages()
-        protectedPreviews.shutdown()
+        protectedPreviews.removeAll()
     }
     var smallQuality: PreviewCaptureQuality = .high {
         didSet {
@@ -943,16 +952,30 @@ final class WindowService {
     }
     private let systemStageManagerEnabled: () -> Bool
     private(set) var protectionActive = false
+    private(set) var protectionRevision: UInt64 = 0
+    private var protectionObservers: [UUID:() -> Void] = [:]
+    func observeProtectionChanges(_ changed: @escaping () -> Void) -> () -> Void {
+        let token=UUID(); protectionObservers[token]=changed
+        return { [weak self] in self?.protectionObservers[token]=nil }
+    }
     func beginPreviewSession() {
         let enabled=stageManagerProtection && systemStageManagerEnabled()
         guard enabled != protectionActive else { return }
-        protectionActive=enabled
+        protectionActive=enabled; protectionRevision &+= 1
         // Retire work under the previous policy before publishing new pixels.
         let preserved=enabled ? cache.filter { $0.value.guardApproved } : cache
         clearCachedImages(); cache=preserved; rejectedWindows.removeAll()
-        if !enabled { protectedPreviews.clear() }
-        if enabled { queueFocusedRefresh(focusedWindows) }
+        if !enabled { protectedPreviews.removeAll() }
+        if enabled {
+            // A prior guarded regular entry can survive an off/on transition.
+            // Protect its reference before a fresh cache hit or trim bypasses capture.
+            for (key,entry) in cache.sorted(by:{ $0.value.generation < $1.value.generation }) {
+                protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)]=entry.image
+            }
+            queueFocusedRefresh(focusedWindows)
+        }
         trimCache()
+        for changed in Array(protectionObservers.values) { changed() }
     }
     private var rejectedWindows: Set<WindowIdentity> = []
     private var focusedWindows: Set<WindowIdentity> = []
@@ -997,11 +1020,17 @@ final class WindowService {
         let newlyFocused=focused.subtracting(focusedWindows)
         if focused != focusedWindows { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         focusedWindows=focused
-        if protectionActive { queueFocusedRefresh(newlyFocused) }
         minimizedWindows = Set(windows.filter(\.minimized).map(\.identity))
         nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen ?? $0.fullScreen }.map(\.identity))
         for window in windows where window.frame.width > 1 && window.frame.height > 1 {
             windowSizes[window.identity] = window.frame.size
+        }
+        if !newlyFocused.isEmpty, stageManagerProtection {
+            // Focus is another demand event: seed a normal image even when the
+            // system was enabled after the last preview interaction.
+            let revision=protectionRevision
+            beginPreviewSession()
+            if protectionActive, revision == protectionRevision { queueFocusedRefresh(newlyFocused) }
         }
         trimCache()
     }
@@ -1113,8 +1142,7 @@ final class WindowService {
     func clearCachedImages() {
         focusRefreshTask?.cancel(); focusRefreshTask=nil
         cache.removeAll(); reclaimOnRelease.removeAll()
-        // Clear affects the refresh cache, not completed last-good backups.
-        protectedPreviews.cancelWrites()
+        // Clear affects the refresh cache, not protected last-good image references.
         // An already submitted screenshot can finish after Clear. Retire its
         // request so that completion cannot repopulate the cleared cache.
         let retired = requests.values
@@ -1176,8 +1204,7 @@ final class WindowService {
     private func fallback(_ key: Key) async -> NSImage? {
         if let image=cached(key.id,quality:key.quality,fullSize:key.fullSize,size:key.size) { return image }
         guard protectionActive else { return nil }
-        let image=await protectedPreviews.load(ProtectedKey(id:key.id,fullSize:key.fullSize))
-        return protectionActive && !Task.isCancelled ? image : nil
+        return !Task.isCancelled ? protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)] : nil
     }
     private func cancel(_ key: Key, waiter: UUID) {
         guard let request = requests[key] else { return }
@@ -1225,11 +1252,8 @@ final class WindowService {
                     }
                 }
                 if guarded && image == nil { rejected=true }
-                if guarded, let image, requests[request.key] === request,
-                   let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil) {
-                    await protectedPreviews.save(cg,size:image.size,for:ProtectedKey(id:request.id,fullSize:request.key.fullSize)) {
-                        $0.id == request.id && $0.fullSize == request.key.fullSize
-                    }
+                if guarded, let image, requests[request.key] === request {
+                    protectedPreviews[ProtectedKey(id:request.id,fullSize:request.key.fullSize)]=image
                 }
                 active -= 1
                 request.task = nil
@@ -1313,7 +1337,7 @@ final class WindowService {
         focusRevisions=focusRevisions.filter { ids.contains($0.key) }
         if focusedWindows.isEmpty { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         cache = cache.filter { ids.contains($0.key.id) }
-        protectedPreviews.remove { !ids.contains($0.id) }
+        protectedPreviews=protectedPreviews.filter { ids.contains($0.key.id) }
         protections = protections.filter { ids.contains($0.value.id) }
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
         for (key,request) in requests where !ids.contains(key.id) {

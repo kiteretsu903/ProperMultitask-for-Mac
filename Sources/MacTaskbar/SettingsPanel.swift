@@ -169,7 +169,7 @@ struct ShelfCategoryManagerData {
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)|\(controller?.snapshots.protectedPreviewBytes ?? 0)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(controller?.shelf.categoryUIRevision ?? 0)",
             "\(s.cornerAnimation)",
@@ -380,8 +380,12 @@ struct ShelfCategoryManagerData {
             }
             Section {
                 toggle("Protect previews from Stage Manager distortion",\Settings.previewStageManagerProtection,id:"preview-stage-manager-protection")
-                note("Keep the last clear image when Stage Manager returns a shrunken or nearly empty capture. Bring a window to the front once if its preview is missing. Off by default.")
-                note("Active only while system Stage Manager is on, checked when opening or switching previews. Clear images are kept separately from cache limits, expiry, clearing and memory reclamation. Uses temporary disk space and display memory; removed when the window closes, protection is turned off, Stage Manager is detected off or the app quits.")
+                note("Keep the last clear image when Stage Manager returns a shrunken or nearly empty capture. Bring a window to the front once if its preview is missing. On by default; active only when system Stage Manager is on.")
+                note("Active only while system Stage Manager is on, checked when opening or switching previews, or when window focus changes. The last clear thumbnail and full-size image stay in memory, exempt from normal cache limits, expiry, Clear cache and memory reclamation. No disk backups. Protected images can exceed the chosen cache limit; released when the window closes, protection is turned off, Stage Manager is detected off or the app quits.")
+                if let snapshots=model.controller?.snapshots, snapshots.protectedPreviewCount > 0 {
+                    LabeledContent("Protected preview images",value:ByteCountFormatter.string(fromByteCount:Int64(snapshots.protectedPreviewBytes),countStyle:.memory))
+                        .accessibilityIdentifier("preview-protected-cache-usage")
+                }
                 Picker("Thumbnail quality",selection:model.binding(\Settings.previewSmallQuality)) {
                     ForEach(PreviewCaptureQuality.thumbnailOptions,id:\.self) { Text($0.thumbnailTitle).tag($0) }
                 }.accessibilityIdentifier("preview-small-quality")
@@ -405,7 +409,7 @@ struct ShelfCategoryManagerData {
                     Button("Clear preview cache") { model.clearPreviewCache() }
                         .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
                         .accessibilityIdentifier("preview-cache-clear")
-                    note("The regular preview cache stays in memory. Stage Manager protection can keep clear images in temporary disk files while active. This limit applies to cached images, not the app’s total memory.")
+                    note("This limit and Clear cache apply to the regular in-memory preview cache. While Stage Manager protection is active, its last clear images are exempt from the limit, expiry, clearing and memory reclamation. All preview images stay in memory; nothing is backed up to disk. The limit does not bound the app’s total memory.")
                     slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
                     note("Reuse captures within this interval. Zero captures a fresh image on each request.")
                 }

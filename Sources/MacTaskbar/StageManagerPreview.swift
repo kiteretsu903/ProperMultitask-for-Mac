@@ -2,7 +2,7 @@ import AppKit
 import TaskbarCore
 
 /// Rectangle's on-demand preference lookup. Reuse one defaults object; callers
-/// refresh once per preview interaction, never on a timer or per image/frame.
+/// refresh once per preview interaction or focus change, never on a timer or per image/frame.
 @MainActor enum StageManagerSystemSettings {
     private static let defaults=UserDefaults(suiteName:"com.apple.WindowManager")
     static func enabled() -> Bool { defaults?.object(forKey:"GloballyEnabled") as? Bool ?? false }
@@ -50,7 +50,7 @@ enum StageManagerPreviewGuard {
 
 extension Settings {
     var previewStageManagerProtection: Bool {
-        get { defaults.bool(forKey:"previewStageManagerProtection") }
+        get { defaults.object(forKey:"previewStageManagerProtection") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"previewStageManagerProtection"); changed?() }
     }
 }

@@ -71,6 +71,9 @@ final class WindowSnapshotProvider: @unchecked Sendable {
     private typealias Connection = @convention(c) () -> UInt32
     private typealias Capture = @convention(c) (UInt32,UnsafeMutablePointer<CGWindowID>,UInt32,UInt32) -> Unmanaged<CFArray>?
     private let queue = DispatchQueue(label:"app.mactaskbar.private-snapshots",qos:.userInitiated)
+    // PrivateWindowAPI lazily resolves symbols; keep this instance confined to
+    // the capture queue rather than sharing lazy storage with inventory scans.
+    private let spaceAPI = PrivateWindowAPI()
     private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",RTLD_LAZY)
     private let connection: Connection?
     private let captureWindows: Capture?
@@ -83,6 +86,16 @@ final class WindowSnapshotProvider: @unchecked Sendable {
               let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] else { return false }
         return rows.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
             ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid }
+    }
+    private func isClippedByTransition(_ image: CGImage, id: WindowIdentity) -> Bool {
+        let rows=CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]]
+        let row=rows?.first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == id.pid }
+        let size=(row?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation:$0)?.size }
+        // Query Spaces only for an anomalous aspect, not on every screenshot.
+        guard TransitionImageGuard.hasAbnormalAspect(imageWidth:image.width,imageHeight:image.height,serverSize:size) else { return false }
+        return TransitionImageGuard.rejects(imageWidth:image.width,imageHeight:image.height,serverSize:size,
+            windowSpaces:spaceAPI.spaces(id.windowID),activeSpaces:Set(spaceAPI.activeSpaces().values))
     }
     func capture(_ id: WindowIdentity, quality: PreviewCaptureQuality) async -> CGImage? {
         let pid = id.pid, launched = id.launched, number = id.windowID
@@ -98,7 +111,7 @@ final class WindowSnapshotProvider: @unchecked Sendable {
                 let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
                 let images = captureWindows(connection(),&windowID,1,options)?.takeRetainedValue() as? [CGImage]
                 guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let image = images?.first,
-                      PreviewImageValidation.hasVisiblePixels(image) else {
+                      PreviewImageValidation.hasVisiblePixels(image), !isClippedByTransition(image,id:id) else {
                     continuation.resume(returning:nil); return
                 }
                 let pixels = quality.pixels(for:CGSize(width:image.width,height:image.height),scale:1)
@@ -116,5 +129,22 @@ final class WindowSnapshotProvider: @unchecked Sendable {
                 continuation.resume(returning:resized.flatMap { PreviewImageValidation.hasVisiblePixels($0) ? $0 : nil })
             }
         }
+    }
+}
+
+/// A clipped inactive-Space surface can contain plenty of opaque pixels. Compare
+/// aspect before quality resampling; missing Space evidence never proves clipping.
+enum TransitionImageGuard {
+    static func hasAbnormalAspect(imageWidth: Int, imageHeight: Int, serverSize: CGSize?) -> Bool {
+        guard imageWidth > 0, imageHeight > 0, let size=serverSize,
+              size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return false }
+        let imageAspect=Double(imageWidth)/Double(imageHeight), serverAspect=Double(size.width/size.height)
+        return abs(imageAspect-serverAspect)/serverAspect > 0.02
+    }
+    static func rejects(imageWidth: Int, imageHeight: Int, serverSize: CGSize?,
+                        windowSpaces: [UInt64]?, activeSpaces: Set<UInt64>) -> Bool {
+        guard hasAbnormalAspect(imageWidth:imageWidth,imageHeight:imageHeight,serverSize:serverSize),
+              let spaces=windowSpaces, !spaces.isEmpty, !activeSpaces.isEmpty else { return false }
+        return Set(spaces).isDisjoint(with:activeSpaces)
     }
 }

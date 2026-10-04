@@ -1352,8 +1352,12 @@ import TaskbarCore
                          guard let self, let button, button.window?.isVisible == true,
                                !self.shelf.occupied, !self.shouldHideBar(on:display.geometry.id),
                                windows.allSatisfy({ candidate in self.windows.contains { $0.identity == candidate.identity } }) else { return false }
-                         return !fromHover || (self.settings.previews && self.previewHoverRevision == hoverRevision &&
-                             NSEvent.pressedMouseButtons == 0 && self.screenRect(button).contains(self.previewPointerLocation()))
+                         let point=self.previewPointerLocation()
+                         let overCurrentPreview=self.preview.panel?.isVisible == true &&
+                             self.preview.cards.map(\.identity) == windows.map(\.identity) &&
+                             self.preview.containsPoint(point)
+                         return !fromHover || (self.settings.previews && NSEvent.pressedMouseButtons == 0 &&
+                             ((self.previewHoverRevision == hoverRevision && self.screenRect(button).contains(point)) || overCurrentPreview))
                      },
                      canCreateWindow: { [weak self] w in
                          guard let self else { return false }
@@ -1695,7 +1699,8 @@ import TaskbarCore
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
         DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
-        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"pid": getpid(),
+        let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"previewStageManagerProtectionActive":snapshots.protectionActive,
+            "protectedPreviewCount":snapshots.protectedPreviewCount,"protectedPreviewBytes":snapshots.protectedPreviewBytes,"pid": getpid(),
             "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,
             "loginStartupStatus":loginLaunch.status,"launchedAtLogin":launchedAtLogin,
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,

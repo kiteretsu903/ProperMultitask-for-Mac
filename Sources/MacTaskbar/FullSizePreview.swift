@@ -148,11 +148,13 @@ import TaskbarCore
             let release = snapshots.protectFullSize(current.identity,quality:quality,size:current.frame.size)
             var transferred = false
             defer { if !transferred { release() } }
+            let policyRevision=snapshots.protectionRevision
             let image = await snapshots.capture(current.identity,quality:quality,fullSize:true,
                                                 allowStale:current.minimized || current.appHidden || snapshots.protectionActive,size:current.frame.size)
             guard !Task.isCancelled, let self, self.revision == token else { return }
-            guard hovered(), snapshots.permitted, let image, let final = await resolve(),
-                  !Task.isCancelled, self.revision == token, final.identity == window.identity, final.frame.size == current.frame.size, hovered() else {
+            guard hovered(), snapshots.protectionRevision == policyRevision, snapshots.permitted, let image, let final = await resolve(),
+                  !Task.isCancelled, self.revision == token, snapshots.protectionRevision == policyRevision,
+                  final.identity == window.identity, final.frame.size == current.frame.size, hovered() else {
                 if self.revision == token { self.cancel() }; return
             }
             let frame = Self.screenFrame(final.frame,primaryHeight:DisplayState.primaryHeight)

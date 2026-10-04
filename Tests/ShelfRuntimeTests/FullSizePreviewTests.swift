@@ -111,7 +111,7 @@ import ScreenCaptureKit
         let suite = "app.mactaskbar.settings-preview-test."+UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let item = try window()
-        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true })
+        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true },stageManagerEnabled:{ false })
         let controller = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,shelfProof:true,snapshotService:snapshots)
         defer {
             controller.settingsWindow?.window.orderOut(nil)
