@@ -1,5 +1,19 @@
 # Mac Taskbar project notes
 
+## Build and installation reference
+
+Read [docs/BUILDING.md](docs/BUILDING.md) before building, packaging, creating a
+native fixture, or installing an update. Use `scripts/build.sh`, or source
+`scripts/swift-sdk-options.sh` and pass its complete options for custom SwiftPM
+builds and tests. Standalone `swiftc` fixtures need the documented equivalent
+`-sdk`, explicit `-target` and linker platform-version options; do not pass the
+SwiftPM array directly to `swiftc`. Verify the candidate's actual main/helper
+`LC_BUILD_VERSION` before installation and check the installed copies again after
+replacement:
+the minimum is macOS 14.0 and the SDK must match the selected Xcode SDK. A valid
+signature or matching source revision does not replace this check; an incorrect
+SDK marker can silently select legacy AppKit controls and break Liquid Glass.
+
 ## Update review and validation order
 
 For every completed update in this project:
