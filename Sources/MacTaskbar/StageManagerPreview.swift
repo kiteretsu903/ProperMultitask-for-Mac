@@ -18,24 +18,6 @@ enum StageManagerPreviewGuard {
         // A single compressed axis can still be a transformed window; keep the last clear image until geometry recovers.
         return server.width >= accessibility.width*0.9 && server.height >= accessibility.height*0.9
     }
-    static func isUsable(_ image: CGImage) -> Bool {
-        guard image.width >= 10, image.height >= 10 else { return false }
-        switch image.alphaInfo {
-        case .none, .noneSkipFirst, .noneSkipLast: return true
-        default: break
-        }
-        let side=16, stride=side*4
-        var bytes=[UInt8](repeating:0,count:side*stride)
-        return bytes.withUnsafeMutableBytes { buffer in
-            guard let context=CGContext(data:buffer.baseAddress,width:side,height:side,bitsPerComponent:8,
-                                        bytesPerRow:stride,space:CGColorSpaceCreateDeviceRGB(),
-                                        bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return true }
-            context.interpolationQuality = .none; context.setBlendMode(.copy)
-            context.draw(image,in:CGRect(x:0,y:0,width:side,height:side))
-            let visible=Swift.stride(from:3,to:buffer.count,by:4).filter { buffer[$0] > 16 }.count
-            return Double(visible)/Double(side*side) >= 0.05
-        }
-    }
     static func serverSize(_ identity: WindowIdentity) async -> CGSize? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos:.userInitiated).async {

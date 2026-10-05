@@ -100,7 +100,7 @@ import XCTest
                 XCTAssertFalse(Thread.isMainThread,"Pixel decoding and alpha scans must not run on the UI thread")
                 entered.fulfill()
                 XCTAssertEqual(gate.wait(timeout:.now()+2),.success,"The main actor must run while pixels are being processed")
-                return PreviewImageValidation.hasVisiblePixels(image) ? image : nil
+                return PreviewImageValidation.hasUsableImage(image) ? image : nil
             }
         }
         await fulfillment(of:[entered],timeout:1)

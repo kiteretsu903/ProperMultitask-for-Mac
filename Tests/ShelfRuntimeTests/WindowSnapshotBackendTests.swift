@@ -94,7 +94,7 @@ final class WindowSnapshotBackendTests: XCTestCase {
         XCTAssertNil(CMSampleBufferGetSampleAttachmentsArray(buffer,createIfNecessary:false))
         let image = try XCTUnwrap(WindowSnapshotCapture.imageFromSampleBuffer(buffer))
         XCTAssertEqual(image.width,32); XCTAssertEqual(image.height,24)
-        XCTAssertTrue(PreviewImageValidation.hasVisiblePixels(image))
+        XCTAssertTrue(PreviewImageValidation.hasUsableImage(image))
     }
     func testTransparentAndExplicitlyInvalidBuffersAreRejected() throws {
         XCTAssertNil(WindowSnapshotCapture.imageFromSampleBuffer(try sample(visible:false)))

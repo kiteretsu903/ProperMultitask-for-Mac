@@ -37,7 +37,7 @@ enum WindowSnapshotCapture {
                 }
             }
             return await processImage {
-                guard let image, PreviewImageValidation.hasVisiblePixels(image) else { return nil }
+                guard let image, PreviewImageValidation.hasUsableImage(image,requestedSize:CGSize(width:configuration.width,height:configuration.height)) else { return nil }
                 return image
             }
         }
@@ -47,9 +47,9 @@ enum WindowSnapshotCapture {
                 continuation.resume(returning:error == nil ? sample : nil)
             }
         }
-        return await processImage { sample.flatMap(imageFromSampleBuffer) }
+        return await processImage { sample.flatMap { imageFromSampleBuffer($0,requestedSize:CGSize(width:configuration.width,height:configuration.height)) } }
     }
-    static func imageFromSampleBuffer(_ sample: CMSampleBuffer) -> CGImage? {
+    static func imageFromSampleBuffer(_ sample: CMSampleBuffer, requestedSize: CGSize? = nil) -> CGImage? {
         guard CMSampleBufferIsValid(sample), CMSampleBufferDataIsReady(sample),
               let pixels = CMSampleBufferGetImageBuffer(sample),
               CVPixelBufferGetWidth(pixels) > 0, CVPixelBufferGetHeight(pixels) > 0 else { return nil }
@@ -59,7 +59,7 @@ enum WindowSnapshotCapture {
            let raw = attachments.first?[.status] as? Int,
            raw != SCFrameStatus.complete.rawValue && raw != SCFrameStatus.started.rawValue { return nil }
         let image = CIImage(cvPixelBuffer:pixels)
-        guard let cg = imageContext.createCGImage(image,from:image.extent), PreviewImageValidation.hasVisiblePixels(cg) else { return nil }
+        guard let cg = imageContext.createCGImage(image,from:image.extent), PreviewImageValidation.hasUsableImage(cg,requestedSize:requestedSize) else { return nil }
         return cg
     }
 }
@@ -111,7 +111,7 @@ final class WindowSnapshotProvider: @unchecked Sendable {
                 let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
                 let images = captureWindows(connection(),&windowID,1,options)?.takeRetainedValue() as? [CGImage]
                 guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let image = images?.first,
-                      PreviewImageValidation.hasVisiblePixels(image), !isClippedByTransition(image,id:id) else {
+                      PreviewImageValidation.hasUsableImage(image), !isClippedByTransition(image,id:id) else {
                     continuation.resume(returning:nil); return
                 }
                 let pixels = quality.pixels(for:CGSize(width:image.width,height:image.height),scale:1)
@@ -126,7 +126,7 @@ final class WindowSnapshotProvider: @unchecked Sendable {
                 context.interpolationQuality = .high
                 context.draw(image,in:CGRect(origin:.zero,size:pixels))
                 let resized = context.makeImage()
-                continuation.resume(returning:resized.flatMap { PreviewImageValidation.hasVisiblePixels($0) ? $0 : nil })
+                continuation.resume(returning:resized)
             }
         }
     }

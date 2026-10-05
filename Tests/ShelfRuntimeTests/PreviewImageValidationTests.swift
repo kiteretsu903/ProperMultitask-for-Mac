@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import ScreenCaptureKit
 @testable import MacTaskbar
 @testable import TaskbarCore
 
@@ -15,18 +16,32 @@ import XCTest
     }
     func testTransparentImagesAreRejectedIncludingOnePixelMinimizedSurface() throws {
         for cg in [try image(),try image(width:1,height:1)] {
-            XCTAssertFalse(PreviewImageValidation.hasVisiblePixels(cg))
+            XCTAssertFalse(PreviewImageValidation.hasUsableImage(cg))
             XCTAssertNil(PreviewImageValidation.previewImage(cg,size:CGSize(width:940,height:878)))
         }
     }
-    func testSolidAndSparseContentIsAcceptedAcrossStripBoundaries() throws {
+    func testOpaqueBlackAndWhitePassButSparseAndNearlyInvisibleContentFails() throws {
         for color in [NSColor.black,.white,.gray] {
-            XCTAssertTrue(PreviewImageValidation.hasVisiblePixels(try image(color:color)))
+            XCTAssertTrue(PreviewImageValidation.hasUsableImage(try image(color:color)))
         }
-        for y in [0,63,64,128,192] {
-            let cg = try image(color:NSColor.white.withAlphaComponent(0.01),rect:CGRect(x:136,y:y,width:1,height:1))
-            XCTAssertTrue(PreviewImageValidation.hasVisiblePixels(cg),"Do not reject sparse or translucent content at row \(y)")
+        XCTAssertFalse(PreviewImageValidation.hasUsableImage(try image(color:.white,rect:CGRect(x:0,y:0,width:2,height:193))))
+        XCTAssertFalse(PreviewImageValidation.hasUsableImage(try image(color:NSColor.white.withAlphaComponent(0.04))))
+    }
+    func testFivePercentBoundaryUsesUnfilteredAlphaSamples() throws {
+        for count in [12,13] {
+            let cg = try image(width:16,height:16,color:.white,rect:CGRect(x:0,y:0,width:count,height:1))
+            XCTAssertEqual(PreviewImageValidation.hasUsableImage(cg),count == 13)
         }
+    }
+    func testDegenerateAxesFailButExplicitSmallThumbnailTargetsPass() throws {
+        for size in [(1858,2),(2,1858),(9,100),(100,9)] {
+            let cg = try image(width:size.0,height:size.1,color:.white)
+            XCTAssertFalse(PreviewImageValidation.hasUsableImage(cg))
+        }
+        XCTAssertTrue(PreviewImageValidation.hasUsableImage(try image(width:10,height:10,color:.black)))
+        let thin = try image(width:320,height:2,color:.white)
+        XCTAssertTrue(PreviewImageValidation.hasUsableImage(thin,requestedSize:CGSize(width:320,height:2)))
+        XCTAssertFalse(PreviewImageValidation.hasUsableImage(thin,requestedSize:CGSize(width:320,height:10)))
     }
     func testTransparentCaptureDoesNotReplaceValidFallbackAndOffReturnsFailure() async throws {
         let valid = try image(color:.blue), blank = try image()
@@ -55,4 +70,39 @@ import XCTest
         XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
         XCTAssertEqual(preview.cards.first?.badge.stringValue,"Preview unavailable")
     }
+    func testNativeOpaqueWindowsAcrossDisplaysSizesAndCaptureBackends() async throws {
+        guard ProcessInfo.processInfo.environment["TASKBAR_STAGE_MANAGER_NATIVE"] != nil else { throw XCTSkip("Opt-in native screenshot compatibility") }
+        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen Recording required") }
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect:CGRect(x:200,y:200,width:240,height:180),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false; window.title = "Preview validation compatibility fixture"
+        window.level = .screenSaver
+        defer { window.close() }
+        for screen in NSScreen.screens {
+            for size in [CGSize(width:80,height:60),CGSize(width:1000,height:80),CGSize(width:240,height:760)] {
+                for color in [NSColor.black,.white] {
+                    window.setContentSize(size); window.backgroundColor = color
+                    window.setFrameOrigin(CGPoint(x:screen.visibleFrame.midX-window.frame.width/2,y:screen.visibleFrame.midY-window.frame.height/2))
+                    window.orderFrontRegardless(); window.displayIfNeeded()
+                    try await Task.sleep(for:.milliseconds(120))
+                    let id = WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(window.windowNumber))
+                    let content = try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)
+                    let sc = try XCTUnwrap(content.windows.first { $0.windowID == id.windowID })
+                    var backends = [WindowSnapshotBackend.sampleBuffer]
+                    if #available(macOS 26.0, *) { backends.append(.screenshot) }
+                    for backend in backends {
+                        let config = SCStreamConfiguration()
+                        let pixels = PreviewCaptureQuality.thumbnail.pixels(for:window.frame.size,scale:screen.backingScaleFactor)
+                        config.width = Int(pixels.width); config.height = Int(pixels.height)
+                        config.pixelFormat = kCVPixelFormatType_32BGRA; config.showsCursor = false
+                        let captured = await WindowSnapshotCapture.capture(window:sc,configuration:config,backend:backend)
+                        XCTAssertNotNil(captured,"\(screen.localizedName) \(size) \(backend) opaque \(color)")
+                    }
+                    let privateCapture = await WindowSnapshotProvider.shared.capture(id,quality:.thumbnail)
+                    XCTAssertNotNil(privateCapture,"Private opaque capture \(screen.localizedName) \(size)")
+                }
+            }
+        }
+    }
+
 }

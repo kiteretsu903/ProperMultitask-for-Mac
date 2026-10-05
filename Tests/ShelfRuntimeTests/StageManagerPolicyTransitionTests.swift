@@ -60,11 +60,11 @@ import XCTest
     }
 
     func testSameCardsShouldDiscardUnguardedPixelsAfterEnabling() async throws {
-        let fixture=StageManagerPreviewTests(), bad=try fixture.image(coverage:0.01)
+        let fixture=StageManagerPreviewTests(), bad=try fixture.image()
         let item=fixture.tracked(), preview=PreviewController(), helper=PreviewReadinessTests()
         var enabled=false
         let service=SnapshotService(captureImage:{ _ in bad },permission:{true},
-            serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{enabled})
+            serverSize:{ _ in CGSize(width:80,height:60) },stageManagerEnabled:{enabled})
         defer { preview.hide(animated:false) }
         service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         try helper.show(preview,[item],service)

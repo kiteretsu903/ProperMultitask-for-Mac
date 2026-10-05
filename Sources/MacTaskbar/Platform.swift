@@ -1243,15 +1243,11 @@ final class WindowService {
                     if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
                     else if let captureImage { image = await captureImage(request.id) }
                     else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
-                    if normalBefore, let candidate=image {
-                        let cg=candidate.cgImage(forProposedRect:nil,context:nil,hints:nil)
-                        let usable=await WindowSnapshotCapture.processImage {
-                            guard let cg, StageManagerPreviewGuard.isUsable(cg) else { return nil }; return cg
-                        }
+                    if normalBefore, image != nil {
                         // A window can enter the sidebar while the capture is in
                         // flight. Check geometry again before publishing pixels.
                         let normalGeometry=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
-                        approved=usable != nil && normalGeometry
+                        approved=normalGeometry
                         if guarded && !approved { image=nil; rejected=true }
                     }
                 }
