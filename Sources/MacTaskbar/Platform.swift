@@ -1234,7 +1234,7 @@ final class WindowService {
                 let guarded = protectionActive, focusRevision = focusRevisions[request.id] ?? 0
                 var image: NSImage?, rejected = false, approved = false
                 let normalBefore: Bool
-                if let size=windowSizes[request.id] {
+                if stageManagerProtection, let size=windowSizes[request.id] {
                     normalBefore=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:size)
                 } else { normalBefore=false }
                 if guarded && !normalBefore {

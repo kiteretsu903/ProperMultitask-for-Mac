@@ -36,8 +36,21 @@ import ScreenCaptureKit
         let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in geometryCalls += 1; return CGSize(width:20,height:20) },stageManagerEnabled:{true})
         service.updateWindowStates([tracked()])
         let result=await service.capture(identity,fresh:true)
-        XCTAssertTrue(result === good); XCTAssertEqual(geometryCalls,1)
+        XCTAssertTrue(result === good); XCTAssertEqual(geometryCalls,0)
         XCTAssertTrue(service.cached(identity) === good)
+    }
+    func testDisabledCaptureCannotBeInheritedAsVerifiedOnActivation() async throws {
+        for fullSize in [false,true] {
+            let good=try image(); var geometryCalls=0
+            let service=SnapshotService(captureImage:{ _ in good },permission:{true},serverSize:{ _ in
+                geometryCalls += 1; return CGSize(width:800,height:600)
+            },stageManagerEnabled:{true})
+            service.updateWindowStates([tracked()])
+            let result=await service.capture(identity,fresh:true,fullSize:fullSize)
+            XCTAssertTrue(result === good); XCTAssertEqual(geometryCalls,0)
+            service.stageManagerProtection=true
+            XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,0)
+        }
     }
     func testOrdinaryVerifiedPreviewsSurviveSystemActivationWithoutRefocusing() async throws {
         for fullSize in [false,true] {
@@ -286,6 +299,14 @@ import ScreenCaptureKit
         try await Task.sleep(for:.milliseconds(240))
         let id=WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(window.windowNumber))
         var record=tracked(id); record.frame=window.frame
+        var disabledReads=0
+        let disabled=SnapshotService(serverSize:{ _ in disabledReads += 1; return nil },stageManagerEnabled:{true})
+        disabled.updateWindowStates([record])
+        for fullSize in [false,true] {
+            let ordinary=await disabled.capture(id,fresh:true,fullSize:fullSize)
+            XCTAssertNotNil(ordinary)
+        }
+        XCTAssertEqual(disabledReads,0,"Disabled protection must not query geometry for native captures")
         var shrink=false, missingGeometry=false, missingAfterCapture=false, geometryReads=0, systemEnabled=false
         var geometryOverride:CGSize?
         let service=SnapshotService(serverSize:{ id in
