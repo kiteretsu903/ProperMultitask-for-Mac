@@ -45,20 +45,37 @@ actor ApplicationIndex {
                 if Task.isCancelled { return last }
                 if url.pathExtension.lowercased() == "app" {
                     iterator.skipDescendants()
-                    guard let bundle = Bundle(url: url.resolvingSymlinksInPath()), let executable = bundle.executableURL,
-                          fm.isExecutableFile(atPath: executable.path),
-                          (bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? NSNumber)?.boolValue != true else { continue }
                     let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+                    // Bundle caches even incomplete installations by path. Read
+                    // current metadata so later scans can see a completed copy
+                    // or an app update without restarting the process.
+                    let wrapped = canonical.appendingPathComponent("WrappedBundle")
+                    let payload = fm.fileExists(atPath:wrapped.path) ? wrapped.resolvingSymlinksInPath() : canonical
+                    let contents = payload.appendingPathComponent("Contents")
+                    let structured = fm.fileExists(atPath:contents.path)
+                    let known = last.contains { $0.url == canonical || $0.alternatives.contains(canonical) }
+                    let metadataRoot = structured ? contents : payload
+                    let platformInfo = metadataRoot.appendingPathComponent("Info-macos.plist")
+                    let infoURL = fm.fileExists(atPath:platformInfo.path) ? platformInfo : metadataRoot.appendingPathComponent("Info.plist")
+                    // This URL-based API reads fresh metadata and retains
+                    // CoreFoundation's platform-qualified key resolution.
+                    guard let data = try? Data(contentsOf:infoURL),
+                          let raw = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any], !raw.isEmpty,
+                          let info = CFBundleCopyInfoDictionaryForURL(payload as CFURL) as? [String:Any],
+                          !Set(raw.keys).isDisjoint(with:info.keys) else {
+                        if known { failed = true }; continue
+                    }
+                    guard (info["LSBackgroundOnly"] as? NSNumber)?.boolValue != true else { continue }
+                    let executableName = (info["CFBundleExecutable"] as? String) ?? (info["NSExecutable"] as? String) ?? payload.deletingPathExtension().lastPathComponent
+                    let locations = [contents.appendingPathComponent("MacOS"),payload,contents]
+                    guard !executableName.isEmpty, locations.contains(where:{ fm.isExecutableFile(atPath:$0.appendingPathComponent(executableName).path) }) else { if known { failed = true }; continue }
                     // New ID-less bundles use an absolute canonical file URL, prefixed to avoid bundle-ID collisions.
-                    let id = bundle.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "path:"+canonical.absoluteString
-                    let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? url.deletingPathExtension().lastPathComponent
+                    let id = (info["CFBundleIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "path:"+canonical.absoluteString
+                    let localized = Self.localizedInfo(resources:structured ? contents.appendingPathComponent("Resources") : payload,info:info)
+                    let name = Self.nameValue("CFBundleDisplayName",localized:localized,info:info) ?? Self.nameValue("CFBundleName",localized:localized,info:info) ?? url.deletingPathExtension().lastPathComponent
                     let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-                    let revision = "\(modified):\(bundle.object(forInfoDictionaryKey: "CFBundleVersion") ?? "")"
-                    // Bundle caches Info.plist by path, including after an app
-                    // updates in place. Reset must use its current metadata.
-                    let currentInfo = (try? Data(contentsOf:canonical.appendingPathComponent("Contents/Info.plist")))
-                        .flatMap { try? PropertyListSerialization.propertyList(from:$0,format:nil) as? [String:Any] }
-                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),currentInfo?["LSApplicationCategoryType"] as? String))
+                    let revision = "\(modified):\(info["CFBundleVersion"] ?? "")"
+                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),info["LSApplicationCategoryType"] as? String))
                 } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
             }
         }
@@ -74,6 +91,35 @@ actor ApplicationIndex {
         lastScanComplete = true
         return result
     }
+    private static func nameValue(_ key: String, localized: [String:Any], info: [String:Any]) -> String? {
+        (localized[key+"-macos"] as? String) ?? (localized[key] as? String) ?? (info[key] as? String)
+    }
+    private static func localizedInfo(resources: URL, info: [String:Any]) -> [String:Any] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at:resources,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? []
+        let languages = folders.filter { $0.pathExtension == "lproj" }.map { $0.deletingPathExtension().lastPathComponent }
+        func preferred(_ available: [String]) -> [String] {
+            var values = available.sorted()
+            if let development = info["CFBundleDevelopmentRegion"] as? String, let index = values.firstIndex(of:development) {
+                values.remove(at:index); values.insert(development,at:0)
+            }
+            return Bundle.preferredLocalizations(from:values)
+        }
+        func dictionary(_ url: URL) -> [String:Any]? {
+            guard let data = try? Data(contentsOf:url) else { return nil }
+            return (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any]
+        }
+        for language in preferred(languages) {
+            if let localized = dictionary(resources.appendingPathComponent(language+".lproj/InfoPlist.strings")) { return localized }
+        }
+        if let table = dictionary(resources.appendingPathComponent("InfoPlist.loctable")) {
+            let languages = table.compactMap { $0.value is [String:Any] ? $0.key : nil }
+            for language in preferred(languages) {
+                if let localized = table[language] as? [String:Any] { return localized }
+            }
+        }
+        return dictionary(resources.appendingPathComponent("InfoPlist.strings")) ?? [:]
+    }
+
 }
 
 /// All catalogue artwork stays resident; two workers feed a bounded preparation queue.

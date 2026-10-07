@@ -31,6 +31,142 @@ final class ShelfCleanupTests: XCTestCase {
         XCTAssertTrue(empty.isEmpty);XCTAssertTrue(emptyComplete)
         let cached = await index.cached();XCTAssertTrue(cached.isEmpty)
     }
+    func testRescanDiscoversInstallationCompletedAfterIncompleteBundleWasRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory.appendingPathComponent("Installing.app/Contents/MacOS"),withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let incomplete = await index.scan()
+        XCTAssertTrue(incomplete.isEmpty)
+        _ = try fixture(directory,"Installing",id:"test.finished-install")
+        let completed = await index.scan()
+        XCTAssertEqual(completed.map(\.id),["test.finished-install"])
+        let cached = await index.cached()
+        XCTAssertEqual(cached,completed)
+    }
+    func testRescanUsesUpdatedIdentityNameVersionAndCategoryAtSamePath() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let app = try fixture(directory,"Updated",id:"test.previous-id")
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let original = await index.scan()
+        XCTAssertEqual(original.first?.id,"test.previous-id")
+        let info = ["CFBundleIdentifier":"test.current-id","CFBundleDisplayName":"Current Name","CFBundlePackageType":"APPL","CFBundleExecutable":"main","CFBundleVersion":"2","LSApplicationCategoryType":"public.app-category.photography"]
+        try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:app.appendingPathComponent("Contents/Info.plist"),options:.atomic)
+        let updated = await index.scan()
+        XCTAssertEqual(updated.first?.id,"test.current-id")
+        XCTAssertEqual(updated.first?.name,"Current Name")
+        XCTAssertTrue(updated.first?.revision.hasSuffix(":2") == true)
+        XCTAssertEqual(updated.first?.category,"public.app-category.photography")
+        XCTAssertTrue(updated.first?.keys.contains(ShelfSearch.normalize("Current Name")) == true)
+    }
+    func testRescanReadsUpdatedLocalizedNameAndKeepsPlatformBackgroundFilter() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let app = try fixture(directory,"Localized",id:"test.localized")
+        let strings = app.appendingPathComponent("Contents/Resources/en.lproj/InfoPlist.strings")
+        try FileManager.default.createDirectory(at:strings.deletingLastPathComponent(),withIntermediateDirectories:true)
+        func writeName(_ name: String) throws {
+            try PropertyListSerialization.data(fromPropertyList:["CFBundleName":name],format:.xml,options:0).write(to:strings,options:.atomic)
+        }
+        try writeName("Localized First")
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let first = await index.scan(); XCTAssertEqual(first.first?.name,"Localized First")
+        try writeName("Localized Second")
+        let second = await index.scan(); XCTAssertEqual(second.first?.name,"Localized Second")
+        XCTAssertTrue(second.first?.keys.contains(ShelfSearch.normalize("Localized Second")) == true)
+        let background = try fixture(directory,"Background",id:"test.background")
+        let info: [String:Any] = ["CFBundleIdentifier":"test.background","CFBundleExecutable":"main","LSBackgroundOnly":false,"LSBackgroundOnly-macos":true]
+        try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:background.appendingPathComponent("Contents/Info.plist"))
+        let filtered = await index.scan(); XCTAssertEqual(filtered.map(\.id),["test.localized"])
+    }
+    func testIncompleteUpdateDoesNotConfirmRemovalOfKnownApp() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let app = try fixture(directory,"main",id:"test.updating")
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let original = await index.scan()
+        try Data("incomplete plist".utf8).write(to:app.appendingPathComponent("Contents/Info.plist"))
+        let interrupted = await index.scan(), interruptedComplete = await index.lastScanComplete
+        XCTAssertEqual(interrupted,original); XCTAssertFalse(interruptedComplete)
+        _ = try fixture(directory,"main",id:"test.updating")
+        try FileManager.default.removeItem(at:app.appendingPathComponent("Contents/MacOS/main"))
+        let missingExecutable = await index.scan(), executableComplete = await index.lastScanComplete
+        XCTAssertEqual(missingExecutable,original); XCTAssertFalse(executableComplete)
+        _ = try fixture(directory,"main",id:"test.updating")
+        let restored = await index.scan(), restoredComplete = await index.lastScanComplete
+        XCTAssertEqual(restored.map(\.id),["test.updating"]); XCTAssertTrue(restoredComplete)
+    }
+    func testWrappedAppRetainsOuterLaunchURLAndFreshLocalizedTable() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let outer = directory.appendingPathComponent("Wrapped.app")
+        let inner = try fixture(outer.appendingPathComponent("Wrapper"),"Payload",id:"test.wrapped")
+        try FileManager.default.createSymbolicLink(at:outer.appendingPathComponent("WrappedBundle"),withDestinationURL:inner)
+        let table = inner.appendingPathComponent("Contents/Resources/InfoPlist.loctable")
+        try FileManager.default.createDirectory(at:table.deletingLastPathComponent(),withIntermediateDirectories:true)
+        func writeName(_ name: String) throws {
+            try PropertyListSerialization.data(fromPropertyList:["en":["CFBundleDisplayName":name]],format:.binary,options:0).write(to:table,options:.atomic)
+        }
+        try writeName("Wrapped First")
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let first = await index.scan()
+        XCTAssertEqual(first.map(\.id),["test.wrapped"])
+        XCTAssertEqual(first.first?.url,outer.standardizedFileURL)
+        XCTAssertEqual(first.first?.name,"Wrapped First")
+        try writeName("Wrapped Second")
+        let second = await index.scan(), complete = await index.lastScanComplete
+        XCTAssertEqual(second.first?.name,"Wrapped Second"); XCTAssertTrue(complete)
+    }
+    func testPlatformPlistAndFlatExecutableRemainDiscoverable() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let app = try fixture(directory,"Qualified",id:"test.qualified")
+        try FileManager.default.moveItem(at:app.appendingPathComponent("Contents/Info.plist"),to:app.appendingPathComponent("Contents/Info-macos.plist"))
+        let flat = directory.appendingPathComponent("Flat.app")
+        try FileManager.default.createDirectory(at:flat,withIntermediateDirectories:true)
+        try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"test.flat","CFBundleExecutable":"main"],format:.xml,options:0).write(to:flat.appendingPathComponent("Info.plist"))
+        try Data("fixture never execute".utf8).write(to:flat.appendingPathComponent("main"))
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:flat.appendingPathComponent("main").path)
+        let strings = flat.appendingPathComponent("en.lproj/InfoPlist.strings")
+        try FileManager.default.createDirectory(at:strings.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try PropertyListSerialization.data(fromPropertyList:["CFBundleDisplayName":"Flat Localized"],format:.xml,options:0).write(to:strings)
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let result = await index.scan()
+        XCTAssertEqual(Set(result.map(\.id)),["test.qualified","test.flat"])
+        XCTAssertEqual(result.first { $0.id == "test.flat" }?.name,"Flat Localized")
+    }
+    @MainActor func testOpenPanelDiscoversCompletedInstallationOnPeriodicScan() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        _ = try fixture(directory,"Existing",id:"test.existing")
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        portal.switchBrowseMode(.list)
+        let incomplete = directory.appendingPathComponent("Newly Installed.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at:incomplete,withIntermediateDirectories:true)
+        // Let the real periodic scan encounter the incomplete app first.
+        try await Task.sleep(for:.seconds(5))
+        XCTAssertFalse(portal.categoryApplications.contains { $0.id == "test.new-install" })
+        _ = try fixture(directory,"Newly Installed",id:"test.new-install")
+        for _ in 0..<700 where portal.canvas?.items.contains(where:{ $0.id == "test.new-install" }) != true {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        XCTAssertTrue(portal.panel?.isVisible == true)
+        XCTAssertTrue(portal.canvas?.items.contains { $0.id == "test.new-install" } == true)
+        try await portal.stop()
+    }
     @MainActor func testConfirmedCleanupFillsGapsWithoutChangingSurvivorPages() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -65,7 +201,7 @@ final class ShelfCleanupTests: XCTestCase {
         XCTAssertEqual(saved,portal.persistenceState.layout)
         try await portal.stop()
     }
-    @MainActor func testExistingSavedGapIsRepairedAndPersistedAfterConfirmedScan() async throws {
+    @MainActor func testUnchangedCataloguePreservesSavedGapsAndPages() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
@@ -77,13 +213,12 @@ final class ShelfCleanupTests: XCTestCase {
         try JSONEncoder().encode(tree).write(to:url)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
         portal.start()
-        for _ in 0..<200 where portal.persistenceState.accepted == 0 { try await Task.sleep(nanoseconds:10_000_000) }
+        for _ in 0..<200 where portal.categoryApplications.count != 3 { try await Task.sleep(nanoseconds:10_000_000) }
+        XCTAssertEqual(portal.categoryApplications.count,3)
         await portal.drainSaves()
         let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url))
-        XCTAssertEqual(saved.root,tree.root)
-        XCTAssertEqual(saved.positions?["b"],.init(page:0,column:1,row:0))
-        XCTAssertEqual(saved.positions?["c"],tree.positions?["c"])
-        XCTAssertEqual(portal.persistenceState.accepted,1)
+        XCTAssertEqual(saved,tree)
+        XCTAssertEqual(portal.persistenceState.accepted,0)
         try await portal.stop()
     }
     @MainActor func testFailedScanPreservesUnavailableMembershipAndPositions() async throws {
