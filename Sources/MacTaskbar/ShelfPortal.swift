@@ -55,6 +55,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var browsePreferencesURL: URL { directory.appendingPathComponent("shelf-browse.json") }
     private var apps: [String:ShelfApplication] = [:]
     private var deferredCatalogue: (values:[ShelfApplication],preset:Bool,confirmed:Bool)?
+    private var catalogueAdmissionOrder: [String] = []
     private var deferredArtwork = Set<ArtworkQueue.Key>()
     private var layout = ShelfArrangement() { didSet { browsingSnapshot = nil } }
     private var browsingSnapshot: (tree: ShelfArrangement,index: ShelfArrangementIndex,columns: Int,rows: Int)?
@@ -260,7 +261,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         rescanWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.4,execute: work)
     }
-    func applyCatalogue(_ values: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
+    func applyCatalogue(_ incoming: [ShelfApplication], applyPreset: Bool = false, confirmed: Bool = false) {
+        let current = Dictionary(incoming.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+        if confirmed {
+            catalogueAdmissionOrder = catalogueAdmissionOrder.filter { current[$0] != nil }
+            let seen = Set(catalogueAdmissionOrder)
+            catalogueAdmissionOrder += incoming.map(\.id).filter { !seen.contains($0) }
+        }
+        let seen = Set(catalogueAdmissionOrder)
+        let values = catalogueAdmissionOrder.compactMap { current[$0] } + incoming.filter { !seen.contains($0.id) }
         if intent.drag != nil || presentationAnimating || pagePlayback != nil || canvas?.closingFolder == true || categoryBusy {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
@@ -271,12 +280,23 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Preserve page membership before filling gaps within each page.
             // Removing an app must not pull items across subsequent pages.
             if cleaned.root != layout.root {
-                let grid = ShelfGrid(spans:layout.root.map { layout.folders[$0]?.size.span ?? 1 },columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows,anchors:layout.root.map { layout.positions?[$0] })
+                let pending = Set(layout.pendingApplications ?? [])
+                let existingIDs = layout.root.filter { !pending.contains($0) }
+                let grid = ShelfGrid(spans:existingIDs.map { layout.folders[$0]?.size.span ?? 1 },columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows,anchors:existingIDs.map { layout.positions?[$0] })
                 let retained = Set(cleaned.root)
-                cleaned.positions = Dictionary(uniqueKeysWithValues:zip(layout.root,grid.placements).filter { retained.contains($0.0) }.map { ($0.0,$0.1.position) })
+                cleaned.positions = Dictionary(uniqueKeysWithValues:zip(existingIDs,grid.placements).filter { retained.contains($0.0) }.map { ($0.0,$0.1.position) })
+                var existing = cleaned
+                existing.root.removeAll { pending.contains($0) }
+                cleaned.positions = existing.fillingRootGaps(columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows).positions
             }
-            if cleaned.root != layout.root {
-                cleaned = cleaned.fillingRootGaps(columns:canvas?.rootGridColumns ?? configuration.columns,rows:canvas?.rootGridRows ?? configuration.rows)
+            if layout.applePresetVersion != nil {
+                if let canvas {
+                    cleaned = cleaned.admittingApplications(values.map(\.id),columns:canvas.rootGridColumns,rows:canvas.rootGridRows)
+                } else {
+                    // Record discovery order before the panel exists; its actual
+                    // display-clamped grid establishes anchors on the next scan.
+                    cleaned = cleaned.recordingApplications(values.map(\.id))
+                }
             }
             if cleaned != layout {
                 layout = cleaned; sequence &+= 1; organizationChanged = true
@@ -330,7 +350,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let columns = canvas?.rootGridColumns ?? configuration.columns, rows = canvas?.rootGridRows ?? configuration.rows
         if let browsingSnapshot, browsingSnapshot.columns == columns, browsingSnapshot.rows == rows { return browsingSnapshot.tree }
-        var tree = layout.browsing(appending: catalogue.map(\.id))
+        var tree = layout.admittingApplications(catalogue.map(\.id),columns:columns,rows:rows)
         // Resolve the full Home grid before filtering. Hidden items reserve their
         // original cells, so a visible drag uses the same coordinates as its commit.
         let grid = ShelfGrid(spans:tree.root.map { tree.folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:tree.root.map { tree.positions?[$0] })
@@ -1758,6 +1778,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.lifecycle != .stopped else { return }
         categoryCatalogueReady = false
         deferredCatalogue = nil; scanAgain = false
+        catalogueAdmissionOrder.removeAll()
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()

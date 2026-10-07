@@ -32,11 +32,20 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
     public var folders: [String: ShelfFolder]
     public var applePresetVersion: Int?
     public var positions: [String: ShelfGrid.Position]?
+    /// Discovered before a Home grid exists; keep their arrival order in root
+    /// while waiting to place them into that grid's earliest free cells.
+    public var pendingApplications: [String]?
     /// Legacy metadata retained for JSON compatibility; pages now flow continuously.
     public var pageBreakBefore: String?
     public init(root: [String] = [], folders: [String: ShelfFolder] = [:]) { self.root = root; self.folders = folders }
     public func validate() throws {
         guard version == 1 else { throw ShelfDataError.invalid("Unsupported App Shelf layout version. Original file preserved; organization is disabled.") }
+        if let pendingApplications {
+            guard Set(pendingApplications).count == pendingApplications.count,
+                  pendingApplications.allSatisfy({ root.contains($0) && folders[$0] == nil }) else {
+                throw ShelfDataError.invalid("Invalid pending application placement. Original layout preserved.")
+            }
+        }
         var active = Set<String>()
         for id in root {
             guard !id.isEmpty, active.insert(id).inserted else { throw ShelfDataError.invalid("Duplicate or empty root identity. Original layout preserved.") }
@@ -75,6 +84,7 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         }
         next.root = root.filter { folders[$0] != nil ? next.folders[$0] != nil : installed.contains($0) }
         next.positions = positions.map { saved in saved.filter { next.root.contains($0.key) } }
+        next.pendingApplications = pendingApplications.map { $0.filter { next.root.contains($0) } }
         return next
     }
     public enum Change: Equatable, Sendable {
@@ -152,6 +162,7 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         // A manual root edit takes over page placement; renaming and in-folder edits keep the preset break.
         if next.root != root { next.pageBreakBefore = nil }
         next.positions = next.positions.map { $0.filter { next.root.contains($0.key) } }
+        next.pendingApplications = next.pendingApplications.map { $0.filter { next.root.contains($0) && next.positions?[$0] == nil } }
         try next.validate()
         func applications(_ tree: Self) -> Set<String> {
             Set(tree.root.flatMap { tree.folders[$0]?.apps ?? [$0] })

@@ -167,6 +167,185 @@ final class ShelfCleanupTests: XCTestCase {
         XCTAssertTrue(portal.canvas?.items.contains { $0.id == "test.new-install" } == true)
         try await portal.stop()
     }
+    @MainActor func testOpenHomeKeepsSequentialInstallPositionsThroughReopenAndRestart() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        _ = try fixture(directory,"Existing",id:"test.existing")
+        _ = try fixture(directory,"Later Page",id:"test.later")
+        var tree = ShelfArrangement(root:["test.existing","test.later"])
+        tree.applePresetVersion = 1
+        tree.positions = ["test.existing":.init(page:0,column:0,row:0),"test.later":.init(page:2,column:0,row:0)]
+        let url = directory.appendingPathComponent("launcher-layout.json")
+        try JSONEncoder().encode(tree).write(to:url)
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertTrue(portal.categoryControlsReady)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        XCTAssertEqual(portal.canvas?.browseMode,.custom)
+        _ = try fixture(directory,"Zulu Photo",id:"test.photo")
+        for _ in 0..<700 where portal.persistenceState.layout.positions?["test.photo"] == nil { try await Task.sleep(for:.milliseconds(10)) }
+        let photo = try XCTUnwrap(portal.persistenceState.layout.positions?["test.photo"])
+        XCTAssertEqual(photo,.init(page:0,column:1,row:0))
+        XCTAssertEqual(portal.canvas?.rootPositions["test.photo"],photo)
+        _ = try fixture(directory,"Alpha Art",id:"test.art")
+        for _ in 0..<700 where portal.persistenceState.layout.positions?["test.art"] == nil { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertTrue(portal.panel?.isVisible == true)
+        XCTAssertEqual(portal.categoryApplications.first?.id,"test.art","Catalogue is deliberately alphabetical")
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.photo"],photo)
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.art"],.init(page:0,column:2,row:0))
+        XCTAssertEqual(portal.canvas?.rootPositions["test.photo"],photo)
+        XCTAssertEqual(portal.canvas?.rootPositions["test.art"],.init(page:0,column:2,row:0))
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.later"],tree.positions?["test.later"])
+        await portal.drainSaves()
+        let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url))
+        XCTAssertEqual(saved,portal.persistenceState.layout)
+        portal.toggle(at:anchor,on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        portal.toggle(at:anchor,on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        XCTAssertEqual(portal.canvas?.rootPositions["test.photo"],photo)
+        try await portal.stop()
+        let restarted = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        restarted.start()
+        for _ in 0..<200 where !restarted.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertEqual(restarted.persistenceState.layout,saved)
+        XCTAssertEqual(restarted.persistenceState.accepted,0,"Unchanged startup does not write the layout again")
+        restarted.toggle(at:anchor,on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        XCTAssertEqual(restarted.canvas?.rootPositions["test.photo"],photo)
+        XCTAssertEqual(restarted.canvas?.rootPositions["test.art"],.init(page:0,column:2,row:0))
+        try await restarted.stop()
+    }
+    @MainActor func testIncompleteCatalogueDoesNotPersistNewPositions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        _ = try fixture(directory,"Existing",id:"test.existing")
+        var tree = ShelfArrangement(root:["test.existing"]); tree.applePresetVersion = 1
+        tree.positions = ["test.existing":.init(page:0,column:0,row:0)]
+        let url = directory.appendingPathComponent("launcher-layout.json")
+        try JSONEncoder().encode(tree).write(to:url)
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        let original = portal.categoryApplications
+        let app = ShelfApplication(id:"test.new",name:"New",url:directory.appendingPathComponent("New.app"),alternatives:[],revision:"1",keys:["new"])
+        portal.applyCatalogue(original+[app],confirmed:false)
+        XCTAssertEqual(portal.persistenceState.layout,tree)
+        XCTAssertEqual(portal.persistenceState.accepted,0)
+        portal.applyCatalogue(original+[app],confirmed:true)
+        await portal.drainSaves()
+        XCTAssertEqual(portal.persistenceState.layout.root,["test.existing","test.new"])
+        XCTAssertNil(portal.persistenceState.layout.positions?["test.new"],"No anchor before the actual panel geometry exists")
+        XCTAssertEqual(portal.persistenceState.layout.pendingApplications,["test.new"])
+        XCTAssertEqual(portal.persistenceState.accepted,1)
+        XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),portal.persistenceState.layout)
+        try await portal.stop()
+    }
+    @MainActor func testStartupAdmissionUsesActualCompactHomeGrid() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let ids = (0..<40).map { "old:\($0)" }
+        for id in ids { _ = try fixture(directory,id,id:id) }
+        _ = try fixture(directory,"New",id:"test.new")
+        var tree = ShelfArrangement(root:ids); tree.applePresetVersion = 1
+        let url = directory.appendingPathComponent("launcher-layout.json")
+        try JSONEncoder().encode(tree).write(to:url)
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        portal.configure(.init(columns:8,rows:5,height:570),alignment:.center)
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertEqual(portal.persistenceState.layout.root,ids+["test.new"])
+        XCTAssertNil(portal.persistenceState.layout.positions)
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
+        for _ in 0..<700 where portal.persistenceState.layout.positions?["test.new"] == nil { try await Task.sleep(for:.milliseconds(10)) }
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertEqual(canvas.rootGridRows,4)
+        let expected = ShelfGrid(spans:Array(repeating:1,count:40),columns:canvas.rootGridColumns,rows:canvas.rootGridRows)
+        for (id,placement) in zip(ids,expected.placements) {
+            XCTAssertEqual(portal.persistenceState.layout.positions?[id],placement.position)
+            XCTAssertEqual(canvas.rootPositions[id],placement.position)
+        }
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.new"],.init(page:1,column:0,row:1))
+        await portal.drainSaves()
+        XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),portal.persistenceState.layout)
+        try await portal.stop()
+    }
+    @MainActor func testDeferredScansKeepDiscoveryOrderDuringDrag() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        _ = try fixture(directory,"Existing",id:"test.existing")
+        var tree = ShelfArrangement(root:["test.existing"]); tree.applePresetVersion = 1
+        tree.positions = ["test.existing":.init(page:0,column:0,row:0)]
+        try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
+        try await Task.sleep(for:.milliseconds(800))
+        let canvas = try XCTUnwrap(portal.canvas)
+        let nonce = canvas.beginDrag?("test.existing")
+        XCTAssertNotNil(nonce)
+        let original = portal.categoryApplications
+        let photo = ShelfApplication(id:"test.photo",name:"Zulu Photo",url:directory.appendingPathComponent("Photo.app"),alternatives:[],revision:"1",keys:["photo"])
+        let art = ShelfApplication(id:"test.art",name:"Alpha Art",url:directory.appendingPathComponent("Art.app"),alternatives:[],revision:"1",keys:["art"])
+        portal.applyCatalogue(original+[photo],confirmed:true)
+        portal.applyCatalogue(original+[photo],confirmed:false)
+        XCTAssertEqual(portal.persistenceState.layout,tree)
+        canvas.endDrag?()
+        try await Task.sleep(for:.milliseconds(100))
+        portal.applyCatalogue([art]+original+[photo],confirmed:true)
+        for _ in 0..<200 where portal.persistenceState.layout.positions?[art.id] == nil { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertEqual(portal.persistenceState.layout.positions?[photo.id],.init(page:0,column:1,row:0))
+        XCTAssertEqual(portal.persistenceState.layout.positions?[art.id],.init(page:0,column:2,row:0))
+        XCTAssertEqual(canvas.rootPositions[photo.id],.init(page:0,column:1,row:0))
+        await portal.drainSaves()
+        try await portal.stop()
+    }
+    @MainActor func testPendingLegacyAppUsesFirstHoleInProjectionAndRemovalCleanup() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let ids = (0..<25).map { "old:\($0)" }
+        var fixtures: [URL] = []
+        for id in ids { fixtures.append(try fixture(directory,id,id:id)) }
+        _ = try fixture(directory,"Child",id:"child")
+        _ = try fixture(directory,"New",id:"new")
+        var tree = ShelfArrangement(root:ids+["folder:f"],folders:["folder:f":.init(name:"F",apps:["child"],size:.nine)])
+        tree.applePresetVersion = 1
+        tree = tree.recordingApplications(["new"])
+        try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let portal = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:index)
+        portal.configure(.init(columns:8,rows:5,height:570),alignment:.center)
+        portal.start()
+        for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
+        XCTAssertEqual(portal.canvas?.rootPositions["new"],.init(page:0,column:1,row:3),"First projection must resolve pending placement before any new scan")
+        try FileManager.default.removeItem(at:fixtures[0])
+        let scanned = await index.scan()
+        portal.applyCatalogue(scanned,confirmed:true)
+        for _ in 0..<200 where portal.persistenceState.layout.pendingApplications != nil { try await Task.sleep(for:.milliseconds(10)) }
+        XCTAssertEqual(portal.persistenceState.layout.positions?["new"],.init(page:0,column:0,row:3))
+        XCTAssertEqual(portal.canvas?.rootPositions["new"],.init(page:0,column:0,row:3))
+        XCTAssertEqual(portal.persistenceState.layout.positions?["folder:f"],.init(page:1,column:0,row:0))
+        await portal.drainSaves()
+        try await portal.stop()
+    }
     @MainActor func testConfirmedCleanupFillsGapsWithoutChangingSurvivorPages() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

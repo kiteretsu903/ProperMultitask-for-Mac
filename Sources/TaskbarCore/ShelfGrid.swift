@@ -216,6 +216,28 @@ extension ShelfGrid {
 }
 
 extension ShelfArrangement {
+    public func recordingApplications(_ ids: [String]) -> Self {
+        var next = browsing(appending:ids)
+        let known = Set(root)
+        let added = next.root.filter { !known.contains($0) }
+        if !added.isEmpty { next.pendingApplications = (pendingApplications ?? []) + added }
+        return next
+    }
+    /// Freeze existing cells before admitting newly discovered apps. Later
+    /// discoveries and catalogue name changes cannot reshuffle these positions.
+    public func admittingApplications(_ ids: [String], columns: Int, rows: Int) -> Self {
+        var next = recordingApplications(ids)
+        guard next.root != root || !(next.pendingApplications ?? []).isEmpty else { return self }
+        let pending = Set(next.pendingApplications ?? [])
+        let existingIDs = next.root.filter { !pending.contains($0) }
+        let existing = ShelfGrid(spans:existingIDs.map { folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:existingIDs.map { positions?[$0] })
+        next.positions = Dictionary(uniqueKeysWithValues:zip(existingIDs,existing.placements.map(\.position)))
+        let admitted = ShelfGrid(spans:next.root.map { next.folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:next.root.map { next.positions?[$0] })
+        next.positions = Dictionary(uniqueKeysWithValues:zip(next.root,admitted.placements.map(\.position)))
+        next.pendingApplications = nil
+        return next
+    }
+
     public func fillingRootGaps(columns: Int, rows: Int) -> Self {
         let grid = ShelfGrid(spans:root.map { folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:root.map { positions?[$0] })
         let plan = grid.fillingGaps(columns:columns,rows:rows)
