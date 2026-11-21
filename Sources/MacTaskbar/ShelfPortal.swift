@@ -161,8 +161,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private var gestureToken: UInt64?
     private var gestureInput: ShelfGestureInput?
-    private var gesturePrimed = false
-    private var acceptsMomentum = false
     private var wheelInput = ShelfWheelInput()
     private var dragID: String?
     private var dragCommitted = false
@@ -1322,7 +1320,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
     private func cancelNavigation() {
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gesturePrimed = false; acceptsMomentum = false
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         pageMotion = nil
         intent.armed = nil; intent.navigate(to: intent.target,pages: canvas?.pages ?? 1,visual: intent.offset)
     }
@@ -1330,7 +1328,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gesturePrimed = false; acceptsMomentum = false
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
         pageMotion?.bounds = nil
         animatePage()
@@ -1379,37 +1377,61 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return
         }
         if !event.momentumPhase.isEmpty { return } // One committed gesture owns its settle; late momentum never takes it back.
-        if (event.phase.contains(.began) && !gesturePrimed) || event.phase.contains(.mayBegin) || gestureToken == nil {
-            if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return }
-            interruptPagePlayback()
-            pageMotion = nil
-            gestureToken = intent.beginGesture(visual: intent.offset)
-            gestureInput = ShelfGestureInput(timestamp: event.timestamp)
-            gesturePrimed = event.phase.contains(.mayBegin)
+        let cancelled = event.phase.contains(.cancelled)
+        let ending = cancelled || event.phase.contains(.ended)
+        if intent.armed != nil, !ending,
+           event.phase.contains(.mayBegin) || event.phase.contains(.began) || gestureInput == nil {
+            intent.armed = nil
+            // A pressed tile may have paused the previous settle.
+            if pagePlayback == nil, pageMotion != nil { animatePage() }
         }
-        guard let token = gestureToken else { return }
-        if event.phase.contains(.began) { gesturePrimed = false }
-        let delta = gestureInput?.update(dx: Double(event.scrollingDeltaX),dy: Double(event.scrollingDeltaY),
-                                         width: Double(canvas.pageLayout.width),timestamp: event.timestamp) ?? 0
-        intent.updateGesture(token,offset: intent.offset+delta,pages: canvas.pages)
-        if delta != 0 { canvas.setOffset(intent.offset) }
+        if event.phase.contains(.mayBegin) { return }
+        if event.phase.contains(.began) {
+            finishPageGesture(at:event.timestamp,cancelled:true)
+        }
+        if gestureInput == nil {
+            guard !ending else { return }
+            gestureInput = ShelfGestureInput(timestamp: event.timestamp)
+        }
+        if !cancelled {
+            let delta = gestureInput?.update(dx: Double(event.scrollingDeltaX),dy: Double(event.scrollingDeltaY),
+                                             width: Double(canvas.pageLayout.width),timestamp: event.timestamp) ?? 0
+            if delta != 0 {
+                if gestureToken == nil {
+                    // Keep an in-flight settle moving until real horizontal
+                    // input takes over. Each swipe advances from the last target.
+                    interruptPagePlayback()
+                    pageMotion = nil
+                    gestureToken = intent.beginGesture(visual:intent.offset,fromPage:intent.target)
+                }
+                if let token = gestureToken {
+                    intent.updateGesture(token,offset: intent.offset+delta,pages: canvas.pages)
+                    canvas.setOffset(intent.offset)
+                }
+            }
+        }
         if metrics.enabled {
             recordEvent("scroll",details: ["eventTime":event.timestamp,"receivedTime":now,
                 "phase":event.phase.rawValue,"momentumPhase":event.momentumPhase.rawValue,
                 "precise":event.hasPreciseScrollingDeltas,"dx":event.scrollingDeltaX,"dy":event.scrollingDeltaY,
-                "epoch":token,"offset":intent.offset,"target":intent.target,
+                "epoch":intent.navigationEpoch,"offset":intent.offset,"target":intent.target,
                 "width":canvas.pageLayout.width,"scale":panel?.backingScaleFactor ?? 1])
         }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            let horizontal = gestureInput?.axis == .horizontal
-            let cancelled = event.phase.contains(.cancelled) || !horizontal
-            let velocity = cancelled ? 0 : gestureInput?.releaseVelocity(timestamp: event.timestamp) ?? 0
-            intent.endGesture(token,velocity: velocity,cancelled: cancelled,pages: canvas.pages,allowShortFlick: gestureInput?.wasLimited == true)
-            pageMotion = ShelfPageMotion(position: intent.offset,velocity: velocity,target: Double(intent.target),
-                bounds: intent.gestureBounds(pages: canvas.pages))
-            if metrics.enabled { recordEvent("scrollRelease",details: ["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled]) }
-            gestureToken = nil; gestureInput = nil; gesturePrimed = false; animatePage()
+        if ending { finishPageGesture(at:event.timestamp,cancelled:cancelled) }
+    }
+    private func finishPageGesture(at timestamp: TimeInterval,cancelled: Bool) {
+        let token = gestureToken
+        var input = gestureInput
+        gestureToken = nil; gestureInput = nil
+        guard let token, let canvas else { return }
+        let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
+        intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages,allowShortFlick:input?.wasLimited == true)
+        pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
+                                     bounds:intent.gestureBounds(pages:canvas.pages))
+        if metrics.enabled {
+            recordEvent("scrollRelease",details:["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled])
         }
+        animatePage()
     }
 
     private func activateFocused() {
@@ -1537,7 +1559,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
         canvas?.allCategoriesButton.cancelHover()
-        interruptPagePlayback(); gestureToken = nil
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }

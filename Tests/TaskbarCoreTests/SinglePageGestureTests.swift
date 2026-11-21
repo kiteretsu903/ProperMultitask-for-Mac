@@ -57,4 +57,52 @@ final class SinglePageGestureTests: XCTestCase {
         state.endGesture(token,velocity: 100,cancelled: false,pages: 8)
         XCTAssertEqual(state.target,4)
     }
+    func testSuccessiveSwipesAdvanceCommittedPageWhileViewportLagsBehind() {
+        for direction in [-1,1] {
+            var state = ShelfIntent()
+            let visible = 3-Double(direction)*0.6
+            state.navigate(to:3,pages:8,visual:visible)
+            for destination in [3+direction,3+2*direction] {
+                let start = state.offset
+                let token = state.beginGesture(visual:start,fromPage:state.target)
+                state.updateGesture(token,offset:start+Double(direction)*0.109,pages:8)
+                XCTAssertEqual(state.offset,start+Double(direction)*0.109,accuracy:1e-9)
+                state.endGesture(token,velocity:0,cancelled:false,pages:8)
+                XCTAssertEqual(state.target,destination)
+                XCTAssertTrue(state.gestureBounds(pages:8).contains(state.offset))
+            }
+        }
+    }
+    func testChainedGestureCancellationAndReversalReturnToCommittedPage() {
+        for cancelled in [true,false] {
+            var state = ShelfIntent()
+            state.navigate(to:1,pages:4,visual:0.6)
+            let token = state.beginGesture(visual:state.offset,fromPage:state.target)
+            state.updateGesture(token,offset:0.75,pages:4)
+            state.endGesture(token,velocity:-1,cancelled:cancelled,pages:4)
+            XCTAssertEqual(state.target,1)
+        }
+    }
+    func testReverseSwipeCanCommitEvenWhenViewportReachesScreenEdge() {
+        for (target,visible,delta,destination) in [(1,0.03,-0.15,0),(2,2.97,0.15,3)] {
+            var state = ShelfIntent()
+            state.navigate(to:target,pages:4,visual:visible)
+            let token = state.beginGesture(visual:visible,fromPage:state.target)
+            state.updateGesture(token,offset:visible+delta,pages:4)
+            XCTAssertEqual(state.offset,Double(destination))
+            state.endGesture(token,velocity:0,cancelled:false,pages:4)
+            XCTAssertEqual(state.target,destination)
+        }
+    }
+    func testPartialPullbackWhileApproachingOutermostPageDoesNotTurnBack() {
+        for (target,visible,direction) in [(0,0.5,-1.0),(3,2.5,1.0)] {
+            var state = ShelfIntent()
+            state.navigate(to:target,pages:4,visual:visible)
+            let token = state.beginGesture(visual:visible,fromPage:state.target)
+            state.updateGesture(token,offset:visible+direction*0.30,pages:4)
+            state.updateGesture(token,offset:visible+direction*0.15,pages:4)
+            state.endGesture(token,velocity:0,cancelled:false,pages:4)
+            XCTAssertEqual(state.target,target)
+        }
+    }
 }

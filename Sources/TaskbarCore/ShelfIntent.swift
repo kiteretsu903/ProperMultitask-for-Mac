@@ -20,6 +20,8 @@ public struct ShelfIntent: Equatable, Sendable {
     public var offset = 0.0
     public private(set) var gesture: UInt64?
     public private(set) var gestureStart = 0
+    private var gestureStartOffset = 0.0
+    private var gestureTravel = 0.0
     public var drag: UUID?
     public var armed: String?
     public private(set) var launch: UUID?
@@ -54,21 +56,34 @@ public struct ShelfIntent: Equatable, Sendable {
         page = target; offset = Double(page)
         if folder == nil && query.isEmpty { rootPage = page; rootFocus = focus }
     }
-    public mutating func beginGesture(visual: Double) -> UInt64 {
-        armed = nil; navigationEpoch &+= 1; gesture = navigationEpoch; gestureStart = max(0,Int(visual.rounded())); offset = visual; return navigationEpoch
+    public mutating func beginGesture(visual: Double, fromPage: Int? = nil) -> UInt64 {
+        armed = nil; navigationEpoch &+= 1; gesture = navigationEpoch
+        gestureStart = max(0,fromPage ?? Int(visual.rounded()))
+        gestureStartOffset = visual; gestureTravel = 0; offset = visual
+        return navigationEpoch
     }
     public func gestureBounds(pages: Int) -> ClosedRange<Double> {
         let last = max(0,pages-1), origin = min(last,gestureStart)
-        return Double(max(0,origin-1))...Double(min(last,origin+1))
+        // A chain of swipes can advance its destination ahead of the visible
+        // viewport. Start settling inside the bounds even in that case.
+        let visible = min(Double(last),max(0,offset))
+        return min(Double(max(0,origin-1)),visible)...max(Double(min(last,origin+1)),visible)
     }
     public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int) {
         guard gesture == token else { return }
-        let bounds = gestureBounds(pages: pages)
-        offset = min(bounds.upperBound,max(bounds.lowerBound,value))
+        let last = max(0,pages-1), origin = min(last,gestureStart)
+        let start = min(Double(last),max(0,gestureStartOffset))
+        // At an edge the viewport can stop before the user's swipe does.
+        // When heading into an outermost page, count the visible distance
+        // still available so a partial pullback retains the original sign.
+        let minimumTravel = origin > 0 ? -1.0 : -min(1,start)
+        let maximumTravel = origin < last ? 1.0 : min(1,Double(last)-start)
+        gestureTravel = min(maximumTravel,max(minimumTravel,gestureTravel+(value-offset)))
+        offset = min(min(Double(last),start+1),max(max(0,start-1),value))
     }
     public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int, allowShortFlick: Bool = false) {
         guard gesture == token else { return }
-        let distance = offset-Double(gestureStart)
+        let distance = gestureTravel
         let destination: Int
         if cancelled { destination = gestureStart }
         else {
@@ -77,7 +92,7 @@ public struct ShelfIntent: Equatable, Sendable {
             // the origin and committing the opposite page from velocity alone.
             let reversing = distance*speed < 0 && abs(speed) >= 0.35
             let projected = distance+speed*0.12
-            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.12, projected*distance > 0 {
+            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.108, projected*distance > 0 {
                 destination = gestureStart+(distance > 0 ? 1 : -1)
             } else { destination = gestureStart }
         }
