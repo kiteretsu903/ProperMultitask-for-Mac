@@ -349,7 +349,8 @@ enum ShelfReveal {
     var isRevealing: Bool { windowWarpActive || motionView.layer?.animation(forKey: "shelf-reveal") != nil || canvas.layer?.animation(forKey: "shelf-reveal") != nil }
     private(set) var departure: ShelfLaunchDeparture?
     private(set) var glassDeparture: ShelfGlassDepartureHandoff?
-    private(set) var gestureFade: ShelfGestureFade?
+    private var gestureReducedMotion: Bool?
+    var isTrackingGesture: Bool { gestureReducedMotion != nil }
     init(canvas: ShelfCanvas, shadowInset: CGFloat = 0) {
         self.shadowInset = shadowInset
         self.canvas = canvas; logicalSize = canvas.bounds.size
@@ -419,22 +420,35 @@ enum ShelfReveal {
         softShadow.shadowPath = CGPath(roundedRect:softShadow.bounds,cornerWidth:18,cornerHeight:18,transform:nil)
     }
     func cancelDeparture() {
-        gestureFade?.cancel(); gestureFade = nil
         departure?.cancel(); departure = nil
         glassDeparture?.cancel(); glassDeparture = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        if isTrackingGesture {
+            gestureReducedMotion = nil
+            motionView.layer?.setAffineTransform(.identity)
+            softShadow.setAffineTransform(.identity)
+        }
         softShadow.removeAnimation(forKey:"shelf-shadow-departure"); softShadow.opacity = 1
         CATransaction.commit()
     }
-    func beginGestureFade(reduced: Bool) {
-        cancelDeparture(); cancelReveal(keepingFlatBackdrop:canvas.usesLiquidGlass && keepsFlatSurface)
-        let handoff = !reduced ? ShelfGlassDepartureHandoff(canvas:canvas,backing:revealPlate ?? canvas.material) : nil
-        if let handoff { glassDeparture = handoff; handoff.begin(duration:0) }
-        gestureFade = ShelfGestureFade(canvas:canvas,reduced:reduced,surface:handoff?.surface)
+    func beginGesturePresentation(reduced: Bool) {
+        cancelDeparture()
+        gestureReducedMotion = reduced
     }
     func setGestureVisibility(_ value: Double) {
-        gestureFade?.apply(visibility:value)
-        CATransaction.begin(); CATransaction.setDisableActions(true); softShadow.opacity = Float(value); CATransaction.commit()
+        guard let reduced = gestureReducedMotion else { return }
+        let visibility = min(1,max(0,value))
+        if !reduced {
+            // Scale the live content and its shadow around the same center.
+            // Window opacity also covers native backdrop planes.
+            let scale = 0.92+0.08*visibility
+            let pose = CGAffineTransform(a:scale,b:0,c:0,d:scale,
+                                         tx:logicalSize.width*(1-scale)/2,ty:logicalSize.height*(1-scale)/2)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            motionView.layer?.setAffineTransform(pose); softShadow.setAffineTransform(pose)
+            CATransaction.commit()
+        }
+        window?.alphaValue = visibility
     }
     func depart(reduced: Bool, speed: Double = 1, completion: @escaping () -> Void) {
         cancelDeparture()
@@ -1004,7 +1018,7 @@ enum ShelfReveal {
         return group
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard departure == nil, glassDeparture == nil, gestureFade == nil, !isRevealing else { return nil }
+        guard departure == nil, glassDeparture == nil, !isTrackingGesture, !isRevealing else { return nil }
         guard canvas.layer?.affineTransform().isIdentity == true, canvas.layer?.position == .zero else { return nil }
         let hit = super.hitTest(point)
         if let hit, headerViews.contains(where: { hit === $0 || hit.isDescendant(of:$0) }), headerOpacity < 0.95 { return nil }

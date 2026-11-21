@@ -109,6 +109,23 @@ final class DesktopPanelCacheTests: XCTestCase {
         }
     }
 
+    @MainActor func testAppsLabelToggleUpdatesThePreparedDesktopInPlace() throws {
+        try withController { c,display,_,other in
+            c.windows = [window(1,space:other,display:display)]
+            c.render(); drain(c)
+            let key = DesktopPanelKey(display:display.geometry.id,space:other)
+            let panel = try XCTUnwrap(c.desktopPanelCache.panels[key])
+            let original = panel.shelfButton.frame.width
+            XCTAssertEqual(panel.shelfButton.text,"Apps")
+            c.settings.showAppsLabel = false
+            drain(c)
+            XCTAssertTrue(c.desktopPanelCache.panels[key] === panel)
+            XCTAssertEqual(panel.shelfButton.text,"")
+            XCTAssertLessThan(panel.shelfButton.frame.width,original)
+            XCTAssertEqual(panel.shelfButton.frame.width,panel.shelfButton.frame.height)
+        }
+    }
+
     @MainActor func testUnknownEmptyDestinationAndStaleScanCannotExposePreparedContent() throws {
         try withController { c,display,snapshot,other in
             let original = snapshot.state.id

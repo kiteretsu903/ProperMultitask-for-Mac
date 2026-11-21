@@ -27,7 +27,7 @@ import XCTest
                               minimized:false,fullScreen:false,appHidden:false,focused:false)
             }
             preview.show(windows:windows,anchor:CGRect(x:screen.frame.midX,y:screen.frame.minY+40,width:80,height:32),
-                         screen:screen,snapshots:snapshots,parked:[],style:TaskbarStyle(),previewHeight:160,
+                         screen:screen,snapshots:snapshots,style:TaskbarStyle(),previewHeight:160,
                          canCreateWindow:queries.query,choose:{ _ in },perform:{ _,_ in })
             await settle()
             XCTAssertEqual(queries.started,round+1,"Cards belonging to the same app must share one menu query")

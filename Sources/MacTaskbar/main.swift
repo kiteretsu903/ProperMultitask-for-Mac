@@ -22,13 +22,9 @@ do {
 if arguments.contains("--show-shelf") && !shelfProof { print("--show-shelf requires --shelf-proof and isolated state"); exit(2) }
 let directory = argument("--state-dir").map { URL(fileURLWithPath: $0) } ?? normalDirectory
 if let parent = argument("--watchdog").flatMap(Int32.init) {
-    Recovery.watchdog(parent: parent,journalURL: directory.appendingPathComponent("recovery.json"))
+    ShortcutRecovery.watchdog(parent: parent,directory: directory)
     exit(0)
 }
-if arguments.contains("--recover") {
-    exit(Recovery.run(journalURL: directory.appendingPathComponent("recovery.json")) ? 0 : 1)
-}
-
 let instanceLock: TaskbarInstanceLock
 do { instanceLock = try TaskbarInstanceLock(directory: directory) }
 catch { print("Mac Taskbar could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
@@ -84,10 +80,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             }
             controller.workArea.stop()
             controller.stopInventoryRefresh()
-            while controller.busy { try? await Task.sleep(nanoseconds: 100_000_000) }
-            await controller.restoreAll()
             await controller.flushPendingStateWrites()
-            controller.animation.removeAll()
             controller.snapshots.stopProtectedPreviews()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

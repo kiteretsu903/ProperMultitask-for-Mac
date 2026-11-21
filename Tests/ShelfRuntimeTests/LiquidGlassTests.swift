@@ -370,7 +370,7 @@ import TaskbarCore
         let image = NSImage(size:item.frame.size)
         let snapshots = SnapshotService(captureImage:{ _ in image },permission:{ true })
         defer { preview.hide(animated:false) }
-        preview.show(windows:[item],anchor:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+40,width:164,height:32),screen:screen,snapshots:snapshots,parked:[],style:.init(),previewHeight:180,canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
+        preview.show(windows:[item],anchor:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+40,width:164,height:32),screen:screen,snapshots:snapshots,style:.init(),previewHeight:180,canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
         try await Task.sleep(nanoseconds:300_000_000)
         let panel = try XCTUnwrap(preview.panel), card = try XCTUnwrap(preview.cards.first)
         let frame = panel.frame

@@ -8,13 +8,13 @@ struct DesktopPanelKey: Hashable {
 
 struct DesktopPanelContent: Equatable {
     let windows: [TrackedWindow]
-    let parked: Set<WindowIdentity>
     let icons: [ObjectIdentifier?]
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
     let buttonWidth: Double
     let widthMode: TaskbarWidthMode
     let stableWidths: Bool
+    let showAppsLabel: Bool
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
@@ -169,10 +169,10 @@ extension TaskbarController {
                 // desktops stay hidden until their next active scan classifies them.
                 guard persistentDesktopBars || !current.isEmpty || cache.confirmed.contains(key) || cache.panels[key] != nil,
                       cache.panels[key]?.fullscreenActive != true else { continue }
-                let snapshot = DesktopPanelContent(windows: current,parked: Set(parked.keys),
+                let snapshot = DesktopPanelContent(windows: current,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
-                    widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,
+                    widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,showAppsLabel:settings.showAppsLabel,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,

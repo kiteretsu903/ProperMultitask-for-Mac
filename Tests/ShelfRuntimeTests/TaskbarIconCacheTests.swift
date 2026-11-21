@@ -95,7 +95,7 @@ final class TaskbarIconCacheTests: XCTestCase {
         XCTAssertEqual(surface.label.font,NSFont.systemFont(ofSize: 15,weight: .medium))
         let icon = NSImage(size: NSSize(width: 32,height: 32))
         button.text = "Second"; button.icon = icon; button.count = 2
-        button.selected = true; button.parked = true
+        button.selected = true; button.windowInactive = true
         button.frame.size.width = 260
         button.applyStyle(style)
         XCTAssertEqual(surface.label.stringValue,"Second")
@@ -109,16 +109,16 @@ final class TaskbarIconCacheTests: XCTestCase {
         XCTAssertEqual(count.frame.maxX,surface.bounds.width-10,accuracy:0.001)
         XCTAssertFalse(surface.selectionTintVisible)
         XCTAssertEqual(surface.label.textColor,.secondaryLabelColor)
-        button.parked = false; button.applyStyle(style)
+        button.windowInactive = false; button.applyStyle(style)
         XCTAssertTrue(surface.selectionTintVisible)
         XCTAssertEqual(surface.label.textColor,.labelColor)
         XCTAssertEqual(surface.iconView.alphaValue,1)
         XCTAssertGreaterThanOrEqual(count.frame.minX-surface.iconView.frame.maxX,8)
-        button.count = 1; button.parked = true; button.applyStyle(style)
+        button.count = 1; button.windowInactive = true; button.applyStyle(style)
         XCTAssertFalse(surface.selectionTintVisible)
         XCTAssertEqual(surface.label.textColor,.secondaryLabelColor)
         XCTAssertEqual(surface.iconView.alphaValue,0.6)
-        button.compactContent = true; button.count = 2; button.parked = false
+        button.compactContent = true; button.count = 2; button.windowInactive = false
         button.frame.size.width = 64; button.applyStyle(style)
         XCTAssertTrue(surface.label.isHidden)
         XCTAssertTrue(surface.selectionTintVisible)

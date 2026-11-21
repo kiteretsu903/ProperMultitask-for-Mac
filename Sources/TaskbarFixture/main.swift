@@ -82,6 +82,11 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
             if let count = json["add"] as? Int { for _ in 0..<min(40,count) { create() } }
             if let id = json["close"] as? Int { windows.first { $0.windowNumber == id }?.close() }
             if let id = json["fullscreen"] as? Int { windows.first { $0.windowNumber == id }?.toggleFullScreen(nil) }
+            if let id = json["move"] as? Int, let origin = json["origin"] as? [Double], origin.count == 2,
+               let window = windows.first(where: { $0.windowNumber == id }) {
+                let height = CGDisplayBounds(CGMainDisplayID()).height
+                window.setFrameOrigin(NSPoint(x:origin[0],y:height-origin[1]-window.frame.height))
+            }
             if let enabled = json["materialProbe"] as? Bool {
                 materialProbe?.close(); materialProbe = nil
                 if enabled, let screen = NSScreen.screens.first {
@@ -105,6 +110,7 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
                     w.orderFrontRegardless(); materialProbe = w
                 }
             }
+            if json["hide"] as? Bool == true { NSApp.hide(nil) }
             if json["quit"] as? Bool == true { NSApp.terminate(nil) }
         }
         let height = CGDisplayBounds(CGMainDisplayID()).height

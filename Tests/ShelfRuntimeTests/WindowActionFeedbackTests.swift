@@ -11,7 +11,7 @@ final class WindowActionFeedbackTests: XCTestCase {
             controller.presentFocusFeedback(.focused(target.identity))
             XCTAssertFalse(controller.selectedForFeedback([old]))
             XCTAssertTrue(controller.selectedForFeedback([target]))
-            XCTAssertFalse(controller.parkedForFeedback([target]))
+            XCTAssertFalse(controller.inactiveForFeedback([target]))
             XCTAssertTrue(controller.windows[1].minimized,"Optimism must not overwrite system truth")
             XCTAssertTrue(controller.windows[0].focused)
         }
@@ -23,7 +23,7 @@ final class WindowActionFeedbackTests: XCTestCase {
             controller.focusFeedbackClock = { now }
             let revision = controller.presentFocusFeedback(.minimized(old.identity))
             XCTAssertFalse(controller.selectedForFeedback([old]))
-            XCTAssertTrue(controller.parkedForFeedback([old]))
+            XCTAssertTrue(controller.inactiveForFeedback([old]))
             XCTAssertTrue(controller.acceptScan(scan([old,target]),spaceRevision: controller.spaceRevision,feedbackRevision: revision))
             XCTAssertEqual(controller.focusFeedback,.minimized(old.identity))
             var unfocused = old; unfocused.focused = false
@@ -35,7 +35,7 @@ final class WindowActionFeedbackTests: XCTestCase {
             now = 0.7
             XCTAssertTrue(controller.acceptScan(scan([unfocused,target]),spaceRevision: controller.spaceRevision,feedbackRevision: revision))
             XCTAssertNil(controller.focusFeedback)
-            XCTAssertTrue(controller.parkedForFeedback([unfocused]))
+            XCTAssertTrue(controller.inactiveForFeedback([unfocused]))
         }
     }
 
@@ -90,11 +90,11 @@ final class WindowActionFeedbackTests: XCTestCase {
             let revision = controller.presentFocusFeedback(.focused(target.identity))
             var observed = target; observed.minimized = true
             XCTAssertTrue(controller.acceptScan(scan([old,observed]),spaceRevision: controller.spaceRevision,feedbackRevision: revision))
-            XCTAssertFalse(controller.parkedForFeedback([observed]))
+            XCTAssertFalse(controller.inactiveForFeedback([observed]))
             controller.expireFocusFeedback(revision: revision)
             XCTAssertNil(controller.focusFeedback)
             XCTAssertTrue(controller.selectedForFeedback([old]))
-            XCTAssertTrue(controller.parkedForFeedback([observed]))
+            XCTAssertTrue(controller.inactiveForFeedback([observed]))
         }
     }
 
@@ -147,7 +147,7 @@ final class WindowActionFeedbackTests: XCTestCase {
                 XCTAssertTrue(controller.acceptScan(scan([old,window]),spaceRevision: controller.spaceRevision,feedbackRevision: revision))
                 XCTAssertEqual(controller.focusFeedback,.focused(target.identity))
                 XCTAssertTrue(controller.selectedForFeedback([window]))
-                XCTAssertFalse(controller.parkedForFeedback([window]))
+                XCTAssertFalse(controller.inactiveForFeedback([window]))
             }
             now = 0.72
             XCTAssertTrue(controller.acceptScan(scan([old,restored]),spaceRevision: controller.spaceRevision,feedbackRevision: revision))

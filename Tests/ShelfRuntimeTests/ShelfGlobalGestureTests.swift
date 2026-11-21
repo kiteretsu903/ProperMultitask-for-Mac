@@ -465,6 +465,29 @@ final class ShelfGlobalGestureTests: XCTestCase {
             XCTAssertEqual(values.last?.phase,.cancelled); service.stop()
         }
     }
+    @MainActor func testOppositeGestureTakesOverReleaseWithoutCancellation() async throws {
+        let input=Input(), capture=Capture()
+        let service=ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),
+                                       systemSettings:{ .init(launchpad:false,showDesktop:false) },
+                                       permission:{ true },makeMonitor:{ _ in Monitor() })
+        var samples:[ShelfPinchSnapshot]=[]
+        service.progress={ samples.append($0) }
+        service.configure(enabled:true)
+        defer { service.stop() }
+        let opening=ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:1,phase:.ended)
+        input.update?(opening)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(samples,[opening])
+
+        input.invalidateSession()
+        let closing=ShelfPinchSnapshot(token:input.token,direction:.outward,ownsGesture:true,amount:1,phase:.ended)
+        input.update?(closing)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(samples,[opening,closing])
+        service.completePresentation(closing.token)
+        service.stop()
+        XCTAssertEqual(samples,[opening,closing],"Completed playback has no cancellation to deliver")
+    }
     private final class Input: ShelfTrackpadInputProviding, @unchecked Sendable {
         var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
         var update: (@Sendable (ShelfPinchSnapshot) -> Void)?

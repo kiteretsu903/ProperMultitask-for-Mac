@@ -18,7 +18,7 @@ enum SettingsPage: String, CaseIterable {
     var contentHeight: CGFloat {
         switch self {
         case .general: return 580
-        case .taskbar: return 625
+        case .taskbar: return 655
         case .windows: return 340
         case .previews: return 560
         case .launchpad: return 640
@@ -217,7 +217,6 @@ enum SettingsPage: String, CaseIterable {
         guard let opening, let current else { return false }
         return opening != current
     }
-    @objc func restoreAll() { Task { await controller?.restoreAll(); controller?.refresh(); updateStatus() } }
     @objc func close() { confirmRectangleRestart(closeAfter:true) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { close(); return false }
 }

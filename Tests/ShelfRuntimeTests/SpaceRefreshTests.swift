@@ -253,7 +253,6 @@ final class SpaceRefreshTests: XCTestCase {
             XCTAssertFalse(c.acceptScan(result,spaceRevision: oldRevision))
             XCTAssertEqual(c.activeSpace(for: display),2)
             XCTAssertEqual(c.windows.map(\.identity),[first.identity,second.identity])
-            XCTAssertFalse(FileManager.default.fileExists(atPath: c.journalURL.path),"Rejected scans must not write recovery state")
             result.windows = [first,second]; result.windows[1].title = "Fresh title"
             result.activeSpaces = [display.uuid: 2]; result.confirmedClosed = []; result.serverWindowIDs = [1,2]
             XCTAssertTrue(c.acceptScan(result,spaceRevision: c.spaceRevision))

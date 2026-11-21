@@ -15,6 +15,11 @@ final class RuntimeProofArgumentsTests: XCTestCase {
             $0 == 42 ? "app.mactaskbar.work-area-proof" : "another.app"
         }
     }
+    func testRetiredRecoveryArgumentCannotFallThroughToGUIStartup() {
+        XCTAssertThrowsError(try validate(["--recover","--state-dir",isolated])) { error in
+            XCTAssertEqual(error.localizedDescription,"Unsupported argument: --recover.")
+        }
+    }
     func testEachProofModeRequiresIsolatedStateBeforeStartup() {
         for mode in [["--shelf-proof"],["--e2e"],["--work-area-proof","42"]] {
             XCTAssertThrowsError(try validate(mode))

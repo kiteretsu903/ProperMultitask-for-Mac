@@ -17,7 +17,7 @@ final class PreviewInteractionTests: XCTestCase {
                                                minimized:true,fullScreen:false,appHidden:false,focused:false)
                     preview.hide(animated:false)
                     preview.show(windows:[window],anchor:CGRect(x:screen.frame.midX,y:screen.frame.minY+40,width:80,height:32),
-                                 screen:screen,snapshots:SnapshotService(permission:{false}),parked:[],
+                                 screen:screen,snapshots:SnapshotService(permission:{false}),
                                  style:TaskbarStyle(renderingMode:mode),previewHeight:height,
                                  canCreateWindow:{_ in false},choose:{_ in},perform:{_,_ in})
                     try await Task.sleep(nanoseconds:260_000_000)
@@ -51,12 +51,12 @@ final class PreviewInteractionTests: XCTestCase {
                                    frame: CGRect(x: 100,y: 100,width: 600,height: 900),spaces: [],
                                    minimized: false,fullScreen: false,appHidden: false,focused: true)
         let layout = PreviewLayout(windowSizes: [window.frame.size],height: 180,availableWidth: 1440,availableHeight: 800)
-        let card = PreviewCard(window: window,parked: false,status: "",style: TaskbarStyle(layout: .floating),
+        let card = PreviewCard(window: window,status: "",style: TaskbarStyle(layout: .floating),
                                size: layout.frames[0].size,imageHeight: layout.imageHeight)
         XCTAssertEqual(card.image.frame.width/card.image.frame.height,window.frame.width/window.frame.height,accuracy: 0.001)
         XCTAssertTrue(card.image.frame.contains(card.actions.frame))
         XCTAssertEqual(card.titleLabel.superview.map { $0.convert($0.bounds,to:card).width },card.image.frame.width)
-        let narrowest = PreviewCard(window: window,parked: false,status: "",style: TaskbarStyle(layout: .floating),
+        let narrowest = PreviewCard(window: window,status: "",style: TaskbarStyle(layout: .floating),
                                     size: NSSize(width: PreviewLayout.minimumCardWidth,height: 236),imageHeight: 180)
         XCTAssertTrue(narrowest.image.frame.contains(narrowest.actions.frame),"All four hover controls must fit at the minimum card width")
         if let path = ProcessInfo.processInfo.environment["TASKBAR_PREVIEW_PROOF_DIR"] {
@@ -86,7 +86,7 @@ final class PreviewInteractionTests: XCTestCase {
                                    appName: "Fixture",bundleID: "test.fixture",title: "A very long window title for truncation",
                                    frame: CGRect(x: 100,y: 100,width: 600,height: 400),spaces: [],
                                    minimized: false,fullScreen: false,appHidden: false,focused: true)
-        let card = PreviewCard(window: window,parked: false,status: "",
+        let card = PreviewCard(window: window,status: "",
                                style: TaskbarStyle(layout: .floating),size: NSSize(width: 220,height: 180),imageHeight: 130)
         XCTAssertEqual(card.titleLabel.superview.map { $0.convert($0.bounds,to:card) },NSRect(x: 8,y: 146,width: 204,height: 32))
         XCTAssertTrue(card.image.frame.contains(card.actions.frame))
@@ -114,12 +114,12 @@ final class PreviewInteractionTests: XCTestCase {
                                    appName: "Fixture",bundleID: "test.fixture",title: "Fixture window",
                                    frame: CGRect(x: 100,y: 100,width: 600,height: 400),spaces: [],
                                    minimized: false,fullScreen: false,appHidden: false,focused: true)
-        let card = PreviewCard(window: window,parked: false,status: "Preview unavailable",
+        let card = PreviewCard(window: window,status: "Preview unavailable",
                                style: TaskbarStyle(layout: .floating),size: NSSize(width: 220,height: 180),imageHeight: 130)
         XCTAssertTrue(card.stateOverlay.isHidden)
         XCTAssertEqual(card.select.accessibilityLabel(),"Activate Fixture window")
         window.minimized = true
-        card.updateWindowState(window,parked: false)
+        card.updateWindowState(window)
         XCTAssertFalse(card.stateOverlay.isHidden)
         XCTAssertEqual(card.stateOverlay.frame,card.image.frame)
         XCTAssertEqual(card.stateLabel.stringValue,"Minimized")
@@ -136,12 +136,11 @@ final class PreviewInteractionTests: XCTestCase {
         }
         XCTAssertEqual(card.select.accessibilityLabel(),"Activate Fixture window, minimized")
         window.minimized = false; window.appHidden = true
-        card.updateWindowState(window,parked: false)
+        card.updateWindowState(window)
         XCTAssertEqual(card.stateLabel.stringValue,"Hidden")
-        card.updateWindowState(window,parked: true)
-        XCTAssertEqual(card.stateLabel.stringValue,"Parked")
+        XCTAssertEqual(card.select.accessibilityLabel(),"Activate Fixture window, hidden")
         window.appHidden = false
-        card.updateWindowState(window,parked: false)
+        card.updateWindowState(window)
         XCTAssertTrue(card.stateOverlay.isHidden)
         XCTAssertEqual(card.select.accessibilityLabel(),"Activate Fixture window")
     }
@@ -161,7 +160,7 @@ final class PreviewInteractionTests: XCTestCase {
                             width: 80,height: 32)
         func show(_ windows: [TrackedWindow]) {
             preview.show(windows: windows,anchor: anchor,screen: screen,snapshots: SnapshotService(permission: { false }),
-                         parked: [],style: TaskbarStyle(),previewHeight: 160,
+                         style: TaskbarStyle(),previewHeight: 160,
                          canCreateWindow: { _ in false },choose: { _ in },perform: { _,_ in })
         }
         show([base,minimized])
@@ -186,7 +185,7 @@ final class PreviewInteractionTests: XCTestCase {
         let anchor = NSRect(x: screen.visibleFrame.midX-40,y: screen.visibleFrame.minY+40,
                             width: 80,height: 32)
         preview.show(windows: [window],anchor: anchor,screen: screen,snapshots: SnapshotService(permission: { false }),
-                     parked: [],style: TaskbarStyle(),previewHeight: 160,
+                     style: TaskbarStyle(),previewHeight: 160,
                      canCreateWindow: { _ in false },choose: { _ in },perform: { _,_ in })
         defer { preview.hide(animated: false) }
         guard let panel = preview.panel else { return XCTFail("Preview panel was not created") }

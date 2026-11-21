@@ -18,7 +18,7 @@ A native macOS taskbar with a button for each window, snapshot previews, and a b
 - Preview images stay in memory, with a 128 MiB cache by default. Settings → Previews offers Off, 128, 256, or 512 MiB; usage, clearing and lifespan controls appear when caching is enabled. Minimized windows' valid images receive eviction priority, with their thumbnails kept before full-size images; the limit remains a hard bound. Thumbnails and full-size images share unused capacity. Closed windows and unused images under memory pressure are released. Capturing uses SkyLight on macOS 14–15, and ScreenCaptureKit on macOS 26+: the new screenshot API for ordinary windows and sample-buffer capture for native fullscreen. Failed or transparent captures preserve an existing valid fallback image.
 - Compact colored Quit, Close, Minimize and New Window controls; enabled symbols appear on group hover.
 - Eased opening/collapse and smooth sliding between already-open previews.
-- Experimental selected-window corner parking toward the taskbar, with recovery safeguards.
+- Native macOS minimize and restore from the selected window’s taskbar button.
 
 ![Current preview components at rest, rendered with synthetic window content](docs/assets/preview-compact-idle.png)
 
@@ -33,7 +33,7 @@ bash scripts/build.sh
 open 'dist/Mac Taskbar.app'
 ```
 
-Accessibility enables window control. Screen Recording enables snapshots and corner animations. Open Settings from the taskbar gear or menu-bar item to grant permissions and change appearance.
+Accessibility enables window control. Screen Recording enables preview snapshots. Open Settings from the taskbar gear or menu-bar item to grant permissions and change appearance.
 
 The build script uses an available Apple Development signing identity to help preserve permissions across rebuilds, falling back to ad-hoc signing if none is available. Set `MAC_TASKBAR_SIGN_IDENTITY` to select an identity. These debug bundles are not notarized release artifacts.
 

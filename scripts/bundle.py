@@ -10,7 +10,7 @@ for name, executable, bundle_id, accessory in [
                 CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='1',
                 CFBundleShortVersionString='0.1.0', LSMinimumSystemVersion='14.0',
                 NSHighResolutionCapable=True, LSUIElement=accessory,
-                NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews and hide/restore animation.')
+                NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
     path = Path('dist') / f'{name}.app' / 'Contents' / 'Info.plist'
     path.write_bytes(plistlib.dumps(info))
 

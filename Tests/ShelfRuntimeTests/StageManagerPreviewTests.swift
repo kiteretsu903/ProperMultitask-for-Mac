@@ -148,7 +148,7 @@ import ScreenCaptureKit
             XCTAssertNil(captured)
         }
         XCTAssertEqual(service.cacheEntryCount,0)
-        let card=PreviewCard(window:tracked(),parked:false,status:service.placeholder(identity),style:.init(),size:CGSize(width:240,height:210),imageHeight:160)
+        let card=PreviewCard(window:tracked(),status:service.placeholder(identity),style:.init(),size:CGSize(width:240,height:210),imageHeight:160)
         XCTAssertTrue(card.badge.stringValue.contains("front once"))
     }
     func testBringMissingWindowToFrontSeedsItWithoutHoverAndClearCancelsDebounce() async throws {
@@ -165,7 +165,7 @@ import ScreenCaptureKit
         let service=SnapshotService(captureImage:{ _ in nil },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true})
         service.stageManagerProtection=true; service.updateWindowStates([tracked()])
         let result=await service.capture(identity); XCTAssertNil(result)
-        let card=PreviewCard(window:tracked(),parked:false,status:service.placeholder(identity),style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
+        let card=PreviewCard(window:tracked(),status:service.placeholder(identity),style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
         XCTAssertTrue(card.badge.stringValue.contains("front once")); XCTAssertTrue(card.badge.cell?.wraps == true)
         XCTAssertEqual(card.badge.lineBreakMode,.byWordWrapping)
         XCTAssertLessThanOrEqual(card.badge.sizeThatFits(NSSize(width:96,height:1000)).height,44)
@@ -379,7 +379,7 @@ import ScreenCaptureKit
             let root=URL(fileURLWithPath:path)
             try data.write(to:root.appendingPathComponent("native-clear-preview.png"))
             try XCTUnwrap(NSBitmapImageRep(cgImage:restoredPixels).representation(using:.png,properties:[:])).write(to:root.appendingPathComponent("native-memory-retained-preview.png"))
-            let hint=PreviewCard(window:tracked(),parked:false,status:"Bring this window to the front once",style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
+            let hint=PreviewCard(window:tracked(),status:"Bring this window to the front once",style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
             let panel=NSPanel(contentRect:NSRect(x:650,y:260,width:132,height:210),styleMask:.borderless,backing:.buffered,defer:false)
             panel.isOpaque=true; panel.backgroundColor = .darkGray; panel.level = .screenSaver; panel.contentView=hint; panel.orderFrontRegardless(); panel.displayIfNeeded()
             defer { panel.orderOut(nil) }

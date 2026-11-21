@@ -159,7 +159,7 @@ enum AX {
         guard let value = AXValueCreate(.cgPoint, &p) else { return false }
         return AXUIElementSetAttributeValue(e, kAXPositionAttribute as CFString, value) == .success
     }
-    static func setFrame(_ e: AXUIElement, _ frame: CGRect, sizeAfterPosition: Bool = false) -> Bool {
+    static func setFrame(_ e: AXUIElement, _ frame: CGRect) -> Bool {
         guard let current = self.frame(e) else { return false }
         if abs(current.width-frame.width) > 2 || abs(current.height-frame.height) > 2 {
             var s = frame.size
@@ -167,7 +167,7 @@ enum AX {
                   AXUIElementSetAttributeValue(e, kAXSizeAttribute as CFString, value) == .success else { return false }
         }
         guard position(e, frame.origin) else { return false }
-        if sizeAfterPosition, let actual = self.frame(e),
+        if let actual = self.frame(e),
            abs(actual.width-frame.width) > 2 || abs(actual.height-frame.height) > 2 {
             // macOS can constrain the initial resize using the old position.
             // A single post-position size write follows Rectangle's established AX sequence.
@@ -242,15 +242,6 @@ struct DisplayState {
         }
     }
     static var primaryHeight: CGFloat { CGDisplayBounds(CGMainDisplayID()).height }
-}
-
-enum WindowActionError: LocalizedError {
-    case gone, rejected, verification
-    var errorDescription: String? {
-        switch self { case .gone: return "This window is no longer available."
-        case .rejected: return "The application declined the window action."
-        case .verification: return "The window did not reach the requested position." }
-    }
 }
 
 enum FullscreenCompatibility {
@@ -769,16 +760,6 @@ final class WindowService {
             DispatchQueue.main.async { completion(frame) }
         }
     }
-    func move(_ identity: WindowIdentity, frame: CGRect, positionOnly: Bool = false, completion: @escaping (Result<CGRect, Error>) -> Void) {
-        queue.async {
-            guard let e = self.resolve(identity) else { DispatchQueue.main.async { completion(.failure(WindowActionError.gone)) }; return }
-            let ok = positionOnly ? AX.position(e, frame.origin) : AX.setFrame(e, frame)
-            let actual = AX.frame(e)
-            DispatchQueue.main.async {
-                if ok, let actual { completion(.success(actual)) } else { completion(.failure(WindowActionError.rejected)) }
-            }
-        }
-    }
     /// Revalidate on the AX queue immediately before touching a foreign window.
     /// nil means stale/ineligible; false means the app refused or constrained it.
     func clearWorkArea(_ identity: WindowIdentity, expected: CGRect, target: CGRect,
@@ -808,7 +789,7 @@ final class WindowService {
             guard !permit.cancelled,
                   !CGEventSource.buttonState(.combinedSessionState,button: .left),
                   !CGEventSource.buttonState(.combinedSessionState,button: .right) else { return }
-            let ok = resize ? AX.setFrame(e,target,sizeAfterPosition: true) : AX.position(e,target.origin)
+            let ok = resize ? AX.setFrame(e,target) : AX.position(e,target.origin)
             result = ok && AX.frame(e).map { Geometry.approximatelyEqual($0,target,tolerance: 2) } == true
         }
     }

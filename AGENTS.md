@@ -19,7 +19,7 @@ SDK marker can silently select legacy AppKit controls and break Liquid Glass.
 For every completed update in this project:
 
 1. Finish the implementation, then spin up an independent review subagent using
-   `gpt-6-astra` with `xhigh` reasoning effort (GPT-6 Astra Extra High). Give it
+   `gpt-6.2-astra` with `xhigh` reasoning effort (GPT-6.2 Astra Extra High). Give it
    the requested behavior, relevant checkout/base revision and final diff to
    review. Use a fresh context rather than inheriting the implementation discussion.
 2. Review its findings and fix actionable issues before proceeding. Recheck

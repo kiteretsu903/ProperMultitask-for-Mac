@@ -130,15 +130,12 @@ final class WindowInventoryTests: XCTestCase {
             XCTAssertEqual(c.windows.count,2)
         }
     }
-    @MainActor func testNewGenerationRetiresOldNativeIDWithoutTransferringParkedState() throws {
+    @MainActor func testNewGenerationRetiresOldNativeID() throws {
         try withController { c in
             let old = window(1), new = window(1,launched: 2)
             XCTAssertTrue(c.acceptScan(scan([old]),spaceRevision: c.spaceRevision))
-            c.parked[old.identity] = ParkedWindow(identity: old.identity,original: old.frame,parked: old.frame,
-                                               displayID: 1,spaces: old.spaces,title: old.title)
             XCTAssertTrue(c.acceptScan(scan([new]),spaceRevision: c.spaceRevision))
             XCTAssertEqual(c.windows,[new])
-            XCTAssertTrue(c.parked.isEmpty)
         }
     }
     @MainActor func testPIDReuseRetiresOldOtherIDsEvenIfServerStillListsThem() throws {
@@ -161,19 +158,6 @@ final class WindowInventoryTests: XCTestCase {
             XCTAssertTrue(c.windows.isEmpty)
             XCTAssertTrue(c.acceptScan(scan([window(2,launched: 2)]),spaceRevision: c.spaceRevision,inventoryRevision: c.inventoryRevision))
             XCTAssertEqual(c.windows.map(\.identity.windowID),[2])
-        }
-    }
-    @MainActor func testExitDuringRecoveryInvalidatesOldScanWithoutBypassingAction() throws {
-        try withController { c in
-            let oldRevision = c.inventoryRevision
-            XCTAssertTrue(c.acceptScan(scan([window(1)]),spaceRevision: c.spaceRevision))
-            c.busy = true
-            c.retireApplication(42)
-            XCTAssertEqual(c.windows.count,1)
-            XCTAssertFalse(c.acceptScan(scan([window(1)]),spaceRevision: c.spaceRevision,inventoryRevision: oldRevision))
-            c.busy = false
-            c.retireApplication(42)
-            XCTAssertTrue(c.windows.isEmpty)
         }
     }
     @MainActor func testInconclusiveScanAndSpaceOmissionPreserveTrackedWindows() throws {
@@ -208,16 +192,6 @@ final class WindowInventoryTests: XCTestCase {
         XCTAssertFalse(ProcessLaunch.matches(.init(pid: pid,launched: 0,windowID: 1),app: app))
         XCTAssertFalse(ProcessLaunch.matches(.init(pid: pid,launched: stamp-10,windowID: 1),app: app))
     }
-    func testLegacyProvisionalRecoveryIsRetainedWithoutGuessingTheProcess() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("recovery.json")
-        let id = WindowIdentity(pid: getpid(),launched: 0,windowID: 1)
-        let record = ParkedWindow(identity: id,original: .zero,parked: .zero,displayID: 1,spaces: [],title: "Fixture")
-        try RecoveryJournal(ownerPID: getpid(),windows: [record]).write(url)
-        XCTAssertFalse(Recovery.run(journalURL: url))
-        XCTAssertEqual(RecoveryJournal.read(url)?.windows,[record])
-    }
     @MainActor func testSemanticExclusionOverridesServerRetentionWithoutClaimingClosure() throws {
         try withController { c in
             let first = window(1), second = window(2)
@@ -229,20 +203,6 @@ final class WindowInventoryTests: XCTestCase {
             XCTAssertTrue(result.confirmedClosed.isEmpty)
             XCTAssertTrue(c.acceptScan(scan([first,second]),spaceRevision:c.spaceRevision))
             XCTAssertEqual(Set(c.windows.map(\.identity.windowID)),[1,2])
-        }
-    }
-    @MainActor func testSemanticExclusionPreservesRecoveryJournal() throws {
-        try withController { c in
-            let item = window(1)
-            c.windows = [item]
-            let record = ParkedWindow(identity:item.identity,original:item.frame,parked:item.frame,
-                                      displayID:1,spaces:item.spaces,title:item.title)
-            c.parked[item.identity] = record
-            var result = scan([],server:[1])
-            result.excludedCandidates[item.identity] = "attached-window"
-            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
-            XCTAssertTrue(c.windows.isEmpty)
-            XCTAssertEqual(c.parked[item.identity],record)
         }
     }
     @MainActor func testStaleSemanticExclusionCannotRemoveCurrentWindows() throws {

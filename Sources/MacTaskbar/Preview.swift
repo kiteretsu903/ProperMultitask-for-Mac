@@ -194,7 +194,7 @@ final class PreviewCard: NSView {
         let local = convert(window.convertPoint(fromScreen:point),from:nil)
         return hitTest(convert(local,to:superview)) === select
     }
-    init(window: TrackedWindow, parked: Bool, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
+    init(window: TrackedWindow, status: String, style: TaskbarStyle, size: NSSize, imageHeight: CGFloat) {
         identity = window.identity
         actions = PreviewActionBar(appName: window.appName,title: window.title,style: style)
         super.init(frame: NSRect(origin: .zero,size: size))
@@ -252,7 +252,7 @@ final class PreviewCard: NSView {
         select.frame = image.frame; select.isTransparent = true
         select.target = self; select.action = #selector(chosen)
         addSubview(image); addSubview(stateOverlay); addSubview(badge); addSubview(select); addSubview(actions)
-        updateWindowState(window,parked: parked)
+        updateWindowState(window)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func updateTrackingAreas() {
@@ -266,8 +266,8 @@ final class PreviewCard: NSView {
     }
     override func mouseEntered(with event: NSEvent) { actions.setPresented(true); hoverChanged?(true) }
     override func mouseExited(with event: NSEvent) { actions.setPresented(false); hoverChanged?(false) }
-    func updateWindowState(_ window: TrackedWindow,parked: Bool) {
-        let state = parked ? "Parked" : window.minimized ? "Minimized" : window.appHidden ? "Hidden" : nil
+    func updateWindowState(_ window: TrackedWindow) {
+        let state = window.minimized ? "Minimized" : window.appHidden ? "Hidden" : nil
         stateOverlay.isHidden = state == nil
         let name = window.title.isEmpty ? window.appName : window.title
         select.setAccessibilityLabel(state.map { "Activate \(name), \($0.lowercased())" } ?? "Activate \(name)")
@@ -422,12 +422,11 @@ private final class PreviewChrome: NSView {
         return zip(windows,layout.frames).filter { $0.1.maxY > bottom }.map { $0.0 }
     }
     static func prefetch(_ windows: [TrackedWindow], screen: NSScreen, snapshots: SnapshotService,
-                         parked: Set<WindowIdentity>, height: CGFloat) async {
+                         height: CGFloat) async {
         // With caching off, speculative captures would be discarded before show().
         guard snapshots.maximumCacheBytes > 0 else { return }
         await withTaskGroup(of:Void.self) { group in
-            for window in firstViewport(windows,screen:screen,snapshots:snapshots,height:height)
-                where !parked.contains(window.identity) {
+            for window in firstViewport(windows,screen:screen,snapshots:snapshots,height:height) {
                 group.addTask { _ = await snapshots.capture(window.identity) }
             }
         }
@@ -506,7 +505,7 @@ private final class PreviewChrome: NSView {
         panel.ignoresMouseEvents = !(visibleFrame?.contains(point) ?? false)
     }
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
-              parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
+              style: TaskbarStyle, previewHeight: CGFloat,
               sessionAlreadyStarted: Bool = false,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
@@ -523,16 +522,16 @@ private final class PreviewChrome: NSView {
         presentationStyle=style
         replayShow = { [weak self,weak snapshots] in
             guard let self, let snapshots else { return }
-            self.show(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,
+            self.show(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,
                       style:self.presentationStyle,previewHeight:previewHeight,sessionAlreadyStarted:true,isStillValid:isStillValid,
                       canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
         let missing = Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
-            snapshots.cached($0.identity) == nil && !parked.contains($0.identity)
+            snapshots.cached($0.identity) == nil
         }
         guard snapshots.permitted && !missing.isEmpty else {
             guard isStillValid() else { return }
-            present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,style:style,
+            present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                     previewHeight:previewHeight,canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return
         }
@@ -549,13 +548,13 @@ private final class PreviewChrome: NSView {
             guard !Task.isCancelled, let self, self.preparationID == requestID else { return }
             self.preparation = nil; self.isPreparing = false; self.preparationDisplay = nil
             guard isStillValid() else { return }
-            self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,parked:parked,style:style,
+            self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                          previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
                          canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
     }
     private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
-              parked: Set<WindowIdentity>, style: TaskbarStyle, previewHeight: CGFloat,
+              style: TaskbarStyle, previewHeight: CGFloat,
               initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
@@ -565,11 +564,11 @@ private final class PreviewChrome: NSView {
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
             cancelRefreshTasks()
             for (window,card) in zip(windows,cards) {
-                card.updateWindowState(window,parked:parked.contains(window.identity))
+                card.updateWindowState(window)
                 if let image=initialImages[window.identity] ?? snapshots.cached(window.identity) { card.image.image=image }
                 card.badge.stringValue=snapshots.placeholder(window.identity)
                 card.badge.isHidden=card.image.image != nil
-                refresh(card:card,window:window,snapshots:snapshots,parked:parked,prepared:prepared,canCreateWindow:canCreateWindow)
+                refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
             }
             return
         }
@@ -611,7 +610,7 @@ private final class PreviewChrome: NSView {
         let viewportInset = CGFloat(PreviewLayout.chromeInset)
         let document = NSView(frame: NSRect(x: 0,y: 0,width: width-2*viewportInset,height: layout.size.height-2*viewportInset))
         for (i,window) in windows.enumerated() {
-            let card = PreviewCard(window: window,parked: parked.contains(window.identity),status: snapshots.placeholder(window.identity),style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
+            let card = PreviewCard(window: window,status: snapshots.placeholder(window.identity),style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
             card.hoverChanged = { [weak self,weak card] entered in
                 guard let self, let card else { return }
@@ -627,7 +626,7 @@ private final class PreviewChrome: NSView {
             document.addSubview(card); cards.append(card)
             card.image.image = initialImages[window.identity] ?? snapshots.cached(window.identity)
             card.badge.isHidden = card.image.image != nil
-            refresh(card:card,window:window,snapshots:snapshots,parked:parked,prepared:prepared,canCreateWindow:canCreateWindow)
+            refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
         }
         scroll.documentView = document
         scroll.contentView.scroll(to: NSPoint(x: 0,y: max(0,document.bounds.height-scroll.contentView.bounds.height)))
@@ -651,15 +650,13 @@ private final class PreviewChrome: NSView {
             if self?.generation == token { self?.isPresenting = false }
         }
     }
-    private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,parked:Set<WindowIdentity>,
+    private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,
                          prepared:Set<WindowIdentity>,canCreateWindow:@escaping (TrackedWindow) async -> Bool) {
         let token=generation, policyRevision=snapshots.protectionRevision
         refreshTasks.append(Task { [weak self,weak card] in
             guard !prepared.contains(window.identity) else { return }
-            // Minimized/hidden windows can still be captured without restoring
-            // them. Only parked windows use their pre-parking image exclusively.
-            let image = parked.contains(window.identity)
-                ? snapshots.cached(window.identity) : await snapshots.capture(window.identity)
+            // Minimized and hidden windows can be captured in place.
+            let image = await snapshots.capture(window.identity)
             guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
             if let image { card.image.image = image }
             card.badge.stringValue = snapshots.placeholder(window.identity)

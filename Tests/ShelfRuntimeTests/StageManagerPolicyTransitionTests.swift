@@ -159,7 +159,7 @@ import XCTest
         defer { preview.hide(animated:false) }
         XCTAssertLessThan(PreviewController.firstViewport(windows,screen:screen,snapshots:service,height:180).count,windows.count)
         preview.show(windows:windows,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
-            screen:screen,snapshots:service,parked:[],style:.init(),previewHeight:180,
+            screen:screen,snapshots:service,style:.init(),previewHeight:180,
             canCreateWindow:{ _ in queries += 1; do { try await Task.sleep(for:.milliseconds(600)); return true } catch { return false } },choose:{ _ in },perform:{ _,_ in })
         try await Task.sleep(for:.milliseconds(200))
         enabled=true; service.beginPreviewSession()

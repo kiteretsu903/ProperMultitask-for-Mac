@@ -4,7 +4,7 @@ import Carbon
 import TaskbarCore
 @testable import MacTaskbar
 
-private final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
+final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
     var state = ShelfSystemHotKeyState(keyCode:118,modifiers:0,enabled:true)
     var acceptsWrites = true
     var writes: [Bool] = []

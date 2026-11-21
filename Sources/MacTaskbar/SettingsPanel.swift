@@ -167,12 +167,11 @@ struct ShelfCategoryManagerData {
         excludedAppMetadata.request(s.excludedTaskbarApps)
         let values: [String] = [
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
-            "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
+            "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)|\(controller?.snapshots.protectedPreviewBytes ?? 0)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
             "\(controller?.shelf.categoryUIRevision ?? 0)",
-            "\(s.cornerAnimation)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
@@ -321,6 +320,7 @@ struct ShelfCategoryManagerData {
                 }
             }
             Section {
+                toggle("Show Apps label",\Settings.showAppsLabel,id:"show-apps-label")
                 toggle("Group windows by app",\Settings.groupItemsByApp,id:"group-items")
                 Picker("Merge windows",selection:model.binding(\Settings.mergeMode)) {
                     ForEach(AppMergeMode.allCases,id:\.self) { Text($0.title).tag($0) }
@@ -563,16 +563,7 @@ struct ShelfCategoryManagerData {
                 permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"permission-screen-recording") { model.owner?.openSC() }
             }
             Section {
-                disclosure("Experimental features",symbol:"flask",extraHeight:80) {
-                    toggle("Corner hiding animation",\Settings.cornerAnimation,id:"corner-animation")
-                    note("A thin window edge may remain. The yellow minimize button and Command-M keep the macOS animation.")
-                }
-            }
-            Section {
-                disclosure("Recovery",symbol:"arrow.counterclockwise",extraHeight:70) {
-                    Button("Restore All Parked Windows") { model.owner?.restoreAll() }
-                    Button("Quit Mac Taskbar") { NSApp.terminate(nil) }
-                }
+                Button("Quit Mac Taskbar") { NSApp.terminate(nil) }
             }
         }
     }

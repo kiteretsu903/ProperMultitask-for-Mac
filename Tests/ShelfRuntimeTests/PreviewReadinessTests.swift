@@ -25,7 +25,7 @@ import XCTest
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         preview.show(windows:windows,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
-                     screen:screen,snapshots:snapshots,parked:[],style:TaskbarStyle(layout:.floating),previewHeight:180,
+                     screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
                      isStillValid:valid,canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
     }
     func testNoPanelUntilImageEvenBeyondFormerTimeoutThenFirstFrameHasContent() async throws {
@@ -102,7 +102,7 @@ import XCTest
         let snapshots = SnapshotService(captureImage:{ _ in captures += 1; return image },permission:{ true })
         snapshots.maximumCacheBytes = 0
         defer { preview.hide(animated:false) }
-        await PreviewController.prefetch([item],screen:try XCTUnwrap(NSScreen.main),snapshots:snapshots,parked:[],height:180)
+        await PreviewController.prefetch([item],screen:try XCTUnwrap(NSScreen.main),snapshots:snapshots,height:180)
         XCTAssertEqual(captures,0,"Off must not capture and discard speculative images")
         try show(preview,[item],snapshots); await settle()
         XCTAssertTrue(preview.cards.first?.image.image === image)
@@ -112,20 +112,18 @@ import XCTest
         try show(preview,[item],snapshots); await settle()
         XCTAssertEqual(captures,2,"The next preview must capture again")
     }
-    func testPrefetchIncludesMinimizedAndHiddenButSkipsParkedWindows() async throws {
+    func testPrefetchIncludesMinimizedAndHiddenWindows() async throws {
         _ = NSApplication.shared
         var minimized = window(1); minimized.minimized = true
         var hidden = window(2); hidden.appHidden = true
-        let parked = window(3)
         var captured = Set<WindowIdentity>()
         let snapshots = SnapshotService(captureImage:{ id in
             captured.insert(id); return NSImage(size:CGSize(width:480,height:320))
         },permission:{ true })
-        await PreviewController.prefetch([minimized,hidden,parked],screen:try XCTUnwrap(NSScreen.main),
-                                         snapshots:snapshots,parked:[parked.identity],height:180)
+        await PreviewController.prefetch([minimized,hidden],screen:try XCTUnwrap(NSScreen.main),
+                                         snapshots:snapshots,height:180)
         XCTAssertEqual(captured,[minimized.identity,hidden.identity])
         XCTAssertNotNil(snapshots.cached(minimized.identity)); XCTAssertNotNil(snapshots.cached(hidden.identity))
-        XCTAssertNil(snapshots.cached(parked.identity))
     }
     func testInvalidatedTargetDoesNotOpenAndExplicitFailureSettles() async throws {
         let source = Captures(), preview = PreviewController(), item = window(1)

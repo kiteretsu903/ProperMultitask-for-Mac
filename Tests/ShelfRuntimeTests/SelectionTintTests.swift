@@ -76,7 +76,7 @@ import TaskbarCore
                 for filled in [false,true,false] {
                     style.edgeToEdgeAppIcons = filled
                     style.selectionCustomColor = "FF3366"; style.selectionStrength = 0.63
-                    button.selected = true; button.parked = false; button.applyStyle(style)
+                    button.selected = true; button.windowInactive = false; button.applyStyle(style)
                     let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
                     XCTAssertTrue(surface.selectionTintVisible)
                     XCTAssertEqual(material.nativeTint?.alphaComponent,0.63)
@@ -91,7 +91,7 @@ import TaskbarCore
                     button.setSelectionFeedback(true)
                     style.selectionStrength = 0; button.applyStyle(style)
                     XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
-                    style.selectionStrength = 0.4; button.parked = true; button.applyStyle(style)
+                    style.selectionStrength = 0.4; button.windowInactive = true; button.applyStyle(style)
                     XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
                 }
             }

@@ -5,10 +5,12 @@ enum RuntimeProofArguments {
         let message: String
         var errorDescription: String? { message }
     }
-    /// Validate before constructing a controller: its startup can read recovery
-    /// records and persist catalogue/layout state even with a fixture PID filter.
+    /// Validate before constructing a controller that can persist catalogue and layout state.
     static func validate(_ arguments: [String], normalDirectory: URL, currentBundleIdentifier: String? = nil,
                          bundleIdentifier: (Int32) -> String?) throws -> Int32? {
+        guard !arguments.contains("--recover") else {
+            throw Invalid(message:"Unsupported argument: --recover.")
+        }
         let modes = ["--shelf-proof","--work-area-proof","--e2e"].filter(arguments.contains)
         guard currentBundleIdentifier != "app.mactaskbar.reliability-proof" || modes == ["--shelf-proof"] else {
             throw Invalid(message:"The reliability proof app requires --shelf-proof and isolated state on every launch.")

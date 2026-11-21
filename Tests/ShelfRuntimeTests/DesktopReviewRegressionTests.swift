@@ -281,7 +281,7 @@ final class DesktopReviewRegressionTests: XCTestCase {
         }
     }
 
-    @MainActor func testRestoreAnchorUsesOwningMonitorBeforeMatchingAppGroup() throws {
+    @MainActor func testWindowAnchorUsesOwningMonitorBeforeMatchingAppGroup() throws {
         try withController { c,displays,spaces in
             guard displays.count > 1 else { throw XCTSkip("Requires two native displays") }
             // Put the competing group in whichever panel the old unordered search
@@ -297,12 +297,8 @@ final class DesktopReviewRegressionTests: XCTestCase {
             correct.frame = NSRect(x: 80,y: 2,width: 100,height: 30)
             panel.background.controls.addSubview(correct); panel.buttons = [correct]
             XCTAssertEqual(c.anchor(for: tracked),c.screenRect(correct))
-            var parked = tracked; parked.frame = CGRect(x: -100_000,y: -100_000,width: 100,height: 100)
-            c.parked[tracked.identity] = ParkedWindow(identity: tracked.identity,original: tracked.frame,parked: parked.frame,
-                displayID: owner.geometry.id,spaces: tracked.spaces,title: tracked.title)
-            XCTAssertEqual(c.anchor(for: parked),c.screenRect(correct),"Parked geometry must not select another monitor")
             panel.buttons = []
-            XCTAssertEqual(c.anchor(for: parked),c.screenRect(panel.shelfButton),"Fallback also remains on the owning monitor")
+            XCTAssertEqual(c.anchor(for: tracked),c.screenRect(panel.shelfButton),"Fallback also remains on the owning monitor")
         }
     }
 }

@@ -115,8 +115,12 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         lock.lock(); defer { lock.unlock() }
         guard accepting else { return .init() }
         var value = recognizer.snapshot
-        if !recognizer.hasContacts, let completedSnapshot,
-           ProcessInfo.processInfo.systemUptime-completedAt < 1 { return completedSnapshot }
+        // The native terminal can arrive after a partial lift and its tail.
+        // Keep that same release available even if the recognizer is blocked.
+        if let completedSnapshot, ProcessInfo.processInfo.systemUptime-completedAt < 1 {
+            return completedSnapshot
+        }
+        if value.phase == .ended { return .init(token:generation) }
         value.token = generation; return value
     }
     func accepts(_ token: UInt) -> Bool { lock.lock(); defer { lock.unlock() }; return accepting && generation == token }
@@ -140,20 +144,24 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         }
         lastFrameEpoch[device] = callbackEpoch
         let previous = recognizer.releaseSnapshot(at:time), wasBlocked = recognizer.isBlocked, priorToken = generation
+        let deviceOverlap = !contacts.isEmpty && recognizer.hasContacts && !recognizer.hasContacts(on:device)
         if !recognizer.hasContacts, !contacts.isEmpty { generation &+= 1; completedSnapshot = nil }
         var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:inwardAllowed,outwardAllowed:outwardAllowed)
-        if !wasBlocked, recognizer.isBlocked { generation &+= 1; completedSnapshot = nil }
-        let token = generation; state.token = token
-        if !recognizer.hasContacts, previous.direction != nil, finishedToken != token {
-            var completed = previous; completed.token = token; completed.trigger = nil; completed.phase = .ended
-            completedSnapshot = completed; completedAt = ProcessInfo.processInfo.systemUptime
+        // A same-device tail cannot revoke a release. A different device
+        // invalidates native capture so its gesture cannot borrow the release.
+        if deviceOverlap || (!wasBlocked && recognizer.isBlocked && previous.phase == .tracking) {
+            generation &+= 1; completedSnapshot = nil
         }
+        let token = generation; state.token = token
         var progress = state
         if !recognizer.hasContacts, previous.direction != nil {
             progress = previous; progress.token = token; progress.trigger = nil; progress.phase = .ended
         }
-        else if recognizer.isBlocked, previous.direction != nil {
+        else if recognizer.isBlocked, previous.phase == .tracking, previous.direction != nil {
             progress = previous; progress.token = priorToken; progress.phase = .cancelled
+        }
+        if progress.phase == .ended, progress.direction != nil, finishedToken != token, completedSnapshot?.token != token {
+            completedSnapshot = progress; completedAt = ProcessInfo.processInfo.systemUptime
         }
         let action = self.action, update = self.update
         lock.unlock()

@@ -24,30 +24,9 @@ final class CoreTests: XCTestCase {
         let right = DisplayGeometry(id: 2,frame: CGRect(x: 1440,y: 0,width: 1920,height: 1080))
         XCTAssertEqual(Geometry.owner(of: CGRect(x: 1300,y: 100,width: 800,height: 500),displays: [main,right])?.id,2)
     }
-    func testCornerAvoidsAdjacentLowerMonitor() {
-        let right = DisplayGeometry(id: 2,frame: CGRect(x: 1440,y: 400,width: 1920,height: 1080))
-        let target = Geometry.safeCorner(size: CGSize(width: 800,height: 600),display: main,all: [main,right])
-        XCTAssertLessThan(target!.minX,0)
-        XCTAssertTrue(Geometry.isSafelyParked(target!,owner: 1,displays: [main,right]))
-    }
-    func testBothBlockedCornersRefuseParking() {
-        let lower = DisplayGeometry(id: 2,frame: CGRect(x: -1920,y: 900,width: 5280,height: 1200))
-        XCTAssertNil(Geometry.safeCorner(size: CGSize(width: 800,height: 600),display: main,all: [main,lower]))
-    }
-    func testClampedWindowIsRejected() {
-        XCTAssertFalse(Geometry.isSafelyParked(CGRect(x: 900,y: 700,width: 700,height: 500),owner: 1,displays: [main]))
-    }
     func testNegativeAndVerticalCoordinatesConvert() {
         let rect = CGRect(x: -1600,y: -900,width: 500,height: 400)
         XCTAssertEqual(Geometry.appKitRect(rect,primaryHeight: 900),CGRect(x: -1600,y: 1400,width: 500,height: 400))
-    }
-    func testRecoveryPreservesExactFrameOnExistingDisplay() {
-        let frame = CGRect(x: 123,y: 84,width: 801,height: 602)
-        XCTAssertEqual(Geometry.restoredFrame(frame,preferredID: 1,displays: [main]),frame)
-    }
-    func testRecoveryReturnsDisconnectedWindowToVisibleScreen() {
-        let restored = Geometry.restoredFrame(CGRect(x: 2000,y: 200,width: 800,height: 600),preferredID: 2,displays: [main])
-        XCTAssertTrue(main.frame.contains(CGPoint(x: restored.midX,y: restored.minY+12)))
     }
     func testUnknownSpacesRequireExplicitAllSpacesMode() {
         XCTAssertFalse(SpaceFilter.includes(windowSpaces: [],activeSpace: 3,allSpaces: false))

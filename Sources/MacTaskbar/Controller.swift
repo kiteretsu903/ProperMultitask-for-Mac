@@ -6,7 +6,6 @@ import TaskbarCore
     let snapshots: SnapshotService
     let settings: Settings
     let rectangle: RectangleCompatibility
-    let journalURL: URL
     let stateDirectory: URL
     let preview = PreviewController()
     enum FocusFeedback: Equatable {
@@ -42,17 +41,12 @@ import TaskbarCore
         writer.onFailure = { [weak self] error in self?.notice = "Could not save taskbar order: \(error.localizedDescription)" }
         return writer
     }()
-    private lazy var journalWriter: StateFileWriter<RecoveryJournal> = {
-        let url = journalURL
-        return StateFileWriter(label: "app.mactaskbar.recovery-writer") { try $0.write(url) }
-    }()
     private var deferredFullscreenCheck = false
     private(set) lazy var motionWork: MotionWorkGate = {
         let gate = MotionWorkGate()
         gate.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         return gate
     }()
-    let animation = WindowAnimation()
     let workArea = WorkAreaController()
     let fileDragProbe = TaskbarFileDragProbe()
     var displays: [DisplayState] = []
@@ -66,7 +60,6 @@ import TaskbarCore
     var itemWidthClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
-    var parked: [WindowIdentity: ParkedWindow] = [:]
     var panels: [UInt32: BarPanel] = [:]
     let preparedDesktopBars: Bool
     let persistentDesktopBars: Bool
@@ -81,7 +74,6 @@ import TaskbarCore
     private(set) var nativeFullscreenSpaces: [UInt32:UInt64] = [:]
     private(set) var spaceRevision: UInt64 = 0
     private(set) var lastSpaceTransition: [String: Any] = [:]
-    var busy = false
     var notice = ""
     var statusItem: NSStatusItem!
     var settingsWindow: SettingsWindow?
@@ -110,7 +102,6 @@ import TaskbarCore
     var validityTimer: Timer?
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
-    var animationCount = 0
     var e2e: E2ERunner?
     var tokens: [NSObjectProtocol] = []
     var globalMouseMonitor: Any?
@@ -135,7 +126,6 @@ import TaskbarCore
         self.shelfProof = shelfProof
         shelf = ShelfPortal(directory: stateDirectory,proof: shelfProof,
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
-        journalURL = stateDirectory.appendingPathComponent("recovery.json")
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
         snapshots.stageManagerProtection = settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
@@ -157,6 +147,7 @@ import TaskbarCore
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
+        shelf.openerContextMenu = { [weak self] in self?.appsContextMenu() }
         shelf.onManageCategories = { [weak self] group in
             guard let self else { return }
             self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
@@ -172,10 +163,7 @@ import TaskbarCore
         shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
         displays = DisplayState.read()
-        if !shelfProof {
-            if let journal = RecoveryJournal.read(journalURL) { parked = Dictionary(uniqueKeysWithValues: journal.windows.map { ($0.identity,$0) }) }
-            startWatchdog()
-        }
+        if !shelfProof { startWatchdog() }
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
@@ -206,7 +194,7 @@ import TaskbarCore
                     + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
                 for bar in bars {
                     bar.background.configure(self.settings.style)
-                    (bar.buttons + [bar.shelfButton,bar.rescue]).forEach { $0.applyStyle(self.settings.style) }
+                    (bar.buttons + [bar.shelfButton]).forEach { $0.applyStyle(self.settings.style) }
                 }
             } else { self.preview.hide() }
             self.render(); self.writeStatus()
@@ -216,6 +204,7 @@ import TaskbarCore
         createStatusItem()
         rebuildPanels()
         shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
+        shelf.onGestureSettled = { [weak self] token in self?.globalGesture.completePresentation(token) }
         globalGesture.progress = { [weak self] sample in self?.handleShelfGestureProgress(sample) }
         globalGesture.trigger = { [weak self] direction in self?.handleShelfGesture(direction) }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
@@ -252,9 +241,7 @@ import TaskbarCore
             MainActor.assumeIsolated {
             guard let self else { return }
             self.globalGesture.invalidateSession()
-            if self.screenParametersDidChange(DisplayState.read()) {
-                Task { await self.restoreWhenIdle(); self.refresh() }
-            }
+            self.screenParametersDidChange(DisplayState.read())
             }
         })
         for (sleep,wake) in [(NSWorkspace.willSleepNotification,NSWorkspace.didWakeNotification),
@@ -268,12 +255,11 @@ import TaskbarCore
             tokens.append(workspace.addObserver(forName:wake,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }; self.resumeOpeningInputs(sleep)
-                    Task { await self.restoreWhenIdle(); self.refresh() }
+                    self.refresh()
                 }
             })
         }
         refresh()
-        if !parked.isEmpty { Task { await restoreAll(); refresh() } }
         if LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
     private func startWatchdog() {
@@ -281,7 +267,7 @@ import TaskbarCore
         let p = Process(); p.executableURL = path
         p.arguments = ["--watchdog",String(getpid()),"--state-dir",stateDirectory.path]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { notice = "Crash recovery could not start. Quit will still restore parked windows." }
+        do { try p.run() } catch { notice = "Crash recovery for the App Panel shortcut could not start." }
     }
     func recordOpeningShortcut(_ recording: Bool) {
         shortcutRecording = recording; configureOpeningShortcut()
@@ -313,11 +299,12 @@ import TaskbarCore
     }
     private func handleShelfGestureProgress(_ sample:ShelfPinchSnapshot) {
         if sample.phase == .cancelled { shelf.cancelGesture(sample.token); return }
-        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
         let point=NSEvent.mouseLocation
-        guard let display=displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
-              let bar=panels[display.geometry.id] else { return }
-        shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
+        if !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
+           let display=displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
+           let bar=panels[display.geometry.id],
+           shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style) { return }
+        if sample.phase == .ended { globalGesture.completePresentation(sample.token) }
     }
     private func handleShelfGesture(_ direction: ShelfPinchDirection) {
         guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
@@ -440,7 +427,7 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
-                guard !self.busy, !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
+                guard !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
                 self.service.checkValidity(Array(Set(visible.map(\.identity))))
@@ -460,9 +447,6 @@ import TaskbarCore
     }
     func retireApplication(_ pid: Int32) {
         inventoryRevision &+= 1
-        guard !busy else {
-            RefreshDiagnostics.shared.record("exit.deferred-for-action",fields: ["pid":pid]); return
-        }
         let removed = Set(windows.filter { $0.identity.pid == pid }.map(\.identity))
         guard !removed.isEmpty else { return }
         let started = ProcessInfo.processInfo.systemUptime
@@ -567,12 +551,10 @@ import TaskbarCore
         for old in windows {
             if let generation = result.processLaunches[old.identity.pid], generation != old.identity.launched {
                 missing[old.identity] = nil
-                if old.identity.launched > 0 { parked[old.identity] = nil }
                 continue
             }
-            if result.confirmedClosed.contains(old.identity) { parked[old.identity] = nil; continue }
+            if result.confirmedClosed.contains(old.identity) { continue }
             if result.excludedCandidates[old.identity] != nil {
-                // Semantic exclusion is NOT closure. Recovery still owns parked records.
                 missing[old.identity] = nil
                 continue
             }
@@ -586,20 +568,19 @@ import TaskbarCore
                 next.append(new)
             } else if incomingNative.contains(NativeWindowKey(old.identity)) {
                 // A verified new generation replaced this native ID. Never keep
-                // two actionable entries or transfer recovery data across PIDs.
+                // two actionable entries for the same native ID.
                 missing[old.identity] = nil
-                if old.identity.launched > 0 { parked[old.identity] = nil }
             } else if result.runningPIDs.contains(old.identity.pid) {
                 if result.serverWindowIDs?.contains(old.identity.windowID) != false {
                     var retained = old; retained.focused = false
                     next.append(retained); continue
                 }
                 if result.successfulPIDs.contains(old.identity.pid) { missing[old.identity,default: 0] += 1 }
-                if parked[old.identity] != nil || missing[old.identity,default: 0] < 2 {
+                if missing[old.identity,default: 0] < 2 {
                     var retained = old; retained.focused = false
                     next.append(retained)
                 }
-            } else { parked[old.identity] = nil }
+            }
         }
         let seen = Set(next.map(\.identity))
         next += result.windows.filter { !seen.contains($0.identity) }
@@ -660,7 +641,7 @@ import TaskbarCore
         deferredDiscoveryUpdates = Set(displays.compactMap { display in
             let pids = deferredDesktopDiscovery[display.geometry.id] ?? []
             return changedWindows.contains { window in
-                let owner = parked[window.identity]?.displayID ?? Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
+                let owner = Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
                 let membershipDiscovered = previousByIdentity[window.identity]?.spaces.isEmpty == true &&
                     nextByIdentity[window.identity]?.spaces.isEmpty == false
                 return (pids.contains(window.identity.pid) || membershipDiscovered) && owner == display.geometry.id &&
@@ -708,19 +689,9 @@ import TaskbarCore
             DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
         }
         if !result.lifecycleOnly { workArea.schedule(self,freshWindows: result.windows) }
-        if !busy {
-            // A user's manual move out of the corner takes precedence over the recovery record.
-            for window in next {
-                if let p = parked[window.identity], !Geometry.approximatelyEqual(window.frame,p.parked),
-                   !Geometry.isSafelyParked(window.frame,owner: p.displayID,displays: displays.map(\.geometry)) {
-                    parked[window.identity] = nil
-                }
-            }
-            journalWriter.submit(recoveryJournal)
-        }
         if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
         snapshots.updateWindowStates(next)
-        snapshots.retain(Set(next.map(\.identity)).union(parked.keys))
+        snapshots.retain(Set(next.map(\.identity)))
         if !fullscreenCheck || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays || oldSpaceTransitions != pendingSpaceTransitions {
             render()
         }
@@ -761,7 +732,7 @@ import TaskbarCore
                 activeSpace: activeSpace(for: $0), allSpaces: false) } ?? false
             return FullscreenWindow(identity: w.identity, frame: w.frame, native: w.nativeFullscreen,
                 customStructure: w.customFullscreenStructure,
-                eligible: !w.appHidden && !w.minimized && parked[w.identity] == nil && onActiveSpace)
+                eligible: !w.appHidden && !w.minimized && onActiveSpace)
         }
         fullscreenDetector.observe(windows: evidence, surfaces: result.fullscreenSurfaces,
             displays: displays.map(\.geometry), runningPIDs: result.runningPIDs,
@@ -778,9 +749,8 @@ import TaskbarCore
     }
     func windows(on display: DisplayState, space: UInt64?) -> [TrackedWindow] {
         let visible = windows.filter { window in
-            let p = parked[window.identity]
-            let owner = p?.displayID ?? Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
-            return owner == display.geometry.id && SpaceFilter.includes(windowSpaces: p?.spaces ?? window.spaces,
+            let owner = Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
+            return owner == display.geometry.id && SpaceFilter.includes(windowSpaces: window.spaces,
                 activeSpace: space, allSpaces: settings.allSpaces)
         }
         let byToken = Dictionary(uniqueKeysWithValues: visible.map { ($0.token,$0) })
@@ -843,16 +813,15 @@ import TaskbarCore
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
         }
         p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
+        p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? NSMenu() }
         p.shelfButton.clicked = { [weak self,weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
             self.shelf.toggle(at: self.screenRect(p.shelfButton),on: current.screen,style: self.settings.style)
         }
-        p.rescue.clicked = { [weak self] in Task { await self?.restoreAll(); self?.refresh() } }
         return p
     }
     /// Dock/menu-bar work-area changes do not invalidate desktop surfaces.
-    /// Return whether parked-window geometry needs reconciliation.
     @discardableResult func screenParametersDidChange(_ latest: [DisplayState]) -> Bool {
         let geometryChanged = displays.count != latest.count || displays.contains { old in
             !latest.contains { $0.uuid == old.uuid && $0.geometry == old.geometry }
@@ -1010,14 +979,16 @@ import TaskbarCore
         })
         panel.buttons.removeAll()
         let buttonY = metrics.controlY, buttonHeight = metrics.controlHeight, gap = metrics.spacing
-        panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: buttonHeight,height: buttonHeight)
+        let showsAppsLabel = settings.showAppsLabel
+        let shelfWidth = showsAppsLabel ? TaskButton.titleWidth("Apps",fontScale:style.size.textCompensation)*scale : buttonHeight
+        panel.shelfButton.text = showsAppsLabel ? "Apps" : ""
+        panel.shelfButton.roundedSquare = !showsAppsLabel
+        panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: shelfWidth,height: buttonHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
-        let shelfSpace = buttonHeight+gap
-        panel.rescue.frame = NSRect(x: panel.frame.width-metrics.rescueInset,y: buttonY,width: buttonHeight,height: buttonHeight)
-        panel.rescue.isHidden = parked.isEmpty
+        let shelfSpace = shelfWidth+gap
         let natural = adaptiveWidths(for:current)
         let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
-            available: max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)/scale,
+            available: max(0,panel.frame.width-metrics.horizontalInsets-shelfSpace)/scale,
             previousGroups: panel.groups,spacing: gap/scale,buttonWidth: settings.buttonWidth,
             groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
             preferredWidths:natural.windows,groupWidths:natural.groups)
@@ -1048,7 +1019,7 @@ import TaskbarCore
                 self.updateMousePassthrough()
             }
             b.selected = selectedForFeedback(members)
-            b.parked = parkedForFeedback(members)
+            b.windowInactive = inactiveForFeedback(members)
             b.setAccessibilityLabel(members.count > 1 ? "\(window.appName), \(members.count) windows" : "\(window.appName): \(b.text)")
             b.setAccessibilityIdentifier(key)
             b.toolTip = members.count > 1 ? "\(members.count) \(window.appName) windows" : b.text
@@ -1073,7 +1044,11 @@ import TaskbarCore
                       let target = self.windows.first(where: { $0.identity == window.identity }) else { return }
                 self.preview.hide(); self.activate(target)
             } : nil
-            b.context = { [weak self] in self?.contextMenu(window) ?? NSMenu() }
+            b.context = { [weak self,weak b] in
+                guard let self, let b else { return NSMenu() }
+                self.suppressPreviewUntilPointerLeaves(button:b,displayID:display.geometry.id,animated:false)
+                return self.contextMenu(window)
+            }
             if b.superview == nil { panel.background.controls.addSubview(b) }
             b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
         }
@@ -1091,21 +1066,21 @@ import TaskbarCore
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
             b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
-                width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.trailingSpace(hasRescue: !parked.isEmpty)-shelfSpace)),height: buttonHeight)
+                width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.horizontalInsets-shelfSpace)),height: buttonHeight)
             b.clicked = { [weak self] in self?.showSettings() }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
         let aligned = [panel.shelfButton] + panel.buttons
         if let first = aligned.first, let last = aligned.last {
             let contentWidth = last.frame.maxX-first.frame.minX
-            let trailing = metrics.trailingInset(hasRescue: !parked.isEmpty)
+            let trailing = metrics.trailingInset
             let origin = settings.alignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
                                                   leading: metrics.leadingInset,trailing: trailing)
             let offset = origin-first.frame.minX
             for button in aligned { button.frame.origin.x += offset }
         }
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
-        (panel.buttons + [panel.shelfButton,panel.rescue]).forEach { $0.applyStyle(style) }
+        (panel.buttons + [panel.shelfButton]).forEach { $0.applyStyle(style) }
         if canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive {
             for button in panel.buttons {
                 if let old = previousPositions[button.accessibilityIdentifier()] { button.animateCapsuleWidth(from:old.target.width) }
@@ -1198,7 +1173,7 @@ import TaskbarCore
             return
         }
         let pressed = NSEvent.pressedMouseButtons != 0
-        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton,$0.rescue] }
+        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton] }
         if !pressed { controls.forEach { $0.endFileDrag() } }
         if pressed {
             guard !controls.contains(where: { $0.isHighlighted }),
@@ -1213,12 +1188,8 @@ import TaskbarCore
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
     func anchor(for window: TrackedWindow) -> NSRect {
-        let record = parked[window.identity]
-        let geometry = displays.map(\.geometry)
-        let preferred = record?.displayID ?? Geometry.owner(of: window.frame,displays: geometry)?.id
-        let fallback = Geometry.owner(of: record?.original ?? window.frame,displays: geometry)?.id
-        let display = displays.first { $0.geometry.id == preferred } ??
-            displays.first { $0.geometry.id == fallback } ?? displays.first
+        let owner = Geometry.owner(of: window.frame,displays: displays.map(\.geometry))?.id
+        let display = displays.first { $0.geometry.id == owner } ?? displays.first
         guard let display, let panel = panels[display.geometry.id] else {
             return NSRect(x: display?.screen.frame.minX ?? 0,y: display?.screen.frame.minY ?? 0,width: 32,height: 32)
         }
@@ -1233,10 +1204,10 @@ import TaskbarCore
         preview.cancelPreparation()
         previewHoverRevision &+= 1
     }
-    func suppressPreviewUntilPointerLeaves(button: TaskButton,displayID: UInt32) {
+    func suppressPreviewUntilPointerLeaves(button: TaskButton,displayID: UInt32,animated: Bool = true) {
         cancelPreviewHover()
         suppressedPreviewCapsule = (displayID,button.accessibilityIdentifier())
-        preview.hide()
+        preview.hide(animated:animated)
     }
     func updatePreviewHoverSuppression(at point: NSPoint) {
         guard let suppressed = suppressedPreviewCapsule else { return }
@@ -1290,7 +1261,7 @@ import TaskbarCore
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = previewPointerLocation()
-        guard !shelf.occupied, settings.previews, NSEvent.pressedMouseButtons == 0,
+        guard !shelf.occupied, !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
         let identities = windows.map(\.identity)
@@ -1299,12 +1270,13 @@ import TaskbarCore
         previewHoverButton = button; previewHoverWindows = identities
         snapshots.beginPreviewSession()
         let revision = previewHoverRevision
-        let snapshotService = snapshots, parkedIDs = Set(parked.keys), height = settings.previewHeight
+        let snapshotService = snapshots, height = settings.previewHeight
         previewWarmup = Task {
-            await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,parked:parkedIDs,height:height)
+            await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,height:height)
         }
         let work = DispatchWorkItem { [weak self,weak button] in
             guard let self, let button, self.previewHoverRevision == revision,
+                  !self.trackingMenu,
                   NSEvent.pressedMouseButtons == 0, button.window?.isVisible == true,
                   self.settings.previews, self.screenRect(button).contains(self.previewPointerLocation()),
                   !self.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: self.previewPointerLocation()) else { return }
@@ -1336,17 +1308,14 @@ import TaskbarCore
                     card.pointerInside && self.windows.contains(where:{ $0.identity == target.identity })
             },resolve:{ [weak self] in
                 guard let self, var current = self.windows.first(where:{ $0.identity == target.identity }) else { return nil }
-                if let parked = self.parked[target.identity] { current.frame = parked.original; current.minimized = true }
-                else {
-                    guard let frame = await withCheckedContinuation({ continuation in
-                        self.service.frame(target.identity) { continuation.resume(returning:$0) }
-                    }) else { return nil }
-                    current.frame = frame
-                }
+                guard let frame = await withCheckedContinuation({ continuation in
+                    self.service.frame(target.identity) { continuation.resume(returning:$0) }
+                }) else { return nil }
+                current.frame = frame
                 return current
             })
         }
-        preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,parked: Set(parked.keys),style: settings.style,previewHeight: settings.previewHeight,
+        preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,style: settings.style,previewHeight: settings.previewHeight,
                      sessionAlreadyStarted:fromHover,
                      isStillValid: { [weak self,weak button] in
                          guard let self, let button, button.window?.isVisible == true,
@@ -1356,7 +1325,7 @@ import TaskbarCore
                          let overCurrentPreview=self.preview.panel?.isVisible == true &&
                              self.preview.cards.map(\.identity) == windows.map(\.identity) &&
                              self.preview.containsPoint(point)
-                         return !fromHover || (self.settings.previews && NSEvent.pressedMouseButtons == 0 &&
+                         return !fromHover || (!self.trackingMenu && self.settings.previews && NSEvent.pressedMouseButtons == 0 &&
                              ((self.previewHoverRevision == hoverRevision && self.screenRect(button).contains(point)) || overCurrentPreview))
                      },
                      canCreateWindow: { [weak self] w in
@@ -1368,25 +1337,14 @@ import TaskbarCore
         schedulePreviewDismiss()
     }
     func performPreviewAction(_ action: PreviewAction, on window: TrackedWindow) async {
-        guard !busy else { return }
         capsuleActionRevision &+= 1
         let revision = capsuleActionRevision
         let feedback = action == .minimizeWindow ? presentFocusFeedback(.minimized(window.identity)) : nil
         let valid = await withCheckedContinuation { c in service.validateProcess(window.identity) { c.resume(returning: $0) } }
-        guard valid, !busy, capsuleActionRevision == revision,
+        guard valid, capsuleActionRevision == revision,
               let app = NSRunningApplication(processIdentifier: window.identity.pid), !app.isTerminated else {
             if let feedback { completeFocusFeedback(revision: feedback,succeeded: false) }
             return
-        }
-        // A quit/save prompt or native minimize must not leave a parked window
-        // stranded at the corner. Restore only this action's affected windows.
-        let affected = action == .quitApp ? parked.keys.filter { $0.pid == window.identity.pid } : [window.identity]
-        if action != .newWindow {
-            for id in affected where parked[id] != nil { await restore(id) }
-            guard affected.allSatisfy({ parked[$0] == nil }), capsuleActionRevision == revision else {
-                if let feedback { completeFocusFeedback(revision: feedback,succeeded: false) }
-                return
-            }
         }
         let ok: Bool
         switch action {
@@ -1429,16 +1387,16 @@ import TaskbarCore
     func selectedForFeedback(_ members: [TrackedWindow]) -> Bool {
         switch focusFeedback {
         case .focused(let id): return members.contains { $0.identity == id }
-        case .minimized(let id): return members.contains { $0.identity != id && $0.focused && parked[$0.identity] == nil && !$0.minimized && !$0.appHidden }
-        case nil: return members.contains { $0.focused && parked[$0.identity] == nil && !$0.minimized && !$0.appHidden }
+        case .minimized(let id): return members.contains { $0.identity != id && $0.focused && !$0.minimized && !$0.appHidden }
+        case nil: return members.contains { $0.focused && !$0.minimized && !$0.appHidden }
         }
     }
-    func parkedForFeedback(_ members: [TrackedWindow]) -> Bool {
+    func inactiveForFeedback(_ members: [TrackedWindow]) -> Bool {
         members.allSatisfy { window in
             switch focusFeedback {
             case .focused(let id) where id == window.identity: return false
             case .minimized(let id) where id == window.identity: return true
-            default: return parked[window.identity] != nil || window.minimized || window.appHidden
+            default: return window.minimized || window.appHidden
             }
         }
     }
@@ -1455,7 +1413,7 @@ import TaskbarCore
             for button in panel.buttons {
                 guard let item = button.reorderItem else { continue }
                 let members = item.windows.compactMap { token in windows.first { $0.token == token } }
-                button.setWindowStateFeedback(selected: selectedForFeedback(members),parked: parkedForFeedback(members))
+                button.setWindowStateFeedback(selected: selectedForFeedback(members),windowInactive: inactiveForFeedback(members))
             }
         }
         if feedback != nil {
@@ -1493,7 +1451,7 @@ import TaskbarCore
         scheduleFocusFeedbackProbe(revision: revision)
     }
     func activateFromCapsule(_ window: TrackedWindow) {
-        guard !busy, let current = windows.first(where: { $0.identity == window.identity }) else { return }
+        guard let current = windows.first(where: { $0.identity == window.identity }) else { return }
         capsuleActionRevision &+= 1
         let revision = capsuleActionRevision
         let id = current.identity
@@ -1508,7 +1466,7 @@ import TaskbarCore
             }
             return
         }
-        guard parked[id] == nil, !current.minimized, !current.appHidden,
+        guard !current.minimized, !current.appHidden,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else {
             activate(current); return
         }
@@ -1527,7 +1485,7 @@ import TaskbarCore
         }
     }
     func activateFromPreview(_ window: TrackedWindow) {
-        guard !busy, windows.contains(where:{ $0.identity == window.identity }) else {
+        guard windows.contains(where:{ $0.identity == window.identity }) else {
             preview.fullSize.cancel(animated:false); return
         }
         let id = window.identity
@@ -1546,17 +1504,12 @@ import TaskbarCore
         activate(window,previewHandoff:token)
     }
     func activate(_ window: TrackedWindow, previewHandoff: UUID? = nil) {
-        guard !busy else { return }
         capsuleActionRevision &+= 1
         let revision = capsuleActionRevision
         let feedback = presentFocusFeedback(.focused(window.identity))
         Task {
             guard capsuleActionRevision == revision else { return }
-            let ok: Bool
-            if parked[window.identity] != nil {
-                await restore(window.identity,animated:true,feedbackRevision:feedback)
-                ok = parked[window.identity] == nil
-            } else { ok = await action(window.identity,"focus",feedbackRevision:feedback) }
+            let ok = await action(window.identity,"focus",feedbackRevision:feedback)
             if !ok, let previewHandoff { preview.fullSize.activationFailed(previewHandoff) }
             refresh()
         }
@@ -1575,124 +1528,10 @@ import TaskbarCore
         scheduleRefresh()
         return ok
     }
-    func move(_ id: WindowIdentity, to frame: CGRect, positionOnly: Bool = false) async -> Result<CGRect,Error> {
-        await withCheckedContinuation { c in service.move(id,frame: frame,positionOnly: positionOnly) { c.resume(returning: $0) } }
-    }
-    func liveFrame(_ id: WindowIdentity) async -> CGRect? {
-        await withCheckedContinuation { c in service.frame(id) { c.resume(returning: $0) } }
-    }
-    func park(_ window: TrackedWindow, anchor: NSRect) async {
-        guard !busy else { return }; busy = true; defer { busy = false; refresh() }
-        let geometry = displays.map(\.geometry)
-        guard let original = await liveFrame(window.identity) else { notice = "This window is no longer available."; return }
-        guard settings.cornerAnimation, !window.fullScreen, !fullscreenDetector.fullscreenWindows.contains(window.identity), snapshots.permitted,
-              let display = Geometry.owner(of: original,displays: geometry),
-              let target = Geometry.safeCorner(size: original.size,display: display,all: geometry),
-              let image = await snapshots.capture(window.identity,fresh: true) else {
-            notice = "Used native minimize: corner animation needs a safe screen corner and Screen Recording permission."
-            _ = await action(window.identity,"minimize"); writeStatus(); return
-        }
-        // A drag during asynchronous capture invalidates the planned geometry; do not move it back.
-        guard let latest = await liveFrame(window.identity), Geometry.approximatelyEqual(latest,original) else {
-            notice = "The window moved during capture. Try again once it has stopped moving."; return
-        }
-        let record = ParkedWindow(identity: window.identity,original: original,parked: target,
-                                  displayID: display.id,spaces: window.spaces,title: window.title)
-        parked[window.identity] = record
-        guard await persistJournal() else { parked[window.identity] = nil; notice = "Could not save recovery information. Window left in place."; return }
-        // Saving can suspend for a slow disk. Recheck both the window and the
-        // display topology before acting on the geometry captured before it.
-        guard parked[window.identity] == record, displays.map(\.geometry) == geometry,
-              let afterSave = await liveFrame(window.identity), Geometry.approximatelyEqual(afterSave,original) else {
-            parked[window.identity] = nil; await persistJournal()
-            notice = "The window or display changed while saving recovery information. Window left in place."
-            return
-        }
-        let cover = animation.cover(image: image,rect: original)
-        let result = await move(window.identity,to: target,positionOnly: true)
-        // Some applications accept AX writes, then asynchronously clamp or undo them.
-        try? await Task.sleep(nanoseconds: 80_000_000)
-        let verified = await liveFrame(window.identity)
-        guard case .success = result, let actual = verified, Geometry.isSafelyParked(actual,owner: display.id,displays: geometry),
-              displays.map(\.geometry) == geometry else {
-            let rollback = await move(window.identity,to: original)
-            var rolledBack = false
-            if case let .success(actual) = rollback, Geometry.approximatelyEqual(actual,original) { parked[window.identity] = nil; rolledBack = true }
-            animation.remove(cover)
-            let journalSaved = await persistJournal()
-            if rolledBack && journalSaved {
-                let minimized = await action(window.identity,"minimize")
-                notice = minimized
-                    ? "Used native minimize: this window could not be parked safely."
-                    : "This window could not be parked safely. Its original position was restored, but native minimize was unavailable."
-            } else {
-                notice = "Parking failed and recovery is still needed. Use Restore all parked windows."
-            }
-            return
-        }
-        parked[window.identity]?.parked = actual; await persistJournal()
-        if let i = windows.firstIndex(where: { $0.identity == window.identity }) { windows[i].frame = actual; windows[i].focused = false }
-        // Give focus to another visible window; never hide or minimize siblings.
-        if let next = windows.first(where: { $0.identity != window.identity && parked[$0.identity] == nil && !$0.minimized && !$0.appHidden &&
-            Geometry.owner(of: $0.frame,displays: geometry)?.id == display.id && SpaceFilter.includes(windowSpaces: $0.spaces,activeSpace: activeSpace(for: displays.first { $0.geometry.id == display.id }!),allSpaces: false) }) {
-            _ = await action(next.identity,"focus")
-        }
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            await withCheckedContinuation { c in animation.animate(cover,to: anchor.insetBy(dx: 4,dy: 4),fading: true) { c.resume() } }
-            animationCount += 1
-        }
-        animation.remove(cover); notice = "Window parked at the screen corner. Restore it from its taskbar button."
-    }
-    func restore(_ id: WindowIdentity, animated: Bool = false, feedbackRevision: Int? = nil) async {
-        guard !busy, let record = parked[id] else { return }
-        if animated, feedbackRevision == nil { capsuleActionRevision &+= 1 }
-        let feedback = animated ? (feedbackRevision ?? presentFocusFeedback(.focused(id))) : nil
-        busy = true; defer { busy = false }
-        let target = Geometry.restoredFrame(record.original,preferredID: record.displayID,displays: displays.map(\.geometry))
-        var cover: NSPanel?
-        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let image = snapshots.cached(id), let window = windows.first(where: { $0.identity == id }) {
-            let p = animation.cover(image: image,rect: target); p.setFrame(anchor(for: window).insetBy(dx: 4,dy: 4),display: true)
-            await withCheckedContinuation { c in animation.animate(p,to: Geometry.appKitRect(target,primaryHeight: DisplayState.primaryHeight),fading: false) { c.resume() } }
-            cover = p; animationCount += 1
-        }
-        let result = await move(id,to: target)
-        try? await Task.sleep(nanoseconds: 80_000_000)
-        let verified = await liveFrame(id)
-        if case .success = result, let actual = verified, Geometry.approximatelyEqual(actual,target) {
-            parked[id] = nil; await persistJournal()
-            if let i = windows.firstIndex(where: { $0.identity == id }) { windows[i].frame = actual }
-            if animated { _ = await action(id,"focus",feedbackRevision: feedback) }
-        } else {
-            if let feedback { completeFocusFeedback(revision: feedback,succeeded: false) }
-            notice = "A window could not be restored yet. Recovery information has been kept."
-        }
-        if let cover { animation.remove(cover) }
-        render(); writeStatus()
-    }
-    func restoreAll() async {
-        guard !busy else { return }
-        preview.hide()
-        for id in Array(parked.keys) { await restore(id) }
-        render(); writeStatus()
-    }
-    func restoreWhenIdle() async {
-        while busy { try? await Task.sleep(nanoseconds: 100_000_000) }
-        await restoreAll()
-    }
-    private var recoveryJournal: RecoveryJournal {
-        RecoveryJournal(ownerPID: getpid(),windows: parked.values.sorted { $0.identity.token < $1.identity.token })
-    }
-    @discardableResult func persistJournal() async -> Bool {
-        do { try await journalWriter.write(recoveryJournal); return true }
-        catch { return false }
-    }
     func flushPendingStateWrites() async {
-        // Final values follow any older queued snapshots. Normal termination
-        // must not exit while a reorder or recovery update is still in flight.
+        // Persist the latest order after any older queued snapshots before exiting.
         orderWriter.submit(windowOrder)
-        journalWriter.submit(recoveryJournal)
         await orderWriter.flush()
-        await journalWriter.flush()
         await rectangle.drain()
     }
     func writeStatus() {
@@ -1725,7 +1564,7 @@ import TaskbarCore
                 "windowIDs":windows(on: $0).map { $0.identity.windowID }] as [String:Any] },
             "windows": windows.map { ["id":$0.identity.windowID,"pid":$0.identity.pid,"launched":$0.identity.launched,
                 "token":$0.token,"bundleID":$0.bundleID,"title":$0.title,"frame":NSStringFromRect($0.frame),
-                "parked":parked[$0.identity] != nil,"focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
+                "focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
             "refreshDiagnostics":RefreshDiagnostics.shared.snapshot(),
             "preparedDesktopBars":preparedDesktopBars,
             "preparedDesktopPanelCount":desktopPanelCache.panels.count,
@@ -1742,7 +1581,7 @@ import TaskbarCore
             "mergeMode":settings.mergeMode.rawValue,"showMergedAppName":settings.showMergedAppName,
             "fullscreenRevealDelay":settings.fullscreenRevealDelay,
             "fullscreenReasons":Dictionary(uniqueKeysWithValues: fullscreenDetector.reasons.map { (String($0.key),$0.value) }),
-            "parkedCount": parked.count,"scans":scanCount,"animations":animationCount,"notice":notice,"allSpaces":settings.allSpaces,
+            "scans":scanCount,"notice":notice,"allSpaces":settings.allSpaces,
             "backgroundOpacity":NSNumber(value: settings.backgroundOpacity),
             "opacitySource":"appOverlay",
             "layout":settings.floatingCapsules ? "floating" : "continuous","alignment":settings.alignment.rawValue,
@@ -1763,7 +1602,6 @@ import TaskbarCore
         statusItem.button?.image = NSImage(systemSymbolName: "rectangle.bottomthird.inset.filled",accessibilityDescription: "Mac Taskbar")
         let menu = NSMenu()
         menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings() })
-        menu.addItem(actionItem("Restore all parked windows") { [weak self] in Task { await self?.restoreAll(); self?.refresh() } })
         menu.addItem(.separator())
         menu.addItem(actionItem("Quit Mac Taskbar") { NSApp.terminate(nil) })
         statusItem.menu = menu
@@ -1780,15 +1618,18 @@ import TaskbarCore
         menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings() })
         return menu
     }
+    private func appsContextMenu() -> NSMenu {
+        cancelPreviewHover()
+        preview.hide(animated:false)
+        let menu = NSMenu()
+        menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings(page:.launchpad) })
+        menu.addItem(.separator())
+        menu.addItem(actionItem("Quit Mac Taskbar") { NSApp.terminate(nil) })
+        return menu
+    }
     func contextMenu(_ window: TrackedWindow) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(actionItem("Activate") { [weak self] in self?.activate(window) })
-        menu.addItem(actionItem(parked[window.identity] != nil ? "Restore window" : "Hide to taskbar") { [weak self] in
-            guard let self else { return }; Task {
-                if self.parked[window.identity] != nil { await self.restore(window.identity,animated: true) }
-                else { await self.park(window,anchor: self.anchor(for: window)) }
-            }
-        })
         menu.addItem(actionItem("Minimize using macOS") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } })
         menu.addItem(.separator())
         menu.addItem(actionItem("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } })

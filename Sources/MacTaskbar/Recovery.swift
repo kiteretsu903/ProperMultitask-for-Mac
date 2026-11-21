@@ -2,8 +2,7 @@ import AppKit
 import Darwin
 import TaskbarCore
 
-/// The application and standalone recovery share ownership of the entire state
-/// directory. Keep this alive across recovery's read, window moves and write.
+/// The app and shortcut watchdog use the same lock to serialize state access.
 final class TaskbarInstanceLock {
     private let descriptor: Int32
     init(directory: URL) throws {
@@ -19,63 +18,23 @@ final class TaskbarInstanceLock {
     deinit { Darwin.close(descriptor) }
 }
 
-struct RecoveryJournal: Codable, Equatable {
-    var version = 1
-    var ownerPID: Int32
-    var windows: [ParkedWindow]
-    static func read(_ url: URL) -> RecoveryJournal? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: data)
-    }
-    func write(_ url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(self)
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
-}
-
-enum Recovery {
-    static func run(journalURL: URL, expectedOwner: Int32? = nil) -> Bool {
-        guard let ownership = try? TaskbarInstanceLock(directory: journalURL.deletingLastPathComponent()) else { return false }
-        return withExtendedLifetime(ownership) { recoverLocked(journalURL: journalURL,expectedOwner: expectedOwner) }
-    }
-    private static func recoverLocked(journalURL: URL, expectedOwner: Int32?) -> Bool {
-        let inputRecovered = ShelfSystemHotKeyLease(directory:journalURL.deletingLastPathComponent()).release(expectedOwner:expectedOwner)
-        guard var journal = RecoveryJournal.read(journalURL) else { return inputRecovered }
-        // Check ownership only after acquiring the same lock as a successor app.
-        if let expectedOwner, journal.ownerPID != expectedOwner { return inputRecovered }
-        let displays = DisplayState.read().map(\.geometry)
-        journal.windows = journal.windows.filter { record in
-            guard let app = NSRunningApplication(processIdentifier: record.identity.pid), !app.isTerminated else { return false }
-            // Keep legacy provisional records or unavailable process evidence
-            // for recovery; neither guessing a PID nor silently deleting is safe.
-            guard record.identity.launched > 0, ProcessLaunch.kernelTime(record.identity.pid) != nil else { return true }
-            guard ProcessLaunch.matches(record.identity,app: app) else { return app.launchDate == nil }
-            let application = AXUIElementCreateApplication(record.identity.pid)
-            AXUIElementSetMessagingTimeout(application, 0.3)
-            guard let windows = AX.windows(application) else { return true }
-            guard let e = windows.first(where: { PrivateWindowAPI.shared.id($0) == record.identity.windowID }) else { return true }
-            AXUIElementSetMessagingTimeout(e, 0.3)
-            let target = Geometry.restoredFrame(record.original, preferredID: record.displayID, displays: displays)
-            // If the user already moved the window to a usable location, respect that move.
-            if let frame = AX.frame(e), !Geometry.approximatelyEqual(frame, record.parked),
-               Geometry.owner(of: frame, displays: displays) != nil,
-               !Geometry.isSafelyParked(frame, owner: record.displayID, displays: displays) { return false }
-            guard AX.setFrame(e, target), let frame = AX.frame(e), Geometry.approximatelyEqual(frame, target) else { return true }
-            return false
+enum ShortcutRecovery {
+    static func run(directory: URL, expectedOwner: Int32,
+                    control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared) -> Bool {
+        guard let ownership = try? TaskbarInstanceLock(directory: directory) else { return false }
+        return withExtendedLifetime(ownership) {
+            ShelfSystemHotKeyLease(directory:directory,control:control).release(expectedOwner:expectedOwner)
         }
-        try? journal.write(journalURL)
-        return journal.windows.isEmpty && inputRecovered
     }
-    static func watchdog(parent: Int32, journalURL: URL) {
+
+    static func watchdog(parent: Int32, directory: URL) {
         while kill(parent, 0) == 0 { usleep(500_000) }
-        // Run on the initial thread so NSScreen is read on the main thread.
+        let lease = ShelfSystemHotKeyLease(directory:directory)
         for _ in 0..<5 {
-            // A new taskbar process may already have taken responsibility for recovery.
-            guard RecoveryJournal.read(journalURL)?.ownerPID == parent ||
-                ShelfSystemHotKeyLease(directory:journalURL.deletingLastPathComponent()).owned(by:parent) else { return }
-            if run(journalURL: journalURL,expectedOwner: parent) { return }
+            // A successor might already own the shortcut. run() also checks
+            // ownership under the state-directory lock before restoring it.
+            guard lease.owned(by:parent) else { return }
+            if run(directory:directory,expectedOwner:parent) { return }
             usleep(500_000)
         }
     }
@@ -141,6 +100,10 @@ final class Settings {
         set { defaults.set(min(1,max(0,newValue)),forKey: "overlayOpacity"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
+    var showAppsLabel: Bool {
+        get { defaults.object(forKey:"showAppsLabel") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"showAppsLabel"); changed?() }
+    }
     // Reuse the saved width preference from the former content-fitting layout.
     static let buttonWidthRange = 80.0...400.0
     var buttonWidth: Double {
@@ -193,7 +156,6 @@ final class Settings {
         get { FullscreenReveal.boundedDelay(defaults.object(forKey: "fullscreenRevealDelay") as? Double ?? FullscreenReveal.defaultDelay) }
         set { defaults.set(FullscreenReveal.boundedDelay(newValue),forKey: "fullscreenRevealDelay"); changed?() }
     }
-    var cornerAnimation: Bool { get { defaults.object(forKey: "cornerAnimation") as? Bool ?? true } set { defaults.set(newValue, forKey: "cornerAnimation"); changed?() } }
     var previews: Bool { get { defaults.object(forKey: "previews") as? Bool ?? true } set { defaults.set(newValue, forKey: "previews"); changed?() } }
     var groupItemsByApp: Bool { get { defaults.object(forKey: "groupItemsByApp") as? Bool ?? true } set { defaults.set(newValue,forKey: "groupItemsByApp"); changed?() } }
     var mergeMode: AppMergeMode {

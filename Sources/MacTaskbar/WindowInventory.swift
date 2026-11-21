@@ -82,7 +82,7 @@ struct WindowAdmission {
     mutating func includes(_ id: WindowIdentity, evidence: WindowServerEvidence?, minimized: Bool,
                            appHidden: Bool, now: TimeInterval) -> Bool {
         // Off-screen alone never means auxiliary: it includes other Spaces,
-        // hidden applications and minimized/parked windows.
+        // hidden applications and minimized windows.
         if admitted.contains(id) || minimized || evidence?.alpha.map({ $0 > 0 }) == true {
             admitted.insert(id); deferred[id] = nil; return true
         }

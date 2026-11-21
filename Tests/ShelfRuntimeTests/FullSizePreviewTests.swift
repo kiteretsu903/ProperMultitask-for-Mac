@@ -126,6 +126,47 @@ import ScreenCaptureKit
         XCTAssertTrue(controller.settingsWindow?.window.isVisible == true)
         snapshots.releaseUnusedImages(); XCTAssertEqual(snapshots.cachedBytes,0)
     }
+    func testWindowMenuDismissesBothPreviewWindowsBeforeItOpens() async throws {
+        let suite="app.mactaskbar.context-preview-test."+UUID().uuidString
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let item=try window()
+        let display=try XCTUnwrap(DisplayState.read().first { $0.geometry.frame.intersects(item.frame) })
+        let controller=TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,shelfProof:true,
+                                         readActiveSpaces:{ [:] },snapshotService:SnapshotService(permission:{ false }))
+        controller.settings.allSpaces=true
+        controller.displays=[display]; controller.windows=[item]
+        let bar=controller.makePanel(display:display)
+        controller.panels[display.geometry.id]=bar
+        defer {
+            controller.cancelPreviewHover(); controller.preview.hide(animated:false)
+            controller.previewDismissTimer?.invalidate(); bar.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:directory)
+        }
+        controller.renderPanel(bar,on:display,space:nil)
+        let button=try XCTUnwrap(bar.buttons.first)
+        let frame=controller.screenRect(button)
+        let point=NSPoint(x:frame.midX,y:frame.midY)
+        controller.previewPointerLocation={ point }
+        controller.showPreview([item],button:button,display:display)
+        let thumbnail=try XCTUnwrap(controller.preview.panel)
+        let snapshots=SnapshotService(captureImage:{ _ in NSImage(size:item.frame.size) },permission:{ true },
+                                      stageManagerEnabled:{ false })
+        controller.preview.fullSize.schedule(item,snapshots:snapshots,quality:.native,delay:0,hovered:{ true },resolve:{ item })
+        await settle()
+        let full=try XCTUnwrap(controller.preview.fullSize.panel)
+        controller.scheduleHoverPreview([item],button:button,display:display)
+        let pending=try XCTUnwrap(controller.hover)
+
+        let menu=try XCTUnwrap(button.context?())
+        XCTAssertTrue(menu.items.contains { $0.title == "Activate" })
+        XCTAssertFalse(thumbnail.isVisible)
+        XCTAssertFalse(full.isVisible)
+        XCTAssertTrue(pending.isCancelled)
+        controller.scheduleHoverPreview([item],button:button,display:display)
+        XCTAssertNil(controller.hover)
+        XCTAssertTrue(controller.isPreviewHoverSuppressed(button:button,displayID:display.geometry.id,at:point))
+    }
     func testCacheSpecificationsExpiryZeroAndMemoryBound() async throws {
         var date = Date(timeIntervalSince1970:100), count = 0
         let id = try window().identity

@@ -104,7 +104,7 @@ final class WorkAreaActionTests: XCTestCase {
 }
 
 final class TaskbarSpacingTests: XCTestCase {
-    func testWiderCapsuleSpacingKeepsOuterMarginsAndReservation() {
+    func testWiderCapsuleSpacingKeepsOuterMargins() {
         for scale in [0.875,1,1.125,1.25,1.5,1.75] {
             let compact = TaskbarSpacing(scale: scale,gap: 3)
             let floating = TaskbarSpacing(scale: scale,gap: 3,spacing: 8)
@@ -112,9 +112,8 @@ final class TaskbarSpacingTests: XCTestCase {
             XCTAssertEqual(floating.controlHeight,compact.controlHeight)
             XCTAssertEqual(floating.controlY,3)
             XCTAssertEqual(floating.leadingInset,3)
-            XCTAssertEqual(floating.rescueInset-floating.controlHeight,3)
-            XCTAssertEqual(floating.trailingSpace(hasRescue: true),3+floating.rescueInset+8)
-            XCTAssertEqual(floating.trailingSpace(hasRescue: false),6)
+            XCTAssertEqual(floating.trailingInset,3)
+            XCTAssertEqual(floating.horizontalInsets,6)
         }
     }
     func testSharedCapsuleInsetsAreEqualAtEverySize() {
@@ -124,7 +123,7 @@ final class TaskbarSpacingTests: XCTestCase {
                 XCTAssertEqual(m.controlY,gap)
                 XCTAssertEqual(m.barHeight-m.controlY-m.controlHeight,gap)
                 XCTAssertEqual(m.leadingInset,gap)
-                XCTAssertEqual(m.rescueInset-m.controlHeight,gap)
+                XCTAssertEqual(m.trailingInset,gap)
                 XCTAssertEqual(m.spacing,gap)
             }
         }

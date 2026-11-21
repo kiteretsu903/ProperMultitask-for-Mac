@@ -15,10 +15,14 @@ import TaskbarCore
     var stage = "waiting_for_permissions"
     init(controller: TaskbarController) { self.controller = controller }
     var folder: URL { controller.stateDirectory }
+    var windowActionsOnly: Bool { CommandLine.arguments.contains("--window-actions-only") }
     func start() {
         report()
         let fixture = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Taskbar Fixture.app")
-        let config = NSWorkspace.OpenConfiguration(); config.arguments = ["--state-dir",folder.path]; config.activates = true
+        let config = NSWorkspace.OpenConfiguration()
+        config.arguments = ["--state-dir",folder.path]
+        config.activates = true
+        config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: fixture,configuration: config) { app,error in
             DispatchQueue.main.async {
                 guard let app else { self.check("Launch independent fixture",false,detail: error?.localizedDescription ?? "No process"); self.stage = "failed"; self.report(); return }
@@ -29,7 +33,7 @@ import TaskbarCore
         timer = Timer.scheduledTimer(withTimeInterval: 1,repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
             guard let self, !self.running, self.fixturePID != nil else { return }
-            if AXIsProcessTrusted() && self.controller.snapshots.permitted {
+            if AXIsProcessTrusted() && (self.windowActionsOnly || self.controller.snapshots.permitted) {
                 self.running = true; self.timer?.invalidate()
                 Task {
                     if #available(macOS 26.0, *), CommandLine.arguments.contains("--verify-sdr-only") {
@@ -87,8 +91,8 @@ import TaskbarCore
         hit.origin.x += hit.width * fraction; hit.size.width = 1
         await click(hit); await pause()
     }
-    func fixtureMinimized(_ id: UInt32) -> Bool {
-        fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == id }?["minimized"] as? Bool == true
+    func fixtureWindow(_ id: UInt32) -> [String:Any]? {
+        fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == id }
     }
     func pause(_ seconds: Double = 0.6) async { try? await Task.sleep(nanoseconds: UInt64(seconds*1_000_000_000)) }
     func wait(_ seconds: Double = 6, until condition: @escaping () -> Bool) async -> Bool {
@@ -102,7 +106,7 @@ import TaskbarCore
         return json["windows"] as? [[String:Any]] ?? []
     }
     func frame(_ id: UInt32) -> CGRect? {
-        guard let row = fixtureWindows().first(where: { ($0["id"] as? NSNumber)?.uint32Value == id }),
+        guard let row = fixtureWindow(id),
               let f = row["frame"] as? [Double], f.count == 4 else { return nil }
         return CGRect(x: f[0],y: f[1],width: f[2],height: f[3])
     }
@@ -201,26 +205,130 @@ import TaskbarCore
         } catch { check(name+" backdrop measurement",false,detail: error.localizedDescription) }
         command(["materialProbe":false]); await pause(0.4)
     }
+    private func fixtureFrames(excluding id: UInt32) -> [(UInt32,CGRect)]? {
+        let ids = controller.windows.filter { $0.identity.windowID != id }.map(\.identity.windowID)
+        let frames = ids.compactMap { sibling in frame(sibling).map { (sibling,$0) } }
+        return !ids.isEmpty && frames.count == ids.count ? frames : nil
+    }
+    private func fixtureWindowsAreVisible(at frames: [(UInt32,CGRect)]?) -> Bool {
+        frames?.allSatisfy { id, original in
+            fixtureWindow(id)?["visible"] as? Bool == true &&
+                fixtureWindow(id)?["minimized"] as? Bool == false &&
+                frame(id).map { Geometry.approximatelyEqual($0,original) } == true
+        } == true
+    }
+    private func fixtureHasFocus(_ id: WindowIdentity) -> Bool {
+        fixtureWindow(id.windowID)?["key"] as? Bool == true &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid
+    }
+    func verifyNativeMinimize(_ window: TrackedWindow, original: CGRect) async {
+        let id = window.identity
+        let siblings = fixtureFrames(excluding:id.windowID)
+        controller.preview.hide(animated:false)
+        controller.cancelPreviewHover()
+        let focused = await wait {
+            self.fixtureHasFocus(id) && self.controller.focusFeedback == nil &&
+                self.controller.windows.first(where: { $0.identity == id })?.focused == true
+        }
+        check("Target is focused before the native minimize test",focused)
+        guard focused else { return }
+
+        await click(currentAnchor(for: window))
+        let minimized = await wait {
+            self.fixtureWindow(id.windowID)?["minimized"] as? Bool == true &&
+                self.controller.focusFeedback == nil &&
+                self.controller.windows.first(where: { $0.identity == id })?.minimized == true
+        }
+        check("Clicking the active capsule uses native minimize",minimized,detail: controller.notice)
+        check("Native minimize preserves the target frame and leaves siblings visible in place",
+              minimized && frame(id.windowID).map { Geometry.approximatelyEqual($0,original) } == true &&
+              fixtureWindowsAreVisible(at:siblings))
+        guard minimized else { return }
+
+        await click(currentAnchor(for: window))
+        let restored = await wait {
+            self.fixtureWindow(id.windowID)?["minimized"] as? Bool == false &&
+                self.fixtureHasFocus(id) &&
+                self.frame(id.windowID).map { Geometry.approximatelyEqual($0,original) } == true
+        }
+        check("Clicking the minimized capsule restores its original frame and focus",restored)
+        check("Restoring the target leaves siblings visible in place",restored && fixtureWindowsAreVisible(at:siblings))
+    }
+    func verifyNativeUnhide(_ window: TrackedWindow, original: CGRect, previousFocus: TrackedWindow) async {
+        let id = window.identity
+        let siblings = fixtureFrames(excluding:id.windowID)
+        _ = await controller.action(previousFocus.identity,"focus")
+        let siblingFocused = await wait {
+            self.fixtureHasFocus(previousFocus.identity) && self.controller.focusFeedback == nil
+        }
+        check("A different fixture window is focused before hiding the app",siblingFocused)
+        guard siblingFocused else { return }
+
+        command(["hide":true])
+        let hidden = await wait {
+            NSRunningApplication(processIdentifier:id.pid)?.isHidden == true &&
+                self.controller.focusFeedback == nil &&
+                self.controller.windows.first(where: { $0.identity == id })?.appHidden == true
+        }
+        check("Fixture app is hidden and its window remains in the inventory",hidden)
+        guard hidden else { return }
+
+        await click(currentAnchor(for: window))
+        let activated = await wait {
+            NSRunningApplication(processIdentifier:id.pid)?.isHidden == false && self.fixtureHasFocus(id) &&
+                self.fixtureWindowsAreVisible(at:[(id.windowID,original)])
+        }
+        check("Clicking a hidden window capsule unhides its app and activates the target",activated)
+        check("Unhiding the app returns siblings to their original frames",activated && fixtureWindowsAreVisible(at:siblings))
+    }
+    func verifyWindowActionsSurface(_ window: TrackedWindow) {
+        check("Window context menu offers native actions",
+              controller.contextMenu(window).items.filter { !$0.isSeparatorItem }.map(\.title) ==
+              ["Activate","Minimize using macOS","Close window"])
+        check("Menu-bar item offers settings and quit",
+              controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+              ["Settings…","Quit Mac Taskbar"])
+        check("Fresh state directory has no legacy window recovery journal",
+              !FileManager.default.fileExists(atPath:folder.appendingPathComponent("recovery.json").path))
+    }
+    func finish() {
+        stage = checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"
+        report()
+        controller.notice = "E2E \(stage). Results saved in \(folder.path)."
+        controller.writeStatus()
+    }
+
     func run() async {
         stage = "running"; report()
         controller.settingsWindow?.window.orderOut(nil)
         let discovered = await wait { self.controller.windows.count == 3 && self.controller.windows.allSatisfy { $0.identity.pid == self.fixturePID } }
         check("Discover three windows in a separate process",discovered)
         guard discovered, let first = controller.windows.first, let sibling = controller.windows.dropFirst().first,
-              let original = frame(first.identity.windowID), let siblingOriginal = frame(sibling.identity.windowID) else { stage = "failed"; report(); return }
+              let original = frame(first.identity.windowID) else { stage = "failed"; report(); return }
         let expectedHeight = controller.settings.style.metrics.barHeight
         let expectedControlHeight = controller.settings.style.metrics.controlHeight
-        check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
-        check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
         check("Separate labeled buttons",controller.panels.values.flatMap(\.buttons).filter { $0.accessibilityIdentifier().hasPrefix("window-") }.count == 3)
-        check("Continuous bar is the default layout",!controller.settings.floatingCapsules)
-        check("Frosted capsules use standard material and image views default to SDR",NSImageView.defaultPreferredImageDynamicRange == .standard && controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
+        if !windowActionsOnly {
+            check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
+            check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
+            check("Continuous bar is the default layout",!controller.settings.floatingCapsules)
+            check("Frosted capsules use standard material and image views default to SDR",NSImageView.defaultPreferredImageDynamicRange == .standard && controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
+        }
         _ = await controller.action(sibling.identity,"focus")
         let ready = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
         check("Sibling is focused before activation click",ready)
         await click(currentAnchor(for: first),refreshDuringPress: true)
         let focused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
-        check("Real click survives inventory refresh and activates the selected window",focused,detail: "Target \(first.identity.windowID), focused \(controller.windows.filter(\.focused).map { $0.identity.windowID }), front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), busy \(controller.busy), notice \(controller.notice)")
+        check("Real click survives inventory refresh and activates the selected window",focused,detail: "Target \(first.identity.windowID), focused \(controller.windows.filter(\.focused).map { $0.identity.windowID }), front app \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), notice \(controller.notice)")
+        if windowActionsOnly {
+            if focused {
+                await verifyNativeMinimize(first,original:original)
+                await verifyNativeUnhide(first,original:original,previousFocus:sibling)
+            }
+            verifyWindowActionsSurface(first)
+            finish()
+            return
+        }
         await screenshot("01-taskbar")
         await hover(currentAnchor(for: first)); await pause(1.5)
         check("Hover opens a preview panel",controller.preview.panel?.isVisible == true)
@@ -228,49 +336,25 @@ import TaskbarCore
         await screenshot("02-preview")
         await verifyPreviewActions(first)
         if !CommandLine.arguments.contains("--appearance-only") {
-        controller.preview.hide()
-        await click(currentAnchor(for: first)); await pause(1)
-        _ = await wait { !self.controller.busy && (self.controller.parked[first.identity] != nil || self.fixtureMinimized(first.identity.windowID)) }
-        let hidden = controller.parked[first.identity] != nil
-        let actual = frame(first.identity.windowID)
-        if hidden {
-            check("Fixture independently confirms safe corner placement",actual.map { Geometry.isSafelyParked($0,owner: controller.parked[first.identity]?.displayID ?? 0,displays: controller.displays.map(\.geometry)) } ?? false,
-                  detail: actual.map(NSStringFromRect) ?? "No fixture frame")
-            check("Parked window is not natively minimized",!fixtureMinimized(first.identity.windowID))
-            check("Recovery journal written",RecoveryJournal.read(controller.journalURL)?.windows.contains { $0.identity == first.identity } == true)
-            check("Custom minimize animation ran",controller.animationCount > 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        } else {
-            check("Rejected corner parking falls back to native minimize",fixtureMinimized(first.identity.windowID),detail: controller.notice)
-            check("Native fallback preserves original frame",actual.map { Geometry.approximatelyEqual($0,original) } ?? false)
-            check("Native fallback clears durable parking record",RecoveryJournal.read(controller.journalURL)?.windows.contains { $0.identity == first.identity } == false)
-        }
-        check("Sibling window stays in its original position",frame(sibling.identity.windowID).map { Geometry.approximatelyEqual($0,siblingOriginal) } ?? false)
-        await screenshot("03-parked")
-        await click(currentAnchor(for: first)); await pause(1)
-        let restored = await wait { self.controller.parked[first.identity] == nil && !self.fixtureMinimized(first.identity.windowID) && (self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,original) } ?? false) }
-        check("Real click restores original window frame",restored)
-        check("Successful restore clears journal entry",RecoveryJournal.read(controller.journalURL)?.windows.isEmpty == true)
+        await verifyNativeMinimize(first,original:original)
+        await verifyNativeUnhide(first,original:original,previousFocus:sibling)
+        await screenshot("03-restored")
         for display in controller.displays.dropFirst() {
             let target = CGRect(x: display.geometry.frame.minX+180,y: display.geometry.frame.minY+100,width: original.width,height: original.height)
-            _ = await controller.move(first.identity,to: target)
+            command(["move":first.identity.windowID,"origin":[target.minX,target.minY]])
             let routed = await wait { self.controller.windows(on: display).contains { $0.identity == first.identity } }
             check("Window moves to physical display \(display.geometry.id)'s bar",routed)
-            _ = await controller.action(first.identity,"focus")
-            _ = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
-            await click(currentAnchor(for: first)); await pause(1)
-            _ = await wait { !self.controller.busy && (self.controller.parked[first.identity]?.displayID == display.geometry.id || self.fixtureMinimized(first.identity.windowID)) }
-            let parkedThere = controller.parked[first.identity]?.displayID == display.geometry.id
-            if parkedThere {
-                check("Corner hide works on physical display \(display.geometry.id)",frame(first.identity.windowID).map { Geometry.isSafelyParked($0,owner: display.geometry.id,displays: controller.displays.map(\.geometry)) } ?? false)
-            } else {
-                check("Native minimize fallback on physical display \(display.geometry.id)",fixtureMinimized(first.identity.windowID) && RecoveryJournal.read(controller.journalURL)?.windows.isEmpty == true,detail: controller.notice)
+            if routed {
+                _ = await controller.action(first.identity,"focus")
+                let focused = await wait { self.controller.windows.first { $0.identity == first.identity }?.focused == true }
+                check("Window is focused on physical display \(display.geometry.id)",focused)
+                if focused { await verifyNativeMinimize(first,original:target) }
             }
-            check("Other display's sibling remains in place",frame(sibling.identity.windowID).map { Geometry.approximatelyEqual($0,siblingOriginal) } ?? false)
-            await click(currentAnchor(for: first)); await pause(1)
-            let restoredThere = await wait { !self.fixtureMinimized(first.identity.windowID) && self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,target) } ?? false }
-            check("Restore returns to physical display \(display.geometry.id)",restoredThere)
-            _ = await controller.move(first.identity,to: original)
-            _ = await wait { self.controller.windows(on: self.controller.displays[0]).contains { $0.identity == first.identity } }
+            command(["move":first.identity.windowID,"origin":[original.minX,original.minY]])
+            _ = await wait {
+                self.frame(first.identity.windowID).map { Geometry.approximatelyEqual($0,original) } == true &&
+                    self.controller.windows(on: self.controller.displays[0]).contains { $0.identity == first.identity }
+            }
         }
         if let display = controller.displays.first {
             let originalSpace = controller.activeSpace(for: display)
@@ -400,16 +484,9 @@ import TaskbarCore
         }
         let removed = await wait(8) { !self.controller.windows.contains { $0.identity == first.identity } }
         check("Preview close button closes the external window and removes its taskbar item",removed && !fixtureWindows().contains { ($0["id"] as? NSNumber)?.uint32Value == first.identity.windowID })
-        if CommandLine.arguments.contains("--prepare-recovery"), let window = controller.windows.first {
-            await controller.park(window,anchor: currentAnchor(for: window))
-            check("Fixture window parked for independent recovery test",controller.parked[window.identity] != nil,detail: controller.notice)
-        } else {
-            await verifyPreviewQuit()
-        }
-        stage = checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"
-        report()
-        controller.notice = "E2E \(stage). Results saved in \(folder.path)."
-        controller.writeStatus()
+        verifyWindowActionsSurface(first)
+        await verifyPreviewQuit()
+        finish()
     }
 
     func runMaterialProbe() async {

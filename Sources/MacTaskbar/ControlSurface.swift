@@ -348,7 +348,7 @@ final class ControlSurface: NSView {
         let fillsControlWithIcon: Bool
         let isLaunchpadGrid: Bool
         let selected: Bool
-        let parked: Bool
+        let windowInactive: Bool
         let hovered: Bool
         let pressed: Bool
         let scale: CGFloat
@@ -409,7 +409,7 @@ final class ControlSurface: NSView {
         let state = ContentState(bounds: button.bounds,style: button.style,
             icon: button.icon.map(ObjectIdentifier.init),template: button.icon?.isTemplate == true,
             text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,fillsControlWithIcon: button.fillsControlWithIcon,isLaunchpadGrid: button.isLaunchpadGrid,
-            selected: button.selected,parked: button.parked,hovered: button.hovered,pressed: button.isHighlighted,
+            selected: button.selected,windowInactive: button.windowInactive,hovered: button.hovered,pressed: button.isHighlighted,
             scale: backingScale,contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             accent: NSColor.controlAccentColor.cgColor)
         guard contentState != state else { return }
@@ -441,7 +441,7 @@ final class ControlSurface: NSView {
         fill.backgroundColor = style.usesLiquidGlass ? nil : style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
         let hasCount = button.count > 1
         let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
-        selectionTintVisible = button.selected && !button.parked && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
+        selectionTintVisible = button.selected && !button.windowInactive && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
         let selection = selectionTintVisible ? style.selectionColor.withAlphaComponent(style.selectionStrength) : nil
         // The tucked contour is exclusive to fill icons. Padded icons keep
         // the accepted outward-parallel ConcentricCapsule boundary.
@@ -495,27 +495,32 @@ final class ControlSurface: NSView {
                     scale: backingScale,template: true)
         iconView.imageScaling = edgeIcon ? .scaleAxesIndependently : .scaleProportionallyUpOrDown
         iconView.image = edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon
-        iconView.alphaValue = button.parked ? 0.6 : 1
+        iconView.alphaValue = button.windowInactive ? 0.6 : 1
         iconView.contentTintColor = button.isLaunchpadGrid ? (style.dark ? .white : .black) : (button.icon?.isTemplate == true ? .labelColor : nil)
         let showsTitle = !button.compactContent && !button.text.isEmpty
         let title = showsTitle ? button.text : ""
         label.stringValue = title
         label.font = .systemFont(ofSize: 12 * style.size.textCompensation,weight: .medium)
-        label.textColor = button.parked ? .secondaryLabelColor : .labelColor
+        label.textColor = button.windowInactive ? .secondaryLabelColor : .labelColor
         label.isHidden = title.isEmpty
         windowCount.fontScale = style.size.textCompensation
         windowCount.count = button.count
         windowCount.isHidden = !hasCount
-        let iconSize = bounds.height * (button.isLaunchpadGrid ? 0.65 : (edgeIcon ? 1 : 0.8))
+        let launcherIconFraction = showsTitle ? 0.60 : 0.65
+        let iconSize = bounds.height * (button.isLaunchpadGrid ? launcherIconFraction : (edgeIcon ? 1 : 0.8))
         let iconInset = edgeIcon ? 0 : bounds.height * 0.1
         if showsTitle {
             // Center the native text cell itself; a fixed taller frame leaves
             // its top-aligned text visually above the icon and count badge.
             let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
-            iconView.frame = NSRect(x: iconInset,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
-            let titleX = iconInset + iconSize + 6
             let titleEnd = hasCount ? bounds.width-10-countWidth-8 : bounds.width-10
-            label.frame = NSRect(x: titleX,y: (bounds.height-titleHeight)/2,width: max(0,titleEnd-titleX),height: titleHeight)
+            let gap: CGFloat = button.isLaunchpadGrid ? 5 : 6
+            let available = max(0,titleEnd-iconInset-iconSize-gap)
+            let titleWidth = button.isLaunchpadGrid
+                ? min(available,ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width)) : available
+            let iconX = button.isLaunchpadGrid ? bounds.midX-(iconSize+gap+titleWidth)/2 : iconInset
+            iconView.frame = NSRect(x: iconX,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
+            label.frame = NSRect(x: iconX+iconSize+gap,y: (bounds.height-titleHeight)/2,width: titleWidth,height: titleHeight)
             windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         } else {
             let x = button.text.isEmpty && !hasCount ? (bounds.width-iconSize)/2 : iconInset

@@ -87,7 +87,13 @@ import ApplicationServices
         guard registered, eventTap.active, source.accepts(sample.token), directionAllowed(direction), sample.ownsGesture,
               ProcessInfo.processInfo.systemUptime-queued < 0.4,
               ownershipGranted || eventTap.owns(sample.token) || (systemSettings.allowsRawFallback(direction) && eventTap.allowsRawFallback(direction)) else { return }
-        if let old = activeProgress ?? settlingProgress, old.token != sample.token { abortProgress() }
+        if let old = activeProgress, old.token != sample.token { abortProgress() }
+        if let old = settlingProgress, old.token != sample.token {
+            // A fresh pinch can take over the displayed pose from an in-flight
+            // release if it starts on the side that release is settling to.
+            guard (direction == .outward) == old.releasesVisible else { return }
+            settlingProgress = nil
+        }
         if activeProgress == sample { return }
         activeProgress = sample.phase == .tracking ? sample : nil
         if sample.phase == .ended { settlingProgress = sample; finishedProgressToken = sample.token }
@@ -144,6 +150,9 @@ import ApplicationServices
         }
     }
     func updateVisible(_ visible: Bool) { source.updateVisible(visible) }
+    func completePresentation(_ token: UInt) {
+        if settlingProgress?.token == token { settlingProgress = nil }
+    }
     func invalidateSession() { abortProgress(); eventTap.invalidateSession() }
     func stop() {
         abortProgress(); clearPending(); monitor?.stop(); monitor = nil
@@ -163,7 +172,8 @@ import ApplicationServices
     private func refreshEligibility() {
         if let sample = activeProgress, let direction = sample.direction, !directionAllowed(direction) { abortProgress() }
         source.updateEligibility(inward:directionAllowed(.inward),outward:directionAllowed(.outward))
-        if let sample = activeProgress ?? settlingProgress, !source.accepts(sample.token) || !directionAllowed(sample.direction ?? .inward) { abortProgress() }
+        if let sample = activeProgress ?? settlingProgress,
+           (sample.phase == .tracking && !source.accepts(sample.token)) || !directionAllowed(sample.direction ?? .inward) { abortProgress() }
         if let action = pendingAction, !directionAllowed(action.direction) { clearPending() }
         guard registered else { return }
         updateStatus(); changed?()

@@ -18,11 +18,6 @@ public struct TaskbarSpacing {
     public var barHeight: Double { controlHeight + 2 * gap }
     public var controlY: Double { gap }
     public var leadingInset: Double { gap }
-    public var rescueInset: Double { gap + controlHeight }
-    public func trailingInset(hasRescue: Bool) -> Double {
-        hasRescue ? rescueInset + spacing : gap
-    }
-    public func trailingSpace(hasRescue: Bool) -> Double {
-        leadingInset + trailingInset(hasRescue: hasRescue)
-    }
+    public var trailingInset: Double { gap }
+    public var horizontalInsets: Double { leadingInset + trailingInset }
 }

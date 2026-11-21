@@ -60,7 +60,7 @@ import TaskbarCore
         XCTAssertEqual(settings.shelfAppearance,.light); XCTAssertFalse(settings.groupItemsByApp)
     }
 
-    func testRenderedExclusionKeepsInventoryOrderAndParkedRecovery() throws {
+    func testRenderedExclusionKeepsInventoryAndOrder() throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(DisplayState.read().first)
         let suite = "app.mactaskbar.exclusion-render."+UUID().uuidString
@@ -84,10 +84,6 @@ import TaskbarCore
         XCTAssertEqual(panel.buttons.map { $0.accessibilityIdentifier() },["window-2"])
         XCTAssertEqual(c.windows,[one,two]); XCTAssertEqual(c.windows(on:display).count,2)
         XCTAssertEqual(c.windowOrder,order)
-        c.parked[one.identity] = ParkedWindow(identity:one.identity,original:one.frame,parked:one.frame,
-            displayID:display.geometry.id,spaces:one.spaces,title:one.title)
-        c.render(); XCTAssertFalse(panel.rescue.isHidden)
-        XCTAssertNotNil(c.parked[one.identity]); XCTAssertEqual(panel.buttons.count,1)
         c.settings.groupItemsByApp = true; c.settings.mergeMode = .always; c.render()
         XCTAssertEqual(panel.buttons.map { $0.accessibilityIdentifier() },["group-test.two"])
         c.settings.excludedTaskbarApps = []; c.render(); XCTAssertEqual(panel.buttons.count,2)

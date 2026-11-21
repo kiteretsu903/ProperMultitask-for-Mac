@@ -34,27 +34,27 @@ final class TaskButton: NSButton, NSDraggingSource {
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
-    static func titleWidth(_ text: String) -> CGFloat {
+    static func titleWidth(_ text: String, fontScale: CGFloat = 1) -> CGFloat {
         // Keep a generous cached title width so focus and count changes do not resize the capsule.
-        let title = text
-        if let width = titleWidths.object(forKey: title as NSString) { return CGFloat(width.doubleValue) }
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12,weight: .semibold)
+        let key = "\(fontScale):\(text)" as NSString
+        if let width = titleWidths.object(forKey: key) { return CGFloat(width.doubleValue) }
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 12*fontScale,weight: .semibold)
         // NSTextField intrinsic width omits the cell's horizontal text padding.
         let width = ceil(label.cell!.cellSize.width) + 42
-        titleWidths.setObject(NSNumber(value: Double(width)),forKey: title as NSString)
+        titleWidths.setObject(NSNumber(value: Double(width)),forKey: key)
         return width
     }
     var selected = false
     func setSelectionFeedback(_ value: Bool) {
-        setWindowStateFeedback(selected: value,parked: parked)
+        setWindowStateFeedback(selected: value,windowInactive: windowInactive)
     }
-    func setWindowStateFeedback(selected: Bool,parked: Bool) {
-        guard self.selected != selected || self.parked != parked else { return }
-        self.selected = selected; self.parked = parked
+    func setWindowStateFeedback(selected: Bool,windowInactive: Bool) {
+        guard self.selected != selected || self.windowInactive != windowInactive else { return }
+        self.selected = selected; self.windowInactive = windowInactive
         controlSurface?.update(button: self)
     }
-    var parked = false
+    var windowInactive = false
     var hovered = false
     private(set) var style = TaskbarStyle()
     var floating: Bool { style.layout.isFloating }
@@ -383,15 +383,15 @@ final class BarPanel: NSPanel {
         let count: Int
         let merged: Bool
         let compact: Bool
-        let parked: Bool
+        let windowInactive: Bool
         let hidden: Bool
     }
 
     func contentAppearance() -> [ContentAppearance] {
-        ([shelfButton]+buttons+[rescue]).map {
-            ContentAppearance(id: $0 === rescue ? "utility-rescue" : $0.accessibilityIdentifier(),frame: $0.frame,
+        ([shelfButton]+buttons).map {
+            ContentAppearance(id: $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
-                merged: $0.isMergedApp,compact: $0.compactContent,parked: $0.parked,hidden: $0.isHidden)
+                merged: $0.isMergedApp,compact: $0.compactContent,windowInactive: $0.windowInactive,hidden: $0.isHidden)
         }
     }
 
@@ -620,7 +620,6 @@ final class BarPanel: NSPanel {
     }
 
     let shelfButton = TaskButton()
-    let rescue = TaskButton()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
     var displayID: UInt32
@@ -670,9 +669,6 @@ final class BarPanel: NSPanel {
         shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
-        rescue.icon = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Restore all parked windows")
-        rescue.setAccessibilityLabel("Restore all parked windows")
-        background.controls.addSubview(rescue)
     }
     override func orderFrontRegardless() {
         DesktopTimingTrace.record("order-front.begin",panel: self)
@@ -847,7 +843,7 @@ final class BarPanel: NSPanel {
     }
     func resetDesktopInteraction() {
         background.clearReorderMarker()
-        for button in buttons + [shelfButton,rescue] {
+        for button in buttons + [shelfButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false)
         }
     }
@@ -861,36 +857,10 @@ final class BarPanel: NSPanel {
         cancelSlide()
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [shelfButton,rescue]).contains { b in
+        (buttons + [shelfButton]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-}
-
-@MainActor final class WindowAnimation {
-    private var panels: [NSPanel] = []
-    private var motions: [Int:PanelMotion] = [:]
-    func cover(image: NSImage, rect: CGRect) -> NSPanel {
-        let p = NSPanel(contentRect: Geometry.appKitRect(rect,primaryHeight: DisplayState.primaryHeight),
-                        styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue+1)
-        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.ignoresMouseEvents = true
-        p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]; p.animationBehavior = .none
-        let view = NSImageView(frame: NSRect(origin: .zero,size: p.frame.size)); view.image = image
-        view.imageScaling = .scaleAxesIndependently; view.autoresizingMask = [.width,.height]; p.contentView = view
-        panels.append(p); p.orderFrontRegardless(); return p
-    }
-    func animate(_ panel: NSPanel, to rect: NSRect, fading: Bool, completion: @escaping () -> Void) {
-        let number = panel.windowNumber
-        motions.removeValue(forKey:number)?.cancel()
-        motions[number] = PanelMotion(panel:panel,to:rect,alpha:fading ? 0.2 : 1,duration:0.23,
-                                      timing:CAMediaTimingFunction(name:.easeInEaseOut)) { [weak self] in
-            self?.motions[number] = nil; completion()
-        }
-    }
-
-    func remove(_ panel: NSPanel) { motions.removeValue(forKey:panel.windowNumber)?.cancel(); panel.orderOut(nil); panels.removeAll { $0 === panel } }
-    func removeAll() { motions.values.forEach { $0.cancel() }; motions.removeAll(); panels.forEach { $0.orderOut(nil) }; panels.removeAll() }
 }
