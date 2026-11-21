@@ -65,8 +65,8 @@ final class SinglePageGestureTests: XCTestCase {
             for destination in [3+direction,3+2*direction] {
                 let start = state.offset
                 let token = state.beginGesture(visual:start,fromPage:state.target)
-                state.updateGesture(token,offset:start+Double(direction)*0.109,pages:8)
-                XCTAssertEqual(state.offset,start+Double(direction)*0.109,accuracy:1e-9)
+                state.updateGesture(token,offset:start+Double(direction)*0.10,pages:8)
+                XCTAssertEqual(state.offset,start+Double(direction)*0.10,accuracy:1e-9)
                 state.endGesture(token,velocity:0,cancelled:false,pages:8)
                 XCTAssertEqual(state.target,destination)
                 XCTAssertTrue(state.gestureBounds(pages:8).contains(state.offset))

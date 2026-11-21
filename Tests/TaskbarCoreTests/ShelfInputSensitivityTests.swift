@@ -3,7 +3,7 @@ import XCTest
 final class ShelfInputSensitivityTests: XCTestCase {
     func testShortIntentionalFlickAndSlowPullRespondButJitterDoesNot() {
         for direction in [-1.0,1.0] {
-            for (distance,speed,commit) in [(0.019,1.1,true),(0.109,0,true),(0.107,0,false),(0.015,2,false),(0.025,0,false),(0.15,-1,false)] {
+            for (distance,speed,commit) in [(0.019,1.1,true),(0.098,0,true),(0.097,0,false),(0.015,2,false),(0.025,0,false),(0.15,-1,false)] {
                 var intent = ShelfIntent();let token = intent.beginGesture(visual:2)
                 intent.updateGesture(token,offset:2+distance*direction,pages:5)
                 intent.endGesture(token,velocity:speed*direction,cancelled:false,pages:5)
@@ -35,8 +35,8 @@ final class ShelfInputSensitivityTests: XCTestCase {
     func testVisualCarryDoesNotCountTowardThePagingThreshold() {
         var intent = ShelfIntent()
         let token = intent.beginGesture(visual:0.5,fromPage:1)
-        intent.updateGesture(token,offset:0.6,pages:4,visualCarry:0.12)
-        XCTAssertEqual(intent.offset,0.72,accuracy:1e-9)
+        intent.updateGesture(token,offset:0.59,pages:4,visualCarry:0.12)
+        XCTAssertEqual(intent.offset,0.71,accuracy:1e-9)
         intent.endGesture(token,velocity:0,cancelled:false,pages:4)
         XCTAssertEqual(intent.target,1)
     }

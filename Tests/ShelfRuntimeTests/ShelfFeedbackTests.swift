@@ -114,7 +114,7 @@ final class ShelfFeedbackTests: XCTestCase {
         }
         try await withPagingPortal { portal,canvas in
             guard canvas.pages >= 4 else { XCTFail("Paging fixture requires at least four pages"); return }
-            let step = Int32(ceil(Double(canvas.pageLayout.width)*0.11/3))
+            let step = Int32(ceil(Double(canvas.pageLayout.width)*0.10/3))
             var timestamp = ProcessInfo.processInfo.systemUptime
 
             @MainActor func event(_ phase: Int64, dx: Int32 = 0, dy: Int32 = 0) throws {
@@ -140,7 +140,7 @@ final class ShelfFeedbackTests: XCTestCase {
                 try event(1)
                 try nextDrag(direction:direction)
                 let first = start+Int(direction)
-                XCTAssertEqual(canvas.targetPage,first,"~11% slow drag must commit")
+                XCTAssertEqual(canvas.targetPage,first,"~10% slow drag must commit")
                 let clip = try XCTUnwrap(canvas.scroll.contentView.layer)
                 let settlingEpoch = portal.intent.navigationEpoch
                 try event(128) // Quartz mayBegin

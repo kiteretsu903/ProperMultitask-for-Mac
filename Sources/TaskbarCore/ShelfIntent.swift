@@ -92,7 +92,7 @@ public struct ShelfIntent: Equatable, Sendable {
             // the origin and committing the opposite page from velocity alone.
             let reversing = distance*speed < 0 && abs(speed) >= 0.35
             let projected = distance+speed*0.12
-            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.108, projected*distance > 0 {
+            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.0972, projected*distance > 0 {
                 destination = gestureStart+(distance > 0 ? 1 : -1)
             } else { destination = gestureStart }
         }
