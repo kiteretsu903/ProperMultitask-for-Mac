@@ -161,6 +161,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private var gestureToken: UInt64?
     private var gestureInput: ShelfGestureInput?
+    private var gestureCarry: ShelfSwipeCarry?
     private var wheelInput = ShelfWheelInput()
     private var dragID: String?
     private var dragCommitted = false
@@ -1320,7 +1321,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
     private func cancelNavigation() {
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         pageMotion = nil
         intent.armed = nil; intent.navigate(to: intent.target,pages: canvas?.pages ?? 1,visual: intent.offset)
     }
@@ -1328,7 +1329,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
         pageMotion?.bounds = nil
         animatePage()
@@ -1400,13 +1401,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if gestureToken == nil {
                     // Keep an in-flight settle moving until real horizontal
                     // input takes over. Each swipe advances from the last target.
-                    interruptPagePlayback()
+                    if let playback = pagePlayback {
+                        pagePlayback = nil
+                        let motion = playback.takeOver(scrollingBy:delta)
+                        intent.offset = motion.position
+                        gestureCarry = ShelfSwipeCarry(motion:motion,firstDelta:delta,timestamp:event.timestamp)
+                    }
                     pageMotion = nil
                     gestureToken = intent.beginGesture(visual:intent.offset,fromPage:intent.target)
                 }
                 if let token = gestureToken {
-                    intent.updateGesture(token,offset: intent.offset+delta,pages: canvas.pages)
-                    canvas.setOffset(intent.offset)
+                    let carry = gestureCarry?.advance(delta:delta,timestamp:event.timestamp) ?? 0
+                    intent.updateGesture(token,offset:intent.offset+delta,pages:canvas.pages,visualCarry:carry)
+                    if canvas.offset != intent.offset { canvas.setOffset(intent.offset) }
                 }
             }
         }
@@ -1422,7 +1429,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func finishPageGesture(at timestamp: TimeInterval,cancelled: Bool) {
         let token = gestureToken
         var input = gestureInput
-        gestureToken = nil; gestureInput = nil
+        gestureToken = nil; gestureInput = nil; gestureCarry = nil
         guard let token, let canvas else { return }
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
         intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages,allowShortFlick:input?.wasLimited == true)
@@ -1559,7 +1566,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
         canvas?.allCategoriesButton.cancelHover()
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
+        interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }

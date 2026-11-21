@@ -53,6 +53,15 @@ final class ShelfPagePlaybackTests: XCTestCase {
         }
         XCTAssertEqual(completions,12)
     }
+    @MainActor func testSwipeTakeoverUsesTheCompositorPositionAtAnOutermostPage() async throws {
+        let (panel,canvas) = fixture(); defer { panel.orderOut(nil) }
+        let playback = ShelfPagePlayback(canvas:canvas,motion:ShelfPageMotion(position:2.95,velocity:6,target:3)) {}
+        try await Task.sleep(nanoseconds:55_000_000)
+        let takeover = playback.takeOver(scrollingBy:-0.03)
+        XCTAssertEqual(takeover.position,3,accuracy:1e-9)
+        XCTAssertEqual(takeover.velocity,0,accuracy:1e-9)
+        XCTAssertEqual(canvas.offset,2.97,accuracy:1e-9)
+    }
     @MainActor func testRetargetKeepsDisplayedPoseAndSuppressesOldCompletion() async throws {
         let (panel,canvas) = fixture(); defer { panel.orderOut(nil) }
         var stale = false, completed = false

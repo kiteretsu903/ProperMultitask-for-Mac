@@ -62,6 +62,36 @@ public struct ShelfGestureInput: Sendable {
     }
 }
 
+/// A short same-direction continuation from a settling page into direct input.
+public struct ShelfSwipeCarry {
+    private static let duration = 0.055
+    private let speed: Double
+    private let direction: Double
+    private let started: Double
+    private var lastEvent: Double
+    private var remaining: Double
+
+    public init?(motion: ShelfPageMotion, firstDelta: Double, timestamp: Double) {
+        let room = motion.target-motion.position
+        guard motion.velocity*firstDelta > 0, room*firstDelta > 0, timestamp.isFinite else { return nil }
+        speed = abs(motion.velocity); direction = firstDelta > 0 ? 1 : -1
+        started = timestamp; lastEvent = timestamp
+        remaining = min(abs(room),0.12)
+    }
+
+    public mutating func advance(delta: Double,timestamp: Double) -> Double {
+        guard remaining > 0, timestamp.isFinite, timestamp > lastEvent else { return 0 }
+        let interval = timestamp-lastEvent
+        guard delta*direction > 0, interval <= 0.032 else { remaining = 0; return 0 }
+        let from = min(Self.duration,lastEvent-started)
+        let to = min(Self.duration,timestamp-started)
+        lastEvent = timestamp
+        let weight = 1-(from+to)/(2*Self.duration)
+        let distance = min(remaining,max(0,speed-abs(delta)/interval)*(to-from)*weight)
+        remaining -= distance
+        return direction*distance
+    }
+}
 
 /// A conventional wheel pages vertically or horizontally. One notch responds
 /// immediately, including consecutive notches during an unfinished animation.

@@ -166,8 +166,11 @@ final class ShelfFeedbackTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(progress,0.20,"The previous settle must continue while intent is pending")
                 XCTAssertLessThan(progress,0.65,"Observe a partial A-to-B frame before the next horizontal delta")
                 try event(2,dx:-direction*step)
-                XCTAssertEqual(canvas.offset,visible+Double(direction)*Double(step+1)/width,accuracy:0.035,
-                               "Direct input must take over from the displayed frame")
+                let stepFromPresentation = (canvas.offset-visible)*Double(direction)
+                let input = Double(step+1)/width
+                XCTAssertGreaterThanOrEqual(stepFromPresentation,input-0.005)
+                XCTAssertLessThan(stepFromPresentation,input+0.20,
+                                  "Takeover can include a queued frame, within the current transition")
                 XCTAssertNil(clip.animation(forKey:ShelfPagePlayback.key))
                 for _ in 0..<2 { try event(2,dx:-direction*step) }
                 try event(4)
