@@ -433,22 +433,46 @@ enum ShelfReveal {
     }
     func beginGesturePresentation(reduced: Bool) {
         cancelDeparture()
+        if reduced {
+            // A newly starting physical gesture observes the current setting.
+            // Finish any inherited scale at this boundary, preserving alpha.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            motionView.layer?.setAffineTransform(.identity); softShadow.setAffineTransform(.identity)
+            CATransaction.commit()
+        }
         gestureReducedMotion = reduced
     }
-    func setGestureVisibility(_ value: Double) {
+    /// Resize the native envelope and move the host's coordinate origin in a
+    /// single drawing transaction, leaving the logical canvas in screen place.
+    func place(_ frame: NSRect, in envelope: NSRect, opacity: Double, draw: Bool = true) {
+        window?.disableScreenUpdatesUntilFlush()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        window?.setFrame(envelope,display:false)
+        setBoundsOrigin(NSPoint(x:envelope.minX-frame.minX,y:frame.maxY-envelope.maxY))
+        present(NSRect(origin:.zero,size:frame.size))
+        layoutSubtreeIfNeeded()
+        window?.alphaValue = opacity
+        CATransaction.commit()
+        if draw { CATransaction.flush(); window?.displayIfNeeded() }
+    }
+    func setGestureVisibility(_ value: Double, overpull: Double = 0) {
+        setGesturePose(progress:((0.92+0.08*min(1,max(0,value)))*(1+overpull)-0.92)/0.08,alpha:value)
+    }
+    func setGesturePose(progress: Double, alpha: Double) {
         guard let reduced = gestureReducedMotion else { return }
-        let visibility = min(1,max(0,value))
         if !reduced {
-            // Scale the live content and its shadow around the same center.
-            // Window opacity also covers native backdrop planes.
-            let scale = 0.92+0.08*visibility
+            // Reveal and extra stretch share one center and uniform scale,
+            // including when the surface crosses a taskbar or display edge.
+            let frame = ShelfGestureOverpull.presentationFrame(NSRect(origin:.zero,size:logicalSize),
+                                                               progress:progress)
+            let scale = frame.width/logicalSize.width
             let pose = CGAffineTransform(a:scale,b:0,c:0,d:scale,
-                                         tx:logicalSize.width*(1-scale)/2,ty:logicalSize.height*(1-scale)/2)
+                                         tx:frame.minX,ty:logicalSize.height-frame.maxY)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             motionView.layer?.setAffineTransform(pose); softShadow.setAffineTransform(pose)
             CATransaction.commit()
         }
-        window?.alphaValue = visibility
+        window?.alphaValue = min(1,max(0,alpha))
     }
     func depart(reduced: Bool, speed: Double = 1, completion: @escaping () -> Void) {
         cancelDeparture()

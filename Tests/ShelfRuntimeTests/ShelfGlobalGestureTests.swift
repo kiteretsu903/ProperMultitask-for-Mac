@@ -203,12 +203,37 @@ final class ShelfGlobalGestureTests: XCTestCase {
             frame([],0.02)
             if !finishBeforeLift { source.finishCapture(token) }
             XCTAssertNil(source.snapshot().direction)
+            let presented = source.presentationSnapshot()
+            XCTAssertEqual(presented.token,token)
+            XCTAssertEqual(presented.direction,.inward)
+            XCTAssertEqual(presented.phase,.ended,"Native retirement must retain the queued presentation terminal")
+            XCTAssertEqual(source.presentationSnapshot(),presented,"Pose refresh must not consume the terminal")
             var capture = ShelfPinchCapture()
             XCTAssertEqual(capture.receive(phase:1,snapshot:source.snapshot(),time:0.03),.pending)
             source.updateVisible(true); frame(points(),0.03); frame(points(1.3),0.04)
             XCTAssertEqual(source.snapshot().direction,.outward)
             XCTAssertNotEqual(source.snapshot().token,token)
+            XCTAssertNotEqual(source.presentationSnapshot().token,token)
+            XCTAssertEqual(source.presentationSnapshot().direction,.outward)
             XCTAssertEqual(capture.receive(phase:2,snapshot:source.snapshot(),time:0.04),.own)
+            source.stop()
+            XCTAssertNil(source.presentationSnapshot().direction)
+        }
+    }
+    func testPresentationTerminalCannotSurviveCancellationOrBorrowAnotherDevice() {
+        for invalidate in [true,false] {
+            let source = ShelfTrackpadSource(acceptingFrames:true)
+            func frame(_ device:UInt, _ contacts:[ShelfPinchContact], _ time:Double) {
+                let epoch = source.beginCallback()!
+                source.receive(device:device,contacts:contacts,time:time,expectedGeneration:epoch); source.endCallback()
+            }
+            frame(1,points(),0); frame(1,points(0.7),0.01); frame(1,[],0.02)
+            let terminal = source.presentationSnapshot()
+            XCTAssertEqual(terminal.phase,.ended)
+            if invalidate { source.cancelSession(terminal.token) }
+            else { frame(2,points(),0.03) }
+            XCTAssertFalse(source.accepts(terminal.token))
+            XCTAssertNil(source.presentationSnapshot().direction)
             source.stop()
         }
     }
@@ -244,6 +269,31 @@ final class ShelfGlobalGestureTests: XCTestCase {
         frame(points(0.7),0.03)
         XCTAssertEqual(source.snapshot().direction,.inward)
         source.stop()
+    }
+    func testFirstDisplaySourceReturnsTrackingSamplesOnlyForItsLivePose() {
+        let source = ShelfTrackpadSource(acceptingFrames:true)
+        defer { source.stop() }
+        func frame(_ contacts: [ShelfPinchContact], _ time: Double) {
+            let epoch = source.beginCallback()!
+            source.receive(device:1,contacts:contacts,time:time,expectedGeneration:epoch)
+            source.endCallback()
+        }
+        frame(points(),0)
+        frame(points(0.7),0.01)
+        frame(points(0.6),0.02)
+        let (tracking,samples) = source.presentationSnapshotWithTrackingSamples()
+        XCTAssertEqual(tracking.phase,.tracking)
+        XCTAssertEqual(samples.count,2)
+        XCTAssertEqual(samples.last?.time,tracking.receivedTime)
+        frame([],0.03)
+        let (terminal,endedSamples) = source.presentationSnapshotWithTrackingSamples()
+        XCTAssertEqual(terminal.phase,.ended)
+        XCTAssertEqual(terminal.token,tracking.token)
+        XCTAssertTrue(endedSamples.isEmpty)
+        frame(points(),0.04)
+        let (next,nextSamples) = source.presentationSnapshotWithTrackingSamples()
+        XCTAssertNotEqual(next.token,tracking.token)
+        XCTAssertTrue(nextSamples.isEmpty)
     }
     func testConcurrentDeviceCallbackEntriesCannotLoseOverlappingContacts() {
         let source = ShelfTrackpadSource(acceptingFrames:true)
@@ -488,6 +538,127 @@ final class ShelfGlobalGestureTests: XCTestCase {
         service.stop()
         XCTAssertEqual(samples,[opening,closing],"Completed playback has no cancellation to deliver")
     }
+    @MainActor func testOwnershipHandoffAndMailboxNeverRewindToAnOlderTrackedPose() async throws {
+        for ownershipFirst in [false,true] {
+            let input = Input(), capture = Capture()
+            capture.rawFallback = false
+            let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),
+                systemSettings:{ .init(launchpad:true,showDesktop:true) },permission:{ true },makeMonitor:{ _ in Monitor() })
+            var values: [ShelfPinchSnapshot] = []
+            service.progress = { values.append($0) }; service.configure(enabled:true)
+            let earlier = ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:0.7,
+                                             rawAmount:0.7,inputTime:1)
+            let newer = ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:1,
+                                           rawAmount:1.2,inputTime:2)
+            input.current = earlier
+            if !ownershipFirst { input.update?(earlier) }
+            capture.ownedToken = input.token; capture.decisionChanged?(.own,input.token)
+            input.current = newer; input.update?(newer)
+            try await Task.sleep(for:.milliseconds(20))
+            XCTAssertEqual(values.first?.rawAmount,1.2)
+            XCTAssertTrue(values.allSatisfy { $0.rawAmount == 1.2 })
+            input.update?(earlier)
+            try await Task.sleep(for:.milliseconds(20))
+            XCTAssertTrue(values.allSatisfy { $0.rawAmount == 1.2 },"A delayed tracking packet cannot rewind the pose")
+            var sameTime = newer; sameTime.rawAmount = 1.3
+            input.update?(sameTime)
+            try await Task.sleep(for:.milliseconds(20))
+            XCTAssertEqual(values.last?.rawAmount,1.3,"Equal timestamps may still contain a legitimate new pose")
+            service.stop()
+        }
+    }
+
+    @MainActor func testOwnershipDiagnosticsRecordTransitionsAndQueuedGrantRespectsPass() async throws {
+        let input = Input(), capture = Capture()
+        capture.rawFallback = false
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),
+            systemSettings:{ .init(launchpad:true,showDesktop:true) },permission:{ true },makeMonitor:{ _ in Monitor() })
+        var decisions = 0, delivered = 0
+        service.diagnostic = { name,_ in if name == "gestureOwnershipDecision" { decisions += 1 } }
+        service.progress = { _ in delivered += 1 }; service.configure(enabled:true)
+        input.current = .init(token:input.token,direction:.inward,ownsGesture:true,amount:1,rawAmount:1.3,inputTime:1)
+        capture.ownedToken = input.token
+        for _ in 0..<300 { capture.decisionChanged?(.own,input.token) }
+        XCTAssertEqual(decisions,1)
+        capture.ownedToken = nil; capture.decisionChanged?(.pass,input.token)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(decisions,2); XCTAssertEqual(delivered,0)
+        service.stop()
+    }
+
+    @MainActor func testMailboxCannotReplaceNewTrackingWithAStaleUnlockedPublication() async throws {
+        let box = ShelfGestureMailbox()
+        var values: [ShelfPinchSnapshot] = []; box.deliver = { sample,_ in values.append(sample) }
+        let newest = ShelfPinchSnapshot(token:1,direction:.inward,amount:1,rawAmount:1.2,inputTime:2,receivedTime:20)
+        let stale = ShelfPinchSnapshot(token:1,direction:.inward,amount:0.7,rawAmount:0.7,inputTime:1,receivedTime:21)
+        box.publish(newest); box.publish(stale)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[newest])
+        var equalTimeNew = newest; equalTimeNew.rawAmount = 1.3; equalTimeNew.receivedTime = 22
+        box.publish(equalTimeNew); box.publish(newest)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[newest,equalTimeNew])
+        var terminal = newest; terminal.phase = .ended
+        box.publish(terminal); box.publish(equalTimeNew)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values.last,terminal)
+    }
+
+    @MainActor func testExpiredTrackingPresentationCannotBeResurrectedByItsLateTerminal() async throws {
+        let input = Input(), capture = Capture()
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),
+            systemSettings:{ .init(launchpad:false,showDesktop:false) },permission:{ true },makeMonitor:{ _ in Monitor() })
+        var values: [ShelfPinchSnapshot] = []; service.progress = { values.append($0) }; service.configure(enabled:true)
+        let tracked = ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:1,rawAmount:1.3,inputTime:1)
+        input.current = tracked; input.update?(tracked)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[tracked])
+        let token = input.token
+        service.completePresentation(token) // Deferred timeout, followed by close completion.
+        XCTAssertEqual(input.token,token,"Retirement must not reset the still-held contacts")
+        var terminal = tracked; terminal.phase = .ended
+        input.update?(terminal)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[tracked],"The late terminal cannot reopen the now-hidden panel")
+        input.invalidateSession()
+        var fresh = terminal; fresh.token = input.token
+        input.update?(fresh)
+        try await Task.sleep(for:.milliseconds(20))
+        XCTAssertEqual(values,[tracked,fresh],"A genuinely fresh gesture is independent")
+        service.stop()
+    }
+
+    @MainActor func testPreparedOpeningRefreshKeepsCaptureFreshnessAndTerminalOwnership() {
+        let input = Input(), capture = Capture(), monitor = Monitor()
+        let service = ShelfGlobalGesture(source:input,capture:capture,desktop:Desktop(),
+            systemSettings:{ .init(launchpad:true,showDesktop:false) },permission:{true},makeMonitor:{ _ in monitor })
+        service.configure(enabled:true); defer { service.stop() }
+        capture.ownedToken = input.token
+        let now = ProcessInfo.processInfo.systemUptime
+        let admitted = ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:0.25,
+            rawAmount:0.25,inputTime:100,receivedTime:now)
+        var current = ShelfPinchSnapshot(token:input.token,direction:.inward,ownsGesture:true,amount:1,
+            phase:.ended,rawAmount:1.1,inputTime:110,receivedTime:now,terminalReceivedTime:now)
+        input.current = current
+        XCTAssertEqual(service.latestAuthorizedPose(for:admitted),current)
+        XCTAssertEqual(input.current,current,"Reading a terminal must not consume it")
+        current.phase = .cancelled; input.current = current
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+        current.phase = .tracking; current.inputTime = 99; input.current = current
+        XCTAssertEqual(service.latestAuthorizedPose(for:admitted),admitted)
+        current.inputTime = 110; current.receivedTime = now-1; input.current = current
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+        current.receivedTime = now; current.rawAmount = .nan; input.current = current
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+        current.rawAmount = 1.1; current.inputTime = .nan; input.current = current
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+        current.inputTime = 110; current.token += 1; input.current = current
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+        current.token = input.token; input.current = current
+        capture.decisionChanged?(.pass,input.token)
+        XCTAssertNil(service.latestAuthorizedPose(for:admitted))
+    }
+
     private final class Input: ShelfTrackpadInputProviding, @unchecked Sendable {
         var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
         var update: (@Sendable (ShelfPinchSnapshot) -> Void)?

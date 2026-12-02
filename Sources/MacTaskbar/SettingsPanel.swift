@@ -179,7 +179,7 @@ struct ShelfCategoryManagerData {
             rectangleSummary,status,runningSummary,controller?.loginLaunch.status ?? "",
             "\(controller?.displays.count ?? 0)|\(controller?.panels.count ?? 0)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
-            "\(s.shelfGestureEnabled)|\(controller?.globalGesture.status ?? "")"
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller?.globalGesture.status ?? "")"
         ]
         let next = values.joined(separator:"\n")
         guard next != fingerprint else { return }
@@ -449,6 +449,10 @@ struct ShelfCategoryManagerData {
             }
             Section("Trackpad gesture") {
                 toggle("Four-finger pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
+                Picker("Open on",selection:model.binding(\Settings.shelfGestureDisplay)) {
+                    ForEach(ShelfGestureDisplay.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.accessibilityIdentifier("shelf-gesture-display")
+                note("Choose the display for opening. An open panel stays on its current display until closed.")
                 note(model.controller?.globalGesture.status ?? "Off").accessibilityIdentifier("shelf-gesture-status")
                 if settings.shelfGestureEnabled {
                     note(model.controller?.globalGesture.systemSettings.summary ?? "System gesture settings unavailable.")

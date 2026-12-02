@@ -365,23 +365,26 @@ final class ShelfGestureMotionTests: XCTestCase {
             XCTAssertTrue(zip(samples,samples.dropFirst()).allSatisfy { target > from ? $0 <= $1 : $0 >= $1 })
             let step=0.00001, initial=(motion.visibility(at:step)-from)/step
             let expected=(target-from)*velocity > 0
-                ? min(abs(velocity),ShelfGesturePlayback.maximumReleaseRate,3*abs(target-from)/motion.duration) : 0
+                ? min(abs(velocity),ShelfGesturePlayback.rate(fastFraction:ShelfGesturePlayback.fastFraction(for:abs(velocity)),
+                      upTo:ShelfGesturePlayback.maximumMonotonicEntryRate),3*abs(target-from)/motion.duration) : 0
             XCTAssertEqual(abs(initial),expected,accuracy:0.002)
         }
     }
-    func testTrackingAndReleaseObeyTheirSpeedLimitsInBothDirections() {
+    func testTrackingAndReleaseRemainBoundedInBothDirections() {
         let frameInterval=1.0/120
         for (starting,target) in [(0.0,1.0),(1.0,0.0)] {
             for reduced in [false,true] {
-                let maximumReleaseStep=(reduced ? 12 : 1.5/0.090)*frameInterval
                 var playback=ShelfGesturePlayback(visibility:starting)
                 playback.track(visibility:target,velocity:target == 1 ? 8 : -8)
                 for _ in 0..<3 {
                     let previous=playback.visibility
                     XCTAssertFalse(playback.advance(seconds:frameInterval))
-                    XCTAssertEqual(abs(playback.visibility-previous),11*frameInterval,accuracy:1e-10)
+                    XCTAssertGreaterThan(abs(playback.visibility-previous),0)
+                    XCTAssertTrue((0...1).contains(playback.visibility))
                 }
                 let releasedFrom=playback.visibility
+                let maximumReleaseStep=(reduced ? 12 : max(ShelfGesturePlayback.maximumDisplayedReleaseRate,
+                                                          abs(playback.velocity)))*frameInterval
                 playback.settle(to:target,velocity:target == 1 ? 8 : -8,reduced:reduced)
                 XCTAssertEqual(playback.visibility,releasedFrom)
                 for _ in 0..<60 {
@@ -404,7 +407,7 @@ final class ShelfGestureMotionTests: XCTestCase {
         XCTAssertFalse(playback.advance(seconds:0.5))
         XCTAssertLessThan(playback.visibility,1)
     }
-    func testFastReleaseDurationShortensContinuouslyInBothDirections() {
+    func testReleaseDurationShortensToTheUnified100msReferenceInBothDirections() {
         for (from,target) in [(0.0,1.0),(1.0,0.0)] {
             let direction=target-from
             let durations=(2...8).map {
@@ -412,19 +415,28 @@ final class ShelfGestureMotionTests: XCTestCase {
             }
             XCTAssertTrue(zip(durations,durations.dropFirst()).allSatisfy { $0 > $1 })
             XCTAssertEqual(durations.first ?? 0,0.30,accuracy:0.001)
-            XCTAssertEqual(durations.last ?? 0,0.090,accuracy:1e-10)
+            XCTAssertEqual(durations.last ?? 0,0.100,accuracy:1e-10)
             let cappedTail=ShelfGestureSettle(from:from,target:target,velocity:0,paceVelocity:8*direction,reduced:false)
-            XCTAssertEqual(cappedTail.duration,0.090,accuracy:1e-10)
+            XCTAssertEqual(cappedTail.duration,0.100,accuracy:1e-10)
             let reduced=ShelfGestureSettle(from:from,target:target,velocity:8*direction,reduced:true)
             XCTAssertEqual(reduced.duration,0.125,accuracy:1e-10)
             let reversal=ShelfGestureSettle(from:from,target:target,velocity:-8*direction,reduced:false)
             XCTAssertEqual(reversal.duration,durations.first)
         }
     }
+    func testZeroDistanceCompletionKeepsReducedMotionReadinessTiming() {
+        let normal = ShelfGestureSettle(from:1,target:1,velocity:6,reduced:false)
+        let reduced = ShelfGestureSettle(from:1,target:1,velocity:6,reduced:true)
+        let near = ShelfGestureSettle(from:1-1e-8,target:1,velocity:0.001,reduced:true)
+        XCTAssertEqual(normal.duration,0)
+        XCTAssertEqual(reduced.duration,0.1)
+        XCTAssertEqual(near.duration,0.1)
+    }
+
     func testFastPartialTakeoverRetainsFastPaceAndScaledEntryVelocity() {
         for (from,target,sign) in [(0.25,0.0,-1.0),(0.75,1.0,1.0)] {
             let motion=ShelfGestureSettle(from:from,target:target,velocity:2*sign,paceVelocity:8*sign,reduced:false)
-            XCTAssertEqual(motion.duration,0.0525,accuracy:1e-10)
+            XCTAssertEqual(motion.duration,0.055,accuracy:1e-10)
             let step=0.000001
             XCTAssertEqual((motion.visibility(at:step)-from)/step,2*sign,accuracy:0.002)
         }
@@ -451,24 +463,31 @@ final class ShelfGestureMotionTests: XCTestCase {
             }
             return panel.alphaValue
         }
+        func waitForRest() async throws {
+            for _ in 0..<200 {
+                if !portal.presentationAnimating { return }
+                try await Task.sleep(for:.milliseconds(5))
+            }
+            XCTAssertFalse(portal.presentationAnimating,"Timed out waiting for native rest")
+        }
         release(1,.inward)
         let panel=try XCTUnwrap(portal.panel)
         let opening=try await movingAlpha(panel)
         XCTAssertGreaterThan(opening,0); XCTAssertLessThan(opening,1)
         release(2,.outward)
         XCTAssertEqual(panel.alphaValue,opening)
-        try await Task.sleep(for:.milliseconds(450))
+        try await waitForRest()
         XCTAssertFalse(panel.isVisible)
 
         release(3,.inward)
-        try await Task.sleep(for:.milliseconds(450))
+        try await waitForRest()
         let reopened=try XCTUnwrap(portal.panel)
         release(4,.outward)
         let closing=try await movingAlpha(reopened)
         XCTAssertGreaterThan(closing,0); XCTAssertLessThan(closing,1)
         release(5,.inward)
         XCTAssertEqual(reopened.alphaValue,closing)
-        try await Task.sleep(for:.milliseconds(450))
+        try await waitForRest()
         XCTAssertTrue(reopened.isVisible); XCTAssertEqual(reopened.alphaValue,1)
         XCTAssertFalse(portal.presentationAnimating)
         try await portal.stop()

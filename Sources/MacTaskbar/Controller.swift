@@ -31,6 +31,7 @@ import TaskbarCore
     private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
     private var shortcutRecording = false
     private var openingInputsStopped = false
+    var openingPointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     private let statusWriter = StatusSnapshotWriter()
     private lazy var orderWriter: StateFileWriter<TaskbarOrder> = {
         let url = orderURL
@@ -205,7 +206,16 @@ import TaskbarCore
         rebuildPanels()
         shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
         shelf.onGestureSettled = { [weak self] token in self?.globalGesture.completePresentation(token) }
-        globalGesture.progress = { [weak self] sample in self?.handleShelfGestureProgress(sample) }
+        globalGesture.progress = { [weak self] sample in
+            self?.handleShelfGestureProgress(sample,latestSample:{ [weak self] in
+                self?.globalGesture.latestAuthorizedPose(for:sample)
+            },firstDisplayInput:{ [weak self] in
+                self?.globalGesture.firstDisplayInput(for:sample)
+            })
+        }
+        if shelf.gestureDiagnosticsEnabled {
+            globalGesture.diagnostic = { [weak self] name, details in self?.shelf.recordGestureDiagnostic(name,details:details) }
+        }
         globalGesture.trigger = { [weak self] direction in self?.handleShelfGesture(direction) }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
@@ -283,6 +293,12 @@ import TaskbarCore
     var canRetryOpeningGesture: Bool { settings.shelfGestureEnabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
     func retryOpeningGesture() { guard canRetryOpeningGesture else { return }; globalGesture.stop(); configureOpeningShortcut() }
     private func configureOpeningShortcut() {
+        if settings.shelfGestureEnabled {
+            shelf.prepareGesturePresentation(target:{ [weak self] in
+                guard let self, let target = self.shelfOpeningTarget(self.settings.shelfGestureDisplay) else { return nil }
+                return (self.screenRect(target.bar.shelfButton),target.display.screen)
+            })
+        } else { shelf.cancelGesturePreparation() }
         globalGesture.configure(enabled:settings.shelfGestureEnabled && !openingInputsStopped,paused:openingInputSuspended || shortcutRecording)
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
@@ -290,25 +306,34 @@ import TaskbarCore
         else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,shortcut:settings.shelfShortcut) }
     }
     private func toggleShelfFromShortcut() {
+        toggleShelfFromOpeningInput(displayMode:.pointer)
+    }
+    private func shelfOpeningTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, bar: BarPanel)? {
+        if retainingPanel, shelf.occupied, let id = shelf.displayID,
+           let display = displays.first(where:{ $0.geometry.id == id }), let bar = panels[id] { return (display,bar) }
+        let id = mode.displayID(pointer:openingPointerLocation(),mainDisplayID:CGMainDisplayID(),
+                                frames:displays.map { ($0.geometry.id,$0.screen.frame) })
+        guard let display = displays.first(where:{ $0.geometry.id == id }), let bar = panels[display.geometry.id] else { return nil }
+        return (display,bar)
+    }
+    private func toggleShelfFromOpeningInput(displayMode: ShelfGestureDisplay, retainingPanel: Bool = false) {
         guard !openingInputSuspended, !shortcutRecording else { return }
         if shelf.intent.wantsVisible { shelf.dismiss(.escape); return }
-        let point = NSEvent.mouseLocation
-        guard let display = displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
-              let bar = panels[display.geometry.id] else { return }
+        guard let (display,bar) = shelfOpeningTarget(displayMode,retainingPanel:retainingPanel) else { return }
         shelf.toggleFromShortcut(at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
     }
-    private func handleShelfGestureProgress(_ sample:ShelfPinchSnapshot) {
+    func handleShelfGestureProgress(_ sample:ShelfPinchSnapshot, latestSample:(() -> ShelfPinchSnapshot?)? = nil,
+                                    firstDisplayInput:(() -> ShelfPinchFirstDisplayInput?)? = nil) {
         if sample.phase == .cancelled { shelf.cancelGesture(sample.token); return }
-        let point=NSEvent.mouseLocation
         if !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
-           let display=displays.first(where:{ $0.geometry.frame.contains(point) }) ?? displays.first,
-           let bar=panels[display.geometry.id],
-           shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style) { return }
+           let (display,bar) = shelfOpeningTarget(settings.shelfGestureDisplay,retainingPanel:true),
+           shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style,
+                              latestSample:latestSample,firstDisplayInput:firstDisplayInput) { return }
         if sample.phase == .ended { globalGesture.completePresentation(sample.token) }
     }
     private func handleShelfGesture(_ direction: ShelfPinchDirection) {
         guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
-        if direction == .inward, !shelf.intent.wantsVisible { toggleShelfFromShortcut() }
+        if direction == .inward, !shelf.intent.wantsVisible { toggleShelfFromOpeningInput(displayMode:settings.shelfGestureDisplay,retainingPanel:true) }
         else if direction == .outward, shelf.intent.wantsVisible { shelf.dismiss(.escape) }
     }
     func activeSpaceDidChange() {
@@ -1545,6 +1570,7 @@ import TaskbarCore
             "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
             "appPanelShortcutStatus":globalShortcut.status,"appPanelShortcutRestorationRequired":globalShortcut.restorationRequired,
             "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
+            "appPanelGestureDisplay":settings.shelfGestureDisplay.rawValue,
             "appPanelGestureDesktopMode":globalGesture.desktopMode.rawValue,"appPanelGestureSystemSettings":globalGesture.systemSettings.summary,
             "appPanelGestureDevices":globalGesture.deviceCount,"appPanelGestureStatus":globalGesture.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,

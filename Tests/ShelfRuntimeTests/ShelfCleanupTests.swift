@@ -4,6 +4,48 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfCleanupTests: XCTestCase {
+    @MainActor func testHiddenGridConfigurationChangeWaitsForTheNextRealPresentation() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let ids = (0..<8).map { "test.grid.\($0)" }
+        for id in ids { _ = try fixture(directory,id,id:id) }
+        var tree = ShelfArrangement(root:ids); tree.applePresetVersion = 1
+        tree.positions = Dictionary(uniqueKeysWithValues:ids.enumerated().map { ($0.element,.init(page:0,column:$0.offset,row:0)) })
+        let url = directory.appendingPathComponent("launcher-layout.json")
+        try JSONEncoder().encode(tree).write(to:url)
+        let p = ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
+        p.configure(.init(columns:8,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        p.start()
+        for _ in 0..<200 where !p.categoryControlsReady { try await Task.sleep(for:.milliseconds(5)) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+10,width:32,height:32)
+        p.toggle(at:anchor,on:screen,style:.init())
+        XCTAssertEqual(p.canvas?.rootGridColumns,8)
+        p.dismiss(.hostShutdown)
+        p.configure(.init(columns:6,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        p.prepareGesturePresentation()
+        try await Task.sleep(for:.milliseconds(100))
+        let newURL = try fixture(directory,"New",id:"test.new-grid")
+        let app = ShelfApplication(id:"test.new-grid",name:"New",url:newURL,alternatives:[],revision:"1",keys:["new"])
+        let apps = p.categoryApplications+[app]
+        p.applyCatalogue(apps,confirmed:true)
+        await p.drainSaves()
+        XCTAssertNil(p.persistenceState.layout.positions?[app.id],"The previous eight-column grid cannot authorize anchors after a change to six columns")
+        XCTAssertEqual(p.persistenceState.layout.pendingApplications,[app.id])
+        XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),p.persistenceState.layout)
+        p.toggle(at:anchor,on:screen,style:.init())
+        XCTAssertEqual(p.canvas?.rootGridColumns,6)
+        for _ in 0..<200 where p.presentationAnimating { try await Task.sleep(for:.milliseconds(5)) }
+        XCTAssertFalse(p.presentationAnimating)
+        p.applyCatalogue(apps,confirmed:true)
+        await p.drainSaves()
+        XCTAssertNotNil(p.persistenceState.layout.positions?[app.id])
+        XCTAssertNil(p.persistenceState.layout.pendingApplications)
+        try await p.stop()
+    }
+
     private func fixture(_ root: URL, _ name: String, id: String) throws -> URL {
         let app = root.appendingPathComponent(name+".app"), contents = app.appendingPathComponent("Contents")
         let binary = contents.appendingPathComponent("MacOS/main")
@@ -269,6 +311,7 @@ final class ShelfCleanupTests: XCTestCase {
         try await restarted.stop()
     }
     @MainActor func testIncompleteCatalogueDoesNotPersistNewPositions() async throws {
+        _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
@@ -280,6 +323,11 @@ final class ShelfCleanupTests: XCTestCase {
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[directory]))
         portal.start()
         for _ in 0..<200 where !portal.categoryControlsReady { try await Task.sleep(for:.milliseconds(10)) }
+        portal.prepareGesturePresentation()
+        for _ in 0..<200 where portal.panel == nil { try await Task.sleep(for:.milliseconds(5)) }
+        XCTAssertNotNil(portal.canvas)
+        XCTAssertFalse(portal.intent.wantsVisible)
+        XCTAssertEqual(portal.persistenceState.layout,tree,"Warm canvas geometry is not an authorized placement grid")
         let original = portal.categoryApplications
         let app = ShelfApplication(id:"test.new",name:"New",url:directory.appendingPathComponent("New.app"),alternatives:[],revision:"1",keys:["new"])
         portal.applyCatalogue(original+[app],confirmed:false)

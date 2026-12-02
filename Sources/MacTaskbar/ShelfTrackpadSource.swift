@@ -2,6 +2,18 @@ import AppKit
 import IOKit
 import TrackpadInput
 
+struct ShelfPinchTrackingSample {
+    let time: TimeInterval
+    let rawAmount: Double
+}
+
+struct ShelfPinchTrackingHistory {
+    let confirmedAt: TimeInterval
+    let samples: [ShelfPinchTrackingSample]
+}
+
+typealias ShelfPinchFirstDisplayInput = (pose: ShelfPinchSnapshot, history: ShelfPinchTrackingHistory?)
+
 protocol ShelfTrackpadInputProviding: AnyObject {
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get set }
     var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)? { get set }
@@ -14,9 +26,15 @@ protocol ShelfTrackpadInputProviding: AnyObject {
     func cancelSession(_ token: UInt)
     func finishCapture(_ token: UInt)
     func snapshot() -> ShelfPinchSnapshot
+    func presentationSnapshot() -> ShelfPinchSnapshot
+    func presentationSnapshotWithTrackingSamples() -> (ShelfPinchSnapshot,[ShelfPinchTrackingSample])
     func accepts(_ token: UInt) -> Bool
 }
 extension ShelfTrackpadInputProviding {
+    func presentationSnapshot() -> ShelfPinchSnapshot { snapshot() }
+    func presentationSnapshotWithTrackingSamples() -> (ShelfPinchSnapshot,[ShelfPinchTrackingSample]) {
+        (presentationSnapshot(),[])
+    }
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get { nil } set {} }
     func updateEligibility(inward: Bool, outward: Bool) {}
 }
@@ -57,7 +75,12 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     private var inwardAllowed = true
     private var outwardAllowed = true
     private var completedSnapshot: ShelfPinchSnapshot?
+    private var presentationTerminal: ShelfPinchSnapshot?
     private var completedAt = 0.0
+    private var inputReceivedAt: Double?
+    private var inputEndedAt: Double?
+    private var trackingHistoryToken: UInt?
+    private var trackingHistory: [ShelfPinchTrackingSample] = []
     private var finishedToken: UInt?
     private var deviceList: CFArray?
     private var devices: [UnsafeMutableRawPointer] = []
@@ -79,12 +102,12 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
                 CFArrayGetValueAtIndex(deviceList,index).map { UnsafeMutableRawPointer(mutating:$0) }
             }
         }
-        lock.lock(); recognizer.retainDevices(Set(devices.map { UInt(bitPattern:$0) })); accepting = true; callbackEpoch &+= 1; generation &+= 1; completedSnapshot = nil; lock.unlock()
+        lock.lock(); recognizer.retainDevices(Set(devices.map { UInt(bitPattern:$0) })); accepting = true; callbackEpoch &+= 1; generation &+= 1; completedSnapshot = nil; presentationTerminal = nil; lock.unlock()
         for device in devices { api.register(device,shelfContactCallback); api.start(device,0) }
         return true
     }
     func stop() {
-        lock.lock(); accepting = false; callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; lock.unlock()
+        lock.lock(); accepting = false; callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil; lock.unlock()
         if let api { for device in devices { api.stop(device); api.unregister(device,shelfContactCallback) } }
         callbacks.wait()
         devices = []; deviceList = nil; api = nil
@@ -96,15 +119,15 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     func updateEligibility(inward: Bool, outward: Bool) {
         lock.lock(); defer { lock.unlock() }
         if (inwardAllowed && !inward) || (outwardAllowed && !outward) {
-            callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil
+            callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil
         }
         inwardAllowed = inward; outwardAllowed = outward
     }
-    func invalidateSession() { lock.lock(); callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; lock.unlock() }
+    func invalidateSession() { lock.lock(); callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil; lock.unlock() }
     func cancelSession(_ token: UInt) {
         lock.lock(); defer { lock.unlock() }
         guard generation == token else { return }
-        callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil
+        callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil
     }
     func finishCapture(_ token: UInt) {
         lock.lock(); defer { lock.unlock() }
@@ -121,6 +144,27 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
             return completedSnapshot
         }
         if value.phase == .ended { return .init(token:generation) }
+        value.receivedTime = inputReceivedAt
+        value.token = generation; return value
+    }
+    /// Native capture retirement must not erase the pose that is already
+    /// queued for presentation. This read never restores native ownership.
+    func presentationSnapshot() -> ShelfPinchSnapshot {
+        lock.lock(); defer { lock.unlock() }
+        return presentationSnapshotLocked()
+    }
+    func presentationSnapshotWithTrackingSamples() -> (ShelfPinchSnapshot,[ShelfPinchTrackingSample]) {
+        lock.lock(); defer { lock.unlock() }
+        let pose = presentationSnapshotLocked()
+        let samples = accepting && pose.phase == .tracking && pose.token == trackingHistoryToken ? trackingHistory : []
+        return (pose,samples)
+    }
+    private func presentationSnapshotLocked() -> ShelfPinchSnapshot {
+        guard accepting else { return .init() }
+        if let terminal = presentationTerminal, terminal.token == generation { return terminal }
+        var value = recognizer.snapshot
+        if value.phase == .ended { return .init(token:generation) }
+        value.receivedTime = inputReceivedAt
         value.token = generation; return value
     }
     func accepts(_ token: UInt) -> Bool { lock.lock(); defer { lock.unlock() }; return accepting && generation == token }
@@ -145,12 +189,17 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         lastFrameEpoch[device] = callbackEpoch
         let previous = recognizer.releaseSnapshot(at:time), wasBlocked = recognizer.isBlocked, priorToken = generation
         let deviceOverlap = !contacts.isEmpty && recognizer.hasContacts && !recognizer.hasContacts(on:device)
-        if !recognizer.hasContacts, !contacts.isEmpty { generation &+= 1; completedSnapshot = nil }
+        if !recognizer.hasContacts, !contacts.isEmpty {
+            generation &+= 1; completedSnapshot = nil; presentationTerminal = nil; inputReceivedAt = nil; inputEndedAt = nil
+        }
         var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:inwardAllowed,outwardAllowed:outwardAllowed)
+        if contacts.count == 4, state.direction != nil, state.phase == .tracking {
+            inputReceivedAt = ProcessInfo.processInfo.systemUptime
+        }
         // A same-device tail cannot revoke a release. A different device
         // invalidates native capture so its gesture cannot borrow the release.
         if deviceOverlap || (!wasBlocked && recognizer.isBlocked && previous.phase == .tracking) {
-            generation &+= 1; completedSnapshot = nil
+            generation &+= 1; completedSnapshot = nil; presentationTerminal = nil
         }
         let token = generation; state.token = token
         var progress = state
@@ -159,6 +208,21 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         }
         else if recognizer.isBlocked, previous.phase == .tracking, previous.direction != nil {
             progress = previous; progress.token = priorToken; progress.phase = .cancelled
+        }
+        progress.receivedTime = inputReceivedAt
+        if progress.phase == .tracking, progress.direction == .inward, progress.ownsGesture,
+           let received = inputReceivedAt {
+            if trackingHistoryToken != token {
+                trackingHistoryToken = token
+                trackingHistory.removeAll(keepingCapacity:true)
+            }
+            trackingHistory.append(.init(time:received,rawAmount:progress.rawAmount ?? progress.amount))
+            if trackingHistory.count > 64 { trackingHistory.removeFirst() }
+        }
+        if progress.phase == .ended, inputEndedAt == nil { inputEndedAt = ProcessInfo.processInfo.systemUptime }
+        progress.terminalReceivedTime = inputEndedAt
+        if progress.phase == .ended, progress.direction != nil, presentationTerminal?.token != token {
+            presentationTerminal = progress
         }
         if progress.phase == .ended, progress.direction != nil, finishedToken != token, completedSnapshot?.token != token {
             completedSnapshot = progress; completedAt = ProcessInfo.processInfo.systemUptime

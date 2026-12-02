@@ -2,6 +2,20 @@ import Foundation
 
 enum ShelfPinchDirection: String, Sendable { case inward, outward }
 struct ShelfPinchContact { let id: Int; let x: Double; let y: Double }
+
+/// The opening target and release decision share input-space landmarks.
+/// Recognition/ownership and the outward-close threshold remain independent.
+enum ShelfPinchOpening {
+    static let fullTravel = 0.40
+    static let retreatMargin = 0.08
+    static let retreatBoundary = fullTravel-retreatMargin
+
+    static func retains(_ confirmed: Bool, at amount: Double) -> Bool {
+        // Radial geometry can put an exact boundary a few ulps below itself.
+        amount+1e-12 >= (confirmed ? retreatBoundary : fullTravel)
+    }
+}
+
 struct ShelfPinchSnapshot: Equatable, Sendable {
     enum Phase: Sendable { case tracking, ended, cancelled }
     static let commitAmount = 0.65
@@ -13,8 +27,32 @@ struct ShelfPinchSnapshot: Equatable, Sendable {
     var velocity = 0.0
     var phase: Phase = .tracking
     var releasePaceVelocity: Double?
-    var commitsOnRelease: Bool { amount >= Self.commitAmount || (amount >= 0.35 && velocity > 1.6) }
+    var releaseMotion: ShelfPinchReleaseMotion?
+    // Preserve travel beyond the commit endpoint without changing its contract.
+    var rawAmount: Double?
+    // Presentation-only radial motion, independent of clipped commit velocity.
+    var rawVelocity: Double?
+    var inputTime: Double?
+    // Callback receipt uses systemUptime; the hardware's inputTime has its own
+    // epoch and must not be subtracted directly from application timestamps.
+    var receivedTime: Double?
+    var terminalReceivedTime: Double?
+    // Hardware snapshots carry the hysteresis state through partial lift and
+    // delivery delays. Direct/synthetic snapshots have no history to retain.
+    var openingConfirmed: Bool?
+    var commitsOnRelease: Bool {
+        if direction == .inward {
+            return openingConfirmed ?? ShelfPinchOpening.retains(false,at:rawAmount ?? amount)
+        }
+        return amount >= Self.commitAmount || (amount >= 0.35 && velocity > 1.6)
+    }
     var releasesVisible: Bool { direction == .inward ? commitsOnRelease : !commitsOnRelease }
+    func isOlderTracking(than previous: Self) -> Bool {
+        guard token == previous.token, phase == .tracking, previous.phase == .tracking else { return false }
+        if let time = inputTime, let oldTime = previous.inputTime, time != oldTime { return time < oldTime }
+        if let received = receivedTime, let oldReceived = previous.receivedTime { return received < oldReceived }
+        return false
+    }
 }
 
 private struct ShelfPinchReleasePace {
@@ -104,7 +142,9 @@ struct ShelfPinchRecognizer {
     private var previousTime: Double?
     private var motionTime: Double?
     private var lastMovementTime: Double?
+    private var lastRawMovementTime: Double?
     private var releasePace = ShelfPinchReleasePace()
+    private var motionHistory = ShelfPinchMotionHistory()
     private static let releaseVelocityLifetime = 0.10
     private(set) var snapshot = ShelfPinchSnapshot()
     mutating func reset() { self = .init() }
@@ -150,6 +190,7 @@ struct ShelfPinchRecognizer {
             center = Self.center(baseline); radius = Self.radius(baseline,center:center)
             motionTime = time
             releasePace.observe(amount:0,at:time)
+            motionHistory.observe(position:0,time:time)
             if radius < 0.07 { blocked = true }
             return snapshot
         }
@@ -175,13 +216,26 @@ struct ShelfPinchRecognizer {
         }
         defer { motionTime = time }
         releasePace.observe(amount:change/travel,at:time)
+        motionHistory.observe(position:change/travel,time:time)
         if snapshot.direction == nil, abs(change) >= 0.035 {
             snapshot.direction = radialDirection
             snapshot.ownsGesture = eligible
         }
         if let direction = snapshot.direction {
             let previous = snapshot.amount
-            snapshot.amount = min(1,max(0,(direction == .inward ? -change : change)/travel))
+            let previousRaw = snapshot.rawAmount ?? 0
+            let rawAmount = max(0,(direction == .inward ? -change : change)/travel)
+            let interval = max(0.008,time-(motionTime ?? time))
+            let radialSpeed = min(8,max(-8,(rawAmount-previousRaw)/interval))
+            let blend = 1-exp(-interval/0.012)
+            snapshot.rawVelocity = (snapshot.rawVelocity ?? 0)+(radialSpeed-(snapshot.rawVelocity ?? 0))*blend
+            snapshot.inputTime = time
+            if rawAmount != previousRaw { lastRawMovementTime = time }
+            snapshot.rawAmount = rawAmount
+            snapshot.amount = min(1,rawAmount)
+            if direction == .inward {
+                snapshot.openingConfirmed = ShelfPinchOpening.retains(snapshot.openingConfirmed ?? false,at:rawAmount)
+            }
             // A duplicate frame just before lift must not erase a fresh flick.
             // A direction change replaces its velocity, and a hold expires it.
             if snapshot.amount != previous {
@@ -206,9 +260,12 @@ struct ShelfPinchRecognizer {
         if let direction = value.direction {
             let velocity = releasePace.velocity(at:time)
             value.releasePaceVelocity = direction == .inward ? -velocity : velocity
+            value.releaseMotion = motionHistory.release(at:time,inward:direction == .inward)
         }
         if let lastMovementTime,
            !time.isFinite || time-lastMovementTime > Self.releaseVelocityLifetime { value.velocity = 0 }
+        if let lastRawMovementTime,
+           !time.isFinite || time-lastRawMovementTime > Self.releaseVelocityLifetime { value.rawVelocity = 0 }
         return value
     }
     private static func center(_ points: [ShelfPinchContact]) -> (x:Double,y:Double) {
