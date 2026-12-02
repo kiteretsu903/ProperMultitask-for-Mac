@@ -21,7 +21,7 @@ enum SelectionTintMode: String, CaseIterable {
 }
 
 enum SelectionTint {
-    static let defaultStrength = 0.75
+    static let defaultStrength = 0.20
     static func color(hex: String?) -> NSColor? {
         guard let hex, hex.count == 6, let value = UInt32(hex,radix:16) else { return nil }
         return NSColor(srgbRed:CGFloat((value >> 16) & 255)/255,

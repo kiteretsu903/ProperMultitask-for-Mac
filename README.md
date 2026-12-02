@@ -2,14 +2,14 @@
 
 A native macOS taskbar with a button for each window, snapshot previews, and a bar on each independent display. Swift + AppKit; deployment target macOS 14+.
 
-**Status:** local development prototype. Normal mode uses standard macOS materials and SDR artwork. On macOS 26+, an opt-in Liquid Glass switch uses Apple native glass and allows system HDR highlights; Settings retains its native design. The focused mode/preview/App Panel regression suite passed **93 tests** (3 skipped), with isolated GUI and calibrated HDR checks recorded in [verification scope](docs/VERIFICATION.md).
+**Status:** local development prototype. Normal mode uses standard macOS materials. On macOS 26+, an opt-in Liquid Glass switch uses Apple native glass; Settings retains its native design. The focused mode/preview/App Panel regression suite passed **93 tests** (3 skipped), with isolated GUI checks recorded in [verification scope](docs/VERIFICATION.md).
 
 ## Implemented
 
 - [App Shelf](docs/LAUNCHER.md): a compact launcher before the first window capsule, with horizontal pages, folders, search and native app launching.
 
 - Left or Center alignment for window capsules; Center is the default on each display, with a 250 ms glide as existing items relocate when windows appear or disappear.
-- Shared capsule sizes and outer margins, with separately adjustable spacing between floating capsules. Standard blur and Frosted work with either choice.
+- Shared capsule sizes and outer margins, with separately adjustable spacing between floating capsules. Normal and Liquid Glass work with either choice.
 - Window and app-group buttons support Fixed and Adaptive widths in both layouts (Settings → Taskbar → Item width). Fixed is the default; Adaptive fits the title, icon and indicators up to Maximum width (80–400 pt, default 164 pt). Keep item widths stable is enabled by default in Adaptive: title text updates without resizing the item. Turn it off to follow titles after a 500 ms settling delay.
 - Separate window buttons until crowded, then same-app grouping and overflow.
 - Current-desktop filtering by default, with an all-desktops toggle.
@@ -47,7 +47,6 @@ Start with the [documentation index](docs/README.md).
 | [Design decisions](docs/DESIGN.md) | Rationale, alternatives, visual and motion specifications |
 | [Architecture](docs/ARCHITECTURE.md) | Code ownership, data flow and state |
 | [Verification](docs/VERIFICATION.md) | Evidence, coverage gaps and reproduction commands |
-| [SDR/HDR](docs/HDR.md) | Rendering requirement and measurement limits |
 | [GitHub references](docs/GITHUB_REFERENCES.md) | Upstream projects and their role in the implementation/research |
 | [History](docs/history/README.md) | Superseded experiments and iteration notes |
 

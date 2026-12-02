@@ -6,6 +6,37 @@ import TaskbarCore
 @MainActor final class LiquidGlassTests: XCTestCase {
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
+    func testTaskbarGlassUsesDisplayCoordinatesAcrossSizesAndModeChanges() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
+        _ = NSApplication.shared
+        let button = TaskButton()
+        button.text = "Window"; button.count = 12
+        for size in TaskbarSize.allCases {
+            button.frame = NSRect(x:0,y:0,width:164*size.scale,height:32*size.scale)
+            for mode in [SurfaceRenderingMode.normal,.liquidGlass,.normal,.liquidGlass] {
+                button.applyStyle(.init(layout:.floating,size:size,renderingMode:mode))
+                let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+                let material = try XCTUnwrap(descendants(surface).compactMap { $0 as? MaterialSurface }.first)
+                XCTAssertEqual(surface.frame,button.bounds)
+                if mode == .liquidGlass {
+                    XCTAssertEqual(surface.bounds.size,button.bounds.size)
+                    let glass = try XCTUnwrap(descendants(material).compactMap { $0 as? NSGlassEffectView }.first)
+                    XCTAssertEqual(glass.convert(glass.bounds,to:button).size,glass.bounds.size,
+                                   "Native rim must be generated in displayed points")
+                    XCTAssertEqual(surface.label.font?.pointSize,12*size.textCompensation)
+                    XCTAssertEqual(surface.label.bounds.width*size.scale,surface.label.frame.width,accuracy:0.001)
+                }
+                let badge = try XCTUnwrap(descendants(surface).compactMap { $0 as? WindowCountView }.first)
+                XCTAssertEqual(badge.fontScale,size.textCompensation)
+                XCTAssertEqual(badge.bounds.width,WindowCountView.width(for:12,fontScale:size.textCompensation),accuracy:0.001)
+                XCTAssertTrue(surface.label.frame.maxX <= surface.bounds.maxX)
+                XCTAssertTrue(descendants(surface).compactMap { $0 as? WindowCountView }.allSatisfy {
+                    $0.frame.minX >= 0 && $0.frame.maxX <= surface.bounds.maxX
+                })
+            }
+        }
+    }
+
     func testOptInUsesFreshPreferenceAndPreservesNormalAppearance() {
         _ = NSApplication.shared
         let suite = "app.mactaskbar.glass-settings."+UUID().uuidString
@@ -14,7 +45,7 @@ import TaskbarCore
         s.defaults.set(true,forKey:"liquidGlass")
         s.theme = "white"; s.shelfAppearance = .dark; s.backgroundOpacity = 0.37
         s.shelfAnimation = .genieFast
-        XCTAssertEqual(s.renderingMode,.normal,"Historical tint keys must not opt anyone into HDR")
+        XCTAssertEqual(s.renderingMode,.normal,"Historical tint keys must not change the rendering mode")
         let model = SettingsPanelModel(settings:s)
         model.refresh(); let revision = model.revision
         model.binding(\Settings.liquidGlassEnabled).wrappedValue = true
@@ -114,7 +145,6 @@ import TaskbarCore
             XCTAssertFalse(native.isHidden); XCTAssertFalse(surface.overlay.isHidden)
             XCTAssertFalse(surface.usesLiquidGlass)
             XCTAssertTrue(descendants(surface).compactMap { $0 as? NSGlassEffectView }.isEmpty)
-            XCTAssertEqual(surface.overlay.layer?.preferredDynamicRange,.standard)
         }
     }
 
@@ -135,8 +165,7 @@ import TaskbarCore
                 XCTAssertLessThan(try XCTUnwrap(content.subviews.firstIndex(of:surface.overlay)),try XCTUnwrap(content.subviews.firstIndex(of:label)))
                 XCTAssertEqual(label.alphaValue,1)
                 XCTAssertEqual(surface.overlay.layer?.backgroundColor?.alpha,CGFloat(alpha))
-                XCTAssertNil(glass.tintColor,"The slider is an SDR overlay, not native glass tint")
-                XCTAssertEqual(surface.overlay.layer?.preferredDynamicRange,.standard)
+                XCTAssertNil(glass.tintColor,"The slider controls the color overlay independently of native glass tint")
             }
             surface.tintColor = NSColor.white.withAlphaComponent(0.42)
             surface.renderingMode = .normal
@@ -362,7 +391,7 @@ import TaskbarCore
         try await portal.stop()
     }
 
-    func testVisiblePreviewRestylesInPlaceAndKeepsThumbnailsSDR() async throws {
+    func testVisiblePreviewRestylesInPlaceAndKeepsThumbnails() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main), preview = PreviewController()
@@ -378,7 +407,6 @@ import TaskbarCore
             preview.applyStyle(.init(renderingMode:mode))
             XCTAssertTrue(preview.panel === panel); XCTAssertTrue(preview.cards.first === card)
             XCTAssertEqual(panel.frame,frame); XCTAssertTrue(card.image.image === image)
-            XCTAssertEqual(card.image.preferredImageDynamicRange,.standard)
             let surfaces = descendants(try XCTUnwrap(panel.contentView)).compactMap { $0 as? MaterialSurface }
             XCTAssertEqual(surfaces.count,3)
             XCTAssertTrue(surfaces.allSatisfy { $0.usesLiquidGlass == (mode == .liquidGlass) })

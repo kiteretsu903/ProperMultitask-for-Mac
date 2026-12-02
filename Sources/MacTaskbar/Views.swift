@@ -93,7 +93,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         needsDisplay = true
     }
     var hasFrostSurface: Bool { controlSurface?.usesNativeFrost == true }
-    func animateCapsuleWidth(from width: CGFloat) { controlSurface?.animateCapsuleWidth(from:width/style.size.scale) }
+    func animateCapsuleWidth(from width: CGFloat) { controlSurface?.animateCapsuleWidth(from:width/(style.usesLiquidGlass ? 1 : style.size.scale)) }
     var usesNativeFrost: Bool { hasFrostSurface }
     var hasRoundedSurface: Bool { controlSurface?.superview === self }
     var iconRect: NSRect? {
@@ -289,6 +289,7 @@ final class TaskbarBackground: NSView {
     let controls = NSView()
     private let backdrop = MaterialSurface()
     private var style = TaskbarStyle()
+    var prefersActiveGlass: Bool { style.usesLiquidGlass }
     private var solid = false
     var materialOpacity: CGFloat? { style.tintOpacity }
     override init(frame: NSRect) {
@@ -630,6 +631,7 @@ final class BarPanel: NSPanel {
          readDesktopMembership: ((Int) -> [UInt64]?)? = nil,
          readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
+        _ = TaskbarGlassAppearance.isInstalled
         displayID = display.geometry.id
         displayUUID = display.uuid
         let spaceAPI = PrivateWindowAPI()

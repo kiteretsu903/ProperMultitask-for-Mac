@@ -36,14 +36,7 @@ import TaskbarCore
             if AXIsProcessTrusted() && (self.windowActionsOnly || self.controller.snapshots.permitted) {
                 self.running = true; self.timer?.invalidate()
                 Task {
-                    if #available(macOS 26.0, *), CommandLine.arguments.contains("--verify-sdr-only") {
-                        self.stage = "running"; self.report()
-                        let ready = await self.wait { self.controller.windows.count == 3 }
-                        self.check("Independent fixture ready for SDR verification",ready)
-                        if ready { await self.verifySDROutput() }
-                        self.stage = self.checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"
-                        self.report(); self.controller.writeStatus()
-                    } else if CommandLine.arguments.contains("--material-probe") { await self.runMaterialProbe() }
+                    if CommandLine.arguments.contains("--material-probe") { await self.runMaterialProbe() }
                     else { await self.run() }
                 }
             } else { self.controller.writeStatus(); self.report() }
@@ -312,7 +305,7 @@ import TaskbarCore
             check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
             check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
             check("Continuous bar is the default layout",!controller.settings.floatingCapsules)
-            check("Frosted capsules use standard material and image views default to SDR",NSImageView.defaultPreferredImageDynamicRange == .standard && controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
+            check("Frosted capsules use standard material",controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
         }
         _ = await controller.action(sibling.identity,"focus")
         let ready = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
@@ -466,7 +459,6 @@ import TaskbarCore
                 settings.window.orderOut(nil)
             }
         }
-        if #available(macOS 26.0, *), CommandLine.arguments.contains("--verify-sdr") { await verifySDROutput() }
         await verifyAppIconRendering()
         command(["add":min(38,Int((controller.displays.first?.geometry.frame.width ?? 1400)/100)+3)])
         let crowded = await wait(15) { self.controller.panels.values.contains { $0.buttons.contains { $0.count > 1 } } }

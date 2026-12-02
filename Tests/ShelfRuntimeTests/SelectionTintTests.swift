@@ -10,7 +10,7 @@ import TaskbarCore
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         XCTAssertEqual(settings.selectionTintMode,.system)
-        XCTAssertEqual(settings.selectionStrength,0.75)
+        XCTAssertEqual(settings.selectionStrength,0.20)
         XCTAssertFalse(settings.edgeToEdgeAppIcons)
         XCTAssertNil(settings.defaults.persistentDomain(forName:suite))
         let model = SettingsPanelModel(settings:settings)
@@ -27,7 +27,7 @@ import TaskbarCore
         XCTAssertNil(settings.style.selectionCustomColor)
         XCTAssertEqual(settings.selectionCustomColor,"FF3366")
         XCTAssertGreaterThan(model.revision,revision)
-        settings.selectionStrength = .nan; XCTAssertEqual(settings.selectionStrength,0.75)
+        settings.selectionStrength = .nan; XCTAssertEqual(settings.selectionStrength,0.20)
         settings.selectionStrength = 3; XCTAssertEqual(settings.selectionStrength,1)
         settings.selectionStrength = -1; XCTAssertEqual(settings.selectionStrength,0)
         settings.selectionCustomColor = "invalid"; XCTAssertEqual(settings.selectionCustomColor,"FF3366")
@@ -110,7 +110,7 @@ import TaskbarCore
                 let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
                 let mask = try XCTUnwrap(material.overlay.layer?.mask as? CAShapeLayer)
                 if fill {
-                    XCTAssertEqual(mask.path,TaskbarCapsuleContour.path(in:surface.bounds,reference:surface.bounds.height,leadingInset:0.5/style.size.scale))
+                    XCTAssertEqual(mask.path,TaskbarCapsuleContour.path(in:surface.bounds,reference:surface.bounds.height,leadingInset:0.5/(style.usesLiquidGlass ? 1 : style.size.scale)))
                     XCTAssertEqual(mask.lineWidth,1)
                 } else {
                     let shape = ConcentricCapsule.geometry(in:surface.bounds,artworkFraction:ConcentricCapsule.paddedArtworkFraction)
@@ -154,7 +154,7 @@ import TaskbarCore
                     for column in 0..<3 {
                         var style = TaskbarStyle(layout:.floating,dark:dark,edgeToEdgeAppIcons:filled,renderingMode:mode,followsSystemAppearance:false)
                         if column == 2 { style.selectionCustomColor = "C43DA0"; style.selectionStrength = 0.6 }
-                        let button = TaskButton(); button.text = ["Selected · 75%","Other window","Custom · 60%"][column]
+                        let button = TaskButton(); button.text = ["Selected · 20%","Other window","Custom · 60%"][column]
                         button.icon = NSWorkspace.shared.icon(forFile:"/System/Applications/Notes.app")
                         button.selected = column != 1
                         button.frame = NSRect(x:28+CGFloat(column)*218,y:CGFloat(285-row*155),width:200,height:32)

@@ -415,7 +415,11 @@ final class ControlSurface: NSView {
         guard contentState != state else { return }
         frame = button.bounds
         let style = button.style
-        bounds = NSRect(x: 0,y: 0,width: button.bounds.width/style.size.scale,height: button.bounds.height/style.size.scale)
+        // Generate native optical edges at their displayed size. Scaling the
+        // entire glass tree also scales AppKit's rim and refraction sampling.
+        let contentScale: CGFloat = style.usesLiquidGlass ? style.size.scale : 1
+        let coordinateScale: CGFloat = style.usesLiquidGlass ? 1 : style.size.scale
+        bounds = NSRect(x: 0,y: 0,width: button.bounds.width/coordinateScale,height: button.bounds.height/coordinateScale)
         let circular = !button.roundedSquare && abs(bounds.width-bounds.height) < 2
         let radius = style.layout.cornerRadius(for: bounds.size,roundedSquare: button.roundedSquare)
         appearance = style.appearance
@@ -427,7 +431,7 @@ final class ControlSurface: NSView {
         softShadow.shadowPath = TemplateCapsule.path(in: bounds)
         softShadow.shadowColor = NSColor.black.cgColor
         softShadow.shadowOpacity = style.shadowOpacity
-        softShadow.shadowRadius = 5.5; softShadow.shadowOffset = CGSize(width: 0,height: -1.5)
+        softShadow.shadowRadius = 5.5*contentScale; softShadow.shadowOffset = CGSize(width: 0,height: -1.5*contentScale)
         surfaceOverlay.frame = bounds
         surfaceOverlay.layer?.cornerRadius = 0
         // Keep the interaction tint inside the same contour as the material.
@@ -440,14 +444,14 @@ final class ControlSurface: NSView {
         fill.cornerCurve = circular ? .circular : .continuous
         fill.backgroundColor = style.usesLiquidGlass ? nil : style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
         let hasCount = button.count > 1
-        let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation) : 0
+        let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation)*contentScale : 0
         selectionTintVisible = button.selected && !button.windowInactive && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
         let selection = selectionTintVisible ? style.selectionColor.withAlphaComponent(style.selectionStrength) : nil
         // The tucked contour is exclusive to fill icons. Padded icons keep
         // the accepted outward-parallel ConcentricCapsule boundary.
         let customContour = edgeIcon && !button.fillsControlWithIcon
         let reference = customContour ? bounds.height : nil
-        let leadingInset = customContour && edgeIcon ? 0.5/style.size.scale : 0
+        let leadingInset = customContour && edgeIcon ? 0.5/coordinateScale : 0
         if let reference {
             let mask = CAShapeLayer()
             let path = TaskbarCapsuleContour.path(in:bounds,reference:reference,leadingInset:leadingInset)
@@ -512,21 +516,25 @@ final class ControlSurface: NSView {
         if showsTitle {
             // Center the native text cell itself; a fixed taller frame leaves
             // its top-aligned text visually above the icon and count badge.
-            let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
-            let titleEnd = hasCount ? bounds.width-10-countWidth-8 : bounds.width-10
-            let gap: CGFloat = button.isLaunchpadGrid ? 5 : 6
+            let titleHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)*contentScale
+            let titleEnd = hasCount ? bounds.width-10*contentScale-countWidth-8*contentScale : bounds.width-10*contentScale
+            let gap: CGFloat = (button.isLaunchpadGrid ? 5 : 6)*contentScale
             let available = max(0,titleEnd-iconInset-iconSize-gap)
             let titleWidth = button.isLaunchpadGrid
-                ? min(available,ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width)) : available
+                ? min(available,ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width)*contentScale) : available
             let iconX = button.isLaunchpadGrid ? bounds.midX-(iconSize+gap+titleWidth)/2 : iconInset
             iconView.frame = NSRect(x: iconX,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
             label.frame = NSRect(x: iconX+iconSize+gap,y: (bounds.height-titleHeight)/2,width: titleWidth,height: titleHeight)
-            windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
+            windowCount.frame = NSRect(x: bounds.width-10*contentScale-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         } else {
             let x = button.text.isEmpty && !hasCount ? (bounds.width-iconSize)/2 : iconInset
             iconView.frame = NSRect(x: x,y: (bounds.height-iconSize)/2,width: iconSize,height: iconSize)
-            windowCount.frame = NSRect(x: bounds.width-10-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
+            windowCount.frame = NSRect(x: bounds.width-10*contentScale-countWidth,y: (bounds.height-countWidth)/2,width: countWidth,height: countWidth)
         }
+        // Text cells retain their original coordinate system (including native
+        // padding); only the optical material must avoid ancestor scaling.
+        label.bounds = NSRect(origin:.zero,size:NSSize(width:label.frame.width/contentScale,height:label.frame.height/contentScale))
+        windowCount.bounds = NSRect(origin:.zero,size:NSSize(width:windowCount.frame.width/contentScale,height:windowCount.frame.height/contentScale))
         if button.fillsControlWithIcon {
             iconView.frame = bounds
             iconView.layer?.mask = TemplateCapsule.mask(in: iconView.bounds)
