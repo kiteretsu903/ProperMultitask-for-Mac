@@ -122,6 +122,52 @@ final class ShelfCleanupTests: XCTestCase {
         let second = await index.scan(), complete = await index.lastScanComplete
         XCTAssertEqual(second.first?.name,"Wrapped Second"); XCTAssertTrue(complete)
     }
+    func testLocalizedTablesSelectMacResourcesBeforeMatchingLanguages() async throws {
+        let cases: [(String,[String:[String:String]],String)] = [
+            ("Mixed",["en":["CFBundleDisplayName":"System Settings"],"en_AU~appletv":["CFBundleDisplayName":"Sprocket"],"en~applewatch":["CFBundleDisplayName":"Watch Settings"]],"System Settings"),
+            ("MacOverride",["en":["CFBundleDisplayName":"Generic Settings"],"en~mac":["CFBundleDisplayName":"Mac Settings"],"en~iphone":["CFBundleDisplayName":"Phone Settings"]],"Mac Settings"),
+            ("MacOnly",["en~mac":["CFBundleDisplayName":"Mac Only"],"en~ipad":["CFBundleDisplayName":"Tablet Settings"]],"Mac Only"),
+            ("PartialMac",["en":["CFBundleDisplayName":"Localized Settings"],"en~mac":["NSHumanReadableCopyright":"Mac copyright"]],"Localized Settings"),
+            ("ForeignOnly",["en~appletv":["CFBundleDisplayName":"Sprocket"],"en~applewatch":["CFBundleDisplayName":"Watch Settings"]],"ForeignOnly")
+        ]
+        for (name,table,expected) in cases {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            defer { try? FileManager.default.removeItem(at:directory) }
+            let app = try fixture(directory,name,id:"test.platform-table")
+            let resources = app.appendingPathComponent("Contents/Resources")
+            try FileManager.default.createDirectory(at:resources,withIntermediateDirectories:true)
+            try PropertyListSerialization.data(fromPropertyList:table,format:.binary,options:0).write(to:resources.appendingPathComponent("InfoPlist.loctable"))
+            let index = ApplicationIndex(directory:directory,roots:[directory])
+            let result = await index.scan()
+            XCTAssertEqual(result.first?.name,expected,name)
+            XCTAssertTrue(result.first?.keys.contains(ShelfSearch.normalize(expected)) == true,name)
+        }
+    }
+    func testLocalizedFoldersIgnoreForeignPlatformsAndPreferMacOverride() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let app = try fixture(directory,"Folders",id:"test.platform-folders")
+        for (language,name) in [("en","Generic Name"),("en~mac","Mac Name"),("en_AU~appletv","TV Name"),("en~applewatch","Watch Name")] {
+            let strings = app.appendingPathComponent("Contents/Resources/"+language+".lproj/InfoPlist.strings")
+            try FileManager.default.createDirectory(at:strings.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try PropertyListSerialization.data(fromPropertyList:["CFBundleDisplayName":name],format:.binary,options:0).write(to:strings)
+        }
+        let index = ApplicationIndex(directory:directory,roots:[directory])
+        let first = await index.scan()
+        XCTAssertEqual(first.first?.name,"Mac Name")
+        let macStrings = app.appendingPathComponent("Contents/Resources/en~mac.lproj/InfoPlist.strings")
+        try PropertyListSerialization.data(fromPropertyList:["NSHumanReadableCopyright":"Mac copyright"],format:.binary,options:0).write(to:macStrings)
+        let partial = await index.scan()
+        XCTAssertEqual(partial.first?.name,"Generic Name")
+        try FileManager.default.removeItem(at:macStrings)
+        let missing = await index.scan()
+        XCTAssertEqual(missing.first?.name,"Generic Name")
+        try FileManager.default.removeItem(at:app.appendingPathComponent("Contents/Resources/en~mac.lproj"))
+        let second = await index.scan()
+        XCTAssertEqual(second.first?.name,"Generic Name")
+    }
     func testPlatformPlistAndFlatExecutableRemainDiscoverable() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)

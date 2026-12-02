@@ -97,24 +97,42 @@ actor ApplicationIndex {
     private static func localizedInfo(resources: URL, info: [String:Any]) -> [String:Any] {
         let folders = (try? FileManager.default.contentsOfDirectory(at:resources,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? []
         let languages = folders.filter { $0.pathExtension == "lproj" }.map { $0.deletingPathExtension().lastPathComponent }
-        func preferred(_ available: [String]) -> [String] {
-            var values = available.sorted()
+        func preferred(_ available: [String]) -> [[String]] {
+            // Resource tables may include other Apple platforms. Match real
+            // language identifiers, then resolve the Mac-specific resource.
+            var resourcesByLanguage: [String:[String]] = [:]
+            for resource in available.sorted() {
+                let parts = resource.split(separator:"~",omittingEmptySubsequences:false)
+                guard let language = parts.first, !language.isEmpty,
+                      parts.count == 1 || (parts.count == 2 && parts[1] == "mac") else { continue }
+                let key = String(language)
+                resourcesByLanguage[key,default:[]].append(resource)
+            }
+            var values = resourcesByLanguage.keys.sorted()
             if let development = info["CFBundleDevelopmentRegion"] as? String, let index = values.firstIndex(of:development) {
                 values.remove(at:index); values.insert(development,at:0)
             }
-            return Bundle.preferredLocalizations(from:values)
+            return Bundle.preferredLocalizations(from:values).compactMap { resourcesByLanguage[$0] }
         }
         func dictionary(_ url: URL) -> [String:Any]? {
             guard let data = try? Data(contentsOf:url) else { return nil }
             return (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any]
         }
-        for language in preferred(languages) {
-            if let localized = dictionary(resources.appendingPathComponent(language+".lproj/InfoPlist.strings")) { return localized }
+        for group in preferred(languages) {
+            var localized: [String:Any] = [:]
+            for language in group {
+                if let values = dictionary(resources.appendingPathComponent(language+".lproj/InfoPlist.strings")) { localized.merge(values) { _,mac in mac } }
+            }
+            if !localized.isEmpty { return localized }
         }
         if let table = dictionary(resources.appendingPathComponent("InfoPlist.loctable")) {
             let languages = table.compactMap { $0.value is [String:Any] ? $0.key : nil }
-            for language in preferred(languages) {
-                if let localized = table[language] as? [String:Any] { return localized }
+            for group in preferred(languages) {
+                var localized: [String:Any] = [:]
+                for language in group {
+                    if let values = table[language] as? [String:Any] { localized.merge(values) { _,mac in mac } }
+                }
+                if !localized.isEmpty { return localized }
             }
         }
         return dictionary(resources.appendingPathComponent("InfoPlist.strings")) ?? [:]
