@@ -366,7 +366,6 @@ final class ControlSurface: NSView {
         let merged: Bool
         let compact: Bool
         let roundedSquare: Bool
-        let fillsControlWithIcon: Bool
         let isLaunchpadGrid: Bool
         let selected: Bool
         let windowInactive: Bool
@@ -429,7 +428,7 @@ final class ControlSurface: NSView {
         let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let state = ContentState(bounds: button.bounds,style: button.style,
             icon: button.icon.map(ObjectIdentifier.init),template: button.icon?.isTemplate == true,
-            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,fillsControlWithIcon: button.fillsControlWithIcon,isLaunchpadGrid: button.isLaunchpadGrid,
+            text: button.text,count: button.count,merged: button.isMergedApp,compact: button.compactContent,roundedSquare: button.roundedSquare,isLaunchpadGrid: button.isLaunchpadGrid,
             selected: button.selected,windowInactive: button.windowInactive,hovered: button.hovered,pressed: button.isHighlighted,
             scale: backingScale,contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             accent: NSColor.controlAccentColor.cgColor)
@@ -466,11 +465,11 @@ final class ControlSurface: NSView {
         fill.backgroundColor = style.usesLiquidGlass ? nil : style.interactionFill(pressed: button.isHighlighted,hovered: button.hovered).cgColor
         let hasCount = button.count > 1
         let countWidth = hasCount ? WindowCountView.width(for: button.count,fontScale: style.size.textCompensation)*contentScale : 0
-        selectionTintVisible = button.selected && !button.windowInactive && !button.isLaunchpadGrid && !button.fillsControlWithIcon && style.selectionStrength > 0
+        selectionTintVisible = button.selected && !button.windowInactive && !button.isLaunchpadGrid && style.selectionStrength > 0
         let selection = selectionTintVisible ? style.selectionColor.withAlphaComponent(style.selectionStrength) : nil
         // The tucked contour is exclusive to fill icons. Padded icons keep
         // the accepted outward-parallel ConcentricCapsule boundary.
-        let customContour = edgeIcon && !button.fillsControlWithIcon
+        let customContour = edgeIcon
         let reference = customContour ? bounds.height : nil
         let leadingInset = customContour && edgeIcon ? 0.5/coordinateScale : 0
         if let reference {
@@ -511,7 +510,7 @@ final class ControlSurface: NSView {
             frost?.removeFromSuperview(); frost = nil
         }
         let foreground = [surfaceOverlay,iconView,label,windowCount,edge]
-        if style.usesLiquidGlass, !button.fillsControlWithIcon, let surface = floatingSurface ?? frost {
+        if style.usesLiquidGlass, let surface = floatingSurface ?? frost {
             foreground.forEach { surface.addContent($0) }
         } else {
             foreground.forEach { if $0.superview !== self { addSubview($0) } }
@@ -556,16 +555,12 @@ final class ControlSurface: NSView {
         // padding); only the optical material must avoid ancestor scaling.
         label.bounds = NSRect(origin:.zero,size:NSSize(width:label.frame.width/contentScale,height:label.frame.height/contentScale))
         windowCount.bounds = NSRect(origin:.zero,size:NSSize(width:windowCount.frame.width/contentScale,height:windowCount.frame.height/contentScale))
-        if button.fillsControlWithIcon {
-            iconView.frame = bounds
-            iconView.layer?.mask = TemplateCapsule.mask(in: iconView.bounds)
-            label.isHidden = true; windowCount.isHidden = true
-        } else { iconView.layer?.mask = nil } // Cropped artwork retains its own four corners.
-        frost?.isHidden = button.fillsControlWithIcon
-        edge.isHidden = style.usesLiquidGlass || useFloatingMaterial || customContour || button.fillsControlWithIcon
-        surfaceOverlay.isHidden = style.usesLiquidGlass || button.fillsControlWithIcon ||
+        iconView.layer?.mask = nil // Cropped artwork retains its own four corners.
+        frost?.isHidden = false
+        edge.isHidden = style.usesLiquidGlass || useFloatingMaterial || customContour
+        surfaceOverlay.isHidden = style.usesLiquidGlass ||
             (useFloatingMaterial && !(button.isHighlighted || button.hovered))
-        floatingSurface?.isHidden = button.fillsControlWithIcon
+        floatingSurface?.isHidden = false
         windowCount.updateBorder(outerRadius: radius,outerHeight: bounds.height,circular: circular,dark: style.dark)
         contentState = state
     }

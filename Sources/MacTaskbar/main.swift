@@ -38,7 +38,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (workAreaProofPID == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
             // Ordinary desktops own preloaded, persistent bars on every launch.
             // Auto-hide and fullscreen retain their existing visibility policies.
-            persistentDesktopBars: true,shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil,
+            shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil,
             loginLaunchService: loginItemProof ? LoginLaunchService() : nil)
         if isE2E { controller.service.onlyPID = -1 }
         if shelfProof {

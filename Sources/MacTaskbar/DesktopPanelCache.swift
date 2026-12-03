@@ -69,7 +69,7 @@ extension TaskbarController {
     /// windows; an overlay must never lend its all-Spaces membership to the cache.
     @discardableResult
     func selectDesktopPanel(on display: DisplayState) -> Bool {
-        guard persistentDesktopBars, pendingSpaceTransitions[display.geometry.id] != .unknown,
+        guard pendingSpaceTransitions[display.geometry.id] != .unknown,
               let space = activeSpace(for: display), let previous = panels[display.geometry.id] else { return false }
         let cache = desktopPanelCache
         let nativeFullscreen = nativeFullscreenSpaces[display.geometry.id] == space
@@ -114,7 +114,6 @@ extension TaskbarController {
     }
 
     func scheduleDesktopPreparation(delay: TimeInterval = 0.2) {
-        guard persistentDesktopBars else { return }
         let cache = desktopPanelCache
         cache.cancelPreparation()
         let generation = cache.generation
@@ -136,7 +135,6 @@ extension TaskbarController {
     /// inventory/order/settings as the active bars; no second inventory is kept.
     @discardableResult
     func prepareNextDesktopPanel() -> Bool {
-        guard persistentDesktopBars else { return false }
         let cache = desktopPanelCache
         while !cache.retiring.isEmpty {
             let panel = cache.retiring.removeFirst()

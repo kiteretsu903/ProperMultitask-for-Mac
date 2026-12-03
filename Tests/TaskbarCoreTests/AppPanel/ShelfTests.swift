@@ -58,7 +58,7 @@ final class ShelfTests: XCTestCase {
         state.finishStop(); state.start(); XCTAssertGreaterThan(state.generation,generation)
     }
     func testOpaqueVersionOneRoundTripMissingAndOrphanReferences() throws {
-        let original = #"{"version":1,"root":["opaque:id","folder:A","missing"],"folders":{"folder:A":{"name":"工具","apps":["child"]},"folder:orphan":{"name":"Empty","apps":[]}}}"#
+        let original = #"{"version":1,"root":["opaque:id","folder:A","missing"],"folders":{"folder:A":{"name":"工具","apps":["child"],"size":1},"folder:orphan":{"name":"Empty","apps":[],"size":1}}}"#
         let value = try JSONDecoder().decode(ShelfArrangement.self,from: Data(original.utf8))
         try value.validate()
         let encoded = try JSONEncoder().encode(value)
@@ -139,7 +139,7 @@ final class ShelfSnapshotTests: XCTestCase {
     func testReadDoesNotWriteAndFirstSaveKeepsExactBackupBytes() async throws {
         let directory = try directory(); defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("launcher-layout.json")
-        let original = Data(#"{ "version":1, "root":["missing","folder:one"], "folders":{"folder:one":{"name":"Tools","apps":["a"]}} }"#.utf8)
+        let original = Data(#"{ "version":1, "root":["missing","folder:one"], "folders":{"folder:one":{"name":"Tools","apps":["a"],"size":1}} }"#.utf8)
         try original.write(to: url)
         let writer = ShelfSnapshotWriter(url: url); let loaded = await writer.load()
         XCTAssertNil(loaded.error); XCTAssertEqual(try Data(contentsOf: url),original)

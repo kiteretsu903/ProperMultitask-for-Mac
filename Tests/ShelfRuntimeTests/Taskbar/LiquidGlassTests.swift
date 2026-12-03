@@ -42,10 +42,9 @@ import TaskbarCore
         let suite = "app.mactaskbar.glass-settings."+UUID().uuidString
         let s = Settings(suite:suite)
         defer { s.defaults.removePersistentDomain(forName:suite) }
-        s.defaults.set(true,forKey:"liquidGlass")
         s.theme = "white"; s.shelfAppearance = .dark; s.backgroundOpacity = 0.37
         s.shelfAnimation = .genieFast
-        XCTAssertEqual(s.renderingMode,.normal,"Historical tint keys must not change the rendering mode")
+        XCTAssertEqual(s.renderingMode,.normal)
         let model = SettingsPanelModel(settings:s)
         model.refresh(); let revision = model.revision
         model.binding(\Settings.liquidGlassEnabled).wrappedValue = true

@@ -71,7 +71,7 @@ final class ShelfCategoryStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:url),bytes)
     }
     func testCorruptAndUnsupportedFilesArePreservedAndBlockEditing() async throws {
-        var invalid = [Data("{broken".utf8),Data("{\"version\":99,\"grouping\":\"automatic\",\"newApplications\":\"metadata\"}".utf8)]
+        var invalid = [Data("{broken".utf8),Data("{\"version\":99,\"grouping\":\"automatic\",\"newApplications\":\"metadata\",\"hiddenApplications\":[]}".utf8)]
         for positions in [
             ["category:Music":ShelfGrid.Position(page:0,column:Int.max,row:0)],
             ["category:Music":ShelfGrid.Position(page:Int.max,column:0,row:0)],

@@ -32,22 +32,15 @@ final class UnifiedMaterialTests: XCTestCase {
         }
     }
 
-    @MainActor func testDefaultAndLegacyTintMigration() {
+    @MainActor func testOverlayOpacityDefaultsAndPersistence() {
         let suite = "app.mactaskbar.overlay-test."+UUID().uuidString
         let settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(settings.backgroundOpacity,0)
-        settings.defaults.set(0.85,forKey: "backgroundOpacity")
-        settings.defaults.set(true,forKey: "frosted")
-        XCTAssertEqual(settings.backgroundOpacity,0,"A dormant tint must not suddenly appear")
-        settings.defaults.set(false,forKey: "frosted")
-        XCTAssertEqual(settings.backgroundOpacity,0.85,"Preserve a visible legacy overlay")
-        settings.backgroundOpacity = 0.37
-        XCTAssertEqual(Settings(suite: suite).backgroundOpacity,0.37)
-        settings.defaults.set(true,forKey: "frosted")
-        XCTAssertEqual(settings.backgroundOpacity,0.37,"Old effect keys no longer control the chosen overlay")
-        settings.backgroundOpacity = -1; XCTAssertEqual(settings.backgroundOpacity,0)
+        settings.backgroundOpacity = 0.42
+        XCTAssertEqual(Settings(suite:suite).backgroundOpacity,0.42)
         settings.backgroundOpacity = 2; XCTAssertEqual(settings.backgroundOpacity,1)
+        settings.backgroundOpacity = -1; XCTAssertEqual(settings.backgroundOpacity,0)
     }
 
     @MainActor func testOverlayChangesTintWithoutFadingNativeBlurOrIcons() throws {

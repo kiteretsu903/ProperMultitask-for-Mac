@@ -121,9 +121,7 @@ final class ShelfBrowseTests: XCTestCase {
             }
         }
     }
-    func testCategoryOrderMigratesOldPreferencesAndKeepsNewCategories() throws {
-        let prefs = try JSONDecoder().decode(ShelfBrowsePreferences.self,from:Data("{\"mode\":\"categories\",\"categorySize\":3}".utf8))
-        XCTAssertEqual(prefs.mode,.categories); XCTAssertEqual(prefs.categorySize,.nine); XCTAssertTrue(prefs.categoryOrder.isEmpty)
+    func testCategoryOrderKeepsNewCategories() {
         let tree = ShelfLibrary.categories([app("m","Music","public.app-category.music"),app("u","Utility","public.app-category.utilities"),app("b","Business","public.app-category.business")],size:.nine,order:["category:Utilities","category:Missing","category:Utilities","category:Music"])
         XCTAssertEqual(tree.root,["category:Utilities","category:Music","category:Business"])
     }

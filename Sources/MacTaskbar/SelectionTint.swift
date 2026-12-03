@@ -37,10 +37,7 @@ enum SelectionTint {
 
 extension Settings {
     var selectionTintMode: SelectionTintMode {
-        get {
-            if let raw = defaults.string(forKey:"selectionTintMode"), let mode = SelectionTintMode(rawValue:raw) { return mode }
-            return defaults.object(forKey:"selectionUsesSystemColor") as? Bool == false ? .custom : .system
-        }
+        get { defaults.string(forKey:"selectionTintMode").flatMap(SelectionTintMode.init(rawValue:)) ?? .system }
         set { defaults.set(newValue.rawValue,forKey:"selectionTintMode"); changed?() }
     }
     var selectionCustomColor: String {

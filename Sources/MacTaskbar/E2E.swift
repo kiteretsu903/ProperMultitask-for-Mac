@@ -3,7 +3,7 @@ import ApplicationServices
 import ScreenCaptureKit
 import TaskbarCore
 
-// Legacy native E2E: a separate process owns the test windows; CGEvent injects mouse events;
+// Native E2E: a separate process owns the test windows; CGEvent injects mouse events;
 // fixture.json is independent observation from the owner, not the taskbar's state model.
 @MainActor final class E2ERunner {
     unowned let controller: TaskbarController
@@ -281,8 +281,6 @@ import TaskbarCore
         check("Menu-bar item offers settings and quit",
               controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ==
               ["Settings…","Quit Mac Taskbar"])
-        check("Fresh state directory has no legacy window recovery journal",
-              !FileManager.default.fileExists(atPath:folder.appendingPathComponent("recovery.json").path))
     }
     func finish() {
         stage = checks.allSatisfy { $0["passed"] as? Bool == true } ? "passed" : "failed"

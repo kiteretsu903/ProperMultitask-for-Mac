@@ -24,8 +24,4 @@ final class ShelfVisibilityTests: XCTestCase {
         XCTAssertEqual(Set(tree.root),["a","b","hidden"])
         XCTAssertThrowsError(try tree.includingHiddenPositions([:],hiding:["hidden"],columns:6,rows:4))
     }
-    func testLegacyCategoryFileDefaultsToNoHiddenApps() throws {
-        let state = try JSONDecoder().decode(ShelfCategoryState.self,from:Data(#"{"version":1,"grouping":"automatic","newApplications":"metadata"}"#.utf8))
-        XCTAssertTrue(state.hiddenApplications.isEmpty); try state.validate()
-    }
 }

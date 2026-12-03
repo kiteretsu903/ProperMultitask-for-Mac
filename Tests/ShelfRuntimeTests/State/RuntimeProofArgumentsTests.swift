@@ -15,15 +15,6 @@ final class RuntimeProofArgumentsTests: XCTestCase {
             $0 == 42 ? "app.mactaskbar.work-area-proof" : "another.app"
         }
     }
-    func testRetiredArgumentsCannotFallThroughToGUIStartup() {
-        for retired in ["--recover","--verify-sdr","--verify-sdr-only"] {
-            for mode in [[], ["--e2e"]] {
-                XCTAssertThrowsError(try validate(mode+[retired,"--state-dir",isolated])) { error in
-                    XCTAssertEqual(error.localizedDescription,"Unsupported argument: \(retired).")
-                }
-            }
-        }
-    }
     func testEachProofModeRequiresIsolatedStateBeforeStartup() {
         for mode in [["--shelf-proof"],["--e2e"],["--work-area-proof","42"]] {
             XCTAssertThrowsError(try validate(mode))

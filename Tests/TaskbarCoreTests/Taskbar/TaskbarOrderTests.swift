@@ -17,17 +17,14 @@ final class TaskbarOrderTests: XCTestCase {
     }
     func testIndependentOrderSurvivesRestartAndFiltering() throws {
         var order = order()
+        XCTAssertEqual(order.arranged(inventory,groupByApp:false),inventory)
         order.setGrouping(false,items: inventory)
         order.move(inventory[0],to: .init(app: "C",window: "c1",after: true),groupByApp: false)
         let restored = try JSONDecoder().decode(TaskbarOrder.self,from: JSONEncoder().encode(order))
         XCTAssertEqual(restored.arranged(inventory,groupByApp: false).flatMap(\.windows),["a2","b1","b2","c1","a1"])
         XCTAssertEqual(restored.arranged([inventory[0],inventory[1]],groupByApp: false).flatMap(\.windows),["b1","a1"])
     }
-    func testLegacyOrderMigratesAndIndependentLayoutDoesNotCollapseApps() throws {
-        let json = #"{"apps":["B","A"],"windows":{"A":["a1","a2"],"B":["b1","b2"]}}"#
-        var order = try JSONDecoder().decode(TaskbarOrder.self,from: Data(json.utf8))
-        order.reconcile(inventory)
-        XCTAssertEqual(order.arranged(inventory,groupByApp: false).flatMap(\.windows),["b1","b2","a1","a2","c1"])
+    func testIndependentLayoutDoesNotCollapseApps() {
         let layout = LayoutEngine.layout(inventory,available: 150,previousGroups: ["A","B"],groupByApp: false)
         XCTAssertTrue(layout.collapsedApps.isEmpty)
         XCTAssertEqual(layout.items+layout.overflow,inventory)
@@ -94,14 +91,6 @@ final class TaskbarOrderTests: XCTestCase {
         restored.reconcile(relaunched)
         XCTAssertEqual(tokens(restored,relaunched),["c1","a1","a2","new-process:b1"])
         XCTAssertEqual(restored.windows["B"],["new-process:b1"])
-    }
-    func testLegacyRememberedEmptyGroupDoesNotReclaimItsOldSlot() throws {
-        let json = #"{"apps":["B","A","C"],"windows":{"A":["a1"],"C":["c1"]}}"#
-        var order = try JSONDecoder().decode(TaskbarOrder.self,from: Data(json.utf8))
-        let next = [LayoutItem(app: "B",windows: ["b-new"]),
-                    LayoutItem(app: "C",windows: ["c1"]),LayoutItem(app: "A",windows: ["a1"])]
-        order.reconcile(next)
-        XCTAssertEqual(tokens(order,next),["a1","c1","b-new"])
     }
     func testClosingOneWindowKeepsGroupButClosingLastRetiresIt() {
         var order = order()

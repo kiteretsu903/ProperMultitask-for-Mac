@@ -1,6 +1,6 @@
 import Foundation
 
-/// Packs each page in reading order, retaining contiguous item ranges for paging and dragging.
+/// Packs rectangular items into pages in reading order.
 public struct ShelfGrid: Sendable {
     public struct Position: Codable, Equatable, Sendable {
         public let page: Int
@@ -16,17 +16,16 @@ public struct ShelfGrid: Sendable {
         public var position: Position { Position(page: page,column: column,row: row) }
     }
     public let placements: [Placement]
-    public let ranges: [Range<Int>]
     public var pageCount: Int { (placements.map(\.page).max() ?? 0)+1 }
     public func indices(on page: Int) -> [Int] { placements.indices.filter { placements[$0].page == page }.sorted {
         let a = placements[$0], b = placements[$1]; return a.row == b.row ? a.column < b.column : a.row < b.row
     } }
-    private init(resolved: [Placement], ranges: [Range<Int>]) { self.placements = resolved; self.ranges = ranges }
+    private init(resolved: [Placement]) { placements = resolved }
     public init(spans: [Int], columns: Int, rows: Int) {
         let columns = max(1,columns), rows = max(1,rows)
-        var placements: [Placement] = [], ranges: [Range<Int>] = []
-        var occupied = Array(repeating: false,count: columns*rows), page = 0, start = 0
-        for (index,requested) in spans.enumerated() {
+        var placements: [Placement] = []
+        var occupied = Array(repeating: false,count: columns*rows), page = 0
+        for requested in spans {
             let span = max(1,min(requested,columns,rows))
             func nextSlot() -> Int? {
                 for slot in occupied.indices {
@@ -39,15 +38,14 @@ public struct ShelfGrid: Sendable {
             }
             var slot = nextSlot()
             if slot == nil {
-                ranges.append(start..<index); start = index; page += 1
+                page += 1
                 occupied = Array(repeating: false,count: columns*rows); slot = 0
             }
             let x = slot!%columns, y = slot!/columns
             placements.append(Placement(page: page,column: x,row: y,span: span))
             for row in y..<y+span { for col in x..<x+span { occupied[row*columns+col] = true } }
         }
-        ranges.append(start..<spans.count)
-        self.placements = placements; self.ranges = ranges
+        self.placements = placements
     }
 }
 
@@ -81,13 +79,7 @@ extension ShelfGrid {
                 if fits(p,span) { place(index,p,span); break search }
             } } }
         }
-        let placements = result.compactMap { $0 }
-        // Compatibility for legacy consumers; spatial consumers use indices(on:).
-        let ranges = (0..<((placements.map(\.page).max() ?? 0)+1)).map { page in
-            let indices = placements.indices.filter { placements[$0].page == page }
-            return (indices.min() ?? spans.count)..<((indices.max().map { $0+1 }) ?? spans.count)
-        }
-        self.init(resolved:placements,ranges:ranges)
+        self.init(resolved:result.compactMap { $0 })
     }
 
     /// Move one rectangle; only intersecting items may relocate. Other pages and

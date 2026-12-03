@@ -31,7 +31,6 @@ final class TaskButton: NSButton, NSDraggingSource {
     var isMergedApp = false
     var compactContent = false
     var roundedSquare = false
-    var fillsControlWithIcon = false
     var isLaunchpadGrid = false
     private struct PointerPress {
         let origin: NSPoint

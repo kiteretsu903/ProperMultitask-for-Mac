@@ -41,7 +41,6 @@ enum ShortcutRecovery {
 }
 
 final class Settings {
-    // Do not reuse the historical `liquidGlass` key used by tint migration.
     var renderingMode: SurfaceRenderingMode {
         get { defaults.string(forKey:"surfaceRenderingMode").flatMap(SurfaceRenderingMode.init(rawValue:)) ?? .normal }
         set { defaults.set(newValue.rawValue,forKey:"surfaceRenderingMode"); changed?() }
@@ -90,13 +89,8 @@ final class Settings {
     init(suite: String? = nil) { defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
-    // Preserve visible legacy tint, but do not reveal a dormant Frosted tint.
     var backgroundOpacity: Double {
-        get {
-            let legacyFrosted = defaults.object(forKey: "frosted") as? Bool ?? defaults.object(forKey: "liquidGlass") as? Bool ?? true
-            let legacy = legacyFrosted ? 0 : defaults.double(forKey: "backgroundOpacity")
-            return min(1,max(0,defaults.object(forKey: "overlayOpacity") as? Double ?? legacy))
-        }
+        get { min(1,max(0,defaults.object(forKey: "overlayOpacity") as? Double ?? 0)) }
         set { defaults.set(min(1,max(0,newValue)),forKey: "overlayOpacity"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
@@ -104,7 +98,6 @@ final class Settings {
         get { defaults.object(forKey:"showAppsLabel") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"showAppsLabel"); changed?() }
     }
-    // Reuse the saved width preference from the former content-fitting layout.
     static let buttonWidthRange = 80.0...400.0
     var buttonWidth: Double {
         get { min(Self.buttonWidthRange.upperBound,max(Self.buttonWidthRange.lowerBound,defaults.object(forKey: "maximumButtonWidth") as? Double ?? 164)) }

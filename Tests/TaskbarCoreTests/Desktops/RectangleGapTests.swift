@@ -177,19 +177,6 @@ final class RectangleGapTests: XCTestCase {
             XCTAssertEqual(relaunched.state?.restartToken,failure ? "p" : nil)
         }
     }
-    func testLegacyJournalWithPendingRestartStillDecodes() throws {
-        let p = Preferences(), j = Journal()
-        p.value = try RectangleGapValue(number:48)
-        let legacy = RectangleGapState(enabled:true,original:try RectangleGapValue(number:8),lastApplied:p.value,restartToken:"p")
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(legacy)) as? [String:Any])
-        object.removeValue(forKey:"restartBaseline")
-        j.state = try JSONDecoder().decode(RectangleGapState.self,from:JSONSerialization.data(withJSONObject:object))
-        let c = try RectangleGapCoordinator(preferences:p,journal:j)
-        try c.reconcile(requiredGap:48,processToken:"p")
-        XCTAssertEqual(c.state?.restartToken,"p","An old journal has no evidence of the running process's cached gap")
-        try c.observeProcess("new")
-        XCTAssertNil(c.state?.restartToken)
-    }
     func testRealPreferencesAndDurableJournalUseIsolatedDomain() throws {
         let domain = "app.mactaskbar.rectangle-test.\(UUID().uuidString)"
         let prefs = RectanglePreferences(domain: domain)

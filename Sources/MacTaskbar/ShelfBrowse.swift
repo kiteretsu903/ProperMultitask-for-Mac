@@ -9,23 +9,14 @@ struct ShelfBrowsePreferences: Codable {
     var mode: ShelfBrowseMode = .custom
     var categorySize: ShelfFolderSize = .nine
     var categoryOrder: [String] = []
-    var categoryPlacement: ShelfCategoryPlacement?
+    var categoryPlacement: ShelfCategoryGridPlacement?
     init() {}
-    private enum CodingKeys: String, CodingKey { case mode, categorySize, categoryOrder, categoryPlacement }
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy:CodingKeys.self)
-        mode = try values.decodeIfPresent(ShelfBrowseMode.self,forKey:.mode) ?? .custom
-        categorySize = try values.decodeIfPresent(ShelfFolderSize.self,forKey:.categorySize) ?? .nine
-        categoryOrder = try values.decodeIfPresent([String].self,forKey:.categoryOrder) ?? []
-        categoryPlacement = try values.decodeIfPresent(ShelfCategoryPlacement.self,forKey:.categoryPlacement)
-    }
     static func load(from url: URL) -> Self {
         guard let data = try? Data(contentsOf:url), var value = try? JSONDecoder().decode(Self.self,from:data) else { return .init() }
         if value.categorySize == .small { value.categorySize = .nine }
         return value
     }
 }
-typealias ShelfCategoryPlacement = ShelfCategoryGridPlacement
 enum ShelfTilePresentation { case grid, list, letterHeader, letterChoice }
 enum ShelfLibrary {
     static func categoryApplications(_ apps: [ShelfApplication]) -> [ShelfCategoryApplication] {

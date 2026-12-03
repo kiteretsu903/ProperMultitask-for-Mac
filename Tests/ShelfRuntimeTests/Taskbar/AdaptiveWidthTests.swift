@@ -28,7 +28,7 @@ import TaskbarCore
         let display = try XCTUnwrap(DisplayState.read().first)
         let suite = "app.mactaskbar.adaptive-render."+UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true,persistentDesktopBars:true)
+        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
         defer {
             c.widthUpdate?.cancel(); c.panels.values.forEach { $0.stopPresentation() }
             c.desktopPanelCache.removeAll(); c.settings.defaults.removePersistentDomain(forName:suite)
@@ -67,7 +67,7 @@ import TaskbarCore
         let display = try XCTUnwrap(DisplayState.read().first)
         let suite = "app.mactaskbar.adaptive-compact."+UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true,persistentDesktopBars:true)
+        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
         defer {
             c.widthUpdate?.cancel(); c.panels.values.forEach { $0.stopPresentation() }
             c.desktopPanelCache.removeAll(); c.settings.defaults.removePersistentDomain(forName:suite)

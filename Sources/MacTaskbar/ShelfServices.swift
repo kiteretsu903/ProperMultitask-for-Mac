@@ -9,7 +9,7 @@ struct ShelfApplication: Codable, Equatable, Sendable {
     let revision: String
     let keys: [String]
     var category: String? = nil
-    var removalKind: ShelfRemovalKind? = nil
+    var removalKind: ShelfRemovalKind = .ordinary
     func hasSamePresentation(as other: Self) -> Bool { id == other.id && name == other.name && keys == other.keys && category == other.category && removalKind == other.removalKind }
 }
 

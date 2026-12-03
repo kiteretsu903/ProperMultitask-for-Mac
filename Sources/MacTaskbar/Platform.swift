@@ -300,7 +300,6 @@ final class WindowService {
     private var pendingRegistrations: [String:UUID] = [:] // Main-thread owned.
     private let notificationTransport: WindowNotificationTransport
     private var startupTickets: [Int32:UUID] = [:]
-    var onEvent: (() -> Void)?
     var onInventoryEvent: ((InventoryEvent) -> Void)?
     var onlyPID: Int32?
     private let taskbarIcons = TaskbarIconCache()
@@ -324,7 +323,6 @@ final class WindowService {
 
     private func emit(_ event: InventoryEvent) {
         onInventoryEvent?(event)
-        onEvent?() // Compatibility for isolated probes that only count notifications.
     }
 
     func scan(pids requestedPIDs: Set<Int32>? = nil, _ completion: @escaping (WindowScan) -> Void) {

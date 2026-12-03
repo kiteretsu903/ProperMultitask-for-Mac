@@ -29,7 +29,7 @@ public struct RectangleGapState: Codable, Equatable, Sendable {
     public var pending: RectangleGapValue?
     /// Identity of the Rectangle process that still has the previous configuration cached.
     public var restartToken: String?
-    /// Gap cached by restartToken's process before our first write. Optional for old journals.
+    /// Gap cached by restartToken's process before our first write; nil when no restart is pending.
     public var restartBaseline: RectangleGapValue? = nil
 }
 

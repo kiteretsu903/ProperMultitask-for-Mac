@@ -29,13 +29,9 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertEqual(key.title,"⇧⌘Space"); XCTAssertEqual(key.carbonModifiers,UInt32(cmdKey|shiftKey))
         XCTAssertFalse(ShelfShortcut(keyCode:0,modifiers:0,keyName:"A").valid)
     }
-    func testLegacyBindingsMigrateDedicatedKeyToF4AndKeepNormalCombinations() throws {
-        let legacy=Data(#"{"keyCode":118,"modifiers":0,"keyName":"F4"}"#.utf8)
-        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:legacy),.defaultBinding)
-        let dedicated=Data(#"{"keyCode":0,"modifiers":0,"keyName":"Launchpad key","kind":"launchpad"}"#.utf8)
-        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:dedicated),.defaultBinding)
-        let invalid=Data(#"{"keyCode":118,"modifiers":0,"keyName":"F4","kind":"launchpad"}"#.utf8)
-        XCTAssertThrowsError(try JSONDecoder().decode(ShelfShortcut.self,from:invalid))
+    func testShortcutBindingsRoundTrip() throws {
+        let defaultBinding = ShelfShortcut.defaultBinding
+        XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:JSONEncoder().encode(defaultBinding)),defaultBinding)
         let custom=ShelfShortcut(keyCode:0,modifiers:UInt64(NSEvent.ModifierFlags([.command,.shift]).rawValue),keyName:"A")
         XCTAssertTrue(custom.valid)
         XCTAssertEqual(try JSONDecoder().decode(ShelfShortcut.self,from:JSONEncoder().encode(custom)),custom)

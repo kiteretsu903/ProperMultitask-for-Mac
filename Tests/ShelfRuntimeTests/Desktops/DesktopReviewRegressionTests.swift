@@ -24,7 +24,7 @@ final class DesktopReviewRegressionTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.desktop-review-test."+UUID().uuidString
         let c = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
-            readActiveSpaces: { spaces.states },persistentDesktopBars: true)
+            readActiveSpaces: { spaces.states })
         defer {
             cancelWork(c); c.desktopPanelCache.removeAll()
             c.panels.values.forEach { $0.stopPresentation() }; c.workArea.stop()

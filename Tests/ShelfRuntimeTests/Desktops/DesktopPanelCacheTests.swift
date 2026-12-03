@@ -18,7 +18,7 @@ final class DesktopPanelCacheTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.prepared-test."+UUID().uuidString
         let c = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
-            readActiveSpaces: { [display.uuid:snapshot.state] },persistentDesktopBars: true)
+            readActiveSpaces: { [display.uuid:snapshot.state] })
         defer {
             c.debounce?.cancel(); c.fullscreenFollowup?.cancel(); c.fullscreenPointerTimer?.invalidate()
             c.desktopPanelCache.removeAll(); c.panels.values.forEach { $0.stopPresentation() }

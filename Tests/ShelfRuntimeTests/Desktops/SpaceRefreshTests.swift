@@ -16,8 +16,7 @@ final class SpaceRefreshTests: XCTestCase {
         let suite = "app.mactaskbar.space-refresh-test."+UUID().uuidString
         let latest = SpaceSnapshot([display.uuid: UInt64(2)])
         let controller = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
-                                          readActiveSpaces: { latest.value.mapValues { ActiveSpace(id: $0,kind: latest.kind) } },
-                                          persistentDesktopBars: true)
+                                          readActiveSpaces: { latest.value.mapValues { ActiveSpace(id: $0,kind: latest.kind) } })
         defer {
             controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
             controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()

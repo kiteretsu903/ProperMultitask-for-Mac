@@ -8,9 +8,6 @@ enum RuntimeProofArguments {
     /// Validate before constructing a controller that can persist catalogue and layout state.
     static func validate(_ arguments: [String], normalDirectory: URL, currentBundleIdentifier: String? = nil,
                          bundleIdentifier: (Int32) -> String?) throws -> Int32? {
-        if let retired = ["--recover","--verify-sdr","--verify-sdr-only"].first(where: arguments.contains) {
-            throw Invalid(message:"Unsupported argument: \(retired).")
-        }
         let modes = ["--shelf-proof","--work-area-proof","--e2e"].filter(arguments.contains)
         guard currentBundleIdentifier != "app.mactaskbar.reliability-proof" || modes == ["--shelf-proof"] else {
             throw Invalid(message:"The reliability proof app requires --shelf-proof and isolated state on every launch.")

@@ -33,15 +33,6 @@ public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
     public init(id: String, name: String, sourceCategoryID: String? = nil) {
         self.id = id; self.name = name; self.sourceCategoryID = sourceCategoryID
     }
-    private enum CodingKeys: String, CodingKey { case id, name, sourceCategoryID, appSort, appOrder }
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy:CodingKeys.self)
-        id = try values.decode(String.self,forKey:.id)
-        name = try values.decode(String.self,forKey:.name)
-        sourceCategoryID = try values.decodeIfPresent(String.self,forKey:.sourceCategoryID)
-        appSort = try values.decodeIfPresent(ShelfCategoryAppSort.self,forKey:.appSort) ?? .name
-        appOrder = try values.decodeIfPresent([String].self,forKey:.appOrder) ?? []
-    }
 }
 
 public struct ShelfCategoryGridPlacement: Codable, Equatable, Sendable {
@@ -329,15 +320,6 @@ public struct ShelfCategoryState: Codable, Equatable, Sendable {
     public var custom: ShelfCategoryLayout?
     public var hiddenApplications: Set<String> = []
     public init() {}
-    private enum CodingKeys: String, CodingKey { case version, grouping, newApplications, custom, hiddenApplications }
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy:CodingKeys.self)
-        version = try values.decode(Int.self,forKey:.version)
-        grouping = try values.decode(ShelfCategoryGrouping.self,forKey:.grouping)
-        newApplications = try values.decode(ShelfNewApplicationGrouping.self,forKey:.newApplications)
-        custom = try values.decodeIfPresent(ShelfCategoryLayout.self,forKey:.custom)
-        hiddenApplications = try values.decodeIfPresent(Set<String>.self,forKey:.hiddenApplications) ?? []
-    }
     public func validate() throws {
         guard version == 1, grouping != .custom || custom != nil, hiddenApplications.allSatisfy({ !$0.isEmpty }) else {
             throw ShelfDataError.invalid("Unsupported category grouping data. The original file was kept.")

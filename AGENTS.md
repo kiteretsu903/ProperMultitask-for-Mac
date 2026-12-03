@@ -19,6 +19,21 @@ find out which one is wrong and record the answer.
 Keep the records in `docs/raw/` and `docs/archive/` as filed. Describe each result
 by what was actually run: its revision, environment, skips and limits.
 
+## Compatibility
+
+Mac Taskbar has never been publicly released. Before its first public release, do not
+add or retain compatibility layers: treat old formats, settings, names, flags and
+interfaces as if they never existed. Replace them outright, and update their callers,
+tests and current docs in the same change. Local tags, build numbers and private
+installs are not public releases.
+
+After that, add only the compatibility a named, publicly released and still-supported
+version needs, and name that version beside the code.
+
+Supported macOS versions, external integrations, input validation, first-run behavior
+and current-version recovery remain real requirements. They do not justify accepting
+older formats of our own.
+
 ## Build and install
 
 Read [docs/BUILDING.md](docs/BUILDING.md) first. Use `scripts/build.sh`. For custom

@@ -11,13 +11,6 @@ public struct ShelfFolder: Codable, Equatable, Sendable {
     public var apps: [String]
     public var size: ShelfFolderSize
     public init(name: String, apps: [String], size: ShelfFolderSize = .small) { self.name = name; self.apps = apps; self.size = size }
-    private enum CodingKeys: String, CodingKey { case name, apps, size }
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        name = try values.decode(String.self,forKey: .name)
-        apps = try values.decode([String].self,forKey: .apps)
-        size = try values.decodeIfPresent(ShelfFolderSize.self,forKey: .size) ?? .small
-    }
 }
 
 public enum ShelfDataError: Error, LocalizedError {
@@ -35,8 +28,6 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
     /// Discovered before a Home grid exists; keep their arrival order in root
     /// while waiting to place them into that grid's earliest free cells.
     public var pendingApplications: [String]?
-    /// Legacy metadata retained for JSON compatibility; pages now flow continuously.
-    public var pageBreakBefore: String?
     public init(root: [String] = [], folders: [String: ShelfFolder] = [:]) { self.root = root; self.folders = folders }
     public func validate() throws {
         guard version == 1 else { throw ShelfDataError.invalid("Unsupported App Shelf layout version. Original file preserved; organization is disabled.") }
@@ -159,8 +150,6 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
             guard let folder = folders[id], let index = root.firstIndex(of: id) else { throw ShelfDataError.invalid("The folder no longer exists.") }
             next.root.replaceSubrange(index...index,with: folder.apps); next.folders.removeValue(forKey: id)
         }
-        // A manual root edit takes over page placement; renaming and in-folder edits keep the preset break.
-        if next.root != root { next.pageBreakBefore = nil }
         next.positions = next.positions.map { $0.filter { next.root.contains($0.key) } }
         next.pendingApplications = next.pendingApplications.map { $0.filter { next.root.contains($0) && next.positions?[$0] == nil } }
         try next.validate()

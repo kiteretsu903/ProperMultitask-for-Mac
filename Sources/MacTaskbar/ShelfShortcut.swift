@@ -8,30 +8,6 @@ struct ShelfShortcut: Codable, Equatable {
     init(keyCode: UInt32, modifiers: UInt64, keyName: String) {
         self.keyCode = keyCode; self.modifiers = modifiers; self.keyName = keyName
     }
-    private enum CodingKeys: String, CodingKey { case kind, keyCode, modifiers, keyName }
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy:CodingKeys.self)
-        let legacyKind=try values.decodeIfPresent(String.self,forKey:.kind)
-        guard legacyKind == nil || legacyKind == "keyboard" || legacyKind == "launchpad" else {
-            throw DecodingError.dataCorruptedError(forKey:.kind,in:values,debugDescription:"Unknown shortcut kind")
-        }
-        if legacyKind == "launchpad" {
-            guard try values.decode(UInt32.self,forKey:.keyCode) == 0,
-                  try values.decode(UInt64.self,forKey:.modifiers) == 0 else {
-                throw DecodingError.dataCorruptedError(forKey:.kind,in:values,debugDescription:"Invalid legacy dedicated key")
-            }
-            self=Self.defaultBinding; return
-        }
-        keyCode = try values.decode(UInt32.self,forKey:.keyCode)
-        modifiers = try values.decode(UInt64.self,forKey:.modifiers)
-        keyName = try values.decode(String.self,forKey:.keyName)
-    }
-    func encode(to encoder: Encoder) throws {
-        var values=encoder.container(keyedBy:CodingKeys.self)
-        try values.encode(keyCode,forKey:.keyCode)
-        try values.encode(modifiers,forKey:.modifiers)
-        try values.encode(keyName,forKey:.keyName)
-    }
     static let defaultBinding = Self(keyCode:118,modifiers:0,keyName:"F4")
     static let modifierMask = NSEvent.ModifierFlags([.control,.option,.shift,.command]).rawValue
     static let functionKeys: [UInt32:String] = [122:"F1",120:"F2",99:"F3",118:"F4",96:"F5",97:"F6",98:"F7",100:"F8",101:"F9",109:"F10",103:"F11",111:"F12",105:"F13",107:"F14",113:"F15",106:"F16",64:"F17",79:"F18",80:"F19",90:"F20"]

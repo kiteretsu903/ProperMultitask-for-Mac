@@ -6,16 +6,16 @@ import Foundation
 public struct TaskbarOrder: Codable, Equatable {
     public private(set) var apps: [String] = []
     public private(set) var windows: [String: [String]] = [:]
-    private var independentWindows: [String]?
+    private var independentWindows: [String] = []
     public init() {}
 
     public mutating func reconcile(_ items: [LayoutItem]) {
         let live = Dictionary(grouping: items,by: \.app)
         var seen = Set<String>()
-        // Prune absent groups and legacy remembered slots without any windows.
+        // Retire groups absent from the reconciled global inventory.
         // The controller supplies its reconciled global inventory here, so a
         // Space filter or an inconclusive AX scan cannot retire a live group.
-        apps = apps.filter { live[$0] != nil && windows[$0]?.isEmpty == false && seen.insert($0).inserted }
+        apps = apps.filter { live[$0] != nil && seen.insert($0).inserted }
         for item in items where seen.insert(item.app).inserted { apps.append(item.app) }
         windows = windows.filter { live[$0.key] != nil }
         for (app,items) in live {
@@ -27,9 +27,8 @@ public struct TaskbarOrder: Codable, Equatable {
         }
         let tokens = items.flatMap(\.windows), active = Set(tokens)
         var used = Set<String>()
-        let previous = independentWindows ?? apps.flatMap { windows[$0] ?? [] }
-        independentWindows = previous.filter { active.contains($0) && used.insert($0).inserted }
-        independentWindows! += tokens.filter { used.insert($0).inserted }
+        independentWindows = independentWindows.filter { active.contains($0) && used.insert($0).inserted }
+        independentWindows += tokens.filter { used.insert($0).inserted }
     }
 
     /// Filtering for a display/Space never changes the underlying global order.
@@ -39,7 +38,7 @@ public struct TaskbarOrder: Codable, Equatable {
         let live = Dictionary(grouping: items,by: \.app)
         if !groupByApp {
             let owners = Dictionary(uniqueKeysWithValues: items.flatMap { item in item.windows.map { ($0,item.app) } })
-            return (order.independentWindows ?? []).compactMap { token in
+            return order.independentWindows.compactMap { token in
                 owners[token].map { LayoutItem(app: $0,windows: [token]) }
             }
         }
@@ -68,7 +67,8 @@ public struct TaskbarOrder: Codable, Equatable {
         let before = self
         if !groupByApp {
             guard let token = target.window, !source.windows.contains(token),
-                  var order = independentWindows, order.contains(token) else { return false }
+                  independentWindows.contains(token) else { return false }
+            var order = independentWindows
             let moving = order.filter { source.windows.contains($0) }
             order.removeAll { source.windows.contains($0) }
             guard let index = order.firstIndex(of: token) else { return false }

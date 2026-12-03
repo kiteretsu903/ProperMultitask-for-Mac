@@ -15,8 +15,9 @@ for name, executable, bundle_id, accessory in [
     path.write_bytes(plistlib.dumps(info))
 
 resources = Path("dist/Mac Taskbar.app/Contents/Resources")
-resources.mkdir(parents=True,exist_ok=True)
-shutil.copy2("Resources/LaunchpadRocket.png",resources / "LaunchpadRocket.png")
+if resources.exists():
+    shutil.rmtree(resources)
+resources.mkdir(parents=True)
 
 shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
 

@@ -394,7 +394,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, layout.applePresetVersion == nil, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
-            layout = preset; layout.applePresetVersion = 1; layout.pageBreakBefore = nil
+            layout = preset; layout.applePresetVersion = 1
             sequence &+= 1; enqueueSave(layout,sequence: sequence)
             if intent.folder == nil && intent.query.isEmpty {
                 intent.rootPage = 0; intent.rootFocus = nil; intent.page = 0; intent.target = 0; intent.offset = 0; intent.focus = nil
@@ -408,7 +408,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if browsePreferences.mode == .categories {
             let dimensions = canvas?.categoryGridDimensions ?? (columns:10,rows:6)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
-            let placement: ShelfCategoryPlacement?
+            let placement: ShelfCategoryGridPlacement?
             var tree: ShelfArrangement
             if customCategories, let custom = categorySnapshot.state.custom {
                 tree = custom.projection(ShelfLibrary.categoryApplications(catalogue),size:browsePreferences.categorySize)
@@ -1146,7 +1146,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         c.removalKind = { [weak self] id in
             guard let app = self?.apps[id], !ShelfRemovalKind.protectedPath(app.url) else { return .protected }
-            return app.removalKind ?? .ordinary
+            return app.removalKind
         }
         c.removeApp = { [weak self] in self?.confirmRemoval($0) }
         c.activate = { [weak self] in self?.activate($0) }
@@ -2016,7 +2016,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let x = positions[a]!, y = positions[b]!
             return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
         }
-        browsePreferences.categoryPlacement = ShelfCategoryPlacement(columns:columns,rows:rows,positions:positions)
+        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,positions:positions)
         librarySnapshot = nil; saveBrowsePreferences()
         if intent.drag == nil { project() }
         return true

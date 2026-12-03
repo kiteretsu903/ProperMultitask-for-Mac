@@ -62,7 +62,6 @@ import TaskbarCore
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
     var panels: [UInt32: BarPanel] = [:]
-    let persistentDesktopBars: Bool
     let desktopPanelCache = DesktopPanelCache()
     var activeSpaces: [String: UInt64] = [:]
     private let readActiveSpaces: () -> [String: ActiveSpace]
@@ -112,11 +111,10 @@ import TaskbarCore
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
-         persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
+         shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, loginLaunchService: LoginLaunchService? = nil, globalShortcutService: ShelfGlobalShortcut? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
-        self.persistentDesktopBars = persistentDesktopBars
         self.separateSpaces = separateSpaces
         // Own the lightweight query on the main thread independently of the AX
         // service, including its lazily resolved private symbols.
@@ -453,6 +451,7 @@ import TaskbarCore
         validityTimer?.tolerance = 0.03
     }
     func stopInventoryRefresh() {
+        desktopPanelCache.cancelPreparation()
         widthUpdate?.cancel(); widthUpdate = nil
         preview.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
@@ -676,7 +675,7 @@ import TaskbarCore
                   let space = activeSpace(for: display) else { return false }
             // A scan may discover the switch before its notification selects the
             // active panel. Consult the destination cache, not the outgoing bar.
-            let destination = persistentDesktopBars ? desktopPanelCache.panels[.init(display: id,space: space)] : panels[id]
+            let destination = desktopPanelCache.panels[.init(display: id,space: space)]
             guard destination?.fullscreenActive == true else { return false }
             if fullscreenDetector.unconfirmedDisplays.contains(id) { return true }
             return windows(on: display).contains { window in
@@ -898,7 +897,7 @@ import TaskbarCore
         // A single full reconciliation supersedes partial maintenance updates.
         // Pointer/Space routing is outside this gate and remains immediate.
         if !handlingSpaceChange && motionWork.deferIfNeeded(.render,{ [weak self] in self?.render() }) { return }
-        if persistentDesktopBars && settings.autoHideTaskbar {
+        if settings.autoHideTaskbar {
             // Applying auto-hide also hides the inactive desktops immediately.
             for panel in desktopPanelCache.panels.values where panel.keepsDesktopSurfaceVisible {
                 panel.keepsDesktopSurfaceVisible = false; panel.keepsDesktopSurfaceReady = false
@@ -914,7 +913,7 @@ import TaskbarCore
         }
         for display in displays {
             if let displayIDs, !displayIDs.contains(display.geometry.id) { continue }
-            if persistentDesktopBars, let space = activeSpace(for: display),
+            if let space = activeSpace(for: display),
                nativeFullscreenSpaces[display.geometry.id] != space,
                desktopPanelCache.desktops[display.geometry.id]?.contains(space) != true {
                 panels[display.geometry.id]?.ignoresMouseEvents = true
@@ -943,7 +942,7 @@ import TaskbarCore
         if !preparing && pendingSpaceTransitions[display.geometry.id] == .unknown {
             panel.ignoresMouseEvents = true; return
         }
-        if persistentDesktopBars && !preparing && panel.fullscreenActive &&
+        if !preparing && panel.fullscreenActive &&
             pendingSpaceTransitions[display.geometry.id] == .desktop {
             // A retained custom-fullscreen desktop needs fresh classification.
             panel.ignoresMouseEvents = true
@@ -1099,7 +1098,7 @@ import TaskbarCore
         let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
             (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
         if fadeContent { panel.animateContentUpdate(from: previousAppearance) }
-        if persistentDesktopBars && !preparing && !fullscreen && !leavingFullscreen &&
+        if !preparing && !fullscreen && !leavingFullscreen &&
             panel.renderedSpace != nil && !panel.isVisible && !panel.desktopArrivalPending && panel.targetPresented {
             // A rejected membership/destination check may have ordered out a
             // retained bar. Its next attempt still needs the drawing barrier.
@@ -1570,7 +1569,6 @@ import TaskbarCore
                 "focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
             "refreshDiagnostics":RefreshDiagnostics.shared.snapshot(),
             "preparedDesktopPanelCount":desktopPanelCache.panels.count,
-            "persistentDesktopBars":persistentDesktopBars,
             "preparedDesktopPanels":desktopPanelCache.status(),
             "autoHideTaskbar":settings.autoHideTaskbar,
             "keepTaskbarSpaceClear":settings.keepTaskbarSpaceClear,

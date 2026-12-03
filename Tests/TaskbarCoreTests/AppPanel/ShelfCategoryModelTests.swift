@@ -41,10 +41,7 @@ final class ShelfCategoryModelTests: XCTestCase {
         XCTAssertEqual(layout.groups.first { $0.id == "category:Music" }?.appOrder,["b","a","new","c"])
         try layout.validate()
     }
-    func testLegacyGroupsDefaultToNameAndRejectStaleOrDuplicateReorder() throws {
-        let data = Data(#"{"id":"category:Music","name":"Music","sourceCategoryID":"category:Music"}"#.utf8)
-        let old = try JSONDecoder().decode(ShelfCategoryGroup.self,from:data)
-        XCTAssertEqual(old.appSort,.name); XCTAssertTrue(old.appOrder.isEmpty)
+    func testCustomReorderRejectsStaleOrDuplicateEntries() throws {
         let apps = [app("a"),app("b")]
         var layout = ShelfCategoryLayout.baseline(apps)
         try layout.apply(.sortApps("category:Music",.custom),installed:apps)

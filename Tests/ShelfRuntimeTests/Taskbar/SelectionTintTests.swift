@@ -33,8 +33,7 @@ import TaskbarCore
         let suite = "app.mactaskbar.selection-modes."+UUID().uuidString
         let s = Settings(suite:suite)
         defer { s.defaults.removePersistentDomain(forName:suite) }
-        // Migrate the old color choice without overwriting an explicit strength.
-        s.defaults.set(false,forKey:"selectionUsesSystemColor")
+        s.selectionTintMode = .custom
         s.defaults.set(0.24,forKey:"selectionStrength")
         s.selectionCustomColor = "FF3366"
         XCTAssertEqual(s.selectionTintMode,.custom)

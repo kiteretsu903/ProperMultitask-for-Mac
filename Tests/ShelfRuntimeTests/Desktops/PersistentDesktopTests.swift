@@ -20,7 +20,7 @@ final class PersistentDesktopTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.screen-change-test."+UUID().uuidString
         let c = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
-            readActiveSpaces: { [display.uuid:current] },persistentDesktopBars: true)
+            readActiveSpaces: { [display.uuid:current] })
         defer {
             c.debounce?.cancel(); c.fullscreenFollowup?.cancel(); c.fullscreenPointerTimer?.invalidate()
             c.desktopPanelCache.removeAll(); c.panels.values.forEach { $0.stopPresentation() }
@@ -141,7 +141,7 @@ final class PersistentDesktopTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.persistent-test."+UUID().uuidString
         let c = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
-            readActiveSpaces: { [display.uuid:active] },persistentDesktopBars: true)
+            readActiveSpaces: { [display.uuid:active] })
         defer {
             c.debounce?.cancel(); c.fullscreenFollowup?.cancel(); c.fullscreenPointerTimer?.invalidate()
             c.desktopPanelCache.removeAll(); c.panels.values.forEach { $0.stopPresentation() }
