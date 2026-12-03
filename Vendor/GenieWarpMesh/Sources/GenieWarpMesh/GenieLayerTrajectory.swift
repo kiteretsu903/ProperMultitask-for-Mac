@@ -94,34 +94,46 @@ struct GenieLayerTrajectory {
             return CGPoint(x:px*viewport.width,y:py*viewport.height)
         }
         var sampled: [CGPoint] = [], last = CGPoint.zero, first = CGPoint.zero
-        outline.applyWithBlock { e in
-            let e=e.pointee, p=e.points
+        // Resolve mesh-row bends and actual screen-space curvature instead of
+        // turning every straight edge and tiny template curve into dozens of
+        // native Glass segments. The mesh and original contour stay unchanged.
+        let cell = vertical ? source.height/CGFloat(rows-1) : source.width/CGFloat(columns-1)
+        func sample(_ point: (CGFloat) -> CGPoint) {
+            func append(_ lo:CGFloat,_ hi:CGFloat,_ a:CGPoint,_ b:CGPoint,_ depth:Int) {
+                let times = [lo+(hi-lo)/4,(lo+hi)/2,hi-(hi-lo)/4]
+                let local = times.map(point), mapped = local.map(map)
+                let dx = b.x-a.x, dy = b.y-a.y, length = dx*dx+dy*dy
+                let error = mapped.map { p -> CGFloat in
+                    let t = length == 0 ? 0 : min(1,max(0,((p.x-a.x)*dx+(p.y-a.y)*dy)/length))
+                    return hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
+                }.max()!
+                let travel = ([point(lo),point(hi)]+local).map { vertical ? $0.y : $0.x }
+                if depth < 12 && (error > pixel/8 || travel.max()!-travel.min()! > cell/2) {
+                    append(lo,times[1],a,mapped[1],depth+1)
+                    append(times[1],hi,mapped[1],b,depth+1)
+                } else { sampled.append(b) }
+            }
+            append(0,1,map(point(0)),map(point(1)),0)
+        }
+        outline.applyWithBlock { element in
+            let e=element.pointee, p=e.points
             switch e.type {
             case .moveToPoint: first=p[0];last=p[0]; sampled.append(map(last))
             case .addLineToPoint:
                 let start=last,end=p[0]
-                for i in 1...64 {
-                    let t=CGFloat(i)/64
-                    sampled.append(map(CGPoint(x:start.x+(end.x-start.x)*t,y:start.y+(end.y-start.y)*t)))
-                }
+                sample { t in CGPoint(x:start.x+(end.x-start.x)*t,y:start.y+(end.y-start.y)*t) }
                 last=end
             case .addCurveToPoint:
                 let a=last,b=p[0],c=p[1],d=p[2]
-                for i in 1...16 {
-                    let t=CGFloat(i)/16,u=1-t
-                    sampled.append(map(CGPoint(x:u*u*u*a.x+3*u*u*t*b.x+3*u*t*t*c.x+t*t*t*d.x,
-                                               y:u*u*u*a.y+3*u*u*t*b.y+3*u*t*t*c.y+t*t*t*d.y)))
+                sample { t in
+                    let u=1-t
+                    return CGPoint(x:u*u*u*a.x+3*u*u*t*b.x+3*u*t*t*c.x+t*t*t*d.x,
+                                   y:u*u*u*a.y+3*u*u*t*b.y+3*u*t*t*c.y+t*t*t*d.y)
                 }
                 last=d
             case .closeSubpath:
-                // CGPath starts this rounded rectangle midway along a side.
-                // The closing line needs the same nonlinear sampling as every
-                // other edge; closing the deformed path directly cuts it off.
                 let start=last,end=first
-                for i in 1...64 {
-                    let t=CGFloat(i)/64
-                    sampled.append(map(CGPoint(x:start.x+(end.x-start.x)*t,y:start.y+(end.y-start.y)*t)))
-                }
+                sample { t in CGPoint(x:start.x+(end.x-start.x)*t,y:start.y+(end.y-start.y)*t) }
                 last=end
             default: preconditionFailure("Unexpected rounded-rectangle element")
             }

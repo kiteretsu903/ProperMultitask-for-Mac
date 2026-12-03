@@ -67,3 +67,7 @@ no per-frame CATransaction.flush or material snapshot is used. The native contou
 fit samples the closing edge as well as explicit lines and cubic curves, preserves
 the original endpoint path, and uses the existing passage/timing profiles. Reversal
 starts from the last submitted live pose. Normal material retains CA keyframes.
+
+## Native Glass contour density (December 2026)
+
+Live optical contour sampling now subdivides source segments by mapped screen-space curvature and travel-cell span. The existing mesh, passage, tangent-continuous fit and exact resting path are retained; closing edges use the same subdivision as explicit lines. This reduces redundant segments sent to the native material rather than changing the foreground mesh or freezing Glass. Geometry regression checks compare against the foreground mesh; optical continuity and performance require separate native observations.

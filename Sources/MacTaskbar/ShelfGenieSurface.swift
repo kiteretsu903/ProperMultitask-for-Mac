@@ -10,16 +10,50 @@ import SwiftUI
 }
 @available(macOS 26.0, *) private struct ShelfGlassMaterial: View {
     @ObservedObject var state: ShelfGlassOutline
-    @Environment(\.colorScheme) private var colorScheme
-    var isTabTrack = false
     var body: some View {
-        let shape = ShelfGlassShape(outline:state.path)
-        if isTabTrack {
-            shape.fill((colorScheme == .dark ? Color.white : .black).opacity(0.08))
-        } else {
-            Color.clear.glassEffect(.regular,in:shape)
-        }
+        Color.clear.glassEffect(.regular,in:ShelfGlassShape(outline:state.path))
     }
+}
+
+@available(macOS 26.0, *) struct ShelfGlassControlPose: Identifiable {
+    let id: Int
+    let frame: CGRect
+    let outline: Path
+    let isTabTrack: Bool
+}
+@available(macOS 26.0, *) final class ShelfGlassControlsState: ObservableObject {
+    @Published var poses: [ShelfGlassControlPose] = []
+}
+@available(macOS 26.0, *) struct ShelfGlassControls: View {
+    @ObservedObject var state: ShelfGlassControlsState
+    @Environment(\.colorScheme) private var colorScheme
+    let size: CGSize
+    var body: some View {
+        ZStack(alignment:.topLeading) {
+            ForEach(state.poses.filter(\.isTabTrack)) { pose in
+                ShelfGlassShape(outline:pose.outline)
+                    .fill((colorScheme == .dark ? Color.white : .black).opacity(0.08))
+                    .frame(width:pose.frame.width,height:pose.frame.height)
+                    .position(x:pose.frame.midX,y:pose.frame.midY)
+            }
+            GlassEffectContainer(spacing:0) {
+                ZStack(alignment:.topLeading) {
+                    ForEach(state.poses.filter { !$0.isTabTrack }) { pose in
+                        Color.clear
+                            .frame(width:pose.frame.width,height:pose.frame.height)
+                            .glassEffect(.regular,in:ShelfGlassShape(outline:pose.outline))
+                            .position(x:pose.frame.midX,y:pose.frame.midY)
+                    }
+                }
+                .frame(width:size.width,height:size.height,alignment:.topLeading)
+            }
+        }
+        .frame(width:size.width,height:size.height,alignment:.topLeading)
+    }
+}
+
+@available(macOS 26.0, *) private final class ShelfGlassControlsHost: NSHostingView<ShelfGlassControls> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private final class ShelfNativeGlassPlate: NSView {
@@ -42,7 +76,8 @@ private final class ShelfGeniePlane: NSView {
     private weak var host: ShelfRevealHost?
     var revealHost: ShelfRevealHost? { host }
     private var savedBackdrop = true
-    private var nativePlates: [(outline: CGPath, update: (CGPath, Bool) -> Void)] = []
+    private var nativePlates: [(outline: CGPath, isTabTrack: Bool)] = []
+    private var controls: (view: NSView, update: ([CGPath], Bool) -> Void)?
     private var restoreOptics: [() -> Void] = []
     private var mainPlate: (outline: CGPath, view: NSView, update: (CGPath, Bool) -> Void, refreshAppearance: () -> Void)?
     private var restoreMainOptics: (() -> Void)?
@@ -125,8 +160,9 @@ private final class ShelfGeniePlane: NSView {
             var transform = view.isFlipped ? CGAffineTransform(translationX:x,y:y) :
                 CGAffineTransform(a:1,b:0,c:0,d:-1,tx:x,ty:y)
             let path = outline.copy(using:&transform)!
+            if !main { nativePlates.append((path,isTabTrack)); return }
             let state = ShelfGlassOutline()
-            let native = NSHostingView(rootView:ShelfGlassMaterial(state:state,isTabTrack:isTabTrack))
+            let native = NSHostingView(rootView:ShelfGlassMaterial(state:state))
             native.sizingOptions = []; native.clipsToBounds = false
             native.setAccessibilityElement(false)
             let plate = ShelfNativeGlassPlate()
@@ -146,12 +182,7 @@ private final class ShelfGeniePlane: NSView {
                 withTransaction(transaction) { state.path = outline }
                 native.layoutSubtreeIfNeeded()
             }
-            if main {
-                mainPlate = (path,plate,update,{ [weak plate, weak canvas = host.canvas] in plate?.appearance = canvas?.appearance })
-            } else {
-                nativePlates.append((path,update))
-                restoreOptics.append { [weak plate] in plate?.removeFromSuperview() }
-            }
+            mainPlate = (path,plate,update,{ [weak plate, weak canvas = host.canvas] in plate?.appearance = canvas?.appearance })
         }
         // The main canvas plate was hidden before traversal; its original visibility
         // is recorded separately. Foreground remains in the mesh at every pose.
@@ -191,11 +222,33 @@ private final class ShelfGeniePlane: NSView {
             for child in view.subviews { visit(child) }
         }
         visit(host.canvas)
+        if !nativePlates.isEmpty {
+            let state = ShelfGlassControlsState()
+            let native = ShelfGlassControlsHost(rootView:ShelfGlassControls(state:state,size:bounds.size))
+            native.sizingOptions = []; native.clipsToBounds = false
+            native.frame = bounds; native.appearance = host.canvas.appearance; native.isHidden = true
+            native.setAccessibilityElement(false)
+            addSubview(native,positioned:.below,relativeTo:plane)
+            let tracks = nativePlates.map(\.isTabTrack)
+            controls = (native,{ [weak native, weak canvas = host.canvas] paths, visible in
+                guard let native else { return }
+                native.appearance = canvas?.appearance; native.isHidden = !visible
+                guard visible else { return }
+                let poses = paths.enumerated().map { index,path in
+                    let frame = path.boundingBoxOfPath
+                    var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
+                    return ShelfGlassControlPose(id:index,frame:frame,outline:Path(path.copy(using:&offset)!),isTabTrack:tracks[index])
+                }
+                var transaction = Transaction(); transaction.disablesAnimations = true
+                withTransaction(transaction) { state.poses = poses }
+                native.layoutSubtreeIfNeeded()
+            })
+        }
         controlsPrepared = true
     }
     func presentNativeMaterials(_ map: (CGPath) -> CGPath, visible: Bool) {
         if let mainPlate { mainPlate.update(map(mainPlate.outline),visible) }
-        for plate in nativePlates { plate.update(map(plate.outline),visible) }
+        controls?.update(nativePlates.map { map($0.outline) },visible)
     }
     func refreshBackdrop() {
         guard let host else { return }
@@ -228,6 +281,7 @@ private final class ShelfGeniePlane: NSView {
     }
     private func restoreControlPlates() {
         restoreOptics.reversed().forEach { $0() }; restoreOptics.removeAll(); nativePlates.removeAll()
+        controls?.view.removeFromSuperview(); controls = nil
         controlsPrepared = false
     }
     private func restoreNativePlates() {
