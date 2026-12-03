@@ -39,13 +39,11 @@ public enum ShelfApplePreset {
     private static let otherID = "folder:apple-other"
 
     /// Preserves folder definitions (including orphans), opaque IDs, and version.
-    /// The boundary is an item identity, with no page padding. Existing reserved
-    /// Other folders count toward the prefix only when already at its boundary;
-    /// they are never moved or merged. Ownership cannot be proven by this schema,
-    /// so recognition uses the reserved ID, name, and curated utility membership.
+    /// Existing folders keep their identity and order; new utility folders use
+    /// an unoccupied identity. Page placement belongs to the current grid.
     public static func apply(
         to layout: ShelfArrangement, installedIDs: [String]
-    ) -> (layout: ShelfArrangement, firstUserID: String?) {
+    ) -> ShelfArrangement {
         let installed = Set(installedIDs)
         let members = Set(layout.folders.values.flatMap { $0.apps })
         let loose = Set(layout.root.filter {
@@ -75,21 +73,6 @@ public enum ShelfApplePreset {
         }
 
         result.root = prefix + remainder
-        let utilitySet = Set(utilityIDs)
-        let firstUserID = remainder.drop(while: { id in
-            guard isReservedOtherID(id), let folder = layout.folders[id] else { return false }
-            return folder.name == "Other" && !folder.apps.isEmpty
-                && folder.apps.allSatisfy { utilitySet.contains($0) }
-        }).first
-        return (result, firstUserID)
-    }
-
-    private static func isReservedOtherID(_ id: String) -> Bool {
-        if id == otherID { return true }
-        let prefix = otherID + ":"
-        guard id.hasPrefix(prefix), let suffix = Int(id.dropFirst(prefix.count)), suffix >= 2 else {
-            return false
-        }
-        return id == "\(prefix)\(suffix)"
+        return result
     }
 }

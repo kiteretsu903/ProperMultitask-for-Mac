@@ -1,40 +1,67 @@
-# Mac Taskbar project notes
+# Mac Taskbar
 
-## Build and installation reference
+## Where to look
 
-Read [docs/BUILDING.md](docs/BUILDING.md) before building, packaging, creating a
-native fixture, or installing an update. Use `scripts/build.sh`, or source
-`scripts/swift-sdk-options.sh` and pass its complete options for custom SwiftPM
-builds and tests. Standalone `swiftc` fixtures need the documented equivalent
-`-sdk`, explicit `-target` and linker platform-version options; do not pass the
-SwiftPM array directly to `swiftc`. Verify the candidate's actual main/helper
-`LC_BUILD_VERSION` before installation and check the installed copies again after
-replacement:
-the minimum is macOS 14.0 and the SDK must match the selected Xcode SDK. A valid
-signature or matching source revision does not replace this check; an incorrect
-SDK marker can silently select legacy AppKit controls and break Liquid Glass.
+| Task | Start here |
+|---|---|
+| Find project knowledge | [docs/wiki/index.md](docs/wiki/index.md) |
+| Update project knowledge | [docs/wiki/SCHEMA.md](docs/wiki/SCHEMA.md) |
+| Build, package, make a native fixture or install | [docs/BUILDING.md](docs/BUILDING.md) |
+| Plan or run tests, E2E, animation or performance checks | [docs/wiki/testing/README.md](docs/wiki/testing/README.md) |
+| Use or change a private macOS API | [docs/wiki/topics/private-apis.md](docs/wiki/topics/private-apis.md) |
 
-## Update review and validation order
+## Project knowledge
 
-For every completed update in this project:
+When a change affects what the wiki says, update those pages in the same change,
+following SCHEMA. Source and tests show what the app does; if the wiki disagrees,
+find out which one is wrong and record the answer.
 
-1. Finish the implementation, then spin up an independent review subagent using
-   `gpt-6-astra` with `xhigh` reasoning effort (GPT-6 Astra Extra High). Give it
-   the requested behavior, relevant checkout/base revision and final diff to
-   review. Use a fresh context rather than inheriting the implementation discussion.
-2. Review its findings and fix actionable issues before proceeding. Recheck
-   affected logic after fixes; request a follow-up review when the changes warrant it.
-3. Run the relevant E2E validation after the review and fixes. Choose coverage
-   from the update's behavior and the testing references below.
+Keep the records in `docs/raw/` and `docs/archive/` as filed. Describe each result
+by what was actually run: its revision, environment, skips and limits.
 
-Development builds and focused unit checks may run during implementation; they
-do not replace the independent review or the subsequent E2E. Report the review,
-fixes and E2E outcomes separately.
+## Build and install
 
-## Testing references
+Read [docs/BUILDING.md](docs/BUILDING.md) first. Use `scripts/build.sh`. For custom
+SwiftPM builds and tests, source `scripts/swift-sdk-options.sh` and pass all of its
+options. For standalone fixtures, use BUILDING's `swiftc` form.
 
-When planning or implementing E2E, fixture, animation, or performance validation, consult the installed `$mac-taskbar-tests` skill when available. On this machine its entrypoint is `/Users/developer/.codex/skills/mac-taskbar-tests/SKILL.md`.
+Check `LC_BUILD_VERSION` in the actual main app and helper before installation, and
+in the installed copies afterward: minimum macOS 14.0, SDK equal to the selected
+Xcode SDK. Signature and source checks are separate and do not cover this.
 
-The skill is a reference toolbox, not a required full test pipeline. Reuse relevant methods; adapt or create ad hoc tests for new behavior. Choose scope from the current request and do not run every catalog case automatically. The skill's current field guide and animation laboratory cover native drag fixtures, magnified frame inspection and repeated-cycle investigation.
+Before reusing a binary or comparing measurements, verify the checkout, source and
+build identity, including the installed executable when it is involved.
 
-If the local skill is unavailable, start from current `scripts/*/README.md`, `Tests/TaskbarCoreTests`, and `Tests/ShelfRuntimeTests`. Historical artifacts and archived recipes may need adaptation. Verify the authoritative checkout/branch, source and installed executable before reusing a build or comparing measurements; a detached worktree can contain older source.
+## Testing
+
+Tests and fixtures verify current supported behavior through the current production
+setup: its selected modes, configuration and live routes. Focus on important behavior,
+meaningful regressions and realistic failures. Keep a test because it would catch a
+distinct problem there; compiling, finding its symbols in source or preserving the
+test count is not a reason.
+
+Combine duplicate cases and assertions. Retire tests that only mirror the
+implementation or add little, while keeping meaningful behavior covered. When behavior
+changes, rewrite useful regressions for the current contract and retire superseded
+cases, fixture modes and experiments. Update the
+[coverage map](docs/wiki/testing/coverage.md) in the same change.
+
+By default, test the important behavior the change affects. Expand when the change's
+scope, a failure or remaining uncertainty calls for it. Shared test tools are in
+`scripts/testing/`.
+
+## Complete an update
+
+1. Finish the implementation and the wiki pages it affects.
+2. Get an independent review from a fresh-context `gpt-6-astra` subagent at `xhigh`
+   effort. Give it the request, checkout and base revision, and final diff.
+3. Fix actionable findings and recheck the affected logic. Request a follow-up
+   review when the fixes warrant it.
+4. After the review and fixes, run E2E scoped to the changed behavior.
+5. Report the review, fixes and E2E separately, including anything not run.
+
+Step 4 depends on what changed:
+
+- **Docs only** (no product code, tests, executable helpers or build configuration):
+  check navigation, links and consistency with source.
+- **Executable helpers:** run the changed tool on a relevant case.

@@ -23,15 +23,13 @@ struct DesktopPanelContent: Equatable {
     let accent: CGColor
 }
 
-/// Prepared mode keeps inactive panels transparent. Persistent mode publishes
-/// verified surfaces on their own ordinary desktops before the user visits them.
+/// Publish verified surfaces on their own ordinary desktops before the user visits them.
 @MainActor final class DesktopPanelCache {
     var panels: [DesktopPanelKey:BarPanel] = [:]
     var fullscreen: [UInt32:BarPanel] = [:]
     var contents: [DesktopPanelKey:DesktopPanelContent] = [:]
     var publicationAttempts: [DesktopPanelKey:Int] = [:]
     var desktops: [UInt32:Set<UInt64>] = [:]
-    var confirmed = Set<DesktopPanelKey>()
     var retiring: [BarPanel] = []
     var preparation: DispatchWorkItem?
     private(set) var generation: UInt64 = 0
@@ -51,7 +49,7 @@ struct DesktopPanelContent: Equatable {
         (Array(panels.values)+Array(fullscreen.values)+retiring).forEach { $0.stopPresentation() }
         panels.removeAll(); fullscreen.removeAll(); contents.removeAll()
         publicationAttempts.removeAll()
-        desktops.removeAll(); confirmed.removeAll(); retiring.removeAll()
+        desktops.removeAll(); retiring.removeAll()
     }
     func status() -> [[String:Any]] {
         panels.sorted { ($0.key.display,$0.key.space) < ($1.key.display,$1.key.space) }.map { key,panel in
@@ -71,7 +69,7 @@ extension TaskbarController {
     /// windows; an overlay must never lend its all-Spaces membership to the cache.
     @discardableResult
     func selectDesktopPanel(on display: DisplayState) -> Bool {
-        guard preparedDesktopBars, pendingSpaceTransitions[display.geometry.id] != .unknown,
+        guard persistentDesktopBars, pendingSpaceTransitions[display.geometry.id] != .unknown,
               let space = activeSpace(for: display), let previous = panels[display.geometry.id] else { return false }
         let cache = desktopPanelCache
         let nativeFullscreen = nativeFullscreenSpaces[display.geometry.id] == space
@@ -98,7 +96,7 @@ extension TaskbarController {
                 cache.panels[key] = panel
             }
             panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
-            panel.keepsDesktopSurfaceVisible = persistentDesktopBars && !settings.autoHideTaskbar
+            panel.keepsDesktopSurfaceVisible = panel.keepsDesktopSurfaceReady
         }
         guard panel !== previous else { return false }
         let leavingFullscreen = previous.fullscreenActive && !nativeFullscreen
@@ -116,7 +114,7 @@ extension TaskbarController {
     }
 
     func scheduleDesktopPreparation(delay: TimeInterval = 0.2) {
-        guard preparedDesktopBars else { return }
+        guard persistentDesktopBars else { return }
         let cache = desktopPanelCache
         cache.cancelPreparation()
         let generation = cache.generation
@@ -138,7 +136,7 @@ extension TaskbarController {
     /// inventory/order/settings as the active bars; no second inventory is kept.
     @discardableResult
     func prepareNextDesktopPanel() -> Bool {
-        guard preparedDesktopBars else { return false }
+        guard persistentDesktopBars else { return false }
         let cache = desktopPanelCache
         while !cache.retiring.isEmpty {
             let panel = cache.retiring.removeFirst()
@@ -156,7 +154,6 @@ extension TaskbarController {
             guard !panels.values.contains(where: { $0 === panel }) else { continue }
             panel.stopPresentation(); cache.panels[key] = nil; cache.contents[key] = nil
             cache.publicationAttempts[key] = nil
-            cache.confirmed.remove(key)
             return true
         }
         for display in displays {
@@ -164,11 +161,9 @@ extension TaskbarController {
                 guard space != activeSpace(for: display) else { continue }
                 let key = DesktopPanelKey(display: display.geometry.id,space: space)
                 let current = taskbarWindows(on: display,space: space)
-                // The transparent variant waits for empty-desktop discovery;
-                // persistence also prepares empty desktops. Known custom fullscreen
+                // Empty desktops also own a persistent surface. Known custom fullscreen
                 // desktops stay hidden until their next active scan classifies them.
-                guard persistentDesktopBars || !current.isEmpty || cache.confirmed.contains(key) || cache.panels[key] != nil,
-                      cache.panels[key]?.fullscreenActive != true else { continue }
+                guard cache.panels[key]?.fullscreenActive != true else { continue }
                 let snapshot = DesktopPanelContent(windows: current,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
@@ -183,7 +178,7 @@ extension TaskbarController {
                 // attachment attempt even when its controls have not changed.
                 // Bound retries for the same snapshot if the OS keeps refusing.
                 let existing = cache.panels[key]
-                let retry = persistentDesktopBars && !settings.autoHideTaskbar &&
+                let retry = !settings.autoHideTaskbar &&
                     existing?.targetPresented == true &&
                     (existing?.desktopArrivalPending == false || existing?.isVisible == false) &&
                     existing?.hasPersistentDesktopSurface == false &&
@@ -203,7 +198,7 @@ extension TaskbarController {
                 }
                 guard !panels.values.contains(where: { $0 === panel }) else { continue }
                 panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
-                panel.keepsDesktopSurfaceVisible = persistentDesktopBars && !settings.autoHideTaskbar
+                panel.keepsDesktopSurfaceVisible = panel.keepsDesktopSurfaceReady
                 if !panel.keepsDesktopSurfaceReady && panel.isVisible { panel.prepareDesktopChange() }
                 else if panel.alphaValue != 0 || !panel.desktopArrivalPending { panel.parkDesktopSurface() }
                 panel.resetDesktopInteraction()

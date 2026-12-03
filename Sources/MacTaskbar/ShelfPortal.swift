@@ -394,7 +394,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, layout.applePresetVersion == nil, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
-            layout = preset.layout; layout.applePresetVersion = 1; layout.pageBreakBefore = nil
+            layout = preset; layout.applePresetVersion = 1; layout.pageBreakBefore = nil
             sequence &+= 1; enqueueSave(layout,sequence: sequence)
             if intent.folder == nil && intent.query.isEmpty {
                 intent.rootPage = 0; intent.rootFocus = nil; intent.page = 0; intent.target = 0; intent.offset = 0; intent.focus = nil
@@ -1290,12 +1290,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
         if revealHost?.isRevealing != true && (reduced || revealHost?.keepsFlatSurface != true) { applyReveal(reduced: reduced) }
-        let flatScale = animation == .scale, softFocus = animation.usesSoftFocus
+        let softFocus = animation.usesSoftFocus
         let focusMotion = ShelfSoftFocusMotion(from:from,to:to,velocity:focusVelocity,fast:animation == .softFocusFast)
-        revealHost?.revealStyle = softFocus ? .softFocus : (flatScale ? .flatScale : .compositorTilt)
+        // Unavailable Genie uses the same current 2D Scale path as its explicit setting.
+        revealHost?.revealStyle = softFocus ? .softFocus : .flatScale
         revealHost?.softFocusMotion = focusMotion
-        let duration = reduced ? 0.10 : softFocus ? focusMotion.duration : max(0.08 / 1.2,flatScale
-            ? abs(to-from)*ShelfReveal.flatDuration : ShelfReveal.motionDuration(from:from,to:to))
+        let duration = reduced ? 0.10 : softFocus ? focusMotion.duration : max(0.08 / 1.2,abs(to-from)*ShelfReveal.flatDuration)
         let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
         func localFrame(_ progress: Double) -> NSRect {
             let frame = reduced ? revealFrame : ShelfReveal.frame(progress: progress,anchor: opener,destination: revealFrame)
@@ -1312,7 +1312,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         // once into CA keyframes, never re-laid out on every display callback.
         let requestedAt = CACurrentMediaTime()
         var start: TimeInterval?
-        var headerLead: TimeInterval = 0
         var previousCallback: TimeInterval?
         scaleFrameCount = 0; scaleFirstCallbackDelay = 0; scaleMaxCallbackGap = 0
         let timer = ShelfDisplayPulse(window: panel) { [weak self] _ in
@@ -1325,28 +1324,24 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             previousCallback = callbackStart; self.scaleFrameCount += 1
             defer { self.metrics.record("visibilityFrameWork",since: callbackStart) }
             if start == nil {
-                if flatScale || softFocus {
-                    // The original flat card moves as one surface, including its header.
-                    self.revealHost?.setHeaderVisible(true)
-                } else { headerLead = self.revealHost?.prepareHeader(opening:to > 0) ?? 0 }
+                // Scale and Soft Focus keep the header on the same surface.
+                self.revealHost?.setHeaderVisible(true)
                 self.revealHost?.animate(from:source,to:target,fromOpacity:from,toOpacity:to,duration:duration,
-                    destination:destination,origin:origin,reduced:reduced,delay:headerLead)
-                if to > 0 && !flatScale && !softFocus { self.revealHost?.revealHeader(over:duration) }
+                    destination:destination,origin:origin,reduced:reduced)
                 self.panel?.alphaValue = 1
                 CATransaction.flush()
                 start = CACurrentMediaTime()
                 if softFocus && !reduced { self.softFocusPlayback = (focusMotion,start!) }
                 return
             }
-            let progress = min(1,max(0,(callbackStart-start!-headerLead)/duration))
+            let progress = min(1,max(0,(callbackStart-start!)/duration))
             self.revealProgress = reduced ? from+(to-from)*ShelfReveal.ease(progress)
-                : (softFocus ? focusMotion.value(at:progress*duration) : flatScale ? ShelfReveal.flatProgress(progress,from:from,to:to)
-                             : ShelfReveal.motionProgress(progress,from:from,to:to))
+                : (softFocus ? focusMotion.value(at:progress*duration) : ShelfReveal.flatProgress(progress,from:from,to:to))
             if progress == 1 {
                 self.softFocusPlayback = nil
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
-                    if (flatScale || softFocus) && !reduced && self.revealHost?.settleFlatReveal() == true {
+                    if !reduced && self.revealHost?.settleFlatReveal() == true {
                         self.opacity = 1
                     } else { self.settleReveal() }
                     _ = self.intent.presented(epoch: epoch)

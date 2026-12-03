@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Presentation-only kinematics. Recognition and commit thresholds keep their
 /// original velocity channel. Positions here use the hardware sample clock.
@@ -140,6 +141,7 @@ private struct ShelfGestureOpeningTravel {
 /// A release has one stored crossing allowance and one continuous elastic
 /// state. It never waits for a requested stretch position or solves for a peak.
 struct ShelfGestureRelease {
+    private static let returnSpring = Spring(duration:0.26,bounce:0.22)
     private static let outwardStiffness = 190.0
     static func crossingLimit(excursion: Double) -> Double {
         // The softest restoring force stores at least K*x²/2. Bound a new
@@ -220,7 +222,7 @@ struct ShelfGestureRelease {
             let restFraction = max(0,1-max(abs(x)/0.04,abs(v)/0.8))
             let blend = max(returnFraction,restFraction)
             let returning = blend*blend*(3-2*blend)
-            let native = ShelfGestureSpring.spring
+            let native = Self.returnSpring
             let stiffness = Self.outwardStiffness+(native.stiffness/native.mass-Self.outwardStiffness)*returning
                 + 1400*pow(max(0,x-shoulder),2)
             let damping = 4+(native.damping/native.mass-4)*returning

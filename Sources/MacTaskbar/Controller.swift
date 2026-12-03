@@ -62,7 +62,6 @@ import TaskbarCore
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
     var panels: [UInt32: BarPanel] = [:]
-    let preparedDesktopBars: Bool
     let persistentDesktopBars: Bool
     let desktopPanelCache = DesktopPanelCache()
     var activeSpaces: [String: UInt64] = [:]
@@ -112,12 +111,11 @@ import TaskbarCore
     private var appliedOverlayOpacity: Double = 0
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
-         readActiveSpaces: (() -> [String: ActiveSpace])? = nil, preparedDesktopBars: Bool = false,
+         readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
          persistentDesktopBars: Bool = false, shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, loginLaunchService: LoginLaunchService? = nil, globalShortcutService: ShelfGlobalShortcut? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
-        self.preparedDesktopBars = preparedDesktopBars || persistentDesktopBars
         self.persistentDesktopBars = persistentDesktopBars
         self.separateSpaces = separateSpaces
         // Own the lightweight query on the main thread independently of the AX
@@ -216,7 +214,6 @@ import TaskbarCore
         if shelf.gestureDiagnosticsEnabled {
             globalGesture.diagnostic = { [weak self] name, details in self?.shelf.recordGestureDiagnostic(name,details:details) }
         }
-        globalGesture.trigger = { [weak self] direction in self?.handleShelfGesture(direction) }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
         globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
@@ -330,11 +327,6 @@ import TaskbarCore
            shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style,
                               latestSample:latestSample,firstDisplayInput:firstDisplayInput) { return }
         if sample.phase == .ended { globalGesture.completePresentation(sample.token) }
-    }
-    private func handleShelfGesture(_ direction: ShelfPinchDirection) {
-        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
-        if direction == .inward, !shelf.intent.wantsVisible { toggleShelfFromOpeningInput(displayMode:settings.shelfGestureDisplay,retainingPanel:true) }
-        else if direction == .outward, shelf.intent.wantsVisible { shelf.dismiss(.escape) }
     }
     func activeSpaceDidChange() {
         globalGesture.invalidateSession()
@@ -674,13 +666,6 @@ import TaskbarCore
             } ? display.geometry.id : nil
         })
         defer { deferredDiscoveryUpdates.removeAll() }
-        if result.fullscreenSurfaces != nil {
-            for display in displays {
-                if let space = activeSpace(for: display), desktopPanelCache.desktops[display.geometry.id]?.contains(space) == true {
-                    desktopPanelCache.confirmed.insert(DesktopPanelKey(display: display.geometry.id,space: space))
-                }
-            }
-        }
         updateFullscreen(result)
         // Classifying the Space as ordinary does not classify a custom fullscreen
         // presentation inside it. Keep a known custom bar withheld through failed
@@ -691,7 +676,7 @@ import TaskbarCore
                   let space = activeSpace(for: display) else { return false }
             // A scan may discover the switch before its notification selects the
             // active panel. Consult the destination cache, not the outgoing bar.
-            let destination = preparedDesktopBars ? desktopPanelCache.panels[.init(display: id,space: space)] : panels[id]
+            let destination = persistentDesktopBars ? desktopPanelCache.panels[.init(display: id,space: space)] : panels[id]
             guard destination?.fullscreenActive == true else { return false }
             if fullscreenDetector.unconfirmedDisplays.contains(id) { return true }
             return windows(on: display).contains { window in
@@ -872,7 +857,7 @@ import TaskbarCore
         cache.cancelPreparation()
         for (key,panel) in cache.panels where !survives(panel) {
             panel.stopPresentation(); cache.panels[key] = nil
-            cache.contents[key] = nil; cache.publicationAttempts[key] = nil; cache.confirmed.remove(key)
+            cache.contents[key] = nil; cache.publicationAttempts[key] = nil
         }
         for (id,panel) in cache.fullscreen where !survives(panel) {
             panel.stopPresentation(); cache.fullscreen[id] = nil
@@ -929,7 +914,7 @@ import TaskbarCore
         }
         for display in displays {
             if let displayIDs, !displayIDs.contains(display.geometry.id) { continue }
-            if preparedDesktopBars, let space = activeSpace(for: display),
+            if persistentDesktopBars, let space = activeSpace(for: display),
                nativeFullscreenSpaces[display.geometry.id] != space,
                desktopPanelCache.desktops[display.geometry.id]?.contains(space) != true {
                 panels[display.geometry.id]?.ignoresMouseEvents = true
@@ -958,7 +943,7 @@ import TaskbarCore
         if !preparing && pendingSpaceTransitions[display.geometry.id] == .unknown {
             panel.ignoresMouseEvents = true; return
         }
-        if preparedDesktopBars && !preparing && panel.fullscreenActive &&
+        if persistentDesktopBars && !preparing && panel.fullscreenActive &&
             pendingSpaceTransitions[display.geometry.id] == .desktop {
             // A retained custom-fullscreen desktop needs fresh classification.
             panel.ignoresMouseEvents = true
@@ -986,14 +971,6 @@ import TaskbarCore
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
             preview.hide(on: display.geometry.id)
             panel.setPresented(false,fadeOut: enteringFullscreen); return
-        }
-        if !persistentDesktopBars && !preparing && panel.desktopArrivalPending && current.isEmpty &&
-            pendingSpaceTransitions[display.geometry.id] == .desktop {
-            // A newly visited desktop may not have entered the retained
-            // inventory yet. Do not show a launcher-only placeholder.
-            // A fresh scan releases this even for a truly empty desktop.
-            DesktopTimingTrace.record("arrival.awaiting-inventory",panel: panel,revision: spaceRevision)
-            return
         }
         panel.background.configure(style)
         // Keep controls alive across inventory refreshes so a scan cannot discard
@@ -1122,7 +1099,7 @@ import TaskbarCore
         let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
             (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
         if fadeContent { panel.animateContentUpdate(from: previousAppearance) }
-        if preparedDesktopBars && !preparing && !fullscreen && !leavingFullscreen &&
+        if persistentDesktopBars && !preparing && !fullscreen && !leavingFullscreen &&
             panel.renderedSpace != nil && !panel.isVisible && !panel.desktopArrivalPending && panel.targetPresented {
             // A rejected membership/destination check may have ordered out a
             // retained bar. Its next attempt still needs the drawing barrier.
@@ -1592,7 +1569,6 @@ import TaskbarCore
                 "token":$0.token,"bundleID":$0.bundleID,"title":$0.title,"frame":NSStringFromRect($0.frame),
                 "focused":$0.focused,"minimized":$0.minimized,"spaces":$0.spaces] as [String:Any] },
             "refreshDiagnostics":RefreshDiagnostics.shared.snapshot(),
-            "preparedDesktopBars":preparedDesktopBars,
             "preparedDesktopPanelCount":desktopPanelCache.panels.count,
             "persistentDesktopBars":persistentDesktopBars,
             "preparedDesktopPanels":desktopPanelCache.status(),

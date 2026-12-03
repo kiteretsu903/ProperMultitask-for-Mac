@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 enum ShelfGestureTiming {
     static let fullTravelReference = 0.100
@@ -30,25 +29,15 @@ enum ShelfGestureOverpull {
         let transition = 0.08
         let travel = excess-origin*transition*(1-exp(-excess/transition))
         guard limit > 0 else { return 1 }
-        let stretch = resistance(travel:travel,limit:limit).value
+        let stretch = resistance(travel:travel,limit:limit)
         // Track effective scale, so deeply saturated raw input cannot store
         // invisible travel that must later unwind before the panel responds.
         return 1+stretch/0.08
     }
 
-    static func derivative(rawAmount: Double, origin: Double, limit: Double) -> Double {
-        let raw = max(0,rawAmount), origin = min(1,max(minimumProgress,origin))
-        if raw <= fullTravel { return (1-origin)/fullTravel }
-        guard limit > 0 else { return 0 }
-        let excess = raw-fullTravel, transition = 0.08
-        let travel = excess-origin*transition*(1-exp(-excess/transition))
-        return resistance(travel:travel,limit:limit).slope *
-            (1-origin*exp(-excess/transition))/0.08
-    }
-
     /// Daily travel ends at 103% with a soft resistance shoulder. Continued
     /// deliberate travel passes that shoulder and approaches the 110% cap.
-    private static func resistance(travel: Double, limit: Double) -> (value: Double, slope: Double) {
+    private static func resistance(travel: Double, limit: Double) -> Double {
         let daily = dailyTarget(limit:limit), span = 0.28*daily/0.03
         let shoulderSlope = 0.005
         if travel <= span {
@@ -61,19 +50,15 @@ enum ShelfGestureOverpull {
                 var controls = [0.0,entry/Double(degree)]
                 for _ in 0..<(degree-2) { controls.append(controls.last!+middle/Double(degree)) }
                 controls.append(daily)
-                let derivatives = (0..<degree).map { Double(degree)*(controls[$0+1]-controls[$0]) }
-                return (bezier(controls,at:t),bezier(derivatives,at:t)/span)
+                return bezier(controls,at:t)
             }
             let value = daily*t*t*(3-2*t)+entry*t*(1-t)*(1-t)-exit*t*t*(1-t)
-            let slope = (daily*6*t*(1-t)+entry*(1-4*t+3*t*t)-exit*(2*t-3*t*t))/span
-            return (value,slope)
+            return value
         }
         let extra = travel-span, remaining = limit-daily, forceTravel = 1.3
         let drive = shoulderSlope*extra/remaining+pow(extra/forceTravel,3)
         let saturation = tanh(drive)
-        let slope = (1-saturation*saturation) *
-            (shoulderSlope+remaining*3*pow(extra/forceTravel,2)/forceTravel)
-        return (daily+remaining*saturation,slope)
+        return daily+remaining*saturation
     }
 
     private static func bezier(_ controls: [Double], at t: Double) -> Double {
@@ -142,122 +127,6 @@ private enum ShelfGestureFollower {
             position = target; velocity = 0
         }
         return bounded
-    }
-}
-
-/// The accepted spring, expressed in the same geometry coordinate used while
-/// tracking. Range and pacing limits take priority over inherited momentum.
-struct ShelfGestureSpring {
-    static let spring = Spring(duration:0.26,bounce:0.22)
-    static let minimumMainReturnDuration = ShelfGestureTiming.fullTravelReference
-    let from: Double
-    let velocity: Double
-    let duration: TimeInterval
-    let velocityWasBounded: Bool
-    private let sourceVelocity: Double
-    private let timeScale: Double
-
-    init(progress: Double, velocity: Double, limit: Double) {
-        let from = progress-1
-        self.from = from
-        let upper = limit/0.08
-        // Near rest, a large inward impulse must not flash through identity
-        // or create a huge undershoot whose long tail defeats the pacing cap.
-        let entryLimit = ShelfGesturePlayback.maximumTrackingRate
-        var speed = min(entryLimit,max(-entryLimit,velocity))
-        if from*speed < 0 {
-            speed = (speed < 0 ? -1 : 1)*min(abs(speed),abs(from)/Self.minimumMainReturnDuration)
-        }
-        if Self.extrema(from:from,velocity:speed).maximum > upper+1e-10 {
-            var low = 0.0, high = 1.0
-            for _ in 0..<44 {
-                let scale = (low+high)/2
-                if Self.extrema(from:from,velocity:speed*scale).maximum <= upper { low = scale }
-                else { high = scale }
-            }
-            speed *= low
-        }
-        // The epsilon is in scale-offset units, matching the accepted rebound.
-        let sourceDuration = min(0.35,max(0.12,Self.spring.settlingDuration(target:-0.08*from,
-                             initialVelocity:0.08*speed,epsilon:0.0001)))
-        // Measure the moving curve, not an idle tail after an already-fast
-        // return. Locate the dominant excursion and its first 95% return.
-        let samples = 512
-        let offsets = (0...samples).map { index in
-            from+Self.spring.value(target:-from,initialVelocity:speed,
-                                   time:sourceDuration*Double(index)/Double(samples))
-        }
-        let side = from < 0 || (from == 0 && speed < 0) ? -1.0 : 1.0
-        let peak = offsets.indices.max { side*offsets[$0] < side*offsets[$1] } ?? 0
-        var peakTime = sourceDuration*Double(peak)/Double(samples)
-        if peak > 0 && peak < samples {
-            var low = sourceDuration*Double(peak-1)/Double(samples)
-            var high = sourceDuration*Double(peak+1)/Double(samples)
-            let lowSpeed = Self.spring.velocity(target:-from,initialVelocity:speed,time:low)
-            for _ in 0..<24 {
-                let middle = (low+high)/2
-                let value = Self.spring.velocity(target:-from,initialVelocity:speed,time:middle)
-                if value*lowSpeed > 0 { low = middle } else { high = middle }
-            }
-            peakTime = (low+high)/2
-        }
-        let amplitude = abs(from+Self.spring.value(target:-from,initialVelocity:speed,time:peakTime))
-        let returned = offsets.indices.dropFirst(peak).first { side*offsets[$0] <= amplitude*0.05 } ?? samples
-        var lowTime = sourceDuration*Double(max(peak,returned-1))/Double(samples)
-        var highTime = sourceDuration*Double(returned)/Double(samples)
-        for _ in 0..<24 {
-            let middle = (lowTime+highTime)/2
-            let value = from+Self.spring.value(target:-from,initialVelocity:speed,time:middle)
-            if side*value > amplitude*0.05 { lowTime = middle } else { highTime = middle }
-        }
-        let mainTime = (lowTime+highTime)/2-peakTime
-        timeScale = amplitude < 1e-10 ? 1 : max(1,
-            Self.minimumMainReturnDuration/max(mainTime,1e-9),
-            Self.maximumSpeed(from:from,velocity:speed)/ShelfGesturePlayback.maximumTrackingRate)
-        sourceVelocity = speed
-        self.velocity = speed/timeScale
-        velocityWasBounded = abs(self.velocity-velocity) > 1e-8
-        duration = amplitude < 1e-10 ? 0 : sourceDuration*timeScale
-    }
-
-    private static func maximumSpeed(from: Double, velocity: Double) -> Double {
-        let decay = spring.damping/(2*spring.mass)
-        let squared = spring.stiffness/spring.mass
-        let frequency = sqrt(squared-decay*decay)
-        let sine = -(decay*velocity+squared*from)/frequency
-        let phase = atan2(-(sine*frequency-decay*velocity),-velocity*frequency-decay*sine)
-        var maximum = abs(velocity)
-        for turn in 0...4 {
-            let time = (phase+Double(turn)*Double.pi)/frequency
-            guard time >= 0 else { continue }
-            maximum = max(maximum,abs(spring.velocity(target:-from,initialVelocity:velocity,time:time)))
-        }
-        return maximum
-    }
-
-    private static func extrema(from: Double, velocity: Double) -> (minimum: Double, maximum: Double) {
-        let decay = spring.damping/(2*spring.mass)
-        let naturalSquared = spring.stiffness/spring.mass
-        let frequency = sqrt(naturalSquared-decay*decay)
-        let sine = -(decay*velocity+naturalSquared*from)/frequency
-        var minimum = min(0,from), maximum = max(0,from)
-        // Every stationary point of the actual underdamped spring. Each later
-        // extremum has a smaller envelope, so two periods cover both signs.
-        let phase = atan2(-velocity,sine)
-        for turn in 0...4 {
-            let time = (phase+Double(turn)*Double.pi)/frequency
-            guard time >= 0 else { continue }
-            let value = from+spring.value(target:-from,initialVelocity:velocity,time:time)
-            minimum = min(minimum,value); maximum = max(maximum,value)
-        }
-        return (minimum,maximum)
-    }
-
-    func progress(at time: TimeInterval) -> Double {
-        time >= duration ? 1 : 1+from+Self.spring.value(target:-from,initialVelocity:sourceVelocity,time:time/timeScale)
-    }
-    func speed(at time: TimeInterval) -> Double {
-        time >= duration ? 0 : Self.spring.velocity(target:-from,initialVelocity:sourceVelocity,time:time/timeScale)/timeScale
     }
 }
 

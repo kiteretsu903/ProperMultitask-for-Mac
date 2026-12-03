@@ -3,7 +3,6 @@ import CoreImage
 
 /// Geometry and a fitted acceleration/arrival response shared by compositor motion and intent.
 enum ShelfReveal {
-    static var timingFunction: CAMediaTimingFunction { CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1) }
     // NSWindow rounds its origin and size separately to points. Align both
     // rectangles first so resizing the animation envelope cannot move its top.
     static let shadowInset: CGFloat = 32
@@ -21,9 +20,8 @@ enum ShelfReveal {
                              y: anchor.midY+(destination.midY-anchor.midY)*p)
         return NSRect(x: center.x-size.width/2,y: center.y-size.height/2,width: size.width,height: size.height)
     }
-    enum Style { case expansion, spatial, buttonSpatial, compositorTilt, flatScale, softFocus }
-    // The pre-depth Scale candidate: uniform 2D expansion and the original
-    // cubic-bezier(.16, 1, .3, 1), played by the current compositor pipeline.
+    enum Style { case flatScale, softFocus }
+    // Scale uses uniform 2D expansion with cubic-bezier(.16, 1, .3, 1).
     static let flatDuration: TimeInterval = 0.38
     static func flatProgress(_ fraction: Double, from: Double, to: Double) -> Double {
         let x = min(1,max(0,fraction))
@@ -44,162 +42,6 @@ enum ShelfReveal {
         transform.m41 = rect.minX-final.minX; transform.m42 = rect.minY-final.minY
         return transform
     }
-    // Fit the playback clock to the supplied normal-speed phone reference.
-    // Keep the approved shape/travel tracks on their own phase, so changing
-    // acceleration does not change the contour at a given expansion amount.
-    static let duration: TimeInterval = 0.30
-    private struct MotionCurve {
-        static let times: [Double] = [0,0.05,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1]
-        let values: [Double]
-        let slopes: [Double]
-        init(_ values: [Double], settles: Bool = false) {
-            precondition(values.count == Self.times.count)
-            self.values = values
-            let x = Self.times
-            let secants = (0..<(values.count-1)).map { (values[$0+1]-values[$0])/(x[$0+1]-x[$0]) }
-            var slopes = Array(repeating:0.0,count:values.count)
-            func endpoint(_ first: Int, _ second: Int, _ h0: Double, _ h1: Double) -> Double {
-                let d0 = secants[first], d1 = secants[second]
-                let estimate = ((2*h0+h1)*d0-h0*d1)/(h0+h1)
-                if estimate <= 0 { return 0 }
-                if d0*d1 < 0 { return min(estimate,3*d0) }
-                return estimate
-            }
-            slopes[0] = endpoint(0,1,x[1]-x[0],x[2]-x[1])
-            for i in 1..<(values.count-1) {
-                let before = secants[i-1], after = secants[i]
-                guard before > 0, after > 0 else { continue }
-                let h0 = x[i]-x[i-1], h1 = x[i+1]-x[i]
-                let w0 = 2*h1+h0, w1 = h1+2*h0
-                slopes[i] = (w0+w1)/(w0/before+w1/after)
-            }
-            slopes[values.count-1] = endpoint(secants.count-1,secants.count-2,
-                x[x.count-1]-x[x.count-2],x[x.count-2]-x[x.count-3])
-            if settles { slopes[values.count-1] = 0 }
-            self.slopes = slopes
-        }
-        func value(_ fraction: Double) -> Double {
-            let t = min(1,max(0,fraction))
-            if t == 0 || t == 1 { return t }
-            let x = Self.times
-            var index = 0
-            while index+1 < x.count-1 && t > x[index+1] { index += 1 }
-            let h = x[index+1]-x[index], u = (t-x[index])/h, u2 = u*u, u3 = u2*u
-            let value = (2*u3-3*u2+1)*values[index] +
-                (u3-2*u2+u)*h*slopes[index] +
-                (-2*u3+3*u2)*values[index+1] +
-                (u3-u2)*h*slopes[index+1]
-            return min(1,max(0,value))
-        }
-    }
-    private static let playback = MotionCurve([0.0,0.0204,0.0928,0.3167,0.516,0.7061,0.8353,0.9135,0.9581,0.983,0.994,1.0],settles:true)
-    private static let longSide = MotionCurve([0,0.063,0.162,0.424,0.644,0.790,0.880,0.934,0.964,0.983,0.994,1])
-    private static let shortSide = MotionCurve([0,0.099,0.234,0.549,0.785,0.936,1,1,1,1,1,1])
-    // Optical approximation of the rounded early frames in the supplied iOS
-    // 26 phone clips. Release *relative* roundness as the card grows; a fixed
-    // point-radius bump made the expanding plate become rectangular too soon.
-    // These are fitted design values, not undocumented Apple constants.
-    private static let cornerRelease = MotionCurve([0,0.01,0.045,0.20,0.45,0.70,0.865,0.94,0.98,0.994,0.999,1])
-    private static let longTravel = MotionCurve([0,0.088,0.212,0.487,0.692,0.821,0.898,0.944,0.968,0.986,0.993,1])
-    private static let shortTravel = MotionCurve([0,0.143,0.329,0.685,0.883,0.971,1,1,1,1,1,1])
-    // Compositor keyframes query the inverse thousands of times during one
-    // reveal. Build a small monotone lookup once instead of bisecting for
-    // every layer and every property on the main thread.
-    private static let inverseLongSide = inverseSamples(longSide)
-    private static let inversePlayback = inverseSamples(playback)
-    private static func inverseSamples(_ curve: MotionCurve) -> [Double] {
-        (0...256).map { sample in
-            let p = Double(sample)/256
-            if sample == 0 || sample == 256 { return p }
-            let values = curve.values, times = MotionCurve.times
-            var index = 0
-            while index+1 < values.count-1 && p > values[index+1] { index += 1 }
-            var low = times[index], high = times[index+1]
-            for _ in 0..<12 {
-                let middle = (low+high)/2
-                if curve.value(middle) < p { low = middle } else { high = middle }
-            }
-            return (low+high)/2
-        }
-    }
-    private static func time(for progress: Double) -> Double { inverse(progress,using:inverseLongSide) }
-    private static func playbackTime(for progress: Double) -> Double { inverse(progress,using:inversePlayback) }
-    private static func inverse(_ progress: Double, using samples: [Double]) -> Double {
-        let p = min(1,max(0,progress))
-        if p == 0 || p == 1 { return p }
-        let position = p*256, index = min(255,Int(position)), fraction = position-Double(index)
-        return samples[index]*(1-fraction)+samples[index+1]*fraction
-    }
-    static func motionProgress(_ fraction: Double, from: Double, to: Double) -> Double {
-        let t = min(1,max(0,fraction))
-        return playback.value(playbackTime(for:from)+(playbackTime(for:to)-playbackTime(for:from))*t)
-    }
-    static func motionDuration(from: Double, to: Double) -> TimeInterval {
-        abs(playbackTime(for:to)-playbackTime(for:from))*duration
-    }
-    static func spatialTransform(progress: Double, size: NSSize, foreground: Bool) -> CATransform3D {
-        let remaining = 1-min(1,max(0,progress))
-        guard remaining > 0 else { return CATransform3DIdentity }
-        let cx = size.width/2, cy = size.height/2
-        var perspective = CATransform3DIdentity; perspective.m34 = -1/1100
-        let angle = (foreground ? 1.5 : 2.4)*Double.pi/180*remaining
-        let depth = (foreground ? 64.0 : 96.0)*remaining
-        var pose = CATransform3DRotate(perspective,angle,1,0,0)
-        pose = CATransform3DTranslate(pose,0,8*remaining,-depth)
-        // Conjugate around the optical center without changing AppKit's anchor
-        // or hit-test geometry. At rest the complete transform is identity.
-        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-cx,-cy,0),pose),CATransform3DMakeTranslation(cx,cy,0))
-    }
-    static func buttonTransform(progress: Double, size: NSSize, seed: NSRect, final: NSRect, foreground: Bool) -> CATransform3D {
-        let p = min(1,max(0,progress))
-        guard p < 1 else { return CATransform3DIdentity }
-        // Progress has already passed through the damped response. Keep travel,
-        // scale, depth and focus on that one clock; easing twice makes the panel
-        // jump to almost full size before its contents have become visible.
-        let travel = p
-        let scale = min(1,seed.width/max(1,size.width))
-        let s = scale+(1-scale)*travel
-        let dx = (seed.midX-final.midX)*(1-travel)
-        let dy = (seed.midY-final.midY)*(1-travel)
-        var placement = CATransform3DMakeScale(s,s,1)
-        placement.m41 = size.width*(1-s)/2+dx
-        placement.m42 = size.height*(1-s)/2+dy
-        return CATransform3DConcat(spatialTransform(progress:p,size:size,foreground:foreground),placement)
-    }
-    static func tiltedButtonTransform(progress: Double, size: NSSize, seed: NSRect, final: NSRect,
-                                      flattenContent: Bool = false) -> CATransform3D {
-        let p = min(1,max(0,progress)), remaining = 1-p
-        guard remaining > 0 else { return CATransform3DIdentity }
-        let direction = min(1,max(-1,(seed.midX-final.midX)/max(1,size.width/2)))
-        var pose = CATransform3DIdentity
-        // The reference's center travels on separate horizontal and vertical
-        // tracks. Match those without changing the cached content's geometry.
-        let tilt = 1-p*p*p*p
-        let time = Self.time(for:p)
-        let landscape = size.width >= size.height
-        let travelX = (landscape ? longTravel : shortTravel).value(time)
-        let travelY = (landscape ? shortTravel : longTravel).value(time)
-        pose.m34 = -1/max(1100,size.width*1.15)
-        pose = CATransform3DRotate(pose,-11*Double.pi/180*tilt,1,0,0)
-        pose = CATransform3DRotate(pose,3*Double.pi/180*direction*tilt,0,1,0)
-        pose = CATransform3DTranslate(pose,0,0,-80*remaining)
-        let cx = size.width/2, cy = size.height/2
-        pose = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-cx,-cy,0),pose),CATransform3DMakeTranslation(cx,cy,0))
-        // The cached canvas is one plane. Give its contents the same visible
-        // width and height as the outer contour instead of enlarging them
-        // uniformly and clipping the overflowing icons at the mask edge.
-        let shape = outline(progress:p,size:size,seed:seed)
-        let scaleX = flattenContent ? shape.rect.width*shape.scale/max(1,size.width) : shape.scale
-        let scaleY = flattenContent ? shape.rect.height*shape.scale/max(1,size.height) : shape.scale
-        var placement = CATransform3DMakeScale(scaleX,scaleY,1)
-        placement.m41 = cx*(1-scaleX)+(seed.midX-final.midX)*(1-travelX)
-        placement.m42 = cy*(1-scaleY)+(seed.midY-final.midY)*(1-travelY)
-        return CATransform3DConcat(pose,placement)
-    }
-    static func spatialOpacity(_ progress: Double, foreground: Bool) -> Double {
-        let t = min(1,max(0,(progress-(foreground ? 0.10 : 0))/(foreground ? 0.90 : 0.82)))
-        return t*t*(3-2*t)
-    }
     // Monotonic fitted response. No overshoot or terminal bounce;
     // sampled by Core Animation, never by a per-frame AppKit layout timer.
     static func ease(_ fraction: Double) -> Double {
@@ -216,61 +58,6 @@ enum ShelfReveal {
         let u = (low+high)/2
         return u*u*(3-2*u)
     }
-    struct Outline {
-        var rect: CGRect
-        var radius: CGFloat
-        var scale: CGFloat
-    }
-    static func outline(progress: Double, size: NSSize, seed: NSRect) -> Outline {
-        let p = min(1,max(0,progress))
-        let side = min(max(1,seed.width),min(size.width,size.height))
-        // Start at the square button; the shorter dimension reaches full size
-        // first, as it does in the reference. No overshoot at the destination.
-        let shorter = shortSide.value(Self.time(for:p))
-        let width = side+(size.width-side)*(size.width < size.height ? shorter : p)
-        let height = side+(size.height-side)*(size.height < size.width ? shorter : p)
-        let scale = max(width/max(1,size.width),height/max(1,size.height))
-        let rect = CGRect(x:(size.width-width/scale)/2,y:(size.height-height/scale)/2,width:width/scale,height:height/scale)
-        let release = cornerRelease.value(Self.time(for:p))
-        let finalFraction = min(0.5,18/min(size.width,size.height))
-        let roundness = 0.28*(1-release)+finalFraction*release
-        let radius = min(width,height)*roundness/scale
-        return Outline(rect:rect,radius:min(radius,min(rect.width,rect.height)/2),scale:scale)
-    }
-    static func maskTransform(progress: Double, size: NSSize, seed: NSRect, final: NSRect) -> CATransform3D {
-        let rect = outline(progress:progress,size:size,seed:seed).rect
-        return CATransform3DConcat(CATransform3DMakeTranslation(rect.minX,rect.minY,0),
-            tiltedButtonTransform(progress:progress,size:size,seed:seed,final:final))
-    }
-    static func shadowTransform(progress: Double, size: NSSize, seed: NSRect, final: NSRect) -> CATransform3D {
-        let rect = outline(progress:progress,size:size,seed:seed).rect
-        let t = tiltedButtonTransform(progress:progress,size:size,seed:seed,final:final)
-        let corners = [CGPoint(x:rect.minX,y:rect.minY),CGPoint(x:rect.maxX,y:rect.minY),CGPoint(x:rect.minX,y:rect.maxY),CGPoint(x:rect.maxX,y:rect.maxY)]
-        let points = corners.map { p -> CGPoint in
-            let w = p.x*t.m14+p.y*t.m24+t.m44
-            return CGPoint(x:(p.x*t.m11+p.y*t.m21+t.m41)/w,y:(p.x*t.m12+p.y*t.m22+t.m42)/w)
-        }
-        let x = points.map(\.x), y = points.map(\.y)
-        var pose = CATransform3DMakeScale((x.max()!-x.min()!)/size.width,(y.max()!-y.min()!)/size.height,1)
-        pose.m41 = x.min()!; pose.m42 = y.min()!
-        return pose
-    }
-    static func cardOpacity(_ progress: Double) -> Double {
-        // Show the acceleration, not just its already-expanded tail.
-        let p = min(1,max(0,progress/0.18))
-        return p*p*(3-2*p)
-    }
-    static func stagedContentOpacity(_ progress: Double) -> Double {
-        // Let the plate establish its depth before the grid becomes legible.
-        // The same progress function plays backwards on dismissal.
-        let t = min(1,max(0,(progress-0.52)/0.43))
-        return t*t*(3-2*t)
-    }
-    static func contentScale(_ progress: Double) -> Double { 0.96+0.04*progress }
-    static func contentOpacity(_ progress: Double) -> Double {
-        let t = min(1,max(0,(progress-0.45)/0.55))
-        return t*t*(3-2*t)
-    }
 
 }
 
@@ -283,12 +70,11 @@ enum ShelfReveal {
     // texture every frame. It is removed before native hit testing resumes.
     private let clipView = ShelfRevealClipView()
     // Keep native backdrop and cached artwork in one flat local stacking order.
-    // Only this common parent receives perspective; separate native backing
-    // planes can otherwise intersect despite identical sibling transforms.
+    // Scale moves this common parent without changing native control geometry.
     private let motionView = ShelfRevealClipView()
     let outlineMask = CALayer()
     private var shadowRasterization: (enabled: Bool, scale: CGFloat)?
-    var revealStyle: ShelfReveal.Style = .compositorTilt
+    var revealStyle: ShelfReveal.Style = .flatScale
     private var rasterizedSurface: (layer: CALayer, enabled: Bool, scale: CGFloat)?
     private var savedFocusFilters: [Any]?
     private var savedFocusUsesCI = false
@@ -296,7 +82,7 @@ enum ShelfReveal {
     static let focusPath = "filters.shelfRevealFocus.inputRadius"
     var logicalSize: NSSize
     private var revealPlate: MaterialSurface?
-    var keepsFlatSurface: Bool { (revealStyle == .flatScale || revealStyle == .softFocus) && revealPlate != nil }
+    var keepsFlatSurface: Bool { revealPlate != nil }
     var softFocusMotion = ShelfSoftFocusMotion(from:0,to:1,velocity:0)
     // Keep the very same live blur and cached shadow through the final frame.
     // Only release artwork rasterization so native controls can resume drawing.
@@ -410,10 +196,6 @@ enum ShelfReveal {
         setHeaderVisible(false,duration:fade)
         // The header leads slightly, but continues fading while the plate moves.
         return min(0.02/max(1,speed),fade)
-    }
-    func revealHeader(over duration: TimeInterval) {
-        let fade = min(duration,max(0.06,duration*0.28))
-        setHeaderVisible(true,duration:fade,delay:duration-fade)
     }
     private func updateShadowShape() {
         softShadow.bounds = NSRect(origin:.zero,size:logicalSize)
@@ -552,102 +334,37 @@ enum ShelfReveal {
     }
     func animate(from source: NSRect, to target: NSRect, fromOpacity: Double, toOpacity: Double,
                  duration: TimeInterval, destination: NSRect? = nil, origin seedOrigin: NSRect? = nil, reduced: Bool = false, delay: TimeInterval = 0) {
-        if (revealStyle == .compositorTilt || revealStyle == .flatScale || revealStyle == .softFocus), !reduced {
+        if !reduced {
             animateCompositor(fromProgress:fromOpacity,toProgress:toOpacity,duration:duration,final:destination ?? target,
                               seed:seedOrigin ?? (fromOpacity < toOpacity ? source : target),delay:delay)
-            return
-        }
-        if revealStyle != .expansion, !reduced {
-            animateSpatial(fromProgress:fromOpacity,toProgress:toOpacity,duration:duration,final:destination ?? target,seed:seedOrigin ?? (fromOpacity < toOpacity ? source : target),delay:delay)
             return
         }
         cancelDeparture()
         let final = destination ?? target
         guard let layer = canvas.layer else { return }
-        // Read presentation values before touching model values, including on a
-        // rapid reverse. Keep the same animation envelope until the final handoff.
         let previous = isRevealing ? layer.presentation() : nil
-        let platePrevious = revealPlate?.layer?.presentation()
         let shadowPrevious = isRevealing ? softShadow.presentation() : nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        canvas.frame = NSRect(origin: .zero,size: logicalSize)
+        canvas.frame = NSRect(origin:.zero,size:logicalSize)
         canvas.layoutSubtreeIfNeeded()
-        layer.anchorPoint = .zero
-        let fromScale = reduced ? 1 : ShelfReveal.contentScale(fromOpacity)
-        let toScale = reduced ? 1 : ShelfReveal.contentScale(toOpacity)
-        func origin(_ scale: Double) -> NSPoint {
-            NSPoint(x:final.minX+logicalSize.width*(1-scale)/2,
-                    y:final.minY+logicalSize.height*(1-scale)/2)
-        }
-        let startPosition = previous?.position ?? origin(fromScale)
-        let startScale = (previous?.value(forKeyPath:"transform.scale") as? Double) ?? fromScale
-        let startOpacity = Double(previous?.opacity ?? Float(reduced ? fromOpacity : ShelfReveal.contentOpacity(fromOpacity)))
-        layer.position = origin(toScale)
-        layer.setAffineTransform(CGAffineTransform(scaleX:toScale,y:toScale))
-        layer.opacity = Float(reduced ? toOpacity : ShelfReveal.contentOpacity(toOpacity))
-        let fadeStart = ShelfReveal.contentOpacity(fromOpacity)
-        let fadeEnd = ShelfReveal.contentOpacity(toOpacity)
-        let contentFade: (Double) -> Double = { p in
-            guard !reduced, abs(fadeEnd-fadeStart) > 0.0001 else { return p }
-            return (ShelfReveal.contentOpacity(fromOpacity+(toOpacity-fromOpacity)*p)-fadeStart)/(fadeEnd-fadeStart)
-        }
-        let content = [motion("position",from:startPosition,to:layer.position,duration:duration),
-                       motion("transform.scale",from:startScale,to:toScale,duration:duration),
-                       motion("opacity",from:startOpacity,to:Double(layer.opacity),duration:duration,progress:contentFade)]
+        layer.anchorPoint = .zero; layer.position = final.origin
+        layer.setAffineTransform(.identity)
+        layer.opacity = Float(toOpacity)
+        let content = [motion("position",from:final.origin,to:final.origin,duration:duration),
+                       motion("transform.scale",from:1.0,to:1.0,duration:duration),
+                       motion("opacity",from:Double(previous?.opacity ?? Float(fromOpacity)),to:toOpacity,duration:duration)]
         layer.add(group(content,duration:duration,delay:delay),forKey:"shelf-reveal")
-        updateShadowShape()
-        let shadowPosition = shadowPrevious?.position ?? source.origin
-        let shadowScale = (shadowPrevious?.value(forKeyPath:"transform.scale") as? NSNumber)?.doubleValue ?? Double(source.width/logicalSize.width)
-        let shadowOpacity = shadowPrevious?.opacity ?? Float(fromOpacity)
-        softShadow.position = target.origin
-        softShadow.setAffineTransform(CGAffineTransform(scaleX:target.width/logicalSize.width,y:target.height/logicalSize.height))
-        softShadow.opacity = Float(toOpacity)
-        softShadow.add(group([motion("position",from:shadowPosition,to:target.origin,duration:duration),
-                              motion("transform.scale",from:shadowScale,to:Double(target.width/logicalSize.width),duration:duration),
-                              motion("opacity",from:Double(shadowOpacity),to:toOpacity,duration:duration)],duration:duration,delay:delay),forKey:"shelf-reveal")
-        if !reduced {
-            if revealPlate == nil {
-                savedBorder = layer.borderWidth; savedBackground = layer.backgroundColor
-                savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
-                let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-                plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
-                plate.material = canvas.material.material
-                plate.renderingMode = canvas.material.renderingMode
-                plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
-                plate.setShape(radius:18)
-                plate.layer?.cornerRadius = 18; plate.layer?.cornerCurve = .continuous
-                plate.layer?.borderWidth = 0; plate.layer?.zPosition = -0.5
-                addSubview(plate,positioned:.below,relativeTo:canvas); revealPlate = plate
-            }
-            layer.borderWidth = 0; layer.backgroundColor = NSColor.clear.cgColor
-            canvas.material.wantsLayer = true; canvas.material.layer?.opacity = 0
-            if let plate = revealPlate?.layer {
-                let seed = source.width/logicalSize.width, end = target.width/logicalSize.width
-                let position = platePrevious?.position ?? source.origin
-                let scale = (platePrevious?.value(forKeyPath:"transform.scale") as? Double) ?? seed
-                let opacity = Double(platePrevious?.opacity ?? Float(fromOpacity))
-                plate.anchorPoint = .zero; plate.position = target.origin
-                plate.setAffineTransform(CGAffineTransform(scaleX:end,y:end)); plate.opacity = Float(toOpacity)
-                plate.add(group([motion("position",from:position,to:target.origin,duration:duration),
-                                 motion("transform.scale",from:scale,to:end,duration:duration),
-                                 motion("opacity",from:opacity,to:toOpacity,duration:duration)],duration:duration,delay:delay),forKey:"shelf-reveal")
-            }
-            // Fade complete icons in as the plate grows. A moving hard mask
-            // slices them along a visible rectangular edge during the reveal.
-
-        }
+        updateShadowShape(); softShadow.position = final.origin
+        softShadow.setAffineTransform(.identity); softShadow.opacity = Float(toOpacity)
+        softShadow.add(group([motion("position",from:final.origin,to:final.origin,duration:duration),
+                              motion("transform.scale",from:1.0,to:1.0,duration:duration),
+                              motion("opacity",from:Double(shadowPrevious?.opacity ?? Float(fromOpacity)),to:toOpacity,duration:duration)],duration:duration,delay:delay),forKey:"shelf-reveal")
         CATransaction.commit()
     }
     private func animateCompositor(fromProgress: Double, toProgress: Double, duration: TimeInterval, final: NSRect, seed: NSRect, delay: TimeInterval) {
         cancelDeparture()
-        let flat = revealStyle == .flatScale
         func progress(_ time: Double) -> Double {
-            flat ? ShelfReveal.flatProgress(time,from:fromProgress,to:toProgress)
-                 : ShelfReveal.motionProgress(time,from:fromProgress,to:toProgress)
-        }
-        func outline(_ p: Double) -> ShelfReveal.Outline {
-            flat ? ShelfReveal.Outline(rect:NSRect(origin:.zero,size:logicalSize),radius:18,scale:1)
-                 : ShelfReveal.outline(progress:p,size:logicalSize,seed:seed)
+            ShelfReveal.flatProgress(time,from:fromProgress,to:toProgress)
         }
         guard let content = canvas.layer, let motionPlane = motionView.layer else { return }
         let previous = isRevealing ? content.presentation() : nil
@@ -683,8 +400,8 @@ enum ShelfReveal {
             // curved edge so the settled corner includes the system highlight.
             plate.setShape(radius:canvas.usesLiquidGlass || revealStyle == .softFocus ? 18 : 0)
             plate.layer?.shouldRasterize = false
-            // These siblings stay flat; their common parent owns perspective.
-            // The native backdrop must remain behind the cached artwork.
+            // The native backdrop stays behind the artwork while their common
+            // parent carries the flat Scale transform.
             plate.layer?.zPosition = -1
             motionView.addSubview(plate,positioned:.below,relativeTo:canvas)
             revealPlate = plate
@@ -719,11 +436,9 @@ enum ShelfReveal {
             CATransaction.commit()
             return
         }
-        outlineMask.anchorPoint = .zero; clipView.layer?.mask = flat && canvas.usesLiquidGlass ? nil : outlineMask
+        outlineMask.anchorPoint = .zero; clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
         let times = (0...90).map { Double($0)/90 }
         let fields: [WritableKeyPath<CATransform3D,CGFloat>] = [\.m11,\.m12,\.m13,\.m14,\.m21,\.m22,\.m23,\.m24,\.m31,\.m32,\.m33,\.m34,\.m41,\.m42,\.m43,\.m44]
-        let initialOutline = outline(fromProgress)
-        let endOutline = outline(toProgress)
         let plateLayer = revealPlate?.layer
         for (layer,old) in [(Optional(motionPlane),previousMotion),(plateLayer,previousPlate),(content,previous),(softShadow,previousShadow),(Optional(outlineMask),previousMask)] {
             guard let layer else { continue }
@@ -732,17 +447,10 @@ enum ShelfReveal {
             let isContainer = layer === motionPlane || layer === outlineMask
             func opacity(_ p: Double) -> Double {
                 if isContainer { return 1 }
-                if flat { return p }
-                return isContent ? ShelfReveal.stagedContentOpacity(p) : ShelfReveal.cardOpacity(p)
+                return p
             }
             func transform(_ p: Double) -> CATransform3D {
-                if flat { return ShelfReveal.flatTransform(progress:p,size:logicalSize,seed:seed,final:final) }
-                if layer === outlineMask { return ShelfReveal.maskTransform(progress:p,size:logicalSize,seed:seed,final:final) }
-                // A cached, planar shadow stays behind the nested content. It
-                // follows the projected envelope without re-blurring a new path.
-                if layer === softShadow { return ShelfReveal.shadowTransform(progress:p,size:logicalSize,seed:seed,final:final) }
-                return ShelfReveal.tiltedButtonTransform(progress:p,size:logicalSize,seed:seed,final:final,
-                                                         flattenContent:true)
+                ShelfReveal.flatTransform(progress:p,size:logicalSize,seed:seed,final:final)
             }
             let initial = transform(fromProgress), end = transform(toProgress)
             let start = old?.transform ?? initial
@@ -766,22 +474,21 @@ enum ShelfReveal {
             if layer === outlineMask {
                 // Rounded bounds are a compositor primitive. Animating a
                 // CAShapeLayer path here was much more expensive on 60 Hz.
-                let initialBounds = CGRect(origin:.zero,size:initialOutline.rect.size)
+                let initialBounds = CGRect(origin:.zero,size:logicalSize)
                 let startBounds = old?.bounds ?? initialBounds
-                let startRadius = old?.cornerRadius ?? initialOutline.radius
-                layer.bounds = CGRect(origin:.zero,size:endOutline.rect.size)
-                layer.cornerRadius = endOutline.radius
+                let startRadius = old?.cornerRadius ?? 18
+                layer.bounds = initialBounds
+                layer.cornerRadius = 18
                 for key in ["bounds","cornerRadius"] {
                     let animation = CAKeyframeAnimation(keyPath:key)
                     animation.keyTimes = trajectory.keyTimes
                     animation.values = times.map { time -> Any in
                         let p = progress(time)
                         let q = abs(toProgress-fromProgress) > 0.0001 ? (p-fromProgress)/(toProgress-fromProgress) : time
-                        let outline = outline(p)
-                        if key == "cornerRadius" { return outline.radius+(startRadius-initialOutline.radius)*(1-q) }
+                        if key == "cornerRadius" { return 18+(startRadius-18)*(1-q) }
                         return NSValue(rect:CGRect(x:0,y:0,
-                            width:outline.rect.width+(startBounds.width-initialBounds.width)*(1-q),
-                            height:outline.rect.height+(startBounds.height-initialBounds.height)*(1-q)))
+                            width:logicalSize.width+(startBounds.width-logicalSize.width)*(1-q),
+                            height:logicalSize.height+(startBounds.height-logicalSize.height)*(1-q)))
                     }
                     animation.duration = duration; animation.calculationMode = .linear
                     animations.append(animation)
@@ -878,120 +585,7 @@ enum ShelfReveal {
             ],duration:duration),forKey:"shelf-reveal")
         }
     }
-    private func animateSpatial(fromProgress: Double, toProgress: Double, duration: TimeInterval, final: NSRect, seed: NSRect, delay: TimeInterval) {
-        cancelDeparture()
-        guard let content = canvas.layer else { return }
-        let contentPrevious = isRevealing ? content.presentation() : nil
-        let platePrevious = revealPlate?.layer?.presentation()
-        let shadowPrevious = isRevealing ? softShadow.presentation() : nil
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        canvas.frame = NSRect(origin:.zero,size:logicalSize); canvas.layoutSubtreeIfNeeded()
-        if revealPlate == nil {
-            savedBorder = content.borderWidth; savedBackground = content.backgroundColor
-            savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
-            let plate = MaterialSurface(frame:NSRect(origin:.zero,size:logicalSize))
-            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
-            plate.material = canvas.material.material
-            plate.tintColor = canvas.material.isHidden ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor) : canvas.material.tintColor
-            plate.renderingMode = canvas.material.renderingMode
-            plate.setShape(radius:18)
-            plate.layer?.cornerRadius = 18; plate.layer?.cornerCurve = .continuous
-            plate.layer?.borderWidth = 0; plate.layer?.zPosition = -0.5
-            addSubview(plate,positioned:.below,relativeTo:canvas); revealPlate = plate
-        }
-        content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
-        canvas.material.wantsLayer = true; canvas.material.layer?.opacity = 0
-        if !focusInstalled, let filter = CIFilter(name:"CIGaussianBlur") {
-            savedFocusFilters = content.filters; savedFocusUsesCI = canvas.layerUsesCoreImageFilters
-            filter.name = "shelfRevealFocus"; filter.setValue(0,forKey:kCIInputRadiusKey)
-            canvas.layerUsesCoreImageFilters = true
-            content.filters = (content.filters ?? [])+[filter]; focusInstalled = true
-        }
-        func pose(_ layer: CALayer, previous: CALayer?, foreground: Bool) -> [CAAnimation] {
-            func transform(_ p: Double) -> CATransform3D {
-                if revealStyle == .buttonSpatial {
-                    return ShelfReveal.buttonTransform(progress:p,size:logicalSize,seed:seed,final:final,foreground:foreground)
-                }
-                return ShelfReveal.spatialTransform(progress:p,size:logicalSize,foreground:foreground)
-            }
-            func opacity(_ p: Double) -> Double {
-                // Match the original spatial reveal's continuous fade so motion
-                // is visible from the beginning, without a late opacity surge.
-                if revealStyle == .buttonSpatial { return min(1,max(0,p)) }
-                return ShelfReveal.spatialOpacity(p,foreground:foreground)
-            }
-            let nominalStart = transform(fromProgress)
-            let start = previous?.transform ?? nominalStart
-            let end = transform(toProgress)
-            let startOpacity = Double(previous?.opacity ?? Float(opacity(fromProgress)))
-            let endOpacity = opacity(toProgress)
-            layer.anchorPoint = .zero; layer.position = final.origin
-            layer.transform = end; layer.opacity = Float(endOpacity)
-            if revealStyle != .buttonSpatial {
-                return [motion("transform",from:NSValue(caTransform3D:start),to:NSValue(caTransform3D:end),duration:duration),
-                        motion("opacity",from:startOpacity,to:endOpacity,duration:duration)]
-            }
-            let times = (0...90).map { Double($0)/90 }
-            let trajectory = CAKeyframeAnimation(keyPath:"transform")
-            trajectory.keyTimes = times.map { NSNumber(value:$0) }
-            trajectory.values = times.map { time in
-                let q = ShelfReveal.ease(time)
-                var value = transform(fromProgress+(toProgress-fromProgress)*q)
-                // Interrupted transitions begin at the live compositor pose.
-                // Fade the deviation from the canonical path to zero at rest.
-                let fields: [WritableKeyPath<CATransform3D,CGFloat>] = [\.m11,\.m12,\.m13,\.m14,\.m21,\.m22,\.m23,\.m24,\.m31,\.m32,\.m33,\.m34,\.m41,\.m42,\.m43,\.m44]
-                for field in fields { value[keyPath:field] += (start[keyPath:field]-nominalStart[keyPath:field])*(1-q) }
-                return NSValue(caTransform3D:value)
-            }
-            trajectory.duration = duration; trajectory.calculationMode = .linear
-            let fade = CAKeyframeAnimation(keyPath:"opacity")
-            fade.keyTimes = trajectory.keyTimes
-            fade.values = times.map { time in
-                let q = ShelfReveal.ease(time)
-                return opacity(fromProgress+(toProgress-fromProgress)*q)+(startOpacity-opacity(fromProgress))*(1-q)
-            }
-            fade.duration = duration; fade.calculationMode = .linear
-            return [trajectory,fade]
-        }
-        var contentMotions = pose(content,previous:contentPrevious,foreground:true)
-        if focusInstalled {
-            let start = (contentPrevious?.value(forKeyPath:Self.focusPath) as? NSNumber)?.doubleValue ?? 9*(1-fromProgress)
-            let end = 9*(1-toProgress)
-            content.setValue(end,forKeyPath:Self.focusPath)
-            contentMotions.append(motion(Self.focusPath,from:start,to:end,duration:duration))
-        }
-        content.add(group(contentMotions,duration:duration,delay:delay),forKey:"shelf-reveal")
-        updateShadowShape()
-        softShadow.add(group(pose(softShadow,previous:shadowPrevious,foreground:false),duration:duration,delay:delay),forKey:"shelf-reveal")
-        if let plate = revealPlate?.layer {
-            plate.add(group(pose(plate,previous:platePrevious,foreground:false),duration:duration,delay:delay),forKey:"shelf-reveal")
-            // Feather the plate itself while it approaches. The app grid remains
-            // unmasked, avoiding the rectangular slicing seen in earlier reveals.
-            if plate.mask == nil {
-                let horizontal = CAGradientLayer(), vertical = CAGradientLayer()
-                horizontal.mask = vertical; plate.mask = horizontal
-                for (mask,axis) in [(horizontal,true),(vertical,false)] {
-                    mask.frame = NSRect(origin:.zero,size:logicalSize)
-                    mask.colors = [NSColor.clear.cgColor,NSColor.white.cgColor,NSColor.white.cgColor,NSColor.clear.cgColor]
-                    mask.startPoint = axis ? CGPoint(x:0,y:0.5) : CGPoint(x:0.5,y:0)
-                    mask.endPoint = axis ? CGPoint(x:1,y:0.5) : CGPoint(x:0.5,y:1)
-                }
-            }
-            if let horizontal = plate.mask as? CAGradientLayer, let vertical = horizontal.mask as? CAGradientLayer {
-                for (mask,extent) in [(horizontal,logicalSize.width),(vertical,logicalSize.height)] {
-                    func stops(_ p: Double) -> [NSNumber] {
-                        let width = 12*pow(1-min(1,max(0,p)),2)/max(1,extent)
-                        return [0,NSNumber(value:width),NSNumber(value:1-width),1]
-                    }
-                    let start = (mask.presentation() as? CAGradientLayer)?.locations ?? stops(fromProgress)
-                    mask.locations = stops(toProgress)
-                    mask.add(group([motion("locations",from:start,to:stops(toProgress),duration:duration)],duration:duration,delay:delay),forKey:"shelf-reveal")
-                }
-            }
-        }
-        CATransaction.commit()
-    }
-    private func motion(_ path: String, from: Any, to: Any, duration: TimeInterval, progress: ((Double) -> Double)? = nil) -> CAKeyframeAnimation {
+    private func motion(_ path: String, from: Any, to: Any, duration: TimeInterval) -> CAKeyframeAnimation {
         // Basic property interpolation with spring-shaped key times keeps all
         // channels synchronized, including rounded bounds and interrupted poses.
         let animation = CAKeyframeAnimation(keyPath:path)
@@ -1000,40 +594,12 @@ enum ShelfReveal {
         animation.keyTimes = times.map { NSNumber(value:$0) }
         func interpolate(_ p: Double) -> Any {
             if let a = from as? NSNumber, let b = to as? NSNumber { return a.doubleValue+(b.doubleValue-a.doubleValue)*p }
-            if let a = from as? [NSNumber], let b = to as? [NSNumber] {
-                return zip(a,b).map { NSNumber(value:$0.doubleValue+($1.doubleValue-$0.doubleValue)*p) }
-            }
-            if path == "transform", let a = from as? NSValue, let b = to as? NSValue {
-                let a = a.caTransform3DValue, b = b.caTransform3DValue
-                var t = CATransform3DIdentity
-                t.m11 = a.m11+(b.m11-a.m11)*p
-                t.m12 = a.m12+(b.m12-a.m12)*p
-                t.m13 = a.m13+(b.m13-a.m13)*p
-                t.m14 = a.m14+(b.m14-a.m14)*p
-                t.m21 = a.m21+(b.m21-a.m21)*p
-                t.m22 = a.m22+(b.m22-a.m22)*p
-                t.m23 = a.m23+(b.m23-a.m23)*p
-                t.m24 = a.m24+(b.m24-a.m24)*p
-                t.m31 = a.m31+(b.m31-a.m31)*p
-                t.m32 = a.m32+(b.m32-a.m32)*p
-                t.m33 = a.m33+(b.m33-a.m33)*p
-                t.m34 = a.m34+(b.m34-a.m34)*p
-                t.m41 = a.m41+(b.m41-a.m41)*p
-                t.m42 = a.m42+(b.m42-a.m42)*p
-                t.m43 = a.m43+(b.m43-a.m43)*p
-                t.m44 = a.m44+(b.m44-a.m44)*p
-                return NSValue(caTransform3D:t)
-            }
             if let a = from as? CGPoint, let b = to as? CGPoint {
                 return NSValue(point:NSPoint(x:a.x+(b.x-a.x)*p,y:a.y+(b.y-a.y)*p))
             }
-            if let a = from as? CGRect, let b = to as? CGRect {
-                return NSValue(rect:NSRect(x:a.minX+(b.minX-a.minX)*p,y:a.minY+(b.minY-a.minY)*p,
-                                          width:a.width+(b.width-a.width)*p,height:a.height+(b.height-a.height)*p))
-            }
             preconditionFailure("Unsupported reveal property: \(path)")
         }
-        animation.values = times.map { interpolate(progress?(ShelfReveal.ease($0)) ?? ShelfReveal.ease($0)) }
+        animation.values = times.map { interpolate(ShelfReveal.ease($0)) }
         animation.duration = duration; animation.calculationMode = .linear
         return animation
     }

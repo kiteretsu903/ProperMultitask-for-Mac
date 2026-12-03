@@ -22,7 +22,6 @@ struct ShelfPinchSnapshot: Equatable, Sendable {
     var token: UInt = 0
     var direction: ShelfPinchDirection?
     var ownsGesture = false
-    var trigger: ShelfPinchDirection?
     var amount = 0.0
     var velocity = 0.0
     var phase: Phase = .tracking
@@ -134,7 +133,6 @@ struct ShelfPinchRecognizer {
     private var center = (x:0.0,y:0.0)
     private var radius = 0.0
     private var blocked = false
-    private var fired = false
     private var visibleAtStart = false
     private var inwardAtStart = true
     private var outwardAtStart = true
@@ -160,7 +158,6 @@ struct ShelfPinchRecognizer {
         if devices.isEmpty { reset() }
     }
     mutating func receive(device: UInt, contacts: [ShelfPinchContact], time: Double, visible: Bool, inwardAllowed: Bool = true, outwardAllowed: Bool = true) -> ShelfPinchSnapshot {
-        snapshot.trigger = nil
         if contacts.isEmpty, devices[device] == nil, hasContacts { return snapshot }
         if devices.isEmpty, !contacts.isEmpty {
             visibleAtStart = visible; inwardAtStart = inwardAllowed; outwardAtStart = outwardAllowed
@@ -246,10 +243,6 @@ struct ShelfPinchRecognizer {
             }
             if snapshot.ownsGesture, snapshot.amount >= ShelfPinchSnapshot.commitAmount {
                 confirmedPinch = true
-            }
-            if !fired, (direction == .inward ? -change : change) >= 0.20, abs(spread-radius) >= 0.025 {
-                fired = true
-                if snapshot.ownsGesture { snapshot.trigger = direction }
             }
         }
         return snapshot

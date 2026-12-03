@@ -16,7 +16,6 @@ typealias ShelfPinchFirstDisplayInput = (pose: ShelfPinchSnapshot, history: Shel
 
 protocol ShelfTrackpadInputProviding: AnyObject {
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get set }
-    var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)? { get set }
     var deviceCount: Int { get }
     func start() -> Bool
     func stop()
@@ -86,7 +85,6 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     private var devices: [UnsafeMutableRawPointer] = []
     private var api: ShelfMultitouchAPI?
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)?
-    var action: (@Sendable (ShelfPinchDirection,UInt) -> Void)?
     init(acceptingFrames: Bool = false) { accepting = acceptingFrames }
     var deviceCount: Int { devices.count } // Main-thread lifecycle only.
     func start() -> Bool {
@@ -204,7 +202,7 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         let token = generation; state.token = token
         var progress = state
         if !recognizer.hasContacts, previous.direction != nil {
-            progress = previous; progress.token = token; progress.trigger = nil; progress.phase = .ended
+            progress = previous; progress.token = token; progress.phase = .ended
         }
         else if recognizer.isBlocked, previous.phase == .tracking, previous.direction != nil {
             progress = previous; progress.token = priorToken; progress.phase = .cancelled
@@ -227,10 +225,9 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         if progress.phase == .ended, progress.direction != nil, finishedToken != token, completedSnapshot?.token != token {
             completedSnapshot = progress; completedAt = ProcessInfo.processInfo.systemUptime
         }
-        let action = self.action, update = self.update
+        let update = self.update
         lock.unlock()
         if progress.direction != nil { update?(progress) }
-        if let trigger = state.trigger { action?(trigger,token) }
     }
     deinit { stop() }
 }
