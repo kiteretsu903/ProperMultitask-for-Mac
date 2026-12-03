@@ -1512,6 +1512,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let frame = reduced ? revealFrame : ShelfReveal.frame(progress: revealProgress,anchor: opener,destination: revealFrame)
         let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
         if panel.frame != envelope { panel.setFrame(envelope,display: false) }
+        // Hidden gesture preparation uses a larger, translated envelope. Button
+        // reveals express their own offset below, so restore the host origin.
+        revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         revealHost?.present(NSRect(x: frame.minX-envelope.minX-ShelfReveal.shadowInset,y: envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width: frame.width,height: frame.height))
         opacity = reduced ? revealProgress : min(1,revealProgress/0.35)
         panel.alphaValue = opacity
@@ -1588,7 +1591,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let session = gestureSession, session.playback.visibility > 0,
            ShelfGestureOverpull.presentationFrame(revealFrame,progress:session.progress).contains(point) { return false }
         if event.type == .rightMouseDown, let view=panel.contentView, let menu=openerContextMenu?() {
-            NSMenu.popUpContextMenu(menu,with:event,for:view)
+            popUpTaskbarMenu(menu,with:event,for:view)
             return true
         }
         guard event.type == .leftMouseDown,

@@ -1,6 +1,13 @@
 import AppKit
 import TaskbarCore
 
+@MainActor func popUpTaskbarMenu(_ menu: NSMenu, with event: NSEvent, for view: NSView) {
+    guard let window = view.window else { return }
+    // A view-bound popup can be clipped to the very short taskbar window.
+    // Keep AppKit's menu layout on the screen instead of that native surface.
+    menu.popUp(positioning:nil,at:window.convertPoint(toScreen:event.locationInWindow),in:nil)
+}
+
 final class TaskButton: NSButton, NSDraggingSource {
     static let reorderType = NSPasteboard.PasteboardType("app.mactaskbar.window-order")
     var reorderItem: LayoutItem? {
@@ -217,7 +224,7 @@ final class TaskButton: NSButton, NSDraggingSource {
     }
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovered = true; controlSurface?.update(button: self); enter?() }
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovered = false; controlSurface?.update(button: self); leave?() }
-    override func rightMouseDown(with event: NSEvent) { if let menu = context?() { NSMenu.popUpContextMenu(menu, with: event, for: self) } }
+    override func rightMouseDown(with event: NSEvent) { if let menu = context?() { popUpTaskbarMenu(menu,with:event,for:self) } }
     static func containsFiles(_ pasteboard: NSPasteboard) -> Bool {
         pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
@@ -284,7 +291,7 @@ final class TaskbarBackground: NSView {
     var contextMenuProvider: (() -> NSMenu?)?
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = contextMenuProvider?() else { super.rightMouseDown(with: event); return }
-        NSMenu.popUpContextMenu(menu,with: event,for: self)
+        popUpTaskbarMenu(menu,with:event,for:self)
     }
     let controls = NSView()
     private let backdrop = MaterialSurface()
