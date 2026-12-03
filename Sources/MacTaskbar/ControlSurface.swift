@@ -55,6 +55,27 @@ final class MaterialSurface: NSView {
         controlCornerReference = reference; controlLeadingInset = leadingInset; maskSize = .zero
         if changesBackend && usesLiquidGlass { updateBackend() }
     }
+    var genieOpticalOutline: CGPath {
+        surfaceOutline ?? CGPath(roundedRect:bounds,cornerWidth:max(0,maskRadius),cornerHeight:max(0,maskRadius),transform:nil)
+    }
+    func suspendGenieOptics() -> () -> Void {
+        guard let glass else { return {} }
+        let hidden = glass.isHidden
+        var movedContent = false
+        if #available(macOS 26.0, *), let native = glass as? NSGlassEffectView, native.contentView === content {
+            native.contentView = nil
+            addSubview(content,positioned:.above,relativeTo:glass)
+            content.frame = bounds; movedContent = true
+        }
+        glass.isHidden = true
+        return { [weak self, weak glass] in
+            guard let self, let glass else { return }
+            if movedContent, #available(macOS 26.0, *), let native = glass as? NSGlassEffectView {
+                native.contentView = self.content; self.content.frame = self.bounds
+            }
+            glass.isHidden = hidden
+        }
+    }
     private var showsBackdrop = true
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {

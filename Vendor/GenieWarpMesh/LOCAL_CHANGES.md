@@ -59,3 +59,11 @@ clock is 1.375x standard. This is a local perceptual tuning, not an Apple preset
 The function is symmetric and strictly monotone. Mesh, live backdrop outline
 and native-window fallback share it. Reversals retain canonical progress so the
 pose stays continuous. Standard timing and original geometry are unchanged.
+
+Native Liquid Glass uses the optional live-material callback on the layer backend.
+Each display callback applies the foreground mesh and maps the original material
+contours on the same submitted pose. The optical views remain outside the mesh;
+no per-frame CATransaction.flush or material snapshot is used. The native contour
+fit samples the closing edge as well as explicit lines and cubic curves, preserves
+the original endpoint path, and uses the existing passage/timing profiles. Reversal
+starts from the last submitted live pose. Normal material retains CA keyframes.

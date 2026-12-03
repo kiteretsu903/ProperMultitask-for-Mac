@@ -5,10 +5,11 @@ import AppKit
 /// canvas and field editor stay attached until cancellation or the next reveal.
 @MainActor final class ShelfGlassDepartureSurface: NSView {
     let material: MaterialSurface
+    let nativeBackdrop: NSView?
     let foreground = NSImageView()
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    init?(canvas: ShelfCanvas, backing: MaterialSurface) {
+    init?(canvas: ShelfCanvas, backing: MaterialSurface, nativeBackdrop: NSView? = nil) {
         let alpha = canvas.alphaValue, hidden = canvas.isHidden
         let materialHidden = canvas.material.isHidden
         let callback = canvas.materialAppearanceChanged
@@ -24,7 +25,7 @@ import AppKit
         canvas.materialAppearanceChanged = callback
         guard let rep else { return nil }
         let image = NSImage(size:canvas.bounds.size); image.addRepresentation(rep)
-        material = backing
+        material = backing; self.nativeBackdrop = nativeBackdrop
         super.init(frame:canvas.frame)
         wantsLayer = true; clipsToBounds = false
         layer?.contentsFormat = .RGBA8Uint
@@ -45,9 +46,9 @@ import AppKit
     let canvas: ShelfCanvas
     let surface: ShelfGlassDepartureSurface
     private let foregroundState: [(NSView,CGFloat)]
-    init?(canvas: ShelfCanvas, backing: MaterialSurface) {
+    init?(canvas: ShelfCanvas, backing: MaterialSurface, nativeBackdrop: NSView? = nil) {
         guard canvas.usesLiquidGlass, let parent = canvas.superview,
-              let surface = ShelfGlassDepartureSurface(canvas:canvas,backing:backing) else { return nil }
+              let surface = ShelfGlassDepartureSurface(canvas:canvas,backing:backing,nativeBackdrop:nativeBackdrop) else { return nil }
         self.canvas = canvas; self.surface = surface
         foregroundState = canvas.subviews.filter { $0 !== canvas.material }.map { ($0,$0.alphaValue) }
         parent.addSubview(surface,positioned:.above,relativeTo:canvas)

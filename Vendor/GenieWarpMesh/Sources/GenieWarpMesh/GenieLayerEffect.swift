@@ -1,8 +1,8 @@
 import AppKit
 import CGSPrivate
 
-/// Samples the accepted passage once, then lets Core Animation own playback.
-/// A one-shot display link only arms the transaction; it never drives mesh frames.
+/// Normal material uses prepared CA keyframes. Native Glass receives a live
+/// outline alongside each mesh update, keeping its optical backing untransformed.
 @MainActor public final class GenieLayerEffect: NSObject {
     public static var isAvailable: Bool { GWMLayerMeshAvailable() }
     public var failureHandler: (() -> Void)?
@@ -11,6 +11,7 @@ import CGSPrivate
     public private(set) var preparationDuration: TimeInterval = 0
     public private(set) var firstCallbackDelay: TimeInterval = 0
     private weak var layer: CALayer?
+    private weak var liveShadowLayer: CALayer?
     private weak var mask: CAShapeLayer?
     private var trajectory: GenieLayerTrajectory?
     private var completion: (() -> Void)?
@@ -22,11 +23,17 @@ import CGSPrivate
     private var generation = 0
     private var arm: CADisplayLink?
     private var pending: (() -> Void)?
+    private var liveMaterial: (((CGPath) -> CGPath, Bool) -> Void)?
+    private var liveLink: CADisplayLink?
+    private var liveProgress = 0.0
     private let key = "genie-layer-mesh"
     private var maskInset: CGFloat = 32
     private var maskRadius: CGFloat = 18
     public var progress: Double {
         guard isAnimating else { return endProgress }
+        return liveMaterial == nil ? clockProgress : liveProgress
+    }
+    private var clockProgress: Double {
         guard let started else { return startProgress }
         let t = min(1,max(0,(CACurrentMediaTime()-started)/max(0.001,span)))
         return startProgress+(endProgress-startProgress)*t
@@ -34,17 +41,19 @@ import CGSPrivate
     public func cancel() {
         generation += 1; isAnimating = false; completion = nil
         arm?.invalidate(); arm = nil; pending = nil
+        liveLink?.invalidate(); liveLink = nil; liveMaterial = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer?.removeAnimation(forKey:key); mask?.removeAnimation(forKey:key)
         if let layer { _ = GWMApplyLayerMesh(layer,nil) }
+        if let liveShadowLayer { _ = GWMApplyLayerMesh(liveShadowLayer,nil) }
         CATransaction.commit()
-        trajectory = nil; layer = nil; mask = nil
+        trajectory = nil; layer = nil; mask = nil; liveShadowLayer = nil
     }
     @discardableResult public func play(layer: CALayer, source: CGRect, viewport: CGRect, target: CGRect,
         direction: GenieDirection, opening: Bool, duration: TimeInterval = 0.5, timing: GenieTimingProfile = .standard,
         backingScale: CGFloat = 2, backdropMask: CAShapeLayer? = nil,
         materialInset: CGFloat = 32, materialRadius: CGFloat = 18,
-        screen: NSScreen? = nil, completion: @escaping () -> Void) -> Bool {
+        screen: NSScreen? = nil, liveShadowLayer: CALayer? = nil, liveMaterial: (((CGPath) -> CGPath, Bool) -> Void)? = nil, completion: @escaping () -> Void) -> Bool {
         cancel()
         guard Self.isAvailable, source.width > 0, source.height > 0, viewport.width > 0, viewport.height > 0 else { return false }
         let reference = GenieEffect()
@@ -52,6 +61,8 @@ import CGSPrivate
         trajectory = GenieLayerTrajectory(source:source,viewport:viewport,target:target,direction:direction,
             corrected:reference.computeCorrectedFrame(sourceFrame:source,targetFrame:target,direction:direction),
             pixel:1/max(1,backingScale),easing:reference.easingType,timing:timing)
+        self.liveMaterial = liveMaterial
+        self.liveShadowLayer = liveShadowLayer
         self.layer = layer; mask = backdropMask; maskInset = materialInset; maskRadius = materialRadius
         return submit(from:opening ? 1 : 0,to:opening ? 0 : 1,duration:duration,screen:screen,completion:completion)
     }
@@ -65,8 +76,51 @@ import CGSPrivate
         firstCallbackDelay = CACurrentMediaTime()-requested
         let work = pending; pending = nil; work?()
     }
+
+    private func applyLive(_ progress: Double) -> Bool {
+        guard let layer, let trajectory, let mesh = trajectory.mesh(at:progress) else { return false }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let foregroundOK = GWMApplyLayerMesh(layer,mesh)
+        let shadowOK = liveShadowLayer.map { GWMApplyLayerMesh($0,mesh) } ?? true
+        let ok = foregroundOK && shadowOK
+        liveMaterial?({ trajectory.nativeMaterialOutline($0,at:progress) },progress < 1)
+        CATransaction.commit()
+        if ok { liveProgress = progress }
+        return ok
+    }
+    private func submitLive(from: Double, to: Double, duration: TimeInterval, screen: NSScreen?, completion: @escaping () -> Void) -> Bool {
+        liveLink?.invalidate(); liveLink = nil
+        guard applyLive(from), let screen = screen ?? NSScreen.main else { cancel(); return false }
+        generation += 1
+        self.completion = completion; startProgress = from; endProgress = to
+        span = max(0.001,duration); started = nil; isAnimating = true
+        requested = CACurrentMediaTime(); firstCallbackDelay = 0
+        keyframeCount = 0; preparationDuration = 0
+        let link = screen.displayLink(target:self,selector:#selector(stepLive(_:)))
+        liveLink = link; link.add(to:.main,forMode:.common)
+        return true
+    }
+    @objc private func stepLive(_ link: CADisplayLink) {
+        guard liveLink === link, isAnimating else { return }
+        if started == nil { started = CACurrentMediaTime(); firstCallbackDelay = started!-requested }
+        let p = clockProgress
+        guard applyLive(p) else { cancel(); failureHandler?(); return }
+        guard CACurrentMediaTime()-started! >= span else { return }
+        link.invalidate(); liveLink = nil
+        // Submit the exact endpoint before handing control back to the portal.
+        guard applyLive(endProgress) else { cancel(); failureHandler?(); return }
+        isAnimating = false
+        if endProgress == 0, let layer {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            _ = GWMApplyLayerMesh(layer,nil)
+            if let liveShadowLayer { _ = GWMApplyLayerMesh(liveShadowLayer,nil) }
+            CATransaction.commit()
+        }
+        let finished = completion; completion = nil; finished?()
+    }
     private func submit(from: Double, to: Double, duration: TimeInterval, screen: NSScreen?, completion: @escaping () -> Void) -> Bool {
         guard let layer, let trajectory else { return false }
+        if liveMaterial != nil { return submitLive(from:from,to:to,duration:duration,screen:screen,completion:completion) }
         let prepare = CACurrentMediaTime()
         let count = max(2,Int(ceil(max(0.001,duration)*240))+1)
         var values: [AnyObject] = [], paths: [CGPath] = [], times: [NSNumber] = []

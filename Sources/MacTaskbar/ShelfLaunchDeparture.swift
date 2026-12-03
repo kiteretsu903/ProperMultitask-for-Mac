@@ -27,7 +27,7 @@ import CoreImage
     }
     private var saved: [SavedLayer] = []
 
-    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, elapsed: TimeInterval = 0, motionView: ShelfGlassDepartureSurface? = nil, completion: @escaping () -> Void) {
+    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, elapsed: TimeInterval = 0, motionView: ShelfGlassDepartureSurface? = nil, nativeBackdrop: NSView? = nil, completion: @escaping () -> Void) {
         self.canvas = canvas; window = canvas.window; hadShadow = canvas.window?.hasShadow ?? false
         let plane: NSView = motionView?.foreground ?? canvas
         guard let surface = plane.layer else { completion(); return }
@@ -44,13 +44,18 @@ import CoreImage
             }
         }
         remember(plane,layer:surface)
-        if let motionView, let backing = motionView.material.layer {
-            remember(motionView.material,layer:backing)
+        if let material = motionView?.nativeBackdrop ?? nativeBackdrop ?? motionView?.material, let backing = material.layer {
+            remember(material,layer:backing)
             let poses = [1.0,0.99,0.965,0.94].map {
                 NSValue(caTransform3D:Self.centered(CATransform3DMakeScale($0,$0,1),on:backing))
             }
-            backing.transform = poses.last!.caTransform3DValue; backing.opacity = 0
-            backing.add(group([keyframes("opacity",[1,0.94,0.42,0],duration:duration),keyframes("transform",poses,duration:duration)],duration:duration),forKey:Self.animationKey)
+            var motions: [CAAnimation] = [keyframes("opacity",[1,0.94,0.42,0],duration:duration)]
+            if !reduced {
+                backing.transform = poses.last!.caTransform3DValue
+                motions.append(keyframes("transform",poses,duration:duration))
+            }
+            backing.opacity = 0
+            backing.add(group(motions,duration:duration),forKey:Self.animationKey)
         }
         surface.removeAnimation(forKey:"shelf-reveal")
         var motions: [CAAnimation] = [keyframes("opacity",[surface.opacity,0.94,0.42,0],duration:duration)]

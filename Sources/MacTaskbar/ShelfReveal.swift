@@ -455,6 +455,7 @@ enum ShelfReveal {
         CATransaction.commit()
         if draw { CATransaction.flush(); window?.displayIfNeeded() }
     }
+    var gestureBackdropPose: ((CGAffineTransform) -> Void)?
     func setGestureVisibility(_ value: Double, overpull: Double = 0) {
         setGesturePose(progress:((0.92+0.08*min(1,max(0,value)))*(1+overpull)-0.92)/0.08,alpha:value)
     }
@@ -470,14 +471,15 @@ enum ShelfReveal {
                                          tx:frame.minX,ty:logicalSize.height-frame.maxY)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             motionView.layer?.setAffineTransform(pose); softShadow.setAffineTransform(pose)
+            gestureBackdropPose?(pose)
             CATransaction.commit()
         }
         window?.alphaValue = min(1,max(0,alpha))
     }
-    func depart(reduced: Bool, speed: Double = 1, completion: @escaping () -> Void) {
+    func depart(reduced: Bool, speed: Double = 1, nativeBackdrop: NSView? = nil, completion: @escaping () -> Void) {
         cancelDeparture()
         cancelReveal(keepingFlatBackdrop:canvas.usesLiquidGlass && keepsFlatSurface)
-        let handoff = !reduced ? ShelfGlassDepartureHandoff(canvas:canvas,backing:revealPlate ?? canvas.material) : nil
+        let handoff = !reduced ? ShelfGlassDepartureHandoff(canvas:canvas,backing:revealPlate ?? canvas.material,nativeBackdrop:nativeBackdrop) : nil
         let lead = handoff == nil ? prepareHeader(opening:false,speed:speed) : 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let fade = CABasicAnimation(keyPath:"opacity")
@@ -491,7 +493,7 @@ enum ShelfReveal {
             handoff.begin(duration:0.065/max(1,speed))
             departure = ShelfLaunchDeparture(canvas:canvas,reduced:false,speed:speed,motionView:handoff.surface,completion:completion)
         } else {
-            departure = ShelfLaunchDeparture(canvas:canvas,reduced:reduced,speed:speed,lead:reduced ? 0 : lead,completion:completion)
+            departure = ShelfLaunchDeparture(canvas:canvas,reduced:reduced,speed:speed,lead:reduced ? 0 : lead,nativeBackdrop:nativeBackdrop,completion:completion)
         }
     }
     func present(_ frame: NSRect) {

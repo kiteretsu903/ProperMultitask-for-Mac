@@ -93,6 +93,11 @@ final class ShelfModePicker: NSView {
     var changed: ((ShelfBrowseMode) -> Void)?
     private(set) var mode: ShelfBrowseMode = .custom
     private var pendingNativeChange: DispatchWorkItem?
+    private var genieOpticsSuspended = false
+    func setGenieOpticsSuspended(_ suspended: Bool) {
+        genieOpticsSuspended = suspended
+        update(animated:false,synchronizeSelection:false)
+    }
     override init(frame: NSRect) {
         super.init(frame:frame); wantsLayer = true; layer?.addSublayer(plate)
         nativeTabs.target = self; nativeTabs.action = #selector(pickNative(_:))
@@ -140,7 +145,8 @@ final class ShelfModePicker: NSView {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let width = max(1,(bounds.width-8)/3), height = max(1,bounds.height-8)
         let glass = renderingMode.resolved == .liquidGlass
-        if nativeTabs.isHidden != !glass { nativeTabs.isHidden = !glass }
+        let movingGlass = glass && genieOpticsSuspended
+        nativeTabs.isHidden = !glass || movingGlass
         if nativeTabs.frame != bounds { nativeTabs.frame = bounds }
         let index = ShelfBrowseMode.allCases.firstIndex(of:mode) ?? 0
         // Layout/appearance invalidation can happen during a native press.
@@ -148,8 +154,7 @@ final class ShelfModePicker: NSView {
         if synchronizeSelection && nativeTabs.selectedSegment != index { nativeTabs.selectedSegment = index }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         plate.isHidden = glass
-        buttons.forEach { $0.isHidden = glass }
-        // The native tab control owns its glass; never stack another material.
+        buttons.forEach { $0.isHidden = glass && !movingGlass }
         layer?.cornerRadius = bounds.height/2
         layer?.backgroundColor = glass ? NSColor.clear.cgColor : Self.backgroundColor(dark:dark).cgColor
         let plateBounds = NSRect(x:0,y:0,width:width,height:height)
@@ -158,7 +163,12 @@ final class ShelfModePicker: NSView {
         plate.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.17) : NSColor.white.withAlphaComponent(0.9)).cgColor
         for (i,button) in buttons.enumerated() {
             button.frame = NSRect(x:4+CGFloat(i)*width,y:4,width:width,height:height)
-            button.contentTintColor = mode == ShelfBrowseMode.allCases[i] ? .labelColor : .secondaryLabelColor
+            if movingGlass {
+                let segmentWidth = bounds.width/CGFloat(buttons.count)
+                button.frame = NSRect(x:CGFloat(i)*segmentWidth,y:0,width:segmentWidth,height:bounds.height)
+            }
+            button.font = movingGlass ? nativeTabs.font : .systemFont(ofSize:12,weight:.medium)
+            button.contentTintColor = movingGlass || mode == ShelfBrowseMode.allCases[i] ? .labelColor : .secondaryLabelColor
             button.setAccessibilityValue(mode == ShelfBrowseMode.allCases[i] ? "Selected" : "")
         }
         CATransaction.commit()

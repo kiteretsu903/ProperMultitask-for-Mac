@@ -423,7 +423,7 @@ import TaskbarCore
         portal.start()
         let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
         portal.toggle(at:anchor,on:screen,style:.init(renderingMode:.liquidGlass))
-        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"coreAnimation","Glass must retain its live Scale reveal without a mesh or window warp")
+        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"genieCoreAnimation")
         let canvas = try XCTUnwrap(portal.canvas), panel = try XCTUnwrap(portal.panel)
         try await Task.sleep(nanoseconds:120_000_000)
         portal.configure(.init(),alignment:.center,style:.init())

@@ -54,7 +54,7 @@ final class Settings {
         get {
             if renderingMode.resolved == .liquidGlass {
                 let saved = defaults.string(forKey:"glassShelfAnimation").flatMap(ShelfAnimation.init(rawValue:))
-                return saved == .scale || saved?.usesSoftFocus == true ? saved! : .softFocusFast
+                return saved ?? .softFocusFast
             }
             return defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .softFocusFast
         }

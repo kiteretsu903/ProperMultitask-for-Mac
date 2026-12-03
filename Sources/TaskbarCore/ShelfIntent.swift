@@ -29,10 +29,10 @@ public struct ShelfIntent: Equatable, Sendable {
     private struct Bookmark: Equatable, Sendable { let folder: String?; let page: Int; let focus: String? }
     public init() {}
     public mutating func start() { guard lifecycle == .stopped else { return }; generation &+= 1; lifecycle = .running }
-    public mutating func toggle(display id: UInt32) {
+    public mutating func toggle(display id: UInt32, preservingContent: Bool = false) {
         guard lifecycle == .running else { return }
         let opening = !wantsVisible || display != id
-        if opening { query = ""; folder = nil; rootPage = 0; rootFocus = nil; page = 0; target = 0; offset = 0; focus = nil; searchOrigin = nil }
+        if opening && !preservingContent { query = ""; folder = nil; rootPage = 0; rootFocus = nil; page = 0; target = 0; offset = 0; focus = nil; searchOrigin = nil }
         wantsVisible = opening; occupied = true; display = id; presentationEpoch &+= 1
         cancelPointer(); launch = nil
     }

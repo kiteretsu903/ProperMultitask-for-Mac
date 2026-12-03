@@ -4,7 +4,11 @@ import ObjectiveC.runtime
 /// Keep Apple's glass optics active without making a taskbar the key window.
 /// This private AppKit hook is optional: unsupported signatures inherit AppKit.
 @MainActor enum TaskbarGlassAppearance {
-    static let isInstalled: Bool = {
+    static let isInstalled = install(on:BarPanel.self) { $0.background.prefersActiveGlass }
+    static let isShelfInstalled = install(on:ShelfPanel.self) { $0.prefersActiveGlass }
+
+    private static func install<Panel: NSPanel>(on panelClass: Panel.Type,
+                                                 prefersActive: @escaping (Panel) -> Bool) -> Bool {
         guard #available(macOS 26.0, *) else { return false }
         let selector = NSSelectorFromString("_hasActiveAppearance")
         guard let method = class_getInstanceMethod(NSPanel.self,selector),
@@ -17,16 +21,16 @@ import ObjectiveC.runtime
         guard strcmp(returnType,booleanType) == 0 else { return false }
         typealias Appearance = @convention(c) (AnyObject,Selector) -> ObjCBool
         let inherited = unsafeBitCast(method_getImplementation(method),to:Appearance.self)
-        let block: @convention(block) (BarPanel) -> ObjCBool = { panel in
+        let block: @convention(block) (NSPanel) -> ObjCBool = { panel in
             MainActor.assumeIsolated {
-                panel.background.prefersActiveGlass ? ObjCBool(true) : inherited(panel,selector)
+                prefersActive(panel as! Panel) ? ObjCBool(true) : inherited(panel,selector)
             }
         }
         let implementation = imp_implementationWithBlock(block)
-        guard class_addMethod(BarPanel.self,selector,implementation,encoding) else {
+        guard class_addMethod(panelClass,selector,implementation,encoding) else {
             imp_removeBlock(implementation)
             return false
         }
         return true
-    }()
+    }
 }

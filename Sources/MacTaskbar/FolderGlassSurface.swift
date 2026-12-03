@@ -32,6 +32,10 @@ final class FolderGlassSurface: NSView {
         clipsToBounds = false
         setAccessibilityElement(false)
     }
+    func suspendGenieOptics() -> () -> Void {
+        let hidden = host?.isHidden ?? true; host?.isHidden = true
+        return { [weak self] in self?.host?.isHidden = hidden }
+    }
     required init?(coder:NSCoder) { fatalError() }
     override func hitTest(_ point:NSPoint) -> NSView? { nil }
     func configure(cornerReferenceSize reference:CGFloat, tint:NSColor? = nil, leadingInset inset:CGFloat = 0) {

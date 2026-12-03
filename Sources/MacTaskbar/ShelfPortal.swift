@@ -143,9 +143,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var genieSurface: ShelfGenieSurface?
     private let preferLayerGenie: Bool
     private var layerGenieFailed = false
-    // Native Glass becomes dark under both CA mesh and window warp transforms.
-    // Keep its supported live Scale reveal; normal retains the chosen Genie.
-    private var layerGenieEnabled: Bool { !currentStyle.usesLiquidGlass && preferLayerGenie && !layerGenieFailed && GenieLayerEffect.isAvailable }
+    private var layerGenieEnabled: Bool { (currentStyle.usesLiquidGlass || preferLayerGenie) && !layerGenieFailed && GenieLayerEffect.isAvailable }
     private let usesGenie: Bool
     private var genieFailed = false
     private var genieFailureCount = 0
@@ -153,7 +151,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var scaleFrameCount = 0
     private var scaleFirstCallbackDelay: TimeInterval = 0
     private var scaleMaxCallbackGap: TimeInterval = 0
-    private var genieEnabled: Bool { !currentStyle.usesLiquidGlass && usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || GenieEffect.isAvailable) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var genieEnabled: Bool { usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
     var presentationAnimating: Bool { gestureSession != nil || visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
@@ -206,6 +204,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if geometryChanged { canvas?.configuration = value }
         // Drop a cached icon plane so a material switch cannot retain old glass.
         if styleChanged { genieSurface?.motionLayer.shouldRasterize = false }
+        if backendChanged, let surface = genieSurface {
+            genie.cancel(); layerGenie.cancel(); revealHost?.windowWarpActive = false
+            surface.restoreForMaterialChange()
+            if intent.wantsVisible {
+                revealProgress = 1; opacity = 1
+                _ = intent.presented(epoch:intent.presentationEpoch)
+            } else { finishClose(epoch:intent.presentationEpoch) }
+        }
         canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
         if gestureWarmupEnabled { prepareGesturePresentation() }
     }
@@ -617,7 +623,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             initializeHidden = direction == .inward && (panel?.isVisible != true || panel?.alphaValue == 0)
             recordEvent("gesturePreparationStarted",details:["token":sample.token,"phase":String(describing:sample.phase),
                           "hardwareTime":sample.inputTime ?? -1,"inputReceivedAt":sample.receivedTime ?? -1])
-            visibilityTimer?.invalidate(); visibilityTimer = nil; cancelGenie(); revealHost?.cancelReveal(); revealHost?.cancelDeparture()
+            visibilityTimer?.invalidate(); visibilityTimer = nil; cancelGenie(preservingGlass:direction == .outward); revealHost?.cancelReveal(); revealHost?.cancelDeparture()
             if direction == .inward {
                 preparingGesture=true; toggle(at:anchor,on:screen,style:style,preserveBrowsePosition:true); preparingGesture=false
             }
@@ -950,7 +956,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
-        intent.toggle(display: id); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
+        let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
+            Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
+        intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
+        if reverseGlass {
+            if intent.wantsVisible { panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false) }
+            publishPresence(); animateVisibility(); return
+        }
         if intent.wantsVisible, let bookmark {
             intent.page = bookmark.page; intent.target = bookmark.page; intent.rootPage = bookmark.page
             intent.offset = Double(bookmark.page); intent.focus = bookmark.focus; intent.rootFocus = bookmark.focus
@@ -1107,6 +1119,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func makePanel() {
         guard panel == nil else { return }
+        _ = TaskbarGlassAppearance.isShelfInstalled
         let p = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 760,height: 570),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = "App Panel"; p.identifier = .init("app-shelf")
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isReleasedWhenClosed = false
@@ -1252,11 +1265,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             visibilityTimer?.invalidate(); visibilityTimer = nil
             // A settled Glass Scale already has the correct live backing and geometry.
             // Rebuilding it here produces a brightness flash before the exit starts.
-            if wasAnimating || genieSurface != nil || (revealHost?.keepsFlatSurface == true && !currentStyle.usesLiquidGlass) { cancelGenie(); settleReveal() }
+            if wasAnimating || genieSurface != nil || (revealHost?.keepsFlatSurface == true && !currentStyle.usesLiquidGlass) { cancelGenie(preservingGlass:true); settleReveal() }
             launchDepartureActive = true
             let epoch = intent.presentationEpoch
             recordEvent("launchDepartureStarted",details:["speed":launchSpeed,"duration":ShelfLaunchDeparture.duration/launchSpeed])
-            revealHost?.depart(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,speed:launchSpeed) { [weak self] in
+            revealHost?.depart(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,speed:launchSpeed,nativeBackdrop:genieSurface?.nativeBackdrop) { [weak self] in
                 guard let self, self.launchDepartureActive, self.intent.presentationEpoch == epoch else { return }
                 self.recordEvent("launchDepartureCompleted")
                 self.finishClose(epoch: epoch)
@@ -1404,8 +1417,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
 
-    private func cancelGenie(resetWarp: Bool = true) {
+    private func cancelGenie(resetWarp: Bool = true, preservingGlass: Bool = false) {
         genie.cancel(resetWarp:resetWarp); layerGenie.cancel(); revealHost?.windowWarpActive = false
+        if preservingGlass, currentStyle.usesLiquidGlass, let surface = genieSurface, surface.usesNativeMaterial {
+            surface.settled()
+        } else { unwrapGenieSurface() }
     }
     private func animateGenie(epoch: UInt64, opening: Bool) {
         guard let panel, let host = revealHost else { return }
@@ -1430,6 +1446,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             layerGenieFailed = true
             recordEvent("genieLayerFallback")
             unwrapGenieSurface()
+            if currentStyle.usesLiquidGlass { animateVisibility(); return }
         }
         // Keep a rapid reversal on the exact same mesh and native window frame.
         if genie.reverse(opening:opening,completion:complete) { return }
@@ -1496,7 +1513,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let ok = layerGenie.play(layer:surface.motionLayer,source:source,viewport:viewport,target:target,
             direction:direction,opening:opening,duration:genieDuration,
             timing:animation == .genieFast ? .gentleFast : .standard,backingScale:panel.backingScaleFactor,
-            backdropMask:surface.backdropMask,materialInset:ShelfReveal.shadowInset,screen:panel.screen,completion:completion)
+            backdropMask:surface.usesNativeMaterial ? nil : surface.backdropMask,materialInset:ShelfReveal.shadowInset,
+            screen:panel.screen,liveShadowLayer:surface.nativeShadowLayer,liveMaterial:surface.usesNativeMaterial ? { [weak surface] map, visible in
+                surface?.presentNativeMaterials(map,visible:visible)
+            } : nil,completion:completion)
         panel.alphaValue = 1
         CATransaction.commit()
         return ok
@@ -1521,10 +1541,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func settleReveal(visibleOpacity: Double = 1, envelope: NSRect? = nil, draw: Bool = true) {
         softFocusPlayback = nil
-        unwrapGenieSurface()
         let envelope = envelope ?? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
         opacity = visibleOpacity
-        revealHost?.place(revealFrame,in:envelope,opacity:visibleOpacity,draw:draw)
+        if currentStyle.usesLiquidGlass, let surface = genieSurface, surface.usesNativeMaterial, panel?.isVisible == true {
+            surface.placeHost(revealFrame,in:envelope,opacity:visibleOpacity,draw:draw)
+        } else {
+            unwrapGenieSurface()
+            revealHost?.place(revealFrame,in:envelope,opacity:visibleOpacity,draw:draw)
+        }
     }
 
     private func finishClose(epoch: UInt64) {
@@ -1620,6 +1644,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func project(animateCategoryDensity: Bool = false) {
         guard let canvas else { return }
+        // Search/IME and pointer actions can change control geometry during an
+        // opening. Finish the reveal before projecting a different optical tree.
+        if currentStyle.usesLiquidGlass && genieAnimating && intent.wantsVisible {
+            layerGenie.cancel(); revealHost?.windowWarpActive = false
+            genieSurface?.settled(); revealProgress = 1; opacity = 1
+            _ = intent.presented(epoch:intent.presentationEpoch)
+            DispatchQueue.main.async { [weak self] in self?.flushDeferredPresentation() }
+        }
         if intent.wantsVisible && !preparingHiddenContent {
             establishedRootGrid = (canvas.rootGridColumns,canvas.rootGridRows)
         }

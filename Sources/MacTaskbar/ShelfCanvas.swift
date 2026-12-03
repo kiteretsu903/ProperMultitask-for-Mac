@@ -90,6 +90,10 @@ final class ShelfSearchField: NSSearchField {
 }
 
 final class ShelfPanel: NSPanel {
+    var prefersActiveGlass: Bool {
+        let host = (contentView as? ShelfGenieSurface)?.revealHost ?? contentView as? ShelfRevealHost
+        return host?.canvas.usesLiquidGlass == true
+    }
     private weak var pointerTile: ShelfTile?
     override func sendEvent(_ event: NSEvent) {
         // NSCollectionView can retarget a custom cell's mouse events to its section

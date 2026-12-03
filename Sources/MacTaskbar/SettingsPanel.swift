@@ -474,9 +474,8 @@ struct ShelfCategoryManagerData {
                     ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-appearance")
                 Picker("Animation",selection:model.binding(\Settings.shelfAnimation)) {
-                    ForEach(settings.liquidGlassEnabled ? [.scale, .softFocus, .softFocusFast] : ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
+                    ForEach(ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-animation")
-                if settings.liquidGlassEnabled { note("Liquid Glass supports Scale, Soft Focus and Soft Focus Fast. Each mode remembers its animation.") }
             }
             Section("Categories") {
                 Picker("Grouping",selection:model.categoryGrouping) {
