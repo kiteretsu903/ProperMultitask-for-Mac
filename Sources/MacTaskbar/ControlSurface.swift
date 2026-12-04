@@ -45,10 +45,22 @@ private struct MaterialSurfaceOutline: Shape {
                 }
             } else if value.motionPlate {
                 if opaque {
-                    shape.fill(scheme == .dark ? Color.black : Color.white)
+                    shape.fill(Color(nsColor:.controlBackgroundColor))
+                        .overlay(shape.stroke(Color.primary.opacity(0.18),lineWidth:0.5))
                 } else {
-                    shape.fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.43))
-                        .overlay(shape.stroke(Color.white.opacity(scheme == .dark ? 0.14 : 0.28),lineWidth:0.5))
+                    ZStack {
+                        shape.fill(Color.black)
+                            .shadow(color:Color.black.opacity(scheme == .dark ? 0.30 : 0.18),radius:10,y:4)
+                            .overlay {
+                                ZStack {
+                                    shape.fill(Color.black)
+                                    shape.stroke(Color.black,lineWidth:0.8)
+                                }.blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                        shape.fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.43))
+                            .overlay(shape.stroke(Color.white.opacity(scheme == .dark ? 0.14 : 0.28),lineWidth:0.5))
+                    }
                 }
             } else if value.glass, #available(macOS 26,*) {
                 Color.clear.glassEffect(.regular,in:shape)

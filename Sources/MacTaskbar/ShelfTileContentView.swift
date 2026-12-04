@@ -120,16 +120,17 @@ private struct ShelfPreviewInsertion: ViewModifier {
     var dragSurrogate = false
     var motionPlate = false
     var folderScale: CGFloat?
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let geometry = face.geometry
-        let plate = ShelfFolderPlateStyle(dark:scheme == .dark)
+        let plate = ShelfFolderPlateStyle(dark:scheme == .dark,opaque:opaque)
         ZStack(alignment:.topLeading) {
             if !face.glass || motionPlate || dragSurrogate {
-                let fill = face.glass && motionPlate && !dragSurrogate
+                let fill = face.glass && motionPlate && !dragSurrogate && !opaque
                     ? Color.white.opacity(scheme == .dark ? 0.11 : 0.43)
                     : Color(nsColor:plate.fill)
-                let stroke = face.glass && motionPlate && !dragSurrogate
+                let stroke = face.glass && motionPlate && !dragSurrogate && !opaque
                     ? Color.white.opacity(scheme == .dark ? 0.12 : 0.28)
                     : Color(nsColor:plate.stroke)
                 ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))

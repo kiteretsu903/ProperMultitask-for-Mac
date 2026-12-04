@@ -197,17 +197,35 @@ private struct ShelfPageOpticalFrame {
 
 @MainActor private struct ShelfTileShadowContent: View {
     let face: ShelfTileFace
+    var motionPlate = false
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if face.plateVisible, let image = ShelfIconGeometry.shadowImage {
+        if face.plateVisible {
             let reference = face.geometry.folderCornerReferenceSize
-            let scale = 128*ShelfIconGeometry.bodyFraction/reference
-            let cap = 63.5/scale
-            let frame = face.geometry.visibleArtworkFrame.insetBy(dx:-reference*ShelfIconGeometry.outsetFraction,dy:-reference*ShelfIconGeometry.outsetFraction)
-            Image(decorative:image,scale:scale)
-                .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
-                .frame(width:frame.width,height:frame.height)
-                .position(x:frame.midX,y:frame.midY)
-                .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:face.glass,large:face.item.size != .small)))
+            if face.glass && motionPlate && !opaque {
+                let outline = ShelfScenePath(outline:Path(TemplateCapsule.path(in:face.geometry.visibleArtworkFrame,cornerReferenceSize:reference)))
+                let dark = scheme == .dark, large = face.item.size != .small
+                outline.fill(Color.black)
+                    .shadow(color:Color.black.opacity(dark ? (large ? 0.28 : 0.22) : (large ? 0.16 : 0.12)),
+                            radius:large ? 10 : 6,y:large ? 4 : 2.5)
+                    .overlay {
+                        ZStack {
+                            outline.fill(Color.black)
+                            outline.stroke(Color.black,lineWidth:0.8)
+                        }.blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            } else if let image = ShelfIconGeometry.shadowImage {
+                let scale = 128*ShelfIconGeometry.bodyFraction/reference
+                let cap = 63.5/scale
+                let frame = face.geometry.visibleArtworkFrame.insetBy(dx:-reference*ShelfIconGeometry.outsetFraction,dy:-reference*ShelfIconGeometry.outsetFraction)
+                Image(decorative:image,scale:scale)
+                    .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
+                    .frame(width:frame.width,height:frame.height)
+                    .position(x:frame.midX,y:frame.midY)
+                    .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:face.glass,large:face.item.size != .small)))
+            }
         }
     }
 }
@@ -303,7 +321,7 @@ private struct ShelfPageOpticalFrame {
                 ShelfEditingArtwork(pose:motion.pose(at:time),
                     anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                     content:ZStack(alignment:.topLeading) {
-                        ShelfTileShadowContent(face:face)
+                        ShelfTileShadowContent(face:face,motionPlate:motionPlate)
                         ShelfTileArtworkContent(face:face,motionPlate:motionPlate,folderScale:motion.folderScale(at:time))
                     }.frame(width:face.size.width,height:face.size.height,alignment:.topLeading))
                     .opacity(motion.value.artworkHidden ? 0 : 1)

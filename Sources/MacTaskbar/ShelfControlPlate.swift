@@ -15,6 +15,24 @@ private struct ShelfControlOutline: Shape {
     }
     @Published var presentation = Presentation()
 }
+private struct ShelfExteriorShadow: View {
+    let outline: Path
+    let opacity: Double
+    let radius: CGFloat
+    let y: CGFloat
+    var body: some View {
+        ShelfControlOutline(path:outline)
+            .fill(Color.black)
+            .shadow(color:Color.black.opacity(opacity),radius:radius,y:y)
+            .overlay {
+                ZStack {
+                    ShelfControlOutline(path:outline).fill(Color.black)
+                    ShelfControlOutline(path:outline).stroke(Color.black,lineWidth:0.8)
+                }.blendMode(.destinationOut)
+            }
+            .compositingGroup()
+    }
+}
 @MainActor private struct ShelfControlPlateContent: View {
     @ObservedObject var state: ShelfControlPlateState
     let role: ShelfControlPlateRole
@@ -22,32 +40,48 @@ private struct ShelfControlOutline: Shape {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
+        let dark = colorScheme == .dark
         Group {
             if role == .track {
-                ShelfControlOutline(path:value.outline)
-                    .fill((value.glass && colorScheme == .dark ? Color.white : Color.black)
-                        .opacity(value.glass ? 0.08 : colorScheme == .dark ? 0.20 : 0.055))
+                ZStack {
+                    if !opaque {
+                        ShelfExteriorShadow(outline:value.outline,opacity:dark ? 0.25 : 0.14,radius:8,y:3)
+                    }
+                    ShelfControlOutline(path:value.outline)
+                        .fill(opaque
+                            ? Color(nsColor:.windowBackgroundColor)
+                            : (value.glass && dark ? Color.white : Color.black)
+                                .opacity(value.glass ? 0.08 : dark ? 0.20 : 0.055))
+                }
             } else if value.motionPlate {
                 if opaque {
-                    ShelfControlOutline(path:value.outline).fill(colorScheme == .dark ? Color.black : Color.white)
-                } else {
                     ShelfControlOutline(path:value.outline)
-                        .fill(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.43))
+                        .fill(Color(nsColor:.controlBackgroundColor))
                         .overlay(ShelfControlOutline(path:value.outline)
-                            .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28),lineWidth:0.5))
+                            .stroke(Color.primary.opacity(0.18),lineWidth:0.5))
+                } else {
+                    ZStack {
+                        ShelfExteriorShadow(outline:value.outline,
+                                            opacity:role == .button ? (dark ? 0.34 : 0.22) : (dark ? 0.24 : 0.16),
+                                            radius:role == .button ? 10 : 7,y:role == .button ? 4 : 3)
+                        ShelfControlOutline(path:value.outline)
+                            .fill(Color.white.opacity(dark ? 0.12 : 0.43))
+                            .overlay(ShelfControlOutline(path:value.outline)
+                                .stroke(Color.white.opacity(dark ? 0.14 : 0.28),lineWidth:0.5))
+                    }
                 }
             } else if #available(macOS 26.0,*), value.glass {
                 Color.clear.glassEffect(.regular,in:ShelfControlOutline(path:value.outline))
             } else if role == .button {
                 ShelfControlOutline(path:value.outline)
-                    .fill(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.8))
+                    .fill(Color.white.opacity(dark ? 0.12 : 0.8))
                     .overlay(ShelfControlOutline(path:value.outline).stroke(Color.primary.opacity(0.10),lineWidth:0.5))
             } else {
                 ShelfControlOutline(path:value.outline)
-                    .fill(Color.white.opacity(colorScheme == .dark ? 0.17 : 0.9))
+                    .fill(Color.white.opacity(dark ? 0.17 : 0.9))
             }
         }.frame(width:value.size.width,height:value.size.height)
-            .shadow(color:Color.black.opacity(role == .button ? (colorScheme == .dark ? 0.25 : 0.14) : 0),radius:8,y:3)
+            .shadow(color:Color.black.opacity(role == .button && !value.motionPlate ? (dark ? 0.25 : 0.14) : 0),radius:8,y:3)
             .accessibilityHidden(true)
     }
 }
