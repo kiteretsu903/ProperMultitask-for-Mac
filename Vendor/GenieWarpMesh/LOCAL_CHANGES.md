@@ -94,3 +94,9 @@ roundoff tolerance. Curved control points are retained, so this reduces native
 path commands without loosening the display-pixel error bound.
 
 Live Glass callback completion now chooses its pose from one timestamp before optical work. A slow submission can cross the deadline without submitting another full pose in that same callback; the next display opportunity submits the exact endpoint before handoff. Existing generation ownership protects callback replacement and the submitted-pose cache. Normal prepared CA keyframes and all geometry/optical contracts are unchanged. See the [terminal-submission record](../../docs/raw/2026-12-03-genie-terminal-submission.md) for reproduction, review and scoped validation.
+
+## ProMotion cadence and mid-flight outline streamlining (December 2026)
+
+- `GWMLayerMesh.m` and `GenieLayerEffect.swift` request an 80-120 Hz `CAFrameRateRange` (`preferred: 120`) on both the live `CADisplayLink` and prepared `CAKeyframeAnimation` tracks (`arm` and `mask`).
+- `GenieLayerEffect.stepLive` clamps the live clock monotonically (`max(lastTargetTimestamp, max(now, link.targetTimestamp))`) while preserving the single-pose terminal yield.
+- `GenieLayerTrajectory.nativeMaterialOutline(_:at:mesh:)` uses a `pixel / 2` mid-flight flatness tolerance while preserving the exact resting contour at `progress == 0`, and avoids heap-allocated `[CGFloat]`/`[CGPoint]` buffers during path segment subdivision. See the [120Hz optimization record](../../docs/raw/2026-12-04-genie-120hz-optimization.md).

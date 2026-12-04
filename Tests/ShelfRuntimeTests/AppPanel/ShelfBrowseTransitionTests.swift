@@ -43,15 +43,16 @@ final class ShelfBrowseTransitionTests: XCTestCase {
             }
         }
     }
-    @MainActor func testHiddenModeChoiceHandsItsSelectionLayerOverWithoutAnOldClip() {
+    @MainActor func testModeChoiceKeepsSelectionLayerAnimationWithoutDetaching() {
         _ = NSApplication.shared
         let picker = ShelfModePicker(frame:CGRect(x:0,y:0,width:300,height:36))
         picker.select(.list)
         XCTAssertNil(picker.window)
-        XCTAssertNotNil(picker.plate.animation(forKey:"shelf-position"))
-        _ = picker.beginOpticalPlayback()
-        XCTAssertNil(picker.plate.animation(forKey:"shelf-position"),"Genie must be the sole position owner even before first presentation")
-        picker.endOpticalPlayback()
+        let animation = picker.plate.animation(forKey:"shelf-position") as? CABasicAnimation
+        XCTAssertNotNil(animation)
+        if #available(macOS 12.0,*) {
+            XCTAssertEqual(animation?.preferredFrameRateRange.preferred,120)
+        }
     }
     @MainActor func testLayoutAndRepeatedStylePreservePendingModeChoice() async throws {
         _ = NSApplication.shared

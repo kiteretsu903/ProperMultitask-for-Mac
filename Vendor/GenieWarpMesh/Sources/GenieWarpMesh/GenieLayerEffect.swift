@@ -26,6 +26,7 @@ import CGSPrivate
     private var liveMaterial: ((@escaping (CGPath) -> CGPath, Bool) -> Void)?
     private var liveLink: CADisplayLink?
     private var liveProgress = 0.0
+    private var lastTargetTimestamp = 0.0
     private let key = "genie-layer-mesh"
     private var maskInset: CGFloat = 32
     private var maskRadius: CGFloat = 18
@@ -100,14 +101,20 @@ import CGSPrivate
         requested = CACurrentMediaTime(); firstCallbackDelay = 0
         keyframeCount = 0; preparationDuration = 0
         let link = screen.displayLink(target:self,selector:#selector(stepLive(_:)))
-        liveLink = link; link.add(to:.main,forMode:.common)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum:80,maximum:120,preferred:120)
+        liveLink = link; lastTargetTimestamp = 0; link.add(to:.main,forMode:.common)
         return true
     }
     @objc private func stepLive(_ link: CADisplayLink) {
         guard liveLink === link, isAnimating else { return }
         let token = generation, now = CACurrentMediaTime()
-        if started == nil { started = now; firstCallbackDelay = now-requested }
-        let elapsed = max(0,now-started!), ended = elapsed >= span
+        let target = max(now,link.targetTimestamp)
+        if started == nil {
+            started = target; firstCallbackDelay = now-requested; lastTargetTimestamp = target
+        }
+        let sampleTime = max(lastTargetTimestamp,target)
+        lastTargetTimestamp = sampleTime
+        let elapsed = max(0,sampleTime-started!), ended = elapsed >= span
         // A slow optical commit can cross the deadline. Submit its exact end
         // on the next callback rather than doing two full poses in this one.
         let p = ended ? endProgress : startProgress+(endProgress-startProgress)*elapsed/span
@@ -177,6 +184,7 @@ import CGSPrivate
                 let motion = CAKeyframeAnimation(keyPath:"path")
                 motion.values = paths; motion.keyTimes = times; motion.duration = self.span
                 motion.calculationMode = .linear; motion.timingFunction = CAMediaTimingFunction(name:.linear)
+                motion.preferredFrameRateRange = CAFrameRateRange(minimum:80,maximum:120,preferred:120)
                 mask.add(motion,forKey:self.key)
             }
             CATransaction.commit()
@@ -185,6 +193,7 @@ import CGSPrivate
         if let screen {
             pending = playback
             let link = screen.displayLink(target:self,selector:#selector(beginPlayback(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum:80,maximum:120,preferred:120)
             arm = link; link.add(to:.main,forMode:.common)
         } else { playback() }
         return true

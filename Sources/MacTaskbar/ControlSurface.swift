@@ -13,6 +13,7 @@ private final class SurfaceContentView: NSView {
         var radius:CGFloat = 0
         var folderReference:CGFloat?
         var glass = false
+        var motionPlate = false
         var tint = NSColor.clear
         var border:CGColor?
         var borderWidth:CGFloat = 0
@@ -42,6 +43,13 @@ private struct MaterialSurfaceOutline: Shape {
                 if let border = value.border,value.borderWidth > 0 {
                     shape.stroke(Color(cgColor:border),lineWidth:value.borderWidth).allowedDynamicRange(.standard)
                 }
+            } else if value.motionPlate {
+                if opaque {
+                    shape.fill(scheme == .dark ? Color.black : Color.white)
+                } else {
+                    shape.fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.43))
+                        .overlay(shape.stroke(Color.white.opacity(scheme == .dark ? 0.14 : 0.28),lineWidth:0.5))
+                }
             } else if value.glass, #available(macOS 26,*) {
                 Color.clear.glassEffect(.regular,in:shape)
             } else {
@@ -69,6 +77,7 @@ private struct MaterialSurfaceOutline: Shape {
     var folderBorderWidth:CGFloat = 0 { didSet { update() } }
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
     var renderingMode:SurfaceRenderingMode = .normal { didSet { update() } }
+    var motionPlate = false { didSet { if oldValue != motionPlate { update() } } }
     var usesLiquidGlass:Bool { renderingMode.resolved == .liquidGlass }
     private(set) var backdropVisible = true
     private var storedTint = NSColor.clear
@@ -103,7 +112,7 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderReference:folderCornerReference,
-            glass:usesLiquidGlass,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset))
+            glass:usesLiquidGlass,motionPlate:motionPlate,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset))
         guard state.value != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { state.value = value }

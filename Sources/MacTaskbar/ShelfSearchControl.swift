@@ -65,7 +65,6 @@ import SwiftUI
     private let state = ShelfSearchState()
     private let foreground: ShelfSearchHost
     let optics = ShelfControlPlate(role:.button)
-    private var opticalSourceFrame: CGRect?
     private var textObservation: NSObjectProtocol?
     private var lastPublished = ""
     private var editRevision = 0
@@ -189,14 +188,6 @@ import SwiftUI
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        guard opticalSourceFrame == nil else { return }
         optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass)
-    }
-    func beginOpticalPlayback() -> [ShelfControlPlate] { opticalSourceFrame = optics.faceFrame; return [optics] }
-    func endOpticalPlayback() {
-        guard opticalSourceFrame != nil else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        addSubview(optics,positioned:.below,relativeTo:foreground); optics.appearance = nil
-        opticalSourceFrame = nil; updateGeometry(); CATransaction.commit()
     }
 }

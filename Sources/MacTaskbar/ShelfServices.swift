@@ -327,12 +327,19 @@ actor ApplicationIndex {
 /// Callbacks measure scheduled main-loop work, never rendered frames or photons.
 @MainActor final class ShelfDisplayPulse: NSObject {
     private var link: CADisplayLink?
+    private weak var owner: AnyObject?
+    private let requiresOwner: Bool
     private let callback: (CADisplayLink) -> Void
-    init(window: NSWindow, callback: @escaping (CADisplayLink) -> Void) {
+    init(window: NSWindow, owner: AnyObject? = nil, callback: @escaping (CADisplayLink) -> Void) {
+        self.owner = owner; self.requiresOwner = owner != nil
         self.callback = callback; super.init()
         let link = window.displayLink(target: self,selector: #selector(tick(_:)))
+        ShelfMotionRate.configure(link)
         self.link = link; link.add(to: .main,forMode: .common)
     }
-    @objc private func tick(_ link: CADisplayLink) { callback(link) }
+    @objc private func tick(_ link: CADisplayLink) {
+        if requiresOwner && owner == nil { invalidate(); return }
+        callback(link)
+    }
     func invalidate() { link?.invalidate(); link = nil }
 }

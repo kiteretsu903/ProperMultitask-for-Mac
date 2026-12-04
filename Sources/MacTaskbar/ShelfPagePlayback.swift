@@ -39,6 +39,7 @@ import TaskbarCore
         animation.keyTimes = samples.indices.map { NSNumber(value:Double($0)/Double(samples.count-1)) }
         animation.duration = duration; animation.calculationMode = .linear
         animation.timingFunction = CAMediaTimingFunction(name:.linear)
+        ShelfMotionRate.configure(animation)
         started = CACurrentMediaTime()
         if let layer = clip.layer { animation.beginTime = layer.convertTime(started,from:nil) }
         CATransaction.setCompletionBlock { [weak self] in

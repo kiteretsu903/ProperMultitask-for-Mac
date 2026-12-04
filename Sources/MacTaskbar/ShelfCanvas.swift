@@ -820,9 +820,9 @@ final class ShelfTile: NSView {
         // AppKit's text/field-editor geometry and the live material must move
         // together. Animating only the outer layer exposes final-width content.
         let began = CACurrentMediaTime()
-        searchResizePulse = ShelfDisplayPulse(window:window) { [weak self] _ in
+        searchResizePulse = ShelfDisplayPulse(window:window,owner:self) { [weak self] link in
             guard let self else { return }
-            let progress = min(1,max(0,(CACurrentMediaTime()-began)/0.18))
+            let progress = min(1,max(0,(max(CACurrentMediaTime(),link.targetTimestamp)-began)/0.18))
             let t = CGFloat(ShelfReveal.ease(progress))
             func frame(_ a:NSRect,_ b:NSRect) -> NSRect {
                 NSRect(x:a.minX+(b.minX-a.minX)*t,y:a.minY+(b.minY-a.minY)*t,width:a.width+(b.width-a.width)*t,height:a.height+(b.height-a.height)*t)
@@ -846,6 +846,22 @@ final class ShelfTile: NSView {
     var usesLiquidGlass: Bool { shelfStyle.usesLiquidGlass }
     var rendersLiquidGlass: Bool { usesLiquidGlass && !motionMaterialFallback }
     var motionMaterialFallback = false { didSet { refreshAppearanceColors() } }
+    private(set) var genieSecondaryPlates = false
+    func setGenieSecondaryPlates(_ active: Bool) {
+        guard genieSecondaryPlates != active else { return }
+        genieSecondaryPlates = active
+        content.setGenieSecondaryPlates(active)
+        retainedRoot?.content.setGenieSecondaryPlates(active)
+        search.optics.setMotionPlate(active)
+        modePicker.selectionOptics.setMotionPlate(active)
+        for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
+            button.optics.setMotionPlate(active)
+        }
+        listSelection.surface.setMotionPlate(active)
+        folderSurface.motionPlate = active
+        letterIndex.markerSurface.motionPlate = active
+        letterIndex.bubbleSurface.motionPlate = active
+    }
     var motionStyle: TaskbarStyle {
         var value = shelfStyle
         value.dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua

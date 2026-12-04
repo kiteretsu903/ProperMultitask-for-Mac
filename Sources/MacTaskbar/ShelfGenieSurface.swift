@@ -15,46 +15,14 @@ import SwiftUI
     }
 }
 
-@available(macOS 26.0, *) struct ShelfGlassControlPose: Identifiable {
-    let id: Int
-    let frame: CGRect
-    let outline: Path
-}
-@available(macOS 26.0, *) final class ShelfGlassControlsState: ObservableObject {
-    @Published var poses: [ShelfGlassControlPose] = []
-}
-@available(macOS 26.0, *) struct ShelfGlassControls: View {
-    @ObservedObject var state: ShelfGlassControlsState
-    let size: CGSize
-    var body: some View {
-        GlassEffectContainer(spacing:0) {
-            ZStack(alignment:.topLeading) {
-                ForEach(state.poses) { pose in
-                    Color.clear
-                        .frame(width:pose.frame.width,height:pose.frame.height)
-                        .glassEffect(.regular,in:ShelfGlassShape(outline:pose.outline))
-                        .position(x:pose.frame.midX,y:pose.frame.midY)
-                }
-            }.frame(width:size.width,height:size.height,alignment:.topLeading)
-        }.frame(width:size.width,height:size.height,alignment:.topLeading)
-    }
-}
-
-@available(macOS 26.0, *) private final class ShelfGlassControlsHost: NSHostingView<ShelfGlassControls> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private final class ShelfNativeGlassPlate: NSView {
+@available(macOS 26.0, *) private final class ShelfNativeGlassPlate: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
-
 private final class ShelfGeniePlane: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// Keep live behind-window blur out of the rasterized mesh. Its outline follows
-/// the same CA timeline while the existing prepared content/shadow moves as one.
 @MainActor final class ShelfGenieSurface: NSView {
     let backdrop = MaterialSurface()
     let backdropMask = CAShapeLayer()
@@ -64,10 +32,6 @@ private final class ShelfGeniePlane: NSView {
     private weak var host: ShelfRevealHost?
     var revealHost: ShelfRevealHost? { host }
     private var savedBackdrop = true
-    private var nativePlates: [CGPath] = []
-    private var controls: (view: NSView, update: ([CGPath], Bool) -> Void)?
-    private var persistentControls: [(plate:ShelfControlPlate, outline:CGPath)] = []
-    private var restoreOptics: [() -> Void] = []
     private var pageOptics: [ShelfPageOpticalPlayback] = []
     private var mainPlate: (outline: CGPath, view: NSView, update: (CGPath, Bool) -> Void, refreshAppearance: () -> Void)?
     private var restoreMainOptics: (() -> Void)?
@@ -77,11 +41,18 @@ private final class ShelfGeniePlane: NSView {
     var nativeBackdropMaterialFrame: CGRect? {
         guard #available(macOS 26.0,*), let plate = mainPlate?.view,
               let native = plate.subviews.first as? NSHostingView<ShelfGlassMaterial> else { return nil }
-        return plate.convert(native.rootView.state.path.boundingRect,to:self)
+        let base = plate.convert(native.rootView.state.path.boundingRect,to:self)
+        guard !gestureBackdropPose.isIdentity else { return base }
+        let t = CGAffineTransform(translationX:-mainBodyOrigin.x,y:-mainBodyOrigin.y)
+            .concatenating(gestureBackdropPose)
+            .concatenating(CGAffineTransform(translationX:mainBodyOrigin.x,y:mainBodyOrigin.y))
+        return base.applying(t)
     }
     private var mainBodyOrigin = CGPoint.zero
     private var mainBodySize = CGSize.zero
-    var usesNativeMaterial: Bool { mainPlate != nil || !nativePlates.isEmpty || !persistentControls.isEmpty || !pageOptics.isEmpty }
+    private var gestureBackdropPose = CGAffineTransform.identity
+    private var restingMainPlateConfigured = false
+    var usesNativeMaterial: Bool { mainPlate != nil || !pageOptics.isEmpty }
     var motionLayer: CALayer { plane.layer! }
     var nativeShadowLayer: CALayer? { shadowPlane.superview == nil ? nil : shadowPlane.layer }
     override var isFlipped: Bool { true }
@@ -98,6 +69,8 @@ private final class ShelfGeniePlane: NSView {
             savedBackdrop = host.canvas.material.backdropVisible
             self.host = host
         }
+        restingMainPlateConfigured = false; gestureBackdropPose = .identity
+        mainPlate?.view.layer?.setAffineTransform(.identity)
         frame = CGRect(origin:.zero,size:viewport.size)
         backdrop.frame = bounds; plane.frame = bounds
         backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
@@ -118,18 +91,22 @@ private final class ShelfGeniePlane: NSView {
         let body = host.canvas.convert(host.canvas.bounds,to:self)
         mainBodyOrigin = body.origin; mainBodySize = body.size
         host.gestureBackdropPose = { [weak self] pose in self?.presentGestureBackdrop(pose) }
-        if host.canvas.usesLiquidGlass, #available(macOS 26.0, *), !controlsPrepared {
-            prepareNativePlates(host:host)
-            if mainPlate != nil { placeShadowBehindGlass(host) }
-            backdrop.isHidden = true
+        if host.canvas.usesLiquidGlass, #available(macOS 26.0, *) {
+            host.canvas.setGenieSecondaryPlates(true)
+            if !controlsPrepared {
+                prepareNativePlates(host:host)
+                if mainPlate != nil { placeShadowBehindGlass(host) }
+                backdrop.isHidden = true
+            }
         }
         refreshBackdrop()
         motionLayer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { motionLayer.preferredDynamicRange = .standard }
         motionLayer.rasterizationScale = scale
-        // Only foreground enters the mesh in Glass mode. Its optical plates
-        // remain live siblings and are restored to the controls at the endpoint.
-        motionLayer.shouldRasterize = !host.canvas.usesLiquidGlass
+        // Secondary glass surfaces use calibrated SDR plates inside motionLayer
+        // during Genie, so motionLayer contains zero live behind-window blur
+        // and can rasterize into one GPU mesh texture when idle.
+        motionLayer.shouldRasterize = !host.canvas.usesLiquidGlass || !host.canvas.content.hasActiveMotion
     }
     private func placeShadowBehindGlass(_ host: ShelfRevealHost) {
         // The foreground mesh originally carried the shadow above the separate
@@ -148,14 +125,13 @@ private final class ShelfGeniePlane: NSView {
 
     @available(macOS 26.0, *)
     private func prepareNativePlates(host: ShelfRevealHost) {
-        func add(_ outline: CGPath, from view: NSView, main: Bool = false) {
+        func addMain(_ outline: CGPath, from view: NSView) {
             let origin = view.convert(CGPoint.zero,to:plane)
             // All optical sources are unscaled product views in the prepared host.
             let x = origin.x-host.frame.minX, y = origin.y-host.frame.minY
             var transform = view.isFlipped ? CGAffineTransform(translationX:x,y:y) :
                 CGAffineTransform(a:1,b:0,c:0,d:-1,tx:x,ty:y)
             let path = outline.copy(using:&transform)!
-            if !main { nativePlates.append(path); return }
             let state = ShelfGlassOutline()
             let native = NSHostingView(rootView:ShelfGlassMaterial(state:state))
             native.sizingOptions = []; native.clipsToBounds = false
@@ -180,96 +156,38 @@ private final class ShelfGeniePlane: NSView {
             mainPlate = (path,plate,update,{ [weak plate, weak canvas = host.canvas] in plate?.appearance = canvas?.appearance })
         }
         // The main canvas plate was hidden before traversal; its original visibility
-        // is recorded separately. Foreground remains in the mesh at every pose.
-        if savedBackdrop, mainPlate == nil { add(host.canvas.material.genieOpticalOutline,from:host.canvas.material,main:true) }
-        func attachPersistent(_ plates:[ShelfControlPlate], restore:@escaping () -> Void) {
-            for plate in plates {
-                let origin = plate.convert(CGPoint.zero,to:plane)
-                var transform = CGAffineTransform(translationX:origin.x-host.frame.minX,y:origin.y-host.frame.minY)
-                let outline = plate.outline.copy(using:&transform)!
-                persistentControls.append((plate,outline))
-                let restingOrigin = plate.convert(CGPoint.zero,to:self)
-                var restingTransform = CGAffineTransform(translationX:restingOrigin.x,y:restingOrigin.y)
-                let restingPath = plate.outline.copy(using:&restingTransform)!
-                plate.appearance = host.canvas.appearance
-                addSubview(plate,positioned:.below,relativeTo:plane)
-                plate.present(restingPath,glass:true,carrier:bounds)
+        // is recorded separately. Secondary surfaces stay inside motionLayer as
+        // SDR plates unless active editing removal badges must remain above artwork.
+        if savedBackdrop, mainPlate == nil { addMain(host.canvas.material.genieOpticalOutline,from:host.canvas.material) }
+        if host.canvas.editingApps {
+            let pages = host.canvas.content.beginBadgeOpticalPlayback(in:self,sourcePlane:plane,sourceFrame:host.frame)
+            for page in pages {
+                for optical in page.planes { addSubview(optical.view,positioned:optical.aboveForeground ? .above : .below,relativeTo:plane) }
             }
-            restoreOptics.append(restore)
-        }
-        func visit(_ view: NSView) {
-            guard !view.isHidden, !view.visibleRect.isEmpty else { return }
-            if view === host.canvas.material { return }
-            if let content = view as? ShelfContentSurface {
-                let pages = content.beginOpticalPlayback(in:self,sourcePlane:plane,sourceFrame:host.frame)
-                for page in pages {
-                    for optical in page.planes { addSubview(optical.view,positioned:optical.aboveForeground ? .above : .below,relativeTo:plane) }
-                }
-                pageOptics.append(contentsOf:pages)
-                for tile in content.preparedTiles { visit(tile) }
-                if content === host.canvas.content {
-                    let selection = host.canvas.listSelection
-                    attachPersistent(selection.beginOpticalPlayback()) { [weak selection] in selection?.endOpticalPlayback() }
-                }
-                return
-            }
-            if let material = view as? MaterialSurface, material.usesLiquidGlass {
-                if material.backdropVisible { add(material.genieOpticalOutline,from:material); restoreOptics.append(material.suspendGenieOptics()) }
-                return
-            }
-            if let search = view as? ShelfSearchControl {
-                attachPersistent(search.beginOpticalPlayback()) { [weak search] in search?.endOpticalPlayback() }
-                return
-            }
-            if let picker = view as? ShelfModePicker {
-                attachPersistent(picker.beginOpticalPlayback()) { [weak picker] in picker?.endOpticalPlayback() }
-                return
-            }
-            if let action = view as? ShelfHeaderAction {
-                attachPersistent(action.beginOpticalPlayback()) { [weak action] in action?.endOpticalPlayback() }
-                return
-            }
-            for child in view.subviews { visit(child) }
-        }
-        visit(host.canvas)
-        if !nativePlates.isEmpty {
-            let state = ShelfGlassControlsState()
-            let native = ShelfGlassControlsHost(rootView:ShelfGlassControls(state:state,size:bounds.size))
-            native.sizingOptions = []; native.clipsToBounds = false
-            native.frame = bounds; native.appearance = host.canvas.appearance; native.isHidden = true
-            native.setAccessibilityElement(false)
-            addSubview(native,positioned:.below,relativeTo:plane)
-            controls = (native,{ [weak native, weak canvas = host.canvas] paths, visible in
-                guard let native else { return }
-                native.appearance = canvas?.appearance; native.isHidden = !visible
-                guard visible else { return }
-                let poses = paths.enumerated().map { index,path in
-                    let frame = path.boundingBoxOfPath
-                    var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
-                    return ShelfGlassControlPose(id:index,frame:frame,outline:Path(path.copy(using:&offset)!))
-                }
-                var transaction = Transaction(); transaction.disablesAnimations = true
-                withTransaction(transaction) { state.poses = poses }
-                native.layoutSubtreeIfNeeded()
-            })
+            pageOptics.append(contentsOf:pages)
         }
         controlsPrepared = true
     }
     func presentNativeMaterials(_ map: @escaping (CGPath) -> CGPath, visible: Bool) {
-        if let mainPlate { mainPlate.update(map(mainPlate.outline),visible) }
-        controls?.update(nativePlates.map(map),visible)
+        gestureBackdropPose = .identity
+        restingMainPlateConfigured = false
+        if let mainPlate {
+            mainPlate.view.layer?.setAffineTransform(.identity)
+            mainPlate.update(map(mainPlate.outline),visible)
+        }
+        guard !pageOptics.isEmpty else { return }
         let warp = ShelfOpticalWarp(map:map,time:CACurrentMediaTime())
         pageOptics.forEach { $0.present(warp,visible:visible) }
-        for control in persistentControls { control.plate.present(map(control.outline),glass:true,visible:visible,carrier:bounds) }
     }
     func refreshBackdrop() {
         guard let host else { return }
         mainPlate?.refreshAppearance()
         pageOptics.forEach { $0.planes.forEach { $0.view.appearance = host.canvas.effectiveAppearance } }
-        for control in persistentControls { control.plate.appearance = host.canvas.appearance }
         backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
         backdrop.renderingMode = host.canvas.material.renderingMode
-        if host.canvas.usesLiquidGlass { motionLayer.shouldRasterize = false }
+        if host.canvas.usesLiquidGlass {
+            motionLayer.shouldRasterize = controlsPrepared && !host.canvas.content.hasActiveMotion
+        }
         backdrop.isHidden = host.canvas.material.backdropVisible || host.canvas.usesLiquidGlass || host.canvas.material.isHidden || !savedBackdrop
     }
     override func viewDidChangeEffectiveAppearance() {
@@ -294,8 +212,7 @@ private final class ShelfGeniePlane: NSView {
     }
     private func restoreControlPlates() {
         pageOptics.forEach { $0.restore() }; pageOptics.removeAll()
-        restoreOptics.reversed().forEach { $0() }; restoreOptics.removeAll(); nativePlates.removeAll(); persistentControls.removeAll()
-        controls?.view.removeFromSuperview(); controls = nil
+        host?.canvas.setGenieSecondaryPlates(false)
         controlsPrepared = false
     }
     private func restoreNativePlates() {
@@ -320,6 +237,7 @@ private final class ShelfGeniePlane: NSView {
         if shadowPlane.superview != nil { placeShadowBehindGlass(host) }
         mainBodyOrigin = CGPoint(x:frame.minX-envelope.minX,y:envelope.maxY-frame.maxY)
         mainBodySize = frame.size
+        restingMainPlateConfigured = false
         presentGestureBackdrop(.identity)
         host.layoutSubtreeIfNeeded(); window.alphaValue = opacity
         CATransaction.commit()
@@ -327,12 +245,30 @@ private final class ShelfGeniePlane: NSView {
     }
     private func presentGestureBackdrop(_ pose: CGAffineTransform) {
         guard let mainPlate else { return }
-        let box = mainPlate.outline.boundingBoxOfPath
-        var transform = CGAffineTransform(translationX:-box.minX,y:-box.minY)
-            .concatenating(CGAffineTransform(scaleX:mainBodySize.width/box.width,y:mainBodySize.height/box.height))
+        gestureBackdropPose = pose
+        if !restingMainPlateConfigured || mainPlate.view.frame != bounds {
+            let box = mainPlate.outline.boundingBoxOfPath
+            var transform = CGAffineTransform(translationX:-box.minX,y:-box.minY)
+                .concatenating(CGAffineTransform(scaleX:mainBodySize.width/box.width,y:mainBodySize.height/box.height))
+                .concatenating(CGAffineTransform(translationX:mainBodyOrigin.x,y:mainBodyOrigin.y))
+            mainPlate.view.layer?.setAffineTransform(.identity)
+            mainPlate.update(mainPlate.outline.copy(using:&transform)!,true)
+            restingMainPlateConfigured = true
+        }
+        guard let layer = mainPlate.view.layer else { return }
+        if pose.isIdentity {
+            layer.setAffineTransform(.identity)
+            return
+        }
+        let anchor = CGPoint(x:mainPlate.view.bounds.width*layer.anchorPoint.x,
+                             y:mainPlate.view.bounds.height*layer.anchorPoint.y)
+        let bodyTransform = CGAffineTransform(translationX:-mainBodyOrigin.x,y:-mainBodyOrigin.y)
             .concatenating(pose)
             .concatenating(CGAffineTransform(translationX:mainBodyOrigin.x,y:mainBodyOrigin.y))
-        mainPlate.update(mainPlate.outline.copy(using:&transform)!,true)
+        let layerTransform = CGAffineTransform(translationX:anchor.x,y:anchor.y)
+            .concatenating(bodyTransform)
+            .concatenating(CGAffineTransform(translationX:-anchor.x,y:-anchor.y))
+        layer.setAffineTransform(layerTransform)
     }
     func detach() {
         host?.gestureBackdropPose = nil

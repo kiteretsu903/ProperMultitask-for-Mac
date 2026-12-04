@@ -205,6 +205,7 @@ import TaskbarCore
                 let group = CAAnimationGroup(); group.animations = tracks; group.duration = playbackDuration
                 group.beginTime = layer.convertTime(started,from:nil)
                 group.fillMode = .both; group.isRemovedOnCompletion = false
+                ShelfMotionRate.configure(group)
                 layer.add(group,forKey:Self.animationKey)
             }
             scene.frozenPose = nil

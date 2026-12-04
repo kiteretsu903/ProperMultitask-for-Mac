@@ -10,6 +10,7 @@ private struct ShelfControlOutline: Shape {
     struct Presentation: Equatable {
         var outline = Path()
         var glass = false
+        var motionPlate = false
         var size = CGSize.zero
     }
     @Published var presentation = Presentation()
@@ -17,6 +18,7 @@ private struct ShelfControlOutline: Shape {
 @MainActor private struct ShelfControlPlateContent: View {
     @ObservedObject var state: ShelfControlPlateState
     let role: ShelfControlPlateRole
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
@@ -25,6 +27,15 @@ private struct ShelfControlOutline: Shape {
                 ShelfControlOutline(path:value.outline)
                     .fill((value.glass && colorScheme == .dark ? Color.white : Color.black)
                         .opacity(value.glass ? 0.08 : colorScheme == .dark ? 0.20 : 0.055))
+            } else if value.motionPlate {
+                if opaque {
+                    ShelfControlOutline(path:value.outline).fill(colorScheme == .dark ? Color.black : Color.white)
+                } else {
+                    ShelfControlOutline(path:value.outline)
+                        .fill(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.43))
+                        .overlay(ShelfControlOutline(path:value.outline)
+                            .stroke(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.28),lineWidth:0.5))
+                }
             } else if #available(macOS 26.0,*), value.glass {
                 Color.clear.glassEffect(.regular,in:ShelfControlOutline(path:value.outline))
             } else if role == .button {
@@ -49,6 +60,8 @@ private struct ShelfControlOutline: Shape {
     static let shadowInset: CGFloat = 24
     private let state = ShelfControlPlateState()
     private let host: NSHostingView<ShelfControlPlateContent>
+    private var requestedGlass = false
+    private(set) var motionPlate = false
     private(set) var outline = CGPath(rect:.zero,transform:nil)
     private(set) var faceFrame = CGRect.zero
     override var isFlipped: Bool { true }
@@ -62,6 +75,7 @@ private struct ShelfControlOutline: Shape {
     }
     required init?(coder:NSCoder) { fatalError() }
     func present(_ path:CGPath, glass:Bool, visible:Bool = true, carrier:CGRect? = nil) {
+        requestedGlass = glass
         faceFrame = path.boundingBoxOfPath
         let area = faceFrame.insetBy(dx:-Self.shadowInset,dy:-Self.shadowInset)
         let outer = carrier ?? area
@@ -70,22 +84,19 @@ private struct ShelfControlOutline: Shape {
         isHidden = !visible
         var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
         outline = path.copy(using:&offset)!
-        let value = ShelfControlPlateState.Presentation(outline:Path(outline),glass:glass,size:bounds.size)
+        let value = ShelfControlPlateState.Presentation(outline:Path(outline),glass:glass && !motionPlate,motionPlate:glass && motionPlate,size:bounds.size)
         guard state.presentation != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { state.presentation = value }
     }
-    func freezePosition() {
-        guard let layer, layer.animation(forKey:"shelf-position") != nil else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        if let pose = layer.presentation() {
-            let delta = CGPoint(x:pose.position.x-layer.position.x,y:pose.position.y-layer.position.y)
-            frame = frame.offsetBy(dx:delta.x,dy:delta.y)
-            faceFrame = faceFrame.offsetBy(dx:delta.x,dy:delta.y)
-        }
-        // An unattached retained canvas has no presentation yet, but its pending
-        // selection clip must also relinquish the layer to the Genie owner.
-        layer.removeAnimation(forKey:"shelf-position")
-        CATransaction.commit()
+    func setMotionPlate(_ active: Bool) {
+        guard motionPlate != active else { return }
+        motionPlate = active
+        var next = state.presentation
+        next.glass = requestedGlass && !active
+        next.motionPlate = requestedGlass && active
+        guard state.presentation != next else { return }
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { state.presentation = next }
     }
 }

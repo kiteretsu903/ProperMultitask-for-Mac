@@ -46,10 +46,10 @@ import CoreImage
         remember(plane,layer:surface)
         if let material = motionView?.nativeBackdrop ?? nativeBackdrop ?? motionView?.material, let backing = material.layer {
             remember(material,layer:backing)
-            let poses = [1.0,0.99,0.965,0.94].map {
+            let poses = Self.sampled([1.0,0.99,0.965,0.94]).map {
                 NSValue(caTransform3D:Self.centered(CATransform3DMakeScale($0,$0,1),on:backing))
             }
-            var motions: [CAAnimation] = [keyframes("opacity",[1,0.94,0.42,0],duration:duration)]
+            var motions: [CAAnimation] = [keyframes("opacity",Self.sampled([1,0.94,0.42,0]),duration:duration)]
             if !reduced {
                 backing.transform = poses.last!.caTransform3DValue
                 motions.append(keyframes("transform",poses,duration:duration))
@@ -58,13 +58,13 @@ import CoreImage
             backing.add(group(motions,duration:duration),forKey:Self.animationKey)
         }
         surface.removeAnimation(forKey:"shelf-reveal")
-        var motions: [CAAnimation] = [keyframes("opacity",[surface.opacity,0.94,0.42,0],duration:duration)]
+        var motions: [CAAnimation] = [keyframes("opacity",Self.sampled([Double(surface.opacity),0.94,0.42,0]),duration:duration)]
         if !reduced && canvas.usesLiquidGlass && motionView == nil {
             // Core Image filters, feather masks and perspective on a native Glass
             // ancestor produce a black intermediate backing. Keep its live
             // backdrop sampling and animate only opacity and a small planar scale.
             window?.hasShadow = false
-            let poses = [1.0,0.99,0.965,0.94].map {
+            let poses = Self.sampled([1.0,0.99,0.965,0.94]).map {
                 NSValue(caTransform3D:Self.centered(CATransform3DMakeScale($0,$0,1),on:surface))
             }
             surface.transform = poses.last!.caTransform3DValue
@@ -79,7 +79,7 @@ import CoreImage
             // One optical center keeps the plate, live material and all controls
             // together. Its boundary defocuses with the content instead of becoming
             // a crisp, shrinking card. No NSView layout changes during departure.
-            let poses = [0.0,16,60,120].map { depth -> NSValue in
+            let poses = Self.sampled([0.0,16,60,120]).map { depth -> NSValue in
                 var perspective = CATransform3DIdentity; perspective.m34 = -1/900
                 return NSValue(caTransform3D:Self.centered(CATransform3DTranslate(perspective,0,0,-depth),on:surface))
             }
@@ -87,7 +87,7 @@ import CoreImage
             motions.append(keyframes("transform",poses,duration:duration))
             softenBoundary(surface,duration:duration)
             if installBlur(on:plane,layer:surface,radius:28) {
-                motions.append(keyframes(Self.blurPath,[0,4,16,28],duration:duration))
+                motions.append(keyframes(Self.blurPath,Self.sampled([0,4,16,28]),duration:duration))
             }
             // Additional content defocus expands the icon's color footprint while
             // the overall plane recedes. Background and icons remain one exit.
@@ -95,7 +95,7 @@ import CoreImage
                 guard let layer = view.layer else { continue }
                 remember(view,layer:layer)
                 if installBlur(on:view,layer:layer,radius:26) {
-                    layer.add(group([keyframes(Self.blurPath,[0,3,14,26],duration:duration)],duration:duration),forKey:Self.animationKey)
+                    layer.add(group([keyframes(Self.blurPath,Self.sampled([0,3,14,26]),duration:duration)],duration:duration),forKey:Self.animationKey)
                 }
             }
         }
@@ -124,7 +124,7 @@ import CoreImage
             mask.startPoint = axis ? CGPoint(x:0,y:0.5) : CGPoint(x:0.5,y:0)
             mask.endPoint = axis ? CGPoint(x:1,y:0.5) : CGPoint(x:0.5,y:1)
             let extent = axis ? surface.bounds.width : surface.bounds.height
-            let stops = [0.0,18,65,110].map { width -> [NSNumber] in
+            let stops = Self.sampled([0.0,18,65,110]).map { width -> [NSNumber] in
                 let inset = min(0.45,width/max(1,extent))
                 return [0,NSNumber(value:inset),NSNumber(value:1-inset),1]
             }
@@ -156,9 +156,30 @@ import CoreImage
         animation.fillMode = .forwards; animation.isRemovedOnCompletion = false
         return animation
     }
+    private static let knotTimes = [0.0, 0.30, 0.68, 1.0]
+    private static let sampleCount = 33
+    private static let sampleKeyTimes = (0..<sampleCount).map { NSNumber(value:Double($0)/Double(sampleCount-1)) }
+    private static func sampled(_ y: [Double]) -> [Double] {
+        precondition(y.count == 4)
+        let x = knotTimes
+        let h0 = x[1]-x[0], h1 = x[2]-x[1], h2 = x[3]-x[2]
+        let d0 = (y[1]-y[0])/h0, d1 = (y[2]-y[1])/h1, d2 = (y[3]-y[2])/h2
+        func interior(_ da: Double, _ db: Double, _ ha: Double, _ hb: Double) -> Double {
+            guard da*db > 0 else { return 0 }
+            let w1 = 2*hb+ha, w2 = hb+2*ha
+            return (w1+w2)/(w1/da+w2/db)
+        }
+        let m = [d0, interior(d0,d1,h0,h1), interior(d1,d2,h1,h2), d2]
+        return (0..<sampleCount).map { step in
+            let t = Double(step)/Double(sampleCount-1)
+            let i = t < x[1] ? 0 : (t < x[2] ? 1 : 2)
+            let h = x[i+1]-x[i], s = (t-x[i])/h, s2 = s*s, s3 = s2*s
+            return (2*s3-3*s2+1)*y[i] + (s3-2*s2+s)*h*m[i] + (-2*s3+3*s2)*y[i+1] + (s3-s2)*h*m[i+1]
+        }
+    }
     private func keyframes(_ path: String, _ values: [Any], duration: TimeInterval) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath:path)
-        animation.values = values; animation.keyTimes = [0,0.30,0.68,1]
+        animation.values = values; animation.keyTimes = Self.sampleKeyTimes
         animation.duration = duration; animation.calculationMode = .linear
         return animation
     }
@@ -166,11 +187,13 @@ import CoreImage
         let group = CAAnimationGroup(); group.animations = animations; group.duration = duration
         group.timingFunction = CAMediaTimingFunction(controlPoints:0.25,0,0.45,1)
         group.fillMode = .both; group.isRemovedOnCompletion = false
+        ShelfMotionRate.configure(group)
         guard headerLead > 0 else { return group }
         group.beginTime = headerLead
         let timeline = CAAnimationGroup()
         timeline.animations = [group]; timeline.duration = headerLead+duration
         timeline.fillMode = .both; timeline.isRemovedOnCompletion = false
+        ShelfMotionRate.configure(timeline)
         return timeline
     }
     /// Called while hidden, or before a new reveal. Invalidates the old completion.

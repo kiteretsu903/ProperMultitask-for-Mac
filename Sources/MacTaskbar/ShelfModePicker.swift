@@ -45,7 +45,6 @@ import SwiftUI
     var plate: CALayer { selectionOptics.layer! }
     private(set) var mode = ShelfBrowseMode.custom
     private var pendingChange: DispatchWorkItem?
-    private var opticalSourceFrames: [CGRect]?
     var changed: ((ShelfBrowseMode) -> Void)?
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {
@@ -99,7 +98,6 @@ import SwiftUI
             var transaction = Transaction(); transaction.disablesAnimations = true
             withTransaction(transaction) { state.presentation = value }
         }
-        guard opticalSourceFrames == nil else { return }
         trackOptics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:glass)
         let face = frame(for:mode)
         let previous = fromPosition ?? plate.presentation()?.position ?? plate.position
@@ -112,28 +110,8 @@ import SwiftUI
             motion.fromValue = NSValue(point:previous); motion.toValue = NSValue(point:plate.position)
             motion.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.24
             motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+            ShelfMotionRate.configure(motion)
             plate.add(motion,forKey:"shelf-position")
         } else if moved { plate.removeAnimation(forKey:"shelf-position") }
-    }
-    func beginOpticalPlayback() -> [ShelfControlPlate] {
-        selectionOptics.freezePosition()
-        let optics = [trackOptics,selectionOptics]
-        opticalSourceFrames = optics.map(\.faceFrame)
-        return optics
-    }
-    func endOpticalPlayback() {
-        guard let sources = opticalSourceFrames else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (optical,source) in zip([trackOptics,selectionOptics],sources) {
-            addSubview(optical,positioned:.below,relativeTo:foreground)
-            optical.appearance = nil
-            optical.present(CGPath(roundedRect:source,cornerWidth:source.height/2,cornerHeight:source.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass)
-        }
-        opticalSourceFrames = nil
-        let sourcePosition = plate.position
-        CATransaction.commit()
-        // A presentation layer can still describe the former Genie parent
-        // until commit. Resume from the restored picker-local model position.
-        update(animated:true,fromPosition:sourcePosition)
     }
 }

@@ -745,6 +745,7 @@ final class BarPanel: NSPanel {
         }
         animation.duration = duration
         animation.calculationMode = .linear
+        ShelfMotionRate.configure(animation)
         // Core Animation interpolates these values at the display's refresh rate.
         // Reversals start at the current presentation position, not the model endpoint.
         CATransaction.begin(); CATransaction.setDisableActions(true)

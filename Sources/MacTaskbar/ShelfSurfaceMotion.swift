@@ -15,6 +15,7 @@ import AppKit
         animation.values = (0...120).map { value(progress(Double($0)/120)) }
         animation.calculationMode = .linear; animation.duration = duration
         animation.fillMode = .both; animation.isRemovedOnCompletion = false
+        ShelfMotionRate.configure(animation)
         return animation
     }
 }
@@ -23,9 +24,14 @@ import AppKit
 /// already-rendered material instead of letting AppKit resolve the new outline.
 @MainActor final class ShelfSurfaceMotion {
     private var pulse: Timer?
+    private var displayPulse: ShelfDisplayPulse?
     private(set) var radius: CGFloat = 16
     private(set) var active = false
-    func cancel() { pulse?.invalidate(); pulse = nil; active = false }
+    func cancel() {
+        pulse?.invalidate(); pulse = nil
+        displayPulse?.invalidate(); displayPulse = nil
+        active = false
+    }
     func animate(_ surface: MaterialSurface, from source: NSRect, to target: NSRect,
                  fromRadius: CGFloat, toRadius: CGFloat, duration: Double,
                  startTime: CFTimeInterval? = nil, progress: @escaping (Double) -> Double = ShelfReveal.ease,
@@ -46,15 +52,24 @@ import AppKit
         }
         apply(surface,0)
         let start = startTime ?? CACurrentMediaTime()
-        let timer = Timer(timeInterval:1/120,repeats:true) { [weak self, weak surface] timer in
-            MainActor.assumeIsolated {
-                guard let self, let surface else { timer.invalidate(); return }
-                let time = min(1,(CACurrentMediaTime()-start)/duration)
+        if let window = surface.window {
+            displayPulse = ShelfDisplayPulse(window:window,owner:self) { [weak self, weak surface] link in
+                guard let self, let surface else { self?.cancel(); return }
+                let time = min(1,max(0,(max(CACurrentMediaTime(),link.targetTimestamp)-start)/duration))
                 apply(surface,CGFloat(progress(time)))
                 if time >= 1 { self.cancel() }
             }
+        } else {
+            let timer = Timer(timeInterval:1/120,repeats:true) { [weak self, weak surface] timer in
+                MainActor.assumeIsolated {
+                    guard let self, let surface else { timer.invalidate(); return }
+                    let time = min(1,max(0,(CACurrentMediaTime()-start)/duration))
+                    apply(surface,CGFloat(progress(time)))
+                    if time >= 1 { self.cancel() }
+                }
+            }
+            pulse = timer; RunLoop.main.add(timer,forMode:.common)
         }
-        pulse = timer; RunLoop.main.add(timer,forMode:.common)
     }
 }
 
@@ -233,18 +248,20 @@ import AppKit
 @MainActor final class ShelfListSelection {
     let surface = ShelfControlPlate(role:.selection)
     private var pulse: Timer?
+    private var displayPulse: ShelfDisplayPulse?
     private weak var canvas: ShelfCanvas?
-    private var borrowed = false
-    private var restingFrame = CGRect.zero
     init(canvas:ShelfCanvas) {
         self.canvas = canvas; surface.layer?.opacity = 0
     }
-    private func cancelMotion() { pulse?.invalidate(); pulse = nil }
+    private func cancelMotion() {
+        pulse?.invalidate(); pulse = nil
+        displayPulse?.invalidate(); displayPulse = nil
+    }
     private func present(_ rect:CGRect) {
         surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true)
     }
     func update(animated:Bool = true) {
-        guard let canvas, !borrowed else { return }
+        guard let canvas else { return }
         let tile = canvas.content.preparedTiles.first {
             $0.content?.presentation == .list && ($0.pressed || ($0.chosen && canvas.keyboardFocusVisible))
         }
@@ -261,27 +278,27 @@ import AppKit
         if animated && visible && !ShelfInteractionMotion.reduced && surface.faceFrame != target {
             cancelMotion()
             let source = surface.faceFrame, start = CACurrentMediaTime()
-            let timer = Timer(timeInterval:1/120,repeats:true) { [weak self] timer in
-                MainActor.assumeIsolated {
-                    guard let self else { timer.invalidate(); return }
-                    let time = min(1,(CACurrentMediaTime()-start)/0.20), t = ShelfReveal.ease(time)
-                    self.present(CGRect(x:source.minX+(target.minX-source.minX)*t,y:source.minY+(target.minY-source.minY)*t,
-                                        width:source.width+(target.width-source.width)*t,height:source.height+(target.height-source.height)*t))
-                    if time >= 1 { self.cancelMotion() }
-                }
+            let step: (Double) -> Void = { [weak self] now in
+                guard let self else { return }
+                let time = min(1,max(0,(now-start)/0.20)), t = ShelfReveal.ease(time)
+                self.present(CGRect(x:source.minX+(target.minX-source.minX)*t,y:source.minY+(target.minY-source.minY)*t,
+                                    width:source.width+(target.width-source.width)*t,height:source.height+(target.height-source.height)*t))
+                if time >= 1 { self.cancelMotion() }
             }
-            pulse = timer; RunLoop.main.add(timer,forMode:.common)
-        } else if pulse == nil || !animated { cancelMotion(); present(target) }
+            if let window = canvas.window {
+                displayPulse = ShelfDisplayPulse(window:window,owner:self) { link in
+                    step(max(CACurrentMediaTime(),link.targetTimestamp))
+                }
+            } else {
+                let timer = Timer(timeInterval:1/120,repeats:true) { [weak self] timer in
+                    MainActor.assumeIsolated {
+                        guard self != nil else { timer.invalidate(); return }
+                        step(CACurrentMediaTime())
+                    }
+                }
+                pulse = timer; RunLoop.main.add(timer,forMode:.common)
+            }
+        } else if (pulse == nil && displayPulse == nil) || !animated { cancelMotion(); present(target) }
         ShelfInteractionMotion.set(surface.layer!,"opacity",Float(1),duration:0.12,animated:animated)
-    }
-    func beginOpticalPlayback() -> [ShelfControlPlate] {
-        guard !borrowed, surface.superview != nil, surface.layer!.opacity > 0 else { return [] }
-        cancelMotion(); borrowed = true; restingFrame = surface.faceFrame
-        return [surface]
-    }
-    func endOpticalPlayback() {
-        guard borrowed else { return }; borrowed = false
-        surface.appearance = nil
-        if let canvas { canvas.content.addSubview(surface,positioned:.below,relativeTo:nil); present(restingFrame); update(animated:false) }
     }
 }

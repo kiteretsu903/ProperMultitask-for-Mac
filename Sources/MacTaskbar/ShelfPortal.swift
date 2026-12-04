@@ -214,6 +214,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if intent.wantsVisible {
                 revealProgress = 1; opacity = 1
                 _ = intent.presented(epoch:intent.presentationEpoch)
+                if panel?.isKeyWindow == true, canvas?.search.activeEditor == nil {
+                    canvas?.focusSearch(explicit:false)
+                }
+                flushDeferredPresentation()
             } else { finishClose(epoch:intent.presentationEpoch) }
         }
         canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
@@ -956,7 +960,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let bookmark = preserveBrowsePosition && !wasVisible ? browseBookmarks[browsePreferences.mode] : nil
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
-        cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
+        cancelNavigation(); canvas?.browseTransition.cancel(); queryWork?.cancel(); queryRevision &+= 1
         let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
             Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
@@ -992,13 +996,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             measureGesturePreparation("presence") { publishPresence() }
             let destination = Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment)
             let prepareLayout = !wasOccupied || !sameDisplay || destination != revealFrame
+            let singlePassGenie = !preparingGesture && genieEnabled && layerGenieEnabled
             revealFrame = destination
             revealHost?.logicalSize = revealFrame.size
             // Prepare one full-size layout before exposing the icon-sized surface.
             if prepareLayout && !preparingGesture {
                 panel?.alphaValue = 0
                 panel?.orderOut(nil); cancelGenie()
-                panel?.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display: false)
+                if !singlePassGenie {
+                    panel?.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display: false)
+                }
                 revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
             }
             measureGesturePreparation("style") {
@@ -1011,7 +1018,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // projects/draws. Do not start a separate reveal or field editor here.
             if preparingGesture { revealProgress = 0; return }
             measureGesturePreparation("project") { project() }
-            measureGesturePreparation("layout") { canvas?.layoutSubtreeIfNeeded() }
+            if !singlePassGenie {
+                measureGesturePreparation("layout") { canvas?.layoutSubtreeIfNeeded() }
+            }
             if !wasOccupied || !sameDisplay {
                 revealProgress = 0; revealHost?.setHeaderVisible(false)
             }
@@ -1019,14 +1028,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if genieEnabled {
                 if !genieAnimating { panel?.alphaValue = 0; revealHost?.setHeaderVisible(true) }
             } else if revealHost?.isRevealing != true { applyReveal(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
-            measureGesturePreparation("orderAndFocus") {
-                panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false)
-            }
-            // Draw pending field-editor/cell backing before the animation clock
-            // starts. A new reveal is still fully transparent at this point.
-            if revealHost?.isRevealing != true {
-                measureGesturePreparation("drawAndFlush") {
-                    panel?.displayIfNeeded(); CATransaction.flush()
+            if !singlePassGenie {
+                measureGesturePreparation("orderAndFocus") {
+                    panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false)
+                }
+                // Draw pending field-editor/cell backing before the animation clock
+                // starts. A new reveal is still fully transparent at this point.
+                if revealHost?.isRevealing != true {
+                    measureGesturePreparation("drawAndFlush") {
+                        panel?.displayIfNeeded(); CATransaction.flush()
+                    }
                 }
             }
             measureGesturePreparation("visibleSession") { installVisibleSession() }
@@ -1325,7 +1336,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var start: TimeInterval?
         var previousCallback: TimeInterval?
         scaleFrameCount = 0; scaleFirstCallbackDelay = 0; scaleMaxCallbackGap = 0
-        let timer = ShelfDisplayPulse(window: panel) { [weak self] _ in
+        let timer = ShelfDisplayPulse(window: panel,owner: self) { [weak self] link in
             guard let self, self.intent.presentationEpoch == epoch else { return }
             let callbackStart = CACurrentMediaTime()
             if let previousCallback {
@@ -1345,10 +1356,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if softFocus && !reduced { self.softFocusPlayback = (focusMotion,start!) }
                 return
             }
-            let progress = min(1,max(0,(callbackStart-start!)/duration))
+            let sampleTime = max(callbackStart,link.targetTimestamp)
+            let progress = min(1,max(0,(sampleTime-start!)/duration))
             self.revealProgress = reduced ? from+(to-from)*ShelfReveal.ease(progress)
                 : (softFocus ? focusMotion.value(at:progress*duration) : ShelfReveal.flatProgress(progress,from:from,to:to))
-            if progress == 1 {
+            if callbackStart-start! >= duration {
                 self.softFocusPlayback = nil
                 self.visibilityTimer?.invalidate(); self.visibilityTimer = nil
                 if to == 0 { self.finishClose(epoch: epoch) } else {
@@ -1435,23 +1447,33 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let complete: () -> Void = { [weak self] in
             guard let self, self.intent.presentationEpoch == epoch else { return }
             self.revealHost?.windowWarpActive = false
-            if opening { self.genieSurface?.settled() }
             if opening {
+                self.genieSurface?.settled()
                 // Genie warps the native window, not its prepared content tree.
                 // The window, backdrop and shadow already have their final geometry.
                 // Re-presenting them here needlessly resubmits the live material and
                 // shadow at the same moment WindowServer releases the final warp.
                 self.revealProgress = 1; self.opacity = 1
                 _ = self.intent.presented(epoch:epoch)
-                self.revealHost?.setHeaderVisible(true); self.flushDeferredPresentation()
+                self.revealHost?.setHeaderVisible(true)
+                if self.panel?.isKeyWindow == true, self.canvas?.search.activeEditor == nil {
+                    self.canvas?.focusSearch(explicit:false)
+                }
+                self.flushDeferredPresentation()
             } else { self.finishClose(epoch:epoch) }
         }
         if layerGenieEnabled {
-            if layerGenie.reverse(opening:opening,duration:genieDuration,completion:complete) { return }
+            if layerGenie.reverse(opening:opening,duration:genieDuration,completion:complete) {
+                if opening, !(panel.isKeyWindow) { panel.orderFrontRegardless(); panel.makeKey() }
+                return
+            }
             if animateLayerGenie(opening:opening,completion:complete) { return }
             layerGenieFailed = true
             recordEvent("genieLayerFallback")
             unwrapGenieSurface()
+            if opening {
+                panel.orderFrontRegardless(); panel.makeKey(); canvas?.focusSearch(explicit:false)
+            }
             if currentStyle.usesLiquidGlass { animateVisibility(); return }
         }
         // Keep a rapid reversal on the exact same mesh and native window frame.
@@ -1507,13 +1529,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if panel.contentView !== surface { panel.contentView = surface }
         panel.setFrame(viewport,display:false)
         surface.prepare(host:host,source:source,viewport:viewport,scale:panel.backingScaleFactor)
-        host.setHeaderVisible(true); host.layoutSubtreeIfNeeded(); panel.displayIfNeeded()
+        if opening { panel.orderFrontRegardless(); panel.makeKey() }
+        host.setHeaderVisible(true); surface.layoutSubtreeIfNeeded(); panel.displayIfNeeded()
         host.windowWarpActive = true
         layerGenie.failureHandler = { [weak self] in
             guard let self else { return }
             self.layerGenieFailed = true
             self.recordEvent("genieLayerFallback")
             self.unwrapGenieSurface()
+            if opening {
+                self.panel?.orderFrontRegardless(); self.panel?.makeKey()
+                self.canvas?.focusSearch(explicit:false)
+            }
             self.animateVisibility()
         }
         let ok = layerGenie.play(layer:surface.motionLayer,source:source,viewport:viewport,target:target,
@@ -1525,6 +1552,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } : nil,completion:completion)
         panel.alphaValue = 1
         CATransaction.commit()
+        CATransaction.flush()
         return ok
     }
     private func unwrapGenieSurface() {

@@ -140,10 +140,12 @@ import TaskbarCore
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
-        canvas.project((0..<8).map { .init(id:"folder:\($0)",name:"Folder",detail:"",folder:true,available:true,artwork:[]) },
+        canvas.project((0..<8).map { .init(id:"folder:\($0)",name:"Folder",detail:"",folder:$0 == 0,available:true,artwork:[]) },
                        scope:nil,title:"",searching:false,selection:nil)
+        canvas.removalKind = { _ in .ordinary }
+        canvas.setEditingApps(true)
         let destination = NSView(frame:canvas.bounds); destination.wantsLayer = true
-        let playback = try XCTUnwrap(canvas.content.beginOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:.zero).first)
+        let playback = try XCTUnwrap(canvas.content.beginBadgeOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:.zero).first)
         defer { playback.restore() }
         var mappings = 0
         playback.present(ShelfOpticalWarp(map:{ path in
@@ -195,39 +197,27 @@ import TaskbarCore
         }
         prepare()
         let backing = try XCTUnwrap(surface.nativeBackdrop)
-        let controls = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSHostingView<ShelfGlassControls> }.first)
-        XCTAssertNil(controls.hitTest(CGPoint(x:200,y:200)),"Optical replacements must not intercept input")
-        let original = folders.map { $0.convert($0.bounds,to:surface) }
-        let ids: [Int] = {
-            surface.presentNativeMaterials({ $0 },visible:true)
-            return controls.rootView.state.poses.map(\.id)
-        }()
-        for scale in [CGFloat(0.5),0.8] {
-            let transform = CGAffineTransform(a:scale,b:0,c:0,d:0.75,tx:17,ty:29)
-            var mapping = CGAffineTransform(a:scale,b:0,c:0,d:0.75,
-                tx:host.frame.minX*scale+17,ty:host.frame.minY*0.75+29)
-            surface.presentNativeMaterials({ $0.copy(using:&mapping)! },visible:true)
-            let poses = controls.rootView.state.poses
-            XCTAssertEqual(poses.map(\.id),ids,"Reversal must update the existing optical identities")
-            for expected in original.map({ $0.applying(transform) }) {
-                XCTAssertTrue(poses.contains { pose in
-                    abs(pose.frame.minX-expected.minX) < 0.01 && abs(pose.frame.minY-expected.minY) < 0.01 &&
-                    abs(pose.frame.width-expected.width) < 0.01 && abs(pose.frame.height-expected.height) < 0.01
-                },"Each source must retain its own tight bounds in the shared host")
-            }
-            XCTAssertTrue(poses.allSatisfy { abs($0.outline.boundingRect.minX) < 0.01 && abs($0.outline.boundingRect.minY) < 0.01 })
-        }
+        XCTAssertNil(surface.subviews.first { String(describing:type(of:$0)).contains("ShelfGlassControls") },
+                     "A2-ii retires detached secondary Glass hosts")
+        surface.presentNativeMaterials({ $0 },visible:true)
+        XCTAssertFalse(backing.isHidden)
+        let transformed = CGAffineTransform(a:0.5,b:0,c:0,d:0.75,tx:17,ty:29)
+        var mapping = CGAffineTransform(a:0.5,b:0,c:0,d:0.75,tx:host.frame.minX*0.5+17,ty:host.frame.minY*0.75+29)
+        surface.presentNativeMaterials({ $0.copy(using:&mapping)! },visible:true)
+        let hostMaterial = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
+        let expectedHost = canvas.convert(canvas.bounds,to:surface).applying(transformed)
+        XCTAssertEqual(hostMaterial.minX,expectedHost.minX,accuracy:0.5)
+        XCTAssertEqual(hostMaterial.minY,expectedHost.minY,accuracy:0.5)
+        XCTAssertEqual(hostMaterial.width,expectedHost.width,accuracy:0.5)
+        XCTAssertEqual(hostMaterial.height,expectedHost.height,accuracy:0.5)
         surface.presentNativeMaterials({ $0 },visible:false)
-        XCTAssertTrue(controls.isHidden)
+        XCTAssertTrue(backing.isHidden)
         surface.settled()
-        XCTAssertNil(controls.superview)
         XCTAssertTrue(surface.nativeBackdrop === backing)
         XCTAssertTrue(folders.allSatisfy { $0.subviews.allSatisfy { !$0.isHidden } })
         folders[1].removeFromSuperview()
         prepare()
-        let next = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSHostingView<ShelfGlassControls> }.first)
-        surface.presentNativeMaterials({ $0 },visible:true)
-        XCTAssertEqual(next.rootView.state.poses.count,ids.count-1,"A later presentation must not retain a removed card")
+        XCTAssertEqual(canvas.content.borrowedOpticalPageCount,0)
     }
 
     func testSettlingKeepsTheMainNativeGlassInstance() throws {
@@ -252,19 +242,20 @@ import TaskbarCore
         XCTAssertLessThan(try XCTUnwrap(surface.subviews.firstIndex(of:shadowView)),
                           try XCTUnwrap(surface.subviews.firstIndex(of:before)))
         let selection = canvas.modePicker.selectionOptics
-        XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection outside the foreground mesh")
+        XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection inside the mode picker")
         if let parent = selection.superview, let trackIndex = parent.subviews.firstIndex(of:track), let selectionIndex = parent.subviews.firstIndex(of:selection) {
             XCTAssertLessThan(trackIndex,selectionIndex)
         }
         let opticalHost = try XCTUnwrap(selection.subviews.first)
-        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua,
-                       "An optical carrier must keep the Canvas theme after leaving its hierarchy")
+        XCTAssertTrue(selection.motionPlate,"Secondary plates render as SDR fills inside motionLayer during Genie")
+        XCTAssertTrue(surface.motionLayer.shouldRasterize)
         surface.appearance = NSAppearance(named:.aqua)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
         XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
+        XCTAssertTrue(surface.motionLayer.shouldRasterize)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light); surface.refreshBackdrop()
         XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
-        XCTAssertTrue(selection.superview === surface,"The persistent optical host leaves the foreground mesh")
+        XCTAssertTrue(selection.superview === canvas.modePicker,"Secondary controls stay in canvas inside motionLayer")
         surface.presentNativeMaterials({ path in
             var scale = CGAffineTransform(scaleX:0.5,y:0.5)
             return path.copy(using:&scale)!
@@ -275,6 +266,10 @@ import TaskbarCore
         },visible:true)
         let restingSelection = selection.convert(selection.outline.boundingBoxOfPath,to:surface)
         surface.settled()
+        XCTAssertFalse(selection.motionPlate,"Settlement restores live Glass on secondary plates")
+        XCTAssertFalse(surface.motionLayer.shouldRasterize,"Settlement disables motionLayer rasterization")
+        surface.refreshBackdrop()
+        XCTAssertFalse(surface.motionLayer.shouldRasterize,"Appearance refresh while settled must not re-enable rasterization")
         XCTAssertTrue(selection.subviews.first === opticalHost,"Retain the actual SwiftUI optical host")
         XCTAssertTrue(canvas.modePicker.trackOptics === track)
         XCTAssertTrue(track.subviews.first === trackHost)
@@ -287,7 +282,7 @@ import TaskbarCore
         XCTAssertEqual(settledSelection.size,restingSelection.size)
         XCTAssertTrue(surface.nativeBackdrop === before)
         XCTAssertTrue(canvas.modePicker.selectionOptics === selection)
-        XCTAssertTrue(selection.superview === canvas.modePicker,"Settlement returns the same host")
+        XCTAssertTrue(selection.superview === canvas.modePicker,"Settlement keeps the same host")
         XCTAssertNil(selection.appearance,"Return to inherited Canvas appearance")
         XCTAssertEqual(before.frame,surface.bounds)
         let frame = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
@@ -319,13 +314,13 @@ import TaskbarCore
         surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
         for (index,action) in actions.enumerated() {
             let optical = optics[index]
-            XCTAssertTrue(optical.superview === surface)
+            XCTAssertTrue(optical.superview === action,"Header plates stay attached to their owning control during Genie")
+            XCTAssertTrue(optical.motionPlate)
             XCTAssertTrue(action.subviews.last === glyphHosts[index])
             XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
         }
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
         for optical in optics { XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua) }
-        let carriers = optics+[canvas.modePicker.trackOptics,canvas.modePicker.selectionOptics]
         let backing = try XCTUnwrap(surface.nativeBackdrop)
         for scale in [CGFloat(0.45),0.8] {
             surface.presentNativeMaterials({ path in
@@ -334,10 +329,9 @@ import TaskbarCore
                 return path.copy(using:&pose)!
             },visible:true)
             XCTAssertEqual(backing.frame,surface.bounds,"The main material must not resize its native carrier for each pose")
-            for optical in carriers {
-                XCTAssertEqual(optical.frame,surface.bounds,"All borrowed header carriers must stay fixed while their authored outlines move")
-                XCTAssertEqual(try XCTUnwrap(optical.subviews.first).frame,optical.bounds)
-                XCTAssertNil(optical.hitTest(.zero),"A full-viewport optical carrier must remain passive")
+            for (index,optical) in optics.enumerated() {
+                XCTAssertEqual(optical.faceFrame,actions[index].bounds)
+                XCTAssertTrue(optical.motionPlate)
             }
         }
         surface.presentNativeMaterials({ path in
@@ -348,6 +342,7 @@ import TaskbarCore
         surface.settled()
         for (index,action) in actions.enumerated() {
             let optical = optics[index]
+            XCTAssertFalse(optical.motionPlate)
             XCTAssertTrue(optical.subviews.first === opticalHosts[index])
             XCTAssertTrue(action.subviews.last === glyphHosts[index]); XCTAssertTrue(optical.superview === action)
             XCTAssertNil(optical.appearance); XCTAssertEqual(optical.faceFrame,action.bounds)
@@ -375,12 +370,11 @@ import TaskbarCore
         picker.select(.list)
         CATransaction.flush()
         try await Task.sleep(for:.milliseconds(40))
-        XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"))
+        let active = try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
         prepare()
-        let anchor = try XCTUnwrap(optical.layer).anchorPoint
-        let opticalArea = optical.outline.boundingBoxOfPath.insetBy(dx:-ShelfControlPlate.shadowInset,dy:-ShelfControlPlate.shadowInset)
-        let frozenAnchor = picker.convert(CGPoint(x:opticalArea.minX+anchor.x*opticalArea.width,
-                                                  y:opticalArea.minY+anchor.y*opticalArea.height),from:optical)
+        XCTAssertTrue(optical.motionPlate)
+        XCTAssertTrue(optical.superview === picker)
+        XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"),"Selection keeps running in picker coordinates inside motionLayer")
         surface.presentNativeMaterials({ path in
             var transform = CGAffineTransform(a:0.6,b:0,c:0,d:0.7,tx:80,ty:140)
             return path.copy(using:&transform)!
@@ -388,10 +382,8 @@ import TaskbarCore
         CATransaction.flush()
         try await Task.sleep(for:.milliseconds(30))
         surface.settled()
-        let resumed = try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
-        let origin = try XCTUnwrap(resumed.fromValue as? NSValue).pointValue
-        XCTAssertEqual(origin.x,frozenAnchor.x,accuracy:0.001,"The resumed clip starts in picker coordinates")
-        XCTAssertEqual(origin.y,frozenAnchor.y,accuracy:0.001)
+        XCTAssertFalse(optical.motionPlate)
+        XCTAssertEqual(active.duration,ShelfInteractionMotion.reduced ? 0.10 : 0.24,accuracy:0.001)
         XCTAssertEqual(optical.faceFrame,picker.frame(for:.list))
     }
     func testGestureAndLaunchKeepTheVisibleGenieBackdropAttached() async throws {
@@ -679,9 +671,12 @@ import TaskbarCore
             portal.toggle(at:anchor,on:screen,style:style)
             let reopening = try XCTUnwrap(portal.canvas).settingsButton
             XCTAssertTrue(reopening.usesLiquidGlass)
-            XCTAssertTrue(reopening.optics.superview === portal.panel?.contentView)
+            XCTAssertTrue(reopening.optics.superview === reopening)
+            XCTAssertTrue(reopening.optics.motionPlate)
             try await Task.sleep(for:.milliseconds(650))
             XCTAssertTrue(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
+            XCTAssertFalse(reopening.optics.motionPlate)
+            XCTAssertNotNil(try XCTUnwrap(portal.canvas).search.activeEditor,"Deferred search focus activates once Genie settles")
             portal.dismiss(.settings)
         }
         portal.configure(.init(),alignment:.center,animation:.genie,style:style)
@@ -718,6 +713,143 @@ import TaskbarCore
         try await Task.sleep(for:.milliseconds(650))
         XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
         XCTAssertTrue(portal.panel?.contentView is ShelfRevealHost)
+        try await portal.stop()
+    }
+    func testNonEditingGenieUsesSingleMainGlassPlateAndSecondarySdrPlates() throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS 26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:true)
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        let folders = (0..<6).map { ShelfTileContent(id:"folder:\($0)",name:"Folder \($0)",detail:"",folder:true,available:true) }
+        canvas.project(folders,scope:nil,title:"",searching:false,selection:"folder:0")
+        let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1200,height:900))
+        let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.contentView = surface
+        defer { surface.detach(); panel.orderOut(nil) }
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
+        XCTAssertFalse(canvas.content.hasActiveMotion)
+        XCTAssertEqual(canvas.content.borrowedOpticalPageCount,0)
+        XCTAssertTrue(canvas.genieSecondaryPlates)
+        let plates: [ShelfControlPlate] = [
+            canvas.settingsButton.optics,canvas.densityPicker.optics,canvas.categoryManagerButton.optics,
+            canvas.search.optics,canvas.modePicker.selectionOptics
+        ]
+        XCTAssertTrue(plates.allSatisfy { $0.motionPlate && $0.superview !== surface })
+        XCTAssertTrue(canvas.listSelection.surface.motionPlate)
+        XCTAssertTrue(canvas.folderSurface.motionPlate)
+        XCTAssertNotNil(surface.nativeBackdrop)
+        XCTAssertTrue(surface.motionLayer.shouldRasterize)
+        surface.settled()
+        XCTAssertFalse(canvas.genieSecondaryPlates)
+        XCTAssertTrue(plates.allSatisfy { !$0.motionPlate })
+        XCTAssertFalse(canvas.listSelection.surface.motionPlate)
+        XCTAssertFalse(canvas.folderSurface.motionPlate)
+        XCTAssertFalse(surface.motionLayer.shouldRasterize)
+    }
+    func testBackdropLayerTransformPreservesCarrierFrameAcrossGesturePoses() throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS 26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
+        let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
+        let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.contentView = surface
+        defer { surface.detach(); panel.orderOut(nil) }
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
+        let backdrop = try XCTUnwrap(surface.nativeBackdrop)
+        let carrier = try XCTUnwrap(backdrop.subviews.first)
+        let baseBody = canvas.convert(canvas.bounds,to:surface)
+        let setPose = try XCTUnwrap(host.gestureBackdropPose)
+        for factor in [CGFloat(0.25),0.65] {
+            let pose = CGAffineTransform(translationX:24*(1-factor),y:36*(1-factor)).scaledBy(x:factor,y:factor)
+            setPose(pose)
+            XCTAssertEqual(backdrop.frame,surface.bounds)
+            XCTAssertEqual(carrier.frame,backdrop.bounds)
+            XCTAssertFalse(try XCTUnwrap(backdrop.layer).affineTransform().isIdentity)
+            let frame = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
+            let aroundOrigin = CGAffineTransform(translationX:-baseBody.minX,y:-baseBody.minY)
+                .concatenating(pose)
+                .concatenating(CGAffineTransform(translationX:baseBody.minX,y:baseBody.minY))
+            let expected = baseBody.applying(aroundOrigin)
+            XCTAssertEqual(frame.minX,expected.minX,accuracy:0.5)
+            XCTAssertEqual(frame.minY,expected.minY,accuracy:0.5)
+            XCTAssertEqual(frame.width,expected.width,accuracy:0.5)
+            XCTAssertEqual(frame.height,expected.height,accuracy:0.5)
+        }
+        setPose(.identity)
+        XCTAssertTrue(try XCTUnwrap(backdrop.layer).affineTransform().isIdentity)
+        surface.settled()
+    }
+    func testMotionRateConfigures120HzFrameRateRangeOnAnimationsAndDisplayPulse() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:400,height:300))
+        canvas.wantsLayer = true; canvas.material.wantsLayer = true
+        let panel = ShelfPanel(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.contentView = canvas
+        panel.layoutIfNeeded()
+        defer { panel.orderOut(nil) }
+        let departure = ShelfLaunchDeparture(canvas:canvas,reduced:false,speed:1,lead:0,elapsed:0,motionView:nil,nativeBackdrop:canvas.material) {}
+        defer { departure.cancel() }
+        let backingGroup = try XCTUnwrap(canvas.material.layer?.animation(forKey:ShelfLaunchDeparture.animationKey) as? CAAnimationGroup)
+        let scaleAnim = try XCTUnwrap(backingGroup.animations?.last as? CAKeyframeAnimation)
+        XCTAssertEqual(scaleAnim.values?.count,33)
+        if #available(macOS 12.0,*) {
+            XCTAssertEqual(ShelfMotionRate.range.minimum,80)
+            XCTAssertEqual(ShelfMotionRate.range.maximum,120)
+            XCTAssertEqual(ShelfMotionRate.range.preferred,120)
+            XCTAssertEqual(backingGroup.preferredFrameRateRange.minimum,80)
+            XCTAssertEqual(backingGroup.preferredFrameRateRange.maximum,120)
+            XCTAssertEqual(backingGroup.preferredFrameRateRange.preferred,120)
+            let pulse = ShelfDisplayPulse(window:panel) { _ in }
+            let expectation = expectation(description:"pulse")
+            expectation.isInverted = true
+            pulse.invalidate()
+            wait(for:[expectation],timeout:0.01)
+        }
+    }
+    func testDisplayPulseInvalidatesWhenOwnerDeallocates() async throws {
+        _ = NSApplication.shared
+        final class Owner {}
+        let panel = ShelfPanel(contentRect:CGRect(x:0,y:0,width:200,height:200),styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        var owner: Owner? = Owner()
+        var ticksAfterDealloc = 0
+        weak var weakPulse: ShelfDisplayPulse?
+        do {
+            let pulse = ShelfDisplayPulse(window:panel,owner:owner!) { _ in ticksAfterDealloc += 1 }
+            weakPulse = pulse
+            _ = pulse
+        }
+        owner = nil
+        try await Task.sleep(for:.milliseconds(80))
+        XCTAssertNil(weakPulse,"ShelfDisplayPulse must invalidate when its owner deallocates")
+        XCTAssertEqual(ticksAfterDealloc,0)
+    }
+    func testNormalGenieMidCloseReversalMakesPanelKeyAndFocusesSearchOnSettle() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
+        portal.start()
+        let style = TaskbarStyle(renderingMode:.normal)
+        portal.configure(.init(),alignment:.center,appearance:.dark,animation:.genie,style:style)
+        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
+        portal.toggle(at:anchor,on:screen,style:style)
+        try await Task.sleep(for:.milliseconds(550))
+        portal.toggle(at:anchor,on:screen,style:style)
+        try await Task.sleep(for:.milliseconds(70))
+        let competing = NSPanel(contentRect:CGRect(x:20,y:20,width:100,height:40),styleMask:[.borderless],backing:.buffered,defer:false)
+        competing.orderFrontRegardless(); competing.makeKey()
+        defer { competing.orderOut(nil) }
+        portal.toggle(at:anchor,on:screen,style:style)
+        XCTAssertTrue(portal.panel?.isKeyWindow == true)
+        try await Task.sleep(for:.milliseconds(550))
+        XCTAssertNotNil(try XCTUnwrap(portal.canvas).search.activeEditor)
         try await portal.stop()
     }
 }

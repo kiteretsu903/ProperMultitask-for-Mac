@@ -101,22 +101,28 @@ struct GenieLayerTrajectory {
         // turning every straight edge and tiny template curve into dozens of
         // native Glass segments. The mesh and original contour stay unchanged.
         let cell = vertical ? source.height/CGFloat(rows-1) : source.width/CGFloat(columns-1)
+        let tolerance = pixel/2
+        @inline(__always) func segError(_ p:CGPoint,_ a:CGPoint,_ b:CGPoint,_ dx:CGFloat,_ dy:CGFloat,_ length:CGFloat) -> CGFloat {
+            let t = length == 0 ? 0 : min(1,max(0,((p.x-a.x)*dx+(p.y-a.y)*dy)/length))
+            return hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
+        }
         func sample(_ point: (CGFloat) -> CGPoint) {
-            func append(_ lo:CGFloat,_ hi:CGFloat,_ a:CGPoint,_ b:CGPoint,_ depth:Int) {
-                let times = [lo+(hi-lo)/4,(lo+hi)/2,hi-(hi-lo)/4]
-                let local = times.map(point), mapped = local.map(map)
+            func append(_ lo:CGFloat,_ hi:CGFloat,_ lp:CGPoint,_ hp:CGPoint,_ a:CGPoint,_ b:CGPoint,_ depth:Int) {
+                let mid = (lo+hi)*0.5, q1 = (lo+mid)*0.5, q3 = (mid+hi)*0.5
+                let l1 = point(q1), l2 = point(mid), l3 = point(q3)
+                let m1 = map(l1), m2 = map(l2), m3 = map(l3)
                 let dx = b.x-a.x, dy = b.y-a.y, length = dx*dx+dy*dy
-                let error = mapped.map { p -> CGFloat in
-                    let t = length == 0 ? 0 : min(1,max(0,((p.x-a.x)*dx+(p.y-a.y)*dy)/length))
-                    return hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
-                }.max()!
-                let travel = ([point(lo),point(hi)]+local).map { vertical ? $0.y : $0.x }
-                if depth < 12 && (error > pixel/8 || travel.max()!-travel.min()! > cell/2) {
-                    append(lo,times[1],a,mapped[1],depth+1)
-                    append(times[1],hi,mapped[1],b,depth+1)
+                let error = max(segError(m1,a,b,dx,dy,length),max(segError(m2,a,b,dx,dy,length),segError(m3,a,b,dx,dy,length)))
+                let v0 = vertical ? lp.y : lp.x, v1 = vertical ? l1.y : l1.x, v2 = vertical ? l2.y : l2.x
+                let v3 = vertical ? l3.y : l3.x, v4 = vertical ? hp.y : hp.x
+                let span = max(v0,max(v1,max(v2,max(v3,v4)))) - min(v0,min(v1,min(v2,min(v3,v4))))
+                if depth < 12 && (error > tolerance || span > cell*0.5) {
+                    append(lo,mid,lp,l2,a,m2,depth+1)
+                    append(mid,hi,l2,hp,m2,b,depth+1)
                 } else { sampled.append(b) }
             }
-            append(0,1,map(point(0)),map(point(1)),0)
+            let p0 = point(0), p1 = point(1)
+            append(0,1,p0,p1,map(p0),map(p1),0)
         }
         outline.applyWithBlock { element in
             let e=element.pointee, p=e.points

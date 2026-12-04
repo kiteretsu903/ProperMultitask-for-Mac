@@ -43,17 +43,21 @@ final class ShelfProjectionLifecycleTests: XCTestCase {
         let panel = NSPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
         panel.contentView = canvas; defer { panel.contentView = nil }
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
-        let items = (0..<120).map { ShelfTileContent(id:"folder:\($0)",name:"Folder \($0)",detail:"",folder:true,available:true,size:.nine) }
+        let items = (0..<120).map { ShelfTileContent(id:"folder:\($0)",name:"Folder \($0)",detail:"",folder:$0 % 2 == 0,available:true,size:.nine) }
         canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
         let surface = canvas.content, hosts = surface.hostingViewIdentities
         func assertBadgeOrder() {
             let identities = surface.hostingViewIdentities
+            let foregroundPlane = try! XCTUnwrap(surface.subviews.first { $0.layer === surface.foregroundLayer })
+            let planeChildren = Set(foregroundPlane.subviews.map(ObjectIdentifier.init))
             let ranks = Dictionary(uniqueKeysWithValues:surface.subviews.enumerated().map { (ObjectIdentifier($0.element),$0.offset) })
             let optics = stride(from:0,to:identities.count,by:3).compactMap { ranks[identities[$0]] }
-            let foregrounds = stride(from:1,to:identities.count,by:3).compactMap { ranks[identities[$0]] }
+            let foregrounds = stride(from:1,to:identities.count,by:3).map { identities[$0] }
             let badges = stride(from:2,to:identities.count,by:3).compactMap { ranks[identities[$0]] }
-            XCTAssertLessThan(optics.max()!,foregrounds.min()!,"Every folder optical plane stays below every prepared page foreground")
-            XCTAssertLessThan(foregrounds.max()!,badges.min()!,"Every badge plane stays above every prepared page foreground")
+            let foregroundRank = try! XCTUnwrap(ranks[ObjectIdentifier(foregroundPlane)])
+            XCTAssertTrue(foregrounds.allSatisfy { planeChildren.contains($0) })
+            XCTAssertLessThan(optics.max()!,foregroundRank,"Every folder optical plane stays below the foreground plane")
+            XCTAssertLessThan(foregroundRank,badges.min()!,"Every badge plane stays above the foreground plane")
         }
         assertBadgeOrder()
         XCTAssertLessThanOrEqual(hosts.count,9,"Preparation is bounded by pages, not by the number of cards")
@@ -61,11 +65,13 @@ final class ShelfProjectionLifecycleTests: XCTestCase {
         let destination = NSView(frame:canvas.bounds); destination.wantsLayer = true
         destination.appearance = NSAppearance(named:.aqua)
         canvas.addSubview(destination)
-        let playbacks = surface.beginOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:canvas.bounds)
+        canvas.removalKind = { _ in .ordinary }
+        canvas.setEditingApps(true)
+        let playbacks = surface.beginBadgeOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:canvas.bounds)
         XCTAssertFalse(playbacks.isEmpty)
         XCTAssertEqual(surface.borrowedOpticalPageCount,playbacks.count)
         for playback in playbacks {
-            XCTAssertEqual(playback.planes.map(\.aboveForeground),[false,true])
+            XCTAssertEqual(playback.planes.map(\.aboveForeground),[true])
             for plane in playback.planes {
                 XCTAssertTrue(plane.view.superview === destination)
                 XCTAssertEqual(plane.view.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua,"Optical borrowing preserves the explicit canvas theme")
@@ -91,7 +97,7 @@ final class ShelfProjectionLifecycleTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(canvas.pages,3)
         canvas.setOffset(0); surface.prepareForDisplay()
-        let retiring = surface.beginOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:canvas.bounds)
+        let retiring = surface.beginBadgeOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:canvas.bounds)
         XCTAssertFalse(retiring.isEmpty)
         canvas.setOffset(Double(canvas.pages-1)); surface.prepareForDisplay()
         for playback in retiring {

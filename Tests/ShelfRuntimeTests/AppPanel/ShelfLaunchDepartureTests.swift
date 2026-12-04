@@ -211,7 +211,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
             $0 !== canvas.material && !$0.isHidden && $0.bounds.width == canvas.bounds.width && $0.usesLiquidGlass
         })
         let parent = backing.superview
-        let native = try XCTUnwrap(backing.subviews.first { $0 is NSGlassEffectView })
+        let native = try XCTUnwrap(backing.subviews.first)
         let opticalCenter = projectedCenter(backing.layer!)
         let windowFrame = portal.panel!.frame
         XCTAssertTrue(host.keepsFlatSurface)

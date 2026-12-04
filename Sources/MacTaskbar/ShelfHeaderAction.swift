@@ -66,7 +66,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private let state: ShelfHeaderActionState
     private let foreground: ShelfHeaderActionHost
     let optics = ShelfControlPlate(role:.button)
-    private var opticalSourceFrame: CGRect?
     private(set) var renderingMode: SurfaceRenderingMode = .normal
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var action: (() -> Void)?
@@ -94,19 +93,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private func updateGeometry() {
         foreground.frame = bounds
         var value = state.presentation; value.size = bounds.size; state.update(value)
-        guard opticalSourceFrame == nil else { return }
         optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:usesLiquidGlass)
-    }
-    func beginOpticalPlayback() -> [ShelfControlPlate] {
-        opticalSourceFrame = optics.faceFrame
-        return [optics]
-    }
-    func endOpticalPlayback() {
-        guard let source = opticalSourceFrame else { return }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        addSubview(optics,positioned:.below,relativeTo:foreground); optics.appearance = nil
-        optics.present(CGPath(roundedRect:source,cornerWidth:source.height/2,cornerHeight:source.height/2,transform:nil),glass:usesLiquidGlass)
-        opticalSourceFrame = nil; updateGeometry()
-        CATransaction.commit()
     }
 }

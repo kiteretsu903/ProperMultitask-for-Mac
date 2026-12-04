@@ -605,6 +605,7 @@ enum ShelfReveal {
         let group = CAAnimationGroup(); group.animations = animations; group.duration = duration
         if delay > 0 { group.beginTime = CACurrentMediaTime()+delay }
         group.fillMode = .both; group.isRemovedOnCompletion = false
+        ShelfMotionRate.configure(group)
         return group
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
