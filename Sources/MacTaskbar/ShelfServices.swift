@@ -221,8 +221,6 @@ actor ApplicationIndex {
         guard !stopped, failures.values.contains(where: { Date.timeIntervalSinceReferenceDate-$0 >= 30 }) else { return }
         request([],scale: 2)
     }
-    // Hiding the panel has no effect on cache ownership or background warming.
-    func hide() {}
     func stop() { stopped = true; delivering = false; motionWork.cancelPending(); desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
     private func pump() {
         guard !stopped else { return }
@@ -314,7 +312,6 @@ actor ApplicationIndex {
         for (name,values) in samples {
             let sorted = values.sorted()
             var metric: [String:Any] = ["count":counts[name] ?? 0,"retained":sorted.count,
-                "population":"last-1024-callbacks","maxPopulation":"since-start",
                 "p50Milliseconds":sorted[(sorted.count-1)/2],"maxMilliseconds":maxima[name] ?? 0]
             if sorted.count >= 100 {
                 metric["p95Milliseconds"] = sorted[Int(Double(sorted.count-1)*0.95)]

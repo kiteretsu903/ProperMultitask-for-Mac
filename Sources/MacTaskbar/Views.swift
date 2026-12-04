@@ -306,7 +306,6 @@ final class BarPanel: NSPanel {
     var presentationSettled: (() -> Void)?
     private var hasPresented = false
     private(set) var targetPresented = true
-    private(set) var spaceAttachmentRepairs = 0
     var hiddenProgress: Double {
         guard motionActive else { return restingProgress }
         if isFadingFullscreen { return motionStart }
@@ -360,7 +359,6 @@ final class BarPanel: NSPanel {
         // Fade only this desktop's old/new controls. The persistent window and
         // continuous background stay fully visible throughout discovery.
         background.controls.layer?.add(fade,forKey: kCATransition)
-        DesktopTimingTrace.record("content.crossfade",panel: self)
     }
 
     func layoutPositions() -> [String:LayoutPosition] {
@@ -399,19 +397,15 @@ final class BarPanel: NSPanel {
     }
 
     func prepareDesktopChange() {
-        DesktopTimingTrace.record("prepare.begin",panel: self)
         // Protect the outgoing image before AppKit can change visibility or
         // Space tags. orderOut itself may wait on WindowServer transactions.
         desktopArrivalGeneration += 1
         desktopArrivalPending = true; desktopArrivalScheduled = false
         ignoresMouseEvents = true
         alphaValue = 0
-        DesktopTimingTrace.record("prepare.before-zero-flush",panel: self)
         CATransaction.flush()
-        DesktopTimingTrace.record("prepare.zero-committed",panel: self)
         stopMotion()
         hide(nil,preservingDesktopArrival: true)
-        DesktopTimingTrace.record("prepare.after-order-out",panel: self)
     }
 
     private var hasPreparedMembership: Bool {
@@ -434,7 +428,6 @@ final class BarPanel: NSPanel {
         if hasPersistentDesktopSurface {
             ignoresMouseEvents = true
             stopMotion()
-            DesktopTimingTrace.record("cache.surface-retained",panel: self)
             return
         }
         guard keepsDesktopSurfaceReady, isVisible, hasPreparedMembership,
@@ -445,7 +438,6 @@ final class BarPanel: NSPanel {
         alphaValue = 0
         CATransaction.flush()
         stopMotion()
-        DesktopTimingTrace.record("cache.surface-parked",panel: self)
     }
 
     /// Order only this transparent panel onto its verified ordinary desktop.
@@ -465,7 +457,6 @@ final class BarPanel: NSPanel {
         if !isVisible { super.orderFrontRegardless() }
         attachDesktopSpace(windowNumber,space)
         guard hasPreparedMembership else { hide(nil,preservingDesktopArrival: true); return }
-        DesktopTimingTrace.record("cache.surface-ready",panel: self)
         if keepsDesktopSurfaceVisible { commitDesktopArrival(allowInactive: true) }
     }
 
@@ -474,7 +465,6 @@ final class BarPanel: NSPanel {
               !allowsFullscreenPresentation, let space = desktopPresentationSpace,
               readPresentationSpace() == ActiveSpace(id: space,kind: .desktop),
               hasPreparedMembership else { return false }
-        DesktopTimingTrace.record("cache.surface-arrival",panel: self)
         commitDesktopArrival()
         return true
     }
@@ -492,7 +482,6 @@ final class BarPanel: NSPanel {
                 self.desktopArrivalScheduled = false
                 return
             }
-            DesktopTimingTrace.record("arrival.draw.begin",panel: self)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             CATransaction.setCompletionBlock { [weak self] in
                 DispatchQueue.main.async {
@@ -510,7 +499,6 @@ final class BarPanel: NSPanel {
                         if allowInactive { self.presentationSettled?() }
                         return
                     }
-                    DesktopTimingTrace.record("arrival.draw.completed",panel: self)
                     self.desktopArrivalPending = false; self.desktopArrivalScheduled = false
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     self.background.layer?.opacity = 1
@@ -519,9 +507,7 @@ final class BarPanel: NSPanel {
                     if allowInactive {
                         self.hasPresented = true
                         CATransaction.flush()
-                        DesktopTimingTrace.record("cache.surface-published",panel: self)
                     }
-                    DesktopTimingTrace.record("arrival.opacity-released",panel: self)
                     self.presentationSettled?()
                 }
             }
@@ -620,7 +606,6 @@ final class BarPanel: NSPanel {
         background.controls.addSubview(shelfButton)
     }
     override func orderFrontRegardless() {
-        DesktopTimingTrace.record("order-front.begin",panel: self)
         // Desktop attachment recovery must not pull a still-desktop-classified
         // bar into a fullscreen Space before the controller receives its event.
         let destination = readPresentationSpace()
@@ -639,17 +624,13 @@ final class BarPanel: NSPanel {
         let behavior = collectionBehavior
         if detached {
             collectionBehavior = behavior.subtracting(.canJoinAllSpaces).union(.moveToActiveSpace)
-            spaceAttachmentRepairs += 1
         }
-        DesktopTimingTrace.record("order-front.before-super",panel: self)
         super.orderFrontRegardless()
-        DesktopTimingTrace.record("order-front.after-super",panel: self)
         if detached { collectionBehavior = behavior }
         if allowsFullscreenPresentation, let space = readPresentationSpace(), space.kind == .fullscreen {
             attachFullscreenSpace(windowNumber,space.id)
         } else if !allowsFullscreenPresentation { attachDesktopSpace(windowNumber,desktopPresentationSpace) }
         commitDesktopArrival()
-        DesktopTimingTrace.record("order-front.end",panel: self)
     }
     func configureFullscreenAccess(_ allowed: Bool) {
         guard allowed != allowsFullscreenPresentation else { return }
@@ -662,9 +643,7 @@ final class BarPanel: NSPanel {
         hide(sender,preservingDesktopArrival: false)
     }
     private func hide(_ sender: Any?, preservingDesktopArrival: Bool) {
-        DesktopTimingTrace.record("order-out.begin",panel: self)
         super.orderOut(sender)
-        DesktopTimingTrace.record("order-out.after-super",panel: self)
         if !preservingDesktopArrival {
             desktopArrivalGeneration += 1
             desktopArrivalPending = false; desktopArrivalScheduled = false

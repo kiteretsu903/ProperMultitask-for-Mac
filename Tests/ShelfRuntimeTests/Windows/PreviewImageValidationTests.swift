@@ -86,13 +86,13 @@ import ScreenCaptureKit
                     if #available(macOS 26.0, *) { backends.append(.screenshot) }
                     for backend in backends {
                         let config = SCStreamConfiguration()
-                        let pixels = PreviewCaptureQuality.thumbnail.pixels(for:window.frame.size,scale:screen.backingScaleFactor)
+                        let pixels = PreviewCaptureQuality.low.pixels(for:window.frame.size,scale:screen.backingScaleFactor)
                         config.width = Int(pixels.width); config.height = Int(pixels.height)
                         config.pixelFormat = kCVPixelFormatType_32BGRA; config.showsCursor = false
                         let captured = await WindowSnapshotCapture.capture(window:sc,configuration:config,backend:backend)
                         XCTAssertNotNil(captured,"\(screen.localizedName) \(size) \(backend) opaque \(color)")
                     }
-                    let privateCapture = await WindowSnapshotProvider.shared.capture(id,quality:.thumbnail)
+                    let privateCapture = await WindowSnapshotProvider.shared.capture(id,quality:.low)
                     XCTAssertNotNil(privateCapture,"Private opaque capture \(screen.localizedName) \(size)")
                 }
             }

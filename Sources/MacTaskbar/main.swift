@@ -10,7 +10,7 @@ func argument(_ key: String) -> String? {
 let shelfProof = arguments.contains("--shelf-proof")
 let loginItemProof = arguments.contains("--login-item-proof")
 let isLoginProofBundle = Bundle.main.bundleIdentifier == "app.mactaskbar.login-proof"
-if (loginItemProof || isLoginProofBundle) && (!loginItemProof || !shelfProof || !isLoginProofBundle) {
+if loginItemProof != isLoginProofBundle || (loginItemProof && !shelfProof) {
     print("--login-item-proof requires its signed isolated login-proof app and --shelf-proof"); exit(2)
 }
 let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
@@ -20,7 +20,6 @@ do {
         NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
     }
 } catch { print(error.localizedDescription); exit(2) }
-if arguments.contains("--show-shelf") && !shelfProof { print("--show-shelf requires --shelf-proof and isolated state"); exit(2) }
 let directory = argument("--state-dir").map { URL(fileURLWithPath: $0) } ?? normalDirectory
 if let parent = argument("--watchdog").flatMap(Int32.init) {
     ShortcutRecovery.watchdog(parent: parent,directory: directory)
@@ -37,6 +36,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
         let isE2E = arguments.contains("--e2e")
         controller = TaskbarController(stateDirectory: directory,e2e: isE2E,
             settingsSuite: shelfProof ? "app.mactaskbar.shelf-proof."+UUID().uuidString : (workAreaProofPID == nil ? nil : "app.mactaskbar.work-area-proof-settings"),shelfProof: shelfProof,
+            writeStatusFile: isE2E || shelfProof || workAreaProofPID != nil || arguments.contains("--status-file"),
             // Ordinary desktops own preloaded, persistent bars on every launch.
             // Auto-hide and fullscreen retain their existing visibility policies.
             shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil,
@@ -57,12 +57,14 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
         controller.start(launchedAtLogin:LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent))
         if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
            let bar = controller.panels[display.geometry.id] {
-            controller.shelf.showProof(on: display.screen,anchor: controller.screenRect(bar.shelfButton),style: controller.settings.style)
+            controller.shelf.toggle(at: controller.screenRect(bar.shelfButton),on: display.screen,style: controller.settings.style)
         }
+        #if TASKBAR_E2E
         if isE2E {
             let runner = E2ERunner(controller: controller)
             controller.e2e = runner; runner.start()
         }
+        #endif
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }

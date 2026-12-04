@@ -24,6 +24,7 @@ import TaskbarCore
     private var capsuleActionRevision = 0
     let shelf: ShelfPortal
     let shelfProof: Bool
+    let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
     let globalShortcut: ShelfGlobalShortcut
     let loginLaunch: LoginLaunchService
@@ -101,7 +102,9 @@ import TaskbarCore
     var validityTimer: Timer?
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
+    #if TASKBAR_E2E
     var e2e: E2ERunner?
+    #endif
     var tokens: [NSObjectProtocol] = []
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
@@ -109,13 +112,14 @@ import TaskbarCore
     private var appliedTheme = ""
     private var appliedOverlayOpacity: Double = 0
 
-    init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false,
+    init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false, writeStatusFile: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
          shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, loginLaunchService: LoginLaunchService? = nil, globalShortcutService: ShelfGlobalShortcut? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         self.separateSpaces = separateSpaces
+        self.writeStatusFile = writeStatusFile
         // Own the lightweight query on the main thread independently of the AX
         // service, including its lazily resolved private symbols.
         let spaceAPI = PrivateWindowAPI()
@@ -331,14 +335,12 @@ import TaskbarCore
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
         desktopPanelCache.cancelPreparation()
-        DesktopTimingTrace.record("notification.begin",revision: spaceRevision+1)
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
         workArea.cancel()
         cancelPreviewHover(); preview.hide()
         let latest = readActiveSpaces()
         let queried = ProcessInfo.processInfo.systemUptime
-        DesktopTimingTrace.record("notification.queried",revision: spaceRevision)
         // An unavailable display query must not turn a retained inventory into
         // an all-desktops grid. Keep the last known mapping for missing keys.
         let next = activeSpaces.merging(latest.mapValues(\.id),uniquingKeysWith: { _,new in new })
@@ -364,7 +366,6 @@ import TaskbarCore
             render(only: affected)
         }
         let rendered = ProcessInfo.processInfo.systemUptime
-        DesktopTimingTrace.record("notification.rendered",revision: spaceRevision)
         lastSpaceTransition = ["revision": spaceRevision,"changed": changed,
             "queryMilliseconds": (queried-start)*1000,
             "cachedRenderMilliseconds": (rendered-queried)*1000,
@@ -488,7 +489,6 @@ import TaskbarCore
         guard !inventoryStopped, !scanInFlight, let deadline = refreshSchedule.deadline else { return }
         let item = DispatchWorkItem { [weak self] in self?.refresh() }
         let delay = max(0,deadline-ProcessInfo.processInfo.systemUptime)
-        DesktopTimingTrace.record(delay == 0 ? "scan.urgent-scheduled" : "scan.scheduled",revision: spaceRevision)
         debounce = item; DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: item)
     }
     func refresh(fullscreenCheck: Bool = false) {
@@ -524,7 +524,6 @@ import TaskbarCore
         let revision = spaceRevision
         let inventory = inventoryRevision
         let feedback = focusFeedbackRevision
-        DesktopTimingTrace.record("scan.begin",revision: revision)
         service.scan(pids: requestedPIDs) { [weak self] result in
             guard let self else { return }
             self.scanInFlight = false; self.scanCount += 1
@@ -548,7 +547,6 @@ import TaskbarCore
         if let inventoryRevision, inventoryRevision != self.inventoryRevision { return false }
         let result = result.normalized()
         let previousByIdentity = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0) })
-        DesktopTimingTrace.record("scan.accepted",revision: revision)
         if let catalog = result.desktopSpaces {
             for display in displays {
                 if let ids = display.spaceValue(in: catalog,separateSpaces: separateSpaces) {
@@ -1093,7 +1091,6 @@ import TaskbarCore
         let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
         (panel.buttons + [panel.shelfButton]).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
-        DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
         // Custom fullscreen lives in an ordinary desktop. Its own panel can be
         // revealed there without borrowing the native overlay's all-Spaces flags.
@@ -1116,7 +1113,6 @@ import TaskbarCore
             panel.contentView?.layoutSubtreeIfNeeded()
             panel.contentView?.displayIfNeeded()
             CATransaction.flush()
-            DesktopTimingTrace.record("cache.prepared",panel: panel,revision: spaceRevision)
             return
         }
         if leavingFullscreen { panel.setPresented(false,animated: false) }
@@ -1541,8 +1537,8 @@ import TaskbarCore
         await rectangle.drain()
     }
     func writeStatus() {
+        guard writeStatusFile else { return }
         if motionWork.deferIfNeeded(.status,{ [weak self] in self?.writeStatus() }) { return }
-        DesktopTimingTrace.flush()
         RefreshDiagnostics.shared.flush()
         let json: [String: Any] = ["accessibility": AXIsProcessTrusted(),"screenRecording": snapshots.permitted,"previewStageManagerProtection":settings.previewStageManagerProtection,"previewStageManagerProtectionActive":snapshots.protectionActive,
             "protectedPreviewCount":snapshots.protectedPreviewCount,"protectedPreviewBytes":snapshots.protectedPreviewBytes,"pid": getpid(),
@@ -1562,7 +1558,6 @@ import TaskbarCore
                 "barAlpha":panels[$0.geometry.id]?.alphaValue ?? 0,
                 "barDesktopArrivalPending":panels[$0.geometry.id]?.desktopArrivalPending ?? false,
                 "barPreparedDesktop":panels[$0.geometry.id]?.desktopPresentationSpace ?? 0,
-                "spaceAttachmentRepairs":panels[$0.geometry.id]?.spaceAttachmentRepairs ?? 0,
                 "fullscreenDetected":fullscreenHiddenDisplays.contains($0.geometry.id),
                 "autoHideActive":settings.autoHideTaskbar || fullscreenHiddenDisplays.contains($0.geometry.id),
                 "edgeRevealed":fullscreenReveal[$0.geometry.id]?.revealed ?? false,

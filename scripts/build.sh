@@ -26,3 +26,4 @@ fi
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.trash 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.local 'dist/Mac Taskbar.app'
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.fixture 'dist/Taskbar Fixture.app'
+python3 -c 'import sys; sys.path.insert(0, "scripts"); from proof_support import verify_build_metadata; verify_build_metadata("dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar"); verify_build_metadata("dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash")'

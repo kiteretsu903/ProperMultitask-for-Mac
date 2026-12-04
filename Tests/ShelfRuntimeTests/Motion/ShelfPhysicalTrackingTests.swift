@@ -530,7 +530,7 @@ final class ShelfPhysicalTrackingTests: XCTestCase {
                 phase:.ended,rawAmount:1.3,rawVelocity:0,receivedTime:received,terminalReceivedTime:ended),
                 at:anchor,on:screen,style:style))
         }
-        portal.showProof(on:screen,anchor:anchor,style:normal)
+        portal.toggle(at:anchor,on:screen,style:normal)
         try await Task.sleep(for:.milliseconds(450))
         portal.dismiss(.escape)
         let now = ProcessInfo.processInfo.systemUptime
@@ -544,7 +544,7 @@ final class ShelfPhysicalTrackingTests: XCTestCase {
         XCTAssertTrue(retired.contains(2),"Expiry retires a token before ordinary close completion")
         try await Task.sleep(for:.milliseconds(500))
         XCTAssertFalse(portal.intent.wantsVisible)
-        portal.showProof(on:screen,anchor:anchor,style:normal)
+        portal.toggle(at:anchor,on:screen,style:normal)
         try await Task.sleep(for:.milliseconds(450))
         portal.dismiss(.escape)
         let fresh = ProcessInfo.processInfo.systemUptime

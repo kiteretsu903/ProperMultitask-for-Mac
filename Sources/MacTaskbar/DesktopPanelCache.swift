@@ -107,7 +107,6 @@ extension TaskbarController {
         if previous.allowsFullscreenPresentation { previous.setPresented(false,animated: false) }
         cache.retire(previous)
         panels[display.geometry.id] = panel
-        DesktopTimingTrace.record("cache.activated",panel: panel,revision: spaceRevision)
         // An already visible desktop bar arrives with its desktop. Replaying an
         // exit slide would hide it after it has already appeared in the swipe.
         return leavingFullscreen && !panel.hasPersistentDesktopSurface

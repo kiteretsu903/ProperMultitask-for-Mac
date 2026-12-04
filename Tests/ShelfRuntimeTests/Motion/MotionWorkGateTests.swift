@@ -53,7 +53,7 @@ final class MotionWorkGateTests: XCTestCase {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.motion-work-test."+UUID().uuidString
-        let c = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,readActiveSpaces:{ [:] })
+        let c = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,writeStatusFile:true,readActiveSpaces:{ [:] })
         c.motionWork.shouldDefer = { true }
         defer {
             c.stopInventoryRefresh(); c.workArea.stop()
@@ -67,6 +67,19 @@ final class MotionWorkGateTests: XCTestCase {
         XCTAssertEqual(c.scanCount,0)
         XCTAssertEqual(c.motionWork.pendingCount,3)
         XCTAssertEqual(c.motionWork.deferredCount,300)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:directory.appendingPathComponent("status.json").path))
+    }
+    @MainActor func testNormalControllerDoesNotWriteStatusFile() throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.no-status-test."+UUID().uuidString
+        let c = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,readActiveSpaces:{ [:] })
+        defer {
+            c.stopInventoryRefresh(); c.workArea.stop()
+            c.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:directory)
+        }
+        c.writeStatus()
         XCTAssertFalse(FileManager.default.fileExists(atPath:directory.appendingPathComponent("status.json").path))
     }
 }

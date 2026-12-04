@@ -7,19 +7,31 @@ public actor ShelfSnapshotWriter {
     public struct Loaded: Sendable { public let layout: ShelfArrangement; public let error: String? }
     private let url: URL
     private let fail: @Sendable (Stage) throws -> Void
-    private var originalProtected = false
+    private var existingVerified = false
+    private var loadFailed = false
     private var pending: (UInt64,ShelfArrangement)?
     public private(set) var durableSequence: UInt64 = 0
     public init(url: URL, fail: @escaping @Sendable (Stage) throws -> Void = { _ in }) { self.url = url; self.fail = fail }
     public func load() -> Loaded {
         do {
-            guard FileManager.default.fileExists(atPath: url.path) else { return Loaded(layout: .init(),error: nil) }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                existingVerified = true; loadFailed = false
+                return Loaded(layout: .init(),error: nil)
+            }
             let layout = try JSONDecoder().decode(ShelfArrangement.self,from: Data(contentsOf: url)); try layout.validate()
+            existingVerified = true; loadFailed = false
             return Loaded(layout: layout,error: nil)
-        } catch { return Loaded(layout: .init(),error: "Layout recovery required: \(error.localizedDescription) Organization is disabled; the file is untouched.") }
+        } catch {
+            loadFailed = true
+            return Loaded(layout: .init(),error: "Layout recovery required: \(error.localizedDescription) Organization is disabled; the file is untouched.")
+        }
     }
     @discardableResult public func save(_ layout: ShelfArrangement, sequence: UInt64) throws -> UInt64 {
         guard sequence > durableSequence else { return durableSequence }
+        if loadFailed {
+            throw NSError(domain: NSCocoaErrorDomain,code: NSFileWriteNoPermissionError,
+                          userInfo: [NSLocalizedDescriptionKey: "Existing layout file could not be loaded; refusing to overwrite it."])
+        }
         pending = (sequence,layout)
         try layout.validate()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
@@ -28,14 +40,16 @@ public actor ShelfSnapshotWriter {
         try fm.createDirectory(at: directory,withIntermediateDirectories: true)
         if fm.fileExists(atPath: url.path) {
             let previous = try Data(contentsOf: url)
-            let decoded = try JSONDecoder().decode(ShelfArrangement.self,from: previous); try decoded.validate()
-            try fail(.backup)
-            if !originalProtected {
-                let backup = directory.appendingPathComponent("launcher-layout.original-\(UUID().uuidString).json")
-                try durableFile(previous,to: backup)
-                try syncDirectory(directory)
-                originalProtected = true
+            if !existingVerified {
+                do {
+                    let decoded = try JSONDecoder().decode(ShelfArrangement.self,from: previous); try decoded.validate()
+                    existingVerified = true
+                } catch {
+                    loadFailed = true
+                    throw error
+                }
             }
+            try fail(.backup)
             let backupTemp = directory.appendingPathComponent(".shelf-backup-\(UUID().uuidString)")
             defer { try? fm.removeItem(at: backupTemp) }
             try durableFile(previous,to: backupTemp)
@@ -47,6 +61,7 @@ public actor ShelfSnapshotWriter {
         try fail(.temporary); try durableFile(data,to: temporary)
         try fail(.replacement); try replace(temporary,with: url)
         try fail(.directorySync); try syncDirectory(directory)
+        existingVerified = true
         durableSequence = sequence; pending = nil
         return sequence
     }

@@ -58,7 +58,7 @@ final class ShelfTests: XCTestCase {
         state.finishStop(); state.start(); XCTAssertGreaterThan(state.generation,generation)
     }
     func testOpaqueVersionOneRoundTripMissingAndOrphanReferences() throws {
-        let original = #"{"version":1,"root":["opaque:id","folder:A","missing"],"folders":{"folder:A":{"name":"工具","apps":["child"],"size":1},"folder:orphan":{"name":"Empty","apps":[],"size":1}}}"#
+        let original = #"{"version":1,"root":["opaque:id","folder:A","missing"],"folders":{"folder:A":{"name":"工具","apps":["child"],"size":1},"folder:orphan":{"name":"Empty","apps":[],"size":1}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:A":1}}}"#
         let value = try JSONDecoder().decode(ShelfArrangement.self,from: Data(original.utf8))
         try value.validate()
         let encoded = try JSONEncoder().encode(value)
@@ -136,21 +136,25 @@ final class ShelfSnapshotTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shelf-writer-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url,withIntermediateDirectories: true); return url
     }
-    func testReadDoesNotWriteAndFirstSaveKeepsExactBackupBytes() async throws {
+    func testReadDoesNotWriteAndSaveUpdatesLastGoodWithoutLeakingOriginals() async throws {
         let directory = try directory(); defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("launcher-layout.json")
-        let original = Data(#"{ "version":1, "root":["missing","folder:one"], "folders":{"folder:one":{"name":"Tools","apps":["a"],"size":1}} }"#.utf8)
+        let original = Data(#"{ "version":1, "root":["missing","folder:one"], "folders":{"folder:one":{"name":"Tools","apps":["a"],"size":1}}, "placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:one":1}} }"#.utf8)
         try original.write(to: url)
         let writer = ShelfSnapshotWriter(url: url); let loaded = await writer.load()
         XCTAssertNil(loaded.error); XCTAssertEqual(try Data(contentsOf: url),original)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count,1)
         var next = loaded.layout; try next.apply(.rename("folder:one","仕事"))
         let seq = try await writer.save(next,sequence: 1); XCTAssertEqual(seq,1)
-        let files = try FileManager.default.contentsOfDirectory(at: directory,includingPropertiesForKeys: nil)
-        let backup = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix("launcher-layout.original-") })
-        XCTAssertEqual(try Data(contentsOf: backup),original)
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("launcher-layout.last-good.json")),original)
-        let restarted = await ShelfSnapshotWriter(url: url).load(); XCTAssertEqual(restarted.layout,next)
+        let second = ShelfSnapshotWriter(url: url); let secondLoaded = await second.load()
+        XCTAssertEqual(secondLoaded.layout,next)
+        var updated = secondLoaded.layout; try updated.apply(.rename("folder:one","Work"))
+        _ = try await second.save(updated,sequence: 1)
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertFalse(files.contains { $0.hasPrefix("launcher-layout.original-") })
+        let reloaded = await ShelfSnapshotWriter(url: url).load()
+        XCTAssertEqual(reloaded.layout,updated)
     }
     func testFailuresPreserveCanonicalAndRetryNewestAcceptedSnapshot() async throws {
         for stage in [ShelfSnapshotWriter.Stage.backup,.temporary,.replacement] {

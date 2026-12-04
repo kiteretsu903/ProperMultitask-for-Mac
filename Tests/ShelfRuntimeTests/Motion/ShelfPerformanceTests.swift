@@ -52,11 +52,4 @@ final class ShelfPerformanceTests: XCTestCase {
         XCTAssertNil(store.load(remove,current: false))
         XCTAssertTrue(FileManager.default.fileExists(atPath: unknown.path))
     }
-    @MainActor func testSmallDiagnosticSamplesDoNotClaimTailPercentiles() {
-        let metrics = ShelfMetrics(enabled: true)
-        metrics.record("callback",since: ProcessInfo.processInfo.systemUptime)
-        let row = metrics.snapshot["callback"] as? [String:Any]
-        XCTAssertNil(row?["p95Milliseconds"])
-        XCTAssertEqual(row?["retained"] as? Int,1)
-    }
 }

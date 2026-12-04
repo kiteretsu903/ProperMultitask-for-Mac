@@ -22,8 +22,6 @@ enum RuntimeProofArguments {
         guard let path = value("--state-dir") else {
             throw Invalid(message:"\(mode) requires an explicit isolated --state-dir PATH.")
         }
-        // URL equality also compares its directory/trailing-slash representation.
-        // Filesystem isolation depends on the resolved path instead.
         let directory = URL(fileURLWithPath:path).resolvingSymlinksInPath().standardizedFileURL.path
         guard directory != normalDirectory.resolvingSymlinksInPath().standardizedFileURL.path else {
             throw Invalid(message:"\(mode) cannot use the normal app state directory.")

@@ -12,7 +12,7 @@ final class ShelfServiceTests: XCTestCase {
         queue.request([app],scale: 2)
         for _ in 0..<100 where worker.count == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
         XCTAssertEqual(worker.count,1)
-        queue.hide(); queue.request([app],scale: 2)
+        queue.request([app],scale: 2)
         XCTAssertEqual(queue.diagnostics["active"],1)
         gate.signal()
         for _ in 0..<200 where queue.image(queue.key(app,scale: 2)) == nil { try await Task.sleep(nanoseconds: 1_000_000) }
@@ -20,7 +20,7 @@ final class ShelfServiceTests: XCTestCase {
         XCTAssertLessThanOrEqual(worker.maximumActive,2)
         XCTAssertEqual(worker.count,1,"Hide/reopen must not repeat icon work")
         let image = queue.image(queue.key(app,scale: 2))
-        queue.hide(); queue.request([app],scale: 1)
+        queue.request([app],scale: 1)
         XCTAssertTrue(queue.image(queue.key(app,scale: 1)) === image)
     }
     func testCachedCatalogueSeedsFallbackWhenFirstScanFails() async throws {

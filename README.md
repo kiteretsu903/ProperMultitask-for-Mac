@@ -1,6 +1,6 @@
 # Mac Taskbar
 
-A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+. This is a local development project; specific test results and compatibility limits live in the [knowledge wiki](docs/wiki/index.md).
+A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+. Details live in the [knowledge wiki](docs/wiki/index.md).
 
 ## Features
 
@@ -24,6 +24,6 @@ The app uses Accessibility / Device Control and Data Access for window control. 
 
 ## Project knowledge and verification
 
-[The wiki index](docs/wiki/index.md) is the main navigation entry. [Testing](docs/wiki/testing/README.md) maps changes to current tests and maintained native fixtures. [AGENTS.md](AGENTS.md) defines the project workflow; [SCHEMA.md](docs/wiki/SCHEMA.md) defines source ingestion, knowledge queries and maintenance checks.
+[The wiki index](docs/wiki/index.md) is the main navigation entry. [Testing](docs/wiki/testing/README.md) maps changes to current tests and maintained native fixtures. [AGENTS.md](AGENTS.md) and [SCHEMA.md](docs/wiki/SCHEMA.md) explain repository conventions.
 
 Historical investigations, superseded instructions and earlier UI illustrations are preserved in [the archive](docs/archive/README.md). [Third-party attribution](THIRD_PARTY.md) records reused components, source provenance and licenses.

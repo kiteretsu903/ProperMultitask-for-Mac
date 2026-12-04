@@ -41,7 +41,6 @@ final class ArtworkCacheTests: XCTestCase {
         let apps = (0..<1100).map { app("app\($0)") }
         queue.preload(apps)
         queue.request([apps.last!],scale: 2)
-        queue.hide()
         XCTAssertLessThanOrEqual(queue.diagnostics["pending"] ?? 999,96)
         try await waitUntil { queue.diagnostics["cacheEntries"] == apps.count }
         XCTAssertEqual(worker.count,apps.count)
@@ -88,7 +87,6 @@ final class ArtworkCacheTests: XCTestCase {
         queue.preload([second])
         try await waitUntil { worker.count == 2 }
         XCTAssertTrue(queue.image(queue.key(second,scale: 2)) === old)
-        queue.hide()
         gate.signal()
         try await waitUntil { queue.diagnostics["prepared"] == 2 }
         XCTAssertNotNil(queue.image(queue.key(second,scale: 2)))

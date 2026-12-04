@@ -560,9 +560,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                         firstDisplayInput: (() -> ShelfPinchFirstDisplayInput?)? = nil) -> Bool {
         var pose = sample
         var refreshedDuringPreparation = false
-        guard let direction=sample.direction, sample.amount.isFinite, sample.velocity.isFinite,
-              sample.rawAmount?.isFinite != false, sample.rawVelocity?.isFinite != false,
-              sample.receivedTime?.isFinite != false, sample.terminalReceivedTime?.isFinite != false else { return false }
+        guard let direction=sample.direction else { return false }
         if sample.phase == .cancelled {
             if deferredOpeningGesture?.sample.token == sample.token { clearDeferredOpening(); return true }
             guard gestureSession?.token == sample.token else { return false }
@@ -657,11 +655,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if initializeHidden && !reduced { gestureSession?.firstDisplayInput = firstDisplayInput }
             if initializeHidden, !reduced, sample.phase == .tracking, let latestSample {
                 if let latest = latestSample(), latest.token == sample.token {
-                    guard latest.direction == direction, latest.phase != .cancelled, latest.ownsGesture,
-                          latest.amount.isFinite, latest.velocity.isFinite,
-                          latest.rawAmount?.isFinite != false, latest.rawVelocity?.isFinite != false,
-                          latest.inputTime?.isFinite != false, latest.receivedTime?.isFinite != false,
-                          latest.terminalReceivedTime?.isFinite != false else {
+                    guard latest.direction == direction, latest.phase != .cancelled, latest.ownsGesture else {
                         CATransaction.commit(); cancelGesturePresentation(notify:false); return true
                     }
                     if latest.phase == .ended, !latest.releasesVisible {
@@ -841,11 +835,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 latest = session.latestSample?()
             }
             guard let latest, latest.token == token, latest.direction == session.direction,
-                  latest.ownsGesture, latest.phase != .cancelled,
-                  latest.amount.isFinite, latest.velocity.isFinite,
-                  latest.rawAmount?.isFinite != false, latest.rawVelocity?.isFinite != false,
-                  latest.inputTime?.isFinite != false, latest.receivedTime?.isFinite != false,
-                  latest.terminalReceivedTime?.isFinite != false else {
+                  latest.ownsGesture, latest.phase != .cancelled else {
                 // A new contact generation can retire the old raw snapshot
                 // before its queued terminal is delivered. Freeze this token;
                 // never invalidate the newer gesture or chase the stale target.
@@ -1664,7 +1654,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
-        cancelNavigation(); canvas?.clearDrop(); artwork.hide()
+        cancelNavigation(); canvas?.clearDrop()
         flushDiagnostics()
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
@@ -2449,9 +2439,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }
-    func showProof(on display: NSScreen, anchor: NSRect, style: TaskbarStyle) { toggle(at: anchor,on: display,style: style) }
     var gestureDiagnosticsEnabled: Bool { metrics.enabled || callbackTrace.enabled }
-    func recordGestureDiagnostic(_ name: String, details: [String:Any]) { recordEvent(name,details:details) }
+    func recordGestureDiagnostic(_ name: String, details: @autoclosure () -> [String:Any]) { recordEvent(name,details:details()) }
     private func measureGesturePreparation<T>(_ stage: String, active: Bool? = nil, _ work: () -> T) -> T {
         guard (active ?? preparingGesture), gestureDiagnosticsEnabled else { return work() }
         let start = CACurrentMediaTime()
@@ -2461,10 +2450,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func traceCallback(_ name: String, details: @autoclosure () -> [String:Any]) {
         callbackTrace.record(name,details:details())
     }
-    private func recordEvent(_ name: String, details: [String:Any] = [:]) {
-        callbackTrace.record(name,details:details)
+    private func recordEvent(_ name: String, details: @autoclosure () -> [String:Any] = [:]) {
+        guard gestureDiagnosticsEnabled else { return }
+        let resolved = details()
+        callbackTrace.record(name,details:resolved)
         guard metrics.enabled else { return }
-        var value = details; value["event"] = name; value["uptime"] = ProcessInfo.processInfo.systemUptime
+        var value = resolved; value["event"] = name; value["uptime"] = ProcessInfo.processInfo.systemUptime
         value["keyWindow"] = panel?.isKeyWindow == true; value["hostActive"] = NSApp?.isActive == true
         value["responder"] = panel?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         if proofEvents.count >= 128 { proofEvents.removeFirst() }; proofEvents.append(value)
@@ -2473,7 +2464,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard metrics.enabled else { return }
         let capacity = canvas?.capacity ?? 1, page = intent.page
         let ids = (canvas?.pageLayout.geometry.indices(on: page) ?? []).compactMap { contentProjection.items.indices.contains($0) ? contentProjection.items[$0].id : nil }
-        let state: [String:Any] = ["measurement":"Synchronous handlers/display-link callback work and actual callback gaps only. Deferred AppKit layout/drawing is not included. No rendered FPS or first-visible claim.", "handlers":metrics.snapshot,"events":proofEvents,
+        let state: [String:Any] = ["handlers":metrics.snapshot,"events":proofEvents,
             "artwork":artwork.diagnostics,"visible":intent.wantsVisible,"occupied":occupied,"displayID":displayID as Any? ?? NSNull(),
             "scope":intent.folder ?? "root","query":intent.query,"page":page,"targetPage":intent.target,"offset":intent.offset,
             "panelFrame":panel.map { NSStringFromRect($0.frame) } ?? "","alignment":alignment.rawValue,"columns":canvas?.pageLayout.geometry.columns ?? 0,"rows":canvas?.pageLayout.geometry.rows ?? 0,"pages":canvas?.pages ?? 1,"capacity":capacity,"visibleIDs":ids,"catalogueCount":catalogue.count,
@@ -2491,8 +2482,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var enabled: Bool { sink?.accepting == true }
     private let sink: ShelfCallbackTraceSink?
     init(directory: URL) {
+        let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0]
+            .appendingPathComponent("MacTaskbar").resolvingSymlinksInPath().standardizedFileURL.path
+        let isNormalDirectory = directory.resolvingSymlinksInPath().standardizedFileURL.path == normalDirectory
         let config = directory.appendingPathComponent("gesture-callback-trace.json")
-        if let data = try? Data(contentsOf:config),
+        if !isNormalDirectory,
+           let data = try? Data(contentsOf:config),
            let object = try? JSONSerialization.jsonObject(with:data) as? [String:String],
            let path = object["output"], path.hasPrefix("/"),
            !FileManager.default.fileExists(atPath:path),
@@ -2500,7 +2495,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
            let handle = try? FileHandle(forWritingTo:URL(fileURLWithPath:path)) {
             sink = ShelfCallbackTraceSink(handle:handle,stop:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("STOP"))
         } else { sink = nil }
-        record("gestureTraceReady",details:["measurement":"Callback/submitted layer state, not displayed frames","maximumSeconds":180])
+        record("gestureTraceReady",details:["maximumSeconds":180])
     }
     func record(_ name: String, details: @autoclosure () -> [String:Any]) {
         guard name.hasPrefix("gesture"), let sink, sink.accepting else { return }

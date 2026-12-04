@@ -1,9 +1,10 @@
 import Foundation
 
-/// Bounded summaries are always available; detailed rows and disk I/O require
-/// --refresh-trace PATH. No titles, screenshots or AX content are recorded.
+/// Opt-in diagnostic trace. Returns immediately when disabled; detailed rows
+/// and disk I/O require --refresh-trace PATH (or proof/status flags).
 final class RefreshDiagnostics: @unchecked Sendable {
-    static let shared = RefreshDiagnostics()
+    static var shared = RefreshDiagnostics()
+    let enabled: Bool
     private let lock = NSLock()
     private let writer = DispatchQueue(label: "app.mactaskbar.refresh-trace",qos: .utility)
     private var counts: [String:Int] = [:]
@@ -13,15 +14,19 @@ final class RefreshDiagnostics: @unchecked Sendable {
     private var writing = false
     private let url: URL?
     private let writeRows: ([[String:Any]],URL) -> Void
-    init(url: URL? = nil, writeRows: (([[String:Any]],URL) -> Void)? = nil) {
+    init(url: URL? = nil, enabled: Bool? = nil, writeRows: (([[String:Any]],URL) -> Void)? = nil) {
         self.writeRows = writeRows ?? Self.appendRows
         let args = ProcessInfo.processInfo.arguments
         if let url { self.url = url }
         else if let index = args.firstIndex(of: "--refresh-trace"), index+1 < args.count {
             self.url = URL(fileURLWithPath: args[index+1])
         } else { self.url = nil }
+        let optInArgs = ["--refresh-trace","--status-file","--shelf-proof","--work-area-proof","--e2e"]
+        self.enabled = enabled ?? (self.url != nil || optInArgs.contains(where: args.contains))
     }
-    func record(_ event: String, fields: [String:Any] = [:], elapsed: Double? = nil) {
+    func record(_ event: String, fields: @autoclosure () -> [String:Any] = [:], elapsed: Double? = nil) {
+        guard enabled else { return }
+        let resolvedFields = fields()
         lock.lock(); defer { lock.unlock() }
         counts[event,default: 0] += 1
         if let elapsed {
@@ -31,18 +36,20 @@ final class RefreshDiagnostics: @unchecked Sendable {
         }
         guard url != nil else { return }
         if rows.count >= 512 { rows.removeFirst(); dropped += 1 }
-        var row = fields
+        var row = resolvedFields
         row["event"] = event; row["uptime"] = ProcessInfo.processInfo.systemUptime
         if let elapsed { row["elapsed"] = elapsed }
         rows.append(row)
     }
     func snapshot() -> [String:Any] {
+        guard enabled else { return [:] }
         lock.lock(); defer { lock.unlock() }
         return ["counts":counts,"timings":timings.mapValues {
             ["count":Double($0.count),"totalSeconds":$0.total,"maxSeconds":$0.max]
         },"droppedTraceRows":dropped,"bufferedTraceRows":rows.count]
     }
     func flush(wait: Bool = false) {
+        guard enabled, url != nil else { return }
         lock.lock()
         if let url, !writing, !rows.isEmpty {
             let batch = rows; rows.removeAll(keepingCapacity: true); writing = true

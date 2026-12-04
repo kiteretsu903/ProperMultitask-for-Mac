@@ -89,9 +89,13 @@ final class Settings {
     init(suite: String? = nil) { defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
+    func bounded(_ key: String, in range: ClosedRange<Double>, fallback: Double) -> Double {
+        let value = defaults.object(forKey: key) as? Double ?? fallback
+        return value.isFinite ? min(range.upperBound,max(range.lowerBound,value)) : fallback
+    }
     var backgroundOpacity: Double {
-        get { min(1,max(0,defaults.object(forKey: "overlayOpacity") as? Double ?? 0)) }
-        set { defaults.set(min(1,max(0,newValue)),forKey: "overlayOpacity"); changed?() }
+        get { bounded("overlayOpacity",in: 0...1,fallback: 0) }
+        set { defaults.set(newValue,forKey: "overlayOpacity"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
     var showAppsLabel: Bool {
@@ -100,24 +104,20 @@ final class Settings {
     }
     static let buttonWidthRange = 80.0...400.0
     var buttonWidth: Double {
-        get { min(Self.buttonWidthRange.upperBound,max(Self.buttonWidthRange.lowerBound,defaults.object(forKey: "maximumButtonWidth") as? Double ?? 164)) }
-        set { defaults.set(min(Self.buttonWidthRange.upperBound,max(Self.buttonWidthRange.lowerBound,newValue)),forKey: "maximumButtonWidth"); changed?() }
+        get { bounded("maximumButtonWidth",in: Self.buttonWidthRange,fallback: 164) }
+        set { defaults.set(newValue,forKey: "maximumButtonWidth"); changed?() }
     }
     var autoHideTaskbar: Bool {
         get { defaults.bool(forKey: "autoHideTaskbar") }
         set { defaults.set(newValue,forKey: "autoHideTaskbar"); changed?() }
     }
-    private func previewDelay(_ key: String) -> Double {
-        let value = defaults.object(forKey: key) as? Double ?? 100
-        return value.isFinite ? min(1500,max(0,value)) : 100
-    }
     var previewShowDelay: Double {
-        get { previewDelay("previewShowDelay") }
-        set { defaults.set(newValue.isFinite ? min(1500,max(0,newValue)) : 100,forKey: "previewShowDelay"); changed?() }
+        get { bounded("previewShowDelay",in: 0...1500,fallback: 100) }
+        set { defaults.set(newValue,forKey: "previewShowDelay"); changed?() }
     }
     var previewHideDelay: Double {
-        get { previewDelay("previewHideDelay") }
-        set { defaults.set(newValue.isFinite ? min(1500,max(0,newValue)) : 100,forKey: "previewHideDelay"); changed?() }
+        get { bounded("previewHideDelay",in: 0...1500,fallback: 100) }
+        set { defaults.set(newValue,forKey: "previewHideDelay"); changed?() }
     }
     var edgeToEdgeAppIcons: Bool {
         get { defaults.bool(forKey: "edgeToEdgeAppIcons") }
@@ -125,21 +125,15 @@ final class Settings {
     }
     var previewHeight: Double {
         get { PreviewLayout.normalizedHeight(defaults.object(forKey: "previewHeight") as? Double ?? PreviewLayout.defaultHeight) }
-        set { defaults.set(PreviewLayout.normalizedHeight(newValue),forKey: "previewHeight"); changed?() }
+        set { defaults.set(newValue,forKey: "previewHeight"); changed?() }
     }
     var floatingCapsuleGap: Double {
-        get {
-            let value = defaults.object(forKey: "floatingCapsuleGap") as? Double ?? TaskbarSpacing.defaultCapsuleGap
-            return value.isFinite ? min(TaskbarSpacing.maximumCapsuleGap,max(0,value)).rounded() : TaskbarSpacing.defaultCapsuleGap
-        }
-        set {
-            let value = newValue.isFinite ? min(TaskbarSpacing.maximumCapsuleGap,max(0,newValue)).rounded() : TaskbarSpacing.defaultCapsuleGap
-            defaults.set(value,forKey: "floatingCapsuleGap"); changed?()
-        }
+        get { bounded("floatingCapsuleGap",in: 0...TaskbarSpacing.maximumCapsuleGap,fallback: TaskbarSpacing.defaultCapsuleGap).rounded() }
+        set { defaults.set(newValue,forKey: "floatingCapsuleGap"); changed?() }
     }
     var floatingGap: Double {
-        get { let value = defaults.object(forKey: "floatingGap") as? Double ?? TaskbarSpacing.defaultGap; return value.isFinite ? min(24,max(0,value)) : TaskbarSpacing.defaultGap }
-        set { defaults.set(newValue.isFinite ? min(24,max(0,newValue)) : TaskbarSpacing.defaultGap,forKey: "floatingGap"); changed?() }
+        get { bounded("floatingGap",in: 0...24,fallback: TaskbarSpacing.defaultGap) }
+        set { defaults.set(newValue,forKey: "floatingGap"); changed?() }
     }
     var keepTaskbarSpaceClear: Bool {
         get { defaults.bool(forKey: "keepTaskbarSpaceClear") }
@@ -147,7 +141,7 @@ final class Settings {
     }
     var fullscreenRevealDelay: Double {
         get { FullscreenReveal.boundedDelay(defaults.object(forKey: "fullscreenRevealDelay") as? Double ?? FullscreenReveal.defaultDelay) }
-        set { defaults.set(FullscreenReveal.boundedDelay(newValue),forKey: "fullscreenRevealDelay"); changed?() }
+        set { defaults.set(newValue,forKey: "fullscreenRevealDelay"); changed?() }
     }
     var previews: Bool { get { defaults.object(forKey: "previews") as? Bool ?? true } set { defaults.set(newValue, forKey: "previews"); changed?() } }
     var groupItemsByApp: Bool { get { defaults.object(forKey: "groupItemsByApp") as? Bool ?? true } set { defaults.set(newValue,forKey: "groupItemsByApp"); changed?() } }

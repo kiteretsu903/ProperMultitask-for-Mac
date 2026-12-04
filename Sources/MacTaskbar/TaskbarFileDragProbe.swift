@@ -43,6 +43,5 @@ import AppKit
         revision &+= 1
         lastQuery = -.infinity
         containsFiles = false
-        // Keep the outstanding read bounded even across separate gestures.
     }
 }

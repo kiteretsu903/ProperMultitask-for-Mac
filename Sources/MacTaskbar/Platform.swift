@@ -1051,8 +1051,8 @@ final class WindowService {
          now: @escaping () -> Date = Date.init, maximumWaiting: Int = 64, captureTimeout: TimeInterval = 8) {
         self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.readServerSize = serverSize; self.now = now
         self.systemStageManagerEnabled=stageManagerEnabled
-        self.maximumWaiting = max(0,maximumWaiting)
-        self.captureTimeout = captureTimeout.isFinite ? max(0,captureTimeout) : 8
+        self.maximumWaiting = maximumWaiting
+        self.captureTimeout = captureTimeout
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
         pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
         memoryPressure = pressure; pressure.resume()
@@ -1091,7 +1091,7 @@ final class WindowService {
         for old in variants.keys where old != newest && !protected.contains(old) { cache[old] = nil }
     }
     func trimCache() {
-        let limit = max(0,maximumCacheBytes), protected = Set(protections.values)
+        let limit = maximumCacheBytes, protected = Set(protections.values)
         // Reserve 1/8 for thumbnails; either class can borrow all unused capacity.
         // Evict from the class over its share before touching the other class.
         while cachedBytes > limit || cache.filter({ !$0.key.fullSize }).count > 128 || cache.filter({ $0.key.fullSize }).count > 128 {
@@ -1125,12 +1125,7 @@ final class WindowService {
         // request so that completion cannot repopulate the cleared cache.
         let retired = requests.values
         requests.removeAll(); waiting.removeAll()
-        for request in retired {
-            request.deadline?.cancel(); request.deadline = nil
-            request.task?.cancel()
-            let waiters = request.waiters; request.waiters.removeAll()
-            for waiter in waiters.values { waiter.resume(returning:nil) }
-        }
+        for request in retired { finishRetiredRequest(request) }
     }
     func releaseUnusedImages() {
         let protected = Set(protections.values)
@@ -1193,14 +1188,17 @@ final class WindowService {
         // An already submitted system capture owns its slot until completion.
         // A new waiter for the same identity can reuse it without duplicate work.
     }
+    private func finishRetiredRequest(_ request: Request) {
+        request.deadline?.cancel(); request.deadline = nil
+        request.task?.cancel()
+        let waiters = request.waiters; request.waiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning:nil) }
+    }
     private func retire(_ request: Request) {
         guard requests[request.key] === request else { return }
         requests[request.key] = nil
-        request.deadline?.cancel(); request.deadline = nil
-        request.task?.cancel()
         waiting.removeAll { $0 === request }
-        let waiters = request.waiters; request.waiters.removeAll()
-        for waiter in waiters.values { waiter.resume(returning:nil) }
+        finishRetiredRequest(request)
         // A timeout only completes the UI wait. An unresponsive system call
         // keeps its physical slot until its callback actually returns.
     }
@@ -1321,10 +1319,7 @@ final class WindowService {
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
         for (key,request) in requests where !ids.contains(key.id) {
             requests[key] = nil
-            request.deadline?.cancel(); request.deadline = nil
-            request.task?.cancel()
-            let waiters = request.waiters; request.waiters.removeAll()
-            for waiter in waiters.values { waiter.resume(returning:nil) }
+            finishRetiredRequest(request)
         }
         waiting.removeAll { requests[$0.key] !== $0 }
     }

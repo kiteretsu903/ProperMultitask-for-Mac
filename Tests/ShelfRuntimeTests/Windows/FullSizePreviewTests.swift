@@ -223,10 +223,10 @@ import ScreenCaptureKit
         XCTAssertTrue(snapshots.permitted,"Screen recording permission must already be granted")
         var item = try window(); item.identity = .init(pid:getpid(),launched:1,windowID:UInt32(source.windowNumber))
         item.frame = CGRect(x:frame.minX,y:DisplayState.primaryHeight-frame.maxY,width:frame.width,height:frame.height)
-        let capturedSmall = await snapshots.capture(item.identity,quality:.thumbnail)
+        let capturedSmall = await snapshots.capture(item.identity,quality:.low)
         let thumbnail = try XCTUnwrap(capturedSmall)
         let smallCG = try XCTUnwrap(thumbnail.cgImage(forProposedRect:nil,context:nil,hints:nil))
-        XCTAssertEqual(max(smallCG.width,smallCG.height),320)
+        XCTAssertEqual(max(smallCG.width,smallCG.height),480)
         full.schedule(item,snapshots:snapshots,quality:.native,delay:0.05,hovered:{ true },resolve:{ item })
         for _ in 0..<500 {
             if full.panel != nil || !full.isPreparing { break }
