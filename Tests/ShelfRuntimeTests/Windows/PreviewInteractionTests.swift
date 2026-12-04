@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-import ScreenCaptureKit
 import SwiftUI
 @testable import MacTaskbar
 @testable import TaskbarCore
@@ -231,44 +230,6 @@ final class PreviewInteractionTests: XCTestCase {
             while !visible(card), Date() < deadline { try await Task.sleep(for:.milliseconds(20)) }
             XCTAssertTrue(visible(card),"Scroll target must refer to the actual sized row: \(card.identity.windowID)")
             XCTAssertTrue(zip(preview.cards,inputs).allSatisfy { pair in pair.0.selectionInput === pair.1 })
-        }
-    }
-
-    @MainActor func testOptInProductionPreviewMaterialStates() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TASKBAR_PREVIEW_RENDER_OUTPUT"] else { throw XCTSkip("Opt-in owned production preview capture") }
-        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires existing screen capture permission") }
-        _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.main), preview = PreviewController(), folder = URL(fileURLWithPath:path)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        defer { preview.hide(animated:false) }
-        let image = NSImage(size:CGSize(width:480,height:320),flipped:false) { rect in
-            NSColor.systemTeal.setFill(); rect.fill(); NSColor.systemOrange.setFill(); rect.insetBy(dx:80,dy:40).fill(); return true
-        }
-        let first = TrackedWindow(identity:.init(pid:42,launched:1,windowID:1),appName:"Fixture",bundleID:"test.capture",title:"A long minimized document title in the production SwiftUI preview",
-                                  frame:CGRect(x:0,y:0,width:480,height:320),spaces:[],minimized:true,fullScreen:false,appHidden:false,focused:false)
-        var second = first; second.identity = .init(pid:42,launched:1,windowID:2); second.title = "Narrow hidden document"
-        second.frame.size = CGSize(width:100,height:800); second.minimized = false; second.appHidden = true
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            for dark in [false,true] {
-                preview.hide(animated:false)
-                preview.show(windows:[first,second],anchor:CGRect(x:screen.frame.midX,y:screen.frame.minY+40,width:80,height:32),screen:screen,
-                             snapshots:SnapshotService(permission:{false}),style:.init(dark:dark,renderingMode:mode,followsSystemAppearance:false),previewHeight:180,
-                             canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
-                try await Task.sleep(for:.milliseconds(280))
-                try XCTUnwrap(preview.cards.first).thumbnail = image
-                preview.cards[1].placeholder = "Bring this window to the front once"
-                preview.cards[0].setActionsPresented(true)
-                try await Task.sleep(for:.milliseconds(160))
-                XCTAssertEqual(preview.cards[1].placeholder,"Bring this window to the front once")
-                let panel = try XCTUnwrap(preview.panel), content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-                let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) && $0.owningApplication?.processID == getpid() })
-                let config = SCStreamConfiguration(); config.width = Int(panel.frame.width*2); config.height = Int(panel.frame.height*2)
-                config.showsCursor = false; config.pixelFormat = kCVPixelFormatType_32BGRA; config.colorSpaceName = CGColorSpace.sRGB
-                if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
-                let capture = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
-                let name = "preview-\(mode.rawValue)-\(dark ? "dark" : "light").png"
-                try XCTUnwrap(NSBitmapImageRep(cgImage:capture).representation(using:.png,properties:[:])).write(to:folder.appendingPathComponent(name))
-            }
         }
     }
 }

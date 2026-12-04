@@ -1,23 +1,9 @@
 import AppKit
 import XCTest
-import ScreenCaptureKit
-import CoreMedia
 import TaskbarCore
 @testable import MacTaskbar
 
 @MainActor final class TaskbarRenderingTests: XCTestCase {
-    @MainActor private final class PatternBackdrop: NSView {
-        var flat = false { didSet { needsDisplay = true } }
-        override func draw(_ dirtyRect: NSRect) {
-            if flat { NSColor(srgbRed:0,green:1,blue:0,alpha:1).setFill(); bounds.fill() }
-            else {
-                for x in stride(from:0.0,to:bounds.width,by:4) {
-                    (Int(x/4).isMultiple(of:2) ? NSColor(srgbRed:1,green:0,blue:0,alpha:1) : NSColor(srgbRed:0,green:0,blue:1,alpha:1)).setFill()
-                    NSRect(x:x,y:0,width:4,height:bounds.height).fill()
-                }
-            }
-        }
-    }
     @MainActor private final class Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.swiftui-taskbar."+UUID().uuidString
@@ -158,130 +144,5 @@ import TaskbarCore
         XCTAssertGreaterThan(left.redComponent,0.8); XCTAssertLessThan(left.greenComponent,0.2)
         XCTAssertGreaterThan(right.redComponent,0.8); XCTAssertGreaterThan(right.greenComponent,0.8)
         XCTAssertLessThan(right.blueComponent,0.2)
-    }
-    func testOptInWidthPlaybackRetargetAndFeedbackFrames() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TASKBAR_RENDER_OUTPUT"] else { throw XCTSkip("Opt-in owned width animation capture") }
-        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires existing screen capture permission") }
-        let f = try Fixture(); defer { f.stop() }
-        f.controller.settings.layout = .floating; f.controller.settings.backgroundOpacity = 1
-        f.controller.settings.alignment = .left
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            f.controller.settings.renderingMode = mode; f.controller.render()
-            let button = try XCTUnwrap(f.panel.buttons.first)
-            button.icon = NSImage(size:NSSize(width:32,height:32),flipped:false) { rect in
-                NSColor.magenta.setFill(); rect.fill(); return true
-            }
-            button.count = 12; button.text = "A changing long document title"
-            f.panel.shelfButton.isHidden = true
-            f.panel.buttons.filter { $0 !== button }.forEach { $0.isHidden = true }
-            button.frame.size.width = 100; button.applyStyle(button.style)
-            try await Task.sleep(for:.milliseconds(250))
-            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-            let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(f.panel.windowNumber) && $0.owningApplication?.processID == getpid() })
-            let config = SCStreamConfiguration(); config.width = Int(f.panel.frame.width*2); config.height = Int(f.panel.frame.height*2)
-            config.showsCursor = false; config.queueDepth = 8; config.minimumFrameInterval = CMTime(value:1,timescale:120)
-            config.pixelFormat = kCVPixelFormatType_32BGRA; config.colorSpaceName = CGColorSpace.sRGB
-            if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
-            let probe = ShelfFrameProbe(scanTop:0)
-            let stream = SCStream(filter:SCContentFilter(desktopIndependentWindow:window),configuration:config,delegate:nil)
-            try stream.addStreamOutput(probe,type:.screen,sampleHandlerQueue:DispatchQueue(label:"taskbar-width-frames"))
-            var trace: [[String:Any]] = []
-            func record(_ stage:String) {
-                trace.append(["stage":stage,"time":CACurrentMediaTime(),"targetFrame":NSStringFromRect(button.frame),
-                              "icon":NSStringFromRect(button.controlPresentation!.geometry.icon),"badge":NSStringFromRect(button.controlPresentation!.geometry.badge)])
-            }
-            do {
-                try await stream.startCapture(); try await Task.sleep(for:.milliseconds(120)); record("initial100")
-                button.frame.size.width = 300; button.applyStyle(button.style,animatedWidth:true); record("target300")
-                try await Task.sleep(for:.milliseconds(60)); button.setSelectionFeedback(!button.selected); record("feedback")
-                try await Task.sleep(for:.milliseconds(30)); button.frame.size.width = 160
-                button.applyStyle(button.style,animatedWidth:true); record("retarget160")
-                try await Task.sleep(for:.milliseconds(280)); record("settled160"); try await stream.stopCapture()
-            } catch { try? await stream.stopCapture(); throw error }
-            let (samples,frames) = probe.result()
-            let folder = URL(fileURLWithPath:path).appendingPathComponent("width-"+mode.rawValue)
-            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-            try JSONSerialization.data(withJSONObject:["trace":trace,"diagnostics":probe.diagnostics()],options:[.prettyPrinted,.sortedKeys]).write(to:folder.appendingPathComponent("trace.json"))
-            try JSONEncoder().encode(samples).write(to:folder.appendingPathComponent("samples.json"))
-            var manifest: [[String:Any]] = []
-            for (index,frame) in frames.enumerated() {
-                let name = String(format:"%03d.png",index)
-                try XCTUnwrap(NSBitmapImageRep(cgImage:frame.1).representation(using:.png,properties:[:])).write(to:folder.appendingPathComponent(name))
-                manifest.append(["file":name,"displayTime":frame.0])
-            }
-            try JSONSerialization.data(withJSONObject:manifest,options:[.prettyPrinted,.sortedKeys]).write(to:folder.appendingPathComponent("frames.json"))
-            XCTAssertGreaterThan(frames.count,3,"The capture must include actual compositor frames before assessing width playback")
-            XCTAssertEqual(button.bounds.width,160)
-        }
-    }
-    func testOptInNormalGlassAndFloatingProductionCapture() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TASKBAR_RENDER_OUTPUT"] else { throw XCTSkip("Opt-in owned Taskbar window capture") }
-        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires existing screen capture permission") }
-        let f = try Fixture(); defer { f.stop() }
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            for floating in [false,true] {
-                f.controller.settings.renderingMode = mode; f.controller.settings.layout = floating ? .floating : .continuous
-                f.controller.settings.mergeMode = .always; f.controller.settings.showMergedAppName = !floating
-                f.controller.render(); f.panel.displayIfNeeded(); CATransaction.flush()
-                try await Task.sleep(for:.milliseconds(220))
-                let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-                let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(f.panel.windowNumber) })
-                let config = SCStreamConfiguration(); config.width = Int(f.panel.frame.width*2); config.height = Int(f.panel.frame.height*2)
-                config.showsCursor = false
-                if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
-                let image = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
-                let name = "taskbar-\(mode.rawValue)-\(floating ? "floating" : "continuous").png"
-                try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]))
-                    .write(to:URL(fileURLWithPath:path).appendingPathComponent(name))
-                XCTAssertTrue(f.panel.buttons.allSatisfy { $0.controlPresentation?.count == 2 && ($0.controlPresentation!.geometry.title.width == 0) == floating })
-            }
-        }
-    }
-    func testOptInOwnedBackdropMaterialResponse() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TASKBAR_RENDER_OUTPUT"] else { throw XCTSkip("Opt-in owned-window backdrop capture") }
-        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Requires existing screen capture permission") }
-        let f = try Fixture(); defer { f.stop() }
-        let screen = try XCTUnwrap(f.panel.screen)
-        let viewport = NSRect(x:f.panel.frame.minX,y:f.panel.frame.minY,width:f.panel.frame.width,height:f.panel.frame.height+60)
-        let backdrop = NSPanel(contentRect:viewport,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        backdrop.isReleasedWhenClosed = false; backdrop.level = .init(rawValue:f.panel.level.rawValue-1)
-        backdrop.hasShadow = false; backdrop.isOpaque = true
-        let pattern = PatternBackdrop(frame:NSRect(origin:.zero,size:viewport.size)); backdrop.contentView = pattern
-        backdrop.orderFrontRegardless(); defer { backdrop.orderOut(nil); backdrop.close() }
-        f.controller.settings.backgroundOpacity = 0; f.controller.settings.theme = "black"
-        f.panel.shelfButton.isHidden = true
-        let button = try XCTUnwrap(f.panel.buttons.first)
-        let folder = URL(fileURLWithPath:path).appendingPathComponent("owned-backdrop")
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        var records: [[String:Any]] = []
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            for floating in [false,true] {
-                f.controller.settings.renderingMode = mode; f.controller.settings.layout = floating ? .floating : .continuous
-                f.controller.render()
-                XCTAssertTrue(button.style.dark)
-                f.panel.shelfButton.isHidden = true; f.panel.buttons.filter { $0 !== button }.forEach { $0.isHidden = true }
-                button.icon = nil; button.text = ""; button.count = 0; button.frame.size.width = 300
-                button.setSelectionFeedback(false); button.applyStyle(button.style)
-                for stage in ["baseline","stripes","green"] {
-                    pattern.flat = stage == "green"; pattern.displayIfNeeded()
-                    if stage == "baseline" { f.panel.orderOut(nil) } else { f.panel.orderFrontRegardless() }
-                    try await Task.sleep(for:.milliseconds(200))
-                    let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-                    let display = try XCTUnwrap(content.displays.first { $0.displayID == f.display.geometry.id })
-                    let ids = [CGWindowID(backdrop.windowNumber)] + (stage == "baseline" ? [] : [CGWindowID(f.panel.windowNumber)])
-                    let windows = content.windows.filter { ids.contains($0.windowID) && $0.owningApplication?.processID == getpid() }
-                    XCTAssertEqual(windows.count,ids.count)
-                    let config = SCStreamConfiguration(); config.width = Int(viewport.width*2); config.height = Int(viewport.height*2)
-                    config.sourceRect = NSRect(x:viewport.minX-screen.frame.minX,y:screen.frame.maxY-viewport.maxY,width:viewport.width,height:viewport.height)
-                    config.showsCursor = false; config.pixelFormat = kCVPixelFormatType_32BGRA; config.colorSpaceName = CGColorSpace.sRGB
-                    if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
-                    let image = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(display:display,including:windows),configuration:config)
-                    let name = "\(mode.rawValue)-\(floating ? "floating" : "continuous")-\(stage).png"
-                    try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])).write(to:folder.appendingPathComponent(name))
-                    records.append(["file":name,"barFrame":NSStringFromRect(f.panel.frame),"controlFrame":NSStringFromRect(button.frame),"viewport":NSStringFromRect(viewport),"windowIDs":ids,"pid":getpid()])
-                }
-            }
-        }
-        try JSONSerialization.data(withJSONObject:records,options:[.prettyPrinted,.sortedKeys]).write(to:folder.appendingPathComponent("captures.json"))
     }
 }

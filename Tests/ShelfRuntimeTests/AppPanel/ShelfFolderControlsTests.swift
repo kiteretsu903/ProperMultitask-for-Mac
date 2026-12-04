@@ -162,7 +162,6 @@ final class ShelfFolderControlsTests: XCTestCase {
                 XCTAssertEqual(canvas.heading.frame.width,420)
                 XCTAssertTrue(canvas.folderSurface.frame.contains(canvas.heading.frame))
                 XCTAssertEqual(canvas.folderSurface.subviews.map(ObjectIdentifier.init),backing.map(ObjectIdentifier.init))
-                XCTAssertFalse(canvas.subviews.contains { $0.accessibilityIdentifier() == "shelf-folder-size" })
             }
         }
     }

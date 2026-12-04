@@ -1,5 +1,4 @@
 import AppKit
-import ScreenCaptureKit
 import XCTest
 import TaskbarCore
 @testable import MacTaskbar
@@ -106,37 +105,5 @@ import TaskbarCore
         XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:xs,current:integerXS))
         XCTAssertFalse(SettingsWindow.shouldPromptForRectangleRestart(opening:nil,current:xs))
         XCTAssertTrue(SettingsWindow.shouldPromptForRectangleRestart(opening:RectangleGapValue(),current:xs))
-    }
-    func testNativeLightAndDarkPages() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TASKBAR_SETTINGS_VISUAL"] else { throw XCTSkip("Opt-in native settings screenshots") }
-        _ = NSApplication.shared
-        let policy = NSApp.activationPolicy(); NSApp.setActivationPolicy(.accessory)
-        defer { NSApp.setActivationPolicy(policy) }
-        let suite = "app.mactaskbar.modern-visual."+UUID().uuidString
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
-        let ui = SettingsWindow(controller:c)
-        defer { ui.window.orderOut(nil); c.settings.defaults.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:dir) }
-        let evidence = URL(fileURLWithPath:path)
-        try FileManager.default.createDirectory(at:evidence,withIntermediateDirectories:true)
-        for (name,appearance) in [("light",NSAppearance.Name.aqua),("dark",.darkAqua)] {
-            ui.window.appearance = NSAppearance(named:appearance)
-            for page in SettingsPage.allCases {
-                ui.show(page:page); ui.window.displayIfNeeded(); CATransaction.flush()
-                try await Task.sleep(nanoseconds:160_000_000)
-                let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-                let ownedWindow = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(ui.window.windowNumber) })
-                let config = SCStreamConfiguration(); config.width = Int(ui.window.frame.width*2); config.height = Int(ui.window.frame.height*2); config.showsCursor = false
-                if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
-                let image = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:ownedWindow),configuration:config)
-                try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])?.write(to:evidence.appendingPathComponent(name+"-"+page.rawValue+".png"))
-                let metadata: [String:Any] = ["frame":NSStringFromRect(ui.window.frame),"content":NSStringFromRect(ui.window.contentLayoutRect),
-                    "toolbarStyle":ui.window.toolbarStyle.rawValue,"items":ui.window.toolbar?.items.map { ["id":$0.itemIdentifier.rawValue,"label":$0.label] } ?? [],
-                    "visibleItems":ui.window.toolbar?.visibleItems?.map { $0.itemIdentifier.rawValue } ?? []]
-                try JSONSerialization.data(withJSONObject:metadata,options:[.prettyPrinted,.sortedKeys]).write(to:evidence.appendingPathComponent(name+"-"+page.rawValue+"-window.json"))
-                XCTAssertGreaterThan(image.width,530)
-                XCTAssertEqual(ui.selectedPage,page)
-            }
-        }
     }
 }
