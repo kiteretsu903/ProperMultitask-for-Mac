@@ -71,3 +71,24 @@ starts from the last submitted live pose. Normal material retains CA keyframes.
 ## Native Glass contour density (December 2026)
 
 Live optical contour sampling now subdivides source segments by mapped screen-space curvature and travel-cell span. The existing mesh, passage, tangent-continuous fit and exact resting path are retained; closing edges use the same subdivision as explicit lines. This reduces redundant segments sent to the native material rather than changing the foreground mesh or freezing Glass. Geometry regression checks compare against the foreground mesh; optical continuity and performance require separate native observations.
+
+The live-material callback accepts an escaping path mapper. Production persistent
+SwiftUI page optics retain that mapper for the current pose and apply local
+editing/reflow/scale before the nonlinear warp, using the callback's shared sample
+time. This changes callback lifetime typing, not the mesh trajectory or playback
+algorithm; clients clear the retained mapper when restoring the optical host.
+
+The native material outline fitter consumes one closed contour per call. The
+production badge overlay maps each stroked diagonal independently, then combines
+the mapped paths; passing a compound cross to the fitter joins its contours.
+
+## Shared live-pose geometry (December2026)
+
+`GenieLayerEffect` prepares the live trajectory points once per pose and shares
+them between the foreground/shadow mesh and every adaptive native-material
+outline. Standalone contour queries and autonomous keyframe preparation retain
+their existing geometry. Contour tolerances, fitting, timing, reversal and the
+private mesh ABI are unchanged.
+Fitted straight spans are encoded as merged line commands at floating-point
+roundoff tolerance. Curved control points are retained, so this reduces native
+path commands without loosening the display-pixel error bound.

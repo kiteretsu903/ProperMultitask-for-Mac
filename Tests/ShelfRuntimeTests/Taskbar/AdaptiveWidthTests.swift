@@ -23,7 +23,7 @@ import TaskbarCore
         s.buttonWidth = 900
         XCTAssertEqual(s.buttonWidth,Settings.buttonWidthRange.upperBound)
     }
-    func testNativeRenderedTitleUpdateRemainsStableThenLiveModeGrowsAndShrinks() throws {
+    func testRenderedTitleUpdateRemainsStableThenLiveModeGrowsAndShrinks() throws {
         _ = NSApplication.shared
         let display = try XCTUnwrap(DisplayState.read().first)
         let suite = "app.mactaskbar.adaptive-render."+UUID().uuidString
@@ -46,7 +46,7 @@ import TaskbarCore
         c.render(); let first = try XCTUnwrap(panel.buttons.first).frame.width
         XCTAssertLessThan(first,300)
         let surface = try XCTUnwrap(panel.buttons.first?.subviews.compactMap { $0 as? ControlSurface }.first)
-        XCTAssertGreaterThanOrEqual(surface.label.frame.width,ceil(try XCTUnwrap(surface.label.cell).cellSize.width))
+        XCTAssertGreaterThanOrEqual(surface.presentation!.geometry.title.width,TaskbarControlGeometry.textSize(surface.presentation!.text,font:.systemFont(ofSize:surface.presentation!.geometry.titleFont,weight:.medium)).width)
         c.windows[0].title = "A very long changing document title that exceeds the maximum width"
         now = 1; c.render()
         XCTAssertEqual(panel.buttons.first?.frame.width,first)
@@ -96,12 +96,11 @@ import TaskbarCore
                     let button = try XCTUnwrap(panel.buttons.first)
                     XCTAssertTrue(button.isMergedApp); XCTAssertTrue(button.compactContent)
                     let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
-                    let badge = try XCTUnwrap(surface.subviews.compactMap { $0 as? WindowCountView }.first)
-                    XCTAssertTrue(surface.label.isHidden); XCTAssertTrue(surface.selectionTintVisible)
-                    XCTAssertGreaterThanOrEqual(surface.bounds.maxX-surface.iconView.frame.maxX,10-0.001)
-                    XCTAssertEqual(badge.isHidden,count == 1)
+                    XCTAssertTrue((surface.presentation!.geometry.title.width == 0)); XCTAssertTrue(surface.presentation!.selectionVisible)
+                    XCTAssertGreaterThanOrEqual(surface.bounds.maxX-surface.presentation!.geometry.icon.maxX,10*size.scale-0.001)
+                    XCTAssertEqual(surface.presentation!.geometry.badge.width == 0,count == 1)
                     if count > 1 {
-                        XCTAssertGreaterThanOrEqual(badge.frame.minX-surface.iconView.frame.maxX,8-0.001)
+                        XCTAssertGreaterThanOrEqual(surface.presentation!.geometry.badge.minX-surface.presentation!.geometry.icon.maxX,8*size.scale-0.001)
                     }
                 }
             }

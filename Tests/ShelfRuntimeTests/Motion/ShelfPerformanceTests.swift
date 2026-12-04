@@ -22,15 +22,19 @@ final class ShelfPerformanceTests: XCTestCase {
         canvas.project(items,scope: nil,title: "",searching: false,selection: nil)
         for target in [0,30,canvas.pages-1] {
             canvas.targetPage = target; canvas.updatePages()
-            let buttons = canvas.subviews.compactMap { $0 as? ShelfPageDot }
+            let buttons = canvas.pageIndicators.state.presentation.visiblePages
             XCTAssertEqual(buttons.count,15)
-            XCTAssertTrue(buttons.map(\.tag).contains(target))
-            XCTAssertTrue(buttons.allSatisfy { (0..<canvas.pages).contains($0.tag) })
+            XCTAssertTrue(buttons.contains(target))
+            XCTAssertTrue(buttons.allSatisfy { (0..<canvas.pages).contains($0) })
             var selected: Int?; canvas.navigate = { selected = $0 }
-            let button = buttons.first { $0.tag == target }!
-            _ = button.performClick(nil)
+            canvas.pageIndicators.state.choose(target)
             XCTAssertEqual(selected,target)
         }
+        var staleSelection: Int?; canvas.navigate = { staleSelection = $0 }
+        canvas.project(Array(items.prefix(1)),scope:nil,title:"",searching:false,selection:nil)
+        canvas.pageIndicators.state.choose(30)
+        XCTAssertTrue(canvas.pageIndicators.isHidden)
+        XCTAssertNil(staleSelection,"An accessibility action from the old page set must not navigate the new one")
     }
     @MainActor func testDiskPruningKeepsInstalledAndUnknownFiles() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

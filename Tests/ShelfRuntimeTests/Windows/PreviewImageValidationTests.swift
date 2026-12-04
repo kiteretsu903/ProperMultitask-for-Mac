@@ -60,9 +60,9 @@ import ScreenCaptureKit
         defer { preview.hide(animated:false) }
         try readiness.show(preview,[item],cache); await readiness.settle()
         XCTAssertNotNil(preview.panel)
-        XCTAssertNil(preview.cards.first?.image.image)
-        XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
-        XCTAssertEqual(preview.cards.first?.badge.stringValue,"Preview unavailable")
+        XCTAssertNil(preview.cards.first?.thumbnail)
+        XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },false)
+        XCTAssertEqual(preview.cards.first?.placeholder,"Preview unavailable")
     }
     func testNativeOpaqueWindowsAcrossDisplaysSizesAndCaptureBackends() async throws {
         guard ProcessInfo.processInfo.environment["TASKBAR_STAGE_MANAGER_NATIVE"] != nil else { throw XCTSkip("Opt-in native screenshot compatibility") }

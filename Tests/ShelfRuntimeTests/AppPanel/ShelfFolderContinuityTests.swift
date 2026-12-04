@@ -18,11 +18,11 @@ final class ShelfFolderContinuityTests: XCTestCase {
                 canvas.rootPositions = [folder.id:.init(page:4,column:4,row:size == .small ? 0 : 3)]
                 canvas.project([folder],scope:nil,title:"",searching:false,selection:nil); canvas.setOffset(4)
                 let deadline = CACurrentMediaTime()+0.8
-                while canvas.collection.visibleItems().isEmpty && CACurrentMediaTime() < deadline {
-                    canvas.collection.layoutSubtreeIfNeeded()
+                while canvas.content.preparedTiles.isEmpty && CACurrentMediaTime() < deadline {
+                    canvas.content.layoutSubtreeIfNeeded()
                     try await Task.sleep(for:.milliseconds(20))
                 }
-                let source = try XCTUnwrap(canvas.collection.visibleItems().first?.view as? ShelfTile)
+                let source = try XCTUnwrap(canvas.content.preparedTiles.first)
                 let originalBody = source.visibleArtworkFrame
                 let reference = source.folderCornerReferenceSize
                 let anchor = try XCTUnwrap(canvas.folderAnchor(folder.id))
@@ -32,21 +32,18 @@ final class ShelfFolderContinuityTests: XCTestCase {
                 canvas.setOffset(0); canvas.animateScopeChange(anchor:anchor)
                 let live = canvas.folderSurface
                 XCTAssertEqual(live.folderCornerReference!,reference,accuracy:0.000001)
-                XCTAssertEqual(live.folderOutline,TemplateCapsule.path(in:live.bounds,cornerReferenceSize:reference))
+                XCTAssertEqual(live.genieOpticalOutline,TemplateCapsule.path(in:live.bounds,cornerReferenceSize:reference))
                 XCTAssertEqual(canvas.folderSurfaceMotion.radius,reference*0.365,accuracy:0.000001)
-                let backend = live.subviews.first { $0 is FolderGlassSurface }
-                if mode == .liquidGlass { XCTAssertNotNil(backend) }
                 try await Task.sleep(for:.milliseconds(100))
                 let displayedFrame = live.frame, displayedReference = live.folderCornerReference!
                 canvas.animateFolderClose { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil); canvas.setOffset(4) }
                 XCTAssertEqual(live.frame,displayedFrame)
                 XCTAssertEqual(live.folderCornerReference!,displayedReference,accuracy:0.000001)
-                if let backend { XCTAssertTrue(live.subviews.contains { $0 === backend }) }
                 try await Task.sleep(for:.milliseconds(450))
                 XCTAssertNil(canvas.folderMorph)
-                XCTAssertEqual(canvas.collection.alphaValue,1)
-                XCTAssertFalse(canvas.collection.isHidden)
-                let restored = try XCTUnwrap(canvas.collection.visibleItems().first?.view as? ShelfTile)
+                XCTAssertEqual(canvas.content.alphaValue,1)
+                XCTAssertFalse(canvas.content.isHidden)
+                let restored = try XCTUnwrap(canvas.content.preparedTiles.first)
                 XCTAssertEqual(restored.visibleArtworkFrame,originalBody,"Motion must not resize stationary folder artwork")
                 XCTAssertEqual(restored.alphaValue,1)
             }
@@ -71,9 +68,9 @@ final class ShelfFolderContinuityTests: XCTestCase {
         let morph = try XCTUnwrap(canvas.folderMorph)
         for page in 0..<canvas.pages {
             canvas.setOffset(Double(page)); morph.begin(in:canvas)
-            XCTAssertEqual(canvas.collection.alphaValue,0,"Even newly materialized native cells must not draw behind the foreground")
-            XCTAssertTrue(canvas.collection.isHidden,"Native cells must leave the compositor during the foreground bridge")
-            let expected = Set(canvas.pageLayout.indices(on:page).map { apps[$0].id })
+            XCTAssertEqual(canvas.content.alphaValue,0,"Even newly materialized native cells must not draw behind the foreground")
+            XCTAssertTrue(canvas.content.isHidden,"Native cells must leave the compositor during the foreground bridge")
+            let expected = Set(canvas.pageLayout.geometry.indices(on:page).map { apps[$0].id })
             XCTAssertEqual(Set(morph.flights.filter { !$0.sourceOnly }.map(\.id)),expected)
             let outline = NSRect(x:(anchor.minX+expanded.minX)/2,y:(anchor.minY+expanded.minY)/2,
                                  width:(anchor.width+expanded.width)/2,height:(anchor.height+expanded.height)/2)
@@ -97,7 +94,7 @@ final class ShelfFolderContinuityTests: XCTestCase {
                 XCTAssertEqual(flight.layer.frame,flight.target)
                 XCTAssertEqual(flight.caption?.frame,flight.captionTarget)
             }
-            morph.endMotion(); XCTAssertEqual(canvas.collection.alphaValue,1); XCTAssertFalse(canvas.collection.isHidden)
+            morph.endMotion(); XCTAssertEqual(canvas.content.alphaValue,1); XCTAssertFalse(canvas.content.isHidden)
             XCTAssertTrue(morph.artwork.sublayers?.isEmpty ?? true)
         }
     }

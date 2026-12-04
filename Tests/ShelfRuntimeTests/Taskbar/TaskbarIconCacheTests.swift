@@ -79,18 +79,18 @@ final class TaskbarIconCacheTests: XCTestCase {
         let style = TaskbarStyle(layout: .floating)
         button.applyStyle(style)
         let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
-        XCTAssertEqual(surface.label.stringValue,"First")
+        XCTAssertEqual(surface.presentation!.text,"First")
         let icon = NSImage(size: NSSize(width: 32,height: 32))
         button.text = "Second"; button.icon = icon; button.count = 2
         button.frame.size.width = 260
         button.applyStyle(style)
         XCTAssertTrue(button.subviews.compactMap { $0 as? ControlSurface }.first === surface)
-        XCTAssertEqual(surface.label.stringValue,"Second")
-        XCTAssertTrue(surface.iconView.image === icon)
+        XCTAssertEqual(surface.presentation!.text,"Second")
+        XCTAssertTrue(surface.presentation!.icon === icon)
         XCTAssertEqual(surface.frame.width,button.frame.width)
-        let count = try XCTUnwrap(surface.subviews.compactMap { $0 as? WindowCountView }.first)
-        XCTAssertEqual(count.count,2); XCTAssertFalse(count.isHidden)
+        XCTAssertEqual(surface.presentation?.count,2)
+        XCTAssertGreaterThan(surface.presentation!.geometry.badge.width,0)
         button.count = 1; button.applyStyle(style)
-        XCTAssertTrue(count.isHidden)
+        XCTAssertEqual(surface.presentation!.geometry.badge.width,0)
     }
 }

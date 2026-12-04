@@ -205,7 +205,7 @@ final class ShelfGestureOverpullTests: XCTestCase {
                     XCTAssertTrue(host.softShadow.affineTransform().isIdentity)
                     XCTAssertEqual(host.bounds.origin,NSPoint(x:-32,y:-32))
                     XCTAssertEqual(portal.panel?.frame,rest.insetBy(dx:-32,dy:-32))
-                    XCTAssertTrue(portal.canvas?.search.currentEditor() != nil)
+                    XCTAssertTrue(portal.canvas?.search.activeEditor != nil)
                     if token == 3 {
                         // No main-actor yield: closing is still exactly at 1
                         // when the next inward pinch takes over.
@@ -274,7 +274,7 @@ final class ShelfGestureOverpullTests: XCTestCase {
             XCTAssertLessThanOrEqual(peak,1+ShelfGestureOverpull.limit(frame:rest)+1e-8)
             XCTAssertFalse(portal.presentationAnimating)
             XCTAssertTrue(laggedHost.softShadow.affineTransform().isIdentity)
-            XCTAssertTrue(portal.canvas?.search.currentEditor() != nil)
+            XCTAssertTrue(portal.canvas?.search.activeEditor != nil)
             try await portal.stop()
         }
     }

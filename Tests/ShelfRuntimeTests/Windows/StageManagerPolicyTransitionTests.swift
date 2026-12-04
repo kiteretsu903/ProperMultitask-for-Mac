@@ -68,12 +68,12 @@ import XCTest
         service.stageManagerProtection=true; service.updateWindowStates([fixture.tracked()])
         try helper.show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(350))
-        XCTAssertTrue(preview.cards.first?.image.image === bad)
+        XCTAssertTrue(preview.cards.first?.thumbnail === bad)
         enabled=true
         try helper.show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(350))
-        XCTAssertNil(preview.cards.first?.image.image)
-        XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
+        XCTAssertNil(preview.cards.first?.thumbnail)
+        XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },false)
     }
 
     func testModeChangeWhileVisibleRefreshesWithoutAnotherShow() async throws {
@@ -87,19 +87,18 @@ import XCTest
         let panel=try XCTUnwrap(preview.panel)
         let style=TaskbarStyle(dark:false,renderingMode:.liquidGlass,followsSystemAppearance:false)
         preview.applyStyle(style)
-        XCTAssertTrue(preview.cards.first?.badge.stringValue.contains("front once") == true)
+        XCTAssertTrue(preview.cards.first?.placeholder.contains("front once") == true)
         enabled=false; service.beginPreviewSession()
         try await Task.sleep(for:.milliseconds(100))
         XCTAssertTrue(preview.panel === panel)
-        XCTAssertEqual(preview.cards.first?.badge.stringValue,"Preview unavailable")
+        XCTAssertEqual(preview.cards.first?.placeholder,"Preview unavailable")
         XCTAssertEqual(panel.appearance?.name,style.appearance?.name)
-        let surfaces=try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? MaterialSurface }
-        XCTAssertFalse(surfaces.isEmpty)
-        XCTAssertTrue(surfaces.allSatisfy { $0.renderingMode == .liquidGlass })
+        XCTAssertTrue(panel.contentView is PreviewChrome)
+        XCTAssertEqual(preview.cards.first?.style,style)
         enabled=true; service.beginPreviewSession()
         try await Task.sleep(for:.milliseconds(100))
         XCTAssertTrue(preview.panel === panel)
-        XCTAssertTrue(preview.cards.first?.badge.stringValue.contains("front once") == true)
+        XCTAssertTrue(preview.cards.first?.placeholder.contains("front once") == true)
     }
     func testColdPreparationReplaysAndRejectsLateOldPixels() async throws {
         let fixture=StageManagerPreviewTests(), item=fixture.tracked(), preview=PreviewController()
@@ -120,7 +119,7 @@ import XCTest
         pending.removeFirst().resume(returning:try fixture.image())
         try await Task.sleep(for:.milliseconds(250))
         XCTAssertNotNil(preview.panel)
-        XCTAssertNotNil(preview.cards.first?.image.image)
+        XCTAssertNotNil(preview.cards.first?.thumbnail)
         XCTAssertEqual(service.protectedPreviewCount,1)
     }
     func testCacheEvictionDoesNotDiscardStillValidVisibleImage() async throws {
@@ -133,7 +132,7 @@ import XCTest
         service.clearCachedImages(); candidate=nil
         try PreviewReadinessTests().show(preview,[item],service)
         try await Task.sleep(for:.milliseconds(100))
-        XCTAssertTrue(preview.cards.first?.image.image === good)
+        XCTAssertTrue(preview.cards.first?.thumbnail === good)
     }
 
     func testReusedGroupRestartsOffscreenImagesAndActionQueries() async throws {
@@ -152,8 +151,8 @@ import XCTest
         enabled=true; service.beginPreviewSession()
         try await Task.sleep(for:.milliseconds(1100))
         XCTAssertEqual(preview.cards.count,40)
-        XCTAssertTrue(preview.cards.allSatisfy { $0.image.image != nil },"Offscreen cards must restart their capture tasks")
-        XCTAssertTrue(preview.cards.allSatisfy { $0.actions.newWindow.isEnabled },"Canceled menu queries must be restarted")
+        XCTAssertTrue(preview.cards.allSatisfy { $0.thumbnail != nil },"Offscreen cards must restart their capture tasks")
+        XCTAssertTrue(preview.cards.allSatisfy { $0.newWindowAvailable },"Canceled menu queries must be restarted")
         XCTAssertGreaterThanOrEqual(queries,2)
         XCTAssertFalse(preview.isPresenting,"A policy transition must not orphan opening completion")
     }
@@ -189,8 +188,8 @@ import XCTest
         service.updateWindowStates([window])
         try await Task.sleep(for:.milliseconds(450))
         XCTAssertTrue(controller.preview.panel === visible)
-        XCTAssertNotNil(controller.preview.cards.first?.image.image)
-        XCTAssertEqual(controller.preview.cards.first?.badge.isHidden,true)
+        XCTAssertNotNil(controller.preview.cards.first?.thumbnail)
+        XCTAssertEqual(controller.preview.cards.first.map { $0.thumbnail != nil },true)
     }
 
     func testFullSizeFinalResolveCannotPublishAcrossPolicyChange() async throws {

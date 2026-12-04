@@ -8,34 +8,34 @@ import TaskbarCore
     private let canvas: ShelfCanvas
     private let clip: NSClipView
     private let layout: ShelfPageLayout
-    private let maximumOffset: Double
-    private let states: [ShelfPageMotion]
-    private let step = 1.0/240
+    private let timeline: ShelfPageTimeline
+    private var states: [ShelfPageMotion] { timeline.states }
     private var started: TimeInterval = 0
     private var finished = false
     private var completion: (() -> Void)?
     let duration: TimeInterval
     init(canvas: ShelfCanvas, motion: ShelfPageMotion, completion: @escaping () -> Void) {
         self.canvas = canvas; clip = canvas.scroll.contentView; layout = canvas.pageLayout
-        maximumOffset = Double(max(0,canvas.pages-1))
+        timeline = ShelfPageTimeline(motion:motion,maximumOffset:Double(max(0,canvas.pages-1)))
         self.completion = completion
-        var state = motion, samples = [motion]
-        for _ in 0..<480 {
-            state.advance(seconds:step); samples.append(state)
-            if state.settled { break }
-        }
-        state.position = state.target; state.velocity = 0
-        samples[samples.count-1] = state
-        states = samples; duration = Double(samples.count-1)*step
+        duration = timeline.duration
+        let samples = timeline.states
+        let state = samples.last!
         let minimum = max(0,Int(floor(samples.map(\.position).min() ?? motion.position)))
         let maximum = min(canvas.pages-1,Int(ceil(samples.map(\.position).max() ?? motion.position)))
-        layout.preparedPageRange = minimum...max(minimum,maximum)
+        // Keep the current neighbor pages alive through takeover. Narrowing
+        // this to just the travel range evicts a page that direct input may
+        // immediately need again, moving expensive host creation into the event.
+        let prepared = canvas.content.preparedIndices.map { layout.geometry.page(for:$0) }
+        let retainedMinimum = min(minimum,prepared.min() ?? minimum)
+        let retainedMaximum = max(maximum,prepared.max() ?? maximum)
+        layout.preparedPageRange = retainedMinimum...max(retainedMinimum,retainedMaximum)
         clip.wantsLayer = true
         CATransaction.begin(); CATransaction.setDisableActions(true)
         canvas.setOffset(state.target)
-        layout.invalidateLayout(); canvas.collection.layoutSubtreeIfNeeded()
+        canvas.content.layoutSubtreeIfNeeded()
         let animation = CAKeyframeAnimation(keyPath:"bounds.origin.x")
-        animation.values = samples.map { displayedPosition($0.position)*Double(layout.width) }
+        animation.values = samples.map { timeline.displayedPosition($0.position)*Double(layout.geometry.width) }
         animation.keyTimes = samples.indices.map { NSNumber(value:Double($0)/Double(samples.count-1)) }
         animation.duration = duration; animation.calculationMode = .linear
         animation.timingFunction = CAMediaTimingFunction(name:.linear)
@@ -47,31 +47,15 @@ import TaskbarCore
         clip.layer?.add(animation,forKey:Self.key)
         CATransaction.commit()
     }
-    private func displayedPosition(_ position: Double) -> Double {
-        min(maximumOffset,max(0,position))
-    }
     private func motion(at hostTime: TimeInterval) -> ShelfPageMotion {
-        let sample = min(Double(states.count-1),max(0,(hostTime-started)/step))
-        let index = min(states.count-2,Int(sample)), fraction = sample-Double(index)
-        let a = states[index], b = states[index+1]
-        let from = displayedPosition(a.position), to = displayedPosition(b.position)
-        var result = a
-        result.position = from+(to-from)*fraction
-        if from == a.position && to == b.position {
-            result.velocity += (b.velocity-a.velocity)*fraction
-        } else {
-            // The compositor interpolates the clamped keyframes. At a pinned
-            // edge its velocity is zero, even if the spring is still moving.
-            result.velocity = (to-from)/step
-        }
-        return result
+        timeline.motion(at:hostTime-started)
     }
     var current: ShelfPageMotion {
         guard !finished else { return states.last! }
         var result = motion(at:CACurrentMediaTime())
         // Presentation is authoritative when the main thread is delayed.
         if let layer = clip.layer?.presentation() {
-            result.position = Double(layer.bounds.minX/layout.width)
+            result.position = Double(layer.bounds.minX/layout.geometry.width)
         } else { result.position = states.first!.position }
         result.position = min(Double(canvas.pages-1),max(0,result.position))
         return result
@@ -88,8 +72,8 @@ import TaskbarCore
         // Leave the settle on the layer while AppKit prepares the viewport.
         // Layout can outlast a display frame, so sampling before it can rewind.
         canvas.setOffset(motion(at:CACurrentMediaTime()).position+delta)
-        layout.preparedPageRange = nil; layout.invalidateLayout()
-        canvas.collection.layoutSubtreeIfNeeded()
+        layout.preparedPageRange = nil
+        canvas.content.layoutSubtreeIfNeeded()
         // The renderer may already have submitted another frame. Match the
         // running timeline when the replacement can reach the compositor.
         let screen = canvas.window?.screen
@@ -120,8 +104,8 @@ import TaskbarCore
         CATransaction.begin(); CATransaction.setDisableActions(true)
         clip.layer?.removeAnimation(forKey:Self.key)
         canvas.setOffset(position)
-        layout.preparedPageRange = nil; layout.invalidateLayout()
-        canvas.collection.layoutSubtreeIfNeeded()
+        layout.preparedPageRange = nil
+        canvas.content.layoutSubtreeIfNeeded()
         CATransaction.commit()
     }
 }

@@ -73,6 +73,7 @@ public enum ShelfApplePreset {
         }
 
         result.root = prefix + remainder
+        result.refreshPlacementMembership()
         return result
     }
 }

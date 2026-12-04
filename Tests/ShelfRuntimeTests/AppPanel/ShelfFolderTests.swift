@@ -15,7 +15,7 @@ final class ShelfFolderTests: XCTestCase {
             let roots = [ShelfTileContent(id:"folder:f",name:"F",detail:"",folder:true,available:true,category:mode == .categories)]
             let apps = [ShelfTileContent(id:"app",name:"App",detail:"",folder:false,available:true)]
             canvas.project(roots,scope:nil,title:"",searching:false,selection:nil)
-            let search = try XCTUnwrap(canvas.searchSurface)
+            let search = try XCTUnwrap(canvas.search)
             let originalSearch = search.frame, originalModes = canvas.modePicker.frame
             for _ in 0..<3 {
                 canvas.project(apps,scope:"folder:f",title:"F",searching:false,selection:nil)
@@ -24,9 +24,9 @@ final class ShelfFolderTests: XCTestCase {
                 XCTAssertTrue(canvas.densityPicker.isHidden); XCTAssertTrue(canvas.letterButton.isHidden)
                 XCTAssertFalse(canvas.heading.isHidden); XCTAssertFalse(canvas.folderSurface.isHidden)
                 XCTAssertEqual(canvas.folderSurface.frame.midY,canvas.bounds.midY,accuracy:0.01)
-                panel.makeFirstResponder(canvas.collection)
+                panel.makeFirstResponder(canvas.content)
                 canvas.focusSearch()
-                XCTAssertTrue(panel.firstResponder === canvas.collection,"Hidden search must not take keyboard focus")
+                XCTAssertTrue(panel.firstResponder === canvas.content,"Hidden search must not take keyboard focus")
                 canvas.project(roots,scope:nil,title:"",searching:false,selection:nil)
                 XCTAssertFalse(search.isHidden); XCTAssertFalse(canvas.search.isHidden)
                 XCTAssertFalse(canvas.settingsButton.isHidden); XCTAssertFalse(canvas.modePicker.isHidden)
@@ -101,7 +101,7 @@ final class ShelfFolderTests: XCTestCase {
         XCTAssertEqual(canvas.items.first?.artwork.count,9)
         canvas.activate?("folder:f")
         try await Task.sleep(nanoseconds:450_000_000)
-        XCTAssertEqual(canvas.pageLayout.rows,4);XCTAssertEqual(canvas.pages,2)
+        XCTAssertEqual(canvas.pageLayout.geometry.rows,4);XCTAssertEqual(canvas.pages,2)
         canvas.goBack?()
         XCTAssertEqual(portal.intent.folder,"folder:f");XCTAssertTrue(canvas.closingFolder)
         try await Task.sleep(nanoseconds:450_000_000)
@@ -111,10 +111,10 @@ final class ShelfFolderTests: XCTestCase {
     }
     @MainActor func testPreviewHitTargetsAndReservedEntranceRemainStableWithoutArtwork() {
         _ = NSApplication.shared
-        for size in [ShelfFolderSize.four,.nine] {
-            let tile = ShelfTile(frame: NSRect(x: 0,y: 0,width: size.span*100,height: size.span*110))
-            tile.content = ShelfTileContent(id: "folder:a",name: "Folder",detail: "",folder: true,available: true,size: size,previewIDs: (0..<12).map { "app:\($0)" })
-            let last = size.rawValue*size.rawValue-1
+        for size in [ShelfFolderSize.four,.nine,.eighteen] {
+            let tile = ShelfTile(frame: NSRect(x: 0,y: 0,width:size.footprint.columns*100,height:size.footprint.rows*110))
+            tile.content = ShelfTileContent(id: "folder:a",name: "Folder",detail: "",folder: true,available: true,size: size,previewIDs: (0..<size.previewCapacity+3).map { "app:\($0)" })
+            let last = size.previewCapacity-1
             for index in 0..<last {
                 let rect = tile.previewFrame(index)
                 XCTAssertEqual(tile.target(at: NSPoint(x: rect.midX,y: rect.midY)),"app:\(index)")
@@ -158,10 +158,10 @@ final class ShelfFolderTests: XCTestCase {
         host.present(NSRect(origin:.zero,size:canvas.bounds.size));panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
         for index in [2,42,82] {
-            canvas.setOffset(Double(canvas.pageLayout.page(for:index)))
+            canvas.setOffset(Double(canvas.pageLayout.geometry.page(for:index)))
             canvas.layoutSubtreeIfNeeded();panel.displayIfNeeded()
             let path=IndexPath(item:index,section:0)
-            guard let tile=canvas.collection.item(at:path)?.view as? ShelfTile else { XCTFail("Missing visible tile");continue }
+            guard let tile=canvas.content.tile(at:path.item) else { XCTFail("Missing visible tile");continue }
             let point=host.convert(NSPoint(x:tile.artworkFrame.midX,y:tile.artworkFrame.midY),from:tile)
             XCTAssertTrue(canvas.hitTest(point) === tile,"Later-page folder must receive the mouse event, not the clip view")
             var armed: String?, released: String?, inside = false
@@ -176,21 +176,21 @@ final class ShelfFolderTests: XCTestCase {
 
         }
     }
-    @MainActor func testFolderBodyMatchesOneOrFourAppBodiesIncludingCellSpacing() {
+    @MainActor func testFolderBodyMatchesItsAppCellFootprintIncludingCellSpacing() {
         _ = NSApplication.shared
         for cell in [NSSize(width:119,height:119.2),NSSize(width:100,height:104)] {
             let app = ShelfTile(frame:NSRect(origin:.zero,size:cell))
             app.content = ShelfTileContent(id:"app",name:"App",detail:"",folder:false,available:true)
             let visible = app.visibleArtworkFrame
             for size in ShelfFolderSize.allCases {
-                let folder = ShelfTile(frame:NSRect(x:0,y:0,width:cell.width*CGFloat(size.span),height:cell.height*CGFloat(size.span)))
+                let folder = ShelfTile(frame:NSRect(x:0,y:0,width:cell.width*CGFloat(size.footprint.columns),height:cell.height*CGFloat(size.footprint.rows)))
                 folder.content = ShelfTileContent(id:"folder",name:"Folder",detail:"",folder:true,available:true,size:size)
-                let expected = size == .small ? visible : visible.union(visible.offsetBy(dx:cell.width,dy:cell.height))
+                let expected = visible.union(visible.offsetBy(dx:cell.width*CGFloat(size.footprint.columns-1),dy:cell.height*CGFloat(size.footprint.rows-1)))
                 XCTAssertEqual(folder.artworkFrame.minX,expected.minX,accuracy:0.001)
                 XCTAssertEqual(folder.artworkFrame.minY,expected.minY,accuracy:0.001)
                 XCTAssertEqual(folder.artworkFrame.width,expected.width,accuracy:0.001)
                 XCTAssertEqual(folder.artworkFrame.height,expected.height,accuracy:0.001)
-                XCTAssertEqual(folder.labelY,app.labelY+CGFloat(size.span-1)*cell.height,accuracy:0.001)
+                XCTAssertEqual(folder.labelY,app.labelY+CGFloat(size.footprint.rows-1)*cell.height,accuracy:0.001)
             }
         }
     }
@@ -200,15 +200,15 @@ final class ShelfFolderTests: XCTestCase {
         var items = (0..<50).map { ShelfTileContent(id: "app:\($0)",name: "App",detail: "",folder: false,available: true) }
         items[0] = ShelfTileContent(id: "folder:a",name: "Folder",detail: "",folder: true,available: true)
         canvas.project(items,scope: nil,title: "",searching: false,selection: "folder:a")
-        let small = canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 0,section: 0))!.frame
+        let small = canvas.pageLayout.frame(at:0)!
         items[0].size = .nine
         canvas.project(items,scope: nil,title: "",searching: false,selection: "folder:a")
-        let large = canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 0,section: 0))!.frame
+        let large = canvas.pageLayout.frame(at:0)!
         XCTAssertEqual(large.width,small.width*2,accuracy: 0.01)
         XCTAssertEqual(large.height,small.height*2,accuracy: 0.01)
         items[0].size = .four
         canvas.project(items,scope: nil,title: "",searching: false,selection: nil)
-        XCTAssertEqual(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 0,section: 0))!.frame,large)
+        XCTAssertEqual(canvas.pageLayout.frame(at:0)!,large)
         items[0].previewIDs = ["app:preview"]
         canvas.project(items,scope: nil,title: "",searching: false,selection: nil)
         var armed: String?

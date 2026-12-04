@@ -1,14 +1,11 @@
 import AppKit
 import TaskbarCore
 
-@MainActor func popUpTaskbarMenu(_ menu: NSMenu, with event: NSEvent, for view: NSView) {
-    guard let window = view.window else { return }
-    // A view-bound popup can be clipped to the very short taskbar window.
-    // Keep AppKit's menu layout on the screen instead of that native surface.
-    menu.popUp(positioning:nil,at:window.convertPoint(toScreen:event.locationInWindow),in:nil)
-}
-
-final class TaskButton: NSButton, NSDraggingSource {
+final class TaskButton: NSView, NSDraggingSource {
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    var isEnabled = true { didSet { if !isEnabled { cancelPointerPress() }; controlSurface?.update(button:self) } }
+    private(set) var isHighlighted = false
     static let reorderType = NSPasteboard.PasteboardType("app.mactaskbar.window-order")
     var reorderItem: LayoutItem? {
         didSet { if oldValue != reorderItem { cancelPointerPress() } }
@@ -44,10 +41,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         // Keep a generous cached title width so focus and count changes do not resize the capsule.
         let key = "\(fontScale):\(text)" as NSString
         if let width = titleWidths.object(forKey: key) { return CGFloat(width.doubleValue) }
-        let label = NSTextField(labelWithString: text)
-        label.font = .systemFont(ofSize: 12*fontScale,weight: .semibold)
-        // NSTextField intrinsic width omits the cell's horizontal text padding.
-        let width = ceil(label.cell!.cellSize.width) + 42
+        let width = TaskbarControlGeometry.titleWidth(text,fontScale:fontScale,weight:.semibold)+42
         titleWidths.setObject(NSNumber(value: Double(width)),forKey: key)
         return width
     }
@@ -77,39 +71,39 @@ final class TaskButton: NSButton, NSDraggingSource {
     }
     private var fileDragHover = FileDragHover()
     private(set) var fileDragActive = false
-    var context: (() -> NSMenu)?
+    var context: (() -> AppMenu)?
+    private let contextPresenter = AppContextMenuPresenter()
     private var tracking: NSTrackingArea?
     init() {
         super.init(frame: .zero)
         clipsToBounds = false
-        isBordered = false; bezelStyle = .regularSquare; focusRingType = .none
-        setButtonType(.momentaryPushIn)
-        target = self; action = #selector(invoke)
-        setAccessibilityRole(.button)
+        setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
-    func applyStyle(_ style: TaskbarStyle) {
+    func applyStyle(_ style: TaskbarStyle, animatedWidth: Bool = false) {
         self.style = style
-        isBordered = false; title = ""; image = nil
         if controlSurface == nil {
             let surface = ControlSurface(frame: bounds)
             surface.setAccessibilityElement(false); addSubview(surface); controlSurface = surface
         }
-        controlSurface?.update(button: self)
+        controlSurface?.update(button:self,animatedWidth:animatedWidth)
         needsDisplay = true
     }
-    var hasFrostSurface: Bool { controlSurface?.usesNativeFrost == true }
-    func animateCapsuleWidth(from width: CGFloat) { controlSurface?.animateCapsuleWidth(from:width/(style.usesLiquidGlass ? 1 : style.size.scale)) }
-    var usesNativeFrost: Bool { hasFrostSurface }
-    var hasRoundedSurface: Bool { controlSurface?.superview === self }
+    var controlPresentation: TaskbarControlPresentation? { controlSurface?.presentation }
+    var controlRenderer: ControlSurface? { controlSurface }
     var iconRect: NSRect? {
-        guard let icon = controlSurface?.iconView, let window else { return nil }
-        return window.convertToScreen(icon.convert(icon.bounds,to: nil))
+        guard let geometry = controlSurface?.presentation?.geometry, let window else { return nil }
+        return window.convertToScreen(convert(geometry.icon,to:nil))
     }
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag); controlSurface?.update(button: self)
+    func highlight(_ flag: Bool) { isHighlighted = flag; controlSurface?.update(button:self) }
+    func activate() {
+        guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { return }
+        if let bar = window as? BarPanel {
+            guard bar.isVisible, bar.targetPresented, !bar.isSliding, !bar.isSettlingLayout else { return }
+        }
+        clicked?()
     }
-    @objc private func invoke() { clicked?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point,from:superview)) ? self : nil }
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, (window as? BarPanel)?.isSettlingLayout != true else { return }
         // A held press must return to the normal event loop so inventory work,
@@ -125,37 +119,19 @@ final class TaskButton: NSButton, NSDraggingSource {
         reorderSession = nil; singleReorderPreview = nil; groupReorderPreview = nil
         draggedItem = nil; reorderEnded?()
     }
-    private func prepareReorderPreviews(app: String) {
-        func snapshot(_ view: NSView, rect: NSRect) -> NSImage {
-            let image = NSImage(size: rect.size)
-            if let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) {
-                view.cacheDisplay(in: rect,to: bitmap); image.addRepresentation(bitmap)
-            }
-            return image
-        }
-        let single = ReorderPreview(frame: bounds,image: snapshot(self,rect: bounds))
-        singleReorderPreview = single; groupReorderPreview = single
-        showingGroupReorderPreview = false
-        guard groupsReorderPreview, let parent = superview else { return }
-        let peers = parent.subviews.compactMap { $0 as? TaskButton }.filter {
+    private func prepareReorderPreviews(app: String) -> Bool {
+        guard let parent = superview else { return false }
+        let peers = groupsReorderPreview ? parent.subviews.compactMap { $0 as? TaskButton }.filter {
             !$0.isHidden && $0.reorderItem?.app == app
+        } : [self]
+        let items = peers.compactMap { peer -> (frame:CGRect,value:TaskbarControlPresentation)? in
+            guard let value = peer.controlPresentation else { return nil }; return (peer.frame,value)
         }
-        guard peers.count > 1 else { return }
-        let groupFrame = peers.reduce(NSRect.null) { $0.union($1.frame) }
-        // Same-app controls are contiguous. Capture their complete strip, with
-        // the original widths and gaps, instead of only the grabbed capsule.
-        let canvas = convert(groupFrame,from: parent)
-        groupReorderPreview = ReorderPreview(frame: canvas,
-                                            image: snapshot(parent,rect: groupFrame))
-        // Both previews share one fixed canvas. Resizing the drag frame from a
-        // full strip to one capsule makes AppKit squeeze all app items together.
-        // Swap only the contents, leaving the grabbed item at its original offset.
-        let slot = single.frame.offsetBy(dx: -canvas.minX,dy: -canvas.minY)
-        let padded = NSImage(size: canvas.size,flipped: false) { _ in
-            single.image.draw(in: slot,from: .zero,operation: .sourceOver,fraction: 1)
-            return true
-        }
-        singleReorderPreview = ReorderPreview(frame: canvas,image: padded)
+        guard let artwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window?.backingScaleFactor ?? 2) else { return false }
+        let canvas = convert(artwork.frame,from:parent)
+        singleReorderPreview = ReorderPreview(frame:canvas,image:artwork.single)
+        groupReorderPreview = ReorderPreview(frame:canvas,image:artwork.group)
+        showingGroupReorderPreview = false; return true
     }
     func showGroupReorderPreview(_ requested: Bool) {
         let showGroup = requested && groupsReorderPreview
@@ -194,7 +170,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(item.app,forType: Self.reorderType)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        prepareReorderPreviews(app: item.app)
+        guard prepareReorderPreviews(app:item.app) else { draggedItem = nil; reorderEnded?(); return }
         let preview = singleReorderPreview!
         draggingItem.setDraggingFrame(preview.frame,contents: preview.image)
         let session = beginDraggingSession(with: [draggingItem],event: event,source: self)
@@ -208,7 +184,7 @@ final class TaskButton: NSButton, NSDraggingSource {
         let activate = isEnabled && window != nil && !isHiddenOrHasHiddenAncestor &&
             bounds.contains(convert(event.locationInWindow,from:nil))
         highlight(false)
-        if activate { clicked?() }
+        if activate { self.activate() }
     }
     private func cancelPointerPress() {
         guard pointerPress != nil else { return }
@@ -223,7 +199,7 @@ final class TaskButton: NSButton, NSDraggingSource {
     }
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovered = true; controlSurface?.update(button: self); enter?() }
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovered = false; controlSurface?.update(button: self); leave?() }
-    override func rightMouseDown(with event: NSEvent) { if let menu = context?() { popUpTaskbarMenu(menu,with:event,for:self) } }
+    override func rightMouseDown(with event: NSEvent) { if let menu = context?() { contextPresenter.popUp(menu,with:event,for:self) } }
     static func containsFiles(_ pasteboard: NSPasteboard) -> Bool {
         pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
@@ -258,24 +234,21 @@ final class TaskButton: NSButton, NSDraggingSource {
         guard fileDragActive else { return }
         fileDragActive = false; hovered = false; controlSurface?.update(button: self)
     }
-    override func draw(_ dirtyRect: NSRect) {}
-
 }
 
 final class TaskbarBackground: NSView {
     var reorderDestination: ((TaskButton,CGFloat,Bool) -> CGFloat?)?
-    private let insertionMarker = ReorderMarker()
-    func clearReorderMarker() { insertionMarker.isHidden = true }
+    private let backdrop = TaskbarBackdrop()
+    func clearReorderMarker() { backdrop.setMarker(nil) }
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
         guard let source = sender.draggingSource as? TaskButton, source.window === window,
-              source.draggedItem != nil,
+              source.draggedItem != nil, source.reorderItem == source.draggedItem, !source.isHiddenOrHasHiddenAncestor,
               sender.draggingPasteboard.availableType(from: [TaskButton.reorderType]) != nil,
               sender.draggingSourceOperationMask.contains(.move),
               let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
             clearReorderMarker(); return []
         }
-        insertionMarker.frame = NSRect(x: max(0,min(bounds.width-3,x-1.5)),y: 6,width: 3,height: max(0,bounds.height-12))
-        insertionMarker.isHidden = commit
+        backdrop.setMarker(commit ? nil : max(1.5,min(bounds.width-1.5,x)))
         return .move
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateReorder(sender,commit: false) }
@@ -287,56 +260,24 @@ final class TaskbarBackground: NSView {
     override func draggingEnded(_ sender: NSDraggingInfo) { clearReorderMarker() }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: false) == .move }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: true) == .move }
-    var contextMenuProvider: (() -> NSMenu?)?
+    var contextMenuProvider: (() -> AppMenu?)?
+    private let contextPresenter = AppContextMenuPresenter()
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = contextMenuProvider?() else { super.rightMouseDown(with: event); return }
-        popUpTaskbarMenu(menu,with:event,for:self)
+        contextPresenter.popUp(menu,with:event,for:self)
     }
     let controls = NSView()
-    private let backdrop = MaterialSurface()
     private var style = TaskbarStyle()
     var prefersActiveGlass: Bool { style.usesLiquidGlass }
-    private var solid = false
     var materialOpacity: CGFloat? { style.tintOpacity }
     override init(frame: NSRect) {
-        super.init(frame: frame)
-        clipsToBounds = false; controls.clipsToBounds = false
-        backdrop.autoresizingMask = [.width,.height]
-        controls.autoresizingMask = [.width,.height]
-        addSubview(backdrop); addSubview(controls)
-        insertionMarker.isHidden = true; insertionMarker.setAccessibilityElement(false)
-        addSubview(insertionMarker)
-        registerForDraggedTypes([TaskButton.reorderType])
+        super.init(frame:frame); clipsToBounds = false; controls.clipsToBounds = false
+        backdrop.autoresizingMask = [.width,.height]; controls.autoresizingMask = [.width,.height]
+        addSubview(backdrop); addSubview(controls); addSubview(backdrop.markerView); registerForDraggedTypes([TaskButton.reorderType])
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle) {
-        self.style = style
-        solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency && !style.usesLiquidGlass
-        controls.frame = bounds; backdrop.frame = bounds
-        if let material = style.barMaterial { backdrop.material = material }
-        backdrop.renderingMode = style.renderingMode
-        backdrop.appearance = style.appearance; backdrop.tintColor = style.tintColor
-        // Density belongs to the native material and optional tint. Fading the
-        // effect view would blend the unfiltered desktop back into the blur.
-        backdrop.alphaValue = 1
-        backdrop.isHidden = solid || style.barMaterial == nil
-        needsDisplay = true
-    }
-    var effectAlpha: CGFloat { backdrop.alphaValue }
-    var usesNativeFrost: Bool {
-        effectAlpha == 1 && controls.subviews.compactMap { $0 as? TaskButton }.allSatisfy(\.usesNativeFrost)
-    }
-    var hasFrostControls: Bool { controls.superview === self }
-    override func draw(_ dirtyRect: NSRect) {
-        if solid && !style.layout.isFloating { (style.dark ? NSColor.black : .white).setFill(); bounds.fill() }
-    }
-}
-
-private final class ReorderMarker: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: bounds,xRadius: 1.5,yRadius: 1.5).fill()
+        self.style = style; controls.frame = bounds; backdrop.configure(style,size:bounds.size)
     }
 }
 

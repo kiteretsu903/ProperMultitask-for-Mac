@@ -1,9 +1,28 @@
 import Foundation
 
 public enum ShelfFolderSize: Int, Codable, CaseIterable, Sendable {
-    case small = 1, four = 2, nine = 3
-    public var span: Int { self == .small ? 1 : 2 }
-    public var title: String { switch self { case .small: return "Small folder"; case .four: return "Four-grid"; case .nine: return "Nine-grid" } }
+    case small = 1, four = 2, nine = 3, eighteen = 6
+    public var footprint: ShelfGrid.Footprint {
+        .init(columns:self == .small ? 1 : self == .eighteen ? 4 : 2,rows:self == .small ? 1 : 2)
+    }
+    public var previewColumns: Int { self == .small ? 3 : rawValue }
+    public var previewRows: Int { self == .small || self == .eighteen ? 3 : rawValue }
+    public var previewCapacity: Int { previewColumns*previewRows }
+    public var nextCategorySize: Self {
+        switch self {
+        case .four: .nine
+        case .nine: .eighteen
+        case .eighteen, .small: .four
+        }
+    }
+    public var title: String {
+        switch self {
+        case .small: return "Small folder"
+        case .four: return "Four-grid"
+        case .nine: return "Nine-grid"
+        case .eighteen: return "Eighteen-grid"
+        }
+    }
 }
 
 public struct ShelfFolder: Codable, Equatable, Sendable {
@@ -18,19 +37,56 @@ public enum ShelfDataError: Error, LocalizedError {
     public var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
 }
 
-/// Version one deliberately preserves opaque identifiers, unavailable apps, and orphan folders.
+/// The grid and folder footprints in which root anchors were recorded.
+public struct ShelfPlacementContext: Codable, Equatable, Sendable {
+    public let columns: Int
+    public let rows: Int
+    public var folderSizes: [String:ShelfFolderSize]
+    public init(columns:Int,rows:Int,folderSizes:[String:ShelfFolderSize]) {
+        self.columns = columns; self.rows = rows; self.folderSizes = folderSizes
+    }
+}
+
+/// Preserves opaque identities, unavailable apps and orphan folder definitions.
 public struct ShelfArrangement: Codable, Equatable, Sendable {
     public var version: Int = 1
     public var root: [String]
     public var folders: [String: ShelfFolder]
     public var applePresetVersion: Int?
     public var positions: [String: ShelfGrid.Position]?
+    public var placementContext: ShelfPlacementContext
     /// Discovered before a Home grid exists; keep their arrival order in root
     /// while waiting to place them into that grid's earliest free cells.
     public var pendingApplications: [String]?
-    public init(root: [String] = [], folders: [String: ShelfFolder] = [:]) { self.root = root; self.folders = folders }
+    public init(root:[String] = [],folders:[String:ShelfFolder] = [:],columns:Int = 8,rows:Int = 5) {
+        self.root = root; self.folders = folders
+        let rootIDs = Set(root)
+        placementContext = .init(columns:columns,rows:rows,folderSizes:folders.filter { rootIDs.contains($0.key) }.mapValues(\.size))
+    }
+    var rootFolderSizes: [String:ShelfFolderSize] {
+        let rootIDs = Set(root)
+        return folders.filter { rootIDs.contains($0.key) }.mapValues(\.size)
+    }
+    public mutating func recordPlacement(_ positions:[String:ShelfGrid.Position],columns:Int,rows:Int) {
+        self.positions = positions
+        placementContext = .init(columns:columns,rows:rows,folderSizes:rootFolderSizes)
+    }
+    mutating func refreshPlacementMembership() {
+        let previous = placementContext.folderSizes
+        placementContext.folderSizes = Dictionary(uniqueKeysWithValues:rootFolderSizes.map { id,size in (id,previous[id] ?? size) })
+    }
+    public func canonicalFootprint(for id:String) -> ShelfGrid.Footprint {
+        let size = positions == nil ? folders[id]?.size : placementContext.folderSizes[id] ?? folders[id]?.size
+        return size?.footprint ?? .unit
+    }
     public func validate() throws {
         guard version == 1 else { throw ShelfDataError.invalid("Unsupported App Shelf layout version. Original file preserved; organization is disabled.") }
+        let rootFolders = Set(root.filter { folders[$0] != nil })
+        guard (1...256).contains(placementContext.columns), (1...256).contains(placementContext.rows),
+              Set(placementContext.folderSizes.keys) == rootFolders,
+              placementContext.folderSizes.values.allSatisfy({ $0.footprint.fits(columns:placementContext.columns,rows:placementContext.rows) }) else {
+            throw ShelfDataError.invalid("Saved grid information is invalid. Original layout preserved.")
+        }
         if let pendingApplications {
             guard Set(pendingApplications).count == pendingApplications.count,
                   pendingApplications.allSatisfy({ root.contains($0) && folders[$0] == nil }) else {
@@ -76,6 +132,7 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         next.root = root.filter { folders[$0] != nil ? next.folders[$0] != nil : installed.contains($0) }
         next.positions = positions.map { saved in saved.filter { next.root.contains($0.key) } }
         next.pendingApplications = pendingApplications.map { $0.filter { next.root.contains($0) } }
+        next.refreshPlacementMembership()
         return next
     }
     public enum Change: Equatable, Sendable {
@@ -94,10 +151,11 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         var next = self
         switch change {
         case let .placeRoot(positions, columns, rows):
-            guard columns > 0, rows > 0, Set(positions.keys) == Set(root) else { throw ShelfDataError.invalid("The grid changed during the drag.") }
-            let grid = ShelfGrid(spans: root.map { folders[$0]?.size.span ?? 1 },columns: columns,rows: rows,anchors: root.map { positions[$0] })
+            guard columns > 0, rows > 0, Set(positions.keys) == Set(root),
+                  root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else { throw ShelfDataError.invalid("The grid changed during the drag.") }
+            let grid = ShelfGrid(footprints: root.map { folders[$0]?.size.footprint ?? .unit },columns: columns,rows: rows,anchors: root.map { positions[$0] })
             guard zip(root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { throw ShelfDataError.invalid("The destination is occupied.") }
-            next.positions = positions
+            next.recordPlacement(positions,columns:columns,rows:rows)
         case let .move(id, folder, index):
             guard root.contains(id) || parent(of: id) != nil else { throw ShelfDataError.invalid("The source no longer exists.") }
             if let folder {
@@ -118,13 +176,16 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
             }
         case let .extractToRoot(id, destination, columns, rows):
             guard parent(of:id) != nil else { throw ShelfDataError.invalid("The source folder changed.") }
+            guard columns > 0, rows > 0, root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else {
+                throw ShelfDataError.invalid("The grid cannot fit its folder sizes.")
+            }
             _ = try next.apply(.move(id,folder:nil,index:root.count))
-            let grid = ShelfGrid(spans:next.root.map{next.folders[$0]?.size.span ?? 1},columns:columns,rows:rows,anchors:next.root.map{next.positions?[$0]})
+            let grid = ShelfGrid(footprints:next.root.map{next.folders[$0]?.size.footprint ?? .unit},columns:columns,rows:rows,anchors:next.root.map{next.positions?[$0]})
             let target = grid.indices(on:destination.page).first { next.root[$0] != id && grid.placements[$0].row*columns+grid.placements[$0].column >= destination.row*columns+destination.column }
             guard let source = next.root.firstIndex(of:id), let positions = grid.inserting(source,relativeTo:target,after:false,onPage:destination.page,columns:columns,rows:rows) else {
                 throw ShelfDataError.invalid("The destination cannot fit this application.")
             }
-            next.positions = Dictionary(uniqueKeysWithValues:zip(next.root,positions))
+            next.recordPlacement(Dictionary(uniqueKeysWithValues:zip(next.root,positions)),columns:columns,rows:rows)
         case let .combine(source, target, folderID, name):
             guard source != target, folders[source] == nil, folders[target] == nil,
                   root.contains(source) || parent(of: source) != nil, root.contains(target),
@@ -152,6 +213,7 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         }
         next.positions = next.positions.map { $0.filter { next.root.contains($0.key) } }
         next.pendingApplications = next.pendingApplications.map { $0.filter { next.root.contains($0) && next.positions?[$0] == nil } }
+        next.refreshPlacementMembership()
         try next.validate()
         func applications(_ tree: Self) -> Set<String> {
             Set(tree.root.flatMap { tree.folders[$0]?.apps ?? [$0] })

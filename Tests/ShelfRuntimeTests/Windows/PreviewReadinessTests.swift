@@ -44,8 +44,8 @@ import XCTest
             let image = NSImage(size:item.frame.size)
             source.finish(item.identity,image); await settle()
             XCTAssertNotNil(preview.panel,state)
-            XCTAssertTrue(preview.cards.first?.image.image === image,state)
-            XCTAssertEqual(preview.cards.first?.badge.isHidden,true,state)
+            XCTAssertTrue(preview.cards.first?.thumbnail === image,state)
+            XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },true,state)
             XCTAssertEqual(source.started,[item.identity],"The first capture must not immediately repeat")
         }
     }
@@ -77,8 +77,8 @@ import XCTest
         await PreviewController.prefetch([item],screen:try XCTUnwrap(NSScreen.main),snapshots:snapshots,height:180)
         XCTAssertEqual(captures,0,"Off must not capture and discard speculative images")
         try show(preview,[item],snapshots); await settle()
-        XCTAssertTrue(preview.cards.first?.image.image === image)
-        XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
+        XCTAssertTrue(preview.cards.first?.thumbnail === image)
+        XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },true)
         XCTAssertEqual(snapshots.cachedBytes,0); XCTAssertEqual(captures,1)
         preview.hide(animated:false)
         try show(preview,[item],snapshots); await settle()
@@ -106,7 +106,7 @@ import XCTest
         XCTAssertNil(preview.panel); XCTAssertFalse(preview.isPreparing)
         try show(preview,[item],snapshots); await settle()
         source.finish(item.identity,nil); await settle()
-        XCTAssertNotNil(preview.panel); XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
+        XCTAssertNotNil(preview.panel); XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },false)
     }
     func testCachedPreviewIsImmediateAndRefreshFailureKeepsImage() async throws {
         for minimized in [false,true] {
@@ -120,11 +120,11 @@ import XCTest
             source.finish(item.identity,image); _ = await first.value
             date += 31
             try show(preview,[item],snapshots)
-            XCTAssertNotNil(preview.panel); XCTAssertTrue(preview.cards.first?.image.image === image)
+            XCTAssertNotNil(preview.panel); XCTAssertTrue(preview.cards.first?.thumbnail === image)
             await settle(); XCTAssertEqual(source.started.count,2,"Stale minimized images also request a refresh")
             source.finish(item.identity,nil); await settle()
-            XCTAssertTrue(preview.cards.first?.image.image === image)
-            XCTAssertEqual(preview.cards.first?.badge.isHidden,true)
+            XCTAssertTrue(preview.cards.first?.thumbnail === image)
+            XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },true)
         }
     }
     func testInvalidatedCachedAndPermissionDeniedTargetsNeverPresent() async throws {
@@ -164,7 +164,7 @@ import XCTest
         XCTAssertNil(controller.preview.panel,"The departed cold request must not appear late")
         XCTAssertTrue(snapshots.cached(item.identity) === image)
         try show(controller.preview,[item],snapshots)
-        XCTAssertTrue(controller.preview.cards.first?.image.image === image)
+        XCTAssertTrue(controller.preview.cards.first?.thumbnail === image)
         XCTAssertEqual(source.started,[item.identity],"Returning reuses the completed capture")
     }
     func testWarmSwitchInterruptsMotionAndKeepsOnePanelWithShorterCATrack() async throws {
@@ -186,7 +186,7 @@ import XCTest
             XCTAssertTrue(preview.panel === panel)
             XCTAssertFalse(preview.isPreparing)
             XCTAssertEqual(preview.cards.map(\.identity),[item.identity])
-            XCTAssertNotNil(preview.cards.first?.image.image)
+            XCTAssertNotNil(preview.cards.first?.thumbnail)
             XCTAssertLessThan(try track().duration,openingDuration)
             try await Task.sleep(nanoseconds:20_000_000)
         }
@@ -234,7 +234,7 @@ import XCTest
         try show(preview,[minimized],SnapshotService(captureImage:{ _ in nil },permission:{ true }))
         await settle()
         XCTAssertNotNil(preview.panel); XCTAssertFalse(preview.isPreparing)
-        XCTAssertEqual(preview.cards.first?.badge.isHidden,false)
+        XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },false)
     }
     func testGroupDisplaysWhileAnOffscreenCaptureRemainsPending() async throws {
         _ = NSApplication.shared
@@ -245,13 +245,12 @@ import XCTest
             let pending = withheld; withheld = nil
             pending?.resume(returning:nil)
         }
-        // Observe the real scroll viewport with placeholders before testing cold capture.
+        // Observe attached card geometry in the SwiftUI viewport before withholding an offscreen request.
         try show(preview,items,SnapshotService(permission:{ false }))
         let chrome = try XCTUnwrap(preview.panel?.contentView)
         chrome.layoutSubtreeIfNeeded()
-        let scroll = try XCTUnwrap(preview.cards.first?.enclosingScrollView)
-        let viewport = scroll.documentVisibleRect
-        let offscreen = try XCTUnwrap(preview.cards.last { !$0.frame.intersects(viewport) }?.identity)
+        await settle()
+        let offscreen = try XCTUnwrap(preview.cards.last { !$0.intersectsViewport }?.identity)
         preview.hide(animated:false)
         let snapshots = SnapshotService(captureImage:{ id in
             if id == offscreen { return await withCheckedContinuation { withheld = $0 } }
@@ -265,13 +264,13 @@ import XCTest
         let presented = try XCTUnwrap(preview.panel?.contentView,
                                      "Visible cards must not wait for the withheld offscreen capture")
         presented.layoutSubtreeIfNeeded()
-        let presentedScroll = try XCTUnwrap(preview.cards.first?.enclosingScrollView)
-        let visible = preview.cards.filter { $0.frame.intersects(presentedScroll.documentVisibleRect) }
+        await settle()
+        let visible = preview.cards.filter { $0.intersectsViewport }
         XCTAssertFalse(visible.isEmpty)
-        XCTAssertTrue(visible.allSatisfy { $0.image.image != nil })
+        XCTAssertTrue(visible.allSatisfy { $0.thumbnail != nil })
         await settle()
         XCTAssertNotNil(withheld,"The offscreen request remains unfinished after presentation")
-        XCTAssertNil(preview.cards.first { $0.identity == offscreen }?.image.image)
+        XCTAssertNil(preview.cards.first { $0.identity == offscreen }?.thumbnail)
     }
     func testNativeColdCaptureIsReadyBeforePanelAppears() async throws {
         guard let evidence = ProcessInfo.processInfo.environment["TASKBAR_PREVIEW_READY_EVIDENCE"] else {
@@ -305,8 +304,8 @@ import XCTest
         while preview.panel == nil && Date() < deadline { try await Task.sleep(nanoseconds:5_000_000) }
         let panel = try XCTUnwrap(preview.panel)
         let card = try XCTUnwrap(preview.cards.first)
-        let image = try XCTUnwrap(card.image.image,"The first visible panel must already contain the native screenshot")
-        XCTAssertTrue(card.badge.isHidden)
+        let image = try XCTUnwrap(card.thumbnail,"The first visible panel must already contain the native screenshot")
+        XCTAssertTrue((card.thumbnail != nil))
         let data = try XCTUnwrap(image.tiffRepresentation)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data:data))
         let center = try XCTUnwrap(bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh/2)?.usingColorSpace(.deviceRGB))

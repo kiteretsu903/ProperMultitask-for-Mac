@@ -3,36 +3,74 @@ import XCTest
 @testable import MacTaskbar
 
 final class ShelfSearchSettingsTests: XCTestCase {
-    @MainActor func testTypingRevealsCaretAndPreservesNativeComposition() throws {
+    @MainActor func testSwiftUISearchKeepsCompositionOutOfQueryAndCommitsText() async throws {
         _ = NSApplication.shared
-        let panel = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 1000,height: 720),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        let canvas = ShelfCanvas(frame: NSRect(origin: .zero,size: panel.frame.size))
-        panel.contentView = canvas
-        defer { panel.makeFirstResponder(nil); panel.contentView = nil }
+        let panel = ShelfPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:NSRect(origin:.zero,size:panel.frame.size)); panel.contentView = canvas
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil }
         canvas.layoutSubtreeIfNeeded()
-        canvas.focusSearch(explicit: false)
-        let editor = try XCTUnwrap(panel.firstResponder as? ShelfSearchEditor)
-        XCTAssertFalse(editor.revealsCaret)
-        XCTAssertFalse(editor.shouldDrawInsertionPoint)
-        editor.insertText("Safari",replacementRange: NSRange(location: NSNotFound,length: 0))
-        XCTAssertEqual(canvas.search.stringValue,"Safari")
+        var queries: [String] = []; canvas.queryChanged = { queries.append($0) }
+        canvas.focusSearch(explicit:false)
+        try await Task.sleep(nanoseconds:30_000_000)
+        let editor = try XCTUnwrap(canvas.search.activeEditor,"Current responder: \(String(describing:panel.firstResponder))")
+        XCTAssertEqual(editor.insertionPointColor.alphaComponent,0)
+        editor.insertText("Safari",replacementRange:NSRange(location:NSNotFound,length:0))
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertGreaterThan(editor.insertionPointColor.alphaComponent,0)
+        XCTAssertEqual(canvas.search.text,"Safari"); XCTAssertEqual(queries.last,"Safari")
         let editorFrame = editor.convert(editor.bounds,to:canvas.search)
-        XCTAssertGreaterThanOrEqual(editorFrame.minX,canvas.search.searchButtonBounds.maxX)
-        XCTAssertLessThanOrEqual(editorFrame.maxX,canvas.search.cancelButtonBounds.minX)
-        XCTAssertTrue(editor.revealsCaret,"Typing must reveal the caret without a field click")
-        editor.revealsCaret = false
-        editor.setMarkedText("ni",selectedRange: NSRange(location: 2,length: 0),replacementRange: NSRange(location: 0,length: 6))
-        XCTAssertTrue(editor.revealsCaret,"Starting composition must reveal the caret too")
-        XCTAssertTrue(canvas.composing)
-        editor.insertText("你",replacementRange: NSRange(location: NSNotFound,length: 0))
-        XCTAssertFalse(canvas.composing)
-        XCTAssertEqual(canvas.search.stringValue,"你")
-        canvas.focusSearch()
-        XCTAssertTrue(editor.revealsCaret,"Explicit keyboard focus enables the normal caret")
-        canvas.focusSearch(explicit: false)
-        XCTAssertFalse(editor.revealsCaret,"Reopening resets explicit focus")
-        XCTAssertTrue(canvas.search.accessibilityPerformPress())
-        XCTAssertTrue(editor.revealsCaret,"Assistive selection is explicit focus too")
+        XCTAssertGreaterThanOrEqual(editorFrame.minX,24)
+        XCTAssertLessThanOrEqual(editorFrame.maxX,canvas.search.bounds.maxX-12)
+        queries.removeAll()
+        editor.setMarkedText("ni",selectedRange:NSRange(location:2,length:0),replacementRange:NSRange(location:0,length:6))
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertTrue(canvas.composing); XCTAssertTrue(queries.isEmpty)
+        editor.insertText("你",replacementRange:NSRange(location:NSNotFound,length:0))
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertFalse(canvas.composing); XCTAssertEqual(canvas.search.text,"你")
+        XCTAssertEqual(queries,["你"])
+        XCTAssertTrue(canvas.search.activeEditor === editor)
+    }
+    @MainActor func testTypingFromGridDeliversTheInitiatingKeyOnceToSwiftUISearch() async throws {
+        _ = NSApplication.shared
+        let panel = ShelfPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:NSRect(origin:.zero,size:panel.frame.size)); panel.contentView = canvas
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil }
+        canvas.project([ShelfTileContent(id:"app",name:"Map",detail:"",folder:false,available:true)],scope:nil,title:"",searching:false,selection:nil)
+        canvas.focusSearch(); try await Task.sleep(nanoseconds:30_000_000)
+        panel.makeFirstResponder(canvas.content)
+        XCTAssertNil(canvas.search.activeEditor)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:panel.windowNumber,context:nil,characters:"m",charactersIgnoringModifiers:"m",isARepeat:false,keyCode:46))
+        XCTAssertTrue(canvas.key(event))
+        try await Task.sleep(nanoseconds:40_000_000)
+        XCTAssertEqual(canvas.search.text,"m")
+        XCTAssertEqual(canvas.search.activeEditor?.string,"m")
+        // A fresh focus request must not replay the already consumed packet.
+        canvas.focusSearch(); try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertEqual(canvas.search.text,"m")
+    }
+    @MainActor func testExplicitSearchFocusSelectsTheQueryAndProgrammaticClearInvalidatesPendingEdit() async throws {
+        _ = NSApplication.shared
+        let panel = ShelfPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:NSRect(origin:.zero,size:panel.frame.size)); panel.contentView = canvas
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil }
+        canvas.layoutSubtreeIfNeeded(); canvas.focusSearch()
+        try await Task.sleep(nanoseconds:30_000_000)
+        let editor = try XCTUnwrap(canvas.search.activeEditor)
+        editor.insertText("Aster",replacementRange:NSRange(location:NSNotFound,length:0))
+        try await Task.sleep(nanoseconds:30_000_000)
+        editor.setSelectedRange(NSRange(location:5,length:0)); canvas.focusSearch()
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertEqual(editor.selectedRange(),NSRange(location:0,length:5))
+        var queries: [String] = []; canvas.queryChanged = { queries.append($0) }
+        editor.insertText("old edit",replacementRange:NSRange(location:NSNotFound,length:0))
+        canvas.search.text = ""
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertEqual(canvas.search.text,""); XCTAssertEqual(editor.string,"")
+        XCTAssertTrue(queries.isEmpty,"A newer programmatic value cancels earlier deferred publication")
     }
     @MainActor func testFolderSearchReturnKeepsVisiblePageAfterDeferredCollectionLayout() throws {
         _ = NSApplication.shared
@@ -44,7 +82,7 @@ final class ShelfSearchSettingsTests: XCTestCase {
         for _ in 0..<2 {
             canvas.project(apps,scope: "folder",title: "Folder",searching: false,selection: nil)
             XCTAssertEqual(canvas.pages,(apps.count+canvas.capacity-1)/canvas.capacity)
-            let secondPageIndex = canvas.pageLayout.indices(on:1)[0]
+            let secondPageIndex = canvas.pageLayout.geometry.indices(on:1)[0]
             canvas.settledPage = 1; canvas.targetPage = 1; canvas.setOffset(1)
             canvas.project(Array(apps.prefix(2)),scope: "folder",title: "Folder",searching: true,selection: nil)
             canvas.settledPage = 0; canvas.targetPage = 0; canvas.setOffset(0)
@@ -53,16 +91,16 @@ final class ShelfSearchSettingsTests: XCTestCase {
             // Inject the late clip reset observed after replacing the document
             // view. Navigation state is intentionally left on page two.
             canvas.scroll.contentView.scroll(to: .zero)
-            canvas.collection.needsLayout = true
-            canvas.collection.layoutSubtreeIfNeeded()
+            canvas.content.needsLayout = true
+            canvas.content.layoutSubtreeIfNeeded()
             canvas.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
-            XCTAssertEqual(canvas.scroll.contentView.bounds.minX,canvas.pageLayout.width,accuracy: 0.5)
-            let visible = canvas.collection.visibleRect
-            let secondPage = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: secondPageIndex,section: 0)))
-            let firstPage = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 0,section: 0)))
-            XCTAssertTrue(visible.intersects(secondPage.frame))
-            XCTAssertFalse(visible.intersects(firstPage.frame))
+            XCTAssertEqual(canvas.scroll.contentView.bounds.minX,canvas.pageLayout.geometry.width,accuracy: 0.5)
+            let visible = canvas.content.visibleRect
+            let secondPage = try XCTUnwrap(canvas.pageLayout.frame(at:secondPageIndex))
+            let firstPage = try XCTUnwrap(canvas.pageLayout.frame(at:0))
+            XCTAssertTrue(visible.intersects(secondPage))
+            XCTAssertFalse(visible.intersects(firstPage))
         }
     }
 

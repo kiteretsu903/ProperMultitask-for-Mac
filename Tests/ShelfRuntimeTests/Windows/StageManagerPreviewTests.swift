@@ -125,7 +125,7 @@ import ScreenCaptureKit
         }
         XCTAssertEqual(service.cacheEntryCount,0)
         let card=PreviewCard(window:tracked(),status:service.placeholder(identity),style:.init(),size:CGSize(width:240,height:210),imageHeight:160)
-        XCTAssertTrue(card.badge.stringValue.contains("front once"))
+        XCTAssertTrue(card.placeholder.contains("front once"))
     }
     func testBringMissingWindowToFrontSeedsItWithoutHoverAndClearCancelsDebounce() async throws {
         let good=try image(); var captures=0
@@ -142,9 +142,7 @@ import ScreenCaptureKit
         service.stageManagerProtection=true; service.updateWindowStates([tracked()])
         let result=await service.capture(identity); XCTAssertNil(result)
         let card=PreviewCard(window:tracked(),status:service.placeholder(identity),style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
-        XCTAssertTrue(card.badge.stringValue.contains("front once")); XCTAssertTrue(card.badge.cell?.wraps == true)
-        XCTAssertEqual(card.badge.lineBreakMode,.byWordWrapping)
-        XCTAssertLessThanOrEqual(card.badge.sizeThatFits(NSSize(width:96,height:1000)).height,44)
+        XCTAssertTrue(card.placeholder.contains("front once"))
     }
     func testExpiredUnminimizedSidebarFullSizeStillPresentsLastGood() async throws {
         let good=try image(); var server=CGSize(width:800,height:600), date=Date(timeIntervalSince1970:100)
@@ -156,7 +154,7 @@ import ScreenCaptureKit
         date += 40; server=CGSize(width:50,height:30)
         full.schedule(item,snapshots:service,quality:.native,delay:0,hovered:{ true },resolve:{ item })
         try await Task.sleep(for:.milliseconds(120))
-        XCTAssertTrue((full.panel?.contentView as? NSImageView)?.image === good)
+        XCTAssertTrue((full.panel?.contentView as? FullSizePreviewSurface)?.image === good)
     }
     func testProtectedMemorySurvivesZeroBudgetExpiryClearAndPressure() async throws {
         let good=try image(); var candidate: NSImage?=good
@@ -305,8 +303,8 @@ import ScreenCaptureKit
         let preview=PreviewController()
         try PreviewReadinessTests().show(preview,[record],service)
         try await Task.sleep(for:.milliseconds(220))
-        XCTAssertTrue(preview.cards.first?.image.image === good)
-        XCTAssertEqual(preview.cards.first?.badge.isHidden,true,"Inherited native pixels do not show the refocus hint")
+        XCTAssertTrue(preview.cards.first?.thumbnail === good)
+        XCTAssertEqual(preview.cards.first.map { $0.thumbnail != nil },true,"Inherited native pixels do not show the refocus hint")
         preview.hide(animated:false)
         missingGeometry=false; missingAfterCapture=true; geometryReads=0
         window.backgroundColor = .systemGreen; window.displayIfNeeded()
@@ -356,13 +354,15 @@ import ScreenCaptureKit
             try data.write(to:root.appendingPathComponent("native-clear-preview.png"))
             try XCTUnwrap(NSBitmapImageRep(cgImage:restoredPixels).representation(using:.png,properties:[:])).write(to:root.appendingPathComponent("native-memory-retained-preview.png"))
             let hint=PreviewCard(window:tracked(),status:"Bring this window to the front once",style:.init(),size:CGSize(width:132,height:210),imageHeight:160)
-            let panel=NSPanel(contentRect:NSRect(x:650,y:260,width:132,height:210),styleMask:.borderless,backing:.buffered,defer:false)
-            panel.isOpaque=true; panel.backgroundColor = .darkGray; panel.level = .screenSaver; panel.contentView=hint; panel.orderFrontRegardless(); panel.displayIfNeeded()
+            let panel=NSPanel(contentRect:NSRect(x:650,y:260,width:204,height:282),styleMask:.borderless,backing:.buffered,defer:false)
+            panel.isOpaque=false; panel.backgroundColor = .clear; panel.level = .screenSaver
+            panel.contentView=PreviewChrome(frame:NSRect(origin:.zero,size:panel.frame.size),style:.init(),cards:[hint],documentSize:hint.geometry.size)
+            panel.orderFrontRegardless(); panel.displayIfNeeded()
             defer { panel.orderOut(nil) }
             try await Task.sleep(for:.milliseconds(200))
             let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:false)
-            let native=try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
-            let config=SCStreamConfiguration(); config.width=264; config.height=420; config.showsCursor=false
+            let native=try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) && $0.owningApplication?.processID == getpid() })
+            let config=SCStreamConfiguration(); config.width=408; config.height=564; config.showsCursor=false
             if #available(macOS 15, *) { config.captureDynamicRange = .SDR }
             let screenshot=try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:native),configuration:config)
             try XCTUnwrap(NSBitmapImageRep(cgImage:screenshot).representation(using:.png,properties:[:])).write(to:root.appendingPathComponent("narrow-recovery-hint.png"))

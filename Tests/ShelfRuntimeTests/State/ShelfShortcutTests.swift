@@ -38,10 +38,14 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
     }
     func testRecorderAcceptsFunctionKeyAndCombinationAndRejectsUnmodifiedLetter() throws {
         _=NSApplication.shared
-        let button=ShelfShortcutRecordButton()
+        let window = NSWindow(contentRect:NSRect(x:100,y:100,width:240,height:80),styleMask:.titled,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        let button = ShelfShortcutRecordingControl(frame:NSRect(x:10,y:10,width:200,height:28))
+        window.contentView?.addSubview(button); window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
         var received: [ShelfShortcut]=[]; button.changed={ received.append($0) }
         func record(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-            button.performClick(nil)
+            button.beginRecording()
             button.keyDown(with:try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:0,windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code)))
         }
         try record(118,[]); XCTAssertEqual(received.last,.defaultBinding)
@@ -49,6 +53,49 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         let count=received.count
         try record(0,[]); XCTAssertEqual(received.count,count); XCTAssertTrue(button.recording)
         try record(53,[]); XCTAssertFalse(button.recording)
+    }
+    func testDisabledRecorderCannotStartAndDisablingStopsRecording() {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect:NSRect(x:100,y:100,width:240,height:80),styleMask:.titled,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        let control = ShelfShortcutRecordingControl(frame:NSRect(x:10,y:10,width:200,height:28))
+        window.contentView?.addSubview(control)
+        defer { window.orderOut(nil); window.contentView = nil }
+        var transitions: [Bool] = []; control.recordingChanged = { transitions.append($0) }
+        control.isEnabled = false; control.beginRecording()
+        XCTAssertFalse(control.recording); XCTAssertTrue(transitions.isEmpty)
+        control.isEnabled = true; control.beginRecording(); XCTAssertTrue(control.recording)
+        control.isEnabled = false
+        XCTAssertFalse(control.recording); XCTAssertEqual(transitions,[true,false])
+    }
+    func testBridgeValueAndDisabledUpdatesCannotEndANewerRecording() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect:NSRect(x:100,y:100,width:240,height:80),styleMask:.titled,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        let control = ShelfShortcutRecordingControl(frame:NSRect(x:10,y:10,width:200,height:28))
+        window.contentView?.addSubview(control)
+        defer { window.orderOut(nil); window.contentView = nil }
+        var staleResume = false, transitions: [Bool] = []
+        control.recordingChanged = { [weak control] value in
+            transitions.append(value)
+            if !value && control?.recording == true { staleResume = true }
+        }
+        control.beginRecording()
+        let key = ShelfShortcut(keyCode:8,modifiers:UInt64(NSEvent.ModifierFlags.command.rawValue),keyName:"C")
+        control.synchronize(value:key,enabled:true)
+        XCTAssertTrue(control.recording); XCTAssertEqual(control.value,key)
+        control.synchronize(value:key,enabled:false)
+        XCTAssertFalse(control.recording)
+        await Task.yield(); try await Task.sleep(for:.milliseconds(10))
+        XCTAssertEqual(transitions,[true,false])
+        control.synchronize(value:key,enabled:true); control.beginRecording()
+        control.synchronize(value:key,enabled:false)
+        control.synchronize(value:key,enabled:true); control.beginRecording()
+        await Task.yield(); try await Task.sleep(for:.milliseconds(10))
+        XCTAssertTrue(control.recording); XCTAssertFalse(staleResume)
+        control.keyDown(with:try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
+            windowNumber:window.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:53)))
+        XCTAssertFalse(control.recording); XCTAssertFalse(staleResume)
     }
     func testRecorderInterceptsMenuCommandCombinationsThroughWindowDispatch() throws {
         _=NSApplication.shared
@@ -60,12 +107,12 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         NSApp.mainMenu=menu
         let window=NSWindow(contentRect:NSRect(x:120,y:160,width:250,height:100),styleMask:.titled,backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
-        let button=ShelfShortcutRecordButton(frame:NSRect(x:20,y:20,width:190,height:30))
+        let button=ShelfShortcutRecordingControl(frame:NSRect(x:20,y:20,width:190,height:30))
         window.contentView?.addSubview(button); window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil); NSApp.mainMenu=oldMenu }
         var received:[ShelfShortcut]=[]; button.changed={ received.append($0) }
         for (code,character,flags) in [(UInt16(0),"a",NSEvent.ModifierFlags.command),(UInt16(8),"c",NSEvent.ModifierFlags.command),(UInt16(0),"A",NSEvent.ModifierFlags([.command,.shift]))] {
-            button.performClick(nil)
+            button.beginRecording()
             let event=try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:0,windowNumber:window.windowNumber,context:nil,characters:character,charactersIgnoringModifiers:character,isARepeat:false,keyCode:code))
             XCTAssertTrue(window.firstResponder === button)
             XCTAssertTrue(window.performKeyEquivalent(with:event))
@@ -137,13 +184,13 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         _ = NSApplication.shared
         let window = NSWindow(contentRect:NSRect(x:100,y:100,width:260,height:80),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false
-        let button = ShelfShortcutRecordButton(frame:NSRect(x:10,y:10,width:200,height:28))
+        let button = ShelfShortcutRecordingControl(frame:NSRect(x:10,y:10,width:200,height:28))
         window.contentView?.addSubview(button)
         var transitions: [Bool] = []; button.recordingChanged = { transitions.append($0) }
-        button.performClick(nil); XCTAssertTrue(button.recording)
+        button.beginRecording(); XCTAssertTrue(button.recording)
         NotificationCenter.default.post(name:NSWindow.didResignKeyNotification,object:window)
         XCTAssertFalse(button.recording)
-        button.performClick(nil); XCTAssertTrue(button.recording)
+        button.beginRecording(); XCTAssertTrue(button.recording)
         NotificationCenter.default.post(name:NSApplication.didResignActiveNotification,object:NSApp)
         XCTAssertFalse(button.recording); XCTAssertEqual(transitions,[true,false,true,false])
         button.removeFromSuperview(); window.close()
@@ -199,12 +246,12 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         portal.toggle(at:anchor,on:screen,style:.init()); try await wait { !portal.presentationAnimating }
         let canvas = try XCTUnwrap(portal.canvas)
         canvas.navigate?(1); try await wait { portal.intent.page == 1 }
-        canvas.search.stringValue = "App07"; canvas.queryChanged?("App07")
+        canvas.search.text = "App07"; canvas.queryChanged?("App07")
         try await wait { portal.intent.query == "App07" }
         portal.dismiss(.escape); try await wait { !portal.occupied }
         portal.toggleFromShortcut(at:anchor,on:screen,style:.init())
         XCTAssertEqual(portal.intent.page,1); XCTAssertEqual(portal.intent.query,"")
-        XCTAssertEqual(canvas.search.stringValue,""); XCTAssertNotNil(canvas.search.currentEditor())
+        XCTAssertEqual(canvas.search.text,""); XCTAssertNotNil(canvas.search.activeEditor)
         try await wait { !portal.presentationAnimating }
         portal.toggle(at:anchor,on:screen,style:.init()); try await wait { !portal.occupied }
         portal.toggleFromShortcut(at:anchor,on:screen,style:.init())

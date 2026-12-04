@@ -11,7 +11,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
 @MainActor final class ShelfPortal {
     var onGestureInterruption: (() -> Void)?
     var onGestureSettled: ((UInt) -> Void)?
-    var openerContextMenu: (() -> NSMenu?)?
+    private let openerMenuPresenter = AppContextMenuPresenter()
+    var openerContextMenu: (() -> AppMenu?)?
     var onVisibilityChange: ((Bool) -> Void)?
     var onPresenceChange: ((ShelfPresence) -> Void)?
     var onSettings: (() -> Void)?
@@ -67,8 +68,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var loadError: String?
     private var saveError: String?
     private var launchError: String?
-    private var removalAlert: NSAlert?
-    private var removalConfirmation: ShelfRemovalConfirmation?
+    private var removalDialog: AppDialog?
+    private var removalConfirmation: AppDialogController?
     private var removingApp = false
     private let requiresSpaceSwitch: (URL) -> Bool
     private let applicationLauncher: (URL, @escaping @MainActor (Error?) -> Void) -> Void
@@ -130,6 +131,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var gestureWarmupEnabled = false
     private var hiddenGesturePrepared = false
     private var preparingHiddenContent = false
+    private var canonicalRootGridDimensions: (columns:Int,rows:Int) {
+        layout.positions == nil ? (configuration.columns,configuration.rows) : (layout.placementContext.columns,layout.placementContext.rows)
+    }
     private var establishedRootGrid: (columns: Int, rows: Int)?
     private var rootGridDimensions: (columns: Int, rows: Int) {
         if let canvas, occupied || preparingHiddenContent { return (canvas.rootGridColumns,canvas.rootGridRows) }
@@ -218,18 +222,24 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var gestureToken: UInt64?
     private var gestureInput: ShelfGestureInput?
     private var gestureCarry: ShelfSwipeCarry?
+    private var browseGestureOwner: ShelfBrowseGestureOwner?
+    private var browseEdge: ShelfBrowseEdgeTransition?
+    private var browsePreview: (canvas:ShelfCanvas,projection:ShelfContentProjection)?
+    private var browseEdgeEpoch: UInt64 = 0
+    private var pendingListEvents: [NSEvent] = []
+    private var suppressHorizontalMomentum = false
+    private var cancelledBrowseInput = false
     private var wheelInput = ShelfWheelInput()
     private var dragID: String?
     private var dragCommitted = false
     private var dragOrigin: (String?,Int,String?)?
     private var renameID: String?
-    private var projected: [ShelfTileContent] = []
-    private var tileArtworkIDs: [[String]] = []
+    private(set) var contentProjection = ShelfContentProjection()
     private var artworkUsers: [String:Set<Int>] = [:]
     private var scanAgain = false
     private var proofEvents: [[String:Any]] = []
     private lazy var callbackTrace = ShelfCallbackTrace(directory:directory)
-    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil,
+    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil, artworkProvider: ArtworkQueue? = nil,
          gestureReduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         self.usesGenie = usesGenie; self.genie = genieEffect ?? GenieEffect()
         readGestureReduceMotion = gestureReduceMotion
@@ -241,7 +251,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 Task { @MainActor in completion(error) }
             }
         }
-        self.directory = directory; browsePreferences = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json")); artwork = ArtworkQueue(directory: directory.appendingPathComponent("shelf-icons-v1"))
+        self.directory = directory; browsePreferences = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json")); artwork = artworkProvider ?? ArtworkQueue(directory: directory.appendingPathComponent("shelf-icons-v1"))
         categoryStore = categoryStorage ?? ShelfCategoryStore(url:directory.appendingPathComponent("category-groups.json"))
         index = catalogueProvider ?? ApplicationIndex(directory: directory)
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
@@ -352,21 +362,23 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Preserve page membership before filling gaps within each page.
             // Removing an app must not pull items across subsequent pages.
             if cleaned.root != layout.root {
-                let pending = Set(layout.pendingApplications ?? [])
-                let existingIDs = layout.root.filter { !pending.contains($0) }
-                let grid = ShelfGrid(spans:existingIDs.map { layout.folders[$0]?.size.span ?? 1 },columns:rootGridDimensions.columns,rows:rootGridDimensions.rows,anchors:existingIDs.map { layout.positions?[$0] })
+                let dimensions = canonicalRootGridDimensions
+                let canonical = layout.positions == nil ? layout.projectedGrid(columns:dimensions.columns,rows:dimensions.rows) : layout
+                cleaned = canonical.removingUninstalled(keeping:Set(values.map(\.id)))
+                let pending = Set(canonical.pendingApplications ?? [])
+                let existingIDs = canonical.root.filter { !pending.contains($0) }
+                let grid = ShelfGrid(footprints:existingIDs.map { canonical.canonicalFootprint(for:$0) },columns:dimensions.columns,rows:dimensions.rows,anchors:existingIDs.map { canonical.positions?[$0] })
                 let retained = Set(cleaned.root)
                 cleaned.positions = Dictionary(uniqueKeysWithValues:zip(existingIDs,grid.placements).filter { retained.contains($0.0) }.map { ($0.0,$0.1.position) })
                 var existing = cleaned
                 existing.root.removeAll { pending.contains($0) }
-                cleaned.positions = existing.fillingRootGaps(columns:rootGridDimensions.columns,rows:rootGridDimensions.rows).positions
+                cleaned.positions = existing.fillingCanonicalGaps().positions
             }
             if layout.applePresetVersion != nil {
-                if let grid = establishedRootGrid {
+                if layout.positions != nil || establishedRootGrid != nil {
+                    let grid = canonicalRootGridDimensions
                     cleaned = cleaned.admittingApplications(values.map(\.id),columns:grid.columns,rows:grid.rows)
                 } else {
-                    // A warmed canvas is only provisional. Record discovery
-                    // until a real display-clamped presentation establishes anchors.
                     cleaned = cleaned.recordingApplications(values.map(\.id))
                 }
             }
@@ -404,8 +416,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if presentationChanged || needsPreset || organizationChanged { project() } else { deliverArtwork() }
         }
     }
-    private func browsing() -> ShelfArrangement {
-        if browsePreferences.mode == .categories {
+    private func browsing(mode:ShelfBrowseMode) -> ShelfArrangement {
+        if mode == .categories {
             let dimensions = canvas?.categoryGridDimensions ?? (columns:10,rows:6)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
             let placement: ShelfCategoryGridPlacement?
@@ -417,18 +429,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize,order:browsePreferences.categoryOrder)
                 placement = browsePreferences.categoryPlacement
             }
-            tree.positions = placement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows)
+            tree.recordPlacement(placement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows,size:browsePreferences.categorySize) ?? [:],columns:dimensions.columns,rows:dimensions.rows)
             librarySnapshotGrid = dimensions
             librarySnapshot = tree
             return tree
         }
         let columns = rootGridDimensions.columns, rows = rootGridDimensions.rows
         if let browsingSnapshot, browsingSnapshot.columns == columns, browsingSnapshot.rows == rows { return browsingSnapshot.tree }
-        var tree = layout.admittingApplications(catalogue.map(\.id),columns:columns,rows:rows)
-        // Resolve the full Home grid before filtering. Hidden items reserve their
-        // original cells, so a visible drag uses the same coordinates as its commit.
-        let grid = ShelfGrid(spans:tree.root.map { tree.folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,anchors:tree.root.map { tree.positions?[$0] })
-        tree.positions = Dictionary(uniqueKeysWithValues:zip(tree.root,grid.placements.map(\.position)))
+        let tree = layout.admittingApplications(catalogue.map(\.id),columns:columns,rows:rows).projectedGrid(columns:columns,rows:rows)
         browsingSnapshot = (tree,ShelfArrangementIndex(tree),columns,rows)
         return tree
     }
@@ -448,7 +456,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         _ = beginCategoryCommand(.reconcile)
     }
     private func notifyCategoriesChanged() {
-        categoryUIRevision &+= 1; onCategoriesChanged?()
+        categoryUIRevision &+= 1
+        onCategoriesChanged?()
     }
     func refreshCategoryCatalogue() { requestScan() }
     @discardableResult func changeCategories(_ command: ShelfCategoryCommand) async -> Bool {
@@ -513,12 +522,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     func switchBrowseMode(_ mode:ShelfBrowseMode) {
-        guard mode != browsePreferences.mode, intent.drag == nil, removalAlert == nil, !removingApp, canvas?.composing != true else { return }
+        guard mode != browsePreferences.mode, intent.drag == nil, removalDialog == nil, !removingApp, canvas?.composing != true else { return }
+        cancelBrowseGesture()
         let update = { [self] in applyBrowseMode(mode) }
         if let canvas { canvas.performBrowseChange(to:mode,update:update) }
         else { update() }
     }
-    private func applyBrowseMode(_ mode:ShelfBrowseMode) {
+    private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfCanvas? = nil) {
         if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
@@ -526,23 +536,24 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.folder != nil { intent.back() }
         browseBookmarks[browsePreferences.mode] = (intent.page,intent.focus)
         browsePreferences.mode = mode; alphabetPresented = false
-        canvas?.search.stringValue = ""
+        canvas?.search.text = ""
         let bookmark = browseBookmarks[mode]
         intent.cancelPointer(); intent.folder = nil; intent.page = bookmark?.page ?? 0; intent.target = intent.page
         intent.rootPage = intent.page; intent.focus = bookmark?.focus; intent.offset = Double(intent.page)
+        if let prepared { canvas?.adoptBrowseContents(from:prepared) }
         saveBrowsePreferences(); project()
-        canvas?.window?.makeFirstResponder(canvas?.collection)
+        canvas?.window?.makeFirstResponder(canvas?.content)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
         guard size != .small, size != browsePreferences.categorySize, intent.drag == nil else { return }
         cancelNavigation(); browsePreferences.categorySize = size; librarySnapshot = nil
-        saveBrowsePreferences(); project(animateCategoryDensity:true)
+        saveBrowsePreferences(); project(animateCategoryDensity:true); reflow()
     }
     func toggleAlphabet() {
         guard browsePreferences.mode == .list, intent.query.isEmpty, canvas?.composing != true else { return }
         canvas?.setEditingApps(false); intent.cancelPointer()
         alphabetPresented.toggle(); project(); canvas?.animateBrowseChange()
-        canvas?.window?.makeFirstResponder(canvas?.collection)
+        canvas?.window?.makeFirstResponder(canvas?.content)
     }
     @discardableResult func trackGesture(_ sample: ShelfPinchSnapshot, at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                                         latestSample: (() -> ShelfPinchSnapshot?)? = nil,
@@ -765,7 +776,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
               let canvas, canvas.usesLiquidGlass, let panel else { return }
         let responder = panel.firstResponder
         let editingSearch = responder != nil
-            && (responder === canvas.search || responder === canvas.search.currentEditor())
+            && (responder === canvas.search || responder === canvas.search.activeEditor)
         guard !editingSearch || panel.makeFirstResponder(nil) else { return }
         let previousKey = NSApp.keyWindow
         let previousApplication = NSWorkspace.shared.frontmostApplication
@@ -987,7 +998,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if !wasOccupied && !reuseGestureWindow { retireHiddenPresentationWindow() }
                 makePanel()
             }
-            canvas?.search.stringValue = ""; canvas?.cancelContentMotion(); launchError = nil; wheelInput = ShelfWheelInput()
+            canvas?.search.text = ""; canvas?.cancelContentMotion(); launchError = nil; wheelInput = ShelfWheelInput()
             measureGesturePreparation("presence") { publishPresence() }
             let destination = Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment)
             let prepareLayout = !wasOccupied || !sameDisplay || destination != revealFrame
@@ -1156,12 +1167,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.navigate = { [weak self] in self?.navigate($0) }
         c.escape = { [weak self] in self?.escape() }
         c.goBack = { [weak self] in self?.back() }
-        c.wheelInput = { [weak self] in self?.wheel($0) }
+        c.wheelInput = { [weak self] in self?.wheel($0) ?? true }
+        c.cancelBrowseGesture = { [weak self] in self?.cancelBrowseGesture() }
         c.selectionChanged = { [weak self] id in
             guard let self else { return }; self.intent.focus = id
             if self.intent.folder == nil && self.intent.query.isEmpty { self.intent.rootFocus = id }
         }
-        c.beforePageLayoutChange = { [weak self] in self?.interruptPagePlayback() }
+        c.beforePageLayoutChange = { [weak self] in
+            self?.cancelBrowseGesture(); self?.interruptPagePlayback()
+        }
         c.beforePointerHit = { [weak self] in self?.interruptPagePlayback() }
         c.armInput = { [weak self] id in
             guard let self else { return }; self.interruptPagePlayback()
@@ -1175,7 +1189,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.beginDrag = { [weak self] in self?.beginDrag($0) }
         c.endDrag = { [weak self] in guard let self else { return }; self.cancelDrag(restore: !self.dragCommitted,nativeEnded:true) }
         c.dragBackAction = { [weak self] in self?.dragBack() }
-        c.dragSourceIsFolder = { [weak self] id in self?.browsing().folders[id] != nil }
+        c.dragSourceIsFolder = { [weak self] id in self.map { $0.browsing(mode:$0.browsePreferences.mode).folders[id] != nil } ?? false }
         c.canReorderCategoryScope = { [weak self] id in
             self?.categorySnapshot.state.custom?.groups.first { $0.id == id }?.appSort == .custom
         }
@@ -1188,19 +1202,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if result { self.dragCommitted = true }
                 return result
             }
-            let unchanged = self.browsing().positions == positions
+            let unchanged = self.browsing(mode:self.browsePreferences.mode).positions == positions
             let result = unchanged || self.change(.placeRoot(positions,columns:columns,rows:rows))
             if result { self.dragCommitted = true }; return result
         }
         c.rootInsertionPosition = { [weak self, weak c] id,position in
             guard let self, let c else { return nil }
-            var next = self.browsing()
+            var next = self.browsing(mode:self.browsePreferences.mode)
             guard (try? next.apply(.extractToRoot(id,position,columns:c.rootGridColumns,rows:c.rootGridRows))) == true else { return nil }
             return next.fillingRootGaps(columns:c.rootGridColumns,rows:c.rootGridRows).positions?[id]
         }
         c.rootInsertionPlan = { [weak self, weak c] id,position in
             guard let self, let c else { return nil }
-            var next = self.browsing()
+            var next = self.browsing(mode:self.browsePreferences.mode)
             guard (try? next.apply(.extractToRoot(id,position,columns:c.rootGridColumns,rows:c.rootGridRows))) == true else { return nil }
             let placed = next.fillingRootGaps(columns:c.rootGridColumns,rows:c.rootGridRows)
             let visible = Set(placed.visibleItems(in:nil,hiding:self.hiddenApplications))
@@ -1213,16 +1227,23 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         c.commitFolderDrop = { [weak self] id,target,positions in self?.drop(id,scope:nil,index:0,target:target,positions:positions) == true }
         c.commitDrop = { [weak self] id,scope,index,target in self?.drop(id,scope: scope,index: index,target: target) == true }
-        c.contextMenuForItem = { [weak self] in self?.contextMenu($0) ?? NSMenu() }
+        c.contextMenuForItem = { [weak self] in self?.contextMenu($0) ?? AppMenu() }
         c.renameEvent = { [weak self] event in self?.recordEvent("rename",details: ["phase":event]) }
         c.renameFolder = { [weak self] in
-            guard let self, self.browsePreferences.mode == .custom, let id = self.intent.folder, let folder = self.browsing().folders[id],
+            guard let self, self.browsePreferences.mode == .custom, let id = self.intent.folder, let folder = self.browsing(mode:self.browsePreferences.mode).folders[id],
                   self.loaded, self.loadError == nil, self.saveError == nil else { return }
             self.renameID = id; self.canvas?.beginRename(folder.name)
         }
         c.renameCommit = { [weak self] name in guard let self, let id = self.renameID else { return }; self.renameID = nil; self.change(.rename(id,name)) }
         c.retryAction = { [weak self] in self?.retrySave() }
-        c.geometryChanged = { [weak self] in self?.reflow() }
+        c.geometryChanged = { [weak self] in
+            guard let self else { return }
+            if !self.projectingView {
+                if self.canvas?.closingFolder == true { self.canvas?.finishClosingFolder() }
+                else { self.project() }
+            }
+            self.reflow()
+        }
     }
     private func publishPresence() {
         onVisibilityChange?(intent.wantsVisible)
@@ -1584,10 +1605,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive || (self.gestureSession != nil && event.keyCode != 53) { return nil }
-            // Opening by shortcut focuses the native editor immediately. Keep
-            // ordinary typing/IME available while the reveal is still settling.
-            if self.presentationAnimating && event.keyCode != 53 &&
-                (self.canvas?.search.currentEditor() == nil || [36,76].contains(event.keyCode)) { return nil }
+            // SwiftUI focus may finish on the next render. Preserve an ordinary
+            // initiating text packet while settling; Return still cannot launch.
+            if self.presentationAnimating && event.keyCode != 53 {
+                if [36,76].contains(event.keyCode) { return nil }
+                if let canvas = self.canvas, canvas.search.activeEditor == nil {
+                    if event.modifierFlags.intersection([.command,.control]).isEmpty,
+                       let text = event.characters, !text.isEmpty,
+                       text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                        canvas.search.focus(explicit:true,initialEvent:event)
+                    }
+                    return nil
+                }
+            }
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { self.canvas?.focusSearch(); return nil }
             if event.keyCode == 53 { self.escape(); return nil }
             return event
@@ -1610,7 +1640,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let session = gestureSession, session.playback.visibility > 0,
            ShelfGestureOverpull.presentationFrame(revealFrame,progress:session.progress).contains(point) { return false }
         if event.type == .rightMouseDown, let view=panel.contentView, let menu=openerContextMenu?() {
-            popUpTaskbarMenu(menu,with:event,for:view)
+            openerMenuPresenter.popUp(menu,with:event,for:view)
             return true
         }
         guard event.type == .leftMouseDown,
@@ -1627,7 +1657,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func outsideClick(_ event: NSEvent, source: String) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":opener.contains(point),"overShelf":panel?.frame.contains(point) == true])
-        guard removalAlert == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
+        guard removalDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
     private func endVisibleSession() {
@@ -1655,76 +1685,50 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         defer { projectingView = false }
         canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize,alphabet:alphabetPresented)
         canvas.configureCategoryEditing(customCategories,available:categoryControlsReady)
-        let tree = browsing()
+        let tree = browsing(mode:browsePreferences.mode)
         if let folder = intent.folder, tree.folders[folder] == nil ||
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
-        var ids = tree.visibleItems(in:intent.folder,hiding:hiddenApplications)
-        let sections = browsePreferences.mode == .list ? alphabetSections : []
-        let list = browsePreferences.mode == .list && intent.query.isEmpty
-        if list {
-            if alphabetPresented { ids = ShelfLibrary.letters.map { "letter:"+$0 } }
-            else { ids = sections.flatMap { ["section:"+$0.letter] + $0.apps.map(\.id) } }
-        }
-        if !intent.query.isEmpty {
-            let normalizedQuery = ShelfSearch.normalize(intent.query)
-            ids = visibleCatalogue.compactMap { app -> (String,Int)? in ShelfSearch.rank(normalizedQuery: normalizedQuery,keys: app.keys).map { (app.id,$0) } }
-                .sorted { a,b in a.1 == b.1 ? (apps[a.0]?.name ?? a.0).localizedStandardCompare(apps[b.0]?.name ?? b.0) == .orderedAscending : a.1 < b.1 }.map { $0.0 }
-        }
-        if intent.focus == nil || !ids.contains(intent.focus!) { intent.focus = ids.first }
-        projected = ids.map { id in
-            if list, id.hasPrefix("section:") || id.hasPrefix("letter:") {
-                let letter = String(id.split(separator:":").last!)
-                return ShelfTileContent(id:id,name:letter,detail:alphabetPresented ? "Jump to letter" : "Choose another letter",folder:false,available:sections.contains(where:{$0.letter == letter}),presentation:alphabetPresented ? .letterChoice : .letterHeader)
-            }
-            if let folder = tree.folders[id] {
-                let members = tree.visibleItems(in:id,hiding:hiddenApplications)
-                return ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,size:folder.size,
-                                        previewIDs:Array(members.prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3)),category:browsePreferences.mode == .categories)
-            }
-            let app = apps[id], parent = browsingSnapshot?.index.parents[id].flatMap { tree.folders[$0]?.name }
-            return ShelfTileContent(id: id,name: app?.name ?? id,detail: app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",folder: false,available: app != nil,presentation:list ? .list : .grid)
-        }
-        tileArtworkIDs = ids.map { id in
-            if list, id.hasPrefix("section:") || id.hasPrefix("letter:") { return [] }
-            guard let folder = tree.folders[id] else { return [id] }
-            return Array(tree.visibleItems(in:id,hiding:hiddenApplications).prefix(folder.size == .small ? 9 : folder.size.rawValue*folder.size.rawValue+3))
-        }
-        canvas.rootPositions = tree.positions ?? [:]
+        contentProjection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
+                                                   parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
+                                                   folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
+                                                   sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented)
+        intent.focus = contentProjection.selection
+        canvas.rootPositions = contentProjection.positions
         artworkUsers.removeAll(keepingCapacity: true)
-        for (index,members) in tileArtworkIDs.enumerated() {
+        for (index,members) in contentProjection.artworkIDs.enumerated() {
             for id in members { artworkUsers[id,default: []].insert(index) }
         }
         let scale = panel?.backingScaleFactor ?? 2
-        for index in projected.indices {
-            projected[index].artwork = tileArtworkIDs[index].map { id in
+        for index in contentProjection.items.indices {
+            contentProjection.items[index].artwork = contentProjection.artworkIDs[index].map { id in
                 apps[id].flatMap { artwork.image(artwork.key($0,scale: scale)) } ?? ShelfTileContent.placeholder
             }
         }
-        canvas.project(projected,scope: intent.folder,title: intent.folder.flatMap { tree.folders[$0]?.name } ?? "",searching: !intent.query.isEmpty,selection: intent.focus,animateCategoryDensity:animateCategoryDensity)
+        canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
         syncNavigation()
         if canvas.verticalList { canvas.restoreListScroll(restoreY) }
         // Projection is laid out against the previous clip position. Opening a
         // retained canvas resets navigation to page zero, so materialize cells
         // again after that offset is restored, before reveal rasterization.
-        canvas.pageLayout.invalidateLayout()
-        canvas.collection.layoutSubtreeIfNeeded()
+        canvas.pageLayout.invalidate()
+        canvas.content.layoutSubtreeIfNeeded()
         deliverArtwork(); updateError()
     }
     private func deliverArtwork() {
-        guard occupied, let canvas, !projected.isEmpty, !artworkDeliveryActive else { return }
+        guard occupied, let canvas, !contentProjection.items.isEmpty, !artworkDeliveryActive else { return }
         artworkDeliveryActive = true; defer { artworkDeliveryActive = false }
         let started = ProcessInfo.processInfo.systemUptime, scale = panel?.backingScaleFactor ?? 2
         let page = min(canvas.pages-1,max(0,Int(intent.offset.rounded())))
         let order = [page,page+1,page-1].filter { $0 >= 0 && $0 < canvas.pages }
         let indices: [Int]
         if canvas.verticalList {
-            indices = canvas.pageLayout.layoutAttributesForElements(in:canvas.scroll.documentVisibleRect).compactMap { $0.indexPath?.item }.filter { projected.indices.contains($0) }
-        } else { indices = order.flatMap { Array(canvas.pageLayout.indices(on: $0)) } }
+            indices = canvas.pageLayout.indices(in:canvas.scroll.documentVisibleRect).filter { contentProjection.items.indices.contains($0) }
+        } else { indices = order.flatMap { Array(canvas.pageLayout.geometry.indices(on: $0)) } }
         var updates: [Int:[CGImage]] = [:]
         for index in indices { refreshArtwork(at: index,scale: scale,updates: &updates) }
         canvas.applyArtwork(updates)
-        let requested = indices.flatMap { tileArtworkIDs[$0].compactMap { apps[$0] } }
+        let requested = indices.flatMap { contentProjection.artworkIDs[$0].compactMap { apps[$0] } }
         artwork.request(requested,scale: scale)
         metrics.record("preparedImageApplication",since: started)
     }
@@ -1742,6 +1746,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         for index in affected { refreshArtwork(at: index,scale: scale,updates: &updates) }
         canvas.applyArtwork(updates)
+        if var preview = browsePreview {
+            var prepared: [Int:[CGImage]] = [:]
+            for index in preview.projection.items.indices where preview.projection.artworkIDs[index].contains(where:{ id in keys.contains(where:{ $0.id == id }) }) {
+                let images = preview.projection.artworkIDs[index].map { id in
+                    apps[id].flatMap { artwork.image(artwork.key($0,scale:scale)) } ?? ShelfTileContent.placeholder
+                }
+                preview.projection.items[index].artwork = images; prepared[index] = images
+            }
+            preview.canvas.applyArtwork(prepared); browsePreview = preview
+        }
         metrics.record("preparedImageApplication",since: started)
     }
     private func flushDeferredPresentation() {
@@ -1754,18 +1768,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if !keys.isEmpty { applyPreparedArtwork(keys) }
     }
     private func refreshArtwork(at index: Int, scale: CGFloat, updates: inout [Int:[CGImage]]) {
-        guard projected.indices.contains(index), tileArtworkIDs.indices.contains(index) else { return }
-        let images = tileArtworkIDs[index].map { id -> CGImage in
+        guard contentProjection.items.indices.contains(index), contentProjection.artworkIDs.indices.contains(index) else { return }
+        let images = contentProjection.artworkIDs[index].map { id -> CGImage in
             guard let app = apps[id] else { return ShelfTileContent.placeholder }; return artwork.image(artwork.key(app,scale: scale)) ?? ShelfTileContent.placeholder
         }
-        let old = projected[index].artwork
+        let old = contentProjection.items[index].artwork
         guard old.count != images.count || !zip(old,images).allSatisfy({ $0 === $1 }) else { return }
-        projected[index].artwork = images; updates[index] = images
+        contentProjection.items[index].artwork = images; updates[index] = images
     }
     private func reflow() {
         guard let canvas else { return }
         cancelNavigation()
-        let page = canvas.selected.flatMap { id in projected.firstIndex { $0.id == id }.map { canvas.pageLayout.page(for: $0) } } ?? intent.page
+        let page = canvas.selected.flatMap { id in contentProjection.items.firstIndex { $0.id == id }.map { canvas.pageLayout.geometry.page(for: $0) } } ?? intent.page
         intent.navigate(to: page,pages: canvas.pages,visual: Double(page)); intent.settle(epoch: intent.navigationEpoch); syncNavigation()
     }
     private func query(_ text: String) {
@@ -1779,12 +1793,72 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let start = ProcessInfo.processInfo.systemUptime
             self.intent.focus = self.canvas?.selected; self.intent.search(text); self.project()
             self.metrics.record("queryProjectionHandler",since: start)
-            if let canvas = self.canvas { NSAccessibility.post(element: canvas.collection,notification: .layoutChanged) }
+            if let canvas = self.canvas { NSAccessibility.post(element: canvas.content,notification: .layoutChanged) }
         }
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
+    private func cancelBrowseGesture() {
+        if browseEdge != nil {
+            canvas?.browseTransition.cancel()
+            cancelledBrowseInput = true; gestureInput = nil; browseGestureOwner = nil
+            pendingListEvents.removeAll()
+        } else if gestureInput != nil {
+            // Geometry/state invalidation removes edge eligibility without
+            // breaking an already-owned ordinary page or vertical gesture.
+            browseGestureOwner = ShelfBrowseGestureOwner(origin:nil)
+        }
+        browseEdge = nil; browsePreview = nil
+    }
+    private func beginBrowsePreview(_ mode:ShelfBrowseMode) {
+        guard let canvas else { return }
+        let bookmark = browseBookmarks[mode]
+        let source = ShelfBrowseBookmark(page:intent.page,focus:intent.focus,listOffset:Double(canvas.listScrollY))
+        let destination = ShelfBrowseBookmark(page:bookmark?.page ?? 0,focus:bookmark?.focus,listOffset:Double(listScroll))
+        let tree = browsing(mode:mode)
+        var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
+            parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:destination.focus,
+            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false)
+        let scale = panel?.backingScaleFactor ?? 2
+        for index in projection.items.indices {
+            projection.items[index].artwork = projection.artworkIDs[index].map { id in
+                apps[id].flatMap { artwork.image(artwork.key($0,scale:scale)) } ?? ShelfTileContent.placeholder
+            }
+        }
+        let target = ShelfCanvas(frame:canvas.bounds)
+        target.configuration = configuration; target.style(currentStyle,appearance:shelfAppearance)
+        target.configureBrowse(mode:mode,size:browsePreferences.categorySize,alphabet:false)
+        target.rootPositions = projection.positions
+        target.project(projection.items,scope:nil,title:"",searching:false,selection:projection.selection)
+        let page = min(max(0,destination.page),target.pages-1)
+        target.targetPage = page; target.settledPage = page; target.setOffset(Double(page))
+        if target.verticalList { target.restoreListScroll(CGFloat(destination.listOffset)) }
+        target.content.prepareForDisplay()
+        browseEdgeEpoch &+= 1
+        browseEdge = ShelfBrowseEdgeTransition(epoch:browseEdgeEpoch,source:browsePreferences.mode,target:mode,
+                                               sourceBookmark:source,targetBookmark:destination)
+        browsePreview = (target,projection)
+        let visible = target.verticalList ? target.pageLayout.indices(in:target.scroll.documentVisibleRect) : Array(target.pageLayout.geometry.indices(on:page))
+        artwork.request(visible.flatMap { projection.artworkIDs[$0].compactMap { apps[$0] } },scale:scale)
+        canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion()) { [weak self] prepared in
+            guard let self, let canvas = self.canvas else { return }
+            canvas.withPreparedBrowseChange { self.applyBrowseMode(mode,prepared:prepared) }
+        }
+    }
+    private func finishBrowseGesture(at timestamp:TimeInterval,cancelled:Bool) {
+        guard var edge = browseEdge else { return }
+        var input = gestureInput
+        let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
+        let committed = edge.finish(epoch:edge.epoch,velocity:velocity,cancelled:cancelled,allowShortFlick:input?.wasLimited == true) != nil
+        // Clear ownership before committing, since normal navigation cleanup is
+        // also used by state application. Momentum cannot start another preview.
+        browseEdge = nil; browsePreview = nil; browseGestureOwner = nil; gestureInput = nil; pendingListEvents.removeAll()
+        suppressHorizontalMomentum = true
+        canvas?.browseTransition.finishPreview(committing:committed)
+    }
     private func cancelNavigation() {
+        cancelBrowseGesture()
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
+        browseGestureOwner = nil; pendingListEvents.removeAll()
         pageMotion = nil
         intent.armed = nil; intent.navigate(to: intent.target,pages: canvas?.pages ?? 1,visual: intent.offset)
     }
@@ -1801,12 +1875,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let canvas else { return }
         interruptPagePlayback()
         let epoch = intent.navigationEpoch, from = intent.offset, to = Double(intent.target)
-        if !projected.isEmpty {
-            let current = projected.firstIndex { $0.id == canvas.selected } ?? 0
-            if canvas.pageLayout.page(for: current) != intent.target {
-                let indices = canvas.pageLayout.indices(on: intent.target)
-                let index = canvas.pageLayout.closestItem(on: intent.target,to: current) ?? indices.first ?? 0
-                canvas.select(projected[index].id)
+        if !contentProjection.items.isEmpty {
+            let current = contentProjection.items.firstIndex { $0.id == canvas.selected } ?? 0
+            if canvas.pageLayout.geometry.page(for: current) != intent.target {
+                let indices = canvas.pageLayout.geometry.indices(on: intent.target)
+                let index = canvas.pageLayout.geometry.closestItem(on: intent.target,to: current) ?? indices.first ?? 0
+                canvas.select(contentProjection.items[index].id)
             }
         }
         canvas.targetPage = intent.target; canvas.updatePages()
@@ -1820,7 +1894,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.pagePlayback = nil; self.pageMotion = nil
             self.intent.settle(epoch:epoch); self.syncNavigation(); self.deliverArtwork()
             self.flushDeferredPresentation()
-            if let canvas = self.canvas { NSAccessibility.post(element:canvas.collection,notification:.valueChanged) }
+            if let canvas = self.canvas { NSAccessibility.post(element:canvas.content,notification:.valueChanged) }
         }
     }
     private func interruptPagePlayback() {
@@ -1832,35 +1906,74 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func syncNavigation() {
         canvas?.targetPage = intent.target; canvas?.settledPage = intent.page; canvas?.setOffset(intent.offset); canvas?.updatePages()
     }
-    private func wheel(_ event: NSEvent) {
-        let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("wheelHandler",since: start) }
-        guard intent.wantsVisible, let canvas, canvas.composing == false, intent.drag == nil else { return }
+    private func wheel(_ event:NSEvent) -> Bool {
+        let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("wheelHandler",since:start) }
+        guard intent.wantsVisible, let canvas else { return true }
+        if canvas.composing || intent.drag != nil {
+            canvas.cancelBrowseTransition()
+            return true
+        }
+        if canvas.browseTransition.active && !canvas.browseTransition.previewing { return true }
+        let list = canvas.verticalList
         let now = ProcessInfo.processInfo.systemUptime
         if !event.hasPreciseScrollingDeltas || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
+            guard !canvas.browseTransition.active else { return true }
+            guard !list else { return false }
             if let step = wheelInput.update(dx:Double(event.scrollingDeltaX),dy:Double(event.scrollingDeltaY),timestamp:now) { navigate(intent.target+step) }
-            return
+            return true
         }
-        if !event.momentumPhase.isEmpty { return } // One committed gesture owns its settle; late momentum never takes it back.
-        let cancelled = event.phase.contains(.cancelled)
-        let ending = cancelled || event.phase.contains(.ended)
-        if intent.armed != nil, !ending,
+        if !event.momentumPhase.isEmpty { return !list || suppressHorizontalMomentum }
+        if event.phase.contains(.began) { cancelledBrowseInput = false }
+        if cancelledBrowseInput {
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) { cancelledBrowseInput = false }
+            return true
+        }
+        if intent.armed != nil, !event.phase.contains(.ended), !event.phase.contains(.cancelled),
            event.phase.contains(.mayBegin) || event.phase.contains(.began) || gestureInput == nil {
             intent.armed = nil
-            // A pressed tile may have paused the previous settle.
             if pagePlayback == nil, pageMotion != nil { animatePage() }
         }
-        if event.phase.contains(.mayBegin) { return }
+        if event.phase.contains(.mayBegin) { return !list }
+        let cancelled = event.phase.contains(.cancelled), ending = cancelled || event.phase.contains(.ended)
         if event.phase.contains(.began) {
+            if browseEdge != nil { finishBrowseGesture(at:event.timestamp,cancelled:true) }
             finishPageGesture(at:event.timestamp,cancelled:true)
+            browseGestureOwner = nil; pendingListEvents.removeAll(); suppressHorizontalMomentum = false
         }
         if gestureInput == nil {
-            guard !ending else { return }
-            gestureInput = ShelfGestureInput(timestamp: event.timestamp)
+            guard !ending else { return !list }
+            // The edge belongs to the fresh gesture's initial visual state.
+            // Neither arriving there nor reversing later can transfer ownership.
+            let eligible = intent.folder == nil && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
+                !alphabetPresented && !canvas.editingApps && !canvas.letterIndex.scrubbing &&
+                removalDialog == nil && !removingApp && !canvas.contentMotionActive && !canvas.browseTransition.active &&
+                !presentationAnimating && pagePlayback == nil && intent.page == intent.target && intent.offset == Double(intent.page)
+            let origin = eligible ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,page:intent.page,pages:canvas.pages,settled:true) : nil
+            browseGestureOwner = ShelfBrowseGestureOwner(origin:origin)
+            gestureInput = ShelfGestureInput(timestamp:event.timestamp)
         }
-        if !cancelled {
-            let delta = gestureInput?.update(dx: Double(event.scrollingDeltaX),dy: Double(event.scrollingDeltaY),
-                                             width: Double(canvas.pageLayout.width),timestamp: event.timestamp) ?? 0
-            if delta != 0 {
+        if list && browseGestureOwner?.owner == .pending { pendingListEvents.append(event) }
+        let delta = cancelled ? 0 : gestureInput?.update(dx:Double(event.scrollingDeltaX),dy:Double(event.scrollingDeltaY),
+            width:Double(canvas.pageLayout.geometry.width),timestamp:event.timestamp) ?? 0
+        let owner = browseGestureOwner?.claim(axis:gestureInput?.axis ?? .pending,displacement:delta) ?? .pages
+        switch owner {
+        case .vertical:
+            if list {
+                let buffered = pendingListEvents; pendingListEvents.removeAll()
+                if !buffered.isEmpty { for item in buffered { canvas.scroll.scrollNatively(item) } }
+                else { canvas.scroll.scrollNatively(event) }
+            }
+        case .pending:
+            if ending && list { for item in pendingListEvents { canvas.scroll.scrollNatively(item) }; pendingListEvents.removeAll() }
+        case .mode(let target):
+            suppressHorizontalMomentum = true; pendingListEvents.removeAll()
+            if browseEdge == nil { beginBrowsePreview(target) }
+            browseEdge?.update(displacement:delta)
+            canvas.browseTransition.display(progress:browseEdge?.progress ?? 0)
+            if ending { finishBrowseGesture(at:event.timestamp,cancelled:cancelled); return true }
+        case .pages:
+            pendingListEvents.removeAll(); suppressHorizontalMomentum = true
+            if delta != 0 && !list && !canvas.browseTransition.active {
                 if gestureToken == nil {
                     // Keep an in-flight settle moving until real horizontal
                     // input takes over. Each swipe advances from the last target.
@@ -1880,14 +1993,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
             }
         }
-        if metrics.enabled {
-            recordEvent("scroll",details: ["eventTime":event.timestamp,"receivedTime":now,
-                "phase":event.phase.rawValue,"momentumPhase":event.momentumPhase.rawValue,
-                "precise":event.hasPreciseScrollingDeltas,"dx":event.scrollingDeltaX,"dy":event.scrollingDeltaY,
-                "epoch":intent.navigationEpoch,"offset":intent.offset,"target":intent.target,
-                "width":canvas.pageLayout.width,"scale":panel?.backingScaleFactor ?? 1])
+        if ending {
+            browseGestureOwner = nil; pendingListEvents.removeAll()
+            finishPageGesture(at:event.timestamp,cancelled:cancelled)
         }
-        if ending { finishPageGesture(at:event.timestamp,cancelled:cancelled) }
+        return true
     }
     private func finishPageGesture(at timestamp: TimeInterval,cancelled: Bool) {
         let token = gestureToken
@@ -1905,17 +2015,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
 
     private func activateFocused() {
-        guard intent.wantsVisible, let canvas, !canvas.composing else { return }
+        guard intent.wantsVisible, let canvas, !canvas.composing, !canvas.bodyInputBlocked else { return }
         // Return immediately after a committed edit must not launch a stale, previous result.
-        if canvas.search.stringValue != intent.query {
+        if canvas.search.text != intent.query {
             queryWork?.cancel(); queryRevision &+= 1; cancelNavigation()
-            intent.focus = canvas.selected; intent.search(canvas.search.stringValue); project()
+            intent.focus = canvas.selected; intent.search(canvas.search.text); project()
         }
         if let id = canvas.selected { activate(id) }
     }
     private func activate(_ id: String) {
-        guard removalAlert == nil else { return }
-        guard intent.wantsVisible, canvas?.search.stringValue == intent.query else { return }
+        guard removalDialog == nil else { return }
+        guard intent.wantsVisible, canvas?.bodyInputBlocked != true, canvas?.search.text == intent.query else { return }
         if browsePreferences.mode == .list, intent.query.isEmpty {
             if id.hasPrefix("section:") { toggleAlphabet(); return }
             if id.hasPrefix("letter:") {
@@ -1925,7 +2035,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 canvas?.animateBrowseChange(); return
             }
         }
-        let tree = browsing()
+        let tree = browsing(mode:browsePreferences.mode)
         if tree.folders[id] != nil {
             // Expanded-folder menus may ask to open their own folder before
             // renaming. Keep its original Home bookmark and current page.
@@ -1934,9 +2044,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             interruptPagePlayback()
             let anchor = canvas?.folderAnchor(id)
             let drag = intent.drag; intent.focus = id
-            if intent.folder == nil, let index = projected.firstIndex(where: { $0.id == id }), let canvas { intent.page = canvas.pageLayout.page(for: index) }
+            if intent.folder == nil, let index = contentProjection.items.firstIndex(where: { $0.id == id }), let canvas { intent.page = canvas.pageLayout.geometry.page(for: index) }
             intent.openFolder(id); intent.drag = drag
-            project(); canvas?.animateScopeChange(anchor: anchor); canvas?.window?.makeFirstResponder(canvas?.collection); return
+            project(); canvas?.animateScopeChange(anchor: anchor); canvas?.window?.makeFirstResponder(canvas?.content); return
         }
         guard canvas?.editingApps != true, !removingApp else { return }
         guard let app = apps[id], intent.beginLaunch() != nil else { return }
@@ -1961,12 +2071,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
 
     private func escape() {
         guard canvas?.composing != true else { return }
+        if canvas?.browseTransition.previewing == true { cancelBrowseGesture(); return }
         if dragID != nil { cancelDrag(restore: true); return }
         if canvas?.editingApps == true { canvas?.setEditingApps(false); intent.armed = nil; return }
         if renameID != nil { canvas?.cancelRename(); renameID = nil; return }
-        if !intent.query.isEmpty || canvas?.search.stringValue.isEmpty == false {
+        if !intent.query.isEmpty || canvas?.search.text.isEmpty == false {
             queryWork?.cancel(); cancelNavigation(); canvas?.cancelContentMotion()
-            canvas?.search.stringValue = ""; intent.search(""); project(); return
+            canvas?.search.text = ""; intent.search(""); project(); return
         }
         if alphabetPresented { toggleAlphabet(); return }
         if intent.folder != nil { back(); return }; dismiss(.escape)
@@ -1978,15 +2089,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas.animateFolderClose { [weak self] in
             guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch, self.intent.folder == folder else { return }
             self.intent.back(); self.project(); self.reflow()
-            if let canvas = self.canvas { canvas.window?.makeFirstResponder(canvas.collection) }
+            if let canvas = self.canvas { canvas.window?.makeFirstResponder(canvas.content) }
             self.flushDeferredPresentation()
         }
     }
     private func beginDrag(_ id: String) -> UUID? {
-        let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing().folders[id] != nil
+        guard canvas?.bodyInputBlocked != true else { return nil }
+        let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing(mode:browsePreferences.mode).folders[id] != nil
         let categoryMember = browsePreferences.mode == .categories && customCategories && apps[id] != nil && categoryControlsReady
         if browsePreferences.mode == .categories && customCategories && !categoryControlsReady { return nil }
-        guard browsePreferences.mode == .custom || categoryCard || categoryMember, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing().root.contains(id) || browsing().parent(of:id) != nil else { return nil }
+        guard browsePreferences.mode == .custom || categoryCard || categoryMember, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing(mode:browsePreferences.mode).root.contains(id) || browsing(mode:browsePreferences.mode).parent(of:id) != nil else { return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
@@ -1995,17 +2107,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
         guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
-        let tree = browsing()
+        let tree = browsing(mode:browsePreferences.mode)
         let positions: [String:ShelfGrid.Position]
         do { positions = try tree.includingHiddenPositions(inputPositions,hiding:hiddenApplications,columns:columns,rows:rows) }
         catch { categoryError = error.localizedDescription; updateError(); return false }
-        guard Set(positions.keys) == Set(tree.root), columns >= 2, rows >= 2 else { return false }
-        let grid = ShelfGrid(spans:tree.root.map { _ in 2 },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
+        guard Set(positions.keys) == Set(tree.root), browsePreferences.categorySize.footprint.fits(columns:columns,rows:rows) else { return false }
+        let grid = ShelfGrid(footprints:tree.root.map { _ in browsePreferences.categorySize.footprint },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
         guard zip(tree.root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { return false }
         if customCategories {
             guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
             var next = categorySnapshot.state
-            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,positions:positions)
+            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:browsePreferences.categorySize,positions:positions)
             do {
                 _ = try custom.apply(.place(placement),installed:ShelfLibrary.categoryApplications(catalogue))
                 next.custom = custom
@@ -2016,7 +2128,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let x = positions[a]!, y = positions[b]!
             return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
         }
-        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,positions:positions)
+        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:browsePreferences.categorySize,positions:positions)
         librarySnapshot = nil; saveBrowsePreferences()
         if intent.drag == nil { project() }
         return true
@@ -2047,7 +2159,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard customCategories, categoryControlsReady, var custom = categorySnapshot.state.custom,
                   apps[id] != nil, let destination = target ?? scope,
                   custom.groups.contains(where:{ $0.id == destination }) else { return false }
-            let insertion = target == nil ? browsing().insertionIndex(index,in:destination,hiding:hiddenApplications) : nil
+            let insertion = target == nil ? browsing(mode:browsePreferences.mode).insertionIndex(index,in:destination,hiding:hiddenApplications) : nil
             let action = ShelfCategoryLayout.Change.insertApps([id],to:destination,index:insertion)
             do {
                 guard try custom.apply(action,installed:ShelfLibrary.categoryApplications(catalogue)) else { return false }
@@ -2056,7 +2168,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if accepted { dragCommitted = true }; return accepted
             } catch { categoryError = error.localizedDescription; updateError(); return false }
         }
-        let tree = browsing(), action: ShelfArrangement.Change
+        let tree = browsing(mode:browsePreferences.mode), action: ShelfArrangement.Change
         if let target, tree.folders[target] != nil { action = .move(id,folder: target,index: tree.folders[target]!.apps.count) }
         else if let target, tree.folders[id] == nil, scope == nil { action = .combine(id,target,folderID: "folder:"+UUID().uuidString,name: ShelfFolderNaming.name(categories: [apps[id]?.category,apps[target]?.category])) }
         else { action = .move(id,folder:scope,index:tree.insertionIndex(index,in:scope,hiding:hiddenApplications)) }
@@ -2066,7 +2178,21 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     @discardableResult func change(_ action: ShelfArrangement.Change, placing: [String:ShelfGrid.Position]? = nil) -> Bool {
         guard browsePreferences.mode == .custom, loaded, loadError == nil, saveError == nil else { return false }
         do {
-            var next = browsing()
+            let keepsPlacement: Bool
+            switch action {
+            case .rename, .resize: keepsPlacement = true
+            case let .move(id,folder,_) where folder != nil && !layout.root.contains(id): keepsPlacement = true
+            default: keepsPlacement = false
+            }
+            let canonical = canonicalRootGridDimensions
+            var next = keepsPlacement
+                ? layout.admittingApplications(catalogue.map(\.id),columns:canonical.columns,rows:canonical.rows)
+                : browsing(mode:browsePreferences.mode)
+            if case .resize = action, next.positions == nil {
+                // Capture the implicit canonical grid before the first density
+                // edit. Its old footprint is the basis for reversible projection.
+                next = next.projectedGrid(columns:canonical.columns,rows:canonical.rows)
+            }
             var change = action
             if let placing, let grid = establishedRootGrid {
                 let complete = try next.includingHiddenPositions(placing,hiding:hiddenApplications,columns:grid.columns,rows:grid.rows)
@@ -2076,22 +2202,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 change = .placeRoot(try next.includingHiddenPositions(positions,hiding:hiddenApplications,columns:columns,rows:rows),columns:columns,rows:rows)
             }
             if case .combine = action, let dimensions = establishedRootGrid {
-                let grid = ShelfGrid(spans:next.root.map { next.folders[$0]?.size.span ?? 1 },columns:dimensions.columns,rows:dimensions.rows,anchors:next.root.map { next.positions?[$0] })
+                let grid = ShelfGrid(footprints:next.root.map { next.folders[$0]?.size.footprint ?? .unit },columns:dimensions.columns,rows:dimensions.rows,anchors:next.root.map { next.positions?[$0] })
                 next.positions = Dictionary(uniqueKeysWithValues:zip(next.root,grid.placements.map(\.position)))
             }
-            var resizedPositions: [String:ShelfGrid.Position]?, resizedPage: Int?
-            if case let .resize(id,size) = action, let dimensions = establishedRootGrid, let source = next.root.firstIndex(of:id) {
-                let grid = ShelfGrid(spans:next.root.map { next.folders[$0]?.size.span ?? 1 },columns:dimensions.columns,rows:dimensions.rows,anchors:next.root.map { next.positions?[$0] })
-                if let positions = grid.resizing(source,to:size.span,columns:dimensions.columns,rows:dimensions.rows) {
-                    resizedPositions = Dictionary(uniqueKeysWithValues:zip(next.root,positions))
-                    resizedPage = positions[source].page
-                }
-            }
+            var resizedPage: Int?
             guard try next.apply(change) else { return false }
-            if let resizedPositions { next.positions = resizedPositions }
-            if case .placeRoot = action { /* Commit the exact visible insertion plan. */ }
-            else if case .rename = action { /* A label edit does not change grid geometry. */ }
-            else if resizedPositions != nil { /* The resize already packed only its affected page. */ }
+            if case let .resize(id,_) = action {
+                let dimensions = rootGridDimensions
+                resizedPage = next.projectedGrid(columns:dimensions.columns,rows:dimensions.rows).positions?[id]?.page
+            }
+            if case .placeRoot = action { /* This is an explicit new placement/context. */ }
+            else if keepsPlacement { /* Labels and density retain saved anchor intent. */ }
             else { next = next.fillingRootGaps(columns:rootGridDimensions.columns,rows:rootGridDimensions.rows) }
             layout = next; sequence &+= 1
             enqueueSave(next,sequence: sequence)
@@ -2130,7 +2251,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func updateError() { canvas?.showError(loadError ?? saveError ?? categoryError ?? launchError ?? (sequence > durable ? "Saving arrangement…" : nil),retryable: saveError != nil) }
     private func confirmRemoval(_ id: String) {
-        guard !removingApp, removalAlert == nil, intent.wantsVisible, loaded, loadError == nil, saveError == nil,
+        guard !removingApp, removalDialog == nil, intent.wantsVisible, loaded, loadError == nil, saveError == nil,
               intent.drag == nil, let app = apps[id], let panel else { return }
         let target: ShelfRemovalTarget
         do { target = try ShelfRemovalTarget(url: app.url) }
@@ -2138,21 +2259,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
         }
-        let alert = NSAlert()
-        alert.messageText = "Move “\(app.name)” to the Trash?"
-        alert.icon = NSWorkspace.shared.icon(forFile:target.url.path)
-        alert.informativeText = (target.kind == .storeReceipt ? "Documents and support files will be kept." : "Support files and background components may remain.") + (running.isEmpty ? "" : "\nThe app will quit first.")
-        let details = ShelfRemovalDetails(path:target.url.path,otherCopies:!app.alternatives.isEmpty)
-        alert.accessoryView = details
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "Move to Trash")
-        alert.addButton(withTitle: "Cancel")
-        alert.buttons[0].hasDestructiveAction = true
-        removalAlert = alert
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+        let dialog = AppDialog(title:"Move “\(app.name)” to the Trash?",
+            message:(target.kind == .storeReceipt ? "Documents and support files will be kept." : "Support files and background components may remain.") + (running.isEmpty ? "" : "\nThe app will quit first."),
+            icon:NSWorkspace.shared.icon(forFile:target.url.path),
+            details:target.url.path + (app.alternatives.isEmpty ? "" : "\nOther installed copies will be kept."),
+            actions:[.init(id:0,title:"Move to Trash",destructive:true),.init(id:1,title:"Cancel",cancel:true)])
+        removalDialog = dialog
+        let finish: (AppDialogResponse) -> Void = { [weak self] response in
             guard let self else { return }
-            self.removalAlert = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
-            guard response == .alertFirstButtonReturn else { return }
+            self.removalDialog = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
+            guard response == .action(0) else { return }
             self.removingApp = true
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -2182,25 +2298,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.updateError()
             }
         }
-        // Native sheet dimming includes the transparent animation padding of
-        // this window. Use the native modal alert with a canvas-bounded scrim.
-        alert.window.appearance = panel.appearance
-        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:panel,completion:finish)
-        details.resized = { [weak confirmation] in confirmation?.layout() }
+        let confirmation = AppDialogController(dialog:dialog,parent:panel,completion:finish)
         removalConfirmation = confirmation; canvas?.setModalDimmed(true)
         confirmation.present()
     }
     private func presentRemovalPermission(name: String, target: ShelfRemovalTarget, error: Error) {
-        guard let panel, intent.wantsVisible, removalAlert == nil else { return }
-        let alert = ShelfRemovalFailure.alert(name:name,target:target,error:error)
-        alert.window.appearance = panel.appearance
-        removalAlert = alert
-        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:panel) { [weak self] response in
+        guard let panel, intent.wantsVisible, removalDialog == nil else { return }
+        let dialog = ShelfRemovalFailure.dialog(name:name,target:target,error:error)
+        removalDialog = dialog
+        let confirmation = AppDialogController(dialog:dialog,parent:panel) { [weak self] response in
             guard let self else { return }
-            self.removalAlert = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
-            let index = response.rawValue-NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard alert.buttons.indices.contains(index) else { return }
-            switch ShelfRemovalRecoveryAction(rawValue:alert.buttons[index].tag) {
+            self.removalDialog = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
+            guard case .action(let id) = response else { return }
+            switch ShelfRemovalRecoveryAction(rawValue:id) {
             case .authorize:
                 self.authorizeRemoval(name:name,target:target)
             case .finder:
@@ -2216,7 +2326,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             default: break
             }
         }
-        (alert.accessoryView as? ShelfRemovalDetails)?.resized = { [weak confirmation] in confirmation?.layout() }
         removalConfirmation = confirmation; canvas?.setModalDimmed(true)
         confirmation.present()
     }
@@ -2247,53 +2356,45 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
     }
-    private func contextMenu(_ id: String) -> NSMenu {
-        let menu = NSMenu(), tree = browsing()
+    private func contextMenu(_ id: String) -> AppMenu {
+        var menu = AppMenu()
+        let tree = browsing(mode:browsePreferences.mode)
         if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
-        menu.addItem(shelfAction(tree.folders[id] == nil ? "Open" : "Open Folder") { [weak self] in self?.activate(id) })
+        menu.command(tree.folders[id] == nil ? "Open" : "Open Folder") { [weak self] in self?.activate(id) }
         guard loaded, loadError == nil, saveError == nil else { return menu }
-        menu.addItem(shelfAction(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) })
+        menu.command(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
-            menu.addItem(shelfAction("Move to Trash…") { [weak self] in self?.confirmRemoval(id) })
+            menu.command("Move to Trash…") { [weak self] in self?.confirmRemoval(id) }
         }
         if apps[id] != nil {
-            let hide = shelfAction("Hide from App Panel") { [weak self] in
+            menu.command("Hide from App Panel",enabled:categoryControlsReady) { [weak self] in
                 Task { await self?.changeCategories(.visibility([id],hidden:true)) }
             }
-            hide.isEnabled = categoryControlsReady; menu.addItem(hide)
         }
         if browsePreferences.mode == .categories {
-            menu.addItem(.separator())
-            let manager = shelfAction("Manage Apps…") { [weak self] in
+            menu.divider()
+            menu.command("Manage Apps…",enabled:categoryControlsReady) { [weak self] in
                 self?.onManageCategories?(tree.folders[id] != nil ? id : tree.parent(of:id))
             }
-            manager.isEnabled = categoryControlsReady; menu.addItem(manager)
             if customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
-                let destinations = NSMenu(title:"Move to Group")
+                var destinations = AppMenu()
                 for group in custom.groups {
-                    let item = shelfAction(group.name) { [weak self] in
+                    destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[id] != group.id,checked:custom.assignments[id] == group.id) { [weak self] in
                         Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
                     }
-                    item.state = custom.assignments[id] == group.id ? .on : .off
-                    item.isEnabled = categoryControlsReady && custom.assignments[id] != group.id
-                    destinations.addItem(item)
                 }
-                let move = NSMenuItem(title:"Move to Group",action:nil,keyEquivalent:"")
-                move.submenu = destinations; move.isEnabled = categoryControlsReady; menu.addItem(move)
+                menu.submenu("Move to Group",enabled:categoryControlsReady,destinations)
             }
         }
         guard browsePreferences.mode == .custom else { return menu }
         if let folder = tree.folders[id] {
-            menu.addItem(.separator())
-            let sizes = NSMenu(title:"Folder size")
+            menu.divider()
+            var sizes = AppMenu()
             for size in ShelfFolderSize.allCases {
-                let option = shelfAction(size.title) { [weak self] in self?.change(.resize(id,size)) }
-                option.state = folder.size == size ? .on : .off
-                sizes.addItem(option)
+                sizes.command(size.title,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
             }
-            let sizeItem = NSMenuItem(title:"Folder size",action:nil,keyEquivalent:"")
-            sizeItem.submenu = sizes; menu.addItem(sizeItem)
-            menu.addItem(shelfAction("Rename Folder…") { [weak self] in
+            menu.submenu("Folder size",sizes)
+            menu.command("Rename Folder…") { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch
                 self.recordEvent("rename",details: ["phase":"requestedAfterMenu"])
@@ -2301,11 +2402,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch else { return }
                     self.activate(id); self.renameID = id; self.canvas?.beginRename(folder.name)
                 }
-            })
-            menu.addItem(shelfAction("Dissolve Folder") { [weak self] in self?.change(.dissolve(id)) })
+            }
+            menu.command("Dissolve Folder") { [weak self] in self?.change(.dissolve(id)) }
         } else if browsingSnapshot?.index.parents[id] != nil {
-            menu.addItem(.separator())
-            menu.addItem(shelfAction("Move to Root") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) })
+            menu.divider()
+            menu.command("Move to Root") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) }
         }
         return menu
     }
@@ -2349,27 +2450,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func flushDiagnostics() {
         guard metrics.enabled else { return }
         let capacity = canvas?.capacity ?? 1, page = intent.page
-        let ids = (canvas?.pageLayout.indices(on: page) ?? []).compactMap { projected.indices.contains($0) ? projected[$0].id : nil }
+        let ids = (canvas?.pageLayout.geometry.indices(on: page) ?? []).compactMap { contentProjection.items.indices.contains($0) ? contentProjection.items[$0].id : nil }
         let state: [String:Any] = ["measurement":"Synchronous handlers/display-link callback work and actual callback gaps only. Deferred AppKit layout/drawing is not included. No rendered FPS or first-visible claim.", "handlers":metrics.snapshot,"events":proofEvents,
             "artwork":artwork.diagnostics,"visible":intent.wantsVisible,"occupied":occupied,"displayID":displayID as Any? ?? NSNull(),
             "scope":intent.folder ?? "root","query":intent.query,"page":page,"targetPage":intent.target,"offset":intent.offset,
-            "panelFrame":panel.map { NSStringFromRect($0.frame) } ?? "","alignment":alignment.rawValue,"columns":canvas?.pageLayout.columns ?? 0,"rows":canvas?.pageLayout.rows ?? 0,"pages":canvas?.pages ?? 1,"capacity":capacity,"visibleIDs":ids,"catalogueCount":catalogue.count,
+            "panelFrame":panel.map { NSStringFromRect($0.frame) } ?? "","alignment":alignment.rawValue,"columns":canvas?.pageLayout.geometry.columns ?? 0,"rows":canvas?.pageLayout.geometry.rows ?? 0,"pages":canvas?.pages ?? 1,"capacity":capacity,"visibleIDs":ids,"catalogueCount":catalogue.count,
             "layoutLoaded":loaded,"rootCount":layout.root.count,"folderCount":layout.folders.count,"saveAccepted":sequence,"saveDurable":durable,
             "loadError":loadError as Any? ?? NSNull(),"saveError":saveError as Any? ?? NSNull(),"dragActive":intent.drag != nil]
         let url = directory.appendingPathComponent("shelf-diagnostics.json")
         DispatchQueue.global(qos: .utility).async { if let data = try? JSONSerialization.data(withJSONObject: state,options: [.prettyPrinted,.sortedKeys]) { try? data.write(to: url,options: .atomic) } }
     }
-}
-
-private final class ShelfMenuAction: NSObject {
-    let body: () -> Void
-    init(_ body: @escaping () -> Void) { self.body = body }
-    @objc func invoke() { body() }
-}
-@MainActor private func shelfAction(_ title: String, _ body: @escaping () -> Void) -> NSMenuItem {
-    let target = ShelfMenuAction(body)
-    let item = NSMenuItem(title: title,action: #selector(ShelfMenuAction.invoke),keyEquivalent: "")
-    item.target = target; item.representedObject = target; return item
 }
 
 

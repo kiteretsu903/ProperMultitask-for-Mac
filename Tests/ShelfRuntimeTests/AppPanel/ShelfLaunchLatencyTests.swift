@@ -30,7 +30,7 @@ final class ShelfLaunchLatencyTests: XCTestCase {
         let launcher = Launcher(), (portal,directory,_,_) = try await scene(launcher)
         defer { try? FileManager.default.removeItem(at:directory) }
         let canvas = try XCTUnwrap(portal.canvas)
-        let tile = try XCTUnwrap(canvas.collection.item(at:IndexPath(item:0,section:0))?.view as? ShelfTile)
+        let tile = try XCTUnwrap(canvas.content.tile(at:0))
         let point = tile.convert(NSPoint(x:tile.bounds.midX,y:tile.bounds.midY),to:nil)
         func event(_ type: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:portal.panel!.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)! }
         tile.mouseDown(with:event(.leftMouseDown))
@@ -54,7 +54,7 @@ final class ShelfLaunchLatencyTests: XCTestCase {
             try await Task.sleep(nanoseconds:delay)
             launcher.completions.first?(NSError(domain:"test",code:1,userInfo:[NSLocalizedDescriptionKey:"fixture failure"]))
             XCTAssertFalse(portal.intent.wantsVisible)
-            XCTAssertFalse(portal.canvas!.errorLabel.stringValue.contains("fixture failure"))
+            XCTAssertFalse(portal.canvas!.status.message?.contains("fixture failure") == true)
             try await Task.sleep(nanoseconds:350_000_000)
             XCTAssertFalse(portal.panel!.isVisible,"A failed app launch must not reopen App Panel")
             try await portal.stop()
@@ -110,7 +110,7 @@ final class ShelfLaunchLatencyTests: XCTestCase {
         launcher.completions.first?(NSError(domain:"test",code:1))
         XCTAssertEqual(portal.intent.presentationEpoch,epoch)
         XCTAssertTrue(portal.intent.wantsVisible)
-        XCTAssertTrue(portal.canvas!.errorLabel.isHidden)
+        XCTAssertTrue(portal.canvas!.status.isHidden)
         try await portal.stop()
     }
 }

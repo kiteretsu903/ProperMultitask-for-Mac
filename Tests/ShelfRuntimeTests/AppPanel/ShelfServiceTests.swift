@@ -70,50 +70,44 @@ final class ShelfServiceTests: XCTestCase {
         XCTAssertEqual(queue.diagnostics["active"],0); XCTAssertEqual(queue.diagnostics["cacheBytes"],0)
     }
     @MainActor func testPageLayoutAtExactBoundaryRealizesAtMostThreePages() {
-        let layout = ShelfPageLayout(); layout.count = 265
-        let first = layout.layoutAttributesForElements(in: NSRect(x: 0,y: 0,width: 712,height: 404))
-        XCTAssertLessThanOrEqual(first.count,layout.capacity*2)
-        let middle = layout.layoutAttributesForElements(in: NSRect(x: 712*3,y: 0,width: 712,height: 404))
-        XCTAssertEqual(middle.count,layout.capacity*3)
-        XCTAssertEqual(Set(middle.map { $0.indexPath!.item/layout.capacity }),Set([2,3,4]))
+        let layout = ShelfPageLayout(); layout.geometry.count = 265
+        let first = layout.indices(in: NSRect(x: 0,y: 0,width: 712,height: 404))
+        XCTAssertLessThanOrEqual(first.count,layout.geometry.capacity*2)
+        let middle = layout.indices(in: NSRect(x: 712*3,y: 0,width: 712,height: 404))
+        XCTAssertEqual(middle.count,layout.geometry.capacity*3)
+        XCTAssertEqual(Set(middle.map { $0/layout.geometry.capacity }),Set([2,3,4]))
         for fraction in stride(from: 0.1,to: 1.0,by: 0.1) {
-            let moving = layout.layoutAttributesForElements(in: NSRect(x: 712*(3+fraction),y: 0,width: 712,height: 404))
-            XCTAssertLessThanOrEqual(moving.count,layout.capacity*3)
-            let pages = Set(moving.map { $0.indexPath!.item/layout.capacity })
+            let moving = layout.indices(in: NSRect(x: 712*(3+fraction),y: 0,width: 712,height: 404))
+            XCTAssertLessThanOrEqual(moving.count,layout.geometry.capacity*3)
+            let pages = Set(moving.map { $0/layout.geometry.capacity })
             XCTAssertTrue(pages.contains(3)); XCTAssertTrue(pages.contains(4))
         }
     }
     @MainActor func testRenameSurvivesEditorHandoffAndCommitsActualFocusLoss() async throws {
-        // This component window is never ordered front, activated, or shown.
         _ = NSApplication.shared
-        let panel = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 760,height: 570),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        let canvas = ShelfCanvas(frame: NSRect(x: 0,y: 0,width: 760,height: 570))
-        panel.contentView = canvas
-        defer { canvas.cancelRename(); panel.contentView = nil }
-        var committed: [String] = []
-        canvas.renameCommit = { committed.append($0) }
-        canvas.project([],scope: "folder:test",title: "Original",searching: false,selection: nil)
-        panel.makeFirstResponder(canvas.collection)
+        let panel = ShelfPanel(contentRect:NSRect(x:0,y:0,width:760,height:570),styleMask:.borderless,backing:.buffered,defer:false)
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:760,height:570)); panel.contentView = canvas
+        panel.makeKeyAndOrderFront(nil)
+        defer { canvas.cancelRename(); panel.orderOut(nil); panel.contentView = nil }
+        var committed: [String] = []; canvas.renameCommit = { committed.append($0) }
+        canvas.project([],scope:"folder:test",title:"Original",searching:false,selection:nil)
         canvas.beginRename("Original")
-        XCTAssertFalse(canvas.rename.isHidden)
-        XCTAssertNotNil(canvas.rename.currentEditor())
-        // A stale notification must not close a newly attached editor for the same field.
-        canvas.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification,object: canvas.rename))
-        await Task.yield()
-        try await Task.sleep(nanoseconds: 5_000_000)
-        XCTAssertFalse(canvas.rename.isHidden)
-        XCTAssertTrue(committed.isEmpty)
-        canvas.rename.stringValue = "Renamed"
-        panel.makeFirstResponder(canvas.collection)
-        try await Task.sleep(nanoseconds: 5_000_000)
-        XCTAssertTrue(canvas.rename.isHidden)
-        XCTAssertEqual(committed,["Renamed"])
+        try await Task.sleep(for:.milliseconds(30))
+        let editor = try XCTUnwrap(canvas.heading.activeEditor)
+        editor.selectAll(nil); editor.insertText("Renamed",replacementRange:NSRange(location:NSNotFound,length:0))
+        panel.makeFirstResponder(canvas.content)
+        try await Task.sleep(for:.milliseconds(30))
+        XCTAssertFalse(canvas.heading.editing); XCTAssertEqual(committed,["Renamed"])
         canvas.beginRename("First")
-        canvas.controlTextDidEndEditing(Notification(name:NSControl.textDidEndEditingNotification,object:canvas.rename))
+        try await Task.sleep(for:.milliseconds(30))
+        XCTAssertNotNil(canvas.heading.activeEditor)
+        // No await: the former input's delayed focus-loss cannot finish its successor.
+        panel.makeFirstResponder(canvas.content)
         canvas.cancelRename(); canvas.beginRename("Second")
-        try await Task.sleep(nanoseconds:5_000_000)
-        XCTAssertFalse(canvas.rename.isHidden); XCTAssertEqual(canvas.rename.stringValue,"Second")
-        XCTAssertEqual(committed,["Renamed"],"A cancelled editor cannot commit or close its successor")
+        try await Task.sleep(for:.milliseconds(30))
+        XCTAssertTrue(canvas.heading.editing); XCTAssertEqual(canvas.heading.draft,"Second")
+        XCTAssertNotNil(canvas.heading.activeEditor)
+        XCTAssertEqual(committed,["Renamed"])
     }
     func testShelfCustomizationPersistsIndependentlyAndNormalizesBounds() {
         let suite = "app.mactaskbar.test.shelf-config."+UUID().uuidString
@@ -143,21 +137,21 @@ final class ShelfServiceTests: XCTestCase {
         XCTAssertTrue(tiny.contains(ShelfPortal.frame(anchor: .zero,visible: tiny)))
     }
     @MainActor func testContinuousGridUsesEverySlotAcrossPageBoundaries() {
-        let layout = ShelfPageLayout(); layout.count = 88
+        let layout = ShelfPageLayout(); layout.geometry.count = 88
         for columns in [6,8,12] {
-            layout.columns = columns; layout.rows = 5
-            let ranges = (0..<layout.pageCount).map { layout.indices(on: $0) }
+            layout.geometry.columns = columns; layout.geometry.rows = 5
+            let ranges = (0..<layout.geometry.pageCount).map { layout.geometry.indices(on: $0) }
             XCTAssertEqual(ranges.flatMap(Array.init),Array(0..<88))
             for index in 0..<88 {
-                let frame = layout.layoutAttributesForItem(at: IndexPath(item: index,section: 0))!.frame
-                XCTAssertEqual(Int(frame.minX/layout.width),index/layout.capacity)
-                XCTAssertEqual(layout.slot(for: index),index)
+                let frame = layout.frame(at:index)!
+                XCTAssertEqual(Int(frame.minX/layout.geometry.width),index/layout.geometry.capacity)
+                XCTAssertEqual(layout.geometry.slot(for: index),index)
             }
         }
-        layout.columns = ShelfConfiguration().columns
-        XCTAssertEqual(layout.indices(on: 0),Array(0..<40))
-        XCTAssertEqual(layout.page(for: layout.capacity-1),0)
-        XCTAssertEqual(layout.page(for: 40),1)
+        layout.geometry.columns = ShelfConfiguration().columns
+        XCTAssertEqual(layout.geometry.indices(on: 0),Array(0..<40))
+        XCTAssertEqual(layout.geometry.page(for: layout.geometry.capacity-1),0)
+        XCTAssertEqual(layout.geometry.page(for: 40),1)
     }
     @MainActor func testFailedQuitKeepOpenPreservesUnsavedSnapshotAndRetry() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

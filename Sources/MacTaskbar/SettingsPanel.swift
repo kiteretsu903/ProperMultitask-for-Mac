@@ -238,7 +238,7 @@ struct ShelfCategoryManagerData {
             case .advanced: advanced
             }
         }.formStyle(.grouped)
-            .frame(minWidth:520,minHeight:200)
+            .frame(minWidth:520)
             .accessibilityIdentifier("settings-page-"+page.rawValue)
     }
     private func disclosure<Content: View>(_ title: String, symbol: String, extraHeight: CGFloat,

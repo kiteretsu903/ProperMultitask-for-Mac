@@ -65,7 +65,7 @@ final class ShelfCategoryModelTests: XCTestCase {
     func testDeletingAnEarlierGroupPreservesSparseLaterPagePositions() throws {
         let apps = [app("a","Music"),app("b","Utilities"),app("c","Other")]
         var layout = ShelfCategoryLayout.baseline(apps)
-        layout.placement = .init(columns:10,rows:6,positions:[
+        layout.placement = .init(columns:10,rows:6,size:.nine,positions:[
             "category:Music":.init(page:0,column:0,row:0),
             "category:Utilities":.init(page:0,column:2,row:0),
             ShelfCategoryLayout.otherID:.init(page:2,column:0,row:0)
@@ -75,12 +75,30 @@ final class ShelfCategoryModelTests: XCTestCase {
         XCTAssertEqual(layout.assignments["a"],ShelfCategoryLayout.otherID)
         try layout.validate()
     }
+    func testDensityContextRestoresAnchorsUntilARealManualReorder() throws {
+        let apps = [app("a","Music"),app("b","Utilities"),app("c","Travel")]
+        var custom = ShelfCategoryLayout.baseline(apps)
+        let ids = custom.projection(apps,size:.nine).root
+        let ninePositions = Dictionary(uniqueKeysWithValues:zip(ids,[ShelfGrid.Position(page:0,column:4,row:2),.init(page:1,column:6,row:0),.init(page:0,column:0,row:0)]))
+        let nine = ShelfCategoryGridPlacement(columns:10,rows:6,size:.nine,positions:ninePositions)
+        try custom.apply(.place(nine),installed:apps)
+        XCTAssertNil(custom.placement?.positions(for:ids,columns:10,rows:6,size:.eighteen))
+        XCTAssertEqual(custom.placement?.positions(for:ids,columns:10,rows:6,size:.four),ninePositions)
+        let decoded = try JSONDecoder().decode(ShelfCategoryLayout.self,from:JSONEncoder().encode(custom))
+        XCTAssertEqual(decoded.placement?.positions(for:ids,columns:10,rows:6,size:.nine),ninePositions)
+        let widePositions = Dictionary(uniqueKeysWithValues:zip(ids,[ShelfGrid.Position(page:0,column:0,row:0),.init(page:0,column:4,row:0),.init(page:0,column:0,row:2)]))
+        try custom.apply(.place(.init(columns:10,rows:6,size:.eighteen,positions:widePositions)),installed:apps)
+        XCTAssertNil(custom.placement?.positions(for:ids,columns:10,rows:6,size:.nine))
+        XCTAssertEqual(custom.placement?.positions(for:ids,columns:10,rows:6,size:.eighteen),widePositions)
+        var overlap = widePositions; overlap[ids[1]] = .init(page:0,column:2,row:0)
+        XCTAssertThrowsError(try custom.apply(.place(.init(columns:10,rows:6,size:.eighteen,positions:overlap)),installed:apps))
+    }
     private func app(_ id: String, _ category: String = "Music") -> ShelfCategoryApplication {
         .init(id:id,categoryID:"category:"+category,categoryName:category)
     }
     func testInitialCopyPreservesMembershipOrderAndGridWithoutAddingAnEmptyOtherCard() throws {
         let apps = [app("a"),app("b","Utilities"),app("c")]
-        let placement = ShelfCategoryGridPlacement(columns:10,rows:6,positions:[
+        let placement = ShelfCategoryGridPlacement(columns:10,rows:6,size:.nine,positions:[
             "category:Utilities":.init(page:0,column:0,row:0),
             "category:Music":.init(page:1,column:2,row:0)])
         let custom = ShelfCategoryLayout.baseline(apps,order:["category:Utilities","category:Missing","category:Music"],placement:placement)
@@ -157,7 +175,7 @@ final class ShelfCategoryModelTests: XCTestCase {
         try custom.apply(.moveApps(["a","b"],to:ShelfCategoryLayout.otherID),installed:apps)
         XCTAssertEqual(Set(custom.assignments.keys),Set(apps.map(\.id)))
         XCTAssertEqual(custom.projection(apps,size:.nine).folders[ShelfCategoryLayout.otherID]?.apps,["a","b"])
-        let placement = ShelfCategoryGridPlacement(columns:10,rows:6,positions:[
+        let placement = ShelfCategoryGridPlacement(columns:10,rows:6,size:.nine,positions:[
             ShelfCategoryLayout.otherID:.init(page:0,column:0,row:0),
             "category:Utilities":.init(page:0,column:2,row:0),
             "category:Music":.init(page:1,column:0,row:0)])
@@ -165,7 +183,7 @@ final class ShelfCategoryModelTests: XCTestCase {
         XCTAssertEqual(custom.groups.map(\.id),[ShelfCategoryLayout.otherID,"category:Utilities","category:Music"])
         XCTAssertEqual(custom.placement,placement)
         let accepted = custom
-        XCTAssertThrowsError(try custom.apply(.place(.init(columns:10,rows:6,positions:[
+        XCTAssertThrowsError(try custom.apply(.place(.init(columns:10,rows:6,size:.nine,positions:[
             ShelfCategoryLayout.otherID:.init(page:0,column:0,row:0),
             "category:Utilities":.init(page:0,column:0,row:0),
             "category:Music":.init(page:1,column:0,row:0)])),installed:apps))

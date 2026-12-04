@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import ApplicationServices
 
 let arguments = CommandLine.arguments
@@ -29,8 +30,8 @@ let instanceLock: TaskbarInstanceLock
 do { instanceLock = try TaskbarInstanceLock(directory: directory) }
 catch { print("Mac Taskbar could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
 
-@MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate {
-    var controller: TaskbarController!
+@MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    @Published var controller: TaskbarController!
     var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isE2E = arguments.contains("--e2e")
@@ -72,9 +73,9 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
         Task {
             do { try await controller.shelf.stop() }
             catch {
-                let alert = NSAlert(); alert.messageText = "App Panel arrangement could not be saved"
-                alert.informativeText = error.localizedDescription; alert.addButton(withTitle: "Keep App Open")
-                alert.runModal(); terminating = false; controller.shelf.start()
+                _ = await AppDialogController.run(AppDialog(title:"App Panel arrangement could not be saved",message:error.localizedDescription,
+                    actions:[.init(id:0,title:"Keep App Open")]))
+                terminating = false; controller.shelf.start()
                 controller.resumeOpeningInputs()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
@@ -91,13 +92,18 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
 NSImageView.defaultPreferredImageDynamicRange = .standard
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let menuBar = NSMenu(), editRoot = NSMenuItem(title: "Edit",action: nil,keyEquivalent: "")
-let editMenu = NSMenu(title: "Edit")
-for (title,selector,key) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
-    editMenu.addItem(NSMenuItem(title: title,action: NSSelectorFromString(selector),keyEquivalent: key))
+// SwiftUI owns the status icon, menu content and accessibility. The delegate
+// continues to own all existing windows, services and asynchronous shutdown.
+struct TaskbarApplication: App {
+    @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
+    var body: some Scene {
+        MenuBarExtra {
+            if let controller = delegate.controller { AppMenuContent(menu:controller.statusMenu()) }
+        } label: {
+            Label("Mac Taskbar",systemImage:"rectangle.bottomthird.inset.filled")
+                .accessibilityIdentifier("taskbar-status-menu")
+        }.menuBarExtraStyle(.menu)
+            .commands { TextEditingCommands() }
+    }
 }
-editRoot.submenu = editMenu; menuBar.addItem(editRoot); app.mainMenu = menuBar
-MainActor.assumeIsolated {
-    let delegate = ApplicationDelegate(); app.delegate = delegate
-    withExtendedLifetime((delegate,instanceLock)) { app.run() }
-}
+withExtendedLifetime(instanceLock) { TaskbarApplication.main() }

@@ -116,10 +116,10 @@ final class ShelfFirstDisplayTests: XCTestCase {
                 if style.usesLiquidGlass {
                     let search = try XCTUnwrap(p.canvas?.search)
                     XCTAssertFalse(panel.firstResponder === search)
-                    if let editor = search.currentEditor() { XCTAssertFalse(panel.firstResponder === editor) }
+                    if let editor = search.activeEditor { XCTAssertFalse(panel.firstResponder === editor) }
                 }
                 try await waitForRest(p)
-                XCTAssertNotNil(p.canvas?.search.currentEditor())
+                XCTAssertNotNil(p.canvas?.search.activeEditor)
                 XCTAssertTrue(p.trackGesture(.init(token:token+1,direction:.outward,ownsGesture:true,amount:1,velocity:8,phase:.ended),at:anchor,on:screen,style:style))
                 try await waitForRest(p)
                 XCTAssertFalse(panel.isVisible)
@@ -145,7 +145,7 @@ final class ShelfFirstDisplayTests: XCTestCase {
         }
         XCTAssertEqual(p.panel?.isKeyWindow,style.usesLiquidGlass)
         try await waitForRest(p)
-        XCTAssertNotNil(p.canvas?.search.currentEditor())
+        XCTAssertNotNil(p.canvas?.search.activeEditor)
         try await p.stop()
     }
 

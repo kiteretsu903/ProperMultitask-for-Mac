@@ -21,7 +21,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         canvas.project((0..<8).map { ShelfTileContent(id:"a\($0)",name:"A",detail:"",folder:false,available:true) },scope:nil,title:"",searching:false,selection:nil)
-        let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:4,section:0))).frame
+        let frame = try XCTUnwrap(canvas.pageLayout.frame(at:4))
         let tile = ShelfTile(frame:frame); tile.content = canvas.items[4]
         let art = tile.visibleArtworkFrame.offsetBy(dx:frame.minX,dy:frame.minY)
         let edge = NSPoint(x:frame.maxX-3,y:art.midY)
@@ -49,7 +49,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         canvas.project((0..<80).map { ShelfTileContent(id:"a\($0)",name:"A",detail:"",folder:false,available:true) },scope:nil,title:"",searching:false,selection:nil)
-        let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:1,section:0))).frame
+        let frame = try XCTUnwrap(canvas.pageLayout.frame(at:1))
         let p = NSPoint(x:frame.midX,y:frame.midY)
         var commits = 0
         canvas.commitDrop = { _,_,_,_ in commits += 1; return true }
@@ -71,7 +71,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         XCTAssertEqual(offscreenTile.alphaValue,1,"Reordering must never create dimmed ghost tiles")
         canvas.clearDrop()
         XCTAssertEqual(offscreenTile.alphaValue,1,"Even recycled or detached dimmed tiles must be restored")
-        XCTAssertTrue(canvas.collection.visibleItems().allSatisfy { $0.view.alphaValue == 1 })
+        XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { $0.alphaValue == 1 })
         offscreenTile.alphaValue = 0.18; offscreenTile.folderTarget = true
         offscreenTile.configure(canvas.items[0],canvas:canvas)
         XCTAssertEqual(offscreenTile.alphaValue,1); XCTAssertFalse(offscreenTile.folderTarget)
@@ -79,7 +79,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         canvas.project([app,ShelfTileContent(id:"folder:f",name:"F",detail:"",folder:true,available:true)],scope:nil,title:"",searching:false,selection:nil)
         canvas.setOffset(0)
         canvas.dragSourceIsFolder = { _ in true }
-        let target = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        let target = try XCTUnwrap(canvas.pageLayout.frame(at:0))
         let center = NSPoint(x:target.midX,y:target.midY)
         _ = canvas.updateDrop(source:"folder:f",point:center,time:3)
         _ = canvas.updateDrop(source:"folder:f",point:center,time:4)
@@ -107,7 +107,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         let canvas = try XCTUnwrap(portal.canvas)
         func center(_ id: String) throws -> NSPoint {
             let i = try XCTUnwrap(canvas.items.firstIndex(where:{$0.id == id}))
-            let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))).frame
+            let frame = try XCTUnwrap(canvas.pageLayout.frame(at:i))
             return NSPoint(x:frame.midX,y:frame.midY)
         }
         func start(_ id: String) throws -> ShelfNativeDragSource {
@@ -116,16 +116,16 @@ final class ShelfDragTransactionTests: XCTestCase {
         }
         func hoverDrop(_ source:String,_ target:String) throws {
             let native = try start(source), p = try center(target)
-            let oldCollection = canvas.collection
+            let oldCollection = canvas.content
             _ = canvas.updateDrop(source:source,point:p,time:1)
             _ = canvas.updateDrop(source:source,point:p,time:1.5)
             XCTAssertEqual(canvas.dropFolderTarget,target)
             XCTAssertTrue(canvas.commitPreparedDrop(source:source))
-            XCTAssertTrue(canvas.collection === oldCollection,"Do not replace native source before drag-ended")
+            XCTAssertTrue(canvas.content === oldCollection,"Do not replace native source before drag-ended")
             XCTAssertFalse(canvas.commitPreparedDrop(source:source),"One release commits once")
             native.finished()
             XCTAssertFalse(canvas.draggingProjection)
-            XCTAssertTrue(canvas.collection.visibleItems().allSatisfy{$0.view.alphaValue == 1})
+            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy{$0.alphaValue == 1})
         }
         try hoverDrop(ids[0],ids[1])
         let folder = try XCTUnwrap(canvas.items.first(where:{$0.folder})?.id)
@@ -138,32 +138,32 @@ final class ShelfDragTransactionTests: XCTestCase {
         canvas.activate?(folder); try await Task.sleep(nanoseconds:450_000_000)
         XCTAssertEqual(canvas.scope,folder)
         let reorder = try start(ids[0])
-        let end = NSPoint(x:canvas.pageLayout.width-45,y:canvas.pageLayout.height-20)
+        let end = NSPoint(x:canvas.pageLayout.geometry.width-45,y:canvas.pageLayout.geometry.height-20)
         _ = canvas.updateDrop(source:ids[0],point:end,time:3)
         _ = canvas.updateDrop(source:ids[0],point:end,time:3.21)
         XCTAssertTrue(canvas.commitPreparedDrop(source:ids[0])); reorder.finished()
         let extract = try start(ids[0]); canvas.dragBack()
         XCTAssertNil(canvas.scope)
         let extractionIndex = try XCTUnwrap(canvas.items.firstIndex(where:{$0.id == ids[4]}))
-        let extractionPosition = canvas.pageLayout.grid.placements[extractionIndex].position
-        let extractionFrame = canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:extractionIndex,section:0))!.frame
+        let extractionPosition = canvas.pageLayout.geometry.grid.placements[extractionIndex].position
+        let extractionFrame = canvas.pageLayout.frame(at:extractionIndex)!
         let extractionPoint = NSPoint(x:extractionFrame.minX+2,y:extractionFrame.midY)
         _ = canvas.updateDrop(source:ids[0],point:extractionPoint,time:4)
         _ = canvas.updateDrop(source:ids[0],point:extractionPoint,time:4.21)
         XCTAssertTrue(canvas.commitPreparedDrop(source:ids[0])); extract.finished()
         let extractedIndex = try XCTUnwrap(canvas.items.firstIndex(where:{$0.id == ids[0]}))
-        XCTAssertEqual(canvas.pageLayout.grid.placements[extractedIndex].position,extractionPosition)
+        XCTAssertEqual(canvas.pageLayout.geometry.grid.placements[extractedIndex].position,extractionPosition)
         // Repeated moves and cancels exercise cell reuse and opacity restoration.
         for n in 0..<3 {
             let native = try start(ids[4])
             let i = canvas.items.firstIndex(where:{$0.id == ids[5+n%6]})!
-            let frame = canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))!.frame
+            let frame = canvas.pageLayout.frame(at:i)!
             let edge = NSPoint(x:frame.maxX-2,y:frame.midY)
             _ = canvas.updateDrop(source:ids[4],point:edge,time:Double(n+10))
             _ = canvas.updateDrop(source:ids[4],point:edge,time:Double(n+10)+0.21)
             if n%3 != 0 { XCTAssertTrue(canvas.commitPreparedDrop(source:ids[4])) }
             native.finished()
-            XCTAssertTrue(canvas.collection.visibleItems().allSatisfy{$0.view.alphaValue == 1})
+            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy{$0.alphaValue == 1})
         }
         await portal.drainSaves()
         let saved = try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:file))

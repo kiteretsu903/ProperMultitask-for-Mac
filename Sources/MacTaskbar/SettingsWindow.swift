@@ -37,17 +37,10 @@ enum SettingsPage: String, CaseIterable {
     }
 }
 
-@MainActor final class SettingsTabs: NSTabViewController {
-    var didSelectPage: (() -> Void)?
-    override var selectedTabViewItemIndex: Int {
-        didSet { if selectedTabViewItemIndex >= 0 { didSelectPage?() } }
-    }
-}
-
 @MainActor final class SettingsWindow: NSObject, NSWindowDelegate {
     weak var controller: TaskbarController?
     let window: NSWindow
-    let tabs = SettingsTabs()
+    let navigation = SettingsNavigation()
     let model: SettingsPanelModel
     private var presentingRectangleRestart = false
     private var openingRectangleGap: RectangleGapValue?
@@ -57,7 +50,7 @@ enum SettingsPage: String, CaseIterable {
     private var sizedPage: SettingsPage?
     private var resizingPage = false
     private(set) var categoryManager: ShelfCategoryManagerWindow?
-    var selectedPage: SettingsPage { SettingsPage.allCases[tabs.selectedTabViewItemIndex] }
+    var selectedPage: SettingsPage { navigation.page }
     init(controller: TaskbarController) {
         self.controller = controller
         model = SettingsPanelModel(settings:controller.settings,controller:controller)
@@ -66,24 +59,19 @@ enum SettingsPage: String, CaseIterable {
                           styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         super.init()
         model.owner = self
-        tabs.tabStyle = .toolbar
-        tabs.canPropagateSelectedChildViewControllerTitle = true
-        for page in SettingsPage.allCases {
-            let host = NSHostingController(rootView:SettingsPageView(model:model,page:page))
-            host.title = page.title
-            host.preferredContentSize = NSSize(width:580,height:page.contentHeight)
-            let item = NSTabViewItem(viewController:host)
-            item.identifier = page.rawValue; item.label = page.title
-            item.image = NSImage(systemSymbolName:page.symbol,accessibilityDescription:page.title)
-            tabs.addTabViewItem(item)
-        }
-        window.contentViewController = tabs
-        window.toolbarStyle = .preference
+        let host = NSHostingController(rootView:SettingsRootView(model:model,navigation:navigation))
+        host.sizingOptions = []
+        window.contentViewController = host
         window.title = SettingsPage.general.title
         window.delegate = self; window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width:540,height:220)
         window.setContentSize(NSSize(width:580,height:height)); window.center()
-        tabs.didSelectPage = { [weak self] in self?.resizeForPage() }
+        navigation.changed = { [weak self] in
+            guard let self else { return }
+            if self.window.firstResponder is ShelfShortcutRecordingControl { self.window.makeFirstResponder(nil) }
+            self.resizeForPage()
+        }
+        navigation.answer = { [weak self] prompt,accepted in self?.answer(prompt,accepted:accepted) }
         resizeForPage()
         updateStatus()
     }
@@ -110,7 +98,6 @@ enum SettingsPage: String, CaseIterable {
         let chrome = window.frame.height-window.contentLayoutRect.height
         let size = NSSize(width:max(540,requested.width),height:max(220,min(requested.height,visible.height-chrome-24)))
         resizingPage = true
-        tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController?.preferredContentSize = size
         window.setContentSize(size)
         var frame = window.frame
         frame.origin.y = min(visible.maxY,top)-frame.height
@@ -134,31 +121,40 @@ enum SettingsPage: String, CaseIterable {
                 }
             }
         }
-        if let page { tabs.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of:page)! }
+        if let page { navigation.select(page) }
         updateStatus(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
     }
     func updateStatus() {
         model.refresh()
-        if tabs.selectedTabViewItemIndex >= 0 {
-            setExpansionHeight(page:.launchpad,key:"custom-categories",height:model.customCategories ? 135 : 0)
-        }
+        setExpansionHeight(page:.launchpad,key:"custom-categories",height:model.customCategories ? 135 : 0)
     }
     func showCategoryManager(selecting group: String? = nil) {
-        guard model.categoryControlsReady, window.attachedSheet == nil else { return }
+        guard model.categoryControlsReady, window.attachedSheet == nil,
+              navigation.prompt == nil, !presentingRectangleRestart else { return }
         controller?.shelf.refreshCategoryCatalogue()
         if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model:model) }
         categoryManager?.show(parent:window,selecting:group)
     }
     func confirmCategoryReset() {
-        guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = "Reset custom groups?"
-        alert.informativeText = "Added groups, renamed groups and manual app assignments will be replaced with the current app categories. Custom mode and the new app setting will be kept."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle:"Cancel"); alert.addButton(withTitle:"Reset Groups")
-        alert.beginSheetModal(for:window) { [weak self] response in
-            guard response == .alertSecondButtonReturn else { return }
-            Task { @MainActor [weak self] in self?.model.changeCategories(.reset) }
+        guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil,
+              navigation.prompt == nil, !presentingRectangleRestart else { return }
+        navigation.prompt = .resetCategories
+    }
+    private func answer(_ prompt:SettingsPrompt,accepted:Bool) {
+        navigation.prompt = nil
+        switch prompt {
+        case .resetCategories:
+            if accepted { model.changeCategories(.reset) }
+        case .restartRectangle(let closeAfter):
+            guard let controller else { presentingRectangleRestart = false; return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.presentingRectangleRestart = false; self.updateStatus() }
+                if accepted {
+                    guard await controller.rectangle.restart(controller) else { return }
+                }
+                if closeAfter { self.window.orderOut(nil) }
+            }
         }
     }
     @objc func openAX() {
@@ -178,7 +174,7 @@ enum SettingsPage: String, CaseIterable {
         confirmRectangleRestart(closeAfter: false)
     }
     private func confirmRectangleRestart(closeAfter: Bool) {
-        guard !presentingRectangleRestart, window.attachedSheet == nil,
+        guard !presentingRectangleRestart, window.attachedSheet == nil, navigation.prompt == nil,
               let c = controller, !c.rectangle.restarting else { return }
         presentingRectangleRestart = true
         Task { [weak self] in
@@ -196,21 +192,7 @@ enum SettingsPage: String, CaseIterable {
                 if closeAfter { self.window.orderOut(nil) }
                 return
             }
-            let alert = NSAlert()
-            alert.messageText = "Restart Rectangle to apply the gap?"
-            alert.informativeText = "Your updated gap is saved. Restart Rectangle to use it for new window arrangements."
-            alert.addButton(withTitle: "Restart Rectangle")
-            alert.addButton(withTitle: closeAfter ? "Later" : "Cancel")
-            alert.beginSheetModal(for: self.window) { [weak self] response in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    defer { self.presentingRectangleRestart = false; self.updateStatus() }
-                    if response == .alertFirstButtonReturn {
-                        guard await c.rectangle.restart(c) else { return }
-                    }
-                    if closeAfter { self.window.orderOut(nil) }
-                }
-            }
+            navigation.prompt = .restartRectangle(closeAfter:closeAfter)
         }
     }
     static func shouldPromptForRectangleRestart(opening: RectangleGapValue?, current: RectangleGapValue?) -> Bool {

@@ -104,7 +104,7 @@ final class ShelfGestureDisplayTests: XCTestCase {
             XCTAssertEqual(panel.frame,openingFrame,"Pointer and preference changes apply to the next opening")
             pose(1,.inward,.ended)
             try await Task.sleep(for:.milliseconds(450))
-            XCTAssertTrue(controller.shelf.canvas?.search.currentEditor() != nil)
+            XCTAssertTrue(controller.shelf.canvas?.search.activeEditor != nil)
             pose(2,.outward,.ended)
             try await waitUntilUnoccupied()
             XCTAssertFalse(controller.shelf.intent.wantsVisible)
@@ -116,7 +116,7 @@ final class ShelfGestureDisplayTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(450))
             let mainPanel = try XCTUnwrap(controller.shelf.panel)
             XCTAssertTrue(primary.screen.frame.contains(NSPoint(x:mainPanel.frame.midX,y:mainPanel.frame.midY)))
-            XCTAssertTrue(controller.shelf.canvas?.search.currentEditor() != nil)
+            XCTAssertTrue(controller.shelf.canvas?.search.activeEditor != nil)
             controller.settings.shelfGestureDisplay = .pointer
             controller.shelf.dismiss(.escape)
             XCTAssertTrue(controller.shelf.occupied)

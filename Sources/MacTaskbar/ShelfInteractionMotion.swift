@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// All autonomous feedback shares an interruptible compositor curve. Pointer
 /// positions themselves are set without animation, so the drag never trails.
@@ -25,205 +26,122 @@ import AppKit
     }
 }
 
-/// Artwork is separate from its caption and keyboard focus. Each preview has
-/// its own layer, so pressing an app inside a large folder affects only that app.
+/// Shared SwiftUI page presentation and explicit local motion values. Macro
+/// playback owns public page carriers; framework child layers remain private.
 @MainActor final class ShelfTileVisual {
-    let root = CALayer()
-    let plate = CAShapeLayer()
-    private(set) var icons: [CALayer] = []
-    private var shades: [CALayer] = []
-    private var frames: [CGRect] = []
-    private var folder = false
-    private var small = false
-    private var art = CGRect.zero
-    init() { root.addSublayer(plate); root.masksToBounds = false }
-    private struct PreviewLayer { let icon: CALayer; let shade: CALayer }
-    private var categoryIdentity: String?
-    private var iconIDs: [String] = []
-    private var retired: [String:PreviewLayer] = [:]
+    let state = ShelfTileFaceState()
+    let motion = ShelfTileMotionState()
     private var retireWork: DispatchWorkItem?
-    private var overflowCenter = CGPoint.zero
+    var face: ShelfTileFace? { state.face }
+    var previews: [ShelfPreview] { face?.previews ?? [] }
+    private(set) var plateOutline = CGPath(rect:.zero,transform:nil)
+    private(set) var plateFillColor = NSColor.clear.cgColor
+    private(set) var plateStrokeColor = NSColor.clear.cgColor
+    var normalPlateVisible: Bool { face.map { $0.plateVisible && !$0.glass } ?? false }
     static let previewDuration: Double = 0.30
-    private func movePreview(_ layer: CALayer, position: CGPoint, size: CGSize, opacity: Float) {
-        let move = CABasicAnimation(keyPath:"position"); move.fromValue = NSValue(point:position); move.toValue = NSValue(point:layer.position)
-        let resize = CABasicAnimation(keyPath:"bounds.size"); resize.fromValue = NSValue(size:size); resize.toValue = NSValue(size:layer.bounds.size)
-        let fade = CABasicAnimation(keyPath:"opacity"); fade.fromValue = opacity; fade.toValue = layer.opacity
-        let group = CAAnimationGroup(); group.animations = ShelfInteractionMotion.reduced ? [fade] : [move,resize,fade]
-        group.duration = ShelfInteractionMotion.reduced ? 0.10 : Self.previewDuration
-        group.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
-        layer.add(group,forKey:"shelf-category-preview")
-    }
-    func configure(tile: ShelfTile, animatePreviewLayout: Bool = false) {
+    func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
+    func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }
+    func setOpacity(_ opacity:Double, animated:Bool = false) { motion.setOpacity(opacity,animated:animated) }
+    func setArtworkHidden(_ hidden:Bool) { motion.update { $0.artworkHidden = hidden } }
+    func setEditing(_ editing:Bool, animated:Bool = true) { motion.setEditing(editing,animated:animated) }
+    func feedback(tile:ShelfTile, animated:Bool = true) { update(tile:tile,animated:animated) }
+    private func update(tile:ShelfTile, animated:Bool = true, animateLayout:Bool = false) {
         guard let item = tile.content else { return }
-        let reuse = item.category && categoryIdentity == item.id
-        let animate = reuse && animatePreviewLayout
-        let previous = reuse ? Dictionary(uniqueKeysWithValues:icons.indices.map { (iconIDs[$0],PreviewLayer(icon:icons[$0],shade:shades[$0])) }) : [:]
-        let oldOverflow = overflowCenter
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        root.frame = tile.bounds; root.isHidden = item.presentation == .letterHeader || item.presentation == .letterChoice; folder = item.folder; small = item.size == .small; art = tile.artworkFrame
-        plate.path = tile.folderOutline(in:tile.visibleArtworkFrame).copy()
-        let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        plate.fillColor = (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? NSColor.controlBackgroundColor : NSColor.white.withAlphaComponent(dark ? 0.16 : 0.43)).cgColor
-        plate.strokeColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.28).cgColor; plate.lineWidth = 0.5
-        tile.updateFolderMaterial()
-        plate.opacity = folder && tile.canvas?.rendersLiquidGlass != true ? 1 : 0
-        if !reuse {
+        motion.configureIdentity(item.id)
+        let value = ShelfTileFace(item:item,size:tile.bounds.size,pressed:tile.pressed,pressedID:tile.pressedID,
+                                  folderTarget:tile.folderTarget,concealedPreview:item.folder ? tile.canvas?.dragLiftID : nil,
+                                  focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.morphArtworkHidden,
+                                  glass:tile.canvas?.rendersLiquidGlass == true,reduced:ShelfInteractionMotion.reduced)
+        plateOutline = tile.folderOutline(in:tile.visibleArtworkFrame)
+        tile.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+            let style = ShelfFolderPlateStyle(dark:dark)
+            plateFillColor = style.fill.cgColor; plateStrokeColor = style.stroke.cgColor
+        }
+        present(value,animateLayout:animateLayout,animated:animated)
+    }
+    func present(_ presentation:ShelfTileFace, animateLayout:Bool, animated:Bool = true) {
+        let changedIdentity = state.face?.item.id != presentation.item.id
+        var value = presentation
+        if let previous = state.face, previous.item.id == value.item.id {
+            let ids = Set(value.previews.map(\.id))
+            value.insertionOrigin = previous.insertionOrigin
+            value.retiredPreviews = previous.retiredPreviews.filter { !ids.contains($0.id) }
+            if animateLayout {
+                let source = previous.geometry.previewFrame(previous.item.size.previewCapacity-1)
+                let target = value.geometry.previewFrame(value.item.size.previewCapacity-1)
+                value.insertionOrigin = CGPoint(x:source.midX,y:source.midY)
+                value.retiredPreviews = previous.displayedPreviews.filter { !ids.contains($0.id) }.map { preview in
+                    var retired = preview; retired.retiring = true
+                    if !value.reduced {
+                        let scale: CGFloat = preview.retiring ? 1 : 0.55
+                        retired = ShelfPreview(id:preview.id,image:preview.image,
+                            frame:CGRect(x:target.midX-preview.frame.width*scale/2,y:target.midY-preview.frame.height*scale/2,
+                                         width:preview.frame.width*scale,height:preview.frame.height*scale),
+                            target:preview.target,entrance:preview.entrance,retiring:true)
+                    }
+                    return retired
+                }
+            }
+        }
+        motion.setFolderScale(Double(value.folderScale),animated:animated && !value.reduced && !changedIdentity)
+        guard state.face?.matches(value) != true else { return }
+        var transaction = Transaction()
+        if animateLayout { transaction.animation = .timingCurve(0.2,0.8,0.2,1,duration:value.reduced ? 0.10 : Self.previewDuration) }
+        transaction.disablesAnimations = !animated
+        withTransaction(transaction) { state.face = value }
+        if animateLayout || changedIdentity {
             retireWork?.cancel(); retireWork = nil
-            icons.forEach { $0.removeFromSuperlayer() }; retired.values.forEach { $0.icon.removeFromSuperlayer() }; retired.removeAll()
-        }
-        icons = []; shades = []; frames = []; iconIDs = []
-        categoryIdentity = item.category ? item.id : nil
-        let overflow = tile.previewFrame(max(0,item.size.rawValue*item.size.rawValue-1))
-        overflowCenter = CGPoint(x:overflow.midX,y:overflow.midY)
-        let count = item.folder ? min(item.artwork.count,item.size == .small ? 9 : item.size.rawValue*item.size.rawValue+3) : 1
-        for i in 0..<count {
-            let id = item.previewIDs.indices.contains(i) ? item.previewIDs[i] : "slot:\(i)"
-            let existing = previous[id] ?? retired.removeValue(forKey:id)
-            let icon = existing?.icon ?? CALayer(), shade = existing?.shade ?? CALayer()
-            let displayed = icon.presentation()
-            let startPosition = displayed?.position ?? icon.position, startSize = displayed?.bounds.size ?? icon.bounds.size
-            let startOpacity = displayed?.opacity ?? icon.opacity
-            let image = item.artwork.indices.contains(i) ? item.artwork[i] : ShelfTileContent.placeholder
-            let body: CGRect
-            if !folder { body = art }
-            else {
-                let direct = item.directPreviewCount
-                let rect = small || i < direct ? tile.previewFrame(i) : tile.entrancePreviewFrame(i-direct)
-                body = rect.insetBy(dx:-rect.width*ShelfIconGeometry.outsetFraction,dy:-rect.height*ShelfIconGeometry.outsetFraction)
-            }
-            icon.frame = body; icon.contents = image; icon.contentsGravity = .resizeAspect
-            icon.backgroundColor = image === ShelfTileContent.placeholder ? NSColor.quaternaryLabelColor.cgColor : nil
-            icon.cornerRadius = image === ShelfTileContent.placeholder ? min(body.width,body.height)*0.2 : 0
-            icon.opacity = item.available || folder ? 1 : 0.45
-            shade.frame = icon.bounds; shade.backgroundColor = NSColor.black.cgColor; shade.opacity = 0
-            let mask = shade.mask ?? CALayer()
-            mask.frame = shade.bounds; mask.contents = image; mask.contentsGravity = .resizeAspect
-            shade.mask = mask; if shade.superlayer == nil { icon.addSublayer(shade) }; root.addSublayer(icon)
-            icons.append(icon); shades.append(shade); frames.append(body); iconIDs.append(id)
-            if animate {
-                movePreview(icon,position:existing == nil ? oldOverflow : startPosition,
-                            size:existing == nil ? CGSize(width:body.width*0.55,height:body.height*0.55) : startSize,
-                            opacity:existing == nil ? 0 : startOpacity)
+            if !value.retiredPreviews.isEmpty {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, var face = self.state.face else { return }
+                    face.retiredPreviews = []
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { self.state.face = face }
+                    self.retireWork = nil
+                }
+                retireWork = work
+                DispatchQueue.main.asyncAfter(deadline:.now()+(value.reduced ? 0.10 : Self.previewDuration)+0.05,execute:work)
             }
         }
-        for (id,preview) in previous where !iconIDs.contains(id) {
-            if animate {
-                let layer = preview.icon, displayed = layer.presentation()
-                let position = displayed?.position ?? layer.position, size = displayed?.bounds.size ?? layer.bounds.size
-                let opacity = displayed?.opacity ?? layer.opacity
-                layer.position = overflowCenter; layer.bounds.size = CGSize(width:size.width*0.55,height:size.height*0.55); layer.opacity = 0
-                movePreview(layer,position:position,size:size,opacity:opacity); retired[id] = preview
-            } else { preview.icon.removeFromSuperlayer() }
-        }
-        if !retired.isEmpty {
-            retireWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.retired.values.forEach { $0.icon.removeFromSuperlayer() }; self.retired.removeAll(); self.retireWork = nil
-            }
-            retireWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+Self.previewDuration+0.05,execute:work)
-        }
-        if folder && !small && !item.category && item.artwork.count <= item.size.rawValue*item.size.rawValue-1 {
-            let icon = CALayer(), rect = tile.previewFrame(item.size.rawValue*item.size.rawValue-1)
-            icon.frame = rect.insetBy(dx:rect.width*0.28,dy:rect.height*0.28)
-            icon.contents = NSImage(systemSymbolName:"square.grid.2x2.fill",accessibilityDescription:nil)?.withSymbolConfiguration(.init(paletteColors:[dark ? NSColor.white.withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.7)]))
-            root.addSublayer(icon); icons.append(icon); shades.append(CALayer()); frames.append(icon.frame); iconIDs.append("entrance")
-        }
-        CATransaction.commit()
     }
-    func feedback(tile: ShelfTile, animated: Bool = true) {
-        guard let item = tile.content else { return }
-        let merge = tile.folderTarget && !folder
-        tile.updateFolderMaterial()
-        ShelfInteractionMotion.set(plate,"opacity",(folder || merge) && tile.canvas?.rendersLiquidGlass != true ? Float(1) : Float(0),animated:animated)
-        for i in icons.indices {
-            let selected: Bool
-            if !folder { selected = tile.pressed }
-            else if small { selected = tile.pressed && tile.pressedID == item.id }
-            else {
-                let direct = item.directPreviewCount
-                selected = tile.pressed && (i < direct ? (item.previewIDs.indices.contains(i) && item.previewIDs[i] == tile.pressedID) : tile.pressedID == item.id)
-            }
-            var scale: CGFloat = selected && !ShelfInteractionMotion.reduced ? 0.96 : 1
-            var x: CGFloat = 0, y: CGFloat = 0
-            if merge, !ShelfInteractionMotion.reduced {
-                let body = tile.visibleArtworkFrame
-                let size = body.width*(1-2*0.15-2*0.07)/3
-                let center = CGPoint(x:body.minX+body.width*0.15+size/2,y:body.minY+body.height*0.15+size/2)
-                scale = size/(frames[i].width*ShelfIconGeometry.bodyFraction)
-                x = center.x-frames[i].midX; y = center.y-frames[i].midY
-            }
-            let hidden = folder && item.previewIDs.indices.contains(i) && item.previewIDs[i] == tile.canvas?.dragLiftID
-            ShelfInteractionMotion.set(icons[i],"opacity",Float(hidden ? 0 : (item.available || folder ? 1 : 0.45)),animated:false)
-            ShelfInteractionMotion.set(icons[i],"transform",ShelfInteractionMotion.transform(x:x,y:y,scale:scale),duration:selected ? 0.09 : 0.22,animated:animated)
-            ShelfInteractionMotion.set(shades[i],"opacity",Float(selected ? 0.16 : 0),duration:0.10,animated:animated)
-        }
-        let scale: CGFloat = folder && tile.folderTarget && !ShelfInteractionMotion.reduced ? 1.035 : 1
-        ShelfInteractionMotion.set(root,"transform",ShelfInteractionMotion.transform(scale:scale),animated:animated)
+    func artworkImage(scale:CGFloat, appearance:NSAppearance) -> CGImage? {
+        guard let face else { return nil }
+        let renderer = ImageRenderer(content:ShelfTileArtworkContent(face:face,dragSurrogate:true)
+            .environment(\.colorScheme,appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? .dark : .light))
+        renderer.scale = scale
+        let rect = face.geometry.artworkFrame
+        return renderer.cgImage?.cropping(to:CGRect(x:rect.minX*scale,y:rect.minY*scale,width:rect.width*scale,height:rect.height*scale))
     }
 }
 
-/// A slow-changing, periodic envelope avoids a rigid alternating metronome.
-/// The compositor plays the track; no per-frame main-thread timer is needed.
+/// The same seeded periodic envelope feeds the shared SwiftUI page planes.
+/// It is prepared on state changes, never by a per-frame catalogue/layout pass.
 @MainActor enum ShelfEditingMotion {
-    static let loopKey = "shelf-edit-jiggle"
-    static let transitionKey = "shelf-edit-settle"
-    static func track(id: String) -> CAAnimationGroup {
-        let seed = id.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
-        let phase = Double(seed % 997) / 997 * 2 * Double.pi
-        let duration = 3.1 + Double((seed >> 10) % 101) / 160
-        let amplitude = 0.0225 + Double((seed >> 18) % 101) / 16_667
-        let count = 120
-        var rotations = [Double](), xs = [Double](), ys = [Double]()
-        for i in 0...count {
-            let t = Double(i) / Double(count) * 2 * Double.pi
-            let envelope = 0.8 + 0.2 * sin(t + phase)
-            rotations.append(amplitude * envelope * (sin(9*t + phase) + 0.13*sin(17*t - phase)))
-            xs.append(0.33 * sin(7*t + phase))
-            ys.append(0.24 * sin(11*t - phase))
+    struct Pose: Sendable, Equatable {
+        var rotation:Double; var x:Double; var y:Double
+        static let zero = Pose(rotation:0,x:0,y:0)
+        func interpolated(to target:Self, progress:Double) -> Self {
+            Pose(rotation:rotation+(target.rotation-rotation)*progress,x:x+(target.x-x)*progress,y:y+(target.y-y)*progress)
         }
-        func motion(_ key: String, _ values: [Double]) -> CAKeyframeAnimation {
-            let animation = CAKeyframeAnimation(keyPath: key)
-            animation.values = values; animation.calculationMode = .linear; animation.duration = duration
-            return animation
-        }
-        let group = CAAnimationGroup()
-        group.animations = [motion("transform.rotation.z",rotations),motion("transform.translation.x",xs),motion("transform.translation.y",ys)]
-        group.duration = duration; group.repeatCount = .infinity
-        return group
     }
-    static func update(_ layer: CALayer, id: String, active: Bool, reduced: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, animated: Bool = true) {
-        if active && !reduced {
-            guard layer.animation(forKey:loopKey)?.value(forKey:"shelfIdentity") as? String != id else { return }
-            let group = track(id:id)
-            group.setValue(id,forKey:"shelfIdentity")
-            let current = layer.presentation()?.transform ?? layer.transform
-            layer.removeAnimation(forKey:transitionKey)
-            if animated, let tracks = group.animations as? [CAKeyframeAnimation] {
-                let angle = (tracks[0].values?.first as? Double) ?? 0
-                let x = (tracks[1].values?.first as? Double) ?? 0
-                let y = (tracks[2].values?.first as? Double) ?? 0
-                let start = CATransform3DRotate(CATransform3DMakeTranslation(x,y,0),angle,0,0,1)
-                let enter = CABasicAnimation(keyPath:"transform")
-                enter.fromValue = NSValue(caTransform3D:current); enter.toValue = NSValue(caTransform3D:start)
-                enter.duration = 0.14; enter.timingFunction = CAMediaTimingFunction(name:.easeOut)
-                layer.add(enter,forKey:transitionKey)
-                group.beginTime = layer.convertTime(CACurrentMediaTime(),from:nil) + enter.duration
-            }
-            layer.add(group,forKey:loopKey)
-        } else {
-            let looping = layer.animation(forKey:loopKey) != nil
-            let wasMoving = looping || layer.animation(forKey:transitionKey) != nil
-            guard wasMoving, looping || !animated || reduced else { return }
-            let current = layer.presentation()?.transform ?? layer.transform
-            layer.removeAnimation(forKey:loopKey); layer.removeAnimation(forKey:transitionKey)
-            CATransaction.begin(); CATransaction.setDisableActions(true); layer.transform = CATransform3DIdentity; CATransaction.commit()
-            if wasMoving && animated && !reduced {
-                let settle = CABasicAnimation(keyPath:"transform")
-                settle.fromValue = NSValue(caTransform3D:current); settle.toValue = NSValue(caTransform3D:CATransform3DIdentity)
-                settle.duration = 0.18; settle.timingFunction = CAMediaTimingFunction(name:.easeOut)
-                layer.add(settle,forKey:transitionKey)
-            }
+    struct Profile {
+        let samples: [Pose]
+        let duration: Double
+        var first: Pose { samples[0] }
+        var step: Double { duration/Double(samples.count-1) }
+    }
+    static func profile(id:String) -> Profile {
+        let seed = id.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
+        let phase = Double(seed % 997)/997*2*Double.pi
+        let duration = 3.1+Double((seed >> 10) % 101)/160
+        let amplitude = 0.0225+Double((seed >> 18) % 101)/16_667
+        let samples = (0...120).map { index -> Pose in
+            let t = Double(index)/120*2*Double.pi
+            let envelope = 0.8+0.2*sin(t+phase)
+            return Pose(rotation:amplitude*envelope*(sin(9*t+phase)+0.13*sin(17*t-phase)),
+                        x:0.33*sin(7*t+phase),y:0.24*sin(11*t-phase))
         }
+        return Profile(samples:samples,duration:duration)
     }
 }

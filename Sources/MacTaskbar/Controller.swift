@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TaskbarCore
 
 @MainActor final class TaskbarController {
@@ -74,7 +75,6 @@ import TaskbarCore
     private(set) var spaceRevision: UInt64 = 0
     private(set) var lastSpaceTransition: [String: Any] = [:]
     var notice = ""
-    var statusItem: NSStatusItem!
     var settingsWindow: SettingsWindow?
     var scanInFlight = false
     var refreshSchedule = RefreshSchedule()
@@ -198,7 +198,6 @@ import TaskbarCore
         }
         loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
-        createStatusItem()
         rebuildPanels()
         shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
         shelf.onGestureSettled = { [weak self] token in self?.globalGesture.completePresentation(token) }
@@ -781,21 +780,31 @@ import TaskbarCore
         writeStatus()
     }
     func reorder(_ source: TaskButton, on panel: BarPanel, at x: CGFloat, commit: Bool) -> CGFloat? {
-        guard let item = source.draggedItem, reorderDisplayID == panel.displayID,
+        guard let item = source.draggedItem else { return nil }
+        return reorder(item,on:panel,at:x,commit:commit) { group in
+            source.showGroupReorderPreview(group)
+            return source.reorderPreviewOffset()
+        }
+    }
+    /// UI adapters authenticate their native drag source before entering this
+    /// shared ordering transaction. Preview cannot mutate or save the order.
+    func reorder(_ item: LayoutItem, on panel: BarPanel, at x: CGFloat, commit: Bool,
+                 updateDragPreview: (Bool) -> NSPoint?) -> CGFloat? {
+        guard reorderDisplayID == panel.displayID,
               panel.targetPresented, !panel.isSliding else { return nil }
         let slots = panel.buttons.compactMap { button -> TaskbarOrderSlot? in
             guard let item = button.reorderItem else { return nil }
             return TaskbarOrderSlot(item: item,minX: button.frame.minX,maxX: button.frame.maxX)
         }
         guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: settings.groupItemsByApp) else { return nil }
-        source.showGroupReorderPreview(settings.groupItemsByApp && destination.target.app != item.app)
+        let dragOffset = updateDragPreview(settings.groupItemsByApp && destination.target.app != item.app)
         var updated = windowOrder
         guard updated.move(item,to: destination.target,groupByApp: settings.groupItemsByApp) else { return nil }
         if commit {
             var origins = Dictionary(uniqueKeysWithValues: panels.map { id,bar in
                 (id,Dictionary(uniqueKeysWithValues: bar.buttons.map { ($0.accessibilityIdentifier(),$0.frame) }))
             })
-            if let offset = source.reorderPreviewOffset() {
+            if let offset = dragOffset {
                 let movingApp = settings.groupItemsByApp && destination.target.app != item.app
                 for button in panel.buttons {
                     guard let member = button.reorderItem, member.app == item.app,
@@ -822,7 +831,7 @@ import TaskbarCore
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
         }
         p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
-        p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? NSMenu() }
+        p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? AppMenu() }
         p.shelfButton.clicked = { [weak self,weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
@@ -1046,7 +1055,7 @@ import TaskbarCore
                 self.preview.hide(); self.activate(target)
             } : nil
             b.context = { [weak self,weak b] in
-                guard let self, let b else { return NSMenu() }
+                guard let self, let b else { return AppMenu() }
                 self.suppressPreviewUntilPointerLeaves(button:b,displayID:display.geometry.id,animated:false)
                 return self.contextMenu(window)
             }
@@ -1081,12 +1090,8 @@ import TaskbarCore
             for button in aligned { button.frame.origin.x += offset }
         }
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
-        (panel.buttons + [panel.shelfButton]).forEach { $0.applyStyle(style) }
-        if canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive {
-            for button in panel.buttons {
-                if let old = previousPositions[button.accessibilityIdentifier()] { button.animateCapsuleWidth(from:old.target.width) }
-            }
-        }
+        let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
+        (panel.buttons + [panel.shelfButton]).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         DesktopTimingTrace.record("layout.ready",panel: panel,revision: spaceRevision)
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
@@ -1597,42 +1602,37 @@ import TaskbarCore
             "backgroundBlur":settings.liquidGlassEnabled ? "systemGlass" : "hudWindow"]
         statusWriter.submit(json,to: stateDirectory.appendingPathComponent("status.json"))
     }
-    func createStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.bottomthird.inset.filled",accessibilityDescription: "Mac Taskbar")
-        let menu = NSMenu()
-        menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings() })
-        menu.addItem(.separator())
-        menu.addItem(actionItem("Quit Mac Taskbar") { NSApp.terminate(nil) })
-        statusItem.menu = menu
+    func statusMenu() -> AppMenu {
+        var menu = AppMenu()
+        menu.command("Settings…") { [weak self] in self?.showSettings() }
+        menu.divider()
+        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+        return menu
     }
-    func taskbarContextMenu() -> NSMenu? {
+    func taskbarContextMenu() -> AppMenu? {
         guard !settings.floatingCapsules else { return nil }
-        let menu = NSMenu()
-        let toggle = actionItem("Auto-hide outside fullscreen") { [weak self] in
-            guard let self else { return }; self.settings.autoHideTaskbar.toggle()
+        var menu = AppMenu()
+        menu.command("Auto-hide outside fullscreen",checked:settings.autoHideTaskbar) { [weak self] in
+            self?.settings.autoHideTaskbar.toggle()
         }
-        toggle.state = settings.autoHideTaskbar ? .on : .off
-        menu.addItem(toggle)
-        menu.addItem(.separator())
-        menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings() })
+        menu.divider()
+        menu.command("Settings…") { [weak self] in self?.showSettings() }
         return menu
     }
-    private func appsContextMenu() -> NSMenu {
-        cancelPreviewHover()
-        preview.hide(animated:false)
-        let menu = NSMenu()
-        menu.addItem(actionItem("Settings…") { [weak self] in self?.showSettings(page:.launchpad) })
-        menu.addItem(.separator())
-        menu.addItem(actionItem("Quit Mac Taskbar") { NSApp.terminate(nil) })
+    private func appsContextMenu() -> AppMenu {
+        cancelPreviewHover(); preview.hide(animated:false)
+        var menu = AppMenu()
+        menu.command("Settings…") { [weak self] in self?.showSettings(page:.launchpad) }
+        menu.divider()
+        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
     }
-    func contextMenu(_ window: TrackedWindow) -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(actionItem("Activate") { [weak self] in self?.activate(window) })
-        menu.addItem(actionItem("Minimize using macOS") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } })
-        menu.addItem(.separator())
-        menu.addItem(actionItem("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } })
+    func contextMenu(_ window: TrackedWindow) -> AppMenu {
+        var menu = AppMenu()
+        menu.command("Activate") { [weak self] in self?.activate(window) }
+        menu.command("Minimize using macOS") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } }
+        menu.divider()
+        menu.command("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } }
         return menu
     }
     func showSettings(page: SettingsPage? = nil) {
@@ -1641,14 +1641,4 @@ import TaskbarCore
         if settingsWindow == nil { settingsWindow = SettingsWindow(controller: self) }
         settingsWindow?.show(page:page)
     }
-}
-
-private final class MenuAction: NSObject {
-    let block: () -> Void
-    init(_ block: @escaping () -> Void) { self.block = block }
-    @objc func invoke() { block() }
-}
-func actionItem(_ title: String, block: @escaping () -> Void) -> NSMenuItem {
-    let target = MenuAction(block); let item = NSMenuItem(title: title,action: #selector(MenuAction.invoke),keyEquivalent: "")
-    item.target = target; item.representedObject = target; return item
 }

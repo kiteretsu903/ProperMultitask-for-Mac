@@ -1,3 +1,4 @@
+import TaskbarCore
 import AppKit
 import ScreenCaptureKit
 import XCTest
@@ -12,7 +13,7 @@ final class ShelfListViewportTests: XCTestCase {
         for glass in [false,true] {
             let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
             canvas.style(.init(renderingMode:glass ? .liquidGlass : .normal),appearance:.dark)
-            canvas.retry.isHidden = true
+            canvas.showError(nil,retryable:false)
             let panel = NSPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.isReleasedWhenClosed = false
             panel.level = .screenSaver
@@ -31,7 +32,7 @@ final class ShelfListViewportTests: XCTestCase {
             func project(_ items:[ShelfTileContent], mode:ShelfBrowseMode = .list) {
                 canvas.configureBrowse(mode:mode,size:.nine,alphabet:false)
                 canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
-                canvas.collection.layoutSubtreeIfNeeded()
+                canvas.content.layoutSubtreeIfNeeded()
             }
             func edgeAlphas() throws -> (CGFloat,CGFloat) {
                 let mask = try XCTUnwrap(canvas.scroll.layer?.mask as? CAGradientLayer)
@@ -42,7 +43,7 @@ final class ShelfListViewportTests: XCTestCase {
                 guard let output = ProcessInfo.processInfo.environment["TASKBAR_LIST_VISUAL"] else { return }
                 let directory = URL(fileURLWithPath:output)
                 try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-                canvas.collection.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+                canvas.content.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
                 try await Task.sleep(nanoseconds:100_000_000)
                 let shareable = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
                 let window = try XCTUnwrap(shareable.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
@@ -59,7 +60,7 @@ final class ShelfListViewportTests: XCTestCase {
             XCTAssertLessThanOrEqual(canvas.bounds.maxY-canvas.scroll.frame.maxY,8)
             canvas.restoreListScroll(0)
             var alpha = try edgeAlphas(); XCTAssertEqual(alpha.0,1); XCTAssertEqual(alpha.1,0)
-            let first = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+            let first = try XCTUnwrap(canvas.pageLayout.frame(at:0))
             XCTAssertGreaterThan(first.minY,0,"Initial breathing room scrolls with the document")
             try await capture("top")
             canvas.restoreListScroll(423)
@@ -68,7 +69,7 @@ final class ShelfListViewportTests: XCTestCase {
             try await capture("middle")
             canvas.restoreListScroll(.greatestFiniteMagnitude)
             alpha = try edgeAlphas(); XCTAssertEqual(alpha.0,0); XCTAssertEqual(alpha.1,1)
-            let last = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:rows.count,section:0))).frame
+            let last = try XCTUnwrap(canvas.pageLayout.frame(at:rows.count))
             XCTAssertTrue(canvas.scroll.documentVisibleRect.contains(last),"Last row is fully visible at the bottom")
             XCTAssertGreaterThan(canvas.scroll.documentVisibleRect.maxY-last.maxY,0)
             try await capture("bottom")

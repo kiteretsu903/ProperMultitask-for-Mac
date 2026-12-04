@@ -82,9 +82,9 @@ import XCTest
         }
         XCTAssertFalse(preview.isPreparing)
         XCTAssertNotNil(preview.panel)
-        XCTAssertEqual(preview.cards.first?.badge.stringValue,"Preview unavailable")
+        XCTAssertEqual(preview.cards.first?.placeholder,"Preview unavailable")
         source.finish(window.identity,NSImage(size:window.frame.size)); await settle()
-        XCTAssertNil(preview.cards.first?.image.image)
+        XCTAssertNil(preview.cards.first?.thumbnail)
         XCTAssertNil(snapshots.cached(window.identity))
         XCTAssertEqual(source.started.count,1,"Failure presentation must not automatically loop into another capture")
     }

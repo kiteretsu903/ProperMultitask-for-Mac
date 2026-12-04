@@ -24,12 +24,13 @@ extension ShelfArrangement {
                                          columns: Int, rows: Int) throws -> [String:ShelfGrid.Position] {
         if Set(visible.keys) == Set(root) { return visible }
         let displayed = visibleItems(in:nil,hiding:hidden)
-        guard columns > 0, rows > 0, Set(visible.keys) == Set(displayed) else {
+        guard columns > 0, rows > 0, Set(visible.keys) == Set(displayed),
+              root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else {
             throw ShelfDataError.invalid("The visible application grid changed during the drag.")
         }
         let displayedIDs = Set(displayed)
         let order = displayed+root.filter { !displayedIDs.contains($0) }
-        let grid = ShelfGrid(spans:order.map { folders[$0]?.size.span ?? 1 },columns:columns,rows:rows,
+        let grid = ShelfGrid(footprints:order.map { folders[$0]?.size.footprint ?? .unit },columns:columns,rows:rows,
                              anchors:order.map { visible[$0] ?? positions?[$0] })
         let resolved = Dictionary(uniqueKeysWithValues:zip(order,grid.placements).map { ($0.0,$0.1.position) })
         guard visible.allSatisfy({ resolved[$0.key] == $0.value }) else {

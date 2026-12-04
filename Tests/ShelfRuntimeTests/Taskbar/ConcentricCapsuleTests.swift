@@ -5,7 +5,7 @@ import XCTest
 final class ConcentricCapsuleTests: XCTestCase {
     // Check the rendered boundary against normals of the original Beziers,
     // rather than comparing two implementations of the new mask formula.
-    func testRenderedOffsetFollowsIconNormalsAcrossSizesAndWidths() throws {
+    @MainActor func testRenderedOffsetFollowsIconNormalsAcrossSizesAndWidths() throws {
         for height in [22.4,25.6,28.8,40.0,48.0,56.0] {
             for width in [height,164.0] {
                 let rect = CGRect(x: 0,y: 0,width: width,height: height)
@@ -16,7 +16,9 @@ final class ConcentricCapsuleTests: XCTestCase {
                 let context = try XCTUnwrap(CGContext(data: nil,width: w,height: h,bitsPerComponent: 8,bytesPerRow: w*4,
                     space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
                 context.scaleBy(x: scale,y: scale)
-                ConcentricCapsule.draw(in: rect,artworkFraction: ratio,context: context)
+                let geometry = TaskbarControlGeometry(size:rect.size,style:TaskbarStyle(layout:.floating),text:"",count:1,compact:false,launcher:false,roundedSquare:false)
+                context.addPath(TaskbarControlShape(geometry:geometry).path(in:rect).cgPath)
+                context.setFillColor(NSColor.white.cgColor); context.fillPath()
                 let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
                 func covered(_ p: CGPoint) -> Bool {
                     let x = Int(floor(p.x*scale)), y = Int(floor(p.y*scale))
@@ -49,20 +51,4 @@ final class ConcentricCapsuleTests: XCTestCase {
         }
     }
 
-    @MainActor func testNativeMaterialAndTintSwitchMasksTogether() throws {
-        _ = NSApplication.shared
-        let view = MaterialSurface(frame: CGRect(x: 0,y: 0,width: 164,height: 32))
-        let tint = view.overlay
-        for fraction in [ConcentricCapsule.paddedArtworkFraction,1,ConcentricCapsule.paddedArtworkFraction] {
-            view.setShape(radius: 0,concentricArtworkFraction: fraction)
-            XCTAssertNotNil(view.maskImage)
-            let mask = try XCTUnwrap(tint.layer?.mask as? CAShapeLayer)
-            XCTAssertEqual(mask.path,ConcentricCapsule.geometry(in: view.bounds,artworkFraction: fraction).path)
-            XCTAssertEqual(mask.lineWidth,32*(1-fraction),accuracy: 0.001)
-            if fraction == 1 { XCTAssertNil(mask.strokeColor) }
-        }
-        view.setShape(radius: 8)
-        XCTAssertNil(tint.layer?.mask)
-        XCTAssertEqual(tint.layer?.cornerRadius,8)
-    }
 }

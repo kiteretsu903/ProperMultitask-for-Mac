@@ -155,7 +155,7 @@ final class ShelfAnimationModeTests: XCTestCase {
             XCTAssertEqual(host.softShadow.shadowPath,shadowPath)
             let control = canvas.settingsButton
             let hit = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:portal.panel?.contentView?.superview)
-            XCTAssertTrue(portal.panel?.contentView?.hitTest(hit) === control)
+            XCTAssertTrue(portal.panel?.contentView?.hitTest(hit)?.isDescendant(of:control) == true,"Hit must remain inside the public header control")
             portal.configure(.init(),alignment:.center,appearance:.light,animation:.scale)
             XCTAssertTrue(canvas.material.isHidden,"Appearance updates must not expose a second backdrop")
             XCTAssertEqual(background.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
@@ -216,7 +216,7 @@ final class ShelfAnimationModeTests: XCTestCase {
                 XCTAssertTrue(canvas.window === panel)
                 let control = canvas.settingsButton
                 let point = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:panel.contentView?.superview)
-                XCTAssertTrue(panel.contentView?.hitTest(point) === control)
+                XCTAssertTrue(panel.contentView?.hitTest(point)?.isDescendant(of:control) == true,"Hit must remain inside the public header control")
                 portal.dismiss(.escape)
                 try await self.waitUntil("Scale cycle \(cycle+1) failed to close") { !portal.occupied && !portal.presentationAnimating }
                 XCTAssertFalse(panel.isVisible)

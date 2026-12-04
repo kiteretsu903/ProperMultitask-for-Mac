@@ -1,0 +1,316 @@
+import AppKit
+import SwiftUI
+
+struct TaskbarControlGeometry: Equatable {
+    let size: CGSize
+    let icon: CGRect
+    let title: CGRect
+    let badge: CGRect
+    let titleFont: CGFloat
+    let badgeFont: CGFloat
+    let edgeIcon: Bool
+    let square: Bool
+    let leadingInset: CGFloat
+    let badgeRadius: CGFloat
+    static func textSize(_ text: String, font: NSFont) -> CGSize {
+        (text as NSString).size(withAttributes:[.font:font])
+    }
+    static func titleWidth(_ text: String, fontScale: CGFloat = 1, weight: NSFont.Weight = .medium) -> CGFloat {
+        // Preserve the existing two-point title clearance on each side, without
+        // constructing a native text control to measure it.
+        ceil(textSize(text,font:.systemFont(ofSize:12*fontScale,weight:weight)).width+4)
+    }
+    static func countWidth(_ count: Int, fontScale: CGFloat = 1) -> CGFloat {
+        max(16,ceil(textSize(String(count),font:.monospacedDigitSystemFont(ofSize:11*fontScale,weight:.semibold)).width)+6)
+    }
+    init(size: CGSize, style: TaskbarStyle, text: String, count: Int, compact: Bool, launcher: Bool, roundedSquare: Bool) {
+        self.size = size
+        let scale = style.size.scale, h = size.height
+        titleFont = 12*style.size.textCompensation*scale
+        badgeFont = 11*style.size.textCompensation*scale
+        edgeIcon = style.edgeToEdgeAppIcons && !text.isEmpty && !launcher
+        square = style.layout.isFloating
+        leadingInset = edgeIcon ? 0.5 : 0
+        let showsTitle = !compact && !text.isEmpty
+        let iconSize = h*(launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
+        let inset = edgeIcon ? 0 : h*0.1
+        let badgeSize = count > 1 ? Self.countWidth(count,fontScale:style.size.textCompensation)*scale : 0
+        badge = CGRect(x:size.width-10*scale-badgeSize,y:(h-badgeSize)/2,width:badgeSize,height:badgeSize)
+        let end = count > 1 ? badge.minX-8*scale : size.width-10*scale
+        let gap = (launcher ? 5.0 : 6.0)*scale
+        let available = max(0,end-inset-iconSize-gap)
+        let titleWidth = showsTitle ? (launcher ? min(available,ceil(Self.textSize(text,font:.systemFont(ofSize:titleFont,weight:.medium)).width)+4*scale) : available) : 0
+        let iconX = showsTitle && launcher ? (size.width-iconSize-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && count <= 1 ? (size.width-iconSize)/2 : inset)
+        icon = CGRect(x:iconX,y:(h-iconSize)/2,width:iconSize,height:iconSize)
+        let lineHeight = Self.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation,weight:.medium)).height*scale
+        title = CGRect(x:icon.maxX+gap,y:(h-lineHeight)/2,width:titleWidth,height:lineHeight)
+        let outer = style.layout.cornerRadius(for:size,roundedSquare:roundedSquare)
+        badgeRadius = badgeSize*outer/max(1,h)
+    }
+}
+
+struct TaskbarControlPresentation: Equatable {
+    let geometry: TaskbarControlGeometry
+    let style: TaskbarStyle
+    let icon: NSImage?
+    let template: Bool
+    let text: String
+    let count: Int
+    let label: String
+    let identifier: String
+    let enabled: Bool
+    let selected: Bool
+    let launcher: Bool
+    let inactive: Bool
+    let pressed: Bool
+    let hovered: Bool
+    var selectionVisible: Bool { selected && !launcher && !inactive && style.selectionStrength > 0 }
+}
+
+@MainActor private final class TaskbarControlState: ObservableObject {
+    @Published var value: TaskbarControlPresentation?
+    @Published var opticalWidth: CGFloat = 0
+    var activate: (() -> Void)?
+    func update(_ value: TaskbarControlPresentation, animatedWidth: Bool) {
+        guard self.value != value else { return }
+        let changedWidth = self.value?.geometry.size.width != value.geometry.size.width
+        let animate = self.value != nil && changedWidth && animatedWidth && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            self.value = value
+            if !animate && opticalWidth != value.geometry.size.width { opticalWidth = value.geometry.size.width }
+        }
+        if animate {
+            withAnimation(.timingCurve(0.16,1,0.3,1,duration:0.18)) { opticalWidth = value.geometry.size.width }
+        }
+    }
+}
+
+struct TaskbarControlShape: Shape {
+    let geometry: TaskbarControlGeometry
+    func path(in rect: CGRect) -> Path {
+        if geometry.edgeIcon {
+            return Path(TaskbarCapsuleContour.path(in:rect,reference:rect.height,leadingInset:geometry.leadingInset))
+        }
+        if geometry.square {
+            let value = ConcentricCapsule.geometry(in:rect,artworkFraction:ConcentricCapsule.paddedArtworkFraction)
+            guard value.padding > 0 else { return Path(value.path) }
+            let stroke = value.path.copy(strokingWithWidth:value.padding*2,lineCap:.round,lineJoin:.round,miterLimit:1)
+            // A stroked contour has an opposite-winding inner boundary. Joining
+            // its subpaths to the fill cancels parts of the interior.
+            return Path(value.path.union(stroke))
+        }
+        return Path(TemplateCapsule.path(in:rect))
+    }
+}
+
+@MainActor private struct TaskbarControlPlate: View {
+    let value: TaskbarControlPresentation
+    var dragImage = false
+    var width: CGFloat?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        let shape = TaskbarControlShape(geometry:value.geometry)
+        Group {
+            if dragImage {
+                shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
+            } else if value.style.usesLiquidGlass, #available(macOS 26,*) {
+                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:value.style.selectionColor.withAlphaComponent(value.style.selectionStrength)) : nil).interactive(),in:shape)
+            } else if reduceTransparency {
+                shape.fill(value.style.dark ? Color.black : .white)
+            } else {
+                shape.fill(.ultraThinMaterial)
+            }
+        }
+        .overlay(shape.fill(Color(nsColor:value.style.controlTint(selected:value.selectionVisible))))
+        .overlay(shape.fill(Color(nsColor:value.style.interactionFill(pressed:value.pressed,hovered:value.hovered))))
+        .overlay {
+            if !value.style.usesLiquidGlass && !value.geometry.square && !value.geometry.edgeIcon {
+                shape.stroke(Color.primary.opacity(contrast == .increased ? 0.12 : 0.06),lineWidth:1)
+            }
+        }
+        .shadow(color:.black.opacity(value.geometry.square ? 0 : Double(value.style.shadowOpacity)),radius:5.5*value.style.size.scale,y:1.5*value.style.size.scale)
+        .frame(width:width ?? value.geometry.size.width,height:value.geometry.size.height)
+        .environment(\.controlActiveState,.active)
+    }
+}
+
+@MainActor private struct TaskbarControlContent: View {
+    let value: TaskbarControlPresentation
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        let geometry = value.geometry
+        ZStack(alignment:.topLeading) {
+            if let icon = value.icon {
+                Group {
+                    let image = Image(nsImage:icon).resizable().renderingMode(value.template ? .template : .original)
+                    if geometry.edgeIcon { image }
+                    else { image.aspectRatio(contentMode:.fit) }
+                }.foregroundStyle(value.style.dark ? Color.white : .black)
+                    .frame(width:geometry.icon.width,height:geometry.icon.height)
+                    .position(x:geometry.icon.midX,y:geometry.icon.midY)
+                    .opacity(value.inactive ? 0.6 : 1)
+            }
+            if geometry.title.width > 0 {
+                Text(value.text).font(.system(size:geometry.titleFont,weight:.medium))
+                    .foregroundStyle(value.inactive ? Color.secondary : .primary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
+                    .position(x:geometry.title.midX,y:geometry.title.midY)
+            }
+            if value.count > 1 {
+                Text(String(value.count)).font(.system(size:geometry.badgeFont,weight:.semibold)).monospacedDigit()
+                    .foregroundStyle(Color(white:value.style.dark ? 0.84 : 0.36))
+                    .frame(width:geometry.badge.width,height:geometry.badge.height)
+                    .background((value.style.dark ? Color.white : .black).opacity(value.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:geometry.badgeRadius))
+                    .overlay(RoundedRectangle(cornerRadius:geometry.badgeRadius).strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
+                    .position(x:geometry.badge.midX,y:geometry.badge.midY)
+            }
+        }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
+            .allowedDynamicRange(.standard).environment(\.controlActiveState,.active)
+    }
+}
+
+@MainActor private struct TaskbarControlForeground: View {
+    @ObservedObject var state: TaskbarControlState
+    var body: some View {
+        if let value = state.value {
+            Button { state.activate?() } label: {
+                TaskbarControlContent(value:value)
+                    .background(TaskbarControlShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255)))
+                    .contentShape(TaskbarControlShape(geometry:value.geometry))
+            }.buttonStyle(.plain).disabled(!value.enabled)
+                .accessibilityIdentifier(value.identifier).accessibilityLabel(value.label)
+                .accessibilityAddTraits(value.selected ? .isSelected : [])
+        }
+    }
+}
+@MainActor private struct TaskbarControlOptics: View {
+    @ObservedObject var state: TaskbarControlState
+    var body: some View {
+        if let value = state.value {
+            TaskbarControlPlate(value:value,width:state.opticalWidth)
+                .frame(width:value.geometry.size.width,height:value.geometry.size.height,alignment:.topLeading)
+        }
+    }
+}
+@MainActor private final class PassiveTaskbarHost<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The wrapper belongs to us for whole-control Core Animation. SwiftUI owns
+/// optical width geometry, independently of the target foreground layout.
+@MainActor final class ControlSurface: NSView {
+    private let state = TaskbarControlState()
+    private let optics: NSHostingView<TaskbarControlOptics>
+    private let foreground: NSHostingView<TaskbarControlForeground>
+    var presentation: TaskbarControlPresentation? { state.value }
+    override var isFlipped: Bool { true }
+    override init(frame: NSRect) {
+        optics = PassiveTaskbarHost(rootView:TaskbarControlOptics(state:state))
+        foreground = NSHostingView(rootView:TaskbarControlForeground(state:state))
+        super.init(frame:frame); clipsToBounds = false; setAccessibilityElement(false)
+        for host in [optics as NSView,foreground] { host.clipsToBounds = false }
+        optics.sizingOptions = []; foreground.sizingOptions = []
+        addSubview(optics); addSubview(foreground)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func update(button: TaskButton, animatedWidth: Bool = false) {
+        frame = button.bounds; optics.frame = bounds; foreground.frame = bounds
+        appearance = button.style.appearance
+        let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
+            compact:button.compactContent,launcher:button.isLaunchpadGrid,roundedSquare:button.roundedSquare)
+        let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
+            icon:geometry.edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon,
+            template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
+            label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
+            selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
+            pressed:button.isHighlighted,hovered:button.hovered)
+        state.activate = { [weak button] in button?.activate() }; state.update(value,animatedWidth:animatedWidth)
+    }
+
+}
+
+@MainActor private final class TaskbarBackdropState: ObservableObject {
+    @Published var size = CGSize.zero
+    @Published var style = TaskbarStyle()
+    @Published var marker: CGFloat?
+}
+@MainActor private struct TaskbarBackdropView: View {
+    @ObservedObject var state: TaskbarBackdropState
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var body: some View {
+        ZStack(alignment:.topLeading) {
+            if !state.style.layout.isFloating {
+                if state.style.usesLiquidGlass, #available(macOS 26,*) {
+                    Color.clear.glassEffect(.regular,in:Rectangle())
+                } else if reduceTransparency { (state.style.dark ? Color.black : .white) }
+                else { Rectangle().fill(.ultraThinMaterial) }
+                Rectangle().fill(Color(nsColor:state.style.tintColor))
+            }
+        }.frame(width:state.size.width,height:state.size.height).environment(\.controlActiveState,.active)
+    }
+}
+@MainActor private struct TaskbarMarkerView: View {
+    @ObservedObject var state: TaskbarBackdropState
+    var body: some View {
+        ZStack(alignment:.topLeading) {
+            if let marker = state.marker {
+                Capsule().fill(Color.accentColor).frame(width:3,height:max(0,state.size.height-12))
+                    .position(x:marker,y:state.size.height/2)
+            }
+        }.frame(width:state.size.width,height:state.size.height)
+    }
+}
+@MainActor final class TaskbarBackdrop: NSView {
+    private let state = TaskbarBackdropState()
+    private let host: NSHostingView<TaskbarBackdropView>
+    private let marker: NSHostingView<TaskbarMarkerView>
+    var markerView: NSView { marker }
+    override init(frame: NSRect) {
+        host = PassiveTaskbarHost(rootView:TaskbarBackdropView(state:state))
+        marker = PassiveTaskbarHost(rootView:TaskbarMarkerView(state:state)); marker.sizingOptions = []
+        super.init(frame:frame); setAccessibilityElement(false); host.sizingOptions = []; addSubview(host)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    var style: TaskbarStyle { state.style }
+    func configure(_ style: TaskbarStyle, size: CGSize) {
+        frame.size = size; host.frame = bounds; marker.frame = bounds; appearance = style.appearance
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { if state.style != style { state.style = style }; if state.size != size { state.size = size } }
+    }
+    func setMarker(_ x: CGFloat?) { if state.marker != x { state.marker = x } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+
+@MainActor enum TaskbarDragArtwork {
+    struct ImagePair {
+        let frame: CGRect
+        let single: NSImage
+        let group: NSImage
+    }
+    static func render(_ items: [(frame:CGRect,value:TaskbarControlPresentation)], grabbed: String, scale: CGFloat) -> ImagePair? {
+        let frame = items.reduce(CGRect.null) { $0.union($1.frame) }
+        guard !frame.isNull, frame.width > 0, frame.height > 0 else { return nil }
+        func image(group: Bool) -> NSImage? {
+            let content = ZStack(alignment:.topLeading) {
+                ForEach(Array(items.enumerated()),id:\.offset) { _,item in
+                    if group || item.value.identifier == grabbed {
+                        ZStack {
+                            TaskbarControlPlate(value:item.value,dragImage:true)
+                            TaskbarControlContent(value:item.value)
+                        }.environment(\.colorScheme,item.value.style.dark ? .dark : .light)
+                            .position(x:item.frame.midX-frame.minX,y:frame.maxY-item.frame.midY)
+                    }
+                }
+            }.frame(width:frame.width,height:frame.height,alignment:.topLeading)
+            let renderer = ImageRenderer(content:content); renderer.scale = scale
+            return renderer.nsImage
+        }
+        guard let single = image(group:false), let group = image(group:true) else { return nil }
+        return ImagePair(frame:frame,single:single,group:group)
+    }
+}

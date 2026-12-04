@@ -78,7 +78,7 @@ import AppKit
     let seeds: [Seed]
     let overlay = ShelfDragOverlay()
     private(set) var flights: [Flight] = []
-    private weak var collection: ShelfCollection?
+    private weak var collection: ShelfContentSurface?
     private var collectionAlpha: CGFloat = 1
     private var collectionHidden = false
     let artwork = CALayer()
@@ -96,13 +96,13 @@ import AppKit
         sourceTile = tile; anchor = canvas.convert(tile.visibleArtworkFrame,from:tile)
         sourceCornerSize = tile.folderCornerReferenceSize
         shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas.rendersLiquidGlass,large:tile.content?.size != .small)
-        sourcePlate.fillColor = tile.visual.plate.fillColor
-        sourcePlate.strokeColor = tile.visual.plate.strokeColor
-        sourcePlate.lineWidth = tile.visual.plate.lineWidth
+        sourcePlate.fillColor = tile.visual.plateFillColor
+        sourcePlate.strokeColor = tile.visual.plateStrokeColor
+        sourcePlate.lineWidth = ShelfFolderPlateStyle.lineWidth
         sourcePlate.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { sourcePlate.preferredDynamicRange = .standard }
         let ids = tile.content?.previewIDs ?? []
-        seeds = zip(ids,tile.visual.icons).map { Seed(id:$0.0,frame:canvas.convert($0.1.frame,from:tile),contents:$0.1.contents) }
+        seeds = zip(ids,tile.visual.previews).map { Seed(id:$0.0,frame:canvas.convert($0.1.frame,from:tile),contents:$0.1.image) }
         overlay.wantsLayer = true; overlay.layer?.isGeometryFlipped = true
         overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
     }
@@ -120,24 +120,24 @@ import AppKit
         artwork.frame = overlay.bounds; artwork.mask = artworkMask
         artworkMask.frame = artwork.bounds
         overlay.layer?.addSublayer(artwork)
-        collection = canvas.collection; collectionAlpha = canvas.collection.alphaValue
-        collectionHidden = canvas.collection.isHidden
+        collection = canvas.content; collectionAlpha = canvas.content.alphaValue
+        collectionHidden = canvas.content.isHidden
         // Keep cells mounted for handoff, but remove their native drawing from
         // the compositor. Opacity alone can leave AppKit backing content visible
         // while its scroll layer is transformed during a closing transition.
-        canvas.collection.alphaValue = 0
-        canvas.collection.isHidden = true
+        canvas.content.alphaValue = 0
+        canvas.content.isHidden = true
         let indexed = Dictionary(seeds.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
         let expanded = canvas.folderSurface.frame
         let page = max(0,min(canvas.pages-1,Int(canvas.offset.rounded())))
         var visible = Set<String>()
-        for index in canvas.pageLayout.indices(on:page) {
+        for index in canvas.pageLayout.geometry.indices(on:page) {
             guard canvas.items.indices.contains(index),
-                  let attributes = canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:index,section:0)) else { continue }
+                  let attributes = canvas.pageLayout.frame(at:index) else { continue }
             let value = canvas.items[index]
-            let tile = ShelfTile(frame:NSRect(origin:.zero,size:attributes.frame.size))
+            let tile = ShelfTile(frame:NSRect(origin:.zero,size:attributes.size))
             tile.appearance = canvas.effectiveAppearance; tile.configure(value,canvas:canvas)
-            let target = canvas.convert(tile.artworkFrame.offsetBy(dx:attributes.frame.minX,dy:attributes.frame.minY),from:canvas.collection)
+            let target = canvas.convert(tile.artworkFrame.offsetBy(dx:attributes.minX,dy:attributes.minY),from:canvas.content)
             let seed = indexed[value.id]
             let source = seed?.frame ?? ShelfFolderGeometry.pose(target,expanded:expanded,current:anchor)
             let layer = CALayer(); layer.contents = seed?.contents ?? value.artwork.first
@@ -149,7 +149,7 @@ import AppKit
             caption.contentsGravity = .resize; caption.contentsFormat = .RGBA8Uint
             if #available(macOS 26.0, *) { caption.preferredDynamicRange = .standard }
             artwork.addSublayer(caption)
-            let captionTarget = canvas.convert(tile.captionFrame.offsetBy(dx:attributes.frame.minX,dy:attributes.frame.minY),from:canvas.collection)
+            let captionTarget = canvas.convert(tile.captionFrame.offsetBy(dx:attributes.minX,dy:attributes.minY),from:canvas.content)
             flights.append(Flight(id:value.id,layer:layer,source:source,target:target,previewed:seed != nil,caption:caption,captionTarget:captionTarget))
             visible.insert(value.id)
         }
@@ -231,37 +231,57 @@ import AppKit
 }
 
 @MainActor final class ShelfListSelection {
-    let surface = MaterialSurface()
-    private let motion = ShelfSurfaceMotion()
+    let surface = ShelfControlPlate(role:.selection)
+    private var pulse: Timer?
     private weak var canvas: ShelfCanvas?
-    init(canvas: ShelfCanvas) {
-        self.canvas = canvas
-        surface.wantsLayer = true; surface.alphaValue = 0
-        surface.tintColor = .clear
-        surface.interactive = true; surface.setAccessibilityElement(false)
+    private var borrowed = false
+    private var restingFrame = CGRect.zero
+    init(canvas:ShelfCanvas) {
+        self.canvas = canvas; surface.layer?.opacity = 0
     }
-    func update(animated: Bool = true) {
-        guard let canvas else { return }
-        let tile = canvas.collection.visibleItems().compactMap { $0.view as? ShelfTile }.first {
+    private func cancelMotion() { pulse?.invalidate(); pulse = nil }
+    private func present(_ rect:CGRect) {
+        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true)
+    }
+    func update(animated:Bool = true) {
+        guard let canvas, !borrowed else { return }
+        let tile = canvas.content.preparedTiles.first {
             $0.content?.presentation == .list && ($0.pressed || ($0.chosen && canvas.keyboardFocusVisible))
         }
-        guard canvas.rendersLiquidGlass, canvas.verticalList, !canvas.editingApps,
-              let tile else {
-            motion.cancel()
-            if !canvas.rendersLiquidGlass || !canvas.verticalList { surface.removeFromSuperview(); surface.renderingMode = .normal }
+        guard canvas.rendersLiquidGlass, canvas.verticalList, !canvas.editingApps, let tile else {
+            cancelMotion()
+            if !canvas.rendersLiquidGlass || !canvas.verticalList { surface.removeFromSuperview() }
             ShelfInteractionMotion.set(surface.layer!,"opacity",Float(0),duration:0.12,animated:animated)
             return
         }
-        surface.renderingMode = .liquidGlass
-        let mounted = surface.superview === canvas.collection
-        if !mounted { surface.removeFromSuperview(); canvas.collection.addSubview(surface,positioned:.below,relativeTo:nil) }
-        let target = canvas.collection.convert(tile.listSelectionFrame,from:tile)
+        let mounted = surface.superview === canvas.content
+        if !mounted { surface.removeFromSuperview(); canvas.content.addSubview(surface,positioned:.below,relativeTo:nil) }
+        let target = canvas.content.convert(tile.listSelectionFrame,from:tile)
         let visible = mounted && surface.layer!.opacity > 0
-        if animated && visible && !ShelfInteractionMotion.reduced && surface.frame != target {
-            motion.animate(surface,from:surface.frame,to:target,fromRadius:14,toRadius:14,duration:0.20)
-        } else if !motion.active || !animated {
-            motion.cancel(); surface.frame = target; surface.setShape(radius:14)
-        }
+        if animated && visible && !ShelfInteractionMotion.reduced && surface.faceFrame != target {
+            cancelMotion()
+            let source = surface.faceFrame, start = CACurrentMediaTime()
+            let timer = Timer(timeInterval:1/120,repeats:true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
+                    let time = min(1,(CACurrentMediaTime()-start)/0.20), t = ShelfReveal.ease(time)
+                    self.present(CGRect(x:source.minX+(target.minX-source.minX)*t,y:source.minY+(target.minY-source.minY)*t,
+                                        width:source.width+(target.width-source.width)*t,height:source.height+(target.height-source.height)*t))
+                    if time >= 1 { self.cancelMotion() }
+                }
+            }
+            pulse = timer; RunLoop.main.add(timer,forMode:.common)
+        } else if pulse == nil || !animated { cancelMotion(); present(target) }
         ShelfInteractionMotion.set(surface.layer!,"opacity",Float(1),duration:0.12,animated:animated)
+    }
+    func beginOpticalPlayback() -> [ShelfControlPlate] {
+        guard !borrowed, surface.superview != nil, surface.layer!.opacity > 0 else { return [] }
+        cancelMotion(); borrowed = true; restingFrame = surface.faceFrame
+        return [surface]
+    }
+    func endOpticalPlayback() {
+        guard borrowed else { return }; borrowed = false
+        surface.appearance = nil
+        if let canvas { canvas.content.addSubview(surface,positioned:.below,relativeTo:nil); present(restingFrame); update(animated:false) }
     }
 }

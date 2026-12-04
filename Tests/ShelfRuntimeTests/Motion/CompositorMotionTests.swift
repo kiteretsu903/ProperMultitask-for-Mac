@@ -55,17 +55,17 @@ final class CompositorMotionTests: XCTestCase {
         canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
         XCTAssertEqual(canvas.scroll.frame.minX,0)
         XCTAssertEqual(canvas.scroll.frame.maxX,canvas.bounds.maxX)
-        let first = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        let first = try XCTUnwrap(canvas.pageLayout.frame(at:0))
         XCTAssertEqual(first.minX,24)
         XCTAssertEqual(first.width,119)
         canvas.setOffset(0.08)
-        let moving = canvas.convert(first,from:canvas.collection)
+        let moving = canvas.convert(first,from:canvas.content)
         XCTAssertLessThan(moving.minX,0)
         XCTAssertGreaterThan(moving.maxX,0)
         XCTAssertEqual(canvas.scroll.contentView.bounds.width,1000)
         canvas.project(items,scope:"folder:f",title:"F",searching:false,selection:nil)
         XCTAssertEqual(canvas.scroll.frame.minX,40)
         XCTAssertEqual(canvas.scroll.frame.maxX,canvas.bounds.maxX-40)
-        XCTAssertEqual(canvas.pageLayout.horizontalInset,16)
+        XCTAssertEqual(canvas.pageLayout.geometry.horizontalInset,16)
     }
 }

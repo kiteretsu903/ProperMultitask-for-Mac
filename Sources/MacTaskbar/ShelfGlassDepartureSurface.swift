@@ -6,7 +6,7 @@ import AppKit
 @MainActor final class ShelfGlassDepartureSurface: NSView {
     let material: MaterialSurface
     let nativeBackdrop: NSView?
-    let foreground = NSImageView()
+    let foreground = NSView()
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     init?(canvas: ShelfCanvas, backing: MaterialSurface, nativeBackdrop: NSView? = nil) {
@@ -24,7 +24,7 @@ import AppKit
         canvas.alphaValue = alpha; canvas.isHidden = hidden
         canvas.materialAppearanceChanged = callback
         guard let rep else { return nil }
-        let image = NSImage(size:canvas.bounds.size); image.addRepresentation(rep)
+        guard let image = rep.cgImage else { return nil }
         material = backing; self.nativeBackdrop = nativeBackdrop
         super.init(frame:canvas.frame)
         wantsLayer = true; clipsToBounds = false
@@ -32,8 +32,9 @@ import AppKit
         if #available(macOS 26.0, *) { layer?.preferredDynamicRange = .standard }
         appearance = canvas.effectiveAppearance
         foreground.frame = bounds; foreground.autoresizingMask = [.width,.height]
-        foreground.imageScaling = .scaleAxesIndependently; foreground.image = image
         foreground.wantsLayer = true; foreground.layer?.contentsFormat = .RGBA8Uint
+        foreground.layer?.contents = image; foreground.layer?.contentsGravity = .resize
+        foreground.layer?.contentsScale = canvas.window?.backingScaleFactor ?? 2
         if #available(macOS 26.0, *) { foreground.layer?.preferredDynamicRange = .standard }
         addSubview(foreground)
         setAccessibilityElement(false); setAccessibilityHidden(true)

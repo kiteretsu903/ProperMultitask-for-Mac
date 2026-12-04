@@ -23,7 +23,7 @@ import CGSPrivate
     private var generation = 0
     private var arm: CADisplayLink?
     private var pending: (() -> Void)?
-    private var liveMaterial: (((CGPath) -> CGPath, Bool) -> Void)?
+    private var liveMaterial: ((@escaping (CGPath) -> CGPath, Bool) -> Void)?
     private var liveLink: CADisplayLink?
     private var liveProgress = 0.0
     private let key = "genie-layer-mesh"
@@ -53,7 +53,7 @@ import CGSPrivate
         direction: GenieDirection, opening: Bool, duration: TimeInterval = 0.5, timing: GenieTimingProfile = .standard,
         backingScale: CGFloat = 2, backdropMask: CAShapeLayer? = nil,
         materialInset: CGFloat = 32, materialRadius: CGFloat = 18,
-        screen: NSScreen? = nil, liveShadowLayer: CALayer? = nil, liveMaterial: (((CGPath) -> CGPath, Bool) -> Void)? = nil, completion: @escaping () -> Void) -> Bool {
+        screen: NSScreen? = nil, liveShadowLayer: CALayer? = nil, liveMaterial: ((@escaping (CGPath) -> CGPath, Bool) -> Void)? = nil, completion: @escaping () -> Void) -> Bool {
         cancel()
         guard Self.isAvailable, source.width > 0, source.height > 0, viewport.width > 0, viewport.height > 0 else { return false }
         let reference = GenieEffect()
@@ -78,12 +78,14 @@ import CGSPrivate
     }
 
     private func applyLive(_ progress: Double) -> Bool {
-        guard let layer, let trajectory, let mesh = trajectory.mesh(at:progress) else { return false }
+        guard let layer, let trajectory else { return false }
+        let points = trajectory.points(at:progress)
+        guard let mesh = trajectory.mesh(points:points) else { return false }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let foregroundOK = GWMApplyLayerMesh(layer,mesh)
         let shadowOK = liveShadowLayer.map { GWMApplyLayerMesh($0,mesh) } ?? true
         let ok = foregroundOK && shadowOK
-        liveMaterial?({ trajectory.nativeMaterialOutline($0,at:progress) },progress < 1)
+        liveMaterial?({ trajectory.nativeMaterialOutline($0,at:progress,mesh:points) },progress < 1)
         CATransaction.commit()
         if ok { liveProgress = progress }
         return ok

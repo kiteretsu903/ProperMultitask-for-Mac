@@ -79,7 +79,7 @@ final class ShelfCategoryStoreTests: XCTestCase {
         ] {
             var state = ShelfCategoryState(); state.grouping = .custom
             state.custom = .baseline([app("a"),app("b","Utilities")])
-            state.custom?.placement = .init(columns:10,rows:6,positions:positions)
+            state.custom?.placement = .init(columns:10,rows:6,size:.nine,positions:positions)
             invalid.append(try JSONEncoder().encode(state))
         }
         for bytes in invalid {

@@ -53,7 +53,7 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
             XCTAssertTrue(host.window === panel); XCTAssertTrue(canvas.window === panel)
             let control = canvas.settingsButton
             let point = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:panel.contentView?.superview)
-            XCTAssertTrue(panel.contentView?.hitTest(point) === control)
+            XCTAssertTrue(panel.contentView?.hitTest(point)?.isDescendant(of:control) == true,"Hit must remain inside the public header control")
             portal.dismiss(.escape)
             XCTAssertTrue(panel.contentView === sessionRoot,"Closing must retain the current session's optical surface")
             try await Task.sleep(nanoseconds:560_000_000)

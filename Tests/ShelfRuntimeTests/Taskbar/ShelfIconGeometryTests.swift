@@ -38,7 +38,7 @@ final class ShelfIconGeometryTests: XCTestCase {
         XCTAssertEqual(opaque,0); XCTAssertEqual(colored,0)
         shadow.getPixel(&b,atX:64,y:64); XCTAssertEqual(b[3],0)
     }
-    @MainActor func testFolderAndAppShareBodyAndShadowCanvasInBothMaterials() throws {
+    @MainActor func testFolderBodyAndPreviewInsetsMatchTheGridAcrossMaterials() throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         let app = ShelfTile(frame:NSRect(x:0,y:0,width:119,height:112))
@@ -46,28 +46,20 @@ final class ShelfIconGeometryTests: XCTestCase {
         for glass in [false,true] {
             canvas.style(.init(renderingMode:glass ? .liquidGlass : .normal))
             for size in ShelfFolderSize.allCases {
-                let span = CGFloat(size.span)
-                let tile = ShelfTile(frame:NSRect(x:0,y:0,width:119*span,height:112*span)); canvas.addSubview(tile)
+                let footprint = size.footprint
+                let tile = ShelfTile(frame:NSRect(x:0,y:0,width:119*CGFloat(footprint.columns),height:112*CGFloat(footprint.rows))); canvas.addSubview(tile)
                 tile.configure(.init(id:"folder",name:"Folder",detail:"",folder:true,available:true,size:size),canvas:canvas)
-                XCTAssertFalse(tile.folderShadow.isHidden)
-                XCTAssertEqual(tile.folderShadow.opacity,ShelfIconGeometry.shadowOpacity(liquidGlass:glass,large:size != .small))
-                XCTAssertLessThan(tile.folderShadow.opacity,1,"Folder visual weight must compensate neutral fill/native optical shadow")
-                XCTAssertTrue(tile.folderShadow.contents as AnyObject? === ShelfIconGeometry.shadowImage)
-                XCTAssertGreaterThan(tile.folderShadow.frame.width,tile.visibleArtworkFrame.width)
-                XCTAssertEqual(tile.folderShadow.contentsScale,128*ShelfIconGeometry.bodyFraction/tile.folderCornerReferenceSize,accuracy:0.00001)
                 if size == .small {
                     XCTAssertEqual(tile.visibleArtworkFrame,app.visibleArtworkFrame)
-                    XCTAssertEqual(tile.folderShadow.frame,app.artworkFrame)
                 } else {
-                    let union = app.visibleArtworkFrame.union(app.visibleArtworkFrame.offsetBy(dx:119,dy:112))
-                    XCTAssertEqual(tile.visibleArtworkFrame,union,"The card must align with the outer edges of four neighboring app bodies")
+                    let union = app.visibleArtworkFrame.union(app.visibleArtworkFrame.offsetBy(dx:119*CGFloat(footprint.columns-1),dy:112*CGFloat(footprint.rows-1)))
+                    XCTAssertEqual(tile.visibleArtworkFrame,union,"The card must align with the outer edges of its neighboring app bodies")
                     XCTAssertEqual(tile.folderCornerReferenceSize,app.visibleArtworkFrame.width*1.1,accuracy:0.00001)
-                    let first = tile.previewFrame(0), last = tile.previewFrame(size.rawValue*size.rawValue-1)
+                    let first = tile.previewFrame(0), last = tile.previewFrame(size.previewCapacity-1)
                     XCTAssertEqual(first.minX-tile.visibleArtworkFrame.minX,tile.visibleArtworkFrame.maxX-last.maxX,accuracy:0.00001)
                     XCTAssertEqual(first.minY-tile.visibleArtworkFrame.minY,tile.visibleArtworkFrame.maxY-last.maxY,accuracy:0.00001)
                 }
                 tile.configure(.init(id:"app",name:"App",detail:"",folder:false,available:true),canvas:canvas)
-                XCTAssertTrue(tile.folderShadow.isHidden,"Reused app cells must not acquire a second shadow")
                 tile.removeFromSuperview()
             }
         }

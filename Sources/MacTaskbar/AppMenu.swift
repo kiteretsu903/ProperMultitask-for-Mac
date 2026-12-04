@@ -1,0 +1,73 @@
+import AppKit
+import SwiftUI
+
+/// A current command snapshot shared by menu presentation and command tests.
+/// SwiftUI authors the controls, checks, submenus and accessibility tree.
+@MainActor struct AppMenu {
+    struct Item {
+        let title: String
+        var enabled = true
+        var checked: Bool?
+        var children: AppMenu?
+        var action: (() -> Void)?
+        var separator: Bool { title.isEmpty && action == nil && children == nil }
+        func perform() { if enabled { action?() } }
+    }
+    var items: [Item] = []
+    mutating func command(_ title: String, enabled: Bool = true, checked: Bool? = nil, action: @escaping () -> Void) {
+        items.append(Item(title:title,enabled:enabled,checked:checked,action:action))
+    }
+    mutating func divider() { items.append(Item(title:"")) }
+    mutating func submenu(_ title: String, enabled: Bool = true, _ children: AppMenu) {
+        items.append(Item(title:title,enabled:enabled,children:children))
+    }
+}
+
+@MainActor struct AppMenuContent: View {
+    let menu: AppMenu
+    var body: some View {
+        ForEach(Array(menu.items.enumerated()),id:\.offset) { _,item in
+            if item.separator { Divider() }
+            else if let children = item.children {
+                Menu(item.title) { AppMenuContent(menu:children) }.disabled(!item.enabled)
+            } else if let checked = item.checked {
+                Toggle(item.title,isOn:Binding(get:{ checked },set:{ _ in item.perform() })).disabled(!item.enabled)
+            } else {
+                Button(item.title) { item.perform() }.disabled(!item.enabled)
+            }
+        }
+    }
+}
+
+@MainActor private struct AppContextMenuContent: View {
+    let menu: AppMenu
+    var body: some View {
+        Color.clear.contentShape(Rectangle()).contextMenu { AppMenuContent(menu:menu) }
+    }
+}
+
+/// A temporary public SwiftUI context-menu anchor in the existing input owner.
+/// No native menu items or private SwiftUI view/layer traversal are involved.
+@MainActor final class AppContextMenuPresenter {
+    private var presenting = false
+    func popUp(_ menu: AppMenu, with event: NSEvent, for owner: NSView) {
+        guard !presenting, !menu.items.isEmpty, owner.window != nil else { return }
+        presenting = true
+        let host = NSHostingView(rootView:AppContextMenuContent(menu:menu))
+        host.sizingOptions = []; host.frame = owner.bounds
+        owner.addSubview(host)
+        defer { host.removeFromSuperview(); presenting = false }
+        host.layoutSubtreeIfNeeded()
+        // The native input adapter owns primary presses. Forward only this
+        // secondary event through the public hit-testing/responder API.
+        let point = owner.convert(event.locationInWindow,from:nil)
+        host.hitTest(point)?.rightMouseDown(with:event)
+    }
+    func popUp(_ menu: AppMenu, at point: NSPoint, for owner: NSView) {
+        guard let window = owner.window,
+              let event = NSEvent.mouseEvent(with:.rightMouseDown,location:owner.convert(point,to:nil),
+                modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) else { return }
+        popUp(menu,with:event,for:owner)
+    }
+}

@@ -116,7 +116,6 @@ enum ShelfReveal {
         savedCompositorMaterialHidden = canvas.material.isHidden
         savedBackground = canvas.layer?.backgroundColor
         plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
-        plate.material = canvas.material.material
         plate.renderingMode = canvas.material.renderingMode
         plate.setShape(radius:canvas.usesLiquidGlass || revealStyle == .softFocus ? 18 : 0)
         clipView.layer?.mask = canvas.usesLiquidGlass || revealStyle == .softFocus ? nil : outlineMask
@@ -167,7 +166,7 @@ enum ShelfReveal {
     override var isFlipped: Bool { true }
     override func resizeSubviews(withOldSize oldSize: NSSize) {}
     static let headerAnimationKey = "shelf-header-opacity"
-    private var headerViews: [NSView] { [canvas.modePicker,canvas.searchSurface ?? canvas.search,canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.letterButton] }
+    private var headerViews: [NSView] { [canvas.modePicker,canvas.search,canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.letterButton] }
     var headerOpacity: Float {
         headerViews.map { $0.layer?.presentation()?.opacity ?? Float($0.alphaValue) }.max() ?? 0
     }
@@ -384,7 +383,6 @@ enum ShelfReveal {
             savedMaterialOpacity = canvas.material.layer?.opacity ?? 1
             let plate = MaterialSurface(frame:canonical)
             plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
-            plate.material = canvas.material.material
             plate.renderingMode = canvas.material.renderingMode
             plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
             // Rasterizing a live NSVisualEffectView caches its rectangular

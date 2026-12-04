@@ -4,18 +4,20 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfRemovalTests: XCTestCase {
-    @MainActor func testHiddenRemovalBadgeDoesNotAllocateGlassUntilEditing() throws {
-        guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
+    @MainActor func testRemovalInputIsTransparentAndPublishesCurrentTrackingState() {
         _ = NSApplication.shared
         let button = ShelfRemoveButton(frame:NSRect(x:0,y:0,width:24,height:24))
         button.isHidden = true; button.renderingMode = .liquidGlass
-        XCTAssertFalse(button.subviews.contains { $0 is MaterialSurface })
-        button.isHidden = false
-        XCTAssertEqual(button.subviews.filter { $0 is MaterialSurface }.count,1)
-        button.isHidden = true
-        XCTAssertFalse(button.subviews.contains { $0 is MaterialSurface })
-        button.isHidden = false
-        XCTAssertEqual(button.subviews.filter { $0 is MaterialSurface }.count,1)
+        XCTAssertFalse(button.presentation.value.visible)
+        button.isHidden = false; button.layout()
+        XCTAssertTrue(button.presentation.value.visible)
+        XCTAssertTrue(button.presentation.value.glass)
+        XCTAssertEqual(button.presentation.value.frame,button.frame)
+        button.highlight(true)
+        XCTAssertTrue(button.presentation.value.pressed)
+        button.highlight(false)
+        XCTAssertFalse(button.presentation.value.pressed)
+        XCTAssertTrue(button.subviews.isEmpty,"System input does not allocate per-badge optical hosts")
     }
     func testAdministratorCancellationPreservesItsMeaning() async throws {
         do {
@@ -69,15 +71,15 @@ final class ShelfRemovalTests: XCTestCase {
         let grid = canvas.scroll.frame
         let message = "Could not remove Pichon by Icons8: You do not have permission to move the application to the Trash."
         func check() {
-            let dots = canvas.subviews.compactMap { $0 as? ShelfPageDot }.filter { !$0.isHidden }
+            let dots = canvas.pageIndicators.isHidden ? [] : [canvas.pageIndicators]
             for dot in dots {
-                XCTAssertFalse(dot.frame.intersects(canvas.errorLabel.frame))
-                if !canvas.retry.isHidden { XCTAssertFalse(dot.frame.intersects(canvas.retry.frame)) }
+                XCTAssertFalse(dot.frame.intersects(canvas.status.messageFrame))
+                if canvas.status.retryable { XCTAssertFalse(dot.frame.intersects(canvas.status.retryFrame)) }
                 XCTAssertGreaterThanOrEqual(dot.frame.minY,canvas.scroll.frame.maxY)
             }
-            if !canvas.retry.isHidden { XCTAssertFalse(canvas.retry.frame.intersects(canvas.errorLabel.frame)) }
-            XCTAssertEqual(canvas.errorLabel.toolTip,message)
-            XCTAssertLessThanOrEqual(canvas.errorLabel.frame.maxX,canvas.bounds.width-24)
+            if canvas.status.retryable { XCTAssertFalse(canvas.status.retryFrame.intersects(canvas.status.messageFrame)) }
+            XCTAssertEqual(canvas.status.message,message)
+            XCTAssertLessThanOrEqual(canvas.status.messageFrame.maxX,canvas.bounds.width-24)
         }
         canvas.showError(message,retryable:false); check()
         XCTAssertEqual(canvas.scroll.frame,grid)
@@ -86,27 +88,83 @@ final class ShelfRemovalTests: XCTestCase {
         canvas.project(Array(apps.prefix(1)),scope:nil,title:"",searching:false,selection:nil); check()
         canvas.project(apps,scope:"folder:f",title:"Folder",searching:false,selection:nil); check()
         canvas.showError(nil,retryable:false)
-        XCTAssertTrue(canvas.errorLabel.isHidden); XCTAssertTrue(canvas.retry.isHidden)
+        XCTAssertTrue(canvas.status.isHidden); XCTAssertFalse(canvas.status.retryable)
     }
-    @MainActor func testEditingMotionIsDesynchronizedBoundedAndCompositorDriven() throws {
-        let first = ShelfEditingMotion.track(id:"app.one"), second = ShelfEditingMotion.track(id:"app.two")
-        let a = try XCTUnwrap(first.animations?.first as? CAKeyframeAnimation)
-        let b = try XCTUnwrap(second.animations?.first as? CAKeyframeAnimation)
-        let av = try XCTUnwrap(a.values as? [Double]), bv = try XCTUnwrap(b.values as? [Double])
+    @MainActor func testFeedbackProjectionAndQueuedRetryRespectCurrentFailure() {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:900,height:700))
+        var attempts = 0
+        canvas.retryAction = { attempts += 1 }
+        canvas.showError("Save failed",retryable:true)
+        canvas.status.state.retrySave()
+        XCTAssertEqual(attempts,1)
+        canvas.showError(nil,retryable:false)
+        canvas.status.state.retrySave()
+        XCTAssertEqual(attempts,1,"A queued action must not retry a cleared failure")
+        XCTAssertTrue(canvas.status.isHidden)
+        canvas.project([],scope:nil,title:"",searching:true,selection:nil)
+        XCTAssertFalse(canvas.empty.isHidden)
+        XCTAssertEqual(canvas.empty.text,"No matching applications")
+        canvas.project([],scope:"folder:f",title:"Folder",searching:false,selection:nil)
+        XCTAssertEqual(canvas.empty.text,"No applications in this view")
+        canvas.project([.init(id:"app:a",name:"A",detail:"",folder:false,available:true)],
+                       scope:nil,title:"",searching:false,selection:nil)
+        XCTAssertTrue(canvas.empty.isHidden)
+    }
+    @MainActor func testSharedEditingProfileAndEntrySettleReversal() throws {
+        let first = ShelfEditingMotion.profile(id:"app.one"), second = ShelfEditingMotion.profile(id:"app.two")
+        let av = first.samples.map(\.rotation), bv = second.samples.map(\.rotation)
         XCTAssertNotEqual(av,bv)
         XCTAssertGreaterThan(av.map(abs).max() ?? 0,0.023)
         XCTAssertLessThan(av.map(abs).max() ?? 1,0.036)
-        XCTAssertEqual(av.first!,av.last!,accuracy:0.000001,"Loop must join without a jump")
-        let layer = CALayer()
-        ShelfEditingMotion.update(layer,id:"a",active:true,reduced:false)
-        XCTAssertNotNil(layer.animation(forKey:ShelfEditingMotion.loopKey))
-        ShelfEditingMotion.update(layer,id:"a",active:false,reduced:false)
-        XCTAssertNil(layer.animation(forKey:ShelfEditingMotion.loopKey))
-        XCTAssertTrue(CATransform3DIsIdentity(layer.transform))
-        XCTAssertNotNil(layer.animation(forKey:ShelfEditingMotion.transitionKey))
-        ShelfEditingMotion.update(layer,id:"a",active:true,reduced:true)
-        XCTAssertNil(layer.animation(forKey:ShelfEditingMotion.loopKey))
-        XCTAssertNil(layer.animation(forKey:ShelfEditingMotion.transitionKey))
+        XCTAssertEqual(av.first!,av.last!,accuracy:0.000001)
+        guard !ShelfInteractionMotion.reduced else { return }
+        let motion = ShelfTileMotionState(); motion.configureIdentity("app.one")
+        motion.setEditing(true,animated:true,at:10)
+        XCTAssertEqual(motion.pose(at:10),.zero)
+        XCTAssertEqual(motion.pose(at:10.14).rotation,first.first.rotation,accuracy:0.000001)
+        let before = motion.pose(at:10.7)
+        motion.configureIdentity("app.one")
+        XCTAssertEqual(motion.pose(at:10.7),before,"A retained identity must keep its epoch")
+        motion.setEditing(false,animated:true,at:10.7)
+        XCTAssertEqual(motion.pose(at:10.7),before)
+        XCTAssertEqual(motion.pose(at:10.88),.zero)
+        let settling = motion.pose(at:10.76)
+        motion.setEditing(true,animated:true,at:10.76)
+        XCTAssertEqual(motion.pose(at:10.76),settling,"Re-entry starts from the current settling pose")
+    }
+    @MainActor func testDragConcealEntryKeepsItsVisibleFadeWhileHidingSystemInput() {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        canvas.project([.init(id:"a",name:"A",detail:"",folder:false,available:true)],scope:nil,title:"",searching:false,selection:nil)
+        let tile = canvas.content.tile(at:0)!
+        let start = CACurrentMediaTime()
+        tile.setDragConcealed(true,animated:true)
+        XCTAssertEqual(tile.alphaValue,0,"System input is concealed immediately")
+        let fading = tile.visual.motion.opacity(at:start+0.04)
+        XCTAssertGreaterThan(fading,0); XCTAssertLessThan(fading,1,"The native alpha mirror must not cancel the visible SwiftUI fade")
+        tile.setDragConcealed(false,animated:false)
+        XCTAssertEqual(tile.visual.motion.opacity(at:CACurrentMediaTime()),1)
+    }
+    @MainActor func testSharedReflowConcealAndFolderTargetReversal() {
+        let motion = ShelfTileMotionState()
+        motion.setOffset(CGSize(width:80,height:20),animated:false,at:10)
+        motion.setOffset(.zero,animated:true,at:10)
+        let intermediate = motion.offset(at:10.1)
+        XCTAssertGreaterThan(intermediate.width,0); XCTAssertLessThan(intermediate.width,80)
+        motion.setOffset(CGSize(width:-20,height:0),animated:true,at:10.1)
+        XCTAssertEqual(motion.offset(at:10.1),intermediate)
+        motion.setOpacity(0,animated:true,at:10)
+        XCTAssertEqual(motion.opacity(at:10),1)
+        XCTAssertGreaterThan(motion.opacity(at:10.05),0); XCTAssertLessThan(motion.opacity(at:10.05),1)
+        motion.setFolderScale(1.035,animated:true,at:10)
+        let scale = motion.folderScale(at:10.1)
+        XCTAssertGreaterThan(scale,1); XCTAssertLessThan(scale,1.035)
+        motion.setFolderScale(1,animated:true,at:10.1)
+        XCTAssertEqual(motion.folderScale(at:10.1),scale)
+        XCTAssertEqual(motion.folderScale(at:10.32),1,accuracy:0.000001)
+        motion.setOffset(CGSize(width:-20,height:0),animated:false,at:10.1)
+        XCTAssertEqual(motion.offset(at:10.1),CGSize(width:-20,height:0),"Forced settlement must cancel the previous local trajectory")
     }
     @MainActor func testRemovalAccessibilityFollowsPageAndEditingState() {
         _ = NSApplication.shared
@@ -115,14 +173,14 @@ final class ShelfRemovalTests: XCTestCase {
         canvas.removalKind = { _ in .ordinary }
         tile.configure(.init(id:"a",name:"A",detail:"",folder:false,available:true),canvas:canvas)
         canvas.setEditingApps(true); tile.updateRemovalControl()
-        XCTAssertTrue(tile.removeButton.isAccessibilityElement())
+        XCTAssertTrue(tile.semantics.value.visible && tile.removeButton.presentation.value.visible)
         tile.setPageAccessible(false)
-        XCTAssertFalse(tile.removeButton.isAccessibilityElement())
+        XCTAssertFalse(tile.semantics.value.visible)
         XCTAssertTrue(tile.removeButton.isAccessibilityHidden())
         tile.updateRemovalControl()
-        XCTAssertTrue(tile.removeButton.isAccessibilityHidden(),"Layout must not expose off-page controls")
+        XCTAssertFalse(tile.semantics.value.visible,"Layout must not expose off-page controls")
         tile.setPageAccessible(true)
-        XCTAssertTrue(tile.removeButton.isAccessibilityElement())
+        XCTAssertTrue(tile.semantics.value.visible && tile.removeButton.presentation.value.visible)
         canvas.setEditingApps(false); tile.updateRemovalControl()
         XCTAssertTrue(tile.removeButton.isAccessibilityHidden())
     }
@@ -133,7 +191,6 @@ final class ShelfRemovalTests: XCTestCase {
         canvas.setModalDimmed(true)
         let overlay = try XCTUnwrap(canvas.subviews.last)
         XCTAssertEqual(overlay.frame,canvas.bounds,"Transparent animation padding must remain outside the scrim")
-        XCTAssertEqual(overlay.layer?.cornerRadius,18)
         XCTAssertTrue(canvas.isAccessibilityHidden())
         XCTAssertTrue(canvas.hitTest(NSPoint(x:canvas.frame.midX,y:canvas.frame.midY)) === overlay,"Waiting for authentication must block underlying app clicks")
         canvas.setModalDimmed(true)
@@ -142,46 +199,44 @@ final class ShelfRemovalTests: XCTestCase {
         XCTAssertEqual(canvas.subviews.count,count)
         XCTAssertFalse(canvas.isAccessibilityHidden())
     }
-    @MainActor func testNativeConfirmationCancelRestoresInteractionAfterDetailsLayout() throws {
+    @MainActor func testDialogCancelRemovesChildAndCompletesOnce() {
         _ = NSApplication.shared
         let parent = NSPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
         parent.isReleasedWhenClosed = false; parent.level = .popUpMenu
-        let alert = NSAlert(); alert.messageText = "Move fixture to Trash?"
-        alert.addButton(withTitle:"Move to Trash"); alert.addButton(withTitle:"Cancel")
-        let detail = ShelfRemovalDetails(path:"/Applications/Fixture.app",otherCopies:false)
-        alert.accessoryView = detail
-        var responses: [NSApplication.ModalResponse] = []
-        let confirmation = ShelfRemovalConfirmation(alert:alert,parent:parent) { responses.append($0) }
-        detail.resized = { [weak confirmation] in confirmation?.layout() }
+        let dialog = AppDialog(title:"Move fixture to Trash?",message:"Support files are kept.",details:"/Applications/Fixture.app",
+            actions:[.init(id:0,title:"Move to Trash",destructive:true),.init(id:1,title:"Cancel",cancel:true)])
+        var responses: [AppDialogResponse] = []
+        let confirmation = AppDialogController(dialog:dialog,parent:parent) { responses.append($0) }
         confirmation.present()
-        XCTAssertFalse(parent.ignoresMouseEvents,"Ignoring a parent window also blocks its native child")
-        XCTAssertEqual(alert.window.level,parent.level)
-        XCTAssertTrue(parent.childWindows?.contains(alert.window) == true,"Native child ordering keeps the alert above its parent")
-        let toggle = try XCTUnwrap(detail.subviews.compactMap { $0 as? NSButton }.first)
-        toggle.performClick(nil)
-        alert.buttons[1].performClick(nil)
-        XCTAssertEqual(responses,[.alertSecondButtonReturn])
-        XCTAssertFalse(parent.ignoresMouseEvents); XCTAssertFalse(alert.window.isVisible)
+        XCTAssertFalse(parent.ignoresMouseEvents)
+        XCTAssertEqual(confirmation.window.level,parent.level)
+        XCTAssertTrue(parent.childWindows?.contains(confirmation.window) == true)
+        confirmation.respond(.action(1))
+        XCTAssertEqual(responses,[.action(1)])
+        XCTAssertFalse(confirmation.window.isVisible)
+        XCTAssertFalse(parent.childWindows?.contains(confirmation.window) == true)
         confirmation.cancel(); XCTAssertEqual(responses.count,1)
-        confirmation.present(); XCTAssertFalse(parent.ignoresMouseEvents)
+        confirmation.present(); XCTAssertFalse(confirmation.window.isVisible)
         parent.orderOut(nil)
     }
-    @MainActor func testPermissionAlertKeepsAllThreeActionsDistinctAndCancelRestoresParent() throws {
+    @MainActor func testPermissionDialogKeepsRecoveryActionsDistinctAndRestoresParent() throws {
         _ = NSApplication.shared
         let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
         let target = try ShelfRemovalTarget(url:fixture(root))
         let parent = NSPanel(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:.borderless,backing:.buffered,defer:false)
         parent.isReleasedWhenClosed = false
         defer { parent.orderOut(nil) }
-        for (slot,response) in [NSApplication.ModalResponse.alertFirstButtonReturn,.alertSecondButtonReturn,.alertThirdButtonReturn].enumerated() {
-            let alert = ShelfRemovalFailure.alert(name:"Fixture",target:target,error:NSError(domain:NSCocoaErrorDomain,code:NSFileWriteNoPermissionError))
-            var result: NSApplication.ModalResponse?
-            let confirmation = ShelfRemovalConfirmation(alert:alert,parent:parent) { result = $0 }
-            confirmation.present()
-            alert.buttons[slot].performClick(nil)
-            XCTAssertEqual(result,response)
-            XCTAssertFalse(alert.window.isVisible)
-            XCTAssertFalse(parent.childWindows?.contains(alert.window) == true)
+        let dialog = ShelfRemovalFailure.dialog(name:"Fixture",target:target,error:NSError(domain:NSCocoaErrorDomain,code:NSFileWriteNoPermissionError))
+        XCTAssertEqual(Set(dialog.actions.map(\.id)).count,dialog.actions.count)
+        XCTAssertTrue(dialog.actions.contains { $0.id == ShelfRemovalRecoveryAction.finder.rawValue })
+        XCTAssertTrue(dialog.actions.contains { $0.id == ShelfRemovalRecoveryAction.appManagement.rawValue })
+        for action in dialog.actions {
+            var result: AppDialogResponse?
+            let confirmation = AppDialogController(dialog:dialog,parent:parent) { result = $0 }
+            confirmation.present(); confirmation.respond(.action(action.id))
+            XCTAssertEqual(result,.action(action.id))
+            XCTAssertFalse(confirmation.window.isVisible)
+            XCTAssertFalse(parent.childWindows?.contains(confirmation.window) == true)
             XCTAssertTrue(FileManager.default.fileExists(atPath:target.url.path))
         }
     }

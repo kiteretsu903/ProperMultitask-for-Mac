@@ -48,7 +48,7 @@ final class ShelfScaleTests: XCTestCase {
         let host = ShelfRevealHost(canvas: canvas); host.revealStyle = .flatScale
         canvas.project((0..<80).map { ShelfTileContent(id: "app:\($0)",name: "App \($0)",detail: "",folder: false,available: true) },scope: nil,title: "",searching: false,selection: nil)
         canvas.layoutSubtreeIfNeeded()
-        let capacity = canvas.capacity, tile = canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 4,section: 0))!.frame
+        let capacity = canvas.capacity, tile = canvas.pageLayout.frame(at:4)!
         for scale in [0.04,0.2,0.7,1.0,0.5,0.8,1.0] {
             host.setFrameSize(NSSize(width: size.width*scale,height: size.height*scale))
             host.present(NSRect(origin: .zero,size: host.frame.size))
@@ -56,7 +56,7 @@ final class ShelfScaleTests: XCTestCase {
             XCTAssertEqual(canvas.bounds.width,size.width,accuracy: 0.001)
             XCTAssertEqual(canvas.bounds.height,size.height,accuracy: 0.001)
             XCTAssertEqual(canvas.capacity,capacity)
-            XCTAssertEqual(canvas.pageLayout.layoutAttributesForItem(at: IndexPath(item: 4,section: 0))!.frame,tile)
+            XCTAssertEqual(canvas.pageLayout.frame(at:4)!,tile)
             XCTAssertEqual(canvas.frame.size,size)
             XCTAssertEqual(canvas.layer!.affineTransform().a,scale,accuracy: 0.001)
             XCTAssertEqual(canvas.layer!.position,.zero)
@@ -85,7 +85,7 @@ final class ShelfScaleTests: XCTestCase {
         let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
         let canvas = try XCTUnwrap(portal.canvas), button = canvas.settingsButton
         let point = canvas.convert(NSPoint(x:button.frame.midX,y:button.frame.midY),to:host.superview)
-        XCTAssertTrue(host.hitTest(point) === button)
+        XCTAssertTrue(host.hitTest(point)?.isDescendant(of:button) == true,"Hit must remain inside the public header control")
         XCTAssertEqual(canvas.frame.origin,.zero)
         try await portal.stop()
     }

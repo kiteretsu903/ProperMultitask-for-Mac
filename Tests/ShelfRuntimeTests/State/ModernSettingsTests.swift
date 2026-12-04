@@ -1,10 +1,11 @@
 import AppKit
+import ScreenCaptureKit
 import XCTest
 import TaskbarCore
 @testable import MacTaskbar
 
 @MainActor final class ModernSettingsTests: XCTestCase {
-    func testNativePagesPreservePreferencesAndLaunchpadEntryReusesWindow() async throws {
+    func testSwiftUIPagesPreservePreferencesAndLaunchpadEntryReusesWindow() async throws {
         _ = NSApplication.shared
         let suite = "app.mactaskbar.modern-settings."+UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -14,7 +15,6 @@ import TaskbarCore
         let before = c.settings.defaults.persistentDomain(forName:suite)! as NSDictionary
         let ui = SettingsWindow(controller:c); c.settingsWindow = ui
         defer { ui.window.orderOut(nil); c.settings.defaults.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:dir) }
-        XCTAssertEqual(ui.tabs.tabStyle,.toolbar); XCTAssertEqual(ui.tabs.tabViewItems.count,6)
         var heights: [SettingsPage:CGFloat] = [:]
         for page in SettingsPage.allCases {
             ui.show(page:page); ui.window.contentView?.layoutSubtreeIfNeeded()
@@ -110,6 +110,8 @@ import TaskbarCore
     func testNativeLightAndDarkPages() async throws {
         guard let path = ProcessInfo.processInfo.environment["TASKBAR_SETTINGS_VISUAL"] else { throw XCTSkip("Opt-in native settings screenshots") }
         _ = NSApplication.shared
+        let policy = NSApp.activationPolicy(); NSApp.setActivationPolicy(.accessory)
+        defer { NSApp.setActivationPolicy(policy) }
         let suite = "app.mactaskbar.modern-visual."+UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let c = TaskbarController(stateDirectory:dir,e2e:false,settingsSuite:suite,shelfProof:true)
@@ -122,12 +124,17 @@ import TaskbarCore
             for page in SettingsPage.allCases {
                 ui.show(page:page); ui.window.displayIfNeeded(); CATransaction.flush()
                 try await Task.sleep(nanoseconds:160_000_000)
-                let identity = WindowIdentity(pid:getpid(),launched:try XCTUnwrap(ProcessLaunch.kernelTime(getpid())),windowID:UInt32(ui.window.windowNumber))
-                let result = await SnapshotService().capture(identity,fresh:true)
-                let image = try XCTUnwrap(result)
-                let bitmap = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(image.tiffRepresentation)))
-                try bitmap.representation(using:.png,properties:[:])?.write(to:evidence.appendingPathComponent(name+"-"+page.rawValue+".png"))
-                XCTAssertGreaterThan(bitmap.pixelsWide,530)
+                let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+                let ownedWindow = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(ui.window.windowNumber) })
+                let config = SCStreamConfiguration(); config.width = Int(ui.window.frame.width*2); config.height = Int(ui.window.frame.height*2); config.showsCursor = false
+                if #available(macOS 15,*) { config.captureDynamicRange = .SDR }
+                let image = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:ownedWindow),configuration:config)
+                try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])?.write(to:evidence.appendingPathComponent(name+"-"+page.rawValue+".png"))
+                let metadata: [String:Any] = ["frame":NSStringFromRect(ui.window.frame),"content":NSStringFromRect(ui.window.contentLayoutRect),
+                    "toolbarStyle":ui.window.toolbarStyle.rawValue,"items":ui.window.toolbar?.items.map { ["id":$0.itemIdentifier.rawValue,"label":$0.label] } ?? [],
+                    "visibleItems":ui.window.toolbar?.visibleItems?.map { $0.itemIdentifier.rawValue } ?? []]
+                try JSONSerialization.data(withJSONObject:metadata,options:[.prettyPrinted,.sortedKeys]).write(to:evidence.appendingPathComponent(name+"-"+page.rawValue+"-window.json"))
+                XCTAssertGreaterThan(image.width,530)
                 XCTAssertEqual(ui.selectedPage,page)
             }
         }

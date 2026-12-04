@@ -276,10 +276,10 @@ import TaskbarCore
     }
     func verifyWindowActionsSurface(_ window: TrackedWindow) {
         check("Window context menu offers native actions",
-              controller.contextMenu(window).items.filter { !$0.isSeparatorItem }.map(\.title) ==
+              controller.contextMenu(window).items.filter { !$0.separator }.map(\.title) ==
               ["Activate","Minimize using macOS","Close window"])
         check("Menu-bar item offers settings and quit",
-              controller.statusItem.menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+              controller.statusMenu().items.filter { !$0.separator }.map(\.title) ==
               ["Settings…","Quit Mac Taskbar"])
     }
     func finish() {
@@ -303,7 +303,7 @@ import TaskbarCore
             check("Compact controls with material-appropriate margins on every display",controller.panels.count == controller.displays.count && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.height == expectedControlHeight } })
             check("Default standard-blur tint is 0%; current-Space filtering is enabled",controller.settings.backgroundOpacity == 0 && !controller.settings.allSpaces)
             check("Continuous bar is the default layout",!controller.settings.floatingCapsules)
-            check("Frosted capsules use standard material",controller.panels.values.flatMap(\.buttons).allSatisfy(\.usesNativeFrost))
+            check("Production SwiftUI controls receive current item identities",controller.panels.values.flatMap(\.buttons).allSatisfy { $0.controlPresentation?.identifier == $0.accessibilityIdentifier() })
         }
         _ = await controller.action(sibling.identity,"focus")
         let ready = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
@@ -369,7 +369,6 @@ import TaskbarCore
             if let button = controller.shelf.canvas?.settingsButton { await click(controller.screenRect(button)); await pause() }
             check("App Panel gear opens settings",controller.settingsWindow?.window.isVisible == true)
             if let settings = controller.settingsWindow {
-                check("Unified native material uses one overlay",controller.panels.values.allSatisfy { $0.background.effectAlpha == 1 && $0.buttons.allSatisfy { $0.usesNativeFrost } })
                 _ = await controller.action(sibling.identity,"focus")
                 _ = await wait { self.controller.windows.first { $0.identity == sibling.identity }?.focused == true }
                 await click(currentAnchor(for: first),refreshDuringPress: true)
@@ -381,10 +380,10 @@ import TaskbarCore
                 let savedBlurOpacity = controller.settings.backgroundOpacity
                 check("Overlay form binding persists",savedBlurOpacity > 0 && savedBlurOpacity < 0.5 && Settings(suite: "app.mactaskbar.e2e").backgroundOpacity == savedBlurOpacity)
                 if #available(macOS 26.0, *) {
-                    check("Overlay opacity persists with one native material",abs(settings.model.overlay.wrappedValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.background.usesNativeFrost })
+                    check("Overlay opacity reaches production SwiftUI controls",abs(settings.model.overlay.wrappedValue/100-savedBlurOpacity) < 0.001 && controller.panels.values.allSatisfy { $0.background.materialOpacity == savedBlurOpacity && $0.buttons.allSatisfy { $0.controlPresentation?.style.tintOpacity == savedBlurOpacity } })
                     await screenshot("07-native-overlay")
                     settings.model.binding(\Settings.layout).wrappedValue = .floating
-                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.background.hasFrostControls && $0.buttons.allSatisfy { $0.frame.minY == self.controller.settings.style.metrics.controlY && $0.frame.height == expectedControlHeight } })
+                    check("Floating capsules are optional and persist from Settings",controller.settings.floatingCapsules && Settings(suite: "app.mactaskbar.e2e").floatingCapsules && controller.panels.values.allSatisfy { $0.frame.height == expectedHeight && $0.buttons.allSatisfy { $0.frame.minY == self.controller.settings.style.metrics.controlY && $0.frame.height == expectedControlHeight } })
                     settings.window.orderOut(nil)
                     command(["materialProbe":true]); await pause(0.8)
                     if let panel = controller.panels[CGMainDisplayID()] {
@@ -467,8 +466,8 @@ import TaskbarCore
             await screenshot("05-grouped")
             let card = controller.preview.cards.first { $0.identity == first.identity }
             if let card {
-                card.scrollToVisible(card.bounds); await pause(0.3)
-                await hover(controller.screenRect(card.actions.close)); await click(controller.screenRect(card.actions.close)); await pause()
+                card.scrollToVisible(); await pause(0.3)
+                await hover(previewActionRect(card,.closeWindow)); await click(previewActionRect(card,.closeWindow)); await pause()
             }
             else { check("Locate selected window close button in grouped preview",false) }
         }

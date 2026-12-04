@@ -4,7 +4,7 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfCleanupTests: XCTestCase {
-    @MainActor func testHiddenGridConfigurationChangeWaitsForTheNextRealPresentation() async throws {
+    @MainActor func testHiddenGridConfigurationChangeKeepsTheCanonicalDiscoveryGrid() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -32,11 +32,15 @@ final class ShelfCleanupTests: XCTestCase {
         let apps = p.categoryApplications+[app]
         p.applyCatalogue(apps,confirmed:true)
         await p.drainSaves()
-        XCTAssertNil(p.persistenceState.layout.positions?[app.id],"The previous eight-column grid cannot authorize anchors after a change to six columns")
-        XCTAssertEqual(p.persistenceState.layout.pendingApplications,[app.id])
+        XCTAssertEqual(p.persistenceState.layout.positions?[app.id],.init(page:0,column:0,row:1))
+        XCTAssertEqual(p.persistenceState.layout.placementContext.columns,8)
+        XCTAssertNil(p.persistenceState.layout.pendingApplications)
+        for id in ids { XCTAssertEqual(p.persistenceState.layout.positions?[id],tree.positions?[id]) }
         XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),p.persistenceState.layout)
         p.toggle(at:anchor,on:screen,style:.init())
         XCTAssertEqual(p.canvas?.rootGridColumns,6)
+        XCTAssertEqual(p.canvas?.rootPositions[app.id],.init(page:0,column:2,row:1))
+        XCTAssertEqual(p.persistenceState.layout.placementContext.columns,8)
         for _ in 0..<200 where p.presentationAnimating { try await Task.sleep(for:.milliseconds(5)) }
         XCTAssertFalse(p.presentationAnimating)
         p.applyCatalogue(apps,confirmed:true)
@@ -283,7 +287,7 @@ final class ShelfCleanupTests: XCTestCase {
         XCTAssertEqual(restarted.canvas?.rootPositions["test.art"],.init(page:0,column:2,row:0))
         try await restarted.stop()
     }
-    @MainActor func testIncompleteCatalogueDoesNotPersistNewPositions() async throws {
+    @MainActor func testIncompleteCataloguePreservesAnchorsBeforeConfirmedCanonicalAdmission() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -309,13 +313,14 @@ final class ShelfCleanupTests: XCTestCase {
         portal.applyCatalogue(original+[app],confirmed:true)
         await portal.drainSaves()
         XCTAssertEqual(portal.persistenceState.layout.root,["test.existing","test.new"])
-        XCTAssertNil(portal.persistenceState.layout.positions?["test.new"],"No anchor before the actual panel geometry exists")
-        XCTAssertEqual(portal.persistenceState.layout.pendingApplications,["test.new"])
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.new"],.init(page:0,column:1,row:0))
+        XCTAssertEqual(portal.persistenceState.layout.placementContext,tree.placementContext)
+        XCTAssertNil(portal.persistenceState.layout.pendingApplications)
         XCTAssertEqual(portal.persistenceState.accepted,1)
         XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),portal.persistenceState.layout)
         try await portal.stop()
     }
-    @MainActor func testStartupAdmissionUsesActualCompactHomeGrid() async throws {
+    @MainActor func testStartupAdmissionSeparatesCanonicalGridFromCompactViewport() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -337,12 +342,15 @@ final class ShelfCleanupTests: XCTestCase {
         for _ in 0..<700 where portal.persistenceState.layout.positions?["test.new"] == nil { try await Task.sleep(for:.milliseconds(10)) }
         let canvas = try XCTUnwrap(portal.canvas)
         XCTAssertEqual(canvas.rootGridRows,4)
-        let expected = ShelfGrid(spans:Array(repeating:1,count:40),columns:canvas.rootGridColumns,rows:canvas.rootGridRows)
-        for (id,placement) in zip(ids,expected.placements) {
-            XCTAssertEqual(portal.persistenceState.layout.positions?[id],placement.position)
-            XCTAssertEqual(canvas.rootPositions[id],placement.position)
+        let canonical = ShelfGrid(footprints:Array(repeating:.unit,count:41),columns:8,rows:5)
+        let visible = ShelfGrid(footprints:Array(repeating:.unit,count:41),columns:canvas.rootGridColumns,rows:canvas.rootGridRows)
+        for (index,id) in (ids+["test.new"]).enumerated() {
+            XCTAssertEqual(portal.persistenceState.layout.positions?[id],canonical.placements[index].position)
+            XCTAssertEqual(canvas.rootPositions[id],visible.placements[index].position)
         }
-        XCTAssertEqual(portal.persistenceState.layout.positions?["test.new"],.init(page:1,column:0,row:1))
+        XCTAssertEqual(portal.persistenceState.layout.placementContext.rows,5)
+        XCTAssertEqual(portal.persistenceState.layout.positions?["test.new"],.init(page:1,column:0,row:0))
+        XCTAssertEqual(canvas.rootPositions["test.new"],.init(page:1,column:0,row:1))
         await portal.drainSaves()
         XCTAssertEqual(try JSONDecoder().decode(ShelfArrangement.self,from:Data(contentsOf:url)),portal.persistenceState.layout)
         try await portal.stop()
@@ -382,7 +390,7 @@ final class ShelfCleanupTests: XCTestCase {
         await portal.drainSaves()
         try await portal.stop()
     }
-    @MainActor func testPendingLegacyAppUsesFirstHoleInProjectionAndRemovalCleanup() async throws {
+    @MainActor func testPendingApplicationUsesTheCanonicalGapAndTemporaryViewport() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -410,7 +418,9 @@ final class ShelfCleanupTests: XCTestCase {
         for _ in 0..<200 where portal.persistenceState.layout.pendingApplications != nil { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertEqual(portal.persistenceState.layout.positions?["new"],.init(page:0,column:0,row:3))
         XCTAssertEqual(portal.canvas?.rootPositions["new"],.init(page:0,column:0,row:3))
-        XCTAssertEqual(portal.persistenceState.layout.positions?["folder:f"],.init(page:1,column:0,row:0))
+        XCTAssertEqual(portal.persistenceState.layout.positions?["folder:f"],.init(page:0,column:1,row:3))
+        XCTAssertEqual(portal.persistenceState.layout.placementContext.rows,5)
+        XCTAssertEqual(portal.canvas?.rootPositions["folder:f"],.init(page:1,column:0,row:0))
         await portal.drainSaves()
         try await portal.stop()
     }
@@ -494,19 +504,19 @@ final class ShelfCleanupTests: XCTestCase {
             let items = (0..<count).map { ShelfTileContent(id:"test.\($0)",name:"Application \($0)",detail:"",folder:false,available:true) }
             canvas.project(items,scope:"folder:f",title:"Tools",searching:false,selection:nil)
             canvas.layoutSubtreeIfNeeded()
-            XCTAssertEqual(canvas.pageLayout.rows,expectedRows)
-            XCTAssertEqual(canvas.pageLayout.pageCount,expectedPages)
+            XCTAssertEqual(canvas.pageLayout.geometry.rows,expectedRows)
+            XCTAssertEqual(canvas.pageLayout.geometry.pageCount,expectedPages)
             XCTAssertTrue(canvas.bounds.contains(canvas.folderSurface.frame))
             XCTAssertTrue(canvas.folderSurface.frame.contains(canvas.scroll.frame))
             if height >= 720 { XCTAssertGreaterThan(canvas.folderSurface.frame.height,384) }
-            for index in canvas.pageLayout.indices(on:0) {
-                let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:index,section:0))).frame
+            for index in canvas.pageLayout.geometry.indices(on:0) {
+                let frame = try XCTUnwrap(canvas.pageLayout.frame(at:index))
                 XCTAssertLessThanOrEqual(frame.maxY,canvas.scroll.bounds.height+0.01)
                 XCTAssertGreaterThanOrEqual(frame.height,84)
             }
             canvas.project(Array(items.prefix(2)),scope:"folder:f",title:"Tools",searching:false,selection:nil)
             canvas.layoutSubtreeIfNeeded()
-            XCTAssertEqual(canvas.pageLayout.rows,1)
+            XCTAssertEqual(canvas.pageLayout.geometry.rows,1)
             XCTAssertLessThan(canvas.folderSurface.frame.height,250)
         }
     }

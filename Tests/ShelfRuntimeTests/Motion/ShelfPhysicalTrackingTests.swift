@@ -381,7 +381,7 @@ final class ShelfPhysicalTrackingTests: XCTestCase {
             try await waitForRest(portal)
             XCTAssertFalse(portal.presentationAnimating); XCTAssertTrue(host.softShadow.affineTransform().isIdentity)
             XCTAssertEqual(panel.alphaValue,1)
-            XCTAssertNotNil(portal.canvas?.search.currentEditor())
+            XCTAssertNotNil(portal.canvas?.search.activeEditor)
 
             portal.dismiss(.escape)
             try await Task.sleep(for:.milliseconds(20))
@@ -402,7 +402,7 @@ final class ShelfPhysicalTrackingTests: XCTestCase {
             try await waitForRest(portal)
             XCTAssertFalse(portal.presentationAnimating)
             XCTAssertEqual(portal.panel?.alphaValue,1)
-            XCTAssertNotNil(portal.canvas?.search.currentEditor())
+            XCTAssertNotNil(portal.canvas?.search.activeEditor)
 
             portal.dismiss(.escape)
             send(3,.inward,1.4,phase:.tracking)

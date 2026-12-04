@@ -347,7 +347,7 @@ final class ShelfGestureMotionTests: XCTestCase {
             XCTAssertFalse(host.isTrackingGesture); XCTAssertNil(host.glassDeparture)
             XCTAssertEqual(panel.alphaValue,1)
             XCTAssertEqual(portal.canvas?.layer?.opacity,1)
-            XCTAssertTrue(portal.canvas?.search.currentEditor() != nil,"Committed opening is ready to search")
+            XCTAssertTrue(portal.canvas?.search.activeEditor != nil,"Committed opening is ready to search")
             pose(3,.outward,0.8); pose(3,.outward,0.25); pose(3,.outward,0.25,.ended)
             try await Task.sleep(for:.milliseconds(320)); XCTAssertTrue(portal.intent.wantsVisible)
             pose(4,.outward,0.48); pose(4,.outward,0.48,.ended,velocity:2.4)

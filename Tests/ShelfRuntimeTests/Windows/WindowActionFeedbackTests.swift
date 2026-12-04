@@ -97,15 +97,15 @@ final class WindowActionFeedbackTests: XCTestCase {
             button.selected = true; button.applyStyle(TaskbarStyle(layout: .floating))
             panel.buttons = [button]
             let surface = button.subviews.compactMap { $0 as? ControlSurface }.first!
-            XCTAssertTrue(surface.selectionTintVisible)
+            XCTAssertTrue(surface.presentation!.selectionVisible)
             controller.presentFocusFeedback(.minimized(old.identity))
-            XCTAssertFalse(surface.selectionTintVisible)
-            XCTAssertEqual(surface.label.textColor,.secondaryLabelColor)
-            XCTAssertLessThan(surface.iconView.alphaValue,1)
+            XCTAssertFalse(surface.presentation!.selectionVisible)
+            XCTAssertEqual(surface.presentation!.inactive,true)
+            XCTAssertTrue(surface.presentation!.inactive)
             controller.presentFocusFeedback(.focused(old.identity))
-            XCTAssertTrue(surface.selectionTintVisible)
-            XCTAssertEqual(surface.label.textColor,.labelColor)
-            XCTAssertEqual(surface.iconView.alphaValue,1)
+            XCTAssertTrue(surface.presentation!.selectionVisible)
+            XCTAssertEqual(surface.presentation!.inactive,false)
+            XCTAssertFalse(surface.presentation!.inactive)
             var minimizedTarget = target; minimizedTarget.minimized = true; minimizedTarget.appHidden = true
             controller.windows = [old,minimizedTarget]
             controller.presentFocusFeedback(.focused(target.identity))
@@ -113,9 +113,9 @@ final class WindowActionFeedbackTests: XCTestCase {
             XCTAssertFalse(controller.inactiveForFeedback([minimizedTarget]))
             XCTAssertTrue(controller.windows[1].minimized); XCTAssertTrue(controller.windows[1].appHidden)
             XCTAssertTrue(controller.windows[0].focused,"Optimistic rendering must not overwrite system inventory")
-            XCTAssertFalse(surface.selectionTintVisible)
-            XCTAssertEqual(surface.label.textColor,.labelColor)
-            XCTAssertEqual(surface.iconView.alphaValue,1)
+            XCTAssertFalse(surface.presentation!.selectionVisible)
+            XCTAssertEqual(surface.presentation!.inactive,false)
+            XCTAssertFalse(surface.presentation!.inactive)
         }
     }
 

@@ -72,7 +72,7 @@ final class TaskButtonTrackingTests: XCTestCase {
                 XCTAssertEqual(activations,count)
                 XCTAssertFalse(button.isHighlighted)
             }
-            button.performClick(nil)
+            button.activate()
             XCTAssertEqual(activations,3,"Accessibility and keyboard activation still use the button action")
         }
     }

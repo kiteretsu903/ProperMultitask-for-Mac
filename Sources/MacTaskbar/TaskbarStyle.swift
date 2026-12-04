@@ -51,8 +51,6 @@ struct TaskbarStyle: Equatable {
         return NSAppearance(named:dark ? .darkAqua : .aqua)
     }
     var tintColor: NSColor { (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
-    var controlMaterial: NSVisualEffectView.Material? { .hudWindow }
-    var barMaterial: NSVisualEffectView.Material? { layout.isFloating ? nil : .hudWindow }
     var controlTint: NSColor { tintColor }
     var selectionColor: NSColor { SelectionTint.color(hex:selectionCustomColor) ?? .controlAccentColor }
     func controlTint(selected: Bool) -> NSColor {

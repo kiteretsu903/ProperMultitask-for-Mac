@@ -2,27 +2,36 @@ import AppKit
 import ScreenCaptureKit
 
 extension E2ERunner {
+    func previewImageRect(_ card:PreviewCard) -> CGRect {
+        guard let rect = card.imageScreenRect else { check("Rendered preview image exists before input",false); inputBlocked = true; return .zero }
+        return rect
+    }
+    func previewActionRect(_ card:PreviewCard,_ kind:PreviewAction) -> CGRect {
+        guard let rect = card.actionScreenRect(kind) else { check("Rendered preview action geometry exists before input",false); inputBlocked = true; return .zero }
+        return rect
+    }
+
     func verifyPreviewActions(_ window: TrackedWindow) async {
         await hover(controller.anchor(for: window)); await pause(0.5)
         guard let card = controller.preview.cards.first(where: { $0.identity == window.identity }) else {
             check("Locate preview action row",false); return
         }
         check("Preview title spans the card and controls sit inside the snapshot",
-              card.titleLabel.superview?.frame == NSRect(x: 8,y: card.image.frame.maxY+8,width: card.bounds.width-16,height: 32) &&
-              card.image.frame.contains(card.actions.frame) &&
-              card.titleLabel.stringValue == (window.title.isEmpty ? window.appName : window.title))
+              card.geometry.title == NSRect(x:8,y:card.geometry.image.maxY+8,width:card.geometry.size.width-16,height:32) &&
+              card.geometry.image.contains(card.geometry.actions) &&
+              card.displayName == (window.title.isEmpty ? window.appName : window.title))
         await verifyActionReveal(card)
-        await click(controller.screenRect(card.actions.minimize))
+        await click(previewActionRect(card,.minimizeWindow))
         let minimized = await wait(8) { self.fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == window.identity.windowID }?["minimized"] as? Bool == true }
         check("Native preview minimize button minimizes the selected external window",minimized)
         _ = await controller.action(window.identity,"focus")
         let restored = await wait(8) { self.fixtureWindows().first { ($0["id"] as? NSNumber)?.uint32Value == window.identity.windowID }?["minimized"] as? Bool == false }
         check("Preview-minimized window restores through normal activation",restored)
         await hover(controller.anchor(for: window)); await pause(0.5)
-        let available = await wait(5) { self.controller.preview.cards.first?.actions.newWindow.isEnabled == true }
+        let available = await wait(5) { self.controller.preview.cards.first?.newWindowAvailable == true }
         check("Preview discovers the external app's New Window menu command",available)
         let existing = Set(fixtureWindows().compactMap { ($0["id"] as? NSNumber)?.uint32Value })
-        if let button = controller.preview.cards.first?.actions.newWindow, available { await hover(controller.screenRect(button)); await click(controller.screenRect(button)) }
+        if let card = controller.preview.cards.first, available { await hover(previewActionRect(card,.newWindow)); await click(previewActionRect(card,.newWindow)) }
         let created = await wait(8) { self.fixtureWindows().contains { !existing.contains(($0["id"] as? NSNumber)?.uint32Value ?? 0) } }
         check("Preview plus invokes New Window in the selected app",created)
         _ = await wait { self.controller.windows.contains { !existing.contains($0.identity.windowID) } }
@@ -37,12 +46,9 @@ extension E2ERunner {
     }
 
     func verifyActionReveal(_ card: PreviewCard) async {
-        let bar = card.actions
-        check("Preview actions start hidden and pass clicks through",!bar.isPresented && bar.layer?.opacity == 0 &&
-              bar.hitTest(NSPoint(x: bar.frame.midX,y: bar.frame.midY)) == nil)
-        await hover(controller.screenRect(card.image)); await pause(0.2)
-        check("Hover reveals all four window actions",bar.isPresented && bar.layer?.opacity == 1 &&
-              [bar.quit,bar.close,bar.minimize,bar.newWindow].allSatisfy(\.symbolsVisible))
+        check("Preview action group starts hidden",!card.actionsPresented)
+        await hover(previewImageRect(card)); await pause(0.2)
+        check("Hover presents the window action group",card.actionsPresented)
         await screenshot("preview-actions-hover")
     }
 
@@ -144,7 +150,7 @@ extension E2ERunner {
                 (intermediateWidth > smallWidth && intermediateWidth < (controller.preview.presentationFrame ?? .zero).width)))
         await screenshot("16-preview-switch-group")
         controller.showPreview([target],button: targetButton,display: display); await pause(0.3)
-        if let select = controller.preview.cards.first?.select { await click(controller.screenRect(select)) }
+        if let card = controller.preview.cards.first { await click(previewImageRect(card)) }
         let focused = await wait { self.controller.windows.first { $0.identity == target.identity }?.focused == true }
         check("Switched preview activates its new target through a real click",focused)
         _ = await controller.action(window.identity,"focus")
@@ -159,8 +165,8 @@ extension E2ERunner {
         // A grouped hover still identifies this exact fixture window's action row.
         await hover(controller.anchor(for: window)); await pause(0.7)
         if let card = controller.preview.cards.first(where: { $0.identity == window.identity }) {
-            card.scrollToVisible(card.bounds); await pause(0.3)
-            await hover(controller.screenRect(card.actions.quit)); await click(controller.screenRect(card.actions.quit))
+            card.scrollToVisible(); await pause(0.3)
+            await hover(previewActionRect(card,.quitApp)); await click(previewActionRect(card,.quitApp))
         } else { check("Locate preview Quit button",false); return }
         let terminated = await wait(8) { NSRunningApplication(processIdentifier: window.identity.pid)?.isTerminated != false }
         check("Preview Quit requests normal termination of the selected app",terminated && FileManager.default.fileExists(atPath: folder.appendingPathComponent("quit-observed.txt").path))

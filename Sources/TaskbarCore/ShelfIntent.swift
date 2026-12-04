@@ -87,14 +87,7 @@ public struct ShelfIntent: Equatable, Sendable {
         let destination: Int
         if cancelled { destination = gestureStart }
         else {
-            let speed = velocity.isFinite ? min(6,max(-6,velocity)) : 0
-            // A pullback on this side of the origin cancels, rather than crossing
-            // the origin and committing the opposite page from velocity alone.
-            let reversing = distance*speed < 0 && abs(speed) >= 0.35
-            let projected = distance+speed*0.12
-            if !reversing, (allowShortFlick || abs(distance) >= 0.018), abs(projected) >= 0.0972, projected*distance > 0 {
-                destination = gestureStart+(distance > 0 ? 1 : -1)
-            } else { destination = gestureStart }
+            destination = gestureStart+ShelfSwipeDecision.step(distance:distance,velocity:velocity,allowShortFlick:allowShortFlick)
         }
         navigate(to: destination,pages: pages,visual: offset)
     }

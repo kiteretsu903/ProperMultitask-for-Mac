@@ -96,7 +96,7 @@ final class ShelfGenieTests: XCTestCase {
         XCTAssertEqual(host.headerOpacity,1); XCTAssertEqual(panel.alphaValue,1)
         let button = try XCTUnwrap(portal.canvas?.settingsButton)
         let point = button.convert(NSPoint(x:button.bounds.midX,y:button.bounds.midY),to:host.superview)
-        XCTAssertTrue(host.hitTest(point) === button)
+        XCTAssertTrue(host.hitTest(point)?.isDescendant(of:button) == true,"Hit must remain inside the public header control")
         portal.dismiss(.escape); portal.dismiss(.spaceChanged)
         try await Task.sleep(nanoseconds:550_000_000)
         XCTAssertFalse(portal.occupied); XCTAssertFalse(panel.isVisible); XCTAssertFalse(portal.genieAnimating)

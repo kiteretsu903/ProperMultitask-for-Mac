@@ -168,10 +168,7 @@ import TaskbarCore
             panel.hasShadow = true; panel.hidesOnDeactivate = false; panel.ignoresMouseEvents = true
             panel.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
             panel.animationBehavior = .none
-            let view = NSImageView(frame:NSRect(origin:.zero,size:frame.size))
-            view.image = image; view.imageScaling = .scaleProportionallyUpOrDown
-            view.preferredImageDynamicRange = .standard
-            view.setAccessibilityLabel("Full-size preview of \(final.title.isEmpty ? final.appName : final.title)")
+            let view = FullSizePreviewSurface(image:image,label:"Full-size preview of \(final.title.isEmpty ? final.appName : final.title)",frame:NSRect(origin:.zero,size:frame.size))
             self.cacheReleases[panel.windowNumber] = release; transferred = true
             panel.contentView = view; self.panel = panel; self.isPreparing = false; self.request = nil
             panel.alphaValue = self.reduceMotion() ? 1 : 0

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TaskbarCore
+import UniformTypeIdentifiers
 
 private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     let nonce: UUID
@@ -9,14 +10,14 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
 
 @MainActor final class ShelfCategoryManagerDrag: ObservableObject {
     static let type = "app.mactaskbar.category-apps"
+    static let contentType = UTType(exportedAs:type,conformingTo:.data)
     private var active: ShelfCategoryManagerDragPayload?
     private var generation: UInt64 = 0
     private(set) var pending = false
-    func data(_ applications: [String], reuse: Bool = false) -> Data? {
+    var hasActiveSession: Bool { active != nil && !pending }
+    func data(_ applications: [String]) -> Data? {
         guard !pending else { return nil }
-        if !reuse || active?.applications != applications {
-            active = .init(nonce:UUID(),applications:applications)
-        }
+        active = .init(nonce:UUID(),applications:applications)
         return active.flatMap { try? JSONEncoder().encode($0) }
     }
     func provider(_ applications: [String]) -> NSItemProvider {
@@ -29,19 +30,6 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     }
     func finishSession() { active = nil }
     func clear() { generation &+= 1; active = nil; pending = false }
-    func validates(_ data: Data?) -> Bool {
-        guard !pending, let active, let data,
-              let payload = try? JSONDecoder().decode(ShelfCategoryManagerDragPayload.self,from:data) else { return false }
-        return payload == active
-    }
-    func accept(_ data: Data, to group: String, model: SettingsPanelModel,
-                completion: @escaping @MainActor () -> Void) -> Bool {
-        let provider = NSItemProvider()
-        provider.registerDataRepresentation(forTypeIdentifier:Self.type,visibility:.ownProcess) { callback in
-            callback(data,nil); return nil
-        }
-        return accept([provider],to:group,model:model,completion:completion)
-    }
     func accept(_ providers: [NSItemProvider], to group: String, model: SettingsPanelModel,
                 completion: @escaping @MainActor () -> Void) -> Bool {
         guard model.customCategories, model.categoryControlsReady,
@@ -157,8 +145,8 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                                 ShelfCategoryGroupTarget(name:item.name,count:visible == members.count ? "\(visible)" : "\(visible)/\(members.count)",
                                     identifier:"category-group-"+item.id,available:model.customCategories && model.categoryControlsReady,
                                     enabled:model.categoryControlsReady,
-                                    drag:drag,select:{ selection.group = item.id },receive:{ data in
-                                        drag.accept(data,to:item.id,model:model) { selectedApps.removeAll() }
+                                    drag:drag,receive:{ providers in
+                                        drag.accept(providers,to:item.id,model:model) { selectedApps.removeAll() }
                                     },hover:{ value in
                                         if value { hoveredGroup = item.id }
                                         else if hoveredGroup == item.id { hoveredGroup = nil }

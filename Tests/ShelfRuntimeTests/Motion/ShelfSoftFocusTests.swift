@@ -106,7 +106,7 @@ import TaskbarCore
                 XCTAssertNil(canvas.layer?.filters?.first { ($0 as? CIFilter)?.name == "shelfRevealFocus" })
                 let control = canvas.settingsButton
                 let point = control.convert(NSPoint(x:control.bounds.midX,y:control.bounds.midY),to:host.superview)
-                XCTAssertTrue(host.hitTest(point) === control)
+                XCTAssertTrue(host.hitTest(point)?.isDescendant(of:control) == true,"Hit must remain inside the public header control")
                 portal.dismiss(.escape)
                 try await wait { !portal.occupied && !portal.presentationAnimating }
                 XCTAssertFalse(portal.panel?.isVisible == true)

@@ -29,17 +29,16 @@ struct TaskbarWidthConfiguration: Equatable {
 }
 
 extension TaskButton {
-    /// Match ControlSurface's text cell, icon inset and count allocation.
+    /// Match the SwiftUI control's measured title, icon inset and count allocation.
     static func naturalCapsuleWidth(_ text: String, count: Int = 1, style: TaskbarStyle) -> CGFloat {
         let height = style.metrics.controlHeight/style.size.scale
         let icon = style.edgeToEdgeAppIcons ? height : height*0.9
-        let countWidth = count > 1 ? WindowCountView.width(for:count,fontScale:style.size.textCompensation) : 0
+        let countWidth = count > 1 ? TaskbarControlGeometry.countWidth(count,fontScale:style.size.textCompensation) : 0
         // Even a filled, compact singleton needs visible material beside the
         // artwork so its selected tint remains readable.
         if text.isEmpty { return max(height,icon+(count > 1 ? 18+countWidth : 10)) }
-        let label = NSTextField(labelWithString:text)
-        label.font = .systemFont(ofSize:12*style.size.textCompensation,weight:.medium)
-        return ceil(label.cell!.cellSize.width)+icon+6+(count > 1 ? 18+countWidth : 10)
+        let title = TaskbarControlGeometry.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation*style.size.scale,weight:.medium)).width
+        return ceil(title/style.size.scale+4)+icon+6+(count > 1 ? 18+countWidth : 10)
     }
 }
 

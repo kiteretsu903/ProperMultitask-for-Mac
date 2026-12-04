@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import OSLog
 import TaskbarCore
 
@@ -88,176 +89,72 @@ enum ShelfRemovalFailure {
         let codes = errors(error).map { "\($0.domain):\($0.code)" }.joined(separator:" → ")
         Logger(subsystem:"app.mactaskbar.local",category:"AppRemoval").error("Trash operation failed: \(codes,privacy:.public)")
     }
-    @MainActor static func alert(name: String, target: ShelfRemovalTarget, error: Error) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = "macOS denied permission to remove “\(name)”"
+    @MainActor static func dialog(name: String, target: ShelfRemovalTarget, error: Error) -> AppDialog {
         let notWritable = !FileManager.default.isWritableFile(atPath:target.url.path)
         let canAuthorize = ShelfAuthorizedTrash.supports(target.url)
-        alert.informativeText = (notWritable ? "This app’s folder is not writable by your account. " : "") + (canAuthorize ? "Authorize this removal with macOS to move the confirmed app to your Trash. Cancelling keeps the app in place." : "You can finish removing this app in Finder.") + "\n\nIf macOS blocks app changes, allow Mac Taskbar in System Settings → Privacy & Security → App Management."
-        alert.icon = NSWorkspace.shared.icon(forFile:target.url.path)
-        alert.alertStyle = .warning
-        if canAuthorize {
-            alert.addButton(withTitle:"Authorize and Move to Trash").tag = ShelfRemovalRecoveryAction.authorize.rawValue
-            alert.buttons[0].hasDestructiveAction = true
-        }
-        alert.addButton(withTitle:"Show in Finder").tag = ShelfRemovalRecoveryAction.finder.rawValue
-        alert.addButton(withTitle:"App Management…").tag = ShelfRemovalRecoveryAction.appManagement.rawValue
-        alert.addButton(withTitle:"Cancel").tag = ShelfRemovalRecoveryAction.cancel.rawValue
+        let message = (notWritable ? "This app’s folder is not writable by your account. " : "") + (canAuthorize ? "Authorize this removal with macOS to move the confirmed app to your Trash. Cancelling keeps the app in place." : "You can finish removing this app in Finder.") + "\n\nIf macOS blocks app changes, allow Mac Taskbar in System Settings → Privacy & Security → App Management."
+        var actions: [AppDialog.Action] = []
+        if canAuthorize { actions.append(.init(id:ShelfRemovalRecoveryAction.authorize.rawValue,title:"Authorize and Move to Trash",destructive:true)) }
+        actions.append(.init(id:ShelfRemovalRecoveryAction.finder.rawValue,title:"Show in Finder"))
+        actions.append(.init(id:ShelfRemovalRecoveryAction.appManagement.rawValue,title:"App Management…"))
+        actions.append(.init(id:ShelfRemovalRecoveryAction.cancel.rawValue,title:"Cancel",cancel:true))
         let codes = errors(error).map { "\($0.domain) (\($0.code))" }.joined(separator:" → ")
-        alert.accessoryView = ShelfRemovalDetails(path:target.url.path+"\n"+error.localizedDescription+"\n"+codes,otherCopies:false)
-        return alert
+        return AppDialog(title:"macOS denied permission to remove “\(name)”",message:message,
+            icon:NSWorkspace.shared.icon(forFile:target.url.path),details:target.url.path+"\n"+error.localizedDescription+"\n"+codes,actions:actions)
     }
     static let appManagementURL = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")!
 }
 enum ShelfRemovalRecoveryAction: Int { case authorize, finder, appManagement, cancel }
 
+@MainActor final class ShelfRemovalBadgeState: ObservableObject {
+    struct Value: Equatable {
+        var visible = false
+        var hovered = false
+        var pressed = false
+        var glass = false
+        var frame = CGRect.zero
+    }
+    @Published private(set) var value = Value()
+    func update(_ change:(inout Value) -> Void) {
+        var next = value; change(&next)
+        if next != value { value = next }
+    }
+}
+
+/// Native pointer tracking only. Its visible circle and glyph
+/// are drawn by the shared SwiftUI page, including the persistent glass plane.
 final class ShelfRemoveButton: NSButton {
-    var kind: ShelfRemovalKind = .ordinary { didSet { needsDisplay = true } }
+    let presentation = ShelfRemovalBadgeState()
     var renderingMode: SurfaceRenderingMode = .normal {
-        didSet { if oldValue.resolved != renderingMode.resolved { updateStyle() } }
+        didSet { presentation.update { $0.glass = renderingMode.resolved == .liquidGlass } }
     }
-    private var usesGlass: Bool { renderingMode.resolved == .liquidGlass }
     override var isHidden: Bool {
-        didSet { if oldValue != isHidden { updateStyle() } }
+        didSet { presentation.update { $0.visible = !isHidden } }
     }
-    private var hovered = false
     private var tracking: NSTrackingArea?
-    private var glassSurface: MaterialSurface?
-    private let glyph = NSImageView()
-    private let cross = NSImage(systemSymbolName:"xmark",accessibilityDescription:nil)?
-        .withSymbolConfiguration(.init(pointSize:10,weight:.medium))
     override init(frame: NSRect) {
-        super.init(frame: frame)
-        focusRingType = .none; title = ""
+        super.init(frame:frame)
+        focusRingType = .none; title = ""; isBordered = false
         setButtonType(.momentaryPushIn)
-        imagePosition = .imageOnly; imageScaling = .scaleNone
-        wantsLayer = true
-        glyph.image = cross; glyph.contentTintColor = .labelColor
-        glyph.imageScaling = .scaleNone
-        glyph.setAccessibilityElement(false)
-        setAccessibilityRole(.button)
-        updateStyle()
-        setAccessibilityLabel("Move to Trash")
+        setAccessibilityElement(false); setAccessibilityHidden(true)
     }
-    required init?(coder: NSCoder) { fatalError() }
-    private func updateStyle() {
-        // NSButton's glass bezel omits its backing at this badge size. Keep
-        // the same native optical material in an explicitly sized circle.
-        isBordered = false; image = nil
-        // Ordinary browsing never displays these controls. Avoid constructing
-        // a native glass surface for every hidden badge in the collection.
-        if usesGlass && !isHidden {
-            if glassSurface == nil {
-                let surface = MaterialSurface()
-                surface.renderingMode = .liquidGlass; surface.interactive = true
-                surface.tintColor = .clear
-                surface.setAccessibilityElement(false)
-                surface.addContent(glyph)
-                addSubview(surface); glassSurface = surface
-            }
-        } else {
-            glassSurface?.removeFromSuperview(); glassSurface = nil
-        }
-        needsLayout = true
-        needsDisplay = true
-    }
+    required init?(coder:NSCoder) { fatalError() }
     override func layout() {
-        super.layout()
-        glassSurface?.frame = bounds.insetBy(dx:2,dy:2)
-        glassSurface?.setShape(radius:min(bounds.width,bounds.height)/2-2)
-        if let glassSurface {
-            glyph.frame = NSRect(x:glassSurface.bounds.midX-5,y:glassSurface.bounds.midY-5,width:10,height:10)
-        }
+        super.layout(); presentation.update { $0.frame = frame }
     }
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    override func draw(_ dirtyRect:NSRect) {}
+    override func highlight(_ flag:Bool) {
+        super.highlight(flag); presentation.update { $0.pressed = flag }
+    }
+    override func hitTest(_ point:NSPoint) -> NSView? {
         bounds.contains(convert(point,from:superview)) && !isHidden ? self : nil
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        tracking = NSTrackingArea(rect:bounds,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self)
-        addTrackingArea(tracking!)
+        let area = NSTrackingArea(rect:bounds,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self)
+        tracking = area; addTrackingArea(area)
     }
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true; super.mouseEntered(with:event) }
-    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true; super.mouseExited(with:event) }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-    override func draw(_ dirtyRect: NSRect) {
-        if usesGlass { return }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-            let shade: CGFloat = dark ? (isHighlighted ? 0.26 : hovered ? 0.22 : 0.17) : (isHighlighted ? 0.78 : hovered ? 0.84 : 0.90)
-            NSColor(srgbRed:shade,green:shade,blue:shade,alpha:0.96).setFill()
-            let circle = NSBezierPath(ovalIn:bounds.insetBy(dx:2,dy:2)); circle.fill()
-            NSColor.labelColor.withAlphaComponent(0.10).setStroke(); circle.lineWidth = 0.5; circle.stroke()
-            let glyph = cross?.withSymbolConfiguration(.init(paletteColors:[NSColor.labelColor.withAlphaComponent(0.85)]))
-            glyph?.draw(in:NSRect(x:bounds.midX-5,y:bounds.midY-5,width:10,height:10),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
-        }
-    }
-}
-
-/// The exact deletion target is available without dominating the confirmation.
-final class ShelfRemovalDetails: NSView {
-    private let toggle = NSButton(title:"Show details",target:nil,action:nil)
-    private let detail: NSTextField
-    var resized: (() -> Void)?
-    init(path:String,otherCopies:Bool) {
-        detail = NSTextField(wrappingLabelWithString:path + (otherCopies ? "\nOther installed copies will be kept." : ""))
-        super.init(frame:NSRect(x:0,y:0,width:300,height:24))
-        toggle.isBordered = false; toggle.alignment = .left; toggle.font = .systemFont(ofSize:11)
-        toggle.target = self; toggle.action = #selector(expand)
-        toggle.setAccessibilityIdentifier("shelf-removal-details")
-        detail.font = .systemFont(ofSize:11); detail.textColor = .secondaryLabelColor; detail.isSelectable = true; detail.isHidden = true
-        addSubview(toggle); addSubview(detail); layout()
-    }
-    required init?(coder:NSCoder) { fatalError() }
-    @objc private func expand() {
-        detail.isHidden.toggle(); toggle.title = detail.isHidden ? "Show details" : "Hide details"
-        let height = ceil(detail.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:bounds.width,height:1000)).height ?? 16)
-        frame.size.height = detail.isHidden ? 24 : max(16,height)+28
-        needsLayout = true; layoutSubtreeIfNeeded(); resized?()
-    }
-    override func layout() {
-        super.layout(); toggle.frame = NSRect(x:0,y:bounds.height-24,width:bounds.width,height:24)
-        detail.frame = NSRect(x:0,y:0,width:bounds.width,height:max(0,bounds.height-28))
-    }
-}
-
-
-/// Keep native alert controls without a sheet's rectangular parent-window dimmer
-/// or a blocking modal loop that would stall asynchronous application shutdown.
-@MainActor final class ShelfRemovalConfirmation: NSObject {
-    let alert: NSAlert
-    private weak var parent: NSWindow?
-    private var completion: ((NSApplication.ModalResponse) -> Void)?
-    init(alert:NSAlert,parent:NSWindow,completion:@escaping (NSApplication.ModalResponse) -> Void) {
-        self.alert = alert; self.parent = parent; self.completion = completion
-        super.init()
-    }
-    func layout() {
-        alert.layout()
-        for button in alert.buttons { button.target = self; button.action = #selector(respond(_:)) }
-        if let parent {
-            let window = alert.window
-            window.level = parent.level
-            window.setFrameOrigin(NSPoint(x:parent.frame.midX-window.frame.width/2,y:parent.frame.midY-window.frame.height/2))
-        }
-    }
-    func present() {
-        guard completion != nil, let parent else { cancel(); return }
-        layout()
-        let window = alert.window
-        parent.addChildWindow(window,ordered:.above)
-        NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)
-    }
-    @objc private func respond(_ button:NSButton) {
-        guard let index = alert.buttons.firstIndex(where: { $0 === button }) else { return }
-        finish(NSApplication.ModalResponse(rawValue:NSApplication.ModalResponse.alertFirstButtonReturn.rawValue+index))
-    }
-    func cancel() { finish(.cancel) }
-    private func finish(_ response:NSApplication.ModalResponse) {
-        guard let done = completion else { return }; completion = nil
-        parent?.removeChildWindow(alert.window); alert.window.orderOut(nil)
-        if NSApp.isActive { parent?.makeKey() }
-        done(response)
-    }
+    override func mouseEntered(with event:NSEvent) { presentation.update { $0.hovered = true }; super.mouseEntered(with:event) }
+    override func mouseExited(with event:NSEvent) { presentation.update { $0.hovered = false }; super.mouseExited(with:event) }
 }

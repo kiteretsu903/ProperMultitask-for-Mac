@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TaskbarCore
 
 /// A proposal belongs to one source, projection, scope and page. A release may
@@ -45,14 +46,35 @@ struct ShelfFolderHover {
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 }
 
-@MainActor final class ShelfCategoryBackButton: NSButton {
+@MainActor private struct ShelfCategoryBackContent: View {
+    var activate: () -> Void
+    var body: some View {
+        Button("All Categories",action:activate)
+            .font(.system(size:12)).buttonStyle(.plain)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .help("Return to all categories. Hold a dragged app here to change groups.")
+            .accessibilityIdentifier("shelf-all-categories")
+    }
+}
+@MainActor private final class ShelfCategoryBackHost: NSHostingView<ShelfCategoryBackContent> {
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+}
+
+@MainActor final class ShelfCategoryBackControl: NSView {
     weak var canvas: ShelfCanvas?
     private var hover: DispatchWorkItem?
+    private var host: ShelfCategoryBackHost!
+    override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame:frame)
+        wantsLayer = true; setAccessibilityElement(false)
+        host = ShelfCategoryBackHost(rootView:ShelfCategoryBackContent { [weak self] in self?.canvas?.goBack?() })
+        host.sizingOptions = []; addSubview(host)
         registerForDraggedTypes([ShelfCanvas.dragType,ShelfCanvas.nonceType])
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func layout() { super.layout(); host.frame = bounds }
+    override func accessibilityHitTest(_ point:NSPoint) -> Any? { host.accessibilityHitTest(point) }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let canvas, canvas.scope != nil, canvas.browseMode == .categories, canvas.validDrag(sender) else { return [] }
         hover?.cancel()

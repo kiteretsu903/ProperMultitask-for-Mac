@@ -26,7 +26,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
         for folder in [false,true] {
             let (panel,host,canvas) = scene(folder:folder)
             defer { host.cancelDeparture(); panel.orderOut(nil) }
-            let windowFrame = panel.frame, gridFrame = canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))!.frame
+            let windowFrame = panel.frame, gridFrame = canvas.pageLayout.frame(at:0)!
             let scrollTransform = canvas.scroll.layer!.transform, scrollPosition = canvas.scroll.layer!.position
             let originalShadow = panel.hasShadow
             let plane = canvas
@@ -51,7 +51,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
                 XCTAssertGreaterThan(canvas.layer!.transform.m44,1,"The plate must recede with its content")
                 XCTAssertTrue(CATransform3DIsIdentity(canvas.material.layer!.transform))
                 XCTAssertFalse(panel.hasShadow)
-                XCTAssertEqual(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))!.frame,gridFrame)
+                XCTAssertEqual(canvas.pageLayout.frame(at:0)!,gridFrame)
             }
             XCTAssertFalse(completed)
             XCTAssertEqual(canvas.material.layer?.opacity,1,"Material stays present inside the dissolving parent")
@@ -148,7 +148,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
         panel.makeKeyAndOrderFront(nil)
         canvas.focusSearch()
-        let editor = try XCTUnwrap(canvas.search.currentEditor())
+        let editor = try XCTUnwrap(canvas.search.activeEditor)
         editor.insertText("Application 17"); editor.selectedRange = NSRange(location:12,length:2)
         let searchFrame = canvas.search.frame, settingsFrame = canvas.settingsButton.frame
         var completions = 0
@@ -160,7 +160,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
                 XCTAssertEqual(surface.material.tintColor.alphaComponent,opacity,accuracy:0.001)
                 let rgb = try XCTUnwrap(surface.material.tintColor.usingColorSpace(.sRGB))
                 XCTAssertEqual(rgb.redComponent,appearance == .dark ? 0 : 1,accuracy:0.001)
-                XCTAssertTrue(canvas.search.currentEditor() === editor)
+                XCTAssertTrue(canvas.search.activeEditor === editor)
                 XCTAssertEqual(editor.selectedRange,NSRange(location:12,length:2))
                 XCTAssertEqual(canvas.search.frame,searchFrame)
                 XCTAssertEqual(canvas.settingsButton.frame,settingsFrame)
@@ -171,7 +171,7 @@ final class ShelfLaunchDepartureTests: XCTestCase {
                 XCTAssertFalse(canvas.isHidden)
                 XCTAssertFalse(canvas.motionMaterialFallback)
                 XCTAssertTrue(canvas.material.usesLiquidGlass)
-                XCTAssertTrue(canvas.search.currentEditor() === editor)
+                XCTAssertTrue(canvas.search.activeEditor === editor)
             }
         }
         try await Task.sleep(nanoseconds:350_000_000)

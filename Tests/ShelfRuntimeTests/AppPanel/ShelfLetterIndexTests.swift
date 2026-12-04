@@ -14,7 +14,7 @@ final class ShelfLetterIndexTests: XCTestCase {
         let rail = canvas.letterIndex
         rail.frame = NSRect(x:0,y:0,width:26,height:513)
         rail.isHidden = false; rail.configure(available:["A","P","Z"]); rail.layout()
-        rail.beginScrubbing(at:NSPoint(x:13,y:rail.buttons[15].frame.midY))
+        rail.beginScrubbing(at:NSPoint(x:13,y:rail.frame(for:rail.letters[15]).midY))
         XCTAssertEqual(rail.currentLetter,"P")
         XCTAssertEqual(rail.bubble.cornerCurve,.continuous)
         XCTAssertEqual(rail.marker.cornerCurve,.continuous)
@@ -34,7 +34,7 @@ final class ShelfLetterIndexTests: XCTestCase {
         XCTAssertEqual(rail.bubble.opacity,1)
         XCTAssertEqual(rail.currentLetter,"P")
         XCTAssertTrue(rail.scrubbing)
-        rail.continueScrubbing(at:NSPoint(x:13,y:rail.buttons[25].frame.midY))
+        rail.continueScrubbing(at:NSPoint(x:13,y:rail.frame(for:rail.letters[25]).midY))
         XCTAssertEqual(rail.currentLetter,"Z")
         canvas.style(.init(renderingMode:.normal),appearance:.light)
         XCTAssertFalse(rail.bubbleSurface.usesLiquidGlass)
@@ -58,11 +58,11 @@ final class ShelfLetterIndexTests: XCTestCase {
             }
             canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
             canvas.layoutSubtreeIfNeeded()
-            let originalHeight = canvas.collection.bounds.height
+            let originalHeight = canvas.content.bounds.height
             canvas.restoreListScroll(.greatestFiniteMagnitude)
             let bottom = canvas.listScrollY
             XCTAssertGreaterThan(bottom,0)
-            XCTAssertNotEqual(canvas.items[try XCTUnwrap(canvas.pageLayout.listHeader(at:bottom))].name,"#","Fixture must have multiple short sections visible at the bottom")
+            XCTAssertNotEqual(canvas.items[try XCTUnwrap(canvas.pageLayout.geometry.listHeader(at:bottom))].name,"#","Fixture must have multiple short sections visible at the bottom")
             XCTAssertEqual(canvas.letterIndex.currentLetter,"#")
             for letter in ["X","Y","Z","#"] {
                 canvas.scrollToListItem("section:"+letter,animated:true)
@@ -71,8 +71,8 @@ final class ShelfLetterIndexTests: XCTestCase {
                 XCTAssertEqual(canvas.letterIndex.currentLetter,letter,"Clamped offsets must not overwrite the chosen letter")
             }
             let rail = canvas.letterIndex
-            rail.beginScrubbing(at:NSPoint(x:13,y:rail.buttons[23].frame.midY))
-            rail.continueScrubbing(at:NSPoint(x:13,y:rail.buttons[25].frame.midY))
+            rail.beginScrubbing(at:NSPoint(x:13,y:rail.frame(for:rail.letters[23]).midY))
+            rail.continueScrubbing(at:NSPoint(x:13,y:rail.frame(for:rail.letters[25]).midY))
             rail.endScrubbing(animated:false)
             canvas.verticalScrolled()
             XCTAssertEqual(rail.currentLetter,"Z")
@@ -80,7 +80,7 @@ final class ShelfLetterIndexTests: XCTestCase {
             XCTAssertEqual(rail.currentLetter,"#","Even a wheel event at the lower boundary hands control back to the list")
             canvas.restoreListScroll(0)
             XCTAssertEqual(rail.currentLetter,"A")
-            XCTAssertEqual(canvas.collection.bounds.height,originalHeight,"Do not add bottom whitespace")
+            XCTAssertEqual(canvas.content.bounds.height,originalHeight,"Do not add bottom whitespace")
             canvas.scrollToListItem("section:Y")
             canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
             canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
@@ -110,11 +110,16 @@ final class ShelfLetterIndexTests: XCTestCase {
         defer { panel.orderOut(nil); panel.contentView = nil }
         var visited:[String] = []; rail.jump = { visited.append($0) }
         func event(_ type:NSEvent.EventType, _ letter:String, _ x:CGFloat = 13) -> NSEvent {
-            let button = rail.buttons.first { $0.title == letter }!
-            let point = rail.convert(NSPoint(x:x,y:button.frame.midY),to:nil)
+            let frame = rail.frame(for:letter)
+            let point = rail.convert(NSPoint(x:x,y:frame.midY),to:nil)
             return NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:0,windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
         }
-        let source = try XCTUnwrap(rail.buttons.first)
+        let source = rail
+        let a = rail.convert(NSPoint(x:13,y:rail.frame(for:"A").midY),to:nil)
+        XCTAssertTrue(panel.contentView?.hitTest(a) === rail,"One public adapter must retain the whole held pointer gesture")
+        source.mouseDown(with:event(.leftMouseDown,"B"))
+        source.mouseUp(with:event(.leftMouseUp,"B"))
+        XCTAssertTrue(visited.isEmpty,"Disabled section presses must not choose a nearby section")
         source.mouseDown(with:event(.leftMouseDown,"A"))
         XCTAssertTrue(rail.scrubbing); XCTAssertEqual(rail.bubble.opacity,1)
         for _ in 0..<8 { source.mouseDragged(with:event(.leftMouseDragged,"M",-20)) }
@@ -128,11 +133,14 @@ final class ShelfLetterIndexTests: XCTestCase {
         XCTAssertEqual(visited.last,"A"); XCTAssertEqual(visited.count,6,"A new press must still work on the same letter")
         XCTAssertEqual(rail.letter(at:NSPoint(x:13,y:-100)),"A")
         XCTAssertEqual(rail.letter(at:NSPoint(x:13,y:1000)),"#")
-        XCTAssertFalse(rail.buttons.first { $0.title == "B" }!.isEnabled)
+        XCTAssertFalse(rail.available.contains("B"))
         source.mouseDown(with:event(.leftMouseDown,"A"))
         rail.configure(available:[])
         XCTAssertFalse(rail.scrubbing); XCTAssertEqual(rail.bubble.opacity,0)
         XCTAssertNil(rail.letter(at:.zero))
+        let count = visited.count
+        rail.choose("A")
+        XCTAssertEqual(visited.count,count,"Queued AX activation cannot reopen a removed section")
     }
     @MainActor func testIndexJumpKeepsCollectionVirtualizedAndCancelsOnModeChange() throws {
         _ = NSApplication.shared
@@ -146,18 +154,18 @@ final class ShelfLetterIndexTests: XCTestCase {
         }
         canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
         canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
-        let collection = canvas.collection
+        let collection = canvas.content
         XCTAssertFalse(canvas.letterIndex.isHidden); XCTAssertTrue(canvas.letterButton.isHidden)
         XCTAssertEqual(canvas.letterIndex.available,["A","M","Z","#"])
         XCTAssertTrue(canvas.bounds.contains(canvas.letterIndex.frame))
         let rail = canvas.letterIndex
-        rail.beginScrubbing(at:NSPoint(x:13,y:rail.buttons[0].frame.midY))
-        let target = rail.buttons.first { $0.title == "M" }!.frame.midY
+        rail.beginScrubbing(at:NSPoint(x:13,y:rail.frame(for:rail.letters[0]).midY))
+        let target = rail.frame(for:"M").midY
         rail.continueScrubbing(at:NSPoint(x:13,y:target))
-        XCTAssertEqual(canvas.listScrollY,canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:31,section:0))!.frame.minY,accuracy:1)
+        XCTAssertEqual(canvas.listScrollY,canvas.pageLayout.frame(at:31)!.minY,accuracy:1)
         XCTAssertEqual(rail.currentLetter,"M")
-        XCTAssertTrue(canvas.collection === collection)
-        XCTAssertLessThan(canvas.pageLayout.layoutAttributesForElements(in:canvas.scroll.documentVisibleRect).count,36)
+        XCTAssertTrue(canvas.content === collection)
+        XCTAssertLessThan(canvas.pageLayout.indices(in:canvas.scroll.documentVisibleRect).count,36)
         if !ShelfInteractionMotion.reduced {
             let motion = try XCTUnwrap(collection.layer?.animation(forKey:"shelf-letter-jump") as? CABasicAnimation)
             XCTAssertEqual(motion.duration,0.16)
@@ -197,30 +205,30 @@ final class ShelfLetterIndexTests: XCTestCase {
     }
     @MainActor func testResponsiveRowsKeepSectionsAndKeyboardOrder() throws {
         let layout = ShelfPageLayout()
-        layout.verticalList = true; layout.width = 1000; layout.height = 500
-        layout.count = 8; layout.listHeaders = [0,4]
-        func frame(_ index:Int) -> NSRect { layout.layoutAttributesForItem(at:IndexPath(item:index,section:0))!.frame }
-        XCTAssertEqual(layout.listColumns,2)
+        layout.geometry.verticalList = true; layout.geometry.width = 1000; layout.geometry.height = 500
+        layout.geometry.count = 8; layout.geometry.listHeaders = [0,4]
+        func frame(_ index:Int) -> NSRect { layout.frame(at:index)! }
+        XCTAssertEqual(layout.geometry.listColumns,2)
         XCTAssertEqual(frame(1).minY,frame(2).minY)
         XCTAssertLessThan(frame(1).maxX,frame(2).minX)
         XCTAssertEqual(frame(3).minX,frame(1).minX)
         XCTAssertGreaterThan(frame(4).minY,frame(3).maxY)
-        XCTAssertEqual(frame(0).width,layout.listBodyWidth)
-        XCTAssertEqual(layout.listHeader(at:frame(5).minY),4)
-        XCTAssertEqual(layout.neighbor(of:1,key:124),2)
-        XCTAssertEqual(layout.neighbor(of:1,key:125),3)
-        layout.height = 0
-        let wideHeight = layout.collectionViewContentSize.height
-        layout.width = 700
-        XCTAssertEqual(layout.listColumns,1)
+        XCTAssertEqual(frame(0).width,layout.geometry.listBodyWidth)
+        XCTAssertEqual(layout.geometry.listHeader(at:frame(5).minY),4)
+        XCTAssertEqual(layout.geometry.neighbor(of:1,key:124),2)
+        XCTAssertEqual(layout.geometry.neighbor(of:1,key:125),3)
+        layout.geometry.height = 0
+        let wideHeight = layout.geometry.contentSize.height
+        layout.geometry.width = 700
+        XCTAssertEqual(layout.geometry.listColumns,1)
         XCTAssertGreaterThan(frame(2).minY,frame(1).minY)
         XCTAssertEqual(frame(2).minX,frame(1).minX)
-        layout.height = 0
-        XCTAssertGreaterThan(layout.collectionViewContentSize.height,wideHeight)
-        layout.listHeaders = [0,5]
+        layout.geometry.height = 0
+        XCTAssertGreaterThan(layout.geometry.contentSize.height,wideHeight)
+        layout.geometry.listHeaders = [0,5]
         XCTAssertEqual(frame(5).height,34,"Header metadata invalidates the cached packing")
-        layout.count = 0
-        XCTAssertEqual(layout.collectionViewContentSize.height,0)
+        layout.geometry.count = 0
+        XCTAssertEqual(layout.geometry.contentSize.height,0)
     }
 
 }

@@ -35,19 +35,19 @@ final class ShelfBrowseTests: XCTestCase {
                 let ids = (0..<count).map { "app:\($0)" }
                 tile.content = ShelfTileContent(id:"category:Test",name:"Test",detail:"",folder:true,available:true,artwork:Array(repeating:ShelfTileContent.placeholder,count:count),size:size,previewIDs:ids,category:true)
                 tile.rebuildVisual()
-                XCTAssertEqual(tile.visual.icons.count,count,"No synthetic entrance glyph for a category")
+                XCTAssertEqual(tile.visual.previews.count,count,"No synthetic entrance glyph for a category")
                 let direct = count <= capacity ? count : capacity-1
                 for index in 0..<direct {
                     let frame = tile.previewFrame(index)
                     XCTAssertEqual(tile.target(at:NSPoint(x:frame.midX,y:frame.midY)),ids[index])
-                    XCTAssertEqual(tile.visual.icons[index].frame.midX,frame.midX,accuracy:0.001)
-                    XCTAssertEqual(tile.visual.icons[index].frame.width,frame.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
+                    XCTAssertEqual(tile.visual.previews[index].frame.midX,frame.midX,accuracy:0.001)
+                    XCTAssertEqual(tile.visual.previews[index].frame.width,frame.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
                 }
                 let last = tile.previewFrame(capacity-1)
                 XCTAssertEqual(tile.target(at:NSPoint(x:last.midX,y:last.midY)),count == capacity ? ids.last : "category:Test")
                 if count > capacity {
                     let mini = tile.entrancePreviewFrame(0)
-                    XCTAssertEqual(tile.visual.icons[capacity-1].frame.width,mini.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
+                    XCTAssertEqual(tile.visual.previews[capacity-1].frame.width,mini.width/ShelfIconGeometry.bodyFraction,accuracy:0.001)
                 }
                 XCTAssertEqual(tile.target(at:NSPoint(x:tile.bounds.midX,y:tile.labelY+5)),"category:Test")
             }
@@ -59,14 +59,14 @@ final class ShelfBrowseTests: XCTestCase {
         let values = (0..<18).map { ShelfTileContent(id:"category:\($0)",name:"Category",detail:"",folder:true,available:true,size:.nine,category:true) }
         canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
         canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
-        XCTAssertEqual(canvas.pageLayout.indices(on:0).count,15)
+        XCTAssertEqual(canvas.pageLayout.geometry.indices(on:0).count,15)
         XCTAssertEqual(canvas.pages,2)
-        let frames = try (0..<15).map { try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:$0,section:0))?.frame) }
+        let frames = try (0..<15).map { try XCTUnwrap(canvas.pageLayout.frame(at:$0)) }
         XCTAssertEqual(Set(frames.map(\.minX)).count,5)
         XCTAssertEqual(Set(frames.map(\.minY)).count,3)
         let first = ShelfTile(frame:frames[0]); first.content = values[0]
         let last = ShelfTile(frame:frames[4]); last.content = values[4]
-        XCTAssertEqual(canvas.searchSurface?.frame.minX,first.frame.minX+first.artworkFrame.minX)
+        XCTAssertEqual(canvas.search.frame.minX,first.frame.minX+first.artworkFrame.minX)
         XCTAssertEqual(canvas.modePicker.frame.maxX,last.frame.minX+last.artworkFrame.maxX,accuracy:0.01)
         for frame in frames {
             let tile = ShelfTile(frame:frame); tile.content = values[0]
@@ -75,16 +75,16 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertTrue(tile.bounds.contains(tile.artworkFrame))
         }
         canvas.frame.size = NSSize(width:700,height:580); canvas.layout()
-        XCTAssertEqual(canvas.pageLayout.indices(on:0).count,6)
+        XCTAssertEqual(canvas.pageLayout.geometry.indices(on:0).count,6)
         XCTAssertEqual(canvas.pages,3)
         canvas.frame.size = NSSize(width:1340,height:720); canvas.layout()
-        XCTAssertEqual(canvas.pageLayout.columns/2,7,"Wider panels fit more cards without stretching the gaps")
+        XCTAssertEqual(canvas.pageLayout.geometry.columns/2,7,"Wider panels fit more cards without stretching the gaps")
         XCTAssertEqual(canvas.pages,1)
         canvas.frame.size = NSSize(width:1000,height:720)
         canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
         canvas.project((0..<80).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true) },scope:nil,title:"",searching:false,selection:nil)
-        XCTAssertEqual(canvas.pageLayout.columns,canvas.rootGridColumns)
-        XCTAssertEqual(canvas.pageLayout.rows,canvas.rootGridRows)
+        XCTAssertEqual(canvas.pageLayout.geometry.columns,canvas.rootGridColumns)
+        XCTAssertEqual(canvas.pageLayout.geometry.rows,canvas.rootGridRows)
     }
     @MainActor func testAllBrowseModesKeepTheSameHeaderGeometryAndSearchExpansion() throws {
         _ = NSApplication.shared
@@ -96,14 +96,14 @@ final class ShelfBrowseTests: XCTestCase {
                 canvas.configureBrowse(mode:mode,size:.nine,alphabet:false)
                 let values = [ShelfTileContent(id:"app",name:"App",detail:"",folder:false,available:true)]
                 canvas.project(values,scope:nil,title:"",searching:false,selection:nil)
-                let search = try XCTUnwrap(canvas.searchSurface)
+                let search = try XCTUnwrap(canvas.search)
                 let frames = [search.frame,canvas.settingsButton.frame,canvas.modePicker.frame]
                 XCTAssertEqual(search.frame.midY,canvas.modePicker.frame.midY,accuracy:0.01)
                 XCTAssertEqual(search.frame.height,canvas.modePicker.frame.height)
                 XCTAssertLessThan(search.frame.maxX,canvas.settingsButton.frame.minX)
                 XCTAssertTrue(canvas.bounds.contains(canvas.settingsButton.frame))
                 XCTAssertEqual(canvas.settingsButton.frame.midY,search.frame.midY)
-                canvas.settingsButton.performClick(nil)
+                canvas.settingsButton.activate()
                 XCTAssertEqual(opened,1); opened = 0
                 if let resting { XCTAssertEqual(frames,resting,"Mode changes must never shift or resize the header") }
                 else { resting = frames }
@@ -121,6 +121,73 @@ final class ShelfBrowseTests: XCTestCase {
             }
         }
     }
+    @MainActor func testHeaderActionUsesCurrentEditingAndAvailabilityPolicy() {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        var settings = 0, management = 0
+        canvas.openSettings = { settings += 1 }; canvas.manageCategories = { management += 1 }
+        canvas.configureCategoryEditing(false,available:false)
+        canvas.categoryManagerButton.activate()
+        XCTAssertEqual(management,0,"A queued AX action must honor current readiness")
+        canvas.configureCategoryEditing(false,available:true)
+        canvas.categoryManagerButton.activate(); XCTAssertEqual(management,1)
+        canvas.setEditingApps(true)
+        canvas.settingsButton.activate()
+        XCTAssertFalse(canvas.editingApps); XCTAssertEqual(settings,0,"Done exits editing rather than opening settings")
+        canvas.settingsButton.activate(); XCTAssertEqual(settings,1)
+    }
+    @MainActor func testEditingHeaderHitsAreNotBlankClicks() async throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        let panel = ShelfPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        panel.contentView = canvas; panel.orderFrontRegardless()
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
+        canvas.project((0..<100).map { .init(id:"a:\($0)",name:"App \($0)",detail:"",folder:false,available:true) },scope:nil,title:"",searching:false,selection:nil)
+        canvas.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+        try await Task.sleep(for:.milliseconds(60))
+        canvas.showError("Save failed",retryable:true)
+        let controls: [NSView] = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.modePicker,canvas.pageIndicators]
+        for view in controls {
+            canvas.setEditingApps(true)
+            let point = view.convert(CGPoint(x:view.bounds.midX,y:view.bounds.midY),to:nil)
+            XCTAssertFalse(canvas.exitEditingOnBlankClick(at:point),"Do not swallow input owned by \(type(of:view))")
+            XCTAssertTrue(canvas.editingApps)
+        }
+        canvas.setEditingApps(true)
+        let retry = canvas.status.retryFrame
+        XCTAssertFalse(canvas.exitEditingOnBlankClick(at:canvas.convert(CGPoint(x:retry.midX,y:retry.midY),to:nil)))
+        XCTAssertTrue(canvas.editingApps)
+    }
+    @MainActor func testDisabledHeaderActionVisiblyDimsItsGlyph() async throws {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect:CGRect(x:0,y:0,width:100,height:100),styleMask:.borderless,backing:.buffered,defer:false)
+        let action = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"test-header-manager",label:"Manage apps",help:"Manage apps")
+        action.frame = CGRect(x:32,y:32,width:36,height:36)
+        panel.contentView?.addSubview(action); panel.orderFrontRegardless()
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        let foreground = try XCTUnwrap(action.subviews.last)
+        func glyphAlpha() throws -> CGFloat {
+            foreground.needsDisplay = true
+            let bitmap = try XCTUnwrap(foreground.bitmapImageRepForCachingDisplay(in:foreground.bounds))
+            foreground.cacheDisplay(in:foreground.bounds,to:bitmap)
+            var alpha: CGFloat = 0
+            for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide { alpha += bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0 } }
+            return alpha
+        }
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            action.style(mode); action.enabled = true
+            panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+            try await Task.sleep(for:.milliseconds(60))
+            let enabled = try glyphAlpha(); XCTAssertGreaterThan(enabled,10)
+            action.enabled = false
+            panel.displayIfNeeded(); CATransaction.flush()
+            try await Task.sleep(for:.milliseconds(60))
+            let disabled = try glyphAlpha()
+            XCTAssertGreaterThan(disabled,enabled*0.15,"Disabled glyph must remain visible")
+            XCTAssertLessThan(disabled,enabled*0.65,"Disabled glyph must differ visibly in \(mode)")
+        }
+    }
     func testCategoryOrderKeepsNewCategories() {
         let tree = ShelfLibrary.categories([app("m","Music","public.app-category.music"),app("u","Utility","public.app-category.utilities"),app("b","Business","public.app-category.business")],size:.nine,order:["category:Utilities","category:Missing","category:Utilities","category:Music"])
         XCTAssertEqual(tree.root,["category:Utilities","category:Music","category:Business"])
@@ -131,14 +198,14 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
         let items = (0..<200).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true,presentation:.list) }
         canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
-        XCTAssertTrue(canvas.pageLayout.verticalList); XCTAssertEqual(canvas.pages,1)
-        XCTAssertGreaterThan(canvas.collection.frame.height,canvas.scroll.frame.height)
+        XCTAssertTrue(canvas.pageLayout.geometry.verticalList); XCTAssertEqual(canvas.pages,1)
+        XCTAssertGreaterThan(canvas.content.frame.height,canvas.scroll.frame.height)
         canvas.restoreListScroll(1800)
-        canvas.collection.layoutSubtreeIfNeeded()
+        canvas.content.layoutSubtreeIfNeeded()
         XCTAssertEqual(canvas.listScrollY,1800,accuracy:1)
-        let visible = canvas.pageLayout.layoutAttributesForElements(in:canvas.scroll.documentVisibleRect)
+        let visible = canvas.pageLayout.indices(in:canvas.scroll.documentVisibleRect)
         XCTAssertLessThan(visible.count,36,"Only nearby list rows should be materialized")
-        XCTAssertGreaterThan(visible.first?.indexPath?.item ?? 0,0)
+        XCTAssertGreaterThan(visible.first ?? 0,0)
         let tile = ShelfTile(frame:NSRect(x:0,y:0,width:680,height:56))
         tile.configure(items[0],canvas:canvas)
         XCTAssertEqual(tile.artworkFrame.width,40)
@@ -178,11 +245,15 @@ final class ShelfBrowseTests: XCTestCase {
         portal.switchBrowseMode(.categories)
         XCTAssertEqual(canvas.items.count,2)
         XCTAssertTrue(canvas.items.allSatisfy { $0.folder && $0.size == .nine })
+        XCTAssertNil(canvas.beginDrag?("category:Music"),"Body input is blocked until the mode transition settles")
+        let transitionDeadline = CACurrentMediaTime()+2
+        while canvas.browseTransition.active && CACurrentMediaTime() < transitionDeadline { try await Task.sleep(for:.milliseconds(5)) }
+        XCTAssertFalse(canvas.browseTransition.active)
         let nonce = canvas.beginDrag?("category:Music")
         XCTAssertNotNil(nonce)
         let beforeMembers = Dictionary(uniqueKeysWithValues:canvas.items.map { ($0.id,$0.previewIDs) })
         let positions: [String:ShelfGrid.Position] = ["category:Utilities":.init(page:0,column:0,row:0),"category:Music":.init(page:0,column:2,row:0)]
-        XCTAssertTrue(canvas.commitSpatialDrop?("category:Music",positions,canvas.pageLayout.columns,canvas.pageLayout.rows) == true)
+        XCTAssertTrue(canvas.commitSpatialDrop?("category:Music",positions,canvas.pageLayout.geometry.columns,canvas.pageLayout.geometry.rows) == true)
         canvas.endDrag?()
         XCTAssertEqual(canvas.items.map(\.id),["category:Utilities","category:Music"])
         XCTAssertEqual(Dictionary(uniqueKeysWithValues:canvas.items.map { ($0.id,$0.previewIDs) }),beforeMembers)
@@ -193,8 +264,8 @@ final class ShelfBrowseTests: XCTestCase {
         portal.setCategorySize(.four)
         XCTAssertTrue(canvas.items.allSatisfy { $0.size == .four })
         let crossPage: [String:ShelfGrid.Position] = ["category:Utilities":.init(page:0,column:0,row:0),"category:Music":.init(page:1,column:0,row:0)]
-        XCTAssertTrue(portal.reorderCategories(crossPage,columns:canvas.pageLayout.columns,rows:canvas.pageLayout.rows))
-        XCTAssertEqual(canvas.pageLayout.page(for:1),1,"Cross-page placement must not be packed back into page zero")
+        XCTAssertTrue(portal.reorderCategories(crossPage,columns:canvas.pageLayout.geometry.columns,rows:canvas.pageLayout.geometry.rows))
+        XCTAssertEqual(canvas.pageLayout.geometry.page(for:1),1,"Cross-page placement must not be packed back into page zero")
         canvas.activate?("category:Music")
         XCTAssertEqual(portal.intent.folder,"category:Music")
         XCTAssertEqual(canvas.items.count,16)
@@ -212,10 +283,10 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.activate?("letter:B"); XCTAssertTrue(portal.alphabetPresented)
         canvas.activate?("letter:A"); XCTAssertFalse(portal.alphabetPresented); XCTAssertEqual(canvas.listScrollY,0,accuracy:1)
         canvas.scrollToListItem("section:Z")
-        canvas.search.stringValue = "Alpha"; canvas.queryChanged?("Alpha")
+        canvas.search.text = "Alpha"; canvas.queryChanged?("Alpha")
         try await Task.sleep(nanoseconds:100_000_000)
         XCTAssertFalse(canvas.verticalList); XCTAssertTrue(canvas.items.allSatisfy { $0.name.hasPrefix("Alpha") })
-        canvas.search.stringValue = ""; canvas.queryChanged?("")
+        canvas.search.text = ""; canvas.queryChanged?("")
         try await Task.sleep(nanoseconds:100_000_000)
         XCTAssertTrue(canvas.verticalList); XCTAssertEqual(canvas.listScrollY,savedY,accuracy:1)
         for mode in [ShelfBrowseMode.custom,.categories] {
@@ -253,6 +324,6 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(preferences.mode,.categories); XCTAssertEqual(preferences.categorySize,.four)
         XCTAssertEqual(preferences.categoryOrder,["category:Utilities","category:Music"])
         XCTAssertEqual(preferences.categoryPlacement?.positions["category:Music"]?.page,1)
-        XCTAssertNil(preferences.categoryPlacement?.positions(for:["category:Music"],columns:4,rows:4))
+        XCTAssertNil(preferences.categoryPlacement?.positions(for:["category:Music"],columns:4,rows:4,size:.four))
     }
 }

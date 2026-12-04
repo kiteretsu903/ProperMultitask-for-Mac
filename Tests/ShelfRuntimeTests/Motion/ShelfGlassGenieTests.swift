@@ -1,19 +1,182 @@
 import AppKit
 import SwiftUI
+import ScreenCaptureKit
+import CGSPrivate
 import XCTest
 import TaskbarCore
 @testable import MacTaskbar
 @testable import GenieWarpMesh
 
 @MainActor final class ShelfGlassGenieTests: XCTestCase {
+    func testOptInCompleteBadgeStaysAboveWhiteArtworkThroughGenieAndReturn() async throws {
+        guard let output = ProcessInfo.processInfo.environment["TASKBAR_PAGE_CA_VISUAL"], CGPreflightScreenCaptureAccess(), #available(macOS 26.0,*) else { throw XCTSkip("Owned Glass badge capture requires opt-in and existing permission") }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let directory = URL(fileURLWithPath:output)
+        let white = CGContext(data:nil,width:128,height:128,bitsPerComponent:8,bytesPerRow:512,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        white.setFillColor(CGColor(gray:1,alpha:1)); white.fill(CGRect(x:0,y:0,width:128,height:128))
+        let image = white.makeImage()!
+        var observations = [[String:Any]]()
+        for appearance in [ShelfAppearance.light,.dark] {
+            let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+            canvas.style(.init(renderingMode:.liquidGlass),appearance:appearance)
+            canvas.removalKind = { _ in .ordinary }
+            canvas.project((0..<80).map { .init(id:"app:\($0)",name:"White",detail:"",folder:false,available:true,artwork:[image]) },scope:nil,title:"",searching:false,selection:nil)
+            canvas.setEditingApps(true)
+            let tile = canvas.content.tile(at:0)!, ids = canvas.content.hostingViewIdentities
+            let badgeHost = canvas.content.subviews.first { ObjectIdentifier($0) == ids[2] }!
+            let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+            let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1064,height:784))
+            let panel = ShelfPanel(contentRect:CGRect(x:160,y:150,width:surface.frame.width,height:surface.frame.height),styleMask:.borderless,backing:.buffered,defer:false)
+            panel.contentView = surface; panel.hasShadow = false; panel.backgroundColor = .black; panel.isOpaque = true; panel.level = .screenSaver
+            defer { _ = GWMApplyLayerMesh(surface.motionLayer,nil); surface.detach(); panel.orderOut(nil); panel.contentView = nil }
+            surface.prepare(host:host,source:surface.bounds,viewport:surface.bounds,scale:2)
+            NSApp.activate(ignoringOtherApps:true); panel.orderFrontRegardless(); panel.displayIfNeeded(); CATransaction.flush()
+            try await Task.sleep(for:.milliseconds(150))
+            // This oracle isolates layer order. Keep the logical editing state
+            // and visible badges, but hold artwork still behind the live rim.
+            canvas.content.preparedTiles.forEach { $0.visual.setEditing(false,animated:false) }
+            canvas.content.prepareForDisplay(); CATransaction.flush()
+            let sourcePoint = tile.removeButton.convert(CGPoint(x:17,y:17),to:surface)
+            let trajectory = GenieLayerTrajectory(source:surface.bounds,viewport:surface.bounds,target:CGRect(x:400,y:-40,width:24,height:0.25),direction:.bottom,
+                corrected:GenieEffect().computeCorrectedFrame(sourceFrame:surface.bounds,targetFrame:CGRect(x:400,y:-40,width:24,height:0.25),direction:.bottom),pixel:0.5,easing:.easeInOutQuart)
+            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:false)
+            let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) && $0.owningApplication?.processID == getpid() })
+            let config = SCStreamConfiguration(); config.width = 2128; config.height = 1568; config.showsCursor = false; config.colorSpaceName = CGColorSpace.sRGB
+            var captured: NSBitmapImageRep!
+            func luminance(_ bitmap:NSBitmapImageRep,_ point:CGPoint) -> Double {
+                let color = bitmap.colorAt(x:Int(point.x*2),y:Int(point.y*2))!.usingColorSpace(.sRGB)!
+                return (color.redComponent+color.greenComponent+color.blueComponent)/3
+            }
+            func mappedPoint(_ source:CGPoint,progress:Double) -> CGPoint {
+                let rect = trajectory.nativeMaterialOutline(CGPath(rect:CGRect(x:source.x-0.1,y:source.y-0.1,width:0.2,height:0.2),transform:nil),at:progress).boundingBoxOfPath
+                return CGPoint(x:rect.midX,y:rect.midY)
+            }
+            func rimPoints(_ progress:Double) -> [[CGPoint]] {
+                let center = CGPoint(x:sourcePoint.x-5,y:sourcePoint.y-5)
+                return (0..<5).map { index in
+                    let angle = Double(index)*Double.pi/8
+                    return [9.5,10.0,10.5].map { radius in
+                        mappedPoint(CGPoint(x:center.x+radius*cos(angle),y:center.y+radius*sin(angle)),progress:progress)
+                    }
+                }
+            }
+            func signals(_ image:NSBitmapImageRep,_ baseline:NSBitmapImageRep,_ points:[[CGPoint]]) -> [Double] {
+                points.map { band in band.map { abs(luminance(image,$0)-luminance(baseline,$0)) }.max()! }
+            }
+            func capture(_ name:String,point:CGPoint) async throws -> Double {
+                let frame = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(desktopIndependentWindow:window),configuration:config)
+                let bitmap = NSBitmapImageRep(cgImage:frame); captured = bitmap
+                try bitmap.representation(using:.png,properties:[:])!.write(to:directory.appendingPathComponent("badge-\(appearance.rawValue)-\(name).png"))
+                let value = luminance(bitmap,point)
+                observations.append(["appearance":appearance.rawValue,"name":name,"luminance":value,"x":point.x,"y":point.y])
+                return value
+            }
+            var control = 0.0
+            var identityControl: NSBitmapImageRep!
+            for (index,progress) in [0.0,0.30,0.60,0.30,0.0].enumerated() {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                XCTAssertTrue(GWMApplyLayerMesh(surface.motionLayer,trajectory.mesh(at:progress)))
+                surface.presentNativeMaterials({ trajectory.nativeMaterialOutline($0,at:progress) },visible:true)
+                badgeHost.alphaValue = 0
+                CATransaction.commit(); CATransaction.flush(); try await Task.sleep(for:.milliseconds(100))
+                let point = trajectory.nativeMaterialOutline(CGPath(rect:CGRect(x:sourcePoint.x-0.1,y:sourcePoint.y-0.1,width:0.2,height:0.2),transform:nil),at:progress).boundingBoxOfPath
+                let sample = CGPoint(x:point.midX,y:point.midY)
+                control = try await capture("missing-\(index)-\(progress)",point:sample)
+                XCTAssertGreaterThan(control,0.98,"Each warped probe must expose overlapping white artwork when its badge is absent")
+                let hidden = captured!, points = rimPoints(progress)
+                _ = try await capture("missing-repeat-\(index)-\(progress)",point:sample)
+                let noise = signals(captured,hidden,points).max()!
+                let threshold = max(0.02,noise*4+0.01)
+                XCTAssertTrue(points.flatMap { $0 }.allSatisfy { luminance(hidden,$0) > 0.97 },"The observed rim arc must overlap opaque white artwork")
+                if progress == 0 { identityControl = hidden }
+                CATransaction.begin(); CATransaction.setDisableActions(true); badgeHost.alphaValue = 1; CATransaction.commit(); CATransaction.flush()
+                try await Task.sleep(for:.milliseconds(80))
+                let actual = try await capture("pose-\(index)-\(progress)",point:sample)
+                let rim = signals(captured,hidden,points)
+                XCTAssertGreaterThanOrEqual(rim.filter { $0 > threshold }.count,3,"A coherent circular rim must remain above white artwork")
+                observations.append(["appearance":appearance.rawValue,"name":"rim-\(index)-\(progress)","signals":rim,"noise":noise,"threshold":threshold])
+                if index == 0 {
+                    let foreground = surface.subviews.first { $0.layer === surface.motionLayer }!
+                    surface.addSubview(badgeHost,positioned:.below,relativeTo:foreground)
+                    CATransaction.flush(); try await Task.sleep(for:.milliseconds(80))
+                    _ = try await capture("below-foreground-control",point:sample)
+                    let below = signals(captured,hidden,points)
+                    XCTAssertLessThan(below.filter { $0 > threshold }.count,3,"The same host below artwork must fail the rim oracle")
+                    observations.append(["appearance":appearance.rawValue,"name":"below-rim","signals":below,"threshold":threshold])
+                    surface.addSubview(badgeHost,positioned:.above,relativeTo:foreground)
+                    CATransaction.flush(); try await Task.sleep(for:.milliseconds(80))
+                }
+                let center = CGPoint(x:sourcePoint.x-5,y:sourcePoint.y-5)
+                let mappedCenter = trajectory.nativeMaterialOutline(CGPath(rect:CGRect(x:center.x-0.1,y:center.y-0.1,width:0.2,height:0.2),transform:nil),at:progress).boundingBoxOfPath
+                let glyph = try await capture("glyph-\(index)-\(progress)",point:CGPoint(x:mappedCenter.midX,y:mappedCenter.midY))
+                if appearance == .dark { XCTAssertGreaterThan(glyph,actual+0.07,"The vector cross must stay visible above its glass backing") }
+                else { XCTAssertLessThan(glyph,actual-0.1,"The vector cross must stay visible above its glass backing") }
+                let gap = CGPoint(x:center.x,y:center.y+2.5)
+                let mappedGap = trajectory.nativeMaterialOutline(CGPath(rect:CGRect(x:gap.x-0.1,y:gap.y-0.1,width:0.2,height:0.2),transform:nil),at:progress).boundingBoxOfPath
+                let gapPixel = try await capture("gap-\(index)-\(progress)",point:CGPoint(x:mappedGap.midX,y:mappedGap.midY))
+                XCTAssertEqual(gapPixel,actual,accuracy:0.10,"The open space between cross arms must remain material, not a joined multi-contour blob")
+            }
+            _ = GWMApplyLayerMesh(surface.motionLayer,nil); surface.settled(); CATransaction.flush()
+            try await Task.sleep(for:.milliseconds(100))
+            XCTAssertEqual(canvas.content.hostingViewIdentities,ids)
+            XCTAssertTrue(badgeHost.superview === canvas.content)
+            let restored = try await capture("restored",point:sourcePoint)
+            XCTAssertGreaterThanOrEqual(signals(captured,identityControl,rimPoints(0)).filter { $0 > 0.02 }.count,3,"Restored badges retain their complete upper rim")
+            let restoredGlyph = try await capture("restored-glyph",point:CGPoint(x:sourcePoint.x-5,y:sourcePoint.y-5))
+            if appearance == .dark { XCTAssertGreaterThan(restoredGlyph,restored+0.07) }
+            else { XCTAssertLessThan(restoredGlyph,restored-0.1) }
+        }
+        try JSONSerialization.data(withJSONObject:observations,options:[.prettyPrinted,.sortedKeys]).write(to:directory.appendingPathComponent("badge-layering.json"))
+    }
+
+    func testPageOpticalPoseDoesNotRemapDuringForegroundOrAppearanceRefresh() throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
+        canvas.project((0..<8).map { .init(id:"folder:\($0)",name:"Folder",detail:"",folder:true,available:true,artwork:[]) },
+                       scope:nil,title:"",searching:false,selection:nil)
+        let destination = NSView(frame:canvas.bounds); destination.wantsLayer = true
+        let playback = try XCTUnwrap(canvas.content.beginOpticalPlayback(in:destination,sourcePlane:canvas,sourceFrame:.zero).first)
+        defer { playback.restore() }
+        var mappings = 0
+        playback.present(ShelfOpticalWarp(map:{ path in
+            mappings += 1
+            var transform = CGAffineTransform(scaleX:0.8,y:0.9)
+            return path.copy(using:&transform)!
+        },time:CACurrentMediaTime()),visible:true)
+        let count = mappings
+        XCTAssertGreaterThan(count,1,"Prepare visible plates and their clip before rendering")
+        let tile = try XCTUnwrap(canvas.content.preparedTiles.first)
+        var face = try XCTUnwrap(tile.visual.state.face)
+        face.pressed.toggle(); tile.visual.state.face = face
+        for plane in playback.planes {
+            plane.view.appearance = NSAppearance(named:.darkAqua)
+            plane.view.needsLayout = true; plane.view.layoutSubtreeIfNeeded()
+            if let bitmap = plane.view.bitmapImageRepForCachingDisplay(in:plane.view.bounds) {
+                plane.view.cacheDisplay(in:plane.view.bounds,to:bitmap)
+            }
+        }
+        XCTAssertEqual(mappings,count,"A retained optical pose must not recompute geometry on unrelated SwiftUI refreshes")
+        let original = try XCTUnwrap(tile.visual.state.opticalOutline)
+        XCTAssertTrue(original === tile.visual.state.opticalOutline)
+        face = ShelfTileFace(item:face.item,size:CGSize(width:face.size.width+100,height:face.size.height))
+        tile.visual.state.face = face
+        let resized = try XCTUnwrap(tile.visual.state.opticalOutline)
+        XCTAssertFalse(original === resized)
+        XCTAssertEqual(resized.boundingBoxOfPath.width,face.geometry.visibleArtworkFrame.width,accuracy:0.001)
+    }
+
     func testControlGlassTracksMultipleSourcesAndRestoresAfterSettlement() throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
         let folders = [CGRect(x:100,y:150,width:140,height:120),CGRect(x:350,y:280,width:180,height:160)].map { frame in
-            let folder = FolderGlassSurface(frame:frame)
-            folder.configure(cornerReferenceSize:72)
+            let folder = MaterialSurface(frame:frame)
+            folder.renderingMode = .liquidGlass
+            folder.setFolderShape(cornerReferenceSize:72)
             canvas.addSubview(folder)
             return folder
         }
@@ -68,8 +231,11 @@ import TaskbarCore
         let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
         let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let track = canvas.modePicker.trackOptics
+        let trackHost = try XCTUnwrap(track.subviews.first)
         let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
         let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        surface.appearance = NSAppearance(named:.darkAqua)
         panel.contentView = surface
         surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
         panel.layoutIfNeeded()
@@ -80,15 +246,44 @@ import TaskbarCore
         let shadowView = try XCTUnwrap(surface.subviews.first { $0.layer === shadowPlane })
         XCTAssertLessThan(try XCTUnwrap(surface.subviews.firstIndex(of:shadowView)),
                           try XCTUnwrap(surface.subviews.firstIndex(of:before)))
-        XCTAssertTrue(canvas.modePicker.nativeTabs.isHidden)
-        XCTAssertTrue(canvas.modePicker.buttons.allSatisfy { !$0.isHidden })
+        let selection = canvas.modePicker.selectionOptics
+        XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection outside the foreground mesh")
+        if let parent = selection.superview, let trackIndex = parent.subviews.firstIndex(of:track), let selectionIndex = parent.subviews.firstIndex(of:selection) {
+            XCTAssertLessThan(trackIndex,selectionIndex)
+        }
+        let opticalHost = try XCTUnwrap(selection.subviews.first)
+        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua,
+                       "An optical carrier must keep the Canvas theme after leaving its hierarchy")
+        surface.appearance = NSAppearance(named:.aqua)
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
+        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.light); surface.refreshBackdrop()
+        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+        XCTAssertTrue(selection.superview === surface,"The persistent optical host leaves the foreground mesh")
         surface.presentNativeMaterials({ path in
             var scale = CGAffineTransform(scaleX:0.5,y:0.5)
             return path.copy(using:&scale)!
         },visible:true)
+        surface.presentNativeMaterials({ path in
+            var offset = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
+            return path.copy(using:&offset)!
+        },visible:true)
+        let restingSelection = selection.convert(selection.outline.boundingBoxOfPath,to:surface)
         surface.settled()
+        XCTAssertTrue(selection.subviews.first === opticalHost,"Retain the actual SwiftUI optical host")
+        XCTAssertTrue(canvas.modePicker.trackOptics === track)
+        XCTAssertTrue(track.subviews.first === trackHost)
+        XCTAssertTrue(track.superview === canvas.modePicker)
+        XCTAssertLessThan(try XCTUnwrap(canvas.modePicker.subviews.firstIndex(of:track)),
+                          try XCTUnwrap(canvas.modePicker.subviews.firstIndex(of:selection)))
+        let settledSelection = selection.convert(selection.outline.boundingBoxOfPath,to:surface)
+        XCTAssertEqual(settledSelection.minX,restingSelection.minX,accuracy:0.001)
+        XCTAssertEqual(settledSelection.minY,restingSelection.minY,accuracy:0.001)
+        XCTAssertEqual(settledSelection.size,restingSelection.size)
         XCTAssertTrue(surface.nativeBackdrop === before)
-        XCTAssertFalse(canvas.modePicker.nativeTabs.isHidden)
+        XCTAssertTrue(canvas.modePicker.selectionOptics === selection)
+        XCTAssertTrue(selection.superview === canvas.modePicker,"Settlement returns the same host")
+        XCTAssertNil(selection.appearance,"Return to inherited Canvas appearance")
         let frame = before.frame
         XCTAssertEqual(frame.minX,82,accuracy:0.001); XCTAssertEqual(frame.minY,168,accuracy:0.001)
         XCTAssertEqual(frame.width,800,accuracy:0.001); XCTAssertEqual(frame.height,540,accuracy:0.001)
@@ -98,6 +293,85 @@ import TaskbarCore
         XCTAssertTrue(canvas.material.backdropVisible)
     }
 
+    func testHeaderActionsRetainOpticalAndGlyphHostsAcrossGenieAndThemeRefresh() throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
+        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
+        canvas.project([.init(id:"folder:f",name:"Folder",detail:"",folder:true,available:true)],scope:nil,title:"",searching:false,selection:nil)
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
+        let actions: [NSView] = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.search]
+        let optics = [canvas.settingsButton.optics,canvas.densityPicker.optics,canvas.categoryManagerButton.optics,canvas.search.optics]
+        let opticalHosts = try optics.map { try XCTUnwrap($0.subviews.first) }
+        let glyphHosts = try actions.map { try XCTUnwrap($0.subviews.last) }
+        let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
+        surface.appearance = NSAppearance(named:.darkAqua)
+        let panel = ShelfPanel(contentRect:surface.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        panel.contentView = surface
+        defer { surface.detach(); panel.orderOut(nil) }
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
+        for (index,action) in actions.enumerated() {
+            let optical = optics[index]
+            XCTAssertTrue(optical.superview === surface)
+            XCTAssertTrue(action.subviews.last === glyphHosts[index])
+            XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+        }
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
+        for optical in optics { XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua) }
+        surface.presentNativeMaterials({ path in
+            var offset = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
+            return path.copy(using:&offset)!
+        },visible:true)
+        let before = optics.map { $0.convert($0.outline.boundingBoxOfPath,to:surface) }
+        surface.settled()
+        for (index,action) in actions.enumerated() {
+            let optical = optics[index]
+            XCTAssertTrue(optical.subviews.first === opticalHosts[index])
+            XCTAssertTrue(action.subviews.last === glyphHosts[index]); XCTAssertTrue(optical.superview === action)
+            XCTAssertNil(optical.appearance); XCTAssertEqual(optical.faceFrame,action.bounds)
+            let after = optical.convert(optical.outline.boundingBoxOfPath,to:surface)
+            XCTAssertEqual(after.minX,before[index].minX,accuracy:0.001)
+            XCTAssertEqual(after.minY,before[index].minY,accuracy:0.001)
+            XCTAssertEqual(after.size,before[index].size)
+        }
+    }
+    func testGenieResumesInterruptedModeSelectionInPickerCoordinates() async throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
+        let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.contentView = surface; panel.orderFrontRegardless()
+        defer { surface.detach(); panel.orderOut(nil) }
+        func prepare() {
+            surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
+        }
+        prepare(); surface.settled()
+        let picker = canvas.modePicker, optical = picker.selectionOptics
+        picker.select(.list)
+        CATransaction.flush()
+        try await Task.sleep(for:.milliseconds(40))
+        XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"))
+        prepare()
+        let anchor = try XCTUnwrap(optical.layer).anchorPoint
+        let frozenAnchor = picker.convert(CGPoint(x:optical.bounds.minX+anchor.x*optical.bounds.width,
+                                                  y:optical.bounds.minY+anchor.y*optical.bounds.height),from:optical)
+        surface.presentNativeMaterials({ path in
+            var transform = CGAffineTransform(a:0.6,b:0,c:0,d:0.7,tx:80,ty:140)
+            return path.copy(using:&transform)!
+        },visible:true)
+        CATransaction.flush()
+        try await Task.sleep(for:.milliseconds(30))
+        surface.settled()
+        let resumed = try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
+        let origin = try XCTUnwrap(resumed.fromValue as? NSValue).pointValue
+        XCTAssertEqual(origin.x,frozenAnchor.x,accuracy:0.001,"The resumed clip starts in picker coordinates")
+        XCTAssertEqual(origin.y,frozenAnchor.y,accuracy:0.001)
+        XCTAssertEqual(optical.faceFrame,picker.frame(for:.list))
+    }
     func testGestureAndLaunchKeepTheVisibleGenieBackdropAttached() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
         _ = NSApplication.shared
@@ -154,6 +428,19 @@ import TaskbarCore
         }
         settings.defaults.set("unknown",forKey:"glassShelfAnimation")
         XCTAssertEqual(settings.shelfAnimation,.softFocusFast)
+    }
+
+    func testAffineMaterialOutlineKeepsLongStraightEdgesAsLines() {
+        let source = CGRect(x:0,y:0,width:800,height:600)
+        let trajectory = GenieLayerTrajectory(source:source,viewport:source,target:CGRect(x:300,y:0,width:40,height:1),
+            direction:.bottom,corrected:nil,pixel:0.5,easing:.easeInOutQuart)
+        let outline = CGPath(roundedRect:source.insetBy(dx:32,dy:32),cornerWidth:18,cornerHeight:18,transform:nil)
+        let result = trajectory.nativeMaterialOutline(outline,at:0.5,mesh:trajectory.from)
+        var lines = 0
+        result.applyWithBlock { if $0.pointee.type == .addLineToPoint { lines += 1 } }
+        XCTAssertGreaterThanOrEqual(lines,2,"Affine straight edges must not become runs of native cubic segments")
+        XCTAssertEqual(result.boundingBoxOfPath.minX,32,accuracy:0.5)
+        XCTAssertEqual(result.boundingBoxOfPath.maxX,768,accuracy:0.5)
     }
 
     func testNativeOutlinePreservesIdentityAndCannotReturnFullSizeWhenCollapsed() {
@@ -231,7 +518,7 @@ import TaskbarCore
                     }
                     for rect in [CGRect(x:32,y:32,width:1000,height:720),CGRect(x:80,y:110,width:150,height:150),CGRect(x:720,y:470,width:280,height:210)] {
                         let outline = TemplateCapsule.path(in:rect,cornerReferenceSize:72)
-                        let actual = lines(trajectory.nativeMaterialOutline(outline,at:progress),flatness:pixel/32)
+                        let actual = lines(trajectory.nativeMaterialOutline(outline,at:progress,mesh:mesh),flatness:pixel/32)
                         XCTAssertFalse(actual.isEmpty)
                         var error: CGFloat = 0, reference: [CGPoint] = []
                         for (a,b) in lines(outline,flatness:pixel/32) {
@@ -275,7 +562,7 @@ import TaskbarCore
         engine.cancel()
     }
 
-    func testGlassPortalRestoresNativeControlsAtRestAndAfterInterruption() async throws {
+    func testGlassPortalKeepsHeaderOpticsAtRestAndAfterInterruption() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -292,7 +579,7 @@ import TaskbarCore
             let canvas = try XCTUnwrap(portal.canvas)
             XCTAssertEqual(portal.revealProgress,1)
             XCTAssertFalse(canvas.material.backdropVisible)
-            XCTAssertTrue(canvas.settingsButton.isBordered)
+            XCTAssertTrue(canvas.settingsButton.usesLiquidGlass)
             XCTAssertTrue(try XCTUnwrap(portal.panel?.contentView as? ShelfGenieSurface).usesNativeMaterial)
             portal.dismiss(.escape)
             try await Task.sleep(for:.milliseconds(80))
@@ -307,9 +594,11 @@ import TaskbarCore
             XCTAssertFalse(portal.occupied)
             XCTAssertTrue(portal.panel?.contentView is ShelfRevealHost)
             portal.toggle(at:anchor,on:screen,style:style)
-            XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.isBordered)
+            let reopening = try XCTUnwrap(portal.canvas).settingsButton
+            XCTAssertTrue(reopening.usesLiquidGlass)
+            XCTAssertTrue(reopening.optics.superview === portal.panel?.contentView)
             try await Task.sleep(for:.milliseconds(650))
-            XCTAssertTrue(try XCTUnwrap(portal.canvas).settingsButton.isBordered)
+            XCTAssertTrue(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
             portal.dismiss(.settings)
         }
         portal.configure(.init(),alignment:.center,animation:.genie,style:style)
@@ -317,17 +606,17 @@ import TaskbarCore
         try await Task.sleep(for:.milliseconds(80))
         let canvas = try XCTUnwrap(portal.canvas)
         canvas.focusSearch()
-        let editor = try XCTUnwrap(canvas.search.currentEditor())
+        let editor = try XCTUnwrap(canvas.search.activeEditor)
         editor.insertText("Maps")
         try await Task.sleep(for:.milliseconds(60))
         XCTAssertFalse(portal.genieAnimating)
-        XCTAssertTrue(canvas.searching); XCTAssertEqual(canvas.search.stringValue,"Maps")
-        XCTAssertTrue(canvas.search.currentEditor() === editor)
+        XCTAssertTrue(canvas.searching); XCTAssertEqual(canvas.search.text,"Maps")
+        XCTAssertTrue(canvas.search.activeEditor === editor)
         editor.insertText(" Test")
         try await Task.sleep(for:.milliseconds(60))
-        XCTAssertEqual(canvas.search.stringValue,"Maps Test")
-        XCTAssertTrue(canvas.search.currentEditor() === editor)
-        XCTAssertTrue(canvas.settingsButton.isBordered)
+        XCTAssertEqual(canvas.search.text,"Maps Test")
+        XCTAssertTrue(canvas.search.activeEditor === editor)
+        XCTAssertTrue(canvas.settingsButton.usesLiquidGlass)
         XCTAssertFalse(canvas.material.backdropVisible)
         portal.dismiss(.escape)
         try await Task.sleep(for:.milliseconds(80))
@@ -335,16 +624,16 @@ import TaskbarCore
         portal.toggle(at:anchor,on:screen,style:style)
         XCTAssertEqual(portal.revealProgress,searchedPose,accuracy:0.000001)
         XCTAssertEqual(portal.intent.query,"Maps Test")
-        XCTAssertEqual(canvas.search.stringValue,portal.intent.query)
+        XCTAssertEqual(canvas.search.text,portal.intent.query)
         try await Task.sleep(for:.milliseconds(650))
         portal.dismiss(.settings)
         portal.toggle(at:anchor,on:screen,style:style)
         try await Task.sleep(for:.milliseconds(80))
         portal.configure(.init(),alignment:.center,animation:.softFocusFast,style:.init())
-        XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.isBordered)
+        XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
         portal.toggle(at:anchor,on:screen,style:.init())
         try await Task.sleep(for:.milliseconds(650))
-        XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.isBordered)
+        XCTAssertFalse(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
         XCTAssertTrue(portal.panel?.contentView is ShelfRevealHost)
         try await portal.stop()
     }

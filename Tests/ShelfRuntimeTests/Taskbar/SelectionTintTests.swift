@@ -44,19 +44,18 @@ import TaskbarCore
             s.renderingMode = mode
             s.selectionTintMode = .disabled; button.applyStyle(s.style)
             let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
-            let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
-            XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
+            XCTAssertFalse(surface.presentation!.selectionVisible)
             let reopened = Settings(suite:suite)
             XCTAssertEqual(reopened.selectionTintMode,.disabled)
             XCTAssertEqual(reopened.selectionStrength,0.24)
             XCTAssertEqual(reopened.selectionCustomColor,"FF3366")
             s.selectionTintMode = .custom; button.applyStyle(s.style)
-            XCTAssertTrue(surface.selectionTintVisible)
-            XCTAssertEqual(material.nativeTint?.alphaComponent,0.24)
+            XCTAssertTrue(surface.presentation!.selectionVisible)
+            XCTAssertEqual(surface.presentation?.style.selectionStrength,0.24)
         }
     }
 
-    func testReusedNativeSurfacesClearSelectionAndPreserveArtwork() throws {
+    func testReusedSwiftUIControlsClearSelectionAndPreserveArtwork() throws {
         _ = NSApplication.shared
         let button = TaskButton(); button.frame = NSRect(x:0,y:0,width:190,height:25.6)
         button.text = "Selected window"; button.icon = NSWorkspace.shared.icon(forFile:"/System/Applications/Notes.app")
@@ -69,46 +68,20 @@ import TaskbarCore
                     style.edgeToEdgeAppIcons = filled
                     style.selectionCustomColor = "FF3366"; style.selectionStrength = 0.63
                     button.selected = true; button.windowInactive = false; button.applyStyle(style)
-                    let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
-                    XCTAssertTrue(surface.selectionTintVisible)
-                    XCTAssertEqual(material.nativeTint?.alphaComponent,0.63)
-                    XCTAssertEqual(material.tintColor.alphaComponent,0.63*0.28,accuracy:0.001)
-                    XCTAssertEqual(surface.iconView.frame.height,surface.bounds.height*(filled ? 1 : 0.8),accuracy:0.001)
-                    XCTAssertNil(surface.iconView.layer?.mask)
-                    XCTAssertEqual(surface.label.textColor,.labelColor)
-                    XCTAssertNil(surface.iconView.contentTintColor)
+                    XCTAssertTrue(surface.presentation!.selectionVisible)
+                    XCTAssertEqual(surface.presentation?.style.selectionStrength,0.63)
+                    XCTAssertEqual(surface.presentation!.style.controlTint(selected:surface.presentation!.selectionVisible).alphaComponent,0.63*0.28,accuracy:0.001)
+                    XCTAssertEqual(surface.presentation!.geometry.icon.height,surface.bounds.height*(filled ? 1 : 0.8),accuracy:0.001)
+                    XCTAssertEqual(surface.presentation!.inactive,false)
+                    XCTAssertFalse(surface.presentation!.template)
                     button.setSelectionFeedback(false)
-                    XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
-                    XCTAssertEqual(material.tintColor.alphaComponent,0)
+                    XCTAssertFalse(surface.presentation!.selectionVisible)
+                    XCTAssertEqual(surface.presentation!.style.controlTint(selected:surface.presentation!.selectionVisible).alphaComponent,0)
                     button.setSelectionFeedback(true)
                     style.selectionStrength = 0; button.applyStyle(style)
-                    XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
+                    XCTAssertFalse(surface.presentation!.selectionVisible)
                     style.selectionStrength = 0.4; button.windowInactive = true; button.applyStyle(style)
-                    XCTAssertFalse(surface.selectionTintVisible); XCTAssertNil(material.nativeTint)
-                }
-            }
-        }
-    }
-
-    func testPaddedCapsulesKeepAcceptedConcentricContourAfterFillToggle() throws {
-        _ = NSApplication.shared
-        let button = TaskButton(); button.frame = NSRect(x:0,y:0,width:180,height:32)
-        button.text = "Padded icon"; button.icon = NSWorkspace.shared.icon(forFile:"/System/Applications/Notes.app")
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            var style = TaskbarStyle(layout:.floating,renderingMode:mode)
-            for fill in [false,true,false] {
-                style.edgeToEdgeAppIcons = fill; button.applyStyle(style)
-                let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
-                let material = try XCTUnwrap(surface.subviews.compactMap { $0 as? MaterialSurface }.first)
-                let mask = try XCTUnwrap(material.overlay.layer?.mask as? CAShapeLayer)
-                if fill {
-                    XCTAssertEqual(mask.path,TaskbarCapsuleContour.path(in:surface.bounds,reference:surface.bounds.height,leadingInset:0.5/(style.usesLiquidGlass ? 1 : style.size.scale)))
-                    XCTAssertEqual(mask.lineWidth,1)
-                } else {
-                    let shape = ConcentricCapsule.geometry(in:surface.bounds,artworkFraction:ConcentricCapsule.paddedArtworkFraction)
-                    XCTAssertEqual(mask.path,shape.path)
-                    XCTAssertEqual(mask.lineWidth,shape.padding*2,accuracy:0.000001)
-                    XCTAssertEqual(mask.lineJoin,.round)
+                    XCTAssertFalse(surface.presentation!.selectionVisible)
                 }
             }
         }

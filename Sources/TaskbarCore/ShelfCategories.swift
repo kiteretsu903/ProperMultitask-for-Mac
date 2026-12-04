@@ -38,12 +38,13 @@ public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
 public struct ShelfCategoryGridPlacement: Codable, Equatable, Sendable {
     public let columns: Int
     public let rows: Int
+    public let size: ShelfFolderSize
     public let positions: [String:ShelfGrid.Position]
-    public init(columns: Int, rows: Int, positions: [String:ShelfGrid.Position]) {
-        self.columns = columns; self.rows = rows; self.positions = positions
+    public init(columns:Int,rows:Int,size:ShelfFolderSize,positions:[String:ShelfGrid.Position]) {
+        self.columns = columns; self.rows = rows; self.size = size; self.positions = positions
     }
-    public func positions(for ids: [String], columns: Int, rows: Int) -> [String:ShelfGrid.Position]? {
-        guard self.columns == columns, self.rows == rows else { return nil }
+    public func positions(for ids:[String],columns:Int,rows:Int,size:ShelfFolderSize) -> [String:ShelfGrid.Position]? {
+        guard self.columns == columns, self.rows == rows, self.size.footprint == size.footprint else { return nil }
         let available = Set(ids)
         return positions.filter { available.contains($0.key) }
     }
@@ -76,7 +77,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         let ids = (order+sorted).filter { definitions[$0] != nil && seen.insert($0).inserted }
         return Self(groups:ids.map { .init(id:$0,name:definitions[$0]!,sourceCategoryID:$0) },
                     assignments:Dictionary(apps.map { ($0.id,$0.categoryID) },uniquingKeysWith:{ first,_ in first }),
-                    placement:placement.map { .init(columns:$0.columns,rows:$0.rows,
+                    placement:placement.map { .init(columns:$0.columns,rows:$0.rows,size:$0.size,
                         positions:$0.positions.filter { definitions[$0.key] != nil }) })
     }
 
@@ -101,17 +102,18 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
         }
         if let placement {
-            guard (2...256).contains(placement.columns), (2...256).contains(placement.rows),
+            guard placement.size != .small,
+                  (placement.size.footprint.columns...256).contains(placement.columns), (placement.size.footprint.rows...256).contains(placement.rows),
                   Set(placement.positions.keys).isSubset(of:ids),
                   placement.positions.values.allSatisfy({ $0.page >= 0 && $0.page <= max(1024,groups.count) &&
                       $0.column >= 0 && $0.row >= 0 &&
-                      $0.column <= placement.columns-2 && $0.row <= placement.rows-2 }) else {
+                      $0.column <= placement.columns-placement.size.footprint.columns && $0.row <= placement.rows-placement.size.footprint.rows }) else {
                 throw ShelfDataError.invalid("Invalid category positions. The original file was kept.")
             }
             var occupied = Set<String>()
             for position in placement.positions.values {
-                for row in position.row..<(position.row+2) {
-                    for column in position.column..<(position.column+2) {
+                for row in position.row..<(position.row+placement.size.footprint.rows) {
+                    for column in position.column..<(position.column+placement.size.footprint.columns) {
                         guard occupied.insert("\(position.page):\(column):\(row)").inserted else {
                             throw ShelfDataError.invalid("Overlapping category positions. The original file was kept.")
                         }
@@ -208,7 +210,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             let moved = installed.map(\.id).filter { assignments[$0] == id }
                 + assignments.keys.filter { assignments[$0] == id && !available.contains($0) }.sorted()
             for app in moved { next.assignments[app] = Self.otherID; next.appendToSavedOrder(app,to:Self.otherID) }
-            if let placement { next.placement = .init(columns:placement.columns,rows:placement.rows,
+            if let placement { next.placement =  .init(columns:placement.columns,rows:placement.rows,size:placement.size,
                 positions:placement.positions.filter { $0.key != id }) }
         case let .moveApps(ids, to):
             let available = Set(installed.map(\.id))
@@ -266,11 +268,11 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                   groups.indices.contains(index+offset) else { return false }
             next.groups.swapAt(index,index+offset); next.placement = nil
         case let .place(placement):
-            let root = projection(installed,size:.nine).root
-            guard Set(placement.positions.keys) == Set(root), placement.columns >= 2, placement.rows >= 2 else {
+            let root = projection(installed,size:placement.size).root
+            guard Set(placement.positions.keys) == Set(root), placement.size != .small, placement.size.footprint.fits(columns:placement.columns,rows:placement.rows) else {
                 throw ShelfDataError.invalid("The category grid changed during the drag.")
             }
-            let grid = ShelfGrid(spans:root.map { _ in 2 },columns:placement.columns,rows:placement.rows,
+            let grid = ShelfGrid(footprints:root.map { _ in placement.size.footprint },columns:placement.columns,rows:placement.rows,
                                  anchors:root.map { placement.positions[$0] })
             guard zip(root,grid.placements).allSatisfy({ placement.positions[$0.0] == $0.1.position }) else {
                 throw ShelfDataError.invalid("The destination is occupied.")

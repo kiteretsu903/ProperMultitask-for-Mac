@@ -34,7 +34,7 @@ import XCTest
         }
         func dropOn(_ group: String) throws {
             let i = try XCTUnwrap(canvas.items.firstIndex { $0.id == group })
-            let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:i,section:0))).frame
+            let frame = try XCTUnwrap(canvas.pageLayout.frame(at:i))
             let tile = ShelfTile(frame:frame); tile.content = canvas.items[i]
             let art = tile.visibleArtworkFrame.offsetBy(dx:frame.minX,dy:frame.minY)
             _ = canvas.updateDrop(source:"test.category.a",point:NSPoint(x:art.midX,y:art.midY),time:1)
@@ -77,7 +77,7 @@ import XCTest
         canvas.activate?("category:Music"); try await Task.sleep(for:.milliseconds(450))
         let nonce = try XCTUnwrap(canvas.beginDrag?("test.category.a")), native = canvas.nativeDragSource(id:"test.category.a",nonce:nonce)
         canvas.dragBack(); canvas.activate?("category:Utilities"); try await Task.sleep(for:.milliseconds(450))
-        let frame = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        let frame = try XCTUnwrap(canvas.pageLayout.frame(at:0))
         _ = canvas.updateDrop(source:"test.category.a",point:NSPoint(x:frame.midX,y:frame.midY),time:1)
         XCTAssertTrue(canvas.commitPreparedDrop(source:"test.category.a")); native.finished()
         try await wait { !portal.categoryBusy }
@@ -87,7 +87,7 @@ import XCTest
         let hidden = await portal.changeCategories(.visibility(["test.category.b"],hidden:true)); XCTAssertTrue(hidden)
         XCTAssertEqual(canvas.items.map(\.id),["test.category.a","test.category.c"])
         let reorderNonce = try XCTUnwrap(canvas.beginDrag?("test.category.c")), reordered = canvas.nativeDragSource(id:"test.category.c",nonce:reorderNonce)
-        let first = try XCTUnwrap(canvas.pageLayout.layoutAttributesForItem(at:IndexPath(item:0,section:0))).frame
+        let first = try XCTUnwrap(canvas.pageLayout.frame(at:0))
         let point = NSPoint(x:first.minX+2,y:first.midY)
         _ = canvas.updateDrop(source:"test.category.c",point:point,time:2)
         _ = canvas.updateDrop(source:"test.category.c",point:point,time:2.21)
@@ -112,7 +112,13 @@ import XCTest
         }
         try await wait { controller.shelf.categoryControlsReady }
         let enabled = await controller.shelf.changeCategories(.grouping(.custom)); XCTAssertTrue(enabled)
-        settings.show(page:.launchpad); settings.showCategoryManager()
+        settings.show(page:.launchpad)
+        settings.confirmCategoryReset()
+        XCTAssertNotNil(settings.navigation.prompt)
+        settings.showCategoryManager()
+        XCTAssertNil(settings.categoryManager,"A queued SwiftUI confirmation must block another sheet before it attaches")
+        settings.navigation.answer?(.resetCategories,false)
+        settings.showCategoryManager()
         let drag = try XCTUnwrap(settings.categoryManager).drag
         var completed = 0
         let provider = drag.provider(["test.category.a","test.category.c"])
@@ -124,6 +130,13 @@ import XCTest
         XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
         XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.c"],"category:Utilities")
         XCTAssertFalse(drag.accept([provider],to:"category:Music",model:settings.model) { completed += 1 })
+        let stale = drag.provider(["test.category.a"])
+        _ = drag.provider(["test.category.a"])
+        XCTAssertTrue(drag.accept([stale],to:"category:Music",model:settings.model) { completed += 1 })
+        try await wait { !drag.pending }
+        XCTAssertEqual(completed,1,"An earlier same-batch provider must not reuse a newer drag’s nonce")
+        XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Utilities")
+        XCTAssertEqual(controller.shelf.categorySnapshot.state.custom?.assignments["test.category.c"],"category:Utilities")
         let pending = drag.provider(["test.category.a"])
         XCTAssertTrue(drag.accept([pending],to:"category:Music",model:settings.model) { completed += 1 })
         settings.categoryManager?.close()
@@ -290,14 +303,14 @@ import XCTest
             XCTAssertFalse(canvas.categoryManagerButton.isHidden)
             var managerCalls = 0
             portal.onManageCategories = { _ in managerCalls += 1 }
-            canvas.categoryManagerButton.performClick(nil); XCTAssertEqual(managerCalls,1)
+            canvas.categoryManagerButton.activate(); XCTAssertEqual(managerCalls,1)
             let created = await portal.changeCategories(.edit(.create("Work",id:"category:custom:work")))
             XCTAssertTrue(created); XCTAssertTrue(canvas.items.contains { $0.id == "category:custom:work" })
             let renamed = await portal.changeCategories(.edit(.rename("category:Music","Leisure")))
             XCTAssertTrue(renamed); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
-            let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Group" }?.submenu)
+            let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Group" }?.children)
             let target = try XCTUnwrap(moveMenu.items.first { $0.title == "Work" })
-            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(target.action),to:target.target,from:target))
+            XCTAssertTrue(target.enabled); target.perform()
             try await wait { !portal.categoryBusy && portal.categorySnapshot.state.custom?.assignments["test.category.a"] == "category:custom:work" }
             XCTAssertEqual(canvas.items.first { $0.id == "category:custom:work" }?.previewIDs,["test.category.a"])
             let off = await portal.changeCategories(.grouping(.automatic))

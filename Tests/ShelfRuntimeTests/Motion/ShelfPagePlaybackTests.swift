@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 import TaskbarCore
 import ScreenCaptureKit
+import CoreMedia
 @testable import MacTaskbar
 
 final class ShelfPagePlaybackTests: XCTestCase {
@@ -23,12 +24,12 @@ final class ShelfPagePlaybackTests: XCTestCase {
         var completed = false
         let playback = ShelfPagePlayback(canvas:canvas,motion:ShelfPageMotion(position:0.2,velocity:1,target:1)) { completed = true }
         XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
-        XCTAssertNotNil(canvas.collection.item(at:IndexPath(item:7,section:0)),"Source page must remain drawn during CA playback")
-        XCTAssertNotNil(canvas.collection.item(at:IndexPath(item:40,section:0)))
+        XCTAssertNotNil(canvas.content.tile(at:7),"Source page must remain drawn during CA playback")
+        XCTAssertNotNil(canvas.content.tile(at:40))
         try await Task.sleep(nanoseconds:100_000_000)
         let shown = playback.current.position
         XCTAssertGreaterThan(shown,0.2); XCTAssertLessThan(shown,1)
-        print("page-ca shown",shown,"model",canvas.scroll.contentView.bounds.minX,"views",canvas.collection.visibleItems().count)
+        print("page-ca shown",shown,"model",canvas.scroll.contentView.bounds.minX,"views",canvas.content.preparedTiles.count)
         let frozen = playback.cancel()
         XCTAssertEqual(frozen.position,shown,accuracy:0.02)
         XCTAssertEqual(canvas.scroll.contentView.bounds.minX,frozen.position*1000,accuracy:0.01)
@@ -43,7 +44,7 @@ final class ShelfPagePlaybackTests: XCTestCase {
         for target in [3.0,0.0] {
             let playback = ShelfPagePlayback(canvas:canvas,motion:ShelfPageMotion(position:canvas.offset,target:target)) { completions += 1 }
             XCTAssertEqual(canvas.pageLayout.preparedPageRange,0...3)
-            for page in 0..<4 { XCTAssertNotNil(canvas.collection.item(at:IndexPath(item:page*40,section:0))) }
+            for page in 0..<4 { XCTAssertNotNil(canvas.content.tile(at:page*40)) }
             try await Task.sleep(nanoseconds:650_000_000)
             XCTAssertEqual(canvas.offset,target)
             XCTAssertNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
@@ -97,13 +98,13 @@ final class ShelfPagePlaybackTests: XCTestCase {
             for (page,delay) in [(1,650_000_000),(3,650_000_000),(2,80_000_000),(0,650_000_000)] {
                 portal.toggle(at:anchor,on:screen,style:.init())
                 let canvas = try XCTUnwrap(portal.canvas)
-                for index in canvas.pageLayout.indices(on:0) {
-                    XCTAssertNotNil(canvas.collection.item(at:IndexPath(item:index,section:0)),"First page must exist before the reveal starts")
+                for index in canvas.pageLayout.geometry.indices(on:0) {
+                    XCTAssertNotNil(canvas.content.tile(at:index),"First page must exist before the reveal starts")
                 }
                 try await Task.sleep(nanoseconds:650_000_000)
                 XCTAssertEqual(canvas.offset,0)
-                for index in canvas.pageLayout.indices(on:0) {
-                    XCTAssertNotNil(canvas.collection.item(at:IndexPath(item:index,section:0)),"\(mode) reopen must materialize first-page item \(index)")
+                for index in canvas.pageLayout.geometry.indices(on:0) {
+                    XCTAssertNotNil(canvas.content.tile(at:index),"\(mode) reopen must materialize first-page item \(index)")
                 }
                 canvas.navigate?(page)
                 try await Task.sleep(nanoseconds:UInt64(delay))
@@ -132,5 +133,60 @@ final class ShelfPagePlaybackTests: XCTestCase {
         let data = try XCTUnwrap(NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]))
         try data.write(to:URL(fileURLWithPath:output).appendingPathComponent("handoff.png"))
         XCTAssertGreaterThan(canvas.offset,0.2); XCTAssertLessThan(canvas.offset,1)
+    }
+    private func blockProductionMainThreadForPixelProbe() { Thread.sleep(forTimeInterval:0.16) }
+    @MainActor func testOptInProductionPagePixelsAdvanceDuringMainThreadStall() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TASKBAR_PAGE_CA_VISUAL"] else { throw XCTSkip("Opt-in rendered-pixel observation") }
+        guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen capture access unavailable") }
+        let (panel,canvas) = fixture(); defer { panel.orderOut(nil); panel.contentView = nil }
+        panel.backgroundColor = .darkGray; panel.isOpaque = true
+        let context = try XCTUnwrap(CGContext(data:nil,width:128,height:128,bitsPerComponent:8,bytesPerRow:512,
+                                            space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red:1,green:0,blue:1,alpha:1)); context.fill(CGRect(x:0,y:0,width:128,height:128))
+        let marker = try XCTUnwrap(context.makeImage())
+        canvas.applyArtwork([7:[marker]])
+        try await Task.sleep(for:.milliseconds(200))
+        let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+        let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
+        let config = SCStreamConfiguration(); config.width = Int(canvas.bounds.width); config.height = Int(canvas.bounds.height)
+        config.minimumFrameInterval = CMTime(value:1,timescale:60); config.showsCursor = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+        let stream = SCStream(filter:SCContentFilter(desktopIndependentWindow:window),configuration:config,delegate:nil)
+        let probe = ShelfFrameProbe()
+        let queue = DispatchQueue(label:"app.mactaskbar.slice-frame-probe")
+        try stream.addStreamOutput(probe,type:.screen,sampleHandlerQueue:queue)
+        try await stream.startCapture()
+        try await Task.sleep(for:.milliseconds(100))
+        let playback = ShelfPagePlayback(canvas:canvas,motion:.init(position:0,target:1)) {}
+        try await Task.sleep(for:.milliseconds(50))
+        let stallStartTicks = mach_absolute_time()
+        let stallStart = CMClockMakeHostTimeFromSystemUnits(stallStartTicks).seconds
+        blockProductionMainThreadForPixelProbe()
+        let stallEndTicks = mach_absolute_time()
+        let stallEnd = CMClockMakeHostTimeFromSystemUnits(stallEndTicks).seconds
+        try await Task.sleep(for:.milliseconds(300))
+        try await stream.stopCapture()
+        // Drain our own bounded capture consumer before exporting its results.
+        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
+        let (samples,images) = probe.result()
+        let moving = samples.filter { sample in
+            guard let ticks = sample.displayTicks else { return false }
+            return ticks > stallStartTicks && ticks < stallEndTicks && sample.centroid != nil
+        }
+        let output = URL(fileURLWithPath:path)
+        try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
+        try encoder.encode(samples).write(to:output.appendingPathComponent("normal-stall-frames.json"))
+        try JSONSerialization.data(withJSONObject:["start":stallStart,"end":stallEnd,"startTicks":stallStartTicks,"endTicks":stallEndTicks,"candidate":"production-page-surface"],options:[.prettyPrinted,.sortedKeys])
+            .write(to:output.appendingPathComponent("normal-stall-window.json"))
+        for (index,frame) in images.enumerated() where frame.0 >= stallStart-0.02 && frame.0 <= stallEnd+0.02 {
+            try XCTUnwrap(NSBitmapImageRep(cgImage:frame.1).representation(using:.png,properties:[:]))
+                .write(to:output.appendingPathComponent("stall-frame-\(index).png"))
+        }
+        _ = playback.cancel()
+        XCTAssertGreaterThanOrEqual(moving.count,3,"Need independently captured frames during the blocked interval")
+        let positions = moving.compactMap(\.centroid)
+        XCTAssertGreaterThan((positions.max() ?? 0)-(positions.min() ?? 0),80,"The production foreground must visibly move during the main-thread stall")
     }
 }

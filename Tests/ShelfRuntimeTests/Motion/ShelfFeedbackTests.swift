@@ -21,33 +21,44 @@ final class ShelfFeedbackTests: XCTestCase {
         let c = CGContext(data:nil,width:32,height:32,bitsPerComponent:8,bytesPerRow:128,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(CGColor(red:1,green:0.4,blue:0.1,alpha:1));c.fill(CGRect(x:8,y:8,width:16,height:16));return c.makeImage()!
     }
-    @MainActor func testPressUsesInterruptibleLayersWithoutChangingArtwork() throws {
+    @MainActor private func pixel(_ image:CGImage, at point:CGPoint) -> NSColor {
+        let bitmap = NSBitmapImageRep(cgImage:image)
+        return bitmap.colorAt(x:min(bitmap.pixelsWide-1,max(0,Int(point.x))),y:min(bitmap.pixelsHigh-1,max(0,Int(point.y))))!.usingColorSpace(.deviceRGB)!
+    }
+    @MainActor func testSwiftUIPressDarkensDrawnArtworkWithoutReplacingItsImage() throws {
         _ = NSApplication.shared
         let tile = ShelfTile(frame:NSRect(x:0,y:0,width:120,height:120)), image = artwork()
         tile.content = ShelfTileContent(id:"a",name:"A",detail:"",folder:false,available:true,artwork:[image])
         tile.rebuildVisual()
-        let icon = try XCTUnwrap(tile.visual.icons.first)
+        let before = try XCTUnwrap(tile.visual.artworkImage(scale:2,appearance:tile.effectiveAppearance))
         tile.pressed = true
-        XCTAssertNotNil(icon.animation(forKey:"shelf-transform"))
-        XCTAssertEqual(icon.transform.m11,NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0.96,accuracy:0.001)
-        XCTAssertTrue((icon.contents as AnyObject?) === image)
+        let pressed = try XCTUnwrap(tile.visual.artworkImage(scale:2,appearance:tile.effectiveAppearance))
+        let center = CGPoint(x:CGFloat(before.width)/2,y:CGFloat(before.height)/2)
+        XCTAssertLessThan(pixel(pressed,at:center).redComponent,pixel(before,at:center).redComponent*0.96)
+        XCTAssertTrue(tile.content?.artwork.first === image)
         tile.pressed = false
-        XCTAssertEqual(icon.transform.m11,1,accuracy:0.001)
-        XCTAssertNotNil(icon.animation(forKey:"shelf-transform"))
+        let released = try XCTUnwrap(tile.visual.artworkImage(scale:2,appearance:tile.effectiveAppearance))
+        XCTAssertEqual(pixel(released,at:center).redComponent,pixel(before,at:center).redComponent,accuracy:0.01)
     }
-    @MainActor func testFolderPreviewPressAnimatesOnlyTheTargetIcon() throws {
+    @MainActor func testSwiftUIPreviewPressDarkensOnlyTheTargetIcon() throws {
         _ = NSApplication.shared
         let tile = ShelfTile(frame:NSRect(x:0,y:0,width:238,height:238))
         let panel = NSPanel(contentRect:tile.frame,styleMask:.borderless,backing:.buffered,defer:false); panel.contentView = tile
         defer { panel.contentView = nil }
         tile.content = ShelfTileContent(id:"folder:f",name:"Folder",detail:"",folder:true,available:true,artwork:Array(repeating:artwork(),count:12),size:.nine,previewIDs:(0..<12).map { "app:\($0)" })
         tile.rebuildVisual()
+        let before = try XCTUnwrap(tile.visual.artworkImage(scale:2,appearance:tile.effectiveAppearance))
         let body = tile.previewFrame(0), point = tile.convert(NSPoint(x:body.midX,y:body.midY),to:nil)
         tile.mouseDown(with:NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:1,windowNumber:panel.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!)
-        XCTAssertNotNil(tile.visual.icons[0].animation(forKey:"shelf-transform"))
-        XCTAssertTrue(tile.visual.icons.dropFirst().allSatisfy { $0.animation(forKey:"shelf-transform") == nil })
-        XCTAssertEqual(tile.visual.plate.opacity,1)
-        XCTAssertTrue(CATransform3DIsIdentity(tile.visual.root.transform))
+        defer { tile.cancelLongPress() }
+        let pressed = try XCTUnwrap(tile.visual.artworkImage(scale:2,appearance:tile.effectiveAppearance))
+        for slot in 0..<8 {
+            let rect = tile.previewFrame(slot), art = tile.artworkFrame
+            let center = CGPoint(x:(rect.midX-art.minX)*2,y:(rect.midY-art.minY)*2)
+            let old = pixel(before,at:center), new = pixel(pressed,at:center)
+            if slot == 0 { XCTAssertLessThan(new.redComponent,old.redComponent*0.96) }
+            else { XCTAssertEqual(new.redComponent,old.redComponent,accuracy:0.01) }
+        }
     }
     @MainActor private func withPagingPortal(
         _ body: @MainActor (ShelfPortal,ShelfCanvas) async throws -> Void
@@ -103,7 +114,7 @@ final class ShelfFeedbackTests: XCTestCase {
             let start = ProcessInfo.processInfo.systemUptime
             // Route a short flick clearly above the travel boundary; the core
             // gesture tests cover acceptance on either side of that boundary.
-            let step = Int32(ceil(Double(canvas.pageLayout.width)*0.012))
+            let step = Int32(ceil(Double(canvas.pageLayout.geometry.width)*0.012))
             for (time,dx,phase) in [(0.0,Int32(0),Int64(1)),(0.01,-step,Int64(2)),(0.02,-step,Int64(2)),(0.021,Int32(0),Int64(4))] {
                 let cg = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:dx,wheel3:0)!
                 cg.setIntegerValueField(.scrollWheelEventScrollPhase,value:phase);cg.timestamp = UInt64((start+time)*1e9)
@@ -128,7 +139,7 @@ final class ShelfFeedbackTests: XCTestCase {
         }
         try await withPagingPortal { portal,canvas in
             guard canvas.pages >= 4 else { XCTFail("Paging fixture requires at least four pages"); return }
-            let step = Int32(ceil(Double(canvas.pageLayout.width)*0.10/3))
+            let step = Int32(ceil(Double(canvas.pageLayout.geometry.width)*0.10/3))
             var timestamp = ProcessInfo.processInfo.systemUptime
 
             @MainActor func event(_ phase: Int64, dx: Int32 = 0, dy: Int32 = 0) throws {
@@ -167,7 +178,7 @@ final class ShelfFeedbackTests: XCTestCase {
                 try event(2,dx:-direction)
                 XCTAssertEqual(portal.intent.navigationEpoch,settlingEpoch,"Pending input must leave the previous settle alone")
                 XCTAssertNotNil(clip.animation(forKey:ShelfPagePlayback.key))
-                let width = Double(canvas.pageLayout.width)
+                let width = Double(canvas.pageLayout.geometry.width)
                 var visible = Double(start)
                 for _ in 0..<30 {
                     if let frame = clip.presentation()?.bounds {
@@ -179,7 +190,10 @@ final class ShelfFeedbackTests: XCTestCase {
                 let progress = (visible-Double(start))*Double(direction)
                 XCTAssertGreaterThanOrEqual(progress,0.20,"The previous settle must continue while intent is pending")
                 XCTAssertLessThan(progress,0.65,"Observe a partial A-to-B frame before the next horizontal delta")
+                let beforeHosts = canvas.content.hostingViewIdentities
+                let takeoverStart = CACurrentMediaTime()
                 try event(2,dx:-direction*step)
+                print("page-takeover",start,direction,"elapsed",CACurrentMediaTime()-takeoverStart,"visible",visible,"taken",canvas.offset,"retainedHosts",Set(beforeHosts).isSubset(of:Set(canvas.content.hostingViewIdentities)))
                 let stepFromPresentation = (canvas.offset-visible)*Double(direction)
                 let input = Double(step+1)/width
                 XCTAssertGreaterThanOrEqual(stepFromPresentation,input-0.005)

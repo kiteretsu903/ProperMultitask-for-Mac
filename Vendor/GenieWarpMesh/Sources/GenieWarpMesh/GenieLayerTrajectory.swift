@@ -77,11 +77,14 @@ struct GenieLayerTrajectory {
         return path
     }
     func nativeMaterialOutline(_ outline: CGPath, at progress: Double) -> CGPath {
+        nativeMaterialOutline(outline,at:progress,mesh:points(at:progress))
+    }
+    /// A live pose shares the same points with its foreground mesh and all optics.
+    func nativeMaterialOutline(_ outline: CGPath, at progress: Double, mesh: [CGPoint]) -> CGPath {
         if progress == 0 {
             var offset = CGAffineTransform(translationX:source.minX-viewport.minX,y:viewport.maxY-source.maxY)
             return outline.copy(using:&offset)!
         }
-        let mesh=points(at:progress)
         func map(_ p:CGPoint)->CGPoint {
             let x=min(1,max(0,p.x/source.width))*CGFloat(columns-1)
             let y=min(1,max(0,p.y/source.height))*CGFloat(rows-1)
@@ -159,17 +162,44 @@ struct GenieLayerTrajectory {
             let amount=min(da,db)/length
             return CGPoint(x:x*amount,y:y*amount)
         }
+        // Keep the fitted contour, but do not submit cubic commands for exact
+        // straight spans. The tolerance only absorbs floating-point roundoff.
+        func collinear(_ p:CGPoint, from a:CGPoint, to b:CGPoint) -> Bool {
+            let x=(b.x-a.x)*(p.y-a.y), y=(b.y-a.y)*(p.x-a.x)
+            return abs(x-y) <= 16*CGFloat.ulpOfOne*max(1,abs(x)+abs(y))
+        }
+        func onSegment(_ p:CGPoint, from a:CGPoint, to b:CGPoint) -> Bool {
+            let x=b.x-a.x,y=b.y-a.y, projection=(p.x-a.x)*x+(p.y-a.y)*y
+            return collinear(p,from:a,to:b) && projection >= 0 && projection <= x*x+y*y
+        }
         let path=CGMutablePath();path.move(to:points[0])
+        var lineStart=points[0], lineEnd: CGPoint?
+        func flushLine() {
+            if let end=lineEnd { path.addLine(to:end); lineEnd=nil }
+        }
         for i in points.indices {
             let j=(i+1)%points.count,a=points[i],b=points[j],ta=tangent(i),tb=tangent(j)
-            path.addCurve(to:b,control1:CGPoint(x:a.x+ta.x/3,y:a.y+ta.y/3),
-                          control2:CGPoint(x:b.x-tb.x/3,y:b.y-tb.y/3))
+            let c=CGPoint(x:a.x+ta.x/3,y:a.y+ta.y/3),d=CGPoint(x:b.x-tb.x/3,y:b.y-tb.y/3)
+            if onSegment(c,from:a,to:b) && onSegment(d,from:a,to:b) {
+                if lineEnd != nil && collinear(a,from:lineStart,to:b) &&
+                    (a.x-lineStart.x)*(b.x-a.x)+(a.y-lineStart.y)*(b.y-a.y) >= 0 {
+                    lineEnd=b
+                } else {
+                    flushLine();lineStart=a;lineEnd=b
+                }
+            } else {
+                flushLine();path.addCurve(to:b,control1:c,control2:d)
+            }
         }
+        flushLine()
         path.closeSubpath()
         return path
     }
     func mesh(at progress: Double) -> AnyObject? {
-        let a=from,b=points(at:progress)
+        mesh(points:points(at:progress))
+    }
+    func mesh(points b: [CGPoint]) -> AnyObject? {
+        let a=from
         return a.withUnsafeBufferPointer { ap in b.withUnsafeBufferPointer { bp in
             GWMCreateLayerMesh(ap.baseAddress!,bp.baseAddress!,UInt(columns),UInt(rows)) as AnyObject?
         } }
