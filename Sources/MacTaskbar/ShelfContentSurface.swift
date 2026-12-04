@@ -398,11 +398,10 @@ private struct ShelfScenePath: Shape {
     }
 }
 
-@MainActor private struct ShelfRenderedForegroundPage: View {
+@MainActor private struct ShelfRenderedForegroundItems: View {
     @ObservedObject var state: ShelfPageState
-    @ObservedObject var effects: ShelfForegroundEffects
     var body: some View {
-        TimelineView(.animation(paused:!state.presentationActive || (!state.motionActive && !effects.animating) || state.macroTime != nil)) { context in
+        TimelineView(.animation(paused:!state.presentationActive || !state.motionActive || state.macroTime != nil)) { context in
             let time = state.macroTime ?? (CACurrentMediaTime()+context.date.timeIntervalSinceNow)
             ZStack(alignment:.topLeading) {
                 ForEach(state.entries) { entry in
@@ -411,7 +410,24 @@ private struct ShelfScenePath: Shape {
                         .position(x:entry.frame.midX,y:entry.frame.midY)
                 }
             }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
-                .blur(radius:effects.value(at:time))
+        }
+    }
+}
+
+/// Blur samples change the effect around an unchanged content value. The item
+/// timeline runs only for local motion; defocus alone does not drive that clock.
+@MainActor private struct ShelfRenderedForegroundPage: View {
+    @ObservedObject var state: ShelfPageState
+    @ObservedObject var effects: ShelfForegroundEffects
+    private let content: ShelfRenderedForegroundItems
+    init(state:ShelfPageState,effects:ShelfForegroundEffects) {
+        self.state = state; self.effects = effects
+        content = ShelfRenderedForegroundItems(state:state)
+    }
+    var body: some View {
+        TimelineView(.animation(paused:!state.presentationActive || !effects.animating || state.macroTime != nil)) { context in
+            let time = state.macroTime ?? (CACurrentMediaTime()+context.date.timeIntervalSinceNow)
+            content.blur(radius:effects.value(at:time))
         }.accessibilityHidden(!state.presentationActive)
     }
 }
@@ -555,8 +571,11 @@ private struct ShelfScenePath: Shape {
             }
             let size = CGSize(width:geometry.width,height:geometry.verticalList ? geometry.contentSize.height : geometry.height)
             let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
-            if !page.state.opticsBorrowed { page.optical.frame = frame; page.badges.frame = frame }
-            page.foreground.frame = frame
+            if !page.state.opticsBorrowed {
+                if page.optical.frame != frame { page.optical.frame = frame }
+                if page.badges.frame != frame { page.badges.frame = frame }
+            }
+            if page.foreground.frame != frame { page.foreground.frame = frame }
             let entries = indices.sorted().compactMap { position -> ShelfPageState.Entry? in
                 guard let tile = indexedTiles[position], let frame = geometry.frame(at:position) else { return nil }
                 return .init(index:position,tile:tile,frame:frame.offsetBy(dx:-CGFloat(index)*geometry.width,dy:0))

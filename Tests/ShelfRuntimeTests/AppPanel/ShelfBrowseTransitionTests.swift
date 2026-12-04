@@ -163,12 +163,16 @@ final class ShelfBrowseTransitionTests: XCTestCase {
             XCTAssertEqual(canvas.material.subviews,material)
             XCTAssertTrue(CATransform3DIsIdentity(canvas.material.layer!.transform))
             XCTAssertNil(canvas.material.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertGreaterThan(old.foregroundDefocus,0)
+            XCTAssertGreaterThan(canvas.content.foregroundDefocus,0)
+            XCTAssertLessThan(canvas.content.foregroundDefocus,5)
             XCTAssertLessThan(canvas.scroll.layer?.presentation()?.opacity ?? 1,1)
             XCTAssertGreaterThan(canvas.scroll.layer?.presentation()?.transform.m41 ?? 0,0)
             try await Task.sleep(nanoseconds:260_000_000)
             XCTAssertTrue(canvas.browseTransition.retiring.isEmpty)
             XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
             XCTAssertEqual(canvas.scroll.layer?.opacity,1)
+            XCTAssertEqual(canvas.content.foregroundDefocus,0)
             XCTAssertEqual(oldTile.content?.id,oldID)
         }
     }

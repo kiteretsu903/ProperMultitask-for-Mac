@@ -7,7 +7,7 @@ import TaskbarCore
 @MainActor final class ShelfBrowseTransition {
     static let animationKey = "shelf-browse-transition"
     static let duration: TimeInterval = 0.24
-    private struct Pose {
+    private struct Pose: Equatable {
         var alpha: Float
         var x: CGFloat
         var y: CGFloat
@@ -156,6 +156,7 @@ import TaskbarCore
                 track("transform.translation.y",from.y,to.y),track("transform.scale",from.scale,to.scale)]
     }
     private func setPose(_ pose:Pose,on scene:Scene) {
+        guard scene.frozenPose != pose else { return }
         scene.frozenPose = pose
         let group = CAAnimationGroup(); group.animations = tracks(from:pose,to:pose)
         group.duration = 1; group.speed = 0; group.timeOffset = 0
