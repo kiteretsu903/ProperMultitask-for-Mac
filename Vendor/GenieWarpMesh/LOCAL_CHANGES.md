@@ -92,3 +92,5 @@ private mesh ABI are unchanged.
 Fitted straight spans are encoded as merged line commands at floating-point
 roundoff tolerance. Curved control points are retained, so this reduces native
 path commands without loosening the display-pixel error bound.
+
+Live Glass callback completion now chooses its pose from one timestamp before optical work. A slow submission can cross the deadline without submitting another full pose in that same callback; the next display opportunity submits the exact endpoint before handoff. Existing generation ownership protects callback replacement and the submitted-pose cache. Normal prepared CA keyframes and all geometry/optical contracts are unchanged. See the [terminal-submission record](../../docs/raw/2026-12-03-genie-terminal-submission.md) for reproduction, review and scoped validation.

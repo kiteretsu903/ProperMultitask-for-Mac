@@ -79,6 +79,7 @@ import CGSPrivate
 
     private func applyLive(_ progress: Double) -> Bool {
         guard let layer, let trajectory else { return false }
+        let token = generation
         let points = trajectory.points(at:progress)
         guard let mesh = trajectory.mesh(points:points) else { return false }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -87,7 +88,7 @@ import CGSPrivate
         let ok = foregroundOK && shadowOK
         liveMaterial?({ trajectory.nativeMaterialOutline($0,at:progress,mesh:points) },progress < 1)
         CATransaction.commit()
-        if ok { liveProgress = progress }
+        if ok, generation == token { liveProgress = progress }
         return ok
     }
     private func submitLive(from: Double, to: Double, duration: TimeInterval, screen: NSScreen?, completion: @escaping () -> Void) -> Bool {
@@ -104,13 +105,18 @@ import CGSPrivate
     }
     @objc private func stepLive(_ link: CADisplayLink) {
         guard liveLink === link, isAnimating else { return }
-        if started == nil { started = CACurrentMediaTime(); firstCallbackDelay = started!-requested }
-        let p = clockProgress
-        guard applyLive(p) else { cancel(); failureHandler?(); return }
-        guard CACurrentMediaTime()-started! >= span else { return }
+        let token = generation, now = CACurrentMediaTime()
+        if started == nil { started = now; firstCallbackDelay = now-requested }
+        let elapsed = max(0,now-started!), ended = elapsed >= span
+        // A slow optical commit can cross the deadline. Submit its exact end
+        // on the next callback rather than doing two full poses in this one.
+        let p = ended ? endProgress : startProgress+(endProgress-startProgress)*elapsed/span
+        let applied = applyLive(p)
+        guard generation == token else { return }
+        guard applied else { cancel(); failureHandler?(); return }
+        guard ended else { return }
         link.invalidate(); liveLink = nil
-        // Submit the exact endpoint before handing control back to the portal.
-        guard applyLive(endProgress) else { cancel(); failureHandler?(); return }
+        // The one submitted pose is the exact endpoint before portal handoff.
         isAnimating = false
         if endProgress == 0, let layer {
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -118,6 +124,7 @@ import CGSPrivate
             if let liveShadowLayer { _ = GWMApplyLayerMesh(liveShadowLayer,nil) }
             CATransaction.commit()
         }
+        guard generation == token else { return }
         let finished = completion; completion = nil; finished?()
     }
     private func submit(from: Double, to: Double, duration: TimeInterval, screen: NSScreen?, completion: @escaping () -> Void) -> Bool {

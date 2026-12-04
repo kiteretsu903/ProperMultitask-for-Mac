@@ -7,6 +7,11 @@ import TaskbarCore
 @testable import MacTaskbar
 @testable import GenieWarpMesh
 
+@MainActor private final class GenieRefreshCounter: NSObject {
+    var value = 0
+    @objc func tick(_ link: CADisplayLink) { value += 1 }
+}
+
 @MainActor final class ShelfGlassGenieTests: XCTestCase {
     func testOptInCompleteBadgeStaysAboveWhiteArtworkThroughGenieAndReturn() async throws {
         guard let output = ProcessInfo.processInfo.environment["TASKBAR_PAGE_CA_VISUAL"], CGPreflightScreenCaptureAccess(), #available(macOS 26.0,*) else { throw XCTSkip("Owned Glass badge capture requires opt-in and existing permission") }
@@ -560,6 +565,63 @@ import TaskbarCore
         XCTAssertFalse(engine.isAnimating); XCTAssertEqual(completed,1)
         XCTAssertGreaterThan(callbacks,2)
         engine.cancel()
+    }
+
+    func testSlowLiveMaterialYieldsBeforePublishingItsTerminalPose() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main), counter = GenieRefreshCounter()
+        let clock = screen.displayLink(target:counter,selector:#selector(GenieRefreshCounter.tick(_:)))
+        clock.add(to:.main,forMode:.common)
+        defer { clock.invalidate() }
+        for opening in [true,false] {
+            let engine = GenieLayerEffect(), layer = CALayer()
+            defer { engine.cancel() }
+            var sampling = false, completed = 0, frames: [Int] = []
+            let outline = CGPath(roundedRect:CGRect(x:32,y:32,width:600,height:400),cornerWidth:18,cornerHeight:18,transform:nil)
+            let source = CGRect(x:100,y:100,width:664,height:464), viewport = CGRect(x:0,y:0,width:1000,height:800)
+            var lastOutline = CGRect.zero
+            XCTAssertTrue(engine.play(layer:layer,source:source,viewport:viewport,target:CGRect(x:400,y:40,width:46,height:0.25),direction:.bottom,opening:opening,duration:0.03,screen:screen,liveMaterial:{ map, _ in
+                lastOutline = map(outline).boundingBoxOfPath
+                guard sampling else { return }
+                frames.append(counter.value)
+                // Cross the deadline inside actual material work, as a slow
+                // SwiftUI/CA submission does, without stalling the first prime.
+                if frames.count == 1 { Thread.sleep(forTimeInterval:0.08) }
+            }) { completed += 1 })
+            sampling = true
+            let deadline = CACurrentMediaTime()+1
+            while engine.isAnimating && CACurrentMediaTime() < deadline { try await Task.sleep(for:.milliseconds(5)) }
+            XCTAssertFalse(engine.isAnimating)
+            XCTAssertEqual(completed,1)
+            XCTAssertEqual(engine.progress,opening ? 0 : 1)
+            XCTAssertEqual(frames.count,2,"The slow moving pose must be followed by the exact endpoint")
+            XCTAssertEqual(Set(frames).count,frames.count,"Two optical poses must not consume one display refresh")
+            if opening { XCTAssertEqual(lastOutline,outline.boundingBoxOfPath.offsetBy(dx:source.minX,dy:viewport.maxY-source.maxY)) }
+            else { XCTAssertLessThan(lastOutline.height,1) }
+        }
+    }
+
+    func testLiveTerminalCallbackCanReverseWithoutCompletingTheReplacement() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main), engine = GenieLayerEffect(), layer = CALayer()
+        defer { engine.cancel() }
+        var armed = false, reversed = false, obsolete = 0, completed = 0
+        var replacementPrimedPose: Double?
+        XCTAssertTrue(engine.play(layer:layer,source:CGRect(x:100,y:100,width:664,height:464),viewport:CGRect(x:0,y:0,width:1000,height:800),target:CGRect(x:400,y:40,width:46,height:0.25),direction:.bottom,opening:false,duration:0.03,screen:screen,liveMaterial:{ _, visible in
+            guard armed, !visible, !reversed else { return }
+            reversed = true
+            XCTAssertTrue(engine.reverse(opening:true,duration:0.08) { completed += 1 })
+            replacementPrimedPose = engine.progress
+            DispatchQueue.main.async {
+                XCTAssertEqual(engine.progress,replacementPrimedPose,"The old callback must not overwrite the replacement's submitted pose")
+                XCTAssertEqual(completed,0,"The replacement must keep its own display-link completion")
+            }
+        }) { obsolete += 1 })
+        armed = true
+        let deadline = CACurrentMediaTime()+1
+        while engine.isAnimating && CACurrentMediaTime() < deadline { try await Task.sleep(for:.milliseconds(5)) }
+        XCTAssertTrue(reversed); XCTAssertFalse(engine.isAnimating)
+        XCTAssertEqual(obsolete,0); XCTAssertEqual(completed,1); XCTAssertEqual(engine.progress,0)
     }
 
     func testGlassPortalKeepsHeaderOpticsAtRestAndAfterInterruption() async throws {
