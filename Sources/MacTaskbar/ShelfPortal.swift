@@ -528,7 +528,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let canvas { canvas.performBrowseChange(to:mode,update:update) }
         else { update() }
     }
-    private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfCanvas? = nil) {
+    private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfCanvas? = nil,projection:ShelfContentProjection? = nil) {
         if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
         cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
@@ -541,7 +541,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.cancelPointer(); intent.folder = nil; intent.page = bookmark?.page ?? 0; intent.target = intent.page
         intent.rootPage = intent.page; intent.focus = bookmark?.focus; intent.offset = Double(intent.page)
         if let prepared { canvas?.adoptBrowseContents(from:prepared) }
-        saveBrowsePreferences(); project()
+        saveBrowsePreferences(); project(prepared:projection)
         canvas?.window?.makeFirstResponder(canvas?.content)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
@@ -1667,7 +1667,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelNavigation(); canvas?.clearDrop(); artwork.hide()
         flushDiagnostics()
     }
-    private func project(animateCategoryDensity: Bool = false) {
+    private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
         guard let canvas else { return }
         // Search/IME and pointer actions can change control geometry during an
         // opening. Finish the reveal before projecting a different optical tree.
@@ -1688,7 +1688,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let tree = browsing(mode:browsePreferences.mode)
         if let folder = intent.folder, tree.folders[folder] == nil ||
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
-        contentProjection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
+        contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
                                                    sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented)
@@ -1807,7 +1807,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // breaking an already-owned ordinary page or vertical gesture.
             browseGestureOwner = ShelfBrowseGestureOwner(origin:nil)
         }
-        browseEdge = nil; browsePreview = nil
+        browseEdge = nil
+        if canvas?.browseTransition.active != true { browsePreview = nil }
     }
     private func beginBrowsePreview(_ mode:ShelfBrowseMode) {
         guard let canvas else { return }
@@ -1832,6 +1833,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let page = min(max(0,destination.page),target.pages-1)
         target.targetPage = page; target.settledPage = page; target.setOffset(Double(page))
         if target.verticalList { target.restoreListScroll(CGFloat(destination.listOffset)) }
+        target.pageLayout.preparedPageRange = page...page
         target.content.prepareForDisplay()
         browseEdgeEpoch &+= 1
         browseEdge = ShelfBrowseEdgeTransition(epoch:browseEdgeEpoch,source:browsePreferences.mode,target:mode,
@@ -1839,21 +1841,30 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         browsePreview = (target,projection)
         let visible = target.verticalList ? target.pageLayout.indices(in:target.scroll.documentVisibleRect) : Array(target.pageLayout.geometry.indices(on:page))
         artwork.request(visible.flatMap { projection.artworkIDs[$0].compactMap { apps[$0] } },scale:scale)
-        canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion()) { [weak self] prepared in
-            guard let self, let canvas = self.canvas else { return }
-            canvas.withPreparedBrowseChange { self.applyBrowseMode(mode,prepared:prepared) }
+        canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion(),finished:{ [weak self] in
+            guard let self else { return }
+            self.browsePreview = nil
+            self.canvas?.pageLayout.preparedPageRange = nil
+        }) { [weak self] prepared in
+            guard let self, let canvas = self.canvas, var preview = self.browsePreview else { return }
+            let outgoing = self.contentProjection
+            let destination = prepared.browseMode
+            canvas.withPreparedBrowseChange { self.applyBrowseMode(destination,prepared:prepared,projection:preview.projection) }
+            preview.projection = outgoing
+            self.browsePreview = preview
         }
     }
     private func finishBrowseGesture(at timestamp:TimeInterval,cancelled:Bool) {
         guard var edge = browseEdge else { return }
         var input = gestureInput
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
-        let committed = edge.finish(epoch:edge.epoch,velocity:velocity,cancelled:cancelled,allowShortFlick:input?.wasLimited == true) != nil
+        let committed = cancelled ? canvas?.browseTransition.targetIsCurrent == true :
+            edge.finish(epoch:edge.epoch,velocity:velocity,cancelled:false,allowShortFlick:input?.wasLimited == true) != nil
         // Clear ownership before committing, since normal navigation cleanup is
         // also used by state application. Momentum cannot start another preview.
-        browseEdge = nil; browsePreview = nil; browseGestureOwner = nil; gestureInput = nil; pendingListEvents.removeAll()
+        browseEdge = nil; browseGestureOwner = nil; gestureInput = nil; pendingListEvents.removeAll()
         suppressHorizontalMomentum = true
-        canvas?.browseTransition.finishPreview(committing:committed)
+        canvas?.browseTransition.finishPreview(committing:committed,velocity:velocity*edge.direction/ShelfBrowseMotion.span)
     }
     private func cancelNavigation() {
         cancelBrowseGesture()
@@ -1913,7 +1924,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             canvas.cancelBrowseTransition()
             return true
         }
-        if canvas.browseTransition.active && !canvas.browseTransition.previewing { return true }
         let list = canvas.verticalList
         let now = ProcessInfo.processInfo.systemUptime
         if !event.hasPreciseScrollingDeltas || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
@@ -1955,7 +1965,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if list && browseGestureOwner?.owner == .pending { pendingListEvents.append(event) }
         let delta = cancelled ? 0 : gestureInput?.update(dx:Double(event.scrollingDeltaX),dy:Double(event.scrollingDeltaY),
             width:Double(canvas.pageLayout.geometry.width),timestamp:event.timestamp) ?? 0
-        let owner = browseGestureOwner?.claim(axis:gestureInput?.axis ?? .pending,displacement:delta) ?? .pages
+        if !ending, delta != 0, gestureInput?.axis == .horizontal, browseEdge == nil,
+           let pair = canvas.browseTransition.takeOver(), let preview = browsePreview {
+            func bookmark(_ value:ShelfCanvas) -> ShelfBrowseBookmark {
+                ShelfBrowseBookmark(page:value.settledPage,focus:value.selected,listOffset:Double(value.listScrollY))
+            }
+            let source = canvas.browseMode == pair.source ? canvas : preview.canvas
+            let target = canvas.browseMode == pair.target ? canvas : preview.canvas
+            browseEdgeEpoch &+= 1
+            browseEdge = ShelfBrowseEdgeTransition(epoch:browseEdgeEpoch,source:pair.source,target:pair.target,
+                sourceBookmark:bookmark(source),targetBookmark:bookmark(target),progress:pair.progress)
+        }
+        let owner = browseEdge.map { ShelfBrowseGestureOwner.Owner.mode($0.target) } ??
+            browseGestureOwner?.claim(axis:gestureInput?.axis ?? .pending,displacement:delta) ?? .pages
         switch owner {
         case .vertical:
             if list {

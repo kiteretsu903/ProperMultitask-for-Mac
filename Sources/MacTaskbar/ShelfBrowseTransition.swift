@@ -1,18 +1,15 @@
 import AppKit
 import TaskbarCore
 
-/// A single content transition driver for discrete mode choices and interactive
-/// edge previews. Public carriers own CA motion; SwiftUI defocuses foreground
-/// only, while each scene keeps its live optical hosts.
+/// The live scenes share one prepared CA trajectory for translation, opacity
+/// and foreground focus. SwiftUI content and optical hosts retain their identity.
 @MainActor final class ShelfBrowseTransition {
     static let animationKey = "shelf-browse-transition"
     static let duration: TimeInterval = 0.24
     private struct Pose: Equatable {
         var alpha: Float
         var x: CGFloat
-        var y: CGFloat
-        var scale: CGFloat
-        static let identity = Pose(alpha:1,x:0,y:0,scale:1)
+        static let identity = Pose(alpha:1,x:0)
     }
     @MainActor private final class Scene {
         let view: NSView
@@ -32,39 +29,44 @@ import TaskbarCore
     private var incoming: Scene?
     private var previewCanvas: ShelfCanvas?
     private var commitPreview: ((ShelfCanvas) -> Void)?
-    private var completion: DispatchWorkItem?
+    private var previewFinished: (() -> Void)?
+    private var modes: (source:ShelfBrowseMode,target:ShelfBrowseMode)?
+    private var timeline: ShelfPageTimeline?
+    private var started: TimeInterval = 0
+    private var playbackDuration: TimeInterval = 0
+    private var epoch: UInt64 = 0
     private var direction: CGFloat = -1
+    private var distance: CGFloat = 0
     private var reduced = false
     private(set) var previewing = false
     private(set) var progress = 0.0
     var active: Bool { incoming != nil || !sources.isEmpty }
     var retiring: [NSView] { sources.map(\.view) }
+    var canTakeOver: Bool { !previewing && previewCanvas != nil && active }
+    var targetIsCurrent: Bool { incoming?.scroll === canvas?.scroll }
     init(canvas:ShelfCanvas) { self.canvas = canvas }
 
     func perform(to mode:ShelfBrowseMode,reduced:Bool,update:() -> Void) {
         guard let canvas else { update(); return }
         if previewing { cancel() }
-        completion?.cancel(); completion = nil
         let oldSurface = canvas.content
         let viewport = canvas.scroll.frame, document = canvas.scroll.contentView.bounds
         let pose = shown(canvas.scroll)
         oldSurface.setForegroundDefocus(oldSurface.foregroundDefocus)
         oldSurface.freezePresentation()
-        // The current scroll view receives the new document. Retain its old
-        // document in an owned clip without flattening the optical plane.
-        if let incoming, incoming.view !== canvas.scroll {
-            // A cancelled preview can still be finishing when a header choice
-            // interrupts it. Its target remains a rendered outgoing scene.
-            sources.append(incoming)
-        }
+        if let incoming, incoming.view !== canvas.scroll { sources.append(incoming) }
         sources.removeAll { $0.view === canvas.scroll }
-        incoming = nil; previewCanvas = nil; commitPreview = nil
+        incoming = nil
+        finishPair()
         freezeSources()
+        stopPlayback()
         for source in sources {
             canvas.scroll.superview!.addSubview(source.view,positioned:.below,relativeTo:canvas.scroll)
         }
-        self.direction = modeDirection(from:canvas.browseMode,to:mode)
+        direction = modeDirection(from:canvas.browseMode,to:mode)
         self.reduced = reduced
+        distance = canvas.pageLayout.geometry.width*ShelfBrowseMotion.span
+        progress = 0
         update()
         guard canvas.window != nil else { cancel(); return }
         if oldSurface !== canvas.content {
@@ -76,19 +78,21 @@ import TaskbarCore
             sources.append(Scene(view:clip,surface:oldSurface,pose:pose))
         }
         incoming = Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)
-        boundSources()
-        setPose(.init(alpha:reduced ? 0.5 : 0,x:reduced ? 0 : -direction*18,y:0,scale:reduced ? 1 : 0.975),on:incoming!)
-        incoming!.surface.setForegroundDefocus(reduced ? 0 : 5)
-        animate(to:1,duration:reduced ? 0.10 : Self.duration)
+        while sources.count > 3 {
+            let index = sources.indices.min { sources[$0].base.alpha < sources[$1].base.alpha }!
+            sources.remove(at:index).view.removeFromSuperview()
+        }
+        display(progress:0)
+        animate(to:1,velocity:0,duration:reduced ? 0.10 : Self.duration)
     }
 
-    func beginPreview(target:ShelfCanvas,reduced:Bool,commit:@escaping (ShelfCanvas) -> Void) {
+    func beginPreview(target:ShelfCanvas,reduced:Bool,finished:@escaping () -> Void = {},commit:@escaping (ShelfCanvas) -> Void) {
         precondition(!active)
         guard let canvas else { return }
         self.reduced = reduced; direction = modeDirection(from:canvas.browseMode,to:target.browseMode)
-        previewing = true; progress = 0; previewCanvas = target; commitPreview = commit
-        // The source stays in its window and parent: no first-responder handoff
-        // occurs during a preview. Only the unfocused target is attached.
+        distance = canvas.pageLayout.geometry.width*ShelfBrowseMotion.span
+        modes = (canvas.browseMode,target.browseMode)
+        previewing = true; progress = 0; previewCanvas = target; commitPreview = commit; previewFinished = finished
         sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)]
         target.content.setAccessibilityHidden(true)
         target.scroll.layer?.opacity = 0
@@ -101,31 +105,47 @@ import TaskbarCore
         setBodyAccessibility(hidden:true)
     }
     func display(progress:Double) {
-        guard incoming != nil else { return }
+        guard let incoming else { return }
         self.progress = min(1,max(0,progress))
-        for source in sources {
-            setPose(outgoingPose(source,at:self.progress),on:source)
-            source.surface.setForegroundDefocus(reduced ? 0 : source.blur+(5-source.blur)*self.progress)
-        }
-        setPose(incomingPose(at:self.progress),on:incoming!)
-        incoming!.surface.setForegroundDefocus(reduced ? 0 : 5*(1-self.progress))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for scene in sources { hold(scene,incoming:false) }
+        hold(incoming,incoming:true)
+        CATransaction.commit()
     }
-    func finishPreview(committing:Bool) {
+    func takeOver() -> (source:ShelfBrowseMode,target:ShelfBrowseMode,progress:Double)? {
+        guard canTakeOver, let modes else { return nil }
+        let motion = currentMotion
+        stopPlayback()
+        previewing = true
+        display(progress:motion.position)
+        return (modes.source,modes.target,progress)
+    }
+    func finishPreview(committing:Bool,velocity:Double = 0) {
         guard previewing, let target = previewCanvas else { return }
         previewing = false
-        let commit = commitPreview; commitPreview = nil
-        if committing { commit?(target) }
-        // State application may reset a native view's model transform. The
-        // frozen public CA pose remains authoritative until this short finish.
-        animate(to:committing ? 1 : 0,duration:reduced ? 0.10 : 0.18)
+        let change = committing != targetIsCurrent
+        // Submit first. State application can lay out native views, but cannot
+        // reset these presentation tracks or the already-prepared blur track.
+        animate(to:committing ? 1 : 0,velocity:velocity,duration:reduced ? 0.10 : nil)
+        if change { commitPreview?(target) }
+        setBodyAccessibility(hidden:true)
     }
-
+    private var currentMotion: ShelfPageMotion {
+        guard let timeline else { return ShelfPageMotion(position:progress,target:progress) }
+        let ratio = timeline.duration/playbackDuration
+        var result = timeline.motion(at:(CACurrentMediaTime()-started)*ratio)
+        result.velocity *= ratio
+        if !reduced, let layer = incoming?.view.layer?.presentation(), distance > 0 {
+            result.position = min(1,max(0,1+Double(layer.transform.m41/(direction*distance))))
+        }
+        return result
+    }
     private func modeDirection(from:ShelfBrowseMode,to:ShelfBrowseMode) -> CGFloat {
         ShelfBrowseMode.allCases.firstIndex(of:to)! > ShelfBrowseMode.allCases.firstIndex(of:from)! ? -1 : 1
     }
     private func shown(_ view:NSView) -> Pose {
         let layer = view.layer?.presentation() ?? view.layer
-        return Pose(alpha:layer?.opacity ?? 1,x:layer?.transform.m41 ?? 0,y:layer?.transform.m42 ?? 0,scale:layer?.transform.m11 ?? 1)
+        return Pose(alpha:layer?.opacity ?? 1,x:layer?.transform.m41 ?? 0)
     }
     private func freezeSources() {
         for scene in sources {
@@ -134,26 +154,17 @@ import TaskbarCore
             setPose(scene.base,on:scene)
         }
     }
-    private func boundSources() {
-        while sources.count > 3 {
-            let index = sources.indices.min { sources[$0].base.alpha < sources[$1].base.alpha }!
-            sources.remove(at:index).view.removeFromSuperview()
-        }
-    }
-    private func outgoingPose(_ scene:Scene,at progress:Double) -> Pose {
-        Pose(alpha:scene.base.alpha*Float(1-progress),
-             x:scene.base.x+(reduced ? 0 : direction*18*progress),y:scene.base.y,
-             scale:scene.base.scale*(reduced ? 1 : 1-0.025*progress))
-    }
-    private func incomingPose(at progress:Double) -> Pose {
-        Pose(alpha:Float(progress),x:reduced ? 0 : -direction*18*(1-progress),y:0,scale:reduced ? 1 : 0.975+0.025*progress)
+    private func pose(_ scene:Scene,at p:Double,incoming:Bool) -> (pose:Pose,blur:CGFloat) {
+        let value = ShelfBrowseMotion.pose(progress:p,incoming:incoming,reduced:reduced)
+        if incoming { return (Pose(alpha:Float(value.opacity),x:direction*distance*value.x),CGFloat(value.blur)) }
+        let blur = reduced ? 0 : scene.blur+(6-scene.blur)*CGFloat(value.blur/6)
+        return (Pose(alpha:scene.base.alpha*Float(value.opacity),x:scene.base.x+direction*distance*value.x),blur)
     }
     private func tracks(from:Pose,to:Pose) -> [CAAnimation] {
         func track(_ key:String,_ old:Any,_ new:Any) -> CABasicAnimation {
             let value = CABasicAnimation(keyPath:key); value.fromValue = old; value.toValue = new; return value
         }
-        return [track("opacity",from.alpha,to.alpha),track("transform.translation.x",from.x,to.x),
-                track("transform.translation.y",from.y,to.y),track("transform.scale",from.scale,to.scale)]
+        return [track("opacity",from.alpha,to.alpha),track("transform.translation.x",from.x,to.x)]
     }
     private func setPose(_ pose:Pose,on scene:Scene) {
         guard scene.frozenPose != pose else { return }
@@ -163,26 +174,55 @@ import TaskbarCore
         group.fillMode = .both; group.isRemovedOnCompletion = false
         scene.view.layer?.add(group,forKey:Self.animationKey)
     }
-    private func animate(_ scene:Scene,to pose:Pose,duration:Double) {
-        let from = scene.frozenPose ?? shown(scene.view); scene.frozenPose = nil
-        let group = CAAnimationGroup(); group.animations = tracks(from:from,to:pose)
-        group.duration = duration; group.fillMode = .both; group.isRemovedOnCompletion = false
-        group.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
-        scene.view.layer?.add(group,forKey:Self.animationKey)
+    private func hold(_ scene:Scene,incoming:Bool) {
+        let value = pose(scene,at:progress,incoming:incoming)
+        setPose(value.pose,on:scene)
+        scene.surface.foregroundLayer.removeAnimation(forKey:Self.animationKey)
+        scene.surface.setForegroundDefocus(value.blur)
     }
-    private func animate(to progress:Double,duration:Double) {
-        completion?.cancel(); completion = nil
-        for source in sources {
-            animate(source,to:outgoingPose(source,at:progress),duration:duration)
-            source.surface.setForegroundDefocus(reduced ? 0 : source.blur+(5-source.blur)*progress,duration:duration)
+    private func animate(to destination:Double,velocity:Double,duration:Double? = nil) {
+        stopPlayback()
+        let timeline = ShelfPageTimeline(motion:ShelfPageMotion(position:progress,velocity:velocity,target:destination,bounds:0...1),maximumOffset:1)
+        self.timeline = timeline; playbackDuration = duration ?? timeline.duration
+        started = CACurrentMediaTime()
+        let generation = epoch
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.epoch == generation else { return }
+                self.cancel()
+            }
         }
-        if let incoming {
-            animate(incoming,to:incomingPose(at:progress),duration:duration)
-            incoming.surface.setForegroundDefocus(reduced ? 0 : 5*(1-progress),duration:duration)
+        func submit(_ scene:Scene,incoming:Bool) {
+            let values = timeline.states.map { pose(scene,at:$0.position,incoming:incoming) }
+            let keyTimes = values.indices.map { NSNumber(value:Double($0)/Double(values.count-1)) }
+            func track(_ key:String,_ samples:[Double]) -> CAKeyframeAnimation {
+                let track = CAKeyframeAnimation(keyPath:key)
+                track.values = samples; track.keyTimes = keyTimes; track.calculationMode = .linear
+                return track
+            }
+            func add(_ tracks:[CAAnimation],to layer:CALayer) {
+                let group = CAAnimationGroup(); group.animations = tracks; group.duration = playbackDuration
+                group.beginTime = layer.convertTime(started,from:nil)
+                group.fillMode = .both; group.isRemovedOnCompletion = false
+                layer.add(group,forKey:Self.animationKey)
+            }
+            scene.frozenPose = nil
+            add([track("opacity",values.map { Double($0.pose.alpha) }),track("transform.translation.x",values.map { Double($0.pose.x) })],to:scene.view.layer!)
+            if !reduced {
+                scene.surface.setForegroundDefocus(values.map(\.blur).max()!)
+                add([track(ShelfContentSurface.defocusPath,values.map { Double($0.blur) })],to:scene.surface.foregroundLayer)
+            }
         }
+        for source in sources { submit(source,incoming:false) }
+        if let incoming { submit(incoming,incoming:true) }
         setBodyAccessibility(hidden:true)
-        let end = DispatchWorkItem { [weak self] in self?.cancel() }
-        completion = end; DispatchQueue.main.asyncAfter(deadline:.now()+duration,execute:end)
+        CATransaction.commit()
+    }
+    private func stopPlayback() { epoch &+= 1; timeline = nil }
+    private func finishPair() {
+        previewCanvas = nil; commitPreview = nil; modes = nil
+        let finished = previewFinished; previewFinished = nil; finished?()
     }
     private func setBodyAccessibility(hidden:Bool) {
         canvas?.content.setAccessibilityHidden(hidden)
@@ -190,10 +230,11 @@ import TaskbarCore
         canvas?.letterIndex.setAccessibilityHidden(hidden)
     }
     func cancel() {
-        completion?.cancel(); completion = nil
-        previewing = false; previewCanvas = nil; commitPreview = nil
+        stopPlayback()
+        previewing = false
+        finishPair()
         for scene in sources+(incoming.map { [$0] } ?? []) {
-            scene.surface.setForegroundDefocus(0)
+            scene.surface.restoreForegroundFocus()
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
             if scene.scroll !== canvas?.scroll { scene.view.removeFromSuperview() }
         }

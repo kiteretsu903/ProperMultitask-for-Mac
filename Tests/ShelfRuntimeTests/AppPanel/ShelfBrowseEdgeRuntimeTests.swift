@@ -43,11 +43,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
     }
     @MainActor private final class Input {
         var timestamp = ProcessInfo.processInfo.systemUptime
+        var interval = 0.12
         func send(_ canvas:ShelfCanvas,phase:Int64,dx:Double = 0,dy:Double = 0,momentum:Int64 = 0) throws {
             let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:Int32(dy),wheel2:Int32(dx),wheel3:0))
             cg.setIntegerValueField(.scrollWheelEventScrollPhase,value:phase)
             cg.setIntegerValueField(.scrollWheelEventMomentumPhase,value:momentum)
-            timestamp += 0.12; cg.timestamp = UInt64(timestamp*1e9)
+            timestamp += interval; cg.timestamp = UInt64(timestamp*1e9)
             canvas.scroll.scrollWheel(with:try XCTUnwrap(NSEvent(cgEvent:cg)))
         }
         func pull(_ canvas:ShelfCanvas,direction:Double,steps:Int = 3) throws {
@@ -116,6 +117,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertEqual(canvas.browseMode,.categories)
                 XCTAssertFalse(canvas.content === source)
                 XCTAssertTrue(canvas.browseTransition.active)
+                XCTAssertFalse(tile.activateItem(),"The retained opposite scene cannot expose AX actions through its temporary owner")
+                XCTAssertFalse(tile.showContextMenu())
                 let committed = canvas.content, committedHosts = committed.hostingViewIdentities
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
                 XCTAssertNil(scroll.superview)
@@ -128,6 +131,62 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             }
         }
     }
+    @MainActor func testFastReleaseCarriesAcceptedEventVelocityIntoTheCATrajectory() async throws {
+        try await withPortal(glass:false) { _,canvas,_ in
+            canvas.navigate?(canvas.pages-1)
+            try await wait("Home did not settle") {
+                canvas.settledPage == canvas.pages-1 && canvas.offset == Double(canvas.pages-1)
+            }
+            let input = Input(); input.interval = 1.0/120
+            try input.pull(canvas,direction:1)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories,"The fast short flick commits from projected travel")
+            let group = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
+            let track = try XCTUnwrap(group.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform.translation.x" })
+            let values = try XCTUnwrap(track.values as? [Double])
+            let dt = group.duration/Double(values.count-1)
+            let speed = (values[1]-values[0])/dt
+            XCTAssertLessThan(speed,-Double(canvas.pageLayout.geometry.width),"A zero-velocity spring would start nearly stationary; the accepted flick must carry its signed speed")
+            try await wait("Fast release did not retire") { !canvas.browseTransition.active }
+        }
+    }
+
+    @MainActor func testFinishingGestureCanBeGrabbedBackAndListAcceptsFreshVerticalInput() async throws {
+        for glass in [false,true] {
+            try await withPortal(glass:glass) { portal,canvas,_ in
+                let input = Input(), last = canvas.pages-1
+                canvas.navigate?(last)
+                try await wait("Home did not settle") { canvas.settledPage == last && canvas.offset == Double(last) }
+                let home = canvas.content, hosts = home.hostingViewIdentities
+                try input.pull(canvas,direction:1); try input.send(canvas,phase:4)
+                XCTAssertEqual(canvas.browseMode,.categories)
+                XCTAssertTrue(canvas.browseTransition.canTakeOver)
+                try await Task.sleep(for:.milliseconds(20))
+                try input.pull(canvas,direction:-1,steps:10)
+                XCTAssertTrue(canvas.browseTransition.previewing)
+                XCTAssertEqual(canvas.browseTransition.progress,0,accuracy:0.0001)
+                try input.send(canvas,phase:4)
+                XCTAssertEqual(canvas.browseMode,.custom)
+                XCTAssertTrue(canvas.content === home,"Reverse adopts the original live scene")
+                XCTAssertEqual(home.hostingViewIdentities,hosts)
+                XCTAssertEqual(canvas.targetPage,last)
+                try await wait("Reverse did not retire") { !canvas.browseTransition.active }
+                XCTAssertTrue(home.preparedTiles.allSatisfy { $0.canvas === canvas })
+                canvas.browseModeChanged?(.list)
+                XCTAssertTrue(canvas.browseTransition.active)
+                let y = canvas.listScrollY
+                try input.send(canvas,phase:1)
+                try input.send(canvas,phase:2,dy:-60)
+                try input.send(canvas,phase:4)
+                try await wait("List swallowed fresh vertical input during finish") { canvas.listScrollY > y }
+                try await wait("List did not retire") { !canvas.browseTransition.active }
+                XCTAssertEqual(portal.intent.query,"")
+                XCTAssertEqual(canvas.content.foregroundDefocus,0)
+            }
+        }
+    }
+
     @MainActor func testPagingOwnershipListAxisAndFiniteModeEdgesUseProductionScrollRoute() async throws {
         try await withPortal(glass:false) { portal,canvas,_ in
             let input = Input(), last = canvas.pages-1

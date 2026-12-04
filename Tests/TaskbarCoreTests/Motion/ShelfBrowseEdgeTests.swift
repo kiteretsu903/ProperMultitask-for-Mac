@@ -40,7 +40,7 @@ final class ShelfBrowseEdgeTests: XCTestCase {
     func testPreviewKeepsBookmarksAndCommitsExactlyOnceWithItsOwnEpoch() {
         var value = transition()
         value.update(displacement:0.11)
-        XCTAssertEqual(value.progress,0.44,accuracy:0.000001)
+        XCTAssertEqual(value.progress,0.11/ShelfBrowseMotion.span,accuracy:0.000001)
         XCTAssertEqual(value.sourceBookmark,.init(page:2,focus:"category:A"))
         XCTAssertEqual(value.targetBookmark,.init(page:0,focus:"app:Z",listOffset:820))
         XCTAssertNil(value.finish(epoch:6,velocity:0,cancelled:false))
@@ -48,7 +48,32 @@ final class ShelfBrowseEdgeTests: XCTestCase {
         XCTAssertEqual(value.finish(epoch:7,velocity:0,cancelled:false),.list)
         XCTAssertNil(value.finish(epoch:7,velocity:0,cancelled:false))
         value.update(displacement:-1)
-        XCTAssertEqual(value.progress,0.44,accuracy:0.000001)
+        XCTAssertEqual(value.progress,0.11/ShelfBrowseMotion.span,accuracy:0.000001)
+    }
+
+    func testPlanarTrackingDiscardsOvershootAndReversesImmediately() {
+        for (source,target,direction) in [(ShelfBrowseMode.categories,ShelfBrowseMode.list,1.0),(.categories,.custom,-1.0)] {
+            var edge = ShelfBrowseEdgeTransition(epoch:1,source:source,target:target,
+                sourceBookmark:.init(page:0,focus:nil),targetBookmark:.init(page:0,focus:nil))
+            edge.update(displacement:direction*10)
+            XCTAssertEqual(edge.progress,1)
+            edge.update(displacement:-direction*0.01)
+            XCTAssertEqual(edge.progress,1-0.01/ShelfBrowseMotion.span,accuracy:1e-9)
+            edge.update(displacement:-direction*10)
+            edge.update(displacement:direction*0.01)
+            XCTAssertEqual(edge.progress,0.01/ShelfBrowseMotion.span,accuracy:1e-9)
+            let p = edge.progress
+            let outgoing = ShelfBrowseMotion.pose(progress:p,incoming:false,reduced:false)
+            let incoming = ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:false)
+            XCTAssertEqual(outgoing.x*ShelfBrowseMotion.span,0.01,accuracy:1e-9)
+            XCTAssertEqual(outgoing.x-incoming.x,1,accuracy:1e-9)
+        }
+        for p in [0.0,0.25,0.5,0.75,1] {
+            let out = ShelfBrowseMotion.pose(progress:p,incoming:false,reduced:true)
+            let incoming = ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:true)
+            XCTAssertEqual(out.x,0); XCTAssertEqual(incoming.x,0)
+            XCTAssertEqual(out.blur,0); XCTAssertEqual(incoming.blur,0)
+        }
     }
 
     func testReversalShortDragCancellationAndFlickUseThePagingReleasePolicy() {

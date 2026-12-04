@@ -15,35 +15,6 @@ private struct ShelfScalarMotion {
     }
 }
 
-/// Foreground-only defocus. Optics never subscribe to this clock.
-@MainActor private final class ShelfForegroundEffects: ObservableObject {
-    @Published private(set) var revision = 0
-    private var target = 0.0
-    private var motion: ShelfScalarMotion?
-    private var completion: DispatchWorkItem?
-    var animating: Bool { motion != nil }
-    func value(at time:Double) -> CGFloat { motion?.value(at:time) ?? target }
-    func set(_ value:Double,duration:Double) {
-        if value == target, duration > 0 || motion == nil { return }
-        let time = CACurrentMediaTime(), current = self.value(at:time)
-        completion?.cancel(); completion = nil
-        motion = duration > 0 ? ShelfScalarMotion(source:current,target:value,start:time,duration:duration,
-            curve:.bezier(startControlPoint:.init(x:0.2,y:0.8),endControlPoint:.init(x:0.2,y:1))) : nil
-        target = value
-        var transaction = Transaction(); transaction.disablesAnimations = true
-        withTransaction(transaction) { revision &+= 1 }
-        if duration > 0 {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.motion = nil; self.completion = nil
-                var transaction = Transaction(); transaction.disablesAnimations = true
-                withTransaction(transaction) { self.revision &+= 1 }
-            }
-            completion = work; DispatchQueue.main.asyncAfter(deadline:.now()+duration,execute:work)
-        }
-    }
-}
-
 @MainActor final class ShelfTileMotionState: ObservableObject {
     struct Value: Equatable {
         var offset = CGSize.zero
@@ -410,27 +381,10 @@ private struct ShelfScenePath: Shape {
                         .position(x:entry.frame.midX,y:entry.frame.midY)
                 }
             }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
-        }
-    }
-}
-
-/// Blur samples change the effect around an unchanged content value. The item
-/// timeline runs only for local motion; defocus alone does not drive that clock.
-@MainActor private struct ShelfRenderedForegroundPage: View {
-    @ObservedObject var state: ShelfPageState
-    @ObservedObject var effects: ShelfForegroundEffects
-    private let content: ShelfRenderedForegroundItems
-    init(state:ShelfPageState,effects:ShelfForegroundEffects) {
-        self.state = state; self.effects = effects
-        content = ShelfRenderedForegroundItems(state:state)
-    }
-    var body: some View {
-        TimelineView(.animation(paused:!state.presentationActive || !effects.animating || state.macroTime != nil)) { context in
-            let time = state.macroTime ?? (CACurrentMediaTime()+context.date.timeIntervalSinceNow)
-            content.blur(radius:effects.value(at:time))
         }.accessibilityHidden(!state.presentationActive)
     }
 }
+
 @MainActor private struct ShelfRenderedOpticalPage: View {
     @ObservedObject var state: ShelfPageState
     @ObservedObject var optics: ShelfPageOpticsState
@@ -481,7 +435,10 @@ private struct ShelfScenePath: Shape {
         let badges: NSView
     }
     private var pages: [Int:Page] = [:]
-    private let foregroundEffects = ShelfForegroundEffects()
+    private let foregroundPlane = ShelfForegroundPlane()
+    static let defocusPath = "filters.shelfBrowseFocus.inputRadius"
+    private var savedFocus: (filters:[Any]?,usesCI:Bool)?
+    var foregroundLayer: CALayer { foregroundPlane.layer! }
     private var preparing = false
     private var frozen = false
     private var presentationActive = true
@@ -502,6 +459,9 @@ private struct ShelfScenePath: Shape {
     init(layout:ShelfPageLayout) {
         self.pageLayout = layout
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
+        foregroundPlane.wantsLayer = true; foregroundPlane.clipsToBounds = false
+        foregroundPlane.setAccessibilityElement(false)
+        addSubview(foregroundPlane)
         setAccessibilityElement(false); setAccessibilityLabel("Applications")
         registerForDraggedTypes([ShelfCanvas.dragType])
         layout.changed = { [weak self] in self?.needsLayout = true }
@@ -518,6 +478,7 @@ private struct ShelfScenePath: Shape {
         preparing = true; defer { preparing = false }
         if canvas.content === self { values = canvas.items }
         let geometry = pageLayout.geometry
+        if foregroundPlane.frame != bounds { foregroundPlane.frame = bounds }
         let viewport = enclosingScrollView?.documentVisibleRect ?? bounds
         var indices = Set(pageLayout.indices(in:viewport))
         if let id = canvas.dragLiftID, let source = values.firstIndex(where:{$0.id == id}), indexedTiles[source] != nil { indices.insert(source) }
@@ -558,14 +519,13 @@ private struct ShelfScenePath: Shape {
             else {
                 let state = ShelfPageState()
                 let optical = ShelfPassiveTileHost(rootView:ShelfRenderedOpticalPage(state:state,optics:state.optics))
-                let foreground = ShelfPassiveTileHost(rootView:ShelfRenderedForegroundPage(state:state,effects:foregroundEffects))
+                let foreground = ShelfPassiveTileHost(rootView:ShelfRenderedForegroundItems(state:state))
                 let badges = ShelfPassiveTileHost(rootView:ShelfRenderedOpticalPage(state:state,optics:state.badgeOptics,badges:true))
                 optical.sizingOptions = []; foreground.sizingOptions = []; badges.sizingOptions = []
                 for host in [optical,foreground,badges] { host.wantsLayer = true; host.clipsToBounds = false }
                 optical.setAccessibilityHidden(true); badges.setAccessibilityHidden(true)
                 addSubview(optical,positioned:.below,relativeTo:nil)
-                let topForeground = subviews.last { view in pages.values.contains { $0.foreground === view } }
-                addSubview(foreground,positioned:.above,relativeTo:topForeground ?? optical)
+                foregroundPlane.addSubview(foreground)
                 addSubview(badges,positioned:.above,relativeTo:nil)
                 page = Page(state:state,optical:optical,foreground:foreground,badges:badges); pages[index] = page
             }
@@ -658,8 +618,28 @@ private struct ShelfScenePath: Shape {
             })
         }
     }
-    var foregroundDefocus: CGFloat { foregroundEffects.value(at:CACurrentMediaTime()) }
-    func setForegroundDefocus(_ radius:CGFloat,duration:Double = 0) { foregroundEffects.set(Double(radius),duration:duration) }
+    var foregroundDefocus: CGFloat {
+        guard savedFocus != nil else { return 0 }
+        let value = (foregroundLayer.presentation() ?? foregroundLayer).value(forKeyPath:Self.defocusPath) as? NSNumber
+        return CGFloat(value?.doubleValue ?? 0)
+    }
+    func setForegroundDefocus(_ radius:CGFloat) {
+        if savedFocus == nil, radius > 0 {
+            let filter = CIFilter(name:"CIGaussianBlur")!
+            filter.name = "shelfBrowseFocus"; filter.setValue(0,forKey:kCIInputRadiusKey)
+            savedFocus = (foregroundLayer.filters,foregroundPlane.layerUsesCoreImageFilters)
+            foregroundPlane.layerUsesCoreImageFilters = true
+            foregroundLayer.filters = (foregroundLayer.filters ?? [])+[filter]
+        }
+        if savedFocus != nil { foregroundLayer.setValue(radius,forKeyPath:Self.defocusPath) }
+    }
+    func restoreForegroundFocus() {
+        foregroundLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
+        guard let savedFocus else { return }
+        foregroundLayer.filters = savedFocus.filters
+        foregroundPlane.layerUsesCoreImageFilters = savedFocus.usesCI
+        self.savedFocus = nil
+    }
     func setPresentationActive(_ active:Bool) {
         guard presentationActive != active else { return }
         presentationActive = active
@@ -687,4 +667,9 @@ private struct ShelfScenePath: Shape {
     override func draggingExited(_ sender:NSDraggingInfo?) { canvas?.dragExited(sender) }
     override func prepareForDragOperation(_ sender:NSDraggingInfo) -> Bool { canvas?.validDrag(sender) == true }
     override func performDragOperation(_ sender:NSDraggingInfo) -> Bool { _ = canvas?.dragUpdate(sender); return canvas?.drop(sender) == true }
+}
+
+private final class ShelfForegroundPlane: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point:NSPoint) -> NSView? { nil }
 }

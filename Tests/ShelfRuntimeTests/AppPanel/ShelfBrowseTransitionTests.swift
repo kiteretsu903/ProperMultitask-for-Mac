@@ -163,9 +163,14 @@ final class ShelfBrowseTransitionTests: XCTestCase {
             XCTAssertEqual(canvas.material.subviews,material)
             XCTAssertTrue(CATransform3DIsIdentity(canvas.material.layer!.transform))
             XCTAssertNil(canvas.material.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertTrue(canvas.rootBackdrop.layer!.masksToBounds)
+            let focus = try XCTUnwrap(canvas.content.foregroundLayer.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertEqual(focus.duration,ShelfBrowseTransition.duration)
+            XCTAssertEqual(canvas.scroll.layer?.presentation()?.transform.m11 ?? 1,1,accuracy:0.0001)
+            XCTAssertEqual(canvas.scroll.layer?.presentation()?.transform.m42 ?? 0,0,accuracy:0.0001)
             XCTAssertGreaterThan(old.foregroundDefocus,0)
             XCTAssertGreaterThan(canvas.content.foregroundDefocus,0)
-            XCTAssertLessThan(canvas.content.foregroundDefocus,5)
+            XCTAssertLessThan(canvas.content.foregroundDefocus,6)
             XCTAssertLessThan(canvas.scroll.layer?.presentation()?.opacity ?? 1,1)
             XCTAssertGreaterThan(canvas.scroll.layer?.presentation()?.transform.m41 ?? 0,0)
             try await Task.sleep(nanoseconds:260_000_000)
@@ -186,10 +191,13 @@ final class ShelfBrowseTransitionTests: XCTestCase {
         let alpha = pose.opacity, x = pose.transform.m41
         canvas.performBrowseChange(to:.custom,reduced:false) { project(canvas,mode:.custom) }
         let animation = try XCTUnwrap(original.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
-        let fade = try XCTUnwrap(animation.animations?.first as? CABasicAnimation)
-        let slide = try XCTUnwrap(animation.animations?.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "transform.translation.x" })
-        XCTAssertEqual((fade.fromValue as? NSNumber)?.floatValue ?? -1,alpha,accuracy:0.03)
-        XCTAssertEqual((slide.fromValue as? NSNumber)?.doubleValue ?? -999,Double(x),accuracy:0.6)
+        let fade = try XCTUnwrap(animation.animations?.first as? CAKeyframeAnimation)
+        let slide = try XCTUnwrap(animation.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform.translation.x" })
+        XCTAssertEqual((fade.values?.first as? NSNumber)?.floatValue ?? -1,alpha,accuracy:0.03)
+        XCTAssertEqual((slide.values?.first as? NSNumber)?.doubleValue ?? -999,Double(x),accuracy:0.6)
+        XCTAssertTrue(animation.animations!.compactMap { $0 as? CAPropertyAnimation }.allSatisfy {
+            $0.keyPath == "opacity" || $0.keyPath == "transform.translation.x"
+        })
         for i in 0..<16 {
             let mode: ShelfBrowseMode = i%2 == 0 ? .list : .categories
             canvas.performBrowseChange(to:mode,reduced:false) { project(canvas,mode:mode) }
@@ -207,12 +215,10 @@ final class ShelfBrowseTransitionTests: XCTestCase {
         XCTAssertEqual(canvas.content.foregroundDefocus,0)
         let animation = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
         XCTAssertEqual(animation.duration,0.10)
-        let slide = try XCTUnwrap(animation.animations?.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "transform.translation.x" })
-        XCTAssertEqual((slide.fromValue as? NSNumber)?.doubleValue,0)
-        XCTAssertEqual((slide.toValue as? NSNumber)?.doubleValue,0)
-        let scale = try XCTUnwrap(animation.animations?.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "transform.scale" })
-        XCTAssertEqual((scale.fromValue as? NSNumber)?.doubleValue,1)
-        XCTAssertEqual((scale.toValue as? NSNumber)?.doubleValue,1)
+        let slide = try XCTUnwrap(animation.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform.translation.x" })
+        XCTAssertTrue(slide.values!.allSatisfy { ($0 as? NSNumber)?.doubleValue == 0 })
+        XCTAssertNil(canvas.content.foregroundLayer.animation(forKey:ShelfBrowseTransition.animationKey))
+        XCTAssertFalse(animation.animations!.compactMap { $0 as? CAPropertyAnimation }.contains { $0.keyPath == "transform.scale" })
         canvas.performBrowseChange(to:.custom,reduced:false) { project(canvas,mode:.custom) }
         XCTAssertFalse(canvas.browseTransition.retiring.isEmpty)
         canvas.project([],scope:nil,title:"",searching:true,selection:nil)

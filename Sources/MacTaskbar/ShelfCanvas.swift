@@ -695,6 +695,8 @@ final class ShelfTile: NSView {
         heading.event = { [weak self] in self?.renameEvent?($0) }
         allCategoriesButton.canvas = self
         rootBackdrop.wantsLayer = true; rootBackdrop.alphaValue = 1
+        rootBackdrop.layer?.cornerRadius = 18; rootBackdrop.layer?.cornerCurve = .continuous
+        rootBackdrop.layer?.masksToBounds = true
         rootBackdrop.setAccessibilityElement(false)
         folderSurface.wantsLayer = true; folderSurface.isHidden = true
         folderSurface.setFolderShape(cornerReferenceSize:ShelfFolderMorph.expandedCornerReference)
@@ -1048,7 +1050,9 @@ final class ShelfTile: NSView {
     private(set) lazy var browseTransition = ShelfBrowseTransition(canvas:self)
     private enum BrowseChange { case none, replace, adopt }
     private var browseChange = BrowseChange.none
-    var bodyInputBlocked: Bool { contentMotionActive || browseTransition.active }
+    var bodyInputBlocked: Bool {
+        contentMotionActive || browseTransition.active || !content.isDescendant(of:self)
+    }
     func cancelBrowseTransition() { cancelBrowseGesture?(); browseTransition.cancel() }
     func withPreparedBrowseChange(_ update:() -> Void) {
         browseChange = .adopt
@@ -1057,14 +1061,18 @@ final class ShelfTile: NSView {
     }
     func adoptBrowseContents(from prepared:ShelfCanvas) {
         precondition(scope == nil && prepared.scope == nil && retainedRoot == nil)
-        scroll = prepared.scroll; content = prepared.content; pageLayout = prepared.pageLayout
-        items = prepared.items; rootPositions = prepared.rootPositions
-        selected = prepared.selected; searching = prepared.searching
-        offset = prepared.offset; targetPage = prepared.targetPage; settledPage = prepared.settledPage
-        categoryAnchorsGrid = prepared.categoryAnchorsGrid
-        scroll.canvas = self; content.canvas = self
-        for tile in content.preparedTiles { tile.canvas = self }
-        laidOutSize = .zero
+        swap(&scroll,&prepared.scroll); swap(&content,&prepared.content); swap(&pageLayout,&prepared.pageLayout)
+        swap(&items,&prepared.items); swap(&rootPositions,&prepared.rootPositions)
+        swap(&selected,&prepared.selected); swap(&searching,&prepared.searching)
+        swap(&offset,&prepared.offset); swap(&targetPage,&prepared.targetPage); swap(&settledPage,&prepared.settledPage)
+        swap(&categoryAnchorsGrid,&prepared.categoryAnchorsGrid)
+        swap(&browseMode,&prepared.browseMode); swap(&categorySize,&prepared.categorySize)
+        swap(&alphabetPresented,&prepared.alphabetPresented)
+        for owner in [self,prepared] {
+            owner.scroll.canvas = owner; owner.content.canvas = owner
+            for tile in owner.content.preparedTiles { tile.canvas = owner }
+            owner.laidOutSize = .zero
+        }
     }
     func performBrowseChange(to mode: ShelfBrowseMode, reduced: Bool? = nil, update: () -> Void) {
         browseChange = .replace

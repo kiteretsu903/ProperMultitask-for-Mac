@@ -19,6 +19,12 @@ find out which one is wrong and record the answer.
 Keep the records in `docs/raw/` and `docs/archive/` as filed. Describe each result
 by what was actually run: its revision, environment, skips and limits.
 
+## Animation
+
+Use Core Animation first for animation work. Follow the
+[animation ownership and selection principles](docs/wiki/topics/architecture.md#product-ui-and-animation-ownership),
+including validation of layer effects and the evidence required for another path.
+
 ## Compatibility
 
 Mac Taskbar has never been publicly released. Before its first public release, do not
