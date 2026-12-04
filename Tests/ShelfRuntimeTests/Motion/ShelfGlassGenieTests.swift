@@ -289,7 +289,8 @@ import TaskbarCore
         XCTAssertTrue(canvas.modePicker.selectionOptics === selection)
         XCTAssertTrue(selection.superview === canvas.modePicker,"Settlement returns the same host")
         XCTAssertNil(selection.appearance,"Return to inherited Canvas appearance")
-        let frame = before.frame
+        XCTAssertEqual(before.frame,surface.bounds)
+        let frame = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
         XCTAssertEqual(frame.minX,82,accuracy:0.001); XCTAssertEqual(frame.minY,168,accuracy:0.001)
         XCTAssertEqual(frame.width,800,accuracy:0.001); XCTAssertEqual(frame.height,540,accuracy:0.001)
         XCTAssertFalse(canvas.material.backdropVisible,"Do not switch back to a different native material at the endpoint")
@@ -324,6 +325,21 @@ import TaskbarCore
         }
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
         for optical in optics { XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua) }
+        let carriers = optics+[canvas.modePicker.trackOptics,canvas.modePicker.selectionOptics]
+        let backing = try XCTUnwrap(surface.nativeBackdrop)
+        for scale in [CGFloat(0.45),0.8] {
+            surface.presentNativeMaterials({ path in
+                var pose = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
+                    .concatenating(CGAffineTransform(scaleX:scale,y:scale))
+                return path.copy(using:&pose)!
+            },visible:true)
+            XCTAssertEqual(backing.frame,surface.bounds,"The main material must not resize its native carrier for each pose")
+            for optical in carriers {
+                XCTAssertEqual(optical.frame,surface.bounds,"All borrowed header carriers must stay fixed while their authored outlines move")
+                XCTAssertEqual(try XCTUnwrap(optical.subviews.first).frame,optical.bounds)
+                XCTAssertNil(optical.hitTest(.zero),"A full-viewport optical carrier must remain passive")
+            }
+        }
         surface.presentNativeMaterials({ path in
             var offset = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
             return path.copy(using:&offset)!
@@ -362,8 +378,9 @@ import TaskbarCore
         XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"))
         prepare()
         let anchor = try XCTUnwrap(optical.layer).anchorPoint
-        let frozenAnchor = picker.convert(CGPoint(x:optical.bounds.minX+anchor.x*optical.bounds.width,
-                                                  y:optical.bounds.minY+anchor.y*optical.bounds.height),from:optical)
+        let opticalArea = optical.outline.boundingBoxOfPath.insetBy(dx:-ShelfControlPlate.shadowInset,dy:-ShelfControlPlate.shadowInset)
+        let frozenAnchor = picker.convert(CGPoint(x:opticalArea.minX+anchor.x*opticalArea.width,
+                                                  y:opticalArea.minY+anchor.y*opticalArea.height),from:optical)
         surface.presentNativeMaterials({ path in
             var transform = CGAffineTransform(a:0.6,b:0,c:0,d:0.7,tx:80,ty:140)
             return path.copy(using:&transform)!
@@ -398,7 +415,8 @@ import TaskbarCore
                 XCTAssertTrue(panel.contentView === surface)
                 XCTAssertTrue(surface.nativeBackdrop === backing)
                 XCTAssertTrue(backing.window === panel)
-                let actual = panel.convertToScreen(backing.convert(backing.bounds,to:nil))
+                let material = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
+                let actual = panel.convertToScreen(surface.convert(material,to:nil))
                 let destination = ShelfPortal.frame(anchor:anchor,visible:screen.visibleFrame)
                 let expected = ShelfGestureOverpull.presentationFrame(destination,progress:portal.revealProgress)
                 XCTAssertEqual(actual.minX,expected.minX,accuracy:0.5); XCTAssertEqual(actual.minY,expected.minY,accuracy:0.5)
@@ -410,6 +428,9 @@ import TaskbarCore
                 XCTAssertTrue(surface.nativeBackdrop === backing)
                 XCTAssertTrue(backing.window === panel)
                 XCTAssertNotNil(backing.layer?.animation(forKey:ShelfLaunchDeparture.animationKey))
+                let material = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
+                XCTAssertEqual(backing.frame.midX,material.midX,accuracy:0.001,"Launch shrink must share the material's optical center")
+                XCTAssertEqual(backing.frame.midY,material.midY,accuracy:0.001)
             }
             try await Task.sleep(for:.milliseconds(800))
             XCTAssertFalse(portal.occupied)

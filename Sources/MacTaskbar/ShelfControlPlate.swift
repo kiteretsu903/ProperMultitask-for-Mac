@@ -42,7 +42,9 @@ private struct ShelfControlOutline: Shape {
 }
 
 /// The same optical host stays alive at rest, in the mesh's live sibling plane,
-/// on reversal and at settlement. Its public layer alone owns selection motion.
+/// on reversal and at settlement. During playback its native frame stays in the
+/// shared viewport; SwiftUI draws the same outline in carrier coordinates.
+/// Its public layer alone owns selection motion.
 @MainActor final class ShelfControlPlate: NSView {
     static let shadowInset: CGFloat = 24
     private let state = ShelfControlPlateState()
@@ -59,11 +61,13 @@ private struct ShelfControlOutline: Shape {
         addSubview(host)
     }
     required init?(coder:NSCoder) { fatalError() }
-    func present(_ path:CGPath, glass:Bool, visible:Bool = true) {
+    func present(_ path:CGPath, glass:Bool, visible:Bool = true, carrier:CGRect? = nil) {
         faceFrame = path.boundingBoxOfPath
         let area = faceFrame.insetBy(dx:-Self.shadowInset,dy:-Self.shadowInset)
-        if frame != area { frame = area }
-        host.frame = bounds; isHidden = !visible
+        let outer = carrier ?? area
+        if frame != outer { frame = outer }
+        if host.frame != bounds { host.frame = bounds }
+        isHidden = !visible
         var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
         outline = path.copy(using:&offset)!
         let value = ShelfControlPlateState.Presentation(outline:Path(outline),glass:glass,size:bounds.size)

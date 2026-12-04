@@ -73,6 +73,12 @@ private final class ShelfGeniePlane: NSView {
     private var restoreMainOptics: (() -> Void)?
     private var controlsPrepared = false
     var nativeBackdrop: NSView? { mainPlate?.view }
+    /// The rendered contour's bounds, independent of its native carrier.
+    var nativeBackdropMaterialFrame: CGRect? {
+        guard #available(macOS 26.0,*), let plate = mainPlate?.view,
+              let native = plate.subviews.first as? NSHostingView<ShelfGlassMaterial> else { return nil }
+        return plate.convert(native.rootView.state.path.boundingRect,to:self)
+    }
     private var mainBodyOrigin = CGPoint.zero
     private var mainBodySize = CGSize.zero
     var usesNativeMaterial: Bool { mainPlate != nil || !nativePlates.isEmpty || !persistentControls.isEmpty || !pageOptics.isEmpty }
@@ -158,14 +164,14 @@ private final class ShelfGeniePlane: NSView {
             plate.wantsLayer = true; plate.clipsToBounds = false; plate.appearance = host.canvas.appearance
             plate.addSubview(native)
             addSubview(plate,positioned:.below,relativeTo:plane)
-            let update: (CGPath, Bool) -> Void = { [weak plate, weak native, weak canvas = host.canvas] path, visible in
-                guard let plate, let native else { return }
+            let update: (CGPath, Bool) -> Void = { [weak self, weak plate, weak native, weak canvas = host.canvas] path, visible in
+                guard let self, let plate, let native else { return }
                 plate.appearance = canvas?.appearance
                 plate.isHidden = !visible
                 guard visible else { return }
-                let frame = path.boundingBoxOfPath; plate.frame = frame
-                native.frame = CGRect(origin:.zero,size:frame.size)
-                var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
+                if plate.frame != self.bounds { plate.frame = self.bounds }
+                if native.frame != plate.bounds { native.frame = plate.bounds }
+                var offset = CGAffineTransform(translationX:-plate.frame.minX,y:-plate.frame.minY)
                 let outline = Path(path.copy(using:&offset)!)
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { state.path = outline }
@@ -187,7 +193,7 @@ private final class ShelfGeniePlane: NSView {
                 let restingPath = plate.outline.copy(using:&restingTransform)!
                 plate.appearance = host.canvas.appearance
                 addSubview(plate,positioned:.below,relativeTo:plane)
-                plate.present(restingPath,glass:true)
+                plate.present(restingPath,glass:true,carrier:bounds)
             }
             restoreOptics.append(restore)
         }
@@ -254,7 +260,7 @@ private final class ShelfGeniePlane: NSView {
         controls?.update(nativePlates.map(map),visible)
         let warp = ShelfOpticalWarp(map:map,time:CACurrentMediaTime())
         pageOptics.forEach { $0.present(warp,visible:visible) }
-        for control in persistentControls { control.plate.present(map(control.outline),glass:true,visible:visible) }
+        for control in persistentControls { control.plate.present(map(control.outline),glass:true,visible:visible,carrier:bounds) }
     }
     func refreshBackdrop() {
         guard let host else { return }
