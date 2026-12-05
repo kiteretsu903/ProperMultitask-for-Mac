@@ -329,9 +329,9 @@ private struct ShelfScenePath: Shape {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
             let dark = scheme == .dark
             let shape = ShelfScenePath(outline:Path(TemplateCapsule.path(in:art,cornerReferenceSize:geometry.folderCornerReferenceSize)))
-            let rim: ShelfGlassRimProfile = dark
-                ? .init(e: 0.00, se: 0.04, s: 0.19, sw: 0.07, w: 0.02, nw: 0.09, n: 0.30, ne: 0.06)
-                : .init(e: 0.00, se: 0.08, s: 0.72, sw: 0.36, w: 0.02, nw: 0.22, n: 0.68, ne: 0.02)
+            let bevel: ShelfGlassBevelProfile = dark
+                ? .init(crestTop: 0.16, crestBottom: 0.10, crestWidth: 1.7, bloomTop: 0.055, bloomBottom: 0.045, bloomDepth: 7.5)
+                : .init(crestTop: 0.38, crestBottom: 0.32, crestWidth: 1.8, bloomTop: 0.12, bloomBottom: 0.105, bloomDepth: 7.5)
             ShelfEditingArtwork(pose:motion.pose(at:time),
                 anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                 content:ShelfGlassMotionSurface(
@@ -339,9 +339,12 @@ private struct ShelfScenePath: Shape {
                     opaque:opaque,
                     fillWhite:dark ? 0.513 : 0.975,
                     fillOpacity:dark ? 0.339 : 0.430,
-                    outerRimOpacity:dark ? 0.12 : 0.10,
-                    rimProfile:rim,
-                    rimWidth:1.5
+                    shapeBounds:art,
+                    containerSize:face.size,
+                    outerRimTop:dark ? 0.00 : 0.09,
+                    outerRimSide:dark ? 0.36 : 0.34,
+                    outerRimBottom:dark ? 0.00 : 0.12,
+                    bevel:bevel
                 ).frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .opacity(motion.value.artworkHidden ? 0 : 1)

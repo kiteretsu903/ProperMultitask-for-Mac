@@ -933,6 +933,8 @@ import TaskbarCore
         XCTAssertEqual(cVals.count,17)
         XCTAssertEqual(rVals.first ?? -1,0,accuracy:0.001)
         XCTAssertEqual(rVals.last ?? -1,1,accuracy:0.001)
+        XCTAssertLessThan(rVals[1],0.02,"Cosine S-curve starts gently without a sharp onset step")
+        XCTAssertGreaterThan(rVals[15],0.98,"Cosine S-curve eases smoothly into settled native Glass")
         XCTAssertEqual(cVals.first ?? -1,1,accuracy:0.001)
         XCTAssertEqual(cVals.last ?? -1,0,accuracy:0.001)
         XCTAssertGreaterThan(cVals[8],1-rVals[8],"Porter-Duff compensation keeps concealed opacity above complement mid-fade")
@@ -942,7 +944,10 @@ import TaskbarCore
             XCTAssertEqual(fade.preferredFrameRateRange,ShelfMotionRate.range)
         }
 
-        try await Task.sleep(for:.milliseconds(200))
+        let deadline = CACurrentMediaTime() + 1.0
+        while !plateOverlay.isHidden && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for:.milliseconds(20))
+        }
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
@@ -1006,6 +1011,42 @@ import TaskbarCore
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(pageOptical.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
+    }
+
+    func testGlassHandoffCurveAndVerticalSpanHandleLightDarkReduceTransparencyAndDegenerateBounds() throws {
+        // Vertical span rejects empty, null, zero-height, and non-finite geometry.
+        XCTAssertNil(ShelfGlassVerticalSpan.normalized(shapeBounds:.zero,containerSize:CGSize(width:48,height:48)))
+        XCTAssertNil(ShelfGlassVerticalSpan.normalized(shapeBounds:.null,containerSize:CGSize(width:48,height:48)))
+        XCTAssertNil(ShelfGlassVerticalSpan.normalized(shapeBounds:CGRect(x:24,y:24,width:100,height:38),containerSize:.zero))
+        XCTAssertNil(ShelfGlassVerticalSpan.normalized(shapeBounds:CGRect(x:0,y:CGFloat.infinity,width:10,height:10),containerSize:CGSize(width:48,height:48)))
+        let span = try XCTUnwrap(ShelfGlassVerticalSpan.normalized(shapeBounds:CGRect(x:24,y:24,width:320,height:38),containerSize:CGSize(width:368,height:86)))
+        XCTAssertEqual(span.start.y,24.0 / 86.0,accuracy:0.0001)
+        XCTAssertEqual(span.end.y,62.0 / 86.0,accuracy:0.0001)
+
+        // Normal Light & Dark curves are monotonic S-curves with Porter-Duff compensation.
+        for dark in [false,true] {
+            let curve = ShelfGlassHandoff.curve(dark:dark,opaque:false)
+            let r = try XCTUnwrap(curve.revealValues)
+            let c = curve.concealValues
+            XCTAssertEqual(r.count,17); XCTAssertEqual(c.count,17)
+            XCTAssertLessThan(r[1],0.02); XCTAssertGreaterThan(r[15],0.98)
+            XCTAssertGreaterThan(c[8],1 - r[8])
+            for i in 1..<r.count {
+                XCTAssertGreaterThanOrEqual(r[i],r[i - 1])
+                XCTAssertLessThanOrEqual(c[i],c[i - 1])
+            }
+        }
+        let lightCurve = ShelfGlassHandoff.curve(dark:false,opaque:false)
+        let darkCurve = ShelfGlassHandoff.curve(dark:true,opaque:false)
+        XCTAssertGreaterThan(lightCurve.concealValues[8],darkCurve.concealValues[8],"Light k=0.54 compensates more than Dark k=0.34")
+
+        // Reduce Transparency keeps reveal opaque (nil fade) and dissolves conceal smoothly with zero end-snap.
+        let opaqueCurve = ShelfGlassHandoff.curve(dark:false,opaque:true)
+        XCTAssertNil(opaqueCurve.revealValues)
+        XCTAssertEqual(opaqueCurve.concealValues.first ?? -1,1,accuracy:0.001)
+        XCTAssertEqual(opaqueCurve.concealValues.last ?? -1,0,accuracy:0.001)
+        XCTAssertGreaterThan(opaqueCurve.concealValues[1],0.98)
+        XCTAssertLessThan(opaqueCurve.concealValues[15],0.02,"Reduce Transparency must not dump conceal fade into the final segment")
     }
 
     func testOptInSecondaryMotionPlatesMatchSettledNativeGlass() async throws {
@@ -1209,7 +1250,7 @@ import TaskbarCore
                 panel.displayIfNeeded(); CATransaction.flush()
                 surface.settled()
                 CATransaction.flush()
-                try await Task.sleep(for:.milliseconds(350))
+                try await Task.sleep(for:.milliseconds(Int((ShelfGlassHandoff.duration * 1000).rounded(.up)) + 200))
                 CATransaction.flush()
 
                 let tag = "\(appearance.rawValue)-on-\(backdropName)"

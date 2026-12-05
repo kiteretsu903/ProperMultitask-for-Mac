@@ -63,7 +63,8 @@ private struct MaterialSurfaceOutline: Shape {
         let value = state.value, shape = MaterialSurfaceOutline(outline:value.outline)
         ShelfGlassMotionSurface.button(
             shape:shape,
-            size:value.size,
+            shapeBounds:CGRect(origin:.zero,size:value.size),
+            containerSize:value.size,
             dark:scheme == .dark,
             opaque:opaque
         ).frame(width:value.size.width,height:value.size.height)
@@ -153,7 +154,7 @@ private struct MaterialSurfaceOutline: Shape {
            crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
             cancelHandoff()
             let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark,compensation:dark ? 0.18 : 0.78)
+            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark)
             handoff.schedule(after:crossfade) { [weak self] in
                 self?.cancelHandoff(hideOverlay:true)
             }

@@ -70,22 +70,27 @@ private struct ShelfControlOutline: Shape {
     var body: some View {
         let value = state.presentation
         let dark = colorScheme == .dark
+        let shapeBounds = value.outline.boundingRect
         let surface: ShelfGlassMotionSurface<ShelfControlOutline> = if role == .selection {
             ShelfGlassMotionSurface(
                 shape:ShelfControlOutline(path:value.outline),
                 opaque:opaque,
                 fillWhite:dark ? 0.520 : 0.986,
                 fillOpacity:dark ? 0.336 : 0.424,
-                outerRimOpacity:0.11,
-                rimProfile:dark
-                    ? .init(e: 0.10, se: 0.31, s: 0.31, sw: 0.32, w: 0.10, nw: 0.29, n: 0.29, ne: 0.29)
-                    : .init(e: 0.14, se: 0.70, s: 0.70, sw: 0.75, w: 0.30, nw: 0.67, n: 0.67, ne: 0.67),
-                rimWidth:dark ? 1.55 : 1.6
+                shapeBounds:shapeBounds,
+                containerSize:value.size,
+                outerRimTop:dark ? 0.00 : 0.10,
+                outerRimSide:dark ? 0.24 : 0.24,
+                outerRimBottom:dark ? 0.00 : 0.12,
+                bevel:dark
+                    ? .init(crestTop: 0.135, crestBottom: 0.145, crestWidth: 1.8, bloomTop: 0.055, bloomBottom: 0.060, bloomDepth: 6.0)
+                    : .init(crestTop: 0.38, crestBottom: 0.40, crestWidth: 1.85, bloomTop: 0.120, bloomBottom: 0.130, bloomDepth: 6.0)
             )
         } else {
             ShelfGlassMotionSurface.button(
                 shape:ShelfControlOutline(path:value.outline),
-                size:value.outline.boundingRect.size,
+                shapeBounds:shapeBounds,
+                containerSize:value.size,
                 dark:dark,
                 opaque:opaque
             )
@@ -198,7 +203,7 @@ private struct ShelfControlOutline: Shape {
            crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
             cancelHandoff()
             let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark,compensation:dark ? 0.18 : 0.82)
+            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark)
             handoff.schedule(after:crossfade) { [weak self] in
                 self?.cancelHandoff(hideOverlay:true)
             }
