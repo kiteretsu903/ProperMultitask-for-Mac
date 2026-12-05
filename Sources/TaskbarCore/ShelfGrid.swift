@@ -93,50 +93,6 @@ extension ShelfGrid {
         }
         self.init(resolved:result.compactMap { $0 })
     }
-
-    /// Move one rectangle; only intersecting items may relocate. Other pages and
-    /// unaffected cells stay fixed. Failure is an invalid drop, never silent overflow.
-    public func moving(_ source: Int, to destination: Position, columns: Int, rows: Int) -> [Position]? {
-        guard placements.indices.contains(source), columns > 0, rows > 0,
-              placements.allSatisfy({ $0.footprint.fits(columns:columns,rows:rows) }) else { return nil }
-        let original = placements[source], size = original.footprint
-        guard destination.page >= 0, destination.page < pageCount, destination.column >= 0, destination.row >= 0,
-              destination.column <= columns-size.columns, destination.row <= rows-size.rows else { return nil }
-        func cells(_ p: Position, _ size: Footprint) -> Set<Int> {
-            Set((p.row..<p.row+size.rows).flatMap { y in (p.column..<p.column+size.columns).map { p.page*columns*rows+y*columns+$0 } })
-        }
-        let targetCells = cells(destination,size)
-        let displaced = placements.indices.filter { $0 != source && !cells(placements[$0].position,placements[$0].footprint).isDisjoint(with: targetCells) }
-            .sorted { placements[$0].footprint == placements[$1].footprint ? $0 < $1 : placements[$0].footprint.area > placements[$1].footprint.area }
-        var positions = placements.map(\.position), occupied = targetCells
-        positions[source] = destination
-        for i in placements.indices where i != source && !displaced.contains(i) { occupied.formUnion(cells(positions[i],placements[i].footprint)) }
-        let pages = Array(Set([original.page,destination.page])).sorted()
-        var budget = 4096
-        func assign(_ offset: Int) -> Bool {
-            if offset == displaced.count { return true }
-            guard budget > 0 else { return false }; budget -= 1
-            let i = displaced[offset], size = placements[i].footprint, old = placements[i].position
-            var candidates: [Position] = []
-            for page in pages { for row in 0...rows-size.rows { for column in 0...columns-size.columns {
-                let p = Position(page:page,column:column,row:row)
-                if cells(p,size).isDisjoint(with: occupied) { candidates.append(p) }
-            } } }
-            func distance(_ p: Position) -> Int { abs(p.page-old.page)*columns*rows+abs(p.row-old.row)+abs(p.column-old.column) }
-            candidates.sort { a,b in
-                if distance(a) != distance(b) { return distance(a) < distance(b) }
-                if a.page != b.page { return a.page < b.page }
-                return a.row == b.row ? a.column < b.column : a.row < b.row
-            }
-            for p in candidates {
-                let used = cells(p,size); occupied.formUnion(used); positions[i] = p
-                if assign(offset+1) { return true }
-                occupied.subtract(used)
-            }
-            return false
-        }
-        return assign(0) ? positions : nil
-    }
 }
 
 /// One page per edge visit. Dwell must restart after leaving the edge.

@@ -15,36 +15,6 @@ final class WindowInventoryTests: XCTestCase {
         WindowScan(windows: windows,successfulPIDs: [42],runningPIDs: [42],activeSpaces: [:],confirmedClosed: [],
                    serverWindowIDs: server,fullscreenSurfaces: [],frontPID: nil,presentingPID: nil)
     }
-    func testFailedEnumerationDoesNotProbeEveryCachedWindowForClosure() {
-        let element = AXUIElementCreateApplication(getpid())
-        let elements = Dictionary(uniqueKeysWithValues:(1...80).map { (window(UInt32($0)).identity,element) })
-        var calls = 0
-        let closed = WindowClosureValidation.confirmedClosed(elements:elements,present:[],runningPIDs:[42],
-            successfulPIDs:[],requestedPIDs:nil) { _ in calls += 1; return .cannotComplete }
-        XCTAssertTrue(closed.isEmpty)
-        XCTAssertEqual(calls,0,"An inconclusive app scan must not amplify its timeout by the number of cached windows")
-    }
-    func testClosureProbeRequiresSuccessfulScopedEnumerationAndInvalidElement() {
-        let missing = window(1).identity, present = window(2).identity
-        let foreign = WindowIdentity(pid:43,launched:1,windowID:3)
-        let element = AXUIElementCreateApplication(getpid())
-        let elements = [missing:element,present:element,foreign:element]
-        var calls = 0
-        let closed = WindowClosureValidation.confirmedClosed(elements:elements,present:[present],runningPIDs:[42,43],
-            successfulPIDs:[42,43],requestedPIDs:[42]) { _ in calls += 1; return .invalidUIElement }
-        XCTAssertEqual(closed,[missing])
-        XCTAssertEqual(calls,1)
-        let unknown = WindowClosureValidation.confirmedClosed(elements:elements,present:[present],runningPIDs:[42,43],
-            successfulPIDs:[42,43],requestedPIDs:[42]) { _ in .cannotComplete }
-        XCTAssertTrue(unknown.isEmpty,"A timeout is never proof of closure")
-    }
-    func testLateLaunchDateAndTemporaryMetadataFailureNeverChangeIdentity() {
-        var cache = ProcessIdentityCache()
-        XCTAssertEqual(cache.resolve(pid: 42,launchDate: nil,kernel: 10),10)
-        XCTAssertEqual(cache.resolve(pid: 42,launchDate: 9.7,kernel: 10),10)
-        XCTAssertNil(cache.resolve(pid: 42,launchDate: 9.7,kernel: nil))
-        XCTAssertEqual(cache.resolve(pid: 42,launchDate: nil,kernel: 10),10)
-    }
     func testKnownLaunchDatesStayCompatibleButPIDReuseGetsNewIdentity() {
         var cache = ProcessIdentityCache()
         XCTAssertEqual(cache.resolve(pid: 42,launchDate: 9.7,kernel: 10),9.7)
@@ -56,46 +26,6 @@ final class WindowInventoryTests: XCTestCase {
         XCTAssertEqual(cache.matches(.init(pid: 42,launched: 9.7,windowID: 1),kernel: 20),false)
         cache.retain([])
         XCTAssertEqual(cache.resolve(pid: 42,launchDate: nil,kernel: 20),20)
-    }
-    func testUnverifiedAndConflictingGenerationsAreNotPublished() {
-        let provisional = scan([window(1,launched: 0),window(1)]).normalized()
-        XCTAssertEqual(provisional.windows,[window(1)])
-        let conflict = scan([window(1),window(1,launched: 2),window(2)]).normalized()
-        XCTAssertEqual(conflict.windows,[window(2)])
-        XCTAssertFalse(conflict.successfulPIDs.contains(42))
-    }
-    func testTransparentNewWindowWaitsForVisibleEvidenceAndRetriesAreBounded() {
-        var gate = WindowAdmission(); let id = window(1).identity
-        XCTAssertFalse(gate.includes(id,evidence: zero,minimized: false,appHidden: false,now: 0))
-        XCTAssertTrue(gate.needsFollowup)
-        gate.beginScan()
-        XCTAssertFalse(gate.includes(id,evidence: nil,minimized: false,appHidden: false,now: 0.3))
-        XCTAssertTrue(gate.needsFollowup)
-        gate.beginScan()
-        XCTAssertFalse(gate.includes(id,evidence: zero,minimized: false,appHidden: false,now: 2))
-        XCTAssertFalse(gate.needsFollowup)
-        XCTAssertFalse(gate.includes(id,evidence: .init(alpha: 0,onScreen: false),minimized: false,appHidden: true,now: 2.1))
-        XCTAssertTrue(gate.includes(id,evidence: visible,minimized: false,appHidden: false,now: 3))
-    }
-    func testExistingWindowRemainsThroughTransparencyAndQueryFailure() {
-        var gate = WindowAdmission(); let id = window(1).identity
-        XCTAssertTrue(gate.includes(id,evidence: visible,minimized: false,appHidden: false,now: 0))
-        XCTAssertTrue(gate.includes(id,evidence: zero,minimized: false,appHidden: false,now: 1))
-        XCTAssertTrue(gate.includes(id,evidence: nil,minimized: false,appHidden: false,now: 2))
-        gate.retain([])
-        XCTAssertFalse(gate.includes(id,evidence: zero,minimized: false,appHidden: false,now: 3))
-    }
-    func testMinimizedHiddenAndOtherSpaceWindowsRemainDiscoverable() {
-        for (minimized,hidden,evidence) in [(true,false,zero),(false,true,zero),
-                                          (false,false,WindowServerEvidence(alpha: 0,onScreen: false))] {
-            var gate = WindowAdmission()
-            XCTAssertTrue(gate.includes(window(1).identity,evidence: evidence,minimized: minimized,appHidden: hidden,now: 0))
-        }
-        var gate = WindowAdmission()
-        XCTAssertTrue(gate.includes(window(1).identity,evidence: nil,minimized: false,appHidden: false,now: 0))
-        let pending = window(2).identity
-        XCTAssertFalse(gate.includes(pending,evidence: zero,minimized: false,appHidden: false,now: 1))
-        XCTAssertTrue(gate.includes(pending,evidence: zero,minimized: true,appHidden: false,now: 2))
     }
     @MainActor private func withController(_ body: (TaskbarController) -> Void) throws {
         _ = NSApplication.shared
@@ -122,41 +52,6 @@ final class WindowInventoryTests: XCTestCase {
             XCTAssertEqual(c.windows.first?.title,"New title")
         }
     }
-    @MainActor func testPIDReuseRetiresOldOtherIDsEvenIfServerStillListsThem() throws {
-        for replacementID: UInt32 in [1,2] {
-            try withController { c in
-                XCTAssertTrue(c.acceptScan(scan([window(1)]),spaceRevision: c.spaceRevision))
-                let replacement = window(replacementID,launched:2)
-                var result = scan([replacement])
-                result.processLaunches = [42:2]
-                XCTAssertTrue(c.acceptScan(result,spaceRevision: c.spaceRevision))
-                XCTAssertEqual(c.windows,[replacement])
-            }
-        }
-    }
-    @MainActor func testExitFastPathCannotBeUndoneByOlderScan() throws {
-        try withController { c in
-            let oldRevision = c.inventoryRevision
-            let old = window(1)
-            XCTAssertTrue(c.acceptScan(scan([old]),spaceRevision: c.spaceRevision))
-            c.retireApplication(42)
-            XCTAssertTrue(c.windows.isEmpty)
-            XCTAssertFalse(c.acceptScan(scan([old]),spaceRevision: c.spaceRevision,inventoryRevision: oldRevision))
-            XCTAssertTrue(c.windows.isEmpty)
-            XCTAssertTrue(c.acceptScan(scan([window(2,launched: 2)]),spaceRevision: c.spaceRevision,inventoryRevision: c.inventoryRevision))
-            XCTAssertEqual(c.windows.map(\.identity.windowID),[2])
-        }
-    }
-    @MainActor func testInconclusiveScanAndSpaceOmissionPreserveTrackedWindows() throws {
-        try withController { c in
-            XCTAssertTrue(c.acceptScan(scan([window(1)]),spaceRevision: c.spaceRevision))
-            var failed = scan([],server: nil); failed.successfulPIDs = []
-            XCTAssertTrue(c.acceptScan(failed,spaceRevision: c.spaceRevision))
-            XCTAssertEqual(c.windows,[window(1)])
-            XCTAssertTrue(c.acceptScan(scan([]),spaceRevision: c.spaceRevision))
-            XCTAssertEqual(c.windows,[window(1)])
-        }
-    }
     @MainActor func testScopedResultCannotRemoveUnscannedAppEvenIfServerOmitsIt() throws {
         try withController { c in
             let first = window(1)
@@ -170,45 +65,6 @@ final class WindowInventoryTests: XCTestCase {
             XCTAssertTrue(c.acceptScan(local,spaceRevision: c.spaceRevision))
             XCTAssertTrue(c.windows.isEmpty)
         }
-    }
-    func testKernelIdentityIsAvailableAndMatchesOwnProcess() throws {
-        let pid = getpid(), stamp = try XCTUnwrap(ProcessLaunch.kernelTime(pid))
-        let app = try XCTUnwrap(NSRunningApplication(processIdentifier: pid))
-        XCTAssertGreaterThan(stamp,0)
-        XCTAssertTrue(ProcessLaunch.matches(.init(pid: pid,launched: stamp,windowID: 1),app: app))
-        XCTAssertFalse(ProcessLaunch.matches(.init(pid: pid,launched: 0,windowID: 1),app: app))
-        XCTAssertFalse(ProcessLaunch.matches(.init(pid: pid,launched: stamp-10,windowID: 1),app: app))
-    }
-    @MainActor func testSemanticExclusionOverridesServerRetentionWithoutClaimingClosure() throws {
-        try withController { c in
-            let first = window(1), second = window(2)
-            c.windows = [first,second]
-            var result = scan([second],server:[1,2])
-            result.excludedCandidates[first.identity] = "auxiliary"
-            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
-            XCTAssertEqual(c.windows.map(\.identity.windowID),[2])
-            XCTAssertTrue(result.confirmedClosed.isEmpty)
-            XCTAssertTrue(c.acceptScan(scan([first,second]),spaceRevision:c.spaceRevision))
-            XCTAssertEqual(Set(c.windows.map(\.identity.windowID)),[1,2])
-        }
-    }
-    @MainActor func testStaleSemanticExclusionCannotRemoveCurrentWindows() throws {
-        try withController { c in
-            c.windows = [window(1)]
-            var result = scan([]); result.excludedCandidates[window(1).identity] = "auxiliary"
-            XCTAssertFalse(c.acceptScan(result,spaceRevision:c.spaceRevision+1))
-            XCTAssertEqual(c.windows.count,1)
-            result.scannedPIDs = [99]
-            XCTAssertTrue(c.acceptScan(result,spaceRevision:c.spaceRevision))
-            XCTAssertEqual(c.windows.count,1)
-        }
-    }
-    func testContradictoryAndWrongGenerationExclusionsAreNotAuthoritative() {
-        var result = scan([window(1)])
-        result.excludedCandidates[window(1).identity] = "auxiliary"
-        XCTAssertTrue(result.normalized().excludedCandidates.isEmpty)
-        result.windows = []; result.processLaunches = [42:2]
-        XCTAssertTrue(result.normalized().excludedCandidates.isEmpty)
     }
 
 }

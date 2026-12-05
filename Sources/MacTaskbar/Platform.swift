@@ -258,7 +258,6 @@ final class WindowScanPublicationGate {
     private var retry: DispatchWorkItem?
     private var stopped = false
     @MainActor private(set) var deferredCount = 0
-    @MainActor var hasPending: Bool { !pending.isEmpty }
 
     @MainActor func submit(_ publication: @escaping () -> Void) {
         guard !stopped else { return }
@@ -1017,7 +1016,6 @@ final class WindowService {
     private var reclaimOnRelease: Set<Key> = []
     private var memoryPressure: DispatchSourceMemoryPressure?
     var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
-    var thumbnailCacheBytes: Int { cache.filter { !$0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var cacheEntryCount: Int { cache.count }
     private let captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?

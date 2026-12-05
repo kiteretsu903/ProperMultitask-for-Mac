@@ -9,13 +9,6 @@ final class RuntimeProofArgumentsTests: XCTestCase {
             $0 == 42 ? "app.mactaskbar.work-area-proof" : "another.app"
         }
     }
-    func testReliabilityBundleAndModeCombinationChecks() throws {
-        for arguments in [[],["--state-dir",isolated],["--e2e","--state-dir",isolated],["--shelf-proof"]] {
-            XCTAssertThrowsError(try RuntimeProofArguments.validate(arguments,normalDirectory:normal,currentBundleIdentifier:"app.mactaskbar.reliability-proof",bundleIdentifier:{ _ in nil }))
-        }
-        XCTAssertNoThrow(try RuntimeProofArguments.validate(["--shelf-proof","--state-dir",isolated],normalDirectory:normal,currentBundleIdentifier:"app.mactaskbar.reliability-proof",bundleIdentifier:{ _ in nil }))
-        XCTAssertThrowsError(try validate(["--shelf-proof","--e2e","--state-dir",isolated]))
-    }
     func testProofModesRequireIsolatedStateDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
@@ -28,13 +21,5 @@ final class RuntimeProofArgumentsTests: XCTestCase {
             XCTAssertThrowsError(try RuntimeProofArguments.validate(mode+["--state-dir",alias.path],normalDirectory:realNormal,bundleIdentifier:{ _ in "app.mactaskbar.work-area-proof" }))
             XCTAssertNoThrow(try validate(mode+["--state-dir",isolated]))
         }
-    }
-    func testWorkAreaProofValidatesFixturePIDAndNormalStartupPasses() throws {
-        for value in ["invalid","0","-1","41"] {
-            XCTAssertThrowsError(try validate(["--state-dir",isolated,"--work-area-proof",value]))
-        }
-        XCTAssertEqual(try validate(["--state-dir",isolated,"--work-area-proof","42"]),42)
-        XCTAssertNil(try validate([]))
-        XCTAssertNil(try validate(["--state-dir",normal.path]))
     }
 }

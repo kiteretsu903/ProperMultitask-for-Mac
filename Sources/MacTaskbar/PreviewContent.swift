@@ -55,10 +55,6 @@ struct PreviewCardGeometry {
         guard let image = imageScreenRect else { return nil }
         return CGRect(x:image.minX-geometry.image.minX,y:image.minY-geometry.image.minY,width:geometry.size.width,height:geometry.size.height)
     }
-    var intersectsViewport: Bool {
-        guard let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
-        return frame.intersects(viewport)
-    }
     func selectionContains(_ point: CGPoint) -> Bool {
         guard let view = selectionInput, let window = view.window, window.isVisible,
               let viewport = container?.viewportScreenRect, viewport.contains(point) else { return false }
@@ -95,7 +91,6 @@ struct PreviewCardGeometry {
         perform?(kind)
     }
     func retire() { active = false; pointerHovered = false; focusedActions.removeAll(); actionsPresented = false; selectionInput?.cancelPress() }
-    func scrollToVisible() { container?.scrollTo(identity) }
     func updateWindowState(_ window: TrackedWindow) { windowState = window }
     func applyStyle(_ value: TaskbarStyle) { if style != value { style = value } }
     init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat) {

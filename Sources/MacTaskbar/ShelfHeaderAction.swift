@@ -157,8 +157,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var faceFrame: CGRect { bounds }
     var outline: CGPath { CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil) }
-    var retainedGlyphOverlay: NSView? { glyphOverlay }
-    var hoverOverlayOpacity: Float { hoverLayer.opacity }
     var action: (() -> Void)?
     var enabled: Bool {
         get { state.presentation.enabled }

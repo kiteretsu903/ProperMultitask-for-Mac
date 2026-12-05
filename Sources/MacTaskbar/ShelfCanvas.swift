@@ -567,10 +567,7 @@ final class ShelfTile: NSView {
     var rootPositions: [String:ShelfGrid.Position] = [:]
     var dragGrabOffset: NSPoint?
     private(set) var spatialPlan: [ShelfGrid.Position]?
-    private var spatialSource: Int?
     private var dragEdge = ShelfDragEdge()
-    private var previewKey: [ShelfGrid.Position]?
-    private var previewDestination: ShelfGrid.Position?
     let contextMenuPresenter = AppContextMenuPresenter()
     var contextMenuForItem: ((String) -> AppMenu)?
     var renameFolder: (() -> Void)?
@@ -1012,10 +1009,6 @@ final class ShelfTile: NSView {
         pageLayout = layout; content = replacement; scroll.documentView = replacement
         replacement.present(items)
         if focused { window?.makeFirstResponder(replacement) }
-    }
-    func updateArtwork(_ values: [ShelfTileContent]) {
-        guard values.map(\.id) == items.map(\.id) else { return }
-        applyArtwork(Dictionary(uniqueKeysWithValues: values.indices.map { ($0,values[$0].artwork) }))
     }
     func applyArtwork(_ updates: [Int:[CGImage]]) {
         guard !updates.isEmpty else { return }
@@ -1558,35 +1551,6 @@ final class ShelfTile: NSView {
         }
         return .move
     }
-    func spatialDestination(source: Int, point: NSPoint) -> ShelfGrid.Position {
-        rootDestination(point:point,footprint:pageLayout.geometry.grid.placements[source].footprint)
-    }
-    private func rootDestination(point: NSPoint, footprint: ShelfGrid.Footprint) -> ShelfGrid.Position {
-        let cell = NSSize(width: pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height: pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
-        let grab = dragGrabOffset ?? NSPoint(x:cell.width*CGFloat(footprint.columns)/2,y:cell.height*CGFloat(footprint.rows)/2)
-        let x = Int(((point.x-CGFloat(targetPage)*pageLayout.geometry.width-pageLayout.geometry.horizontalInset-grab.x)/cell.width).rounded())
-        let y = Int(((point.y-grab.y)/cell.height).rounded())
-        return ShelfGrid.Position(page:targetPage,column:max(0,min(pageLayout.geometry.columns-footprint.columns,x)),row:max(0,min(pageLayout.geometry.rows-footprint.rows,y)))
-    }
-    @discardableResult func updateSpatialDrop(_ source: Int, point: NSPoint, preview: Bool = true) -> NSDragOperation {
-        let grid = pageLayout.geometry.grid, destination = spatialDestination(source:source,point:point)
-        if preview, spatialSource == source, previewDestination == destination { return spatialPlan == nil ? [] : .move }
-        let plan = grid.moving(source,to:destination,columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows).map {
-            ShelfGrid(footprints:grid.placements.map(\.footprint),columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows,anchors:$0.map(Optional.some))
-                .fillingGaps(columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
-        }
-        spatialPlan = plan; spatialSource = source; previewKey = plan; previewDestination = destination
-        var offsets: [String:NSPoint] = [:]
-        if preview, let plan {
-            let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
-            for i in items.indices where i != source {
-                let old = grid.placements[i].position, new = plan[i]
-                offsets[items[i].id] = NSPoint(x:CGFloat(new.page-old.page)*pageLayout.geometry.width+CGFloat(new.column-old.column)*cell.width,y:CGFloat(new.row-old.row)*cell.height)
-            }
-        }
-        applyReflow(offsets)
-        return plan == nil ? [] : .move
-    }
     private func previewRootPositions(_ positions: [String:ShelfGrid.Position], source: String) {
         let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
         var offsets: [String:NSPoint] = [:]
@@ -1628,7 +1592,7 @@ final class ShelfTile: NSView {
         tile.setDragConcealed(dragOpacity(for:id) == 0)
     }
     private func clearSpatialPreview() {
-        spatialPlan = nil; spatialSource = nil; previewKey = nil; previewDestination = nil
+        spatialPlan = nil
         dimmedIDs.removeAll()
         dimmedTiles.allObjects.forEach { $0.alphaValue = dragOpacity(for:$0.content?.id ?? "") }; dimmedTiles.removeAllObjects()
         applyReflow([:])

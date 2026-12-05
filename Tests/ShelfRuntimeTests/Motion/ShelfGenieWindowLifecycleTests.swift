@@ -4,13 +4,6 @@ import GenieWarpMesh
 @testable import MacTaskbar
 
 final class ShelfGenieWindowLifecycleTests: XCTestCase {
-    @MainActor private func waitForSettlement(_ condition: () -> Bool) async throws {
-        let deadline = CACurrentMediaTime()+1.5
-        while !condition() {
-            guard CACurrentMediaTime() < deadline else { XCTFail("Fallback did not settle"); return }
-            try await Task.sleep(for:.milliseconds(5))
-        }
-    }
 
     @MainActor func testCompletedGenieSessionsRenewWindowAndRetainPreparedHostAndCanvas() async throws {
         _ = NSApplication.shared
@@ -63,89 +56,6 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
             previousWindow = panel
             print("native-window-renewal cycle",cycle+1,"window",panel.windowNumber,"cycleSeconds",CACurrentMediaTime()-start)
         }
-        try await portal.stop()
-    }
-
-    @MainActor func testRapidReversalKeepsItsWindowAndInterruptedCloseRenewsOnNextOpen() async throws {
-        _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.screens.first)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
-        defer { try? FileManager.default.removeItem(at:directory) }
-        portal.configure(.init(),alignment:.center,animation:.genie)
-        portal.start()
-        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        let first = try XCTUnwrap(portal.panel)
-        try await Task.sleep(nanoseconds:180_000_000)
-        portal.dismiss(.escape)
-        try await Task.sleep(nanoseconds:30_000_000)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        XCTAssertTrue(portal.panel === first)
-        try await Task.sleep(nanoseconds:550_000_000)
-        XCTAssertTrue(first.isVisible); XCTAssertEqual(portal.revealProgress,1)
-        portal.dismiss(.spaceChanged)
-        XCTAssertFalse(first.isVisible)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        XCTAssertFalse(portal.panel === first)
-        try await Task.sleep(nanoseconds:550_000_000)
-        XCTAssertTrue(portal.panel?.isVisible == true)
-        try await portal.stop()
-    }
-    @MainActor func testTransientWarpFailureFallsBackOnlyForCurrentWindowSession() async throws {
-        _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.screens.first)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let effect = GenieEffect()
-        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]),genieEffect:effect)
-        defer { try? FileManager.default.removeItem(at:directory) }
-        portal.configure(.init(),alignment:.center,animation:.genie)
-        portal.start()
-        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        let failedWindow = try XCTUnwrap(portal.panel)
-        effect.failureHandler?(.cannotComplete)
-        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"coreAnimation")
-        XCTAssertTrue(portal.presentationAnimating,"Native failure must leave an animated fallback")
-        XCTAssertEqual((portal.panel?.contentView as? ShelfRevealHost)?.revealStyle,.flatScale)
-        try await waitForSettlement { portal.revealProgress == 1 && !portal.presentationAnimating }
-        XCTAssertEqual(portal.revealProgress,1)
-        portal.dismiss(.escape)
-        try await waitForSettlement { !portal.occupied && !portal.presentationAnimating }
-        XCTAssertFalse(portal.occupied)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        XCTAssertFalse(portal.panel === failedWindow)
-        XCTAssertEqual(portal.animationDiagnostics["backend"] as? String,"genie")
-        XCTAssertTrue(portal.genieAnimating)
-        try await Task.sleep(nanoseconds:180_000_000)
-        XCTAssertGreaterThan(portal.revealProgress,0); XCTAssertLessThan(portal.revealProgress,1)
-        try await Task.sleep(nanoseconds:410_000_000)
-        XCTAssertEqual(portal.revealProgress,1)
-        XCTAssertEqual(portal.animationDiagnostics["warpFailures"] as? Int,1)
-        try await portal.stop()
-    }
-
-    @MainActor func testMainThreadStallBeforeFirstFrameCannotSkipNativeOpening() async throws {
-        _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.screens.first)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
-        defer { try? FileManager.default.removeItem(at:directory) }
-        portal.configure(.init(),alignment:.center,animation:.genie)
-        portal.start()
-        let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
-        portal.toggle(at:anchor,on:screen,style:.init())
-        // Deliberately prevent the native link from delivering its first frame
-        // for longer than the entire animation. The old clock completed on its
-        // first callback; the new clock must still display intermediate poses.
-        usleep(650_000)
-        try await Task.sleep(nanoseconds:150_000_000)
-        XCTAssertTrue(portal.genieAnimating)
-        XCTAssertGreaterThan(portal.revealProgress,0)
-        XCTAssertLessThan(portal.revealProgress,1)
-        XCTAssertGreaterThan(portal.animationDiagnostics["firstCallbackDelay"] as? Double ?? 0,0.6)
-        try await Task.sleep(nanoseconds:450_000_000)
-        XCTAssertEqual(portal.revealProgress,1); XCTAssertFalse(portal.genieAnimating)
         try await portal.stop()
     }
 

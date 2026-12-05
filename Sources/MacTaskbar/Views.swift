@@ -46,9 +46,6 @@ final class TaskButton: NSView, NSDraggingSource {
         return width
     }
     var selected = false
-    func setSelectionFeedback(_ value: Bool) {
-        setWindowStateFeedback(selected: value,windowInactive: windowInactive)
-    }
     func setWindowStateFeedback(selected: Bool,windowInactive: Bool) {
         guard self.selected != selected || self.windowInactive != windowInactive else { return }
         self.selected = selected; self.windowInactive = windowInactive
@@ -90,7 +87,6 @@ final class TaskButton: NSView, NSDraggingSource {
         needsDisplay = true
     }
     var controlPresentation: TaskbarControlPresentation? { controlSurface?.presentation }
-    var controlRenderer: ControlSurface? { controlSurface }
     var iconRect: NSRect? {
         guard let geometry = controlSurface?.presentation?.geometry, let window else { return nil }
         return window.convertToScreen(convert(geometry.icon,to:nil))

@@ -104,5 +104,4 @@ public struct ShelfIntent: Equatable, Sendable {
     }
     public mutating func back() { cancelPointer(); folder = nil; page = rootPage; target = page; offset = Double(page); focus = rootFocus }
     public mutating func beginLaunch() -> UUID? { guard wantsVisible, launch == nil else { return nil }; let id = UUID(); launch = id; return id }
-    public mutating func finishLaunch(_ id: UUID) -> Bool { guard launch == id, wantsVisible else { return false }; launch = nil; return true }
 }

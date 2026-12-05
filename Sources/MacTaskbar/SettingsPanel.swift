@@ -106,18 +106,11 @@ struct ShelfCategoryManagerData {
         return .init(applications:applications,layout:layout ?? .baseline(ShelfLibrary.categoryApplications(applications)),
                      hiddenApplications:controller?.shelf.categorySnapshot.state.hiddenApplications ?? [])
     }
-    func categoryGroupName(for app: String) -> String? {
-        guard let layout = categoryManagerLayout, let id = layout.assignments[app] else { return nil }
-        return layout.groups.first { $0.id == id }?.name
-    }
     var categoryStatus: String? {
         guard let shelf = controller?.shelf else { return nil }
         if let error = shelf.categoryError { return error }
         if shelf.categoryBusy { return "Saving groups…" }
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
-    }
-    func categoryApps(in group: String) -> [ShelfApplication] {
-        categoryManagerData.members[group] ?? []
     }
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
         guard let shelf = controller?.shelf, shelf.categoryControlsReady else { completion?(false); return }

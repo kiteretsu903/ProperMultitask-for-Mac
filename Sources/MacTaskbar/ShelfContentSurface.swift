@@ -585,11 +585,7 @@ private struct ShelfScenePath: Shape {
     override var isFlipped: Bool { true }
     var preparedTiles: [ShelfTile] { indexedTiles.keys.sorted().compactMap { indexedTiles[$0] } }
     var preparedIndices: [Int] { indexedTiles.keys.sorted() }
-    var hostingViewCount: Int { pages.count*3 }
     var hostingViewIdentities: [ObjectIdentifier] { pages.keys.sorted().flatMap { index in [ObjectIdentifier(pages[index]!.optical),ObjectIdentifier(pages[index]!.foreground),ObjectIdentifier(pages[index]!.badges)] } }
-    var itemCount: Int { values.count }
-    var borrowedOpticalPageCount: Int { pages.values.filter { $0.state.opticsBorrowed }.count }
-    func pageUsesLargeGlassContainer(page index: Int = 0) -> Bool { pages[index]?.state.largeContainer ?? false }
     init(layout:ShelfPageLayout) {
         self.pageLayout = layout
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false

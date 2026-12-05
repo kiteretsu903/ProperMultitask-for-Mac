@@ -109,8 +109,6 @@ import SwiftUI
             if newValue.isEmpty { clearHoverChanged() }
         }
     }
-    var searchHoverOpacity: Float { searchHoverLayer.opacity }
-    var clearHoverOpacity: Float { clearHoverLayer.opacity }
     var clearButtonFrame: CGRect {
         guard !state.text.isEmpty, bounds.width >= 30, bounds.height >= 24 else { return .zero }
         return CGRect(x:bounds.width-30,y:(bounds.height-24)/2,width:24,height:24)

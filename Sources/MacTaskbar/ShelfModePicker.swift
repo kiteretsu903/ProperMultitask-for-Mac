@@ -189,15 +189,6 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     var changed: ((ShelfBrowseMode) -> Void)?
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var motionPlate: Bool { usesLiquidGlass ? glassMotionPlate : selectionOptics.motionPlate }
-    var selectedPillOutline: CGPath {
-        let face = frame(for:mode)
-        return CGPath(roundedRect:face,cornerWidth:face.height/2,cornerHeight:face.height/2,transform:nil)
-    }
-    var retainedGlassForeground: NSView { foreground }
-    var retainedGlassShadowHost: NSView { shadowHost }
-    var retainedGlassMotionOverlay: NSView? { motionOverlay }
-    var retainedGlassLabelsOverlay: NSView? { labelsOverlay }
-    var hoverLayerOpacity: Float { indicatorView.hoverLayer.opacity }
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {
             guard oldValue != renderingMode else { return }

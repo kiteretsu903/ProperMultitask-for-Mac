@@ -139,10 +139,6 @@ struct ShelfGesturePlayback {
     static let maximumMonotonicEntryRate = maximumReleaseRate
     static let fastestFullTrackingDuration = ShelfGestureTiming.fullTravelReference
     static let maximumTrackingRate = 1/fastestFullTrackingDuration
-    // The dynamics above use canonical animation seconds. These ceilings use
-    // real seconds, matching the velocity exposed to Portal and takeovers.
-    static let maximumDisplayedTrackingRate = maximumTrackingRate*ShelfGestureTiming.animationSpeed
-    static let maximumDisplayedReleaseRate = maximumReleaseRate*ShelfGestureTiming.animationSpeed
     private(set) var visibility: Double
     private(set) var progress: Double
     private(set) var velocity: Double

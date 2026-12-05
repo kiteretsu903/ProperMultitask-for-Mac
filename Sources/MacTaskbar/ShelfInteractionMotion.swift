@@ -37,7 +37,6 @@ import SwiftUI
     private(set) var plateOutline = CGPath(rect:.zero,transform:nil)
     private(set) var plateFillColor = NSColor.clear.cgColor
     private(set) var plateStrokeColor = NSColor.clear.cgColor
-    var normalPlateVisible: Bool { face.map { $0.plateVisible && !$0.glass } ?? false }
     static let previewDuration: Double = 0.30
     func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
     func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }

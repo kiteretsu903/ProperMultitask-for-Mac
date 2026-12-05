@@ -106,10 +106,6 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
         if fallbackSettings?.token != token { fallbackSettings=(token,ShelfGestureSystemSettings.read()) }
         return fallbackSettings?.value.allowsRawFallback(direction) == true
     }
-    static func systemGestureExplicitlyDisabled(_ value: Any?) -> Bool {
-        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
-        return !value.boolValue
-    }
     var decisionChanged: ((ShelfPinchCapture.Decision,UInt) -> Void)?
     func owns(_ token: UInt) -> Bool { ownedToken == token }
     private let source: any ShelfTrackpadInputProviding

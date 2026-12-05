@@ -37,17 +37,6 @@ private final class ShelfGeniePlane: NSView {
     private var restoreMainOptics: (() -> Void)?
     private var controlsPrepared = false
     var nativeBackdrop: NSView? { mainPlate?.view }
-    /// The rendered contour's bounds, independent of its native carrier.
-    var nativeBackdropMaterialFrame: CGRect? {
-        guard #available(macOS 26.0,*), let plate = mainPlate?.view,
-              let native = plate.subviews.first as? NSHostingView<ShelfGlassMaterial> else { return nil }
-        let base = plate.convert(native.rootView.state.path.boundingRect,to:self)
-        guard !gestureBackdropPose.isIdentity else { return base }
-        let t = CGAffineTransform(translationX:-mainBodyOrigin.x,y:-mainBodyOrigin.y)
-            .concatenating(gestureBackdropPose)
-            .concatenating(CGAffineTransform(translationX:mainBodyOrigin.x,y:mainBodyOrigin.y))
-        return base.applying(t)
-    }
     private var mainBodyOrigin = CGPoint.zero
     private var mainBodySize = CGSize.zero
     private var gestureBackdropPose = CGAffineTransform.identity

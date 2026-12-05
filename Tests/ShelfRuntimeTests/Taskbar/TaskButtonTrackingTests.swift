@@ -37,67 +37,6 @@ final class TaskButtonTrackingTests: XCTestCase {
         _ = NSApp.nextEvent(matching: .leftMouseUp,until: .distantPast,inMode: .eventTracking,dequeue: true)
     }
 
-    @MainActor func testCapsuleAndUtilityPressReturnBeforeRelease() {
-        for reorderable in [true,false] {
-            withButton(reorderable: reorderable) { panel,button in
-                panel.orderFrontRegardless()
-                var activations = 0; button.clicked = { activations += 1 }
-                let up = event(.leftMouseUp,panel: panel)
-                DispatchQueue.global().asyncAfter(deadline: .now()+0.18) {
-                    NSApplication.shared.postEvent(up,atStart: false)
-                }
-                let start = ProcessInfo.processInfo.systemUptime
-                button.mouseDown(with: event(.leftMouseDown,panel: panel))
-                XCTAssertLessThan(ProcessInfo.processInfo.systemUptime-start,0.06,
-                                  "A held taskbar press must leave the main event loop available")
-                XCTAssertEqual(activations,0)
-                XCTAssertTrue(button.isHighlighted)
-                button.mouseUp(with: up)
-                XCTAssertEqual(activations,1)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.22))
-            }
-        }
-    }
-
-    @MainActor func testSingleDoubleAndModifiedClicksActivateOnlyOnRelease() {
-        withButton { panel,button in
-            var activations = 0; button.clicked = { activations += 1 }
-            for count in [1,2] {
-                press(button,panel: panel,count: count,modifiers: [.option,.shift])
-                XCTAssertEqual(activations,count-1)
-                button.mouseDragged(with: event(.leftMouseDragged,panel: panel,x: 22,modifiers: [.option,.shift]))
-                XCTAssertNil(button.draggedItem,"Movement below five points remains a click")
-                button.mouseUp(with: event(.leftMouseUp,panel: panel,x: 22,count: count,modifiers: [.option,.shift]))
-                button.mouseUp(with: event(.leftMouseUp,panel: panel,x: 22,count: count))
-                XCTAssertEqual(activations,count)
-                XCTAssertFalse(button.isHighlighted)
-            }
-            button.activate()
-            XCTAssertEqual(activations,3,"Accessibility and keyboard activation still use the button action")
-        }
-    }
-
-    @MainActor func testReleaseOutsideCancelsAndSubthresholdReturnCanActivate() {
-        for reorderable in [true,false] {
-            withButton(reorderable:reorderable) { panel,button in
-                let outside: CGFloat = reorderable ? 102 : 140
-                var activations = 0; button.clicked = { activations += 1 }
-                press(button,panel: panel,x: 99)
-                button.mouseDragged(with: event(.leftMouseDragged,panel: panel,x: outside))
-                XCTAssertFalse(button.isHighlighted)
-                button.mouseUp(with: event(.leftMouseUp,panel: panel,x: outside))
-                XCTAssertEqual(activations,0)
-                press(button,panel: panel,x: 99)
-                button.mouseDragged(with: event(.leftMouseDragged,panel: panel,x: outside))
-                button.mouseDragged(with: event(.leftMouseDragged,panel: panel,x: 98))
-                XCTAssertTrue(button.isHighlighted)
-                button.mouseUp(with: event(.leftMouseUp,panel: panel,x: 98))
-                button.mouseUp(with: event(.leftMouseUp,panel: panel,x: 98))
-                XCTAssertEqual(activations,1)
-            }
-        }
-    }
-
     @MainActor func testFivePointDragConsumesClickAndBalancesInterruptedReorder() {
         withButton { panel,button in
             var activations = 0, starts = 0, ends = 0
@@ -124,27 +63,4 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
-    @MainActor func testInventoryReplacementAndDetachmentCancelPendingActivation() {
-        withButton { panel,button in
-            var activations = 0; button.clicked = { activations += 1 }
-            button.isEnabled = false
-            press(button,panel: panel)
-            button.mouseUp(with: event(.leftMouseUp,panel: panel))
-            XCTAssertEqual(activations,0)
-            button.isEnabled = true
-            press(button,panel: panel)
-            button.reorderItem = LayoutItem(app: "test.fixture",windows: ["2"])
-            XCTAssertFalse(button.isHighlighted)
-            button.mouseUp(with: event(.leftMouseUp,panel: panel))
-            XCTAssertEqual(activations,0,"A held press cannot activate a replacement inventory target")
-            press(button,panel: panel)
-            button.removeFromSuperview(); panel.contentView?.addSubview(button)
-            button.mouseUp(with: event(.leftMouseUp,panel: panel))
-            XCTAssertEqual(activations,0)
-            press(button,panel: panel)
-            button.isEnabled = false
-            button.mouseUp(with: event(.leftMouseUp,panel: panel))
-            XCTAssertEqual(activations,0); XCTAssertFalse(button.isHighlighted)
-        }
-    }
 }

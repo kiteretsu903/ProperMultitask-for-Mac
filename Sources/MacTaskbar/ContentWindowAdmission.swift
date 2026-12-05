@@ -52,7 +52,6 @@ struct ContentWindowAdmission {
         return true
     }
     func isCurrent(_ id: WindowIdentity, token: UUID) -> Bool { pending[id]?.request == token }
-    func needsEarlyRetry(_ id: WindowIdentity) -> Bool { pending[id].map { $0.clear && $0.clearReads < 10 } ?? false }
     func retryAt(_ id: WindowIdentity) -> Double? { pending[id].flatMap { $0.request == nil ? $0.nextAttempt : nil } }
     mutating func invalidate(_ id: WindowIdentity) {
         excluded.insert(id); admitted.remove(id); pending[id] = nil

@@ -237,9 +237,6 @@ enum ShelfReveal {
         if draw { CATransaction.flush(); window?.displayIfNeeded() }
     }
     var gestureBackdropPose: ((CGAffineTransform) -> Void)?
-    func setGestureVisibility(_ value: Double, overpull: Double = 0) {
-        setGesturePose(progress:((0.92+0.08*min(1,max(0,value)))*(1+overpull)-0.92)/0.08,alpha:value)
-    }
     func setGesturePose(progress: Double, alpha: Double) {
         guard let reduced = gestureReducedMotion else { return }
         if !reduced {
