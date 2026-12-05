@@ -164,9 +164,9 @@ private struct ShelfLiftOutline: Shape {
 }
 
 /// Live Liquid Glass drag carrier for folders on macOS 26+.
-/// Separates translation (outer view) from grab-anchored scaling (inner view)
-/// so pointer tracking never interrupts lift-up scaling and AppKit never resets
-/// layer position or anchorPoint during display.
+/// Tracks pointer translation via `frame.origin` so AppKit view-layer geometry
+/// sync can never snap the carrier back to `(0, 0)`, while keeping grab-anchored
+/// scaling on an inner view so pointer moves never interrupt lift-up scaling.
 @MainActor final class ShelfGlassLiftView: NSView {
     static let shadowInset: CGFloat = 28
     private let scaleView = ShelfDragOverlay()
@@ -175,19 +175,21 @@ private struct ShelfLiftOutline: Shape {
     private let artworkView = ShelfDragOverlay()
     private let grabLocal: CGPoint
     let cardSize: CGSize
+    private var targetScale = CGSize(width:1,height:1)
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    init(size: CGSize, cornerReferenceSize: CGFloat, anchorPoint: CGPoint, artwork: CGImage?, scale: CGFloat) {
+    init(size: CGSize, cornerReferenceSize: CGFloat, anchorPoint: CGPoint, pointer: NSPoint, artwork: CGImage?, scale: CGFloat) {
         cardSize = size
         grabLocal = CGPoint(x:anchorPoint.x*size.width,y:anchorPoint.y*size.height)
+        let initialOrigin = CGPoint(x:pointer.x-grabLocal.x,y:pointer.y-grabLocal.y)
         let outline = Path(TemplateCapsule.path(in:CGRect(origin:.zero,size:size),cornerReferenceSize:cornerReferenceSize))
         let shadow = NSHostingView(rootView:ShelfGlassLiftShadowContent(outline:outline,size:size,inset:Self.shadowInset))
         let glass = NSHostingView(rootView:ShelfGlassLiftPlateContent(outline:outline,size:size))
         shadowHost = shadow
         glassHost = glass
-        super.init(frame:CGRect(origin:.zero,size:size))
+        super.init(frame:CGRect(origin:initialOrigin,size:size))
         wantsLayer = true; clipsToBounds = false
         setAccessibilityElement(false); setAccessibilityHidden(true)
 
@@ -198,7 +200,7 @@ private struct ShelfLiftOutline: Shape {
         shadow.sizingOptions = []; shadow.wantsLayer = true; shadow.clipsToBounds = false
         shadow.frame = CGRect(x:-Self.shadowInset,y:-Self.shadowInset,
                               width:size.width+Self.shadowInset*2,height:size.height+Self.shadowInset*2)
-        shadow.layer?.opacity = 0
+        shadow.alphaValue = 0
         shadow.setAccessibilityElement(false); shadow.setAccessibilityHidden(true)
 
         glass.sizingOptions = []; glass.wantsLayer = true; glass.clipsToBounds = false
@@ -219,8 +221,18 @@ private struct ShelfLiftOutline: Shape {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private func translationTransform(for pointer: NSPoint) -> NSValue {
-        NSValue(caTransform3D:CATransform3DMakeTranslation(pointer.x-grabLocal.x,pointer.y-grabLocal.y,0))
+    override func layout() {
+        super.layout()
+        let desired = scaleTransform(x:targetScale.width,y:targetScale.height).caTransform3DValue
+        if let scaleLayer = scaleView.layer, !CATransform3DEqualToTransform(scaleLayer.transform,desired) {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            scaleLayer.transform = desired
+            CATransaction.commit()
+        }
+    }
+
+    private func origin(for pointer: NSPoint) -> CGPoint {
+        CGPoint(x:pointer.x-grabLocal.x,y:pointer.y-grabLocal.y)
     }
 
     private func scaleTransform(x sx: CGFloat, y sy: CGFloat) -> NSValue {
@@ -230,43 +242,71 @@ private struct ShelfLiftOutline: Shape {
         return NSValue(caTransform3D:CATransform3DConcat(CATransform3DConcat(toOrigin,scaled),back))
     }
 
+    private func animateShadowOpacity(to target: CGFloat, duration: Double) {
+        let old = shadowHost.layer?.presentation()?.opacity ?? Float(shadowHost.alphaValue)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        shadowHost.alphaValue = target
+        CATransaction.commit()
+        guard let shadowLayer = shadowHost.layer else { return }
+        let fade = CABasicAnimation(keyPath:"opacity")
+        fade.fromValue = old; fade.toValue = Float(target)
+        fade.duration = ShelfInteractionMotion.reduced ? 0.10 : duration
+        fade.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        shadowLayer.add(fade,forKey:"shelf-opacity")
+    }
+
     func prepare(at pointer: NSPoint, initialScale: CGFloat) {
-        layoutSubtreeIfNeeded()
+        targetScale = CGSize(width:initialScale,height:initialScale)
+        let targetOrigin = origin(for:pointer)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer?.removeAllAnimations()
         scaleView.layer?.removeAllAnimations()
         shadowHost.layer?.removeAllAnimations()
-        layer?.opacity = 1
-        layer?.transform = translationTransform(for:pointer).caTransform3DValue
+        frame = CGRect(origin:targetOrigin,size:cardSize)
+        alphaValue = 1
+        shadowHost.alphaValue = 0
+        CATransaction.commit()
+        layoutSubtreeIfNeeded()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         scaleView.layer?.transform = scaleTransform(x:initialScale,y:initialScale).caTransform3DValue
-        shadowHost.layer?.opacity = 0
         CATransaction.commit()
     }
 
     func lift(scale: CGFloat, duration: Double) {
+        targetScale = CGSize(width:scale,height:scale)
         if let scaleLayer = scaleView.layer {
             ShelfInteractionMotion.set(scaleLayer,"transform",scaleTransform(x:scale,y:scale),duration:duration)
         }
-        if let shadowLayer = shadowHost.layer {
-            ShelfInteractionMotion.set(shadowLayer,"opacity",Float(1),duration:duration)
-        }
+        animateShadowOpacity(to:1,duration:duration)
     }
 
     func move(to pointer: NSPoint) {
-        guard let layer else { return }
-        ShelfInteractionMotion.set(layer,"transform",translationTransform(for:pointer),animated:false)
+        let targetOrigin = origin(for:pointer)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer?.removeAnimation(forKey:"shelf-position")
+        frame.origin = targetOrigin
+        CATransaction.commit()
     }
 
     func settle(to pointer: NSPoint, scaleX: CGFloat, scaleY: CGFloat, duration: Double) {
-        if let layer {
-            ShelfInteractionMotion.set(layer,"transform",translationTransform(for:pointer),duration:duration)
+        targetScale = CGSize(width:scaleX,height:scaleY)
+        let targetOrigin = origin(for:pointer)
+        let fromPosition = layer?.presentation()?.position ?? frame.origin
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        frame.origin = targetOrigin
+        CATransaction.commit()
+        if let layer, fromPosition != targetOrigin {
+            let move = CABasicAnimation(keyPath:"position")
+            move.fromValue = NSValue(point:fromPosition)
+            move.toValue = NSValue(point:targetOrigin)
+            move.duration = ShelfInteractionMotion.reduced ? 0.10 : duration
+            move.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+            layer.add(move,forKey:"shelf-position")
         }
         if let scaleLayer = scaleView.layer {
             ShelfInteractionMotion.set(scaleLayer,"transform",scaleTransform(x:scaleX,y:scaleY),duration:duration)
         }
-        if let shadowLayer = shadowHost.layer {
-            ShelfInteractionMotion.set(shadowLayer,"opacity",Float(0),duration:duration)
-        }
+        animateShadowOpacity(to:0,duration:duration)
     }
 
     func teardown() {
@@ -1778,7 +1818,7 @@ final class ShelfTile: NSView {
         let liftScale: CGFloat = ShelfInteractionMotion.reduced ? 1 : 1.05
         if useGlassLift {
             let carrier = ShelfGlassLiftView(size:liftStartFrame.size,cornerReferenceSize:tile.folderCornerReferenceSize,
-                                             anchorPoint:liftAnchorPoint,artwork:image,scale:window?.backingScaleFactor ?? 2)
+                                             anchorPoint:liftAnchorPoint,pointer:point,artwork:image,scale:window?.backingScaleFactor ?? 2)
             liftOverlay.addSubview(carrier)
             carrier.prepare(at:point,initialScale:initialScale)
             glassLiftView = carrier

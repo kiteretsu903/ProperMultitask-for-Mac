@@ -54,9 +54,16 @@ import TaskbarCore
         XCTAssertNil(canvas.liftLayer.superlayer,"Glass folder lift must not mount the flat bitmap liftLayer")
         XCTAssertEqual(carrier.cardSize.width,tile.artworkFrame.width,accuracy:0.5)
         XCTAssertEqual(carrier.cardSize.height,tile.artworkFrame.height,accuracy:0.5)
-        let beforeMoveX = try XCTUnwrap(carrier.layer).transform.m41
+        let beforeMove = carrier.frame.origin
         canvas.moveLift(to:NSPoint(x:340,y:260))
-        XCTAssertEqual(try XCTUnwrap(carrier.layer).transform.m41-beforeMoveX,120,accuracy:0.5)
+        XCTAssertEqual(carrier.frame.origin.x-beforeMove.x,120,accuracy:0.5)
+        XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
+        // Canvas layout passes must never reset the carrier back to (0, 0).
+        canvas.needsLayout = true
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(carrier.frame.origin.x-beforeMove.x,120,accuracy:0.5)
+        XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(carrier.layer).transform))
         canvas.finishLiftImmediately()
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertNil(carrier.superview)
