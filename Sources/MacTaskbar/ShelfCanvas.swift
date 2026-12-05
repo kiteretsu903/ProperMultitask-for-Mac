@@ -926,6 +926,8 @@ final class ShelfTile: NSView {
             else { view.subviews.forEach(refreshTiles) }
         }
         refreshTiles(self)
+        content.refreshMotionContainerState()
+        retainedRoot?.content.refreshMotionContainerState()
         materialAppearanceChanged?()
     }
     private(set) var animatingCategoryDensity = false

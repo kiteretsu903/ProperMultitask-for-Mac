@@ -51,6 +51,11 @@ private struct ShelfScalarMotion {
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { value = next }
     }
+    func setArtworkHidden(_ hidden:Bool) {
+        guard value.artworkHidden != hidden else { return }
+        update { $0.artworkHidden = hidden }
+        activityChanged?()
+    }
     func setOffset(_ target:CGSize, animated:Bool, at time:Double = CACurrentMediaTime()) {
         if target == value.offset {
             if !animated, xMotion != nil { xMotion = nil; yMotion = nil; update { $0.revision += 1 }; scheduleCompletion(at:time) }
@@ -174,8 +179,11 @@ private struct ShelfPageOpticalFrame {
     let badgeOptics = ShelfPageOpticsState()
     var opticsBorrowed = false
     @Published var motionActive = false
+    @Published var plateMotionActive = false
     @Published var presentationActive = true
     @Published var genieMotionPlate = false
+    @Published var largeContainer = false
+    @Published var motionPlateRevision: UInt64 = 0
     @Published var macroTime: Double?
     var size = CGSize.zero
     func present(_ values:[Entry],size:CGSize) {
@@ -322,6 +330,7 @@ private struct ShelfScenePath: Shape {
     @ObservedObject var state: ShelfTileFaceState
     @ObservedObject var motion: ShelfTileMotionState
     let time: Double
+    let largeContainer: Bool
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -337,8 +346,8 @@ private struct ShelfScenePath: Shape {
                 content:ShelfGlassMotionSurface(
                     shape:shape,
                     opaque:opaque,
-                    fillWhite:dark ? 0.513 : 0.975,
-                    fillOpacity:dark ? 0.339 : 0.430,
+                    fillWhite:dark ? (largeContainer ? 0.425 : 0.513) : (largeContainer ? 0.995 : 0.975),
+                    fillOpacity:dark ? (largeContainer ? 0.345 : 0.339) : (largeContainer ? 0.465 : 0.430),
                     shapeBounds:art,
                     containerSize:face.size,
                     outerRimTop:dark ? 0.00 : 0.09,
@@ -417,14 +426,84 @@ private struct ShelfScenePath: Shape {
     }
 }
 
+/// Renders page exterior shadows from the tight-bounded union of full-opacity visible
+/// glass plates (matching GlassEffectContainer so neighbor shadows never bleed onto
+/// adjacent cards and sparse pages allocate only their occupied bounds), plus per-plate
+/// opacity-scaled shadows for any plate mid-fade.
+@MainActor private struct ShelfPageMotionShadow: View {
+    private struct ShadowShape: Identifiable {
+        let id: String
+        let outline: Path
+        let bounds: CGRect
+        let alpha: Double
+    }
+    @ObservedObject var state: ShelfPageState
+    let time: Double
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    private func localized(_ path: CGPath, id: String, alpha: Double) -> ShadowShape? {
+        let raw = path.boundingBoxOfPath
+        guard !raw.isNull, !raw.isEmpty else { return nil }
+        let box = raw.integral
+        var local = CGAffineTransform(translationX:-box.minX,y:-box.minY)
+        guard let shifted = path.copy(using:&local) else { return nil }
+        return ShadowShape(id:id,outline:Path(shifted),bounds:box,alpha:alpha)
+    }
+    private var shapes: (union: ShadowShape?, fading: [ShadowShape]) {
+        let union = CGMutablePath()
+        var fading: [ShadowShape] = []
+        for entry in state.entries {
+            let motion = entry.tile.visual.motion
+            guard !motion.value.artworkHidden else { continue }
+            let tileTime = motion.animating ? time : 0
+            let alpha = motion.opacity(at:tileTime)
+            guard alpha > 0 else { continue }
+            guard let local = ShelfOpticalGeometry.plate(state:entry.tile.visual.state,motion:motion,warp:nil,origin:.zero,viewport:nil,time:tileTime) else { continue }
+            var shift = CGAffineTransform(translationX:entry.frame.minX,y:entry.frame.minY)
+            if alpha >= 0.999 {
+                union.addPath(local,transform:shift)
+            } else if let shifted = local.copy(using:&shift), let shape = localized(shifted,id:entry.id,alpha:alpha) {
+                fading.append(shape)
+            }
+        }
+        return (union.isEmpty ? nil : localized(union,id:"union",alpha:1), fading)
+    }
+    var body: some View {
+        let _ = state.motionPlateRevision
+        if !opaque, state.size.width > 0, state.size.height > 0 {
+            let built = shapes
+            let dark = scheme == .dark
+            let large = state.largeContainer
+            let opacity = large ? (dark ? 0.232 : 0.142) : (dark ? 0.055 : 0.048)
+            let radius: CGFloat = large ? 14.5 : 7.5
+            let y: CGFloat = large ? 7.0 : 4.5
+            ZStack(alignment:.topLeading) {
+                if let union = built.union {
+                    ShelfExteriorShadow(shape:ShelfScenePath(outline:union.outline),opacity:opacity,radius:radius,y:y)
+                        .frame(width:union.bounds.width,height:union.bounds.height)
+                        .position(x:union.bounds.midX,y:union.bounds.midY)
+                }
+                ForEach(built.fading) { item in
+                    ShelfExteriorShadow(shape:ShelfScenePath(outline:item.outline),opacity:opacity,radius:radius,y:y)
+                        .frame(width:item.bounds.width,height:item.bounds.height)
+                        .position(x:item.bounds.midX,y:item.bounds.midY)
+                        .opacity(item.alpha)
+                }
+            }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
+        }
+    }
+}
+
 @MainActor private struct ShelfRenderedMotionPlates: View {
     @ObservedObject var state: ShelfPageState
     var body: some View {
-        TimelineView(.animation(paused:!state.presentationActive || !state.motionActive || state.macroTime != nil)) { context in
-            let time = state.macroTime ?? (CACurrentMediaTime()+context.date.timeIntervalSinceNow)
+        TimelineView(.animation(paused:!state.presentationActive || !state.plateMotionActive || state.macroTime != nil)) { context in
+            let time = state.plateMotionActive ? (state.macroTime ?? (CACurrentMediaTime()+context.date.timeIntervalSinceNow)) : 0
             ZStack(alignment:.topLeading) {
+                ShelfPageMotionShadow(state:state,time:time)
                 ForEach(state.entries) { entry in
-                    ShelfSceneMotionTile(state:entry.tile.visual.state,motion:entry.tile.visual.motion,time:entry.tile.visual.motion.animating ? time : 0)
+                    ShelfSceneMotionTile(state:entry.tile.visual.state,motion:entry.tile.visual.motion,
+                                         time:entry.tile.visual.motion.animating ? time : 0,largeContainer:state.largeContainer)
                         .frame(width:entry.frame.width,height:entry.frame.height)
                         .position(x:entry.frame.midX,y:entry.frame.midY)
                 }
@@ -510,6 +589,7 @@ private struct ShelfScenePath: Shape {
     var hostingViewIdentities: [ObjectIdentifier] { pages.keys.sorted().flatMap { index in [ObjectIdentifier(pages[index]!.optical),ObjectIdentifier(pages[index]!.foreground),ObjectIdentifier(pages[index]!.badges)] } }
     var itemCount: Int { values.count }
     var borrowedOpticalPageCount: Int { pages.values.filter { $0.state.opticsBorrowed }.count }
+    func pageUsesLargeGlassContainer(page index: Int = 0) -> Bool { pages[index]?.state.largeContainer ?? false }
     init(layout:ShelfPageLayout) {
         self.pageLayout = layout
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
@@ -552,6 +632,7 @@ private struct ShelfScenePath: Shape {
             if tile.superview !== self { addSubview(tile) }
             indexedTiles[index] = tile
             tile.visual.motion.activityChanged = { [weak self] in self?.refreshMotionActivity() }
+            tile.visual.state.faceChanged = { [weak self] in self?.refreshMotionContainerState() }
             if tile.content != values[index] { tile.configure(values[index],canvas:canvas) }
             tile.chosen = values[index].id == canvas.selected
             tile.setPageAccessible(canvas.content === self && geometry.page(for:index) == canvas.settledPage)
@@ -604,9 +685,22 @@ private struct ShelfScenePath: Shape {
             page.state.present(entries,size:size)
             let active = entries.contains { $0.tile.visual.motion.animating }
             if page.state.motionActive != active { page.state.motionActive = active }
+            let plateActive = entries.contains {
+                let face = $0.tile.visual.state.face
+                return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
+            }
+            if page.state.plateMotionActive != plateActive { page.state.plateMotionActive = plateActive }
             page.optical.layoutSubtreeIfNeeded(); page.foreground.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded()
-            if genieSecondaryPlates { syncMotionPlates(for:page) }
-            else if let plates = page.motionPlates, plates.frame != frame { plates.frame = frame; plates.layoutSubtreeIfNeeded() }
+            if genieSecondaryPlates {
+                syncMotionPlates(for:page)
+            } else {
+                updateLargeContainer(for:page)
+                if let plates = page.motionPlates {
+                    if plates.frame != frame { plates.frame = frame }
+                    bumpMotionPlateRevision(for:page)
+                    plates.layoutSubtreeIfNeeded()
+                }
+            }
         }
     }
     private func pageNeedsMotionPlates(_ page: Page) -> Bool {
@@ -615,11 +709,42 @@ private struct ShelfScenePath: Shape {
             return face?.glass == true && face?.plateVisible == true
         }
     }
+    // GlassEffectContainer promotes all tiles on a page to its large elevation preset
+    // whenever any visible glass tile on that page is larger than 1x1.
+    private func pageHasLargeGlassPlate(_ page: Page) -> Bool {
+        page.state.entries.contains {
+            let face = $0.tile.visual.state.face
+            return face?.glass == true && face?.plateVisible == true && face?.item.size != .small
+        }
+    }
+    private func updateLargeContainer(for page: Page) {
+        let large = pageHasLargeGlassPlate(page)
+        guard page.state.largeContainer != large else { return }
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { page.state.largeContainer = large }
+    }
+    private func bumpMotionPlateRevision(for page: Page) {
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { page.state.motionPlateRevision &+= 1 }
+    }
+    func refreshMotionContainerState() {
+        guard !preparing else { return }
+        for page in pages.values {
+            updateLargeContainer(for:page)
+            if let plates = page.motionPlates {
+                bumpMotionPlateRevision(for:page)
+                plates.layoutSubtreeIfNeeded()
+            }
+        }
+    }
     private func syncMotionPlates(for page: Page) {
+        updateLargeContainer(for:page)
         if pageNeedsMotionPlates(page) {
             let overlay: NSView
-            if let existing = page.motionPlates { overlay = existing }
-            else {
+            if let existing = page.motionPlates {
+                overlay = existing
+                bumpMotionPlateRevision(for:page)
+            } else {
                 let created = ShelfPassiveTileHost(rootView:ShelfRenderedMotionPlates(state:page.state))
                 created.sizingOptions = []; created.wantsLayer = true; created.clipsToBounds = false
                 created.setAccessibilityHidden(true)
@@ -779,9 +904,16 @@ private struct ShelfScenePath: Shape {
         for page in pages.values { page.state.presentationActive = active }
     }
     private func refreshMotionActivity() {
+        guard !preparing else { return }
         for page in pages.values {
             let active = page.state.entries.contains { $0.tile.visual.motion.animating }
             if active != page.state.motionActive { page.state.motionActive = active }
+            let plateActive = page.state.entries.contains {
+                let face = $0.tile.visual.state.face
+                return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
+            }
+            if plateActive != page.state.plateMotionActive { page.state.plateMotionActive = plateActive }
+            if page.motionPlates != nil { bumpMotionPlateRevision(for:page) }
         }
     }
     func freezePresentation() { frozen = true; setAccessibilityHidden(true) }

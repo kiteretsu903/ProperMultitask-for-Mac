@@ -212,6 +212,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
 }
 @MainActor final class ShelfTileFaceState: ObservableObject {
     @Published var face: ShelfTileFace?
+    var faceChanged: (() -> Void)?
     private var sourceOutline: (rect:CGRect,reference:CGFloat,path:CGPath)?
     var opticalOutline: CGPath? {
         guard let face else { return nil }

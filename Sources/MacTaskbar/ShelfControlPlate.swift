@@ -25,7 +25,7 @@ private struct ShelfControlOutline: Shape {
         Group {
             if role == .track {
                 ZStack {
-                    if !opaque {
+                    if !opaque, !value.outline.boundingRect.isEmpty {
                         ShelfExteriorShadow(shape:ShelfControlOutline(path:value.outline),opacity:dark ? 0.25 : 0.14,radius:8,y:3)
                     }
                     ShelfControlOutline(path:value.outline)
@@ -54,12 +54,16 @@ private struct ShelfControlOutline: Shape {
     var body: some View {
         let value = state.presentation
         let dark = colorScheme == .dark
-        ShelfExteriorShadow(
-            shape:ShelfControlOutline(path:value.outline),
-            opacity:dark ? 0.25 : 0.14,
-            radius:8,
-            y:3
-        ).frame(width:value.size.width,height:value.size.height).accessibilityHidden(true)
+        Group {
+            if !value.outline.boundingRect.isEmpty {
+                ShelfExteriorShadow(
+                    shape:ShelfControlOutline(path:value.outline),
+                    opacity:dark ? 0.25 : 0.14,
+                    radius:8,
+                    y:3
+                )
+            }
+        }.frame(width:value.size.width,height:value.size.height).accessibilityHidden(true)
     }
 }
 @MainActor private struct ShelfControlPlateMotionContent: View {
@@ -82,6 +86,9 @@ private struct ShelfControlOutline: Shape {
                 outerRimTop:dark ? 0.00 : 0.10,
                 outerRimSide:dark ? 0.24 : 0.24,
                 outerRimBottom:dark ? 0.00 : 0.12,
+                shadowOpacity:dark ? 0.024 : 0.022,
+                shadowRadius:4.5,
+                shadowY:2.5,
                 bevel:dark
                     ? .init(crestTop: 0.135, crestBottom: 0.145, crestWidth: 1.8, bloomTop: 0.055, bloomBottom: 0.060, bloomDepth: 6.0)
                     : .init(crestTop: 0.38, crestBottom: 0.40, crestWidth: 1.85, bloomTop: 0.120, bloomBottom: 0.130, bloomDepth: 6.0)

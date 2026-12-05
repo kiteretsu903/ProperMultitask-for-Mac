@@ -42,7 +42,7 @@ import SwiftUI
     func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
     func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }
     func setOpacity(_ opacity:Double, animated:Bool = false) { motion.setOpacity(opacity,animated:animated) }
-    func setArtworkHidden(_ hidden:Bool) { motion.update { $0.artworkHidden = hidden } }
+    func setArtworkHidden(_ hidden:Bool) { motion.setArtworkHidden(hidden) }
     func setEditing(_ editing:Bool, animated:Bool = true) { motion.setEditing(editing,animated:animated) }
     func feedback(tile:ShelfTile, animated:Bool = true) { update(tile:tile,animated:animated) }
     private func update(tile:ShelfTile, animated:Bool = true, animateLayout:Bool = false) {
@@ -90,6 +90,7 @@ import SwiftUI
         if animateLayout { transaction.animation = .timingCurve(0.2,0.8,0.2,1,duration:value.reduced ? 0.10 : Self.previewDuration) }
         transaction.disablesAnimations = !animated
         withTransaction(transaction) { state.face = value }
+        state.faceChanged?()
         if animateLayout || changedIdentity {
             retireWork?.cancel(); retireWork = nil
             if !value.retiredPreviews.isEmpty {

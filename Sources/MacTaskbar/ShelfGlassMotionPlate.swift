@@ -8,8 +8,18 @@ struct ShelfExteriorShadow<S: Shape>: View {
     let radius: CGFloat
     let y: CGFloat
 
+    static func padding(opacity: Double, radius: CGFloat, y: CGFloat) -> CGFloat? {
+        guard opacity > 0, opacity.isFinite,
+              radius > 0, radius.isFinite,
+              y.isFinite else {
+            return nil
+        }
+        let pad = ceil(radius * 2 + abs(y))
+        return pad.isFinite ? pad : nil
+    }
+
     var body: some View {
-        if opacity > 0 {
+        if let pad = Self.padding(opacity: opacity, radius: radius, y: y) {
             shape.fill(Color.black)
                 .shadow(color: Color.black.opacity(opacity), radius: radius, y: y)
                 .overlay {
@@ -19,7 +29,9 @@ struct ShelfExteriorShadow<S: Shape>: View {
                         shape.stroke(Color.black, lineWidth: 0.8)
                     }.blendMode(.destinationOut)
                 }
+                .padding(pad)
                 .compositingGroup()
+                .padding(-pad)
         }
     }
 }
@@ -129,8 +141,9 @@ private struct ShelfGlassSoftBevel<S: Shape>: View {
 
 /// Calibrated SDR substitute for native active `.glassEffect(.regular)` inside the
 /// rasterized Genie mesh, matching its luminance, vertical-weighted outer hairline,
-/// soft inner top/bottom glass bloom, and surface-normal specular crest without
-/// duplicating external shadows or introducing blur filters.
+/// soft inner top/bottom glass bloom, surface-normal specular crest, and calibrated
+/// exterior elevation shadow (matching the native Glass drop shadow hidden during
+/// Genie) without duplicating persistent shadows or introducing inner/backdrop blur filters.
 struct ShelfGlassMotionSurface<S: Shape>: View {
     let shape: S
     let opaque: Bool
@@ -141,6 +154,9 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
     var outerRimTop: Double = 0
     var outerRimSide: Double = 0
     var outerRimBottom: Double = 0
+    var shadowOpacity: Double = 0
+    var shadowRadius: CGFloat = 0
+    var shadowY: CGFloat = 0
     var bevel: ShelfGlassBevelProfile = .init(crestTop: 0, crestBottom: 0, crestWidth: 0, bloomTop: 0, bloomBottom: 0, bloomDepth: 0)
 
     var body: some View {
@@ -149,6 +165,15 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
                 .overlay(shape.stroke(Color.primary.opacity(0.18), lineWidth: 0.5))
         } else {
             ZStack {
+                if ShelfGlassVerticalSpan.normalized(shapeBounds: shapeBounds, containerSize: containerSize) != nil,
+                   ShelfExteriorShadow<S>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY) != nil {
+                    ShelfExteriorShadow(
+                        shape: shape,
+                        opacity: shadowOpacity,
+                        radius: shadowRadius,
+                        y: shadowY
+                    )
+                }
                 if outerRimTop > 0 || outerRimSide > 0 || outerRimBottom > 0 {
                     ShelfGlassOuterRim(
                         shape: shape,
@@ -191,6 +216,9 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
             outerRimTop: dark ? 0.00 : 0.10,
             outerRimSide: dark ? 0.28 : 0.28,
             outerRimBottom: dark ? 0.00 : 0.13,
+            shadowOpacity: dark ? 0.024 : 0.022,
+            shadowRadius: 6.5,
+            shadowY: 4.0,
             bevel: bevel
         )
     }

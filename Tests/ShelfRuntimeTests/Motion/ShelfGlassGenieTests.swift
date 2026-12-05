@@ -1047,6 +1047,62 @@ import TaskbarCore
         XCTAssertEqual(opaqueCurve.concealValues.last ?? -1,0,accuracy:0.001)
         XCTAssertGreaterThan(opaqueCurve.concealValues[1],0.98)
         XCTAssertLessThan(opaqueCurve.concealValues[15],0.02,"Reduce Transparency must not dump conceal fade into the final segment")
+
+        // Exterior shadow padding rejects non-positive and non-finite inputs.
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0,radius:8,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:-0.1,radius:8,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:.nan,radius:8,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:.infinity,radius:8,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:0,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:-2,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:.nan,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:.infinity,y:3))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:8,y:.nan))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:8,y:.infinity))
+        XCTAssertNil(ShelfExteriorShadow<Rectangle>.padding(opacity:0.1,radius:.greatestFiniteMagnitude,y:3))
+        XCTAssertEqual(ShelfExteriorShadow<Rectangle>.padding(opacity:0.145,radius:15.5,y:4.5),36)
+        XCTAssertEqual(ShelfExteriorShadow<Rectangle>.padding(opacity:0.048,radius:7.5,y:-4.5),20)
+    }
+
+    func testPageLargeContainerStateTracksVisibleLargeGlassTiles() throws {
+        guard #available(macOS 26.0, *) else {
+            throw XCTSkip("Liquid Glass requires macOS 26")
+        }
+        _ = NSApplication.shared
+        let smallOnly: [ShelfTileContent] = (0..<24).map { index in
+            ShelfTileContent(id:"item:\(index)",name:"Item \(index)",detail:"",folder:index == 2,available:true,artwork:[])
+        }
+        let mixed: [ShelfTileContent] = (0..<24).map { index in
+            ShelfTileContent(id:"item:\(index)",name:"Item \(index)",detail:"",folder:index == 2 || index == 3,available:true,artwork:[],size:index == 3 ? .four : .small)
+        }
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+
+        canvas.project(smallOnly,scope:nil,title:"",searching:false,selection:nil)
+        XCTAssertFalse(canvas.content.pageUsesLargeGlassContainer(page:0),"Small-only Liquid Glass page must use small container preset")
+
+        canvas.project(mixed,scope:nil,title:"",searching:false,selection:nil)
+        XCTAssertTrue(canvas.content.pageUsesLargeGlassContainer(page:0),"Any visible >1x1 Liquid Glass folder promotes the page container preset")
+
+        // Style changes without re-projecting must refresh page largeContainer state.
+        canvas.style(.init(renderingMode:.normal),appearance:.dark)
+        XCTAssertFalse(canvas.content.pageUsesLargeGlassContainer(page:0),"Normal mode tiles have glass == false")
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        XCTAssertTrue(canvas.content.pageUsesLargeGlassContainer(page:0),"Returning to Liquid Glass restores large container preset")
+
+        canvas.project(smallOnly,scope:nil,title:"",searching:false,selection:nil)
+        XCTAssertFalse(canvas.content.pageUsesLargeGlassContainer(page:0),"Projecting back to small-only clears large container preset")
+
+        // Container promotion is scoped per page (matching per-page GlassEffectContainer).
+        let multiPage: [ShelfTileContent] = (0..<60).map { index in
+            ShelfTileContent(id:"mp:\(index)",name:"Item \(index)",detail:"",folder:index == 2 || index == 50,available:true,artwork:[],size:index == 50 ? .four : .small)
+        }
+        canvas.project(multiPage,scope:nil,title:"",searching:false,selection:nil)
+        let largePage = canvas.pageLayout.geometry.page(for:50)
+        XCTAssertGreaterThan(largePage,0)
+        XCTAssertFalse(canvas.content.pageUsesLargeGlassContainer(page:0),"Small-only page 0 stays unpromoted even when a later page has a large folder")
+        canvas.setOffset(Double(largePage))
+        XCTAssertTrue(canvas.content.pageUsesLargeGlassContainer(page:largePage),"Page containing a large folder uses large container preset")
     }
 
     func testOptInSecondaryMotionPlatesMatchSettledNativeGlass() async throws {
@@ -1068,8 +1124,17 @@ import TaskbarCore
             NSWorkspace.shared.icon(forFile:"/System/Applications/\($0).app").cgImage(forProposedRect:nil,context:nil,hints:nil)
         }
         XCTAssertFalse(arts.isEmpty)
-        let items: [ShelfTileContent] = (0..<24).map { index in
-            if index == 2 || index == 3 {
+        let mixedItems: [ShelfTileContent] = (0..<24).map { index in
+            if index == 2 {
+                return ShelfTileContent(id:"folder:\(index)",name:"Folder \(index)",detail:"",folder:true,available:true,artwork:[arts[0],arts[1 % arts.count]])
+            }
+            if index == 3 {
+                return ShelfTileContent(id:"folder:\(index)",name:"Folder \(index)",detail:"",folder:true,available:true,artwork:[arts[0],arts[1 % arts.count],arts[2 % arts.count],arts[3 % arts.count]],size:.four)
+            }
+            return ShelfTileContent(id:"app:\(index)",name:appNames[index % appNames.count],detail:"",folder:false,available:true,artwork:[arts[index % arts.count]])
+        }
+        let smallOnlyItems: [ShelfTileContent] = (0..<24).map { index in
+            if index == 2 {
                 return ShelfTileContent(id:"folder:\(index)",name:"Folder \(index)",detail:"",folder:true,available:true,artwork:[arts[0],arts[1 % arts.count]])
             }
             return ShelfTileContent(id:"app:\(index)",name:appNames[index % appNames.count],detail:"",folder:false,available:true,artwork:[arts[index % arts.count]])
@@ -1234,6 +1299,45 @@ import TaskbarCore
         }
 
         var report: [[String:Any]] = []
+        func verifyROIs(_ rois: [(String,CGPath)], appearance: ShelfAppearance, backdropName: String, tag: String, lumaA: [Double], lumaB: [Double], w: Int, h: Int) {
+            let matched = appearance.rawValue == backdropName
+            let interiorLimit = backdropName == "mid" ? 5.0 : 3.0
+            let exteriorLimit = backdropName == "mid" ? 2.0 : 1.5
+            for (name, path) in rois {
+                let measured = measureROI(outline:path,a:lumaA,b:lumaB,w:w,h:h)
+                // Light active Search edge needs W ≈ 267 > 255 (SDR white headroom ceiling), so Search Light allows 5.0 matched.
+                let edgeLimit = (appearance == .light && name == "search" && backdropName != "mid") ? 5.0 : (matched ? 3.5 : 5.0)
+                for band in ["interior","edge","exterior"] {
+                    let s = measured.bands[band]!
+                    let labelRoi = name.padding(toLength:12,withPad:" ",startingAt:0)
+                    let labelBand = band.padding(toLength:8,withPad:" ",startingAt:0)
+                    let aStr = String(Double((s.meanA * 100).rounded()) / 100)
+                    let bStr = String(Double((s.meanB * 100).rounded()) / 100)
+                    let meanStr = (s.mean >= 0 ? "+" : "") + String(Double((s.mean * 100).rounded()) / 100)
+                    let p95Str = String(Double((s.p95 * 100).rounded()) / 100)
+                    print("\(labelRoi) | \(labelBand) | A=\(aStr) B=\(bStr) | mean=\(meanStr) | p95=\(p95Str) | n=\(s.count)")
+                    report.append(["appearance":appearance.rawValue,"backdrop":backdropName,"roi":name,"band":band,"meanA":s.meanA,"meanB":s.meanB,"mean":s.mean,"p95":s.p95,"count":s.count])
+                    switch band {
+                    case "interior":
+                        XCTAssertLessThanOrEqual(abs(s.mean),interiorLimit,"\(tag) \(name) interior mean")
+                        XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) interior p95")
+                    case "edge":
+                        XCTAssertLessThanOrEqual(abs(s.mean),edgeLimit,"\(tag) \(name) edge mean")
+                    case "exterior":
+                        XCTAssertLessThanOrEqual(abs(s.mean),exteriorLimit,"\(tag) \(name) exterior mean")
+                        XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) exterior p95")
+                    default: break
+                    }
+                }
+                let sectorSummary = measured.sectors.map { sec, meanA, meanD in
+                    let aStr = String(Double((meanA * 10).rounded()) / 10)
+                    let dStr = (meanD >= 0 ? "+" : "") + String(Double((meanD * 10).rounded()) / 10)
+                    return "\(sec)=\(aStr)(\(dStr))"
+                }.joined(separator:" ")
+                print("  sectors: \(sectorSummary)")
+            }
+        }
+
         for appearance in [ShelfAppearance.light,.dark] {
             for backdropName in ["light","dark","mid"] {
                 bgView.mode = backdropName
@@ -1242,7 +1346,8 @@ import TaskbarCore
 
                 let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
                 canvas.style(.init(renderingMode:.liquidGlass),appearance:appearance)
-                canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
+                canvas.project(mixedItems,scope:nil,title:"",searching:false,selection:nil)
+                XCTAssertTrue(canvas.content.pageUsesLargeGlassContainer(page:0))
                 let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
                 surface.prepare(host:host,source:surface.bounds,viewport:surface.bounds,scale:scale)
                 XCTAssertTrue(panel.prefersActiveGlass)
@@ -1285,42 +1390,39 @@ import TaskbarCore
                 }
 
                 print("=== GLASS HANDOFF ORACLE (\(tag)) ===")
-                let matched = appearance.rawValue == backdropName
-                let interiorLimit = backdropName == "mid" ? 5.0 : 3.0
-                let exteriorLimit = backdropName == "mid" ? 2.0 : 1.5
-                for (name, path) in rois {
-                    let measured = measureROI(outline:path,a:lumaA,b:lumaB,w:wA,h:hA)
-                    // Light active Search edge needs W ≈ 267 > 255 (SDR white headroom ceiling), so Search Light allows 5.0 matched.
-                    let edgeLimit = (appearance == .light && name == "search" && backdropName != "mid") ? 5.0 : (matched ? 3.5 : 5.0)
-                    for band in ["interior","edge","exterior"] {
-                        let s = measured.bands[band]!
-                        let labelRoi = name.padding(toLength:10,withPad:" ",startingAt:0)
-                        let labelBand = band.padding(toLength:8,withPad:" ",startingAt:0)
-                        let aStr = String(Double((s.meanA * 100).rounded()) / 100)
-                        let bStr = String(Double((s.meanB * 100).rounded()) / 100)
-                        let meanStr = (s.mean >= 0 ? "+" : "") + String(Double((s.mean * 100).rounded()) / 100)
-                        let p95Str = String(Double((s.p95 * 100).rounded()) / 100)
-                        print("\(labelRoi) | \(labelBand) | A=\(aStr) B=\(bStr) | mean=\(meanStr) | p95=\(p95Str) | n=\(s.count)")
-                        report.append(["appearance":appearance.rawValue,"backdrop":backdropName,"roi":name,"band":band,"meanA":s.meanA,"meanB":s.meanB,"mean":s.mean,"p95":s.p95,"count":s.count])
-                        switch band {
-                        case "interior":
-                            XCTAssertLessThanOrEqual(abs(s.mean),interiorLimit,"\(tag) \(name) interior mean")
-                            XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) interior p95")
-                        case "edge":
-                            XCTAssertLessThanOrEqual(abs(s.mean),edgeLimit,"\(tag) \(name) edge mean")
-                        case "exterior":
-                            XCTAssertLessThanOrEqual(abs(s.mean),exteriorLimit,"\(tag) \(name) exterior mean")
-                            XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) exterior p95")
-                        default: break
-                        }
-                    }
-                    let sectorSummary = measured.sectors.map { sec, meanA, meanD in
-                        let aStr = String(Double((meanA * 10).rounded()) / 10)
-                        let dStr = (meanD >= 0 ? "+" : "") + String(Double((meanD * 10).rounded()) / 10)
-                        return "\(sec)=\(aStr)(\(dStr))"
-                    }.joined(separator:" ")
-                    print("  sectors: \(sectorSummary)")
-                }
+                verifyROIs(rois,appearance:appearance,backdropName:backdropName,tag:tag,lumaA:lumaA,lumaB:lumaB,w:wA,h:hA)
+
+                // Also verify a small-only folder page (largeContainer == false) on the same backdrop.
+                host.canvas.setGenieSecondaryPlates(false)
+                surface.motionLayer.shouldRasterize = false
+                canvas.project(smallOnlyItems,scope:nil,title:"",searching:false,selection:nil)
+                XCTAssertFalse(canvas.content.pageUsesLargeGlassContainer(page:0))
+                panel.displayIfNeeded(); CATransaction.flush()
+                try await Task.sleep(for:.milliseconds(250))
+                CATransaction.flush()
+
+                let cgSmallA = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(display:display,excludingWindows:[]),configuration:cfg)
+                try NSBitmapImageRep(cgImage:cgSmallA).representation(using:.png,properties:[:])!
+                    .write(to:directory.appendingPathComponent("handoff-\(tag)-small-A-native.png"))
+                let (lumaSmallA, wSA, hSA) = bitmapLuma(cgSmallA)
+
+                host.canvas.setGenieSecondaryPlates(true)
+                surface.motionLayer.shouldRasterize = true
+                _ = GWMApplyLayerMesh(surface.motionLayer,nil)
+                panel.displayIfNeeded(); CATransaction.flush()
+                try await Task.sleep(for:.milliseconds(250))
+                CATransaction.flush()
+
+                let cgSmallB = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(display:display,excludingWindows:[]),configuration:cfg)
+                try NSBitmapImageRep(cgImage:cgSmallB).representation(using:.png,properties:[:])!
+                    .write(to:directory.appendingPathComponent("handoff-\(tag)-small-B-sdr.png"))
+                let (lumaSmallB, wSB, hSB) = bitmapLuma(cgSmallB)
+                XCTAssertEqual(wSA,wSB); XCTAssertEqual(hSA,hSB)
+
+                let smallTile = try XCTUnwrap(canvas.content.tile(at:2))
+                let smallPath = TemplateCapsule.path(in:smallTile.visibleArtworkFrame,cornerReferenceSize:smallTile.folderCornerReferenceSize)
+                verifyROIs([("folder_small",convertOutline(smallPath,from:smallTile))],appearance:appearance,backdropName:backdropName,tag:tag,lumaA:lumaSmallA,lumaB:lumaSmallB,w:wSA,h:hSA)
+
                 host.canvas.setGenieSecondaryPlates(false)
                 surface.motionLayer.shouldRasterize = false
                 surface.detach()
