@@ -400,6 +400,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(picker.trackingAreas.contains { $0.options.contains(.activeAlways) })
         let catFrame = picker.frame(for:.categories)
         let customFrame = picker.frame(for:.custom)
+        XCTAssertEqual(catFrame.minX-customFrame.maxX,ShelfHeaderGeometry.modeSegmentSpacing,accuracy:0.001)
         picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:catFrame.midX,y:catFrame.midY)))
         XCTAssertEqual(picker.hoveredMode,.categories)
         XCTAssertEqual(picker.hoverLayerOpacity,1)

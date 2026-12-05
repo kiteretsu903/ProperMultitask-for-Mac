@@ -27,8 +27,18 @@ struct ShelfHeaderGeometry {
         settings = CGRect(x:search.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
     }
 
+    static let modeSegmentSpacing: CGFloat = 4
+
+    static func modeSegmentWidth(for totalWidth: CGFloat) -> CGFloat {
+        max(0,(totalWidth-8-modeSegmentSpacing*2)/3)
+    }
+
+    static func modeSegmentFrame(in size: CGSize, at index: Int) -> CGRect {
+        let width = modeSegmentWidth(for:size.width)
+        return CGRect(x:4+CGFloat(index)*(width+modeSegmentSpacing),y:4,width:width,height:max(0,size.height-8))
+    }
+
     func mode(at index: Int) -> CGRect {
-        let width = (modes.width-8)/3
-        return CGRect(x:modes.minX+4+CGFloat(index)*width,y:modes.minY+4,width:width,height:modes.height-8)
+        Self.modeSegmentFrame(in:modes.size,at:index).offsetBy(dx:modes.minX,dy:modes.minY)
     }
 }

@@ -27,10 +27,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
-        let segmentWidth = max(0,(value.size.width-8)/3)
+        let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width)
         let segmentHeight = max(0,value.size.height-8)
         let glassInk = colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
-        let buttons = HStack(spacing:0) {
+        let buttons = HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
             ForEach(ShelfBrowseMode.allCases,id:\.self) { mode in
                 Button { state.choose?(mode) } label: {
                     Text(mode.title).font(.system(size:value.glass ? 13 : 12,weight:.medium))
@@ -106,9 +106,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
-        let segmentWidth = max(0,(value.size.width-8)/3)
+        let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width)
         let segmentHeight = max(0,value.size.height-8)
-        HStack(spacing:0) {
+        HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
             ForEach(ShelfBrowseMode.allCases,id:\.self) { mode in
                 Text(mode.title)
                     .font(.system(size:13,weight:.medium))
@@ -276,8 +276,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     }
     func frame(for value:ShelfBrowseMode) -> CGRect {
         let index = ShelfBrowseMode.allCases.firstIndex(of:value)!
-        let width = max(0,(bounds.width-8)/3)
-        return CGRect(x:4+CGFloat(index)*width,y:4,width:width,height:max(0,bounds.height-8))
+        return ShelfHeaderGeometry.modeSegmentFrame(in:bounds.size,at:index)
     }
     private func updateHover(at point: CGPoint, animated: Bool) {
         let candidate = bounds.contains(point)
