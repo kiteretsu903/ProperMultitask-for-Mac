@@ -15,6 +15,7 @@ enum ShelfHeaderActionContent: Equatable { case symbol(String), text(String) }
     let identifier: String
     @Published private(set) var presentation: Presentation
     var activate: (() -> Void)?
+    var pressedChanged: ((Bool) -> Void)?
     init(content:ShelfHeaderActionContent, identifier:String, label:String, help:String) {
         self.identifier = identifier
         presentation = .init(content:content,label:label,help:help)
@@ -27,9 +28,12 @@ enum ShelfHeaderActionContent: Equatable { case symbol(String), text(String) }
 }
 private struct ShelfHeaderActionStyle: ButtonStyle {
     let glass: Bool
+    let onPressChanged: (Bool) -> Void
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration:Configuration) -> some View {
-        configuration.label.opacity(enabled ? (glass || !configuration.isPressed ? 1 : 0.6) : 0.35)
+        configuration.label
+            .opacity(enabled ? (glass || !configuration.isPressed ? 1 : 0.6) : 0.35)
+            .onChange(of:configuration.isPressed) { _, pressed in onPressChanged(pressed) }
     }
 }
 @MainActor private struct ShelfHeaderActionGlyph: View {
@@ -107,7 +111,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                 .frame(width:value.size.width,height:value.size.height)
                 .contentShape(Capsule())
         }
-        .buttonStyle(ShelfHeaderActionStyle(glass:value.glass)).disabled(!value.enabled)
+        .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) }).disabled(!value.enabled)
         .focused($focused).focusEffectDisabled()
 
         Group {
@@ -144,18 +148,35 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private var motionOverlay: ShelfPassiveTileHost<ShelfHeaderActionMotionContent>?
     private var glyphOverlay: ShelfPassiveTileHost<ShelfHeaderActionGlyphContent>?
     private let handoff = ShelfGlassHandoffController()
+    private let hoverLayer = CALayer()
+    private var trackingArea: NSTrackingArea?
+    private(set) var isHovered = false
+    private var isPressed = false
     private(set) var motionPlate = false
     private(set) var renderingMode: SurfaceRenderingMode = .normal
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var faceFrame: CGRect { bounds }
     var outline: CGPath { CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil) }
     var retainedGlyphOverlay: NSView? { glyphOverlay }
+    var hoverOverlayOpacity: Float { hoverLayer.opacity }
     var action: (() -> Void)?
     var enabled: Bool {
         get { state.presentation.enabled }
-        set { var value = state.presentation; value.enabled = newValue; state.update(value) }
+        set {
+            var value = state.presentation; value.enabled = newValue; state.update(value)
+            if !newValue { isHovered = false; updateHoverLayer(animated:false) }
+        }
     }
     override var isFlipped: Bool { true }
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                isPressed = false
+                if isHovered { isHovered = false }
+                updateHoverLayer(animated:false)
+            }
+        }
+    }
     init(_ content:ShelfHeaderActionContent, identifier:String, label:String, help:String) {
         state = ShelfHeaderActionState(content:content,identifier:identifier,label:label,help:help)
         shadowHost = ShelfPassiveTileHost(rootView:ShelfHeaderActionShadowContent(state:state))
@@ -165,8 +186,15 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         shadowHost.sizingOptions = []; shadowHost.wantsLayer = true; shadowHost.clipsToBounds = false
         shadowHost.setAccessibilityElement(false); shadowHost.setAccessibilityHidden(true)
         foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
+        hoverLayer.cornerCurve = .continuous; hoverLayer.opacity = 0; hoverLayer.zPosition = 10
         addSubview(shadowHost); addSubview(foreground)
+        layer?.addSublayer(hoverLayer)
         state.activate = { [weak self] in self?.activate() }
+        state.pressedChanged = { [weak self] pressed in
+            guard let self, self.isPressed != pressed else { return }
+            self.isPressed = pressed
+            self.updateHoverLayer(animated:true)
+        }
     }
     required init?(coder:NSCoder) { fatalError() }
     func configure(_ content:ShelfHeaderActionContent, label:String, help:String) {
@@ -176,6 +204,41 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     func activate() { guard enabled else { return }; action?() }
     func style(_ mode:SurfaceRenderingMode) { renderingMode = mode; updateGeometry() }
     override func layout() { super.layout(); updateGeometry() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateHoverLayer(animated:false)
+    }
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        if newWindow == nil {
+            isPressed = false; isHovered = false; updateHoverLayer(animated:false)
+        }
+        super.viewWillMove(toWindow:newWindow)
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self)
+        addTrackingArea(area); trackingArea = area
+    }
+    override func mouseEntered(with event:NSEvent) {
+        guard !isHovered else { return }
+        isHovered = true; updateHoverLayer(animated:true)
+    }
+    override func mouseExited(with event:NSEvent) {
+        guard isHovered else { return }
+        isHovered = false; updateHoverLayer(animated:true)
+    }
+    private func updateHoverLayer(animated: Bool) {
+        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let color = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.11 : 0.065).cgColor
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        hoverLayer.frame = bounds
+        hoverLayer.cornerRadius = bounds.height/2
+        hoverLayer.backgroundColor = color
+        CATransaction.commit()
+        let show = isHovered && enabled && !isPressed && !isHidden && !motionPlate && window != nil
+        ShelfHeaderHover.setOpacity(show ? 1 : 0,on:hoverLayer,animated:animated)
+    }
     private func setShowRestGlyph(_ visible: Bool) {
         var value = state.presentation
         guard value.showRestGlyph != visible else { return }
@@ -241,6 +304,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         if active {
             cancelHandoff()
             motionPlate = true
+            isPressed = false; isHovered = false; updateHoverLayer(animated:false)
             syncMotionAppearance()
             return
         }
@@ -251,6 +315,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         }
         if !motionPlate && handoff.active && crossfade > 0 { return }
         motionPlate = false
+        updateHoverLayer(animated:crossfade > 0)
         setShowRestGlyph(false)
         foreground.isHidden = false
         foreground.layoutSubtreeIfNeeded()
@@ -285,5 +350,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         } else if motionPlate {
             syncMotionAppearance()
         }
+        updateHoverLayer(animated:false)
     }
 }

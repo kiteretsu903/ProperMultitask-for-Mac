@@ -851,7 +851,7 @@ final class ShelfTile: NSView {
         genieSecondaryPlates = active
         content.setGenieSecondaryPlates(active,crossfade:crossfade)
         retainedRoot?.content.setGenieSecondaryPlates(active,crossfade:crossfade)
-        search.optics.setMotionPlate(active,crossfade:crossfade)
+        search.setMotionPlate(active,crossfade:crossfade)
         modePicker.setMotionPlate(active,crossfade:crossfade)
         for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
             button.setMotionPlate(active,crossfade:crossfade)
@@ -914,6 +914,7 @@ final class ShelfTile: NSView {
         }
         if !shelfStyle.usesLiquidGlass {
             genieSecondaryPlates = false
+            search.setMotionPlate(false)
             modePicker.setMotionPlate(false)
             for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
                 button.setMotionPlate(false)

@@ -25,7 +25,7 @@ private struct ShelfControlOutline: Shape {
         Group {
             if role == .track {
                 ZStack {
-                    if !opaque, !value.glass, !value.outline.boundingRect.isEmpty {
+                    if !opaque, !value.outline.boundingRect.isEmpty {
                         ShelfExteriorShadow(shape:ShelfControlOutline(path:value.outline),opacity:dark ? 0.25 : 0.14,radius:8,y:3)
                     }
                     ShelfControlOutline(path:value.outline)

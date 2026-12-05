@@ -242,29 +242,21 @@ import TaskbarCore
         let shadowView = try XCTUnwrap(surface.subviews.first { $0.layer === shadowPlane })
         XCTAssertLessThan(try XCTUnwrap(surface.subviews.firstIndex(of:shadowView)),
                           try XCTUnwrap(surface.subviews.firstIndex(of:before)))
-        let selection = picker.selectionOptics
-        let nativeTabs = picker.retainedNativeTabsView
-        let opticalHost = try XCTUnwrap(selection.subviews.first)
+        let pickerShadow = picker.retainedGlassShadowHost
+        let pickerForeground = picker.retainedGlassForeground
+        let pickerSelectionLayer = picker.plate
         XCTAssertTrue(picker.motionPlate,"Secondary plates render as SDR fills inside motionLayer during Genie")
         XCTAssertTrue(surface.motionLayer.shouldRasterize)
         surface.appearance = NSAppearance(named:.aqua)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
-        XCTAssertEqual((nativeTabs ?? selection).effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
+        XCTAssertEqual(pickerForeground.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
         XCTAssertTrue(surface.motionLayer.shouldRasterize)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light); surface.refreshBackdrop()
-        XCTAssertEqual((nativeTabs ?? selection).effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
-        XCTAssertTrue(selection.superview === picker,"Secondary controls stay in canvas inside motionLayer")
-        if picker.usesNativeGlassTabs {
-            XCTAssertNotNil(nativeTabs)
-            XCTAssertTrue(nativeTabs?.superview === picker)
-            XCTAssertTrue(nativeTabs?.isHidden == true)
-        } else {
-            XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection inside the mode picker")
-            if let parent = selection.superview, let trackIndex = parent.subviews.firstIndex(of:track), let selectionIndex = parent.subviews.firstIndex(of:selection) {
-                XCTAssertLessThan(trackIndex,selectionIndex)
-            }
-            XCTAssertTrue(selection.motionPlate)
-        }
+        XCTAssertEqual(pickerForeground.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+        XCTAssertTrue(pickerForeground.superview === picker,"Secondary controls stay in canvas inside motionLayer")
+        XCTAssertTrue(pickerShadow.superview === picker)
+        XCTAssertFalse(pickerShadow.isHidden)
+        XCTAssertTrue(pickerForeground.isHidden)
         surface.presentNativeMaterials({ path in
             var scale = CGAffineTransform(scaleX:0.5,y:0.5)
             return path.copy(using:&scale)!
@@ -279,25 +271,20 @@ import TaskbarCore
         XCTAssertFalse(surface.motionLayer.shouldRasterize,"Settlement disables motionLayer rasterization")
         surface.refreshBackdrop()
         XCTAssertFalse(surface.motionLayer.shouldRasterize,"Appearance refresh while settled must not re-enable rasterization")
-        XCTAssertTrue(selection.subviews.first === opticalHost,"Retain the actual SwiftUI optical host")
-        XCTAssertTrue(picker.trackOptics === track)
-        XCTAssertTrue(track.subviews.first === trackHost)
-        XCTAssertTrue(track.superview === picker)
-        XCTAssertLessThan(try XCTUnwrap(picker.subviews.firstIndex(of:track)),
-                          try XCTUnwrap(picker.subviews.firstIndex(of:selection)))
-        if picker.usesNativeGlassTabs {
-            XCTAssertTrue(picker.retainedNativeTabsView === nativeTabs)
-            XCTAssertTrue(nativeTabs?.isHidden == false)
-            XCTAssertNil(nativeTabs?.appearance,"Return to inherited Canvas appearance")
-        }
+        XCTAssertTrue(picker.retainedGlassForeground === pickerForeground)
+        XCTAssertFalse(pickerForeground.isHidden)
+        XCTAssertNil(pickerForeground.appearance,"Return to inherited Canvas appearance")
+        XCTAssertTrue(picker.plate === pickerSelectionLayer)
+        XCTAssertLessThan(try XCTUnwrap(picker.subviews.firstIndex(of:pickerShadow)),
+                          try XCTUnwrap(picker.subviews.firstIndex(of:pickerForeground)))
         let settledSelection = picker.convert(picker.selectedPillOutline.boundingBoxOfPath,to:surface)
         XCTAssertEqual(settledSelection.minX,restingSelection.minX,accuracy:0.001)
         XCTAssertEqual(settledSelection.minY,restingSelection.minY,accuracy:0.001)
         XCTAssertEqual(settledSelection.size,restingSelection.size)
         XCTAssertTrue(surface.nativeBackdrop === before)
-        XCTAssertTrue(picker.selectionOptics === selection)
-        XCTAssertTrue(selection.superview === picker,"Settlement keeps the same host")
-        XCTAssertNil(selection.appearance,"Return to inherited Canvas appearance")
+        XCTAssertTrue(picker.trackOptics === track)
+        XCTAssertTrue(track.subviews.first === trackHost)
+        XCTAssertTrue(track.isHidden)
         XCTAssertEqual(before.frame,surface.bounds)
         let frame = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
         XCTAssertEqual(frame.minX,82,accuracy:0.001); XCTAssertEqual(frame.minY,168,accuracy:0.001)
@@ -405,17 +392,14 @@ import TaskbarCore
             surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
         }
         prepare(); surface.settled()
-        let picker = canvas.modePicker, optical = picker.selectionOptics
+        let picker = canvas.modePicker, selectionLayer = picker.plate
         picker.select(.list)
         CATransaction.flush()
         try await Task.sleep(for:.milliseconds(40))
-        let active: CABasicAnimation? = picker.usesNativeGlassTabs ? nil : try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
+        let active = try XCTUnwrap(selectionLayer.animation(forKey:"shelf-position") as? CABasicAnimation)
         prepare()
         XCTAssertTrue(picker.motionPlate)
-        XCTAssertTrue((picker.usesNativeGlassTabs ? picker.retainedNativeTabsView : optical)?.superview === picker)
-        if !picker.usesNativeGlassTabs {
-            XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"),"Selection keeps running in picker coordinates inside motionLayer")
-        }
+        XCTAssertNotNil(selectionLayer.animation(forKey:"shelf-position"),"Selection keeps gliding in picker coordinates inside motionLayer")
         surface.presentNativeMaterials({ path in
             var transform = CGAffineTransform(a:0.6,b:0,c:0,d:0.7,tx:80,ty:140)
             return path.copy(using:&transform)!
@@ -425,10 +409,8 @@ import TaskbarCore
         surface.settled()
         XCTAssertFalse(picker.motionPlate)
         XCTAssertEqual(picker.mode,.list)
-        if let active {
-            XCTAssertEqual(active.duration,ShelfInteractionMotion.reduced ? 0.10 : 0.24,accuracy:0.001)
-            XCTAssertEqual(optical.faceFrame,picker.frame(for:.list))
-        }
+        XCTAssertEqual(active.duration,ShelfInteractionMotion.reduced ? 0.10 : 0.24,accuracy:0.001)
+        XCTAssertEqual(picker.selectedPillOutline.boundingBoxOfPath,picker.frame(for:.list))
     }
     func testGestureAndLaunchKeepTheVisibleGenieBackdropAttached() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
@@ -920,7 +902,8 @@ import TaskbarCore
         let settingsShadowHost = try XCTUnwrap(settingsButton.subviews.first)
         let settingsForeground = try XCTUnwrap(settingsButton.subviews.dropFirst().first)
         let picker = canvas.modePicker
-        let pickerNativeHost = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsView) : try XCTUnwrap(picker.selectionOptics.subviews.first)
+        let pickerShadowHost = picker.retainedGlassShadowHost
+        let pickerNativeHost = picker.retainedGlassForeground
         let folderSurface = canvas.folderSurface
         let folderOpticalHost = try XCTUnwrap(folderSurface.subviews.first)
         let hosts = canvas.content.hostingViewIdentities
@@ -969,6 +952,9 @@ import TaskbarCore
         XCTAssertFalse(settingsShadowHost.isHidden)
         XCTAssertEqual(settingsShadowHost.layer?.opacity,1)
         XCTAssertNil(settingsShadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertFalse(pickerShadowHost.isHidden)
+        XCTAssertEqual(pickerShadowHost.layer?.opacity,1)
+        XCTAssertNil(pickerShadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(opticalHost.isHidden)
         XCTAssertFalse(settingsForeground.isHidden)
         XCTAssertFalse(pickerNativeHost.isHidden)
@@ -981,19 +967,17 @@ import TaskbarCore
         let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst(2).first)
         let settingsOverlay = try XCTUnwrap(settingsButton.subviews.dropFirst(2).first)
         let settingsGlyphs = try XCTUnwrap(settingsButton.retainedGlyphOverlay)
-        let pickerOverlay = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsMotionOverlay) : try XCTUnwrap(picker.selectionOptics.subviews.dropFirst().first)
-        let pickerLabels = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsLabelsOverlay) : nil
+        let pickerOverlay = try XCTUnwrap(picker.retainedGlassMotionOverlay)
+        let pickerLabels = try XCTUnwrap(picker.retainedGlassLabelsOverlay)
         XCTAssertFalse(plateOverlay.isHidden)
         XCTAssertFalse(settingsOverlay.isHidden)
         XCTAssertFalse(settingsGlyphs.isHidden)
         XCTAssertEqual(settingsGlyphs.layer?.opacity,1)
         XCTAssertNil(settingsGlyphs.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(pickerOverlay.isHidden)
-        if let pickerLabels {
-            XCTAssertFalse(pickerLabels.isHidden)
-            XCTAssertEqual(pickerLabels.layer?.opacity,1)
-            XCTAssertNil(pickerLabels.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
-        }
+        XCTAssertFalse(pickerLabels.isHidden)
+        XCTAssertEqual(pickerLabels.layer?.opacity,1)
+        XCTAssertNil(pickerLabels.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(folderOverlay.isHidden)
         let revealAnim = try XCTUnwrap(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
         let concealAnim = try XCTUnwrap(plateOverlay.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
@@ -1027,7 +1011,7 @@ import TaskbarCore
         XCTAssertTrue(settingsGlyphs.isHidden)
         XCTAssertTrue(pickerOverlay.isHidden)
         XCTAssertEqual(pickerOverlay.layer?.opacity,0)
-        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
+        XCTAssertTrue(pickerLabels.isHidden)
         XCTAssertTrue(folderOverlay.isHidden)
         XCTAssertEqual(folderOverlay.layer?.opacity,0)
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
@@ -1078,7 +1062,7 @@ import TaskbarCore
             XCTAssertTrue(overlay.isHidden)
         }
         XCTAssertTrue(settingsGlyphs.isHidden)
-        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
+        XCTAssertTrue(pickerLabels.isHidden)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
 
         // Switching to Normal mode mid-crossfade must cancel the Glass overlay immediately.
@@ -1102,28 +1086,13 @@ import TaskbarCore
         XCTAssertEqual(settingsOverlay.layer?.opacity,0)
         XCTAssertTrue(settingsGlyphs.isHidden)
         XCTAssertFalse(picker.motionPlate)
+        XCTAssertTrue(pickerShadowHost.isHidden)
         XCTAssertTrue(pickerOverlay.isHidden)
         XCTAssertEqual(pickerOverlay.layer?.opacity,0)
-        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
+        XCTAssertTrue(pickerLabels.isHidden)
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(pageOptical.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
-    }
-
-    func testColdGenieStartupCapturesNativeTabGeometryBeforeFirstDisplay() throws {
-        guard #available(macOS 27.0, *) else { throw XCTSkip("Native .tabs requires macOS 27") }
-        _ = NSApplication.shared
-        let panel = NSPanel(contentRect:CGRect(x:0,y:0,width:300,height:100),styleMask:.borderless,backing:.buffered,defer:false)
-        let picker = ShelfModePicker(frame:CGRect(x:20,y:20,width:236,height:36))
-        picker.renderingMode = .liquidGlass
-        picker.select(.list,animated:false)
-        panel.contentView?.addSubview(picker)
-        defer { panel.orderOut(nil); panel.contentView = nil }
-
-        picker.setMotionPlate(true)
-        let pill = picker.selectedPillOutline.boundingBoxOfPath
-        XCTAssertGreaterThan(pill.minX,165,"Cold Genie startup must capture native List pill origin instead of equal-thirds x=156")
-        XCTAssertLessThan(pill.width,70,"Cold Genie startup must capture native List pill width instead of equal-thirds w=76")
     }
 
     func testGlassHandoffCurveAndVerticalSpanHandleLightDarkReduceTransparencyAndDegenerateBounds() throws {
@@ -1418,8 +1387,8 @@ import TaskbarCore
             let exteriorLimit = backdropName == "mid" ? 2.0 : 1.5
             for (name, path) in rois {
                 let measured = measureROI(outline:path,a:lumaA,b:lumaB,w:w,h:h)
-                // Light active Search edge needs W ≈ 267 > 255 (SDR white headroom ceiling), so Search Light allows 5.0 matched.
-                let edgeLimit = (appearance == .light && name == "search" && backdropName != "mid") ? 5.0 : (matched ? 3.5 : 5.0)
+                // Light active wide capsules need W ≈ 267 > 255 (SDR white headroom ceiling), so Search and Mode Track allow 5.0 matched.
+                let edgeLimit = (appearance == .light && (name == "search" || name == "mode_track") && backdropName != "mid") ? 5.0 : (matched ? 3.5 : 5.0)
                 for band in ["interior","edge","exterior"] {
                     let s = measured.bands[band]!
                     let labelRoi = name.padding(toLength:12,withPad:" ",startingAt:0)

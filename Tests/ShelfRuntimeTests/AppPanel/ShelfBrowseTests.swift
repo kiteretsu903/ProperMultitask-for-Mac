@@ -351,4 +351,114 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(preferences.categoryPlacement?.positions["category:Music"]?.page,1)
         XCTAssertNil(preferences.categoryPlacement?.positions(for:["category:Music"],columns:4,rows:4,size:.four))
     }
+
+    @MainActor func testHeaderHoverTrackingAndSearchCursorFeedback() async throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        let panel = ShelfPanel(contentRect:canvas.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        panel.contentView = canvas
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
+        canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
+        canvas.project([],scope:nil,title:"",searching:false,selection:nil)
+        panel.orderFrontRegardless()
+        canvas.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
+        try await Task.sleep(for:.milliseconds(60))
+        defer { panel.orderOut(nil); panel.contentView = nil }
+
+        func pointerEvent(_ type: NSEvent.EventType, in view: NSView, local: CGPoint) -> NSEvent {
+            let windowPoint = view.convert(local,to:nil)
+            if type == .mouseEntered || type == .mouseExited {
+                return NSEvent.enterExitEvent(with:type,location:windowPoint,modifierFlags:[],timestamp:0,windowNumber:panel.windowNumber,context:nil,eventNumber:0,trackingNumber:0,userData:nil)!
+            }
+            return NSEvent.mouseEvent(with:type,location:windowPoint,modifierFlags:[],timestamp:0,windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:0,pressure:0)!
+        }
+
+        // 1. Header action hover highlight enters, clears on disable or Genie motion, and tracks activeAlways.
+        let settings = canvas.settingsButton
+        settings.updateTrackingAreas()
+        XCTAssertTrue(settings.trackingAreas.contains { $0.options.contains(.activeAlways) })
+        let center = CGPoint(x:settings.bounds.midX,y:settings.bounds.midY)
+        settings.mouseEntered(with:pointerEvent(.mouseEntered,in:settings,local:center))
+        XCTAssertEqual(settings.hoverOverlayOpacity,1)
+        settings.enabled = false
+        XCTAssertEqual(settings.hoverOverlayOpacity,0)
+        settings.enabled = true
+        settings.mouseEntered(with:pointerEvent(.mouseEntered,in:settings,local:center))
+        XCTAssertEqual(settings.hoverOverlayOpacity,1)
+        settings.setMotionPlate(true)
+        XCTAssertEqual(settings.hoverOverlayOpacity,0)
+        settings.mouseEntered(with:pointerEvent(.mouseEntered,in:settings,local:center))
+        XCTAssertEqual(settings.hoverOverlayOpacity,0)
+        settings.setMotionPlate(false)
+        XCTAssertEqual(settings.hoverOverlayOpacity,1)
+        settings.mouseExited(with:pointerEvent(.mouseExited,in:settings,local:CGPoint(x:-5,y:-5)))
+        XCTAssertEqual(settings.hoverOverlayOpacity,0)
+
+        // 2. ModePicker hover highlights unselected tabs only and clears on selection or Genie.
+        let picker = canvas.modePicker
+        picker.updateTrackingAreas()
+        XCTAssertTrue(picker.trackingAreas.contains { $0.options.contains(.activeAlways) })
+        let catFrame = picker.frame(for:.categories)
+        let customFrame = picker.frame(for:.custom)
+        picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:catFrame.midX,y:catFrame.midY)))
+        XCTAssertEqual(picker.hoveredMode,.categories)
+        XCTAssertEqual(picker.hoverLayerOpacity,1)
+        picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:customFrame.midX,y:customFrame.midY)))
+        XCTAssertNil(picker.hoveredMode)
+        XCTAssertEqual(picker.hoverLayerOpacity,0)
+        picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:catFrame.midX,y:catFrame.midY)))
+        picker.select(.categories)
+        XCTAssertNil(picker.hoveredMode)
+        XCTAssertEqual(picker.hoverLayerOpacity,0)
+        picker.setMotionPlate(true)
+        picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:customFrame.midX,y:customFrame.midY)))
+        XCTAssertEqual(picker.hoverLayerOpacity,0)
+        picker.setMotionPlate(false)
+        XCTAssertEqual(picker.hoveredMode,.custom)
+        XCTAssertEqual(picker.hoverLayerOpacity,1)
+        picker.mouseMoved(with:pointerEvent(.mouseMoved,in:picker,local:CGPoint(x:customFrame.minX+8,y:customFrame.midY)))
+        XCTAssertEqual(picker.hoverLayerOpacity,1)
+        picker.mouseExited(with:pointerEvent(.mouseExited,in:picker,local:CGPoint(x:-5,y:-5)))
+        XCTAssertNil(picker.hoveredMode)
+        XCTAssertEqual(picker.hoverLayerOpacity,0)
+
+        // 3. Search control shows I-beam across bar, arrow + concentric circle hover on clear button.
+        let search = canvas.search
+        search.updateTrackingAreas()
+        XCTAssertTrue(search.trackingAreas.contains { $0.options.contains(.activeAlways) && !$0.options.contains(.cursorUpdate) })
+        XCTAssertTrue(search.trackingAreas.contains { $0.options.contains(.cursorUpdate) && !$0.options.contains(.activeAlways) })
+        let bodyPoint = CGPoint(x:search.bounds.midX,y:search.bounds.midY)
+        XCTAssertTrue(search.desiredCursor(at:bodyPoint) === NSCursor.iBeam)
+        XCTAssertTrue(search.desiredCursor(at:CGPoint(x:-4,y:search.bounds.midY)) === NSCursor.arrow)
+        search.mouseMoved(with:pointerEvent(.mouseMoved,in:search,local:bodyPoint))
+        XCTAssertEqual(search.searchHoverOpacity,1)
+        XCTAssertEqual(search.clearHoverOpacity,0)
+        search.text = "Safari"
+        let clearRect = search.clearButtonFrame
+        XCTAssertEqual(clearRect.width,24)
+        XCTAssertEqual(clearRect.midX,search.bounds.width-search.bounds.height/2,accuracy:0.001)
+        let clearCenter = CGPoint(x:clearRect.midX,y:clearRect.midY)
+        XCTAssertTrue(search.desiredCursor(at:clearCenter) === NSCursor.arrow)
+        search.mouseMoved(with:pointerEvent(.mouseMoved,in:search,local:clearCenter))
+        XCTAssertEqual(search.searchHoverOpacity,1)
+        XCTAssertEqual(search.clearHoverOpacity,1)
+        // Moving back from TextField padding still repairs cursor even while inside remains true.
+        NSCursor.arrow.set()
+        search.mouseMoved(with:pointerEvent(.mouseMoved,in:search,local:CGPoint(x:10,y:search.bounds.midY)))
+        XCTAssertTrue(NSCursor.current === NSCursor.iBeam)
+        search.mouseMoved(with:pointerEvent(.mouseMoved,in:search,local:clearCenter))
+        search.text = ""
+        XCTAssertEqual(search.clearHoverOpacity,0)
+        XCTAssertTrue(search.desiredCursor(at:clearCenter) === NSCursor.iBeam)
+        XCTAssertTrue(NSCursor.current === NSCursor.iBeam)
+        search.setMotionPlate(true)
+        XCTAssertEqual(search.searchHoverOpacity,0)
+        search.mouseMoved(with:pointerEvent(.mouseMoved,in:search,local:bodyPoint))
+        XCTAssertEqual(search.searchHoverOpacity,0)
+        search.setMotionPlate(false)
+        XCTAssertEqual(search.searchHoverOpacity,1)
+        XCTAssertTrue(NSCursor.current === NSCursor.iBeam)
+        search.mouseExited(with:pointerEvent(.mouseExited,in:search,local:CGPoint(x:-4,y:10)))
+        XCTAssertEqual(search.searchHoverOpacity,0)
+    }
 }

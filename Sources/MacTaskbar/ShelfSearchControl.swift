@@ -43,12 +43,18 @@ import SwiftUI
             if !state.text.isEmpty {
                 Button {
                     state.clear?()
-                } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }
+                } label: {
+                    Image(systemName:"xmark.circle.fill")
+                        .font(.system(size:13))
+                        .foregroundStyle(.secondary)
+                        .frame(width:24,height:24)
+                        .contentShape(Circle())
+                }
                 .buttonStyle(.plain).accessibilityIdentifier("shelf-search-clear")
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal,16).frame(maxWidth:.infinity,maxHeight:.infinity)
+        .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
         .onChange(of:state.focusRequest, initial:true) { _, value in if value > 0 { focused = true } }
         .onChange(of:focused) { _, value in state.focusChanged?(value) }
     }
@@ -65,6 +71,13 @@ import SwiftUI
     private let state = ShelfSearchState()
     private let foreground: ShelfSearchHost
     let optics = ShelfControlPlate(role:.button)
+    private let searchHoverLayer = CALayer()
+    private let clearHoverLayer = CALayer()
+    private var hoverTrackingArea: NSTrackingArea?
+    private var cursorTrackingArea: NSTrackingArea?
+    private var pointerInside = false
+    private var pointerOverClear = false
+    private var lastCursorPoint: CGPoint?
     private var textObservation: NSObjectProtocol?
     private var lastPublished = ""
     private var editRevision = 0
@@ -87,8 +100,25 @@ import SwiftUI
                 editor.unmarkText(); editor.string = newValue
                 editor.setSelectedRange(NSRange(location:(newValue as NSString).length,length:0))
             }
+            let wasEmpty = state.text.isEmpty
             editRevision &+= 1; state.text = newValue; lastPublished = newValue
+            if wasEmpty != newValue.isEmpty {
+                refreshHoverAppearance()
+                window?.invalidateCursorRects(for:self)
+            }
+            if newValue.isEmpty { clearHoverChanged() }
         }
+    }
+    var searchHoverOpacity: Float { searchHoverLayer.opacity }
+    var clearHoverOpacity: Float { clearHoverLayer.opacity }
+    var clearButtonFrame: CGRect {
+        guard !state.text.isEmpty, bounds.width >= 30, bounds.height >= 24 else { return .zero }
+        return CGRect(x:bounds.width-30,y:(bounds.height-24)/2,width:24,height:24)
+    }
+    func desiredCursor(at localPoint: CGPoint) -> NSCursor {
+        guard !isHidden, !optics.motionPlate, bounds.contains(localPoint) else { return .arrow }
+        if !state.text.isEmpty, clearButtonFrame.contains(localPoint) { return .arrow }
+        return .iBeam
     }
     var activeEditor: NSTextView? {
         guard let editor = window?.firstResponder as? NSTextView,
@@ -96,11 +126,23 @@ import SwiftUI
         return editor
     }
     override var isFlipped: Bool { true }
-    override var isHidden: Bool { didSet { if isHidden { cancelPendingInput() } } }
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                cancelPendingInput()
+                clearPointerFeedback(animated:false)
+                window?.invalidateCursorRects(for:self)
+            } else {
+                window?.invalidateCursorRects(for:self)
+            }
+        }
+    }
     init() {
         foreground = ShelfSearchHost(rootView:ShelfSearchContent(state:state))
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
         setAccessibilityElement(false); foreground.sizingOptions = []
+        searchHoverLayer.cornerCurve = .continuous; searchHoverLayer.opacity = 0; searchHoverLayer.zPosition = 5
+        clearHoverLayer.cornerCurve = .continuous; clearHoverLayer.opacity = 0; clearHoverLayer.zPosition = 6
         state.composing = { [weak self] in self?.activeEditor?.hasMarkedText() == true }
         state.focusChanged = { [weak self] focused in
             guard let self else { return }
@@ -110,6 +152,8 @@ import SwiftUI
         }
         state.revealCaret = { [weak self] in self?.revealCaret() }
         addSubview(optics); addSubview(foreground)
+        layer?.addSublayer(searchHoverLayer)
+        layer?.addSublayer(clearHoverLayer)
         state.changed = { [weak self] in guard let self else { return }; self.publishEdit(self.state.text) }
         state.explicitFocus = { [weak self] in self?.focus(explicit:true) }
         state.clear = { [weak self] in
@@ -141,7 +185,13 @@ import SwiftUI
         DispatchQueue.main.async { [weak self] in
             guard let self, revision == self.editRevision,
                   self.activeEditor?.hasMarkedText() != true, value != self.lastPublished else { return }
+            let wasEmpty = self.state.text.isEmpty
             self.state.text = value; self.lastPublished = value; self.changed?(value)
+            if wasEmpty != value.isEmpty {
+                self.refreshHoverAppearance()
+                self.window?.invalidateCursorRects(for:self)
+            }
+            if value.isEmpty { self.clearHoverChanged() }
         }
     }
     func focus(explicit:Bool, initialEvent:NSEvent? = nil) {
@@ -167,6 +217,7 @@ import SwiftUI
     override func viewWillMove(toWindow newWindow:NSWindow?) {
         if newWindow !== window {
             pendingInput.removeAll(); selectsOnFocus = false
+            if newWindow == nil { clearPointerFeedback(animated:false) }
             if let resignObservation { NotificationCenter.default.removeObserver(resignObservation); self.resignObservation = nil }
             if let windowObservation { NotificationCenter.default.removeObserver(windowObservation); self.windowObservation = nil }
             if let newWindow {
@@ -183,11 +234,105 @@ import SwiftUI
         }
         super.viewWillMove(toWindow:newWindow)
     }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshHoverAppearance()
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let hover = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.mouseMoved,.activeAlways,.inVisibleRect],owner:self)
+        let cursor = NSTrackingArea(rect:.zero,options:[.cursorUpdate,.activeInActiveApp,.inVisibleRect],owner:self)
+        addTrackingArea(hover); hoverTrackingArea = hover
+        addTrackingArea(cursor); cursorTrackingArea = cursor
+    }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        discardCursorRects()
+        guard !isHidden, !optics.motionPlate, bounds.width > 0, bounds.height > 0 else { return }
+        let clear = clearButtonFrame
+        if clear.isEmpty {
+            addCursorRect(bounds,cursor:.iBeam)
+            return
+        }
+        let left = CGRect(x:0,y:0,width:max(0,clear.minX),height:bounds.height)
+        if left.width > 0 { addCursorRect(left,cursor:.iBeam) }
+        addCursorRect(clear,cursor:.arrow)
+        let rightX = clear.maxX
+        if bounds.width > rightX {
+            addCursorRect(CGRect(x:rightX,y:0,width:bounds.width-rightX,height:bounds.height),cursor:.iBeam)
+        }
+    }
+    override func mouseEntered(with event:NSEvent) { updatePointer(at:convert(event.locationInWindow,from:nil),animated:true) }
+    override func mouseMoved(with event:NSEvent) { updatePointer(at:convert(event.locationInWindow,from:nil),animated:true) }
+    override func mouseExited(with event:NSEvent) { updatePointer(at:nil,animated:true) }
+    override func cursorUpdate(with event:NSEvent) {
+        let point = convert(event.locationInWindow,from:nil)
+        updatePointer(at:point,animated:false)
+        desiredCursor(at:point).set()
+    }
+    private func refreshHoverAppearance() {
+        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let barColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.075 : 0.045).cgColor
+        let clearColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.15 : 0.09).cgColor
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        searchHoverLayer.frame = bounds
+        searchHoverLayer.cornerRadius = bounds.height/2
+        searchHoverLayer.backgroundColor = barColor
+        clearHoverLayer.frame = clearButtonFrame
+        clearHoverLayer.cornerRadius = 12
+        clearHoverLayer.backgroundColor = clearColor
+        CATransaction.commit()
+    }
+    private func clearHoverChanged() {
+        refreshHoverAppearance()
+        if let point = lastCursorPoint, pointerInside {
+            updatePointer(at:point,animated:false)
+        } else {
+            pointerOverClear = false
+            ShelfHeaderHover.setOpacity(0,on:clearHoverLayer,animated:false)
+        }
+    }
+    private func clearPointerFeedback(animated: Bool) {
+        lastCursorPoint = nil
+        if pointerInside || pointerOverClear {
+            pointerInside = false; pointerOverClear = false
+            NSCursor.arrow.set()
+        }
+        ShelfHeaderHover.setOpacity(0,on:searchHoverLayer,animated:animated)
+        ShelfHeaderHover.setOpacity(0,on:clearHoverLayer,animated:animated)
+    }
+    private func updatePointer(at point: CGPoint?, animated: Bool) {
+        lastCursorPoint = point
+        let allowed = !isHidden && !optics.motionPlate && window != nil
+        let inside = allowed && (point.map { bounds.contains($0) } ?? false)
+        let overClear = inside && !state.text.isEmpty && clearButtonFrame.contains(point!)
+        if let point, inside {
+            pointerInside = true; pointerOverClear = overClear
+            desiredCursor(at:point).set()
+        } else if pointerInside || pointerOverClear {
+            pointerInside = false; pointerOverClear = false
+            NSCursor.arrow.set()
+        }
+        ShelfHeaderHover.setOpacity(inside ? 1 : 0,on:searchHoverLayer,animated:animated)
+        ShelfHeaderHover.setOpacity(overClear ? 1 : 0,on:clearHoverLayer,animated:animated)
+    }
+    func setMotionPlate(_ active: Bool, crossfade: TimeInterval = 0) {
+        if active { clearPointerFeedback(animated:false) }
+        optics.setMotionPlate(active,crossfade:crossfade)
+        window?.invalidateCursorRects(for:self)
+        if !active, let point = lastCursorPoint {
+            updatePointer(at:point,animated:crossfade > 0)
+        }
+    }
     override func accessibilityHitTest(_ point:NSPoint) -> Any? { foreground.accessibilityHitTest(point) }
     func style(_ mode:SurfaceRenderingMode) { renderingMode = mode; updateGeometry() }
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
         optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass)
+        refreshHoverAppearance()
+        window?.invalidateCursorRects(for:self)
     }
 }

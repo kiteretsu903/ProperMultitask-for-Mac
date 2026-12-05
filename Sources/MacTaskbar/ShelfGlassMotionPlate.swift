@@ -342,3 +342,28 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 }
+
+/// Animates Core Animation hover highlights for App Panel header controls.
+@MainActor enum ShelfHeaderHover {
+    static let animationKey = "shelf-header-hover"
+    static let enterDuration: TimeInterval = 0.09
+    static let exitDuration: TimeInterval = 0.15
+
+    static func setOpacity(_ target: Float, on layer: CALayer, animated: Bool) {
+        let current = layer.presentation()?.opacity ?? layer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: animationKey)
+        layer.opacity = target
+        if animated, !ShelfInteractionMotion.reduced, abs(current - target) > 0.001 {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = current
+            fade.toValue = target
+            fade.duration = target > current ? enterDuration : exitDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ShelfMotionRate.configure(fade)
+            layer.add(fade, forKey: animationKey)
+        }
+        CATransaction.commit()
+    }
+}
