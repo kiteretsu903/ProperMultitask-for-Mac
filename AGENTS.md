@@ -68,7 +68,8 @@ scope, a failure or remaining uncertainty calls for it. Shared test tools are in
 
 ## Finishing a change
 
-Update the wiki pages the change affects. For non-trivial product-code changes, get a
-fresh-context review of the diff and fix what it finds. Then run the tests and E2E that
-cover the changed behavior (docs only: `python3 scripts/wiki_lint.py`). Say what you
-ran and what you skipped.
+Update the wiki pages the change affects. For non-trivial product-code changes, run a
+fresh-context review of the diff using `codex-reviewer` with model `gpt-6-astra` and
+reasoning effort `xhigh`, and fix what it finds. Then run the tests and E2E that cover
+the changed behavior (docs only: `python3 scripts/wiki_lint.py`). Say what you ran and
+what you skipped.
