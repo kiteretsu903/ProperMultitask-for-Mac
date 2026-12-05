@@ -852,9 +852,9 @@ final class ShelfTile: NSView {
         content.setGenieSecondaryPlates(active,crossfade:crossfade)
         retainedRoot?.content.setGenieSecondaryPlates(active,crossfade:crossfade)
         search.optics.setMotionPlate(active,crossfade:crossfade)
-        modePicker.selectionOptics.setMotionPlate(active,crossfade:crossfade)
+        modePicker.setMotionPlate(active,crossfade:crossfade)
         for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
-            button.optics.setMotionPlate(active,crossfade:crossfade)
+            button.setMotionPlate(active,crossfade:crossfade)
         }
         listSelection.surface.setMotionPlate(active,crossfade:crossfade)
         folderSurface.setMotionPlate(active,crossfade:crossfade)
@@ -914,6 +914,10 @@ final class ShelfTile: NSView {
         }
         if !shelfStyle.usesLiquidGlass {
             genieSecondaryPlates = false
+            modePicker.setMotionPlate(false)
+            for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
+                button.setMotionPlate(false)
+            }
             content.setGenieSecondaryPlates(false)
             retainedRoot?.content.setGenieSecondaryPlates(false)
         }

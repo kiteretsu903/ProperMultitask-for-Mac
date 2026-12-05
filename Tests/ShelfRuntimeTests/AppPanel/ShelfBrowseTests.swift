@@ -162,29 +162,54 @@ final class ShelfBrowseTests: XCTestCase {
     @MainActor func testDisabledHeaderActionVisiblyDimsItsGlyph() async throws {
         _ = NSApplication.shared
         let panel = NSPanel(contentRect:CGRect(x:0,y:0,width:100,height:100),styleMask:.borderless,backing:.buffered,defer:false)
+        panel.appearance = NSAppearance(named:.aqua)
         let action = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"test-header-manager",label:"Manage apps",help:"Manage apps")
         action.frame = CGRect(x:32,y:32,width:36,height:36)
         panel.contentView?.addSubview(action); panel.orderFrontRegardless()
         defer { panel.orderOut(nil); panel.contentView = nil }
-        let foreground = try XCTUnwrap(action.subviews.last)
-        func glyphAlpha() throws -> CGFloat {
-            foreground.needsDisplay = true
-            let bitmap = try XCTUnwrap(foreground.bitmapImageRepForCachingDisplay(in:foreground.bounds))
-            foreground.cacheDisplay(in:foreground.bounds,to:bitmap)
-            var alpha: CGFloat = 0
-            for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide { alpha += bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0 } }
-            return alpha
+        let foreground = try XCTUnwrap(action.subviews.dropFirst().first)
+        func glyphContrast() throws -> CGFloat {
+            foreground.layoutSubtreeIfNeeded()
+            let layer = try XCTUnwrap(foreground.layer)
+            let scale = 2
+            let width = max(1, Int(foreground.bounds.width) * scale)
+            let height = max(1, Int(foreground.bounds.height) * scale)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap)?.cgContext)
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            layer.render(in: context)
+            func luma(_ x: Int, _ y: Int) -> CGFloat {
+                let c = bitmap.colorAt(x: x, y: y)
+                return (c?.redComponent ?? 0) * 0.2126 + (c?.greenComponent ?? 0) * 0.7152 + (c?.blueComponent ?? 0) * 0.0722
+            }
+            // Reference pill brightness near the top/inner edge (outside the 16x16 centered symbol).
+            let ref = luma(width / 2, max(0, height / 6))
+            var contrast: CGFloat = 0
+            let x0 = width / 4, x1 = (width * 3) / 4
+            let y0 = height / 4, y1 = (height * 3) / 4
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    contrast += max(0, ref - luma(x, y))
+                }
+            }
+            return contrast
         }
         for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
             action.style(mode); action.enabled = true
             panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded(); CATransaction.flush()
             try await Task.sleep(for:.milliseconds(60))
-            let enabled = try glyphAlpha(); XCTAssertGreaterThan(enabled,10)
+            let enabled = try glyphContrast(); XCTAssertGreaterThan(enabled,5,"Enabled glyph contrast must be visible in \(mode)")
             action.enabled = false
             panel.displayIfNeeded(); CATransaction.flush()
             try await Task.sleep(for:.milliseconds(60))
-            let disabled = try glyphAlpha()
-            XCTAssertGreaterThan(disabled,enabled*0.15,"Disabled glyph must remain visible")
+            let disabled = try glyphContrast()
+            XCTAssertGreaterThan(disabled,enabled*0.15,"Disabled glyph must remain visible in \(mode)")
             XCTAssertLessThan(disabled,enabled*0.65,"Disabled glyph must differ visibly in \(mode)")
         }
     }

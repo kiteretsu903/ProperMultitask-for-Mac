@@ -145,7 +145,7 @@ import TaskbarCore
         let search = canvas.search
         for button in [canvas.settingsButton,canvas.densityPicker] {
             XCTAssertTrue(button.usesLiquidGlass)
-            XCTAssertEqual(button.optics.faceFrame,button.bounds)
+            XCTAssertEqual(button.faceFrame,button.bounds)
             XCTAssertEqual(button.frame.width,button.frame.height)
         }
         XCTAssertEqual(canvas.settingsButton.frame.height,search.frame.height)
@@ -155,7 +155,15 @@ import TaskbarCore
         XCTAssertEqual(canvas.folderSurface.tintColor.alphaComponent,0)
         let picker = canvas.modePicker
         let opticalHost = picker.selectionOptics
-        XCTAssertTrue(opticalHost.superview === picker)
+        let nativeHost = picker.retainedNativeTabsView
+        if #available(macOS 27.0,*) {
+            XCTAssertTrue(picker.usesNativeGlassTabs)
+            XCTAssertNotNil(nativeHost)
+            XCTAssertTrue(nativeHost?.superview === picker)
+            XCTAssertEqual(nativeHost?.frame,picker.bounds)
+        } else {
+            XCTAssertTrue(opticalHost.superview === picker)
+        }
         XCTAssertEqual(picker.frame.height,search.frame.height)
         var chosen: ShelfBrowseMode?
         picker.changed = { chosen = $0 }
@@ -163,11 +171,22 @@ import TaskbarCore
         XCTAssertNil(chosen,"Collection updates must wait until tracking has returned")
         try await Task.sleep(nanoseconds:20_000_000)
         XCTAssertEqual(chosen,.categories)
+        if #available(macOS 27.0,*), let segmented = nativeHost as? NSSegmentedControl {
+            XCTAssertEqual(segmented.selectedSegment,0)
+        }
         picker.select(.list)
         XCTAssertEqual(picker.mode,.list)
+        if #available(macOS 27.0,*), let segmented = nativeHost as? NSSegmentedControl {
+            XCTAssertEqual(segmented.selectedSegment,2)
+        }
         canvas.style(.init(),appearance:.dark)
         XCTAssertTrue(picker.selectionOptics === opticalHost)
         XCTAssertTrue(opticalHost.superview === picker)
+        XCTAssertFalse(opticalHost.isHidden)
+        if #available(macOS 27.0,*) {
+            XCTAssertTrue(picker.retainedNativeTabsView === nativeHost)
+            XCTAssertTrue(nativeHost?.isHidden == true)
+        }
         XCTAssertFalse(canvas.settingsButton.usesLiquidGlass)
         XCTAssertEqual(canvas.settingsButton.frame,original)
     }

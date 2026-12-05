@@ -226,7 +226,8 @@ import TaskbarCore
         let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
         let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
-        let track = canvas.modePicker.trackOptics
+        let picker = canvas.modePicker
+        let track = picker.trackOptics
         let trackHost = try XCTUnwrap(track.subviews.first)
         let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
         let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
@@ -241,21 +242,29 @@ import TaskbarCore
         let shadowView = try XCTUnwrap(surface.subviews.first { $0.layer === shadowPlane })
         XCTAssertLessThan(try XCTUnwrap(surface.subviews.firstIndex(of:shadowView)),
                           try XCTUnwrap(surface.subviews.firstIndex(of:before)))
-        let selection = canvas.modePicker.selectionOptics
-        XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection inside the mode picker")
-        if let parent = selection.superview, let trackIndex = parent.subviews.firstIndex(of:track), let selectionIndex = parent.subviews.firstIndex(of:selection) {
-            XCTAssertLessThan(trackIndex,selectionIndex)
-        }
+        let selection = picker.selectionOptics
+        let nativeTabs = picker.retainedNativeTabsView
         let opticalHost = try XCTUnwrap(selection.subviews.first)
-        XCTAssertTrue(selection.motionPlate,"Secondary plates render as SDR fills inside motionLayer during Genie")
+        XCTAssertTrue(picker.motionPlate,"Secondary plates render as SDR fills inside motionLayer during Genie")
         XCTAssertTrue(surface.motionLayer.shouldRasterize)
         surface.appearance = NSAppearance(named:.aqua)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
-        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
+        XCTAssertEqual((nativeTabs ?? selection).effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
         XCTAssertTrue(surface.motionLayer.shouldRasterize)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light); surface.refreshBackdrop()
-        XCTAssertEqual(selection.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
-        XCTAssertTrue(selection.superview === canvas.modePicker,"Secondary controls stay in canvas inside motionLayer")
+        XCTAssertEqual((nativeTabs ?? selection).effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+        XCTAssertTrue(selection.superview === picker,"Secondary controls stay in canvas inside motionLayer")
+        if picker.usesNativeGlassTabs {
+            XCTAssertNotNil(nativeTabs)
+            XCTAssertTrue(nativeTabs?.superview === picker)
+            XCTAssertTrue(nativeTabs?.isHidden == true)
+        } else {
+            XCTAssertTrue(track.superview === selection.superview,"The flat track must stay behind the Glass selection inside the mode picker")
+            if let parent = selection.superview, let trackIndex = parent.subviews.firstIndex(of:track), let selectionIndex = parent.subviews.firstIndex(of:selection) {
+                XCTAssertLessThan(trackIndex,selectionIndex)
+            }
+            XCTAssertTrue(selection.motionPlate)
+        }
         surface.presentNativeMaterials({ path in
             var scale = CGAffineTransform(scaleX:0.5,y:0.5)
             return path.copy(using:&scale)!
@@ -264,25 +273,30 @@ import TaskbarCore
             var offset = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
             return path.copy(using:&offset)!
         },visible:true)
-        let restingSelection = selection.convert(selection.outline.boundingBoxOfPath,to:surface)
+        let restingSelection = picker.convert(picker.selectedPillOutline.boundingBoxOfPath,to:surface)
         surface.settled()
-        XCTAssertFalse(selection.motionPlate,"Settlement restores live Glass on secondary plates")
+        XCTAssertFalse(picker.motionPlate,"Settlement restores live Glass on secondary plates")
         XCTAssertFalse(surface.motionLayer.shouldRasterize,"Settlement disables motionLayer rasterization")
         surface.refreshBackdrop()
         XCTAssertFalse(surface.motionLayer.shouldRasterize,"Appearance refresh while settled must not re-enable rasterization")
         XCTAssertTrue(selection.subviews.first === opticalHost,"Retain the actual SwiftUI optical host")
-        XCTAssertTrue(canvas.modePicker.trackOptics === track)
+        XCTAssertTrue(picker.trackOptics === track)
         XCTAssertTrue(track.subviews.first === trackHost)
-        XCTAssertTrue(track.superview === canvas.modePicker)
-        XCTAssertLessThan(try XCTUnwrap(canvas.modePicker.subviews.firstIndex(of:track)),
-                          try XCTUnwrap(canvas.modePicker.subviews.firstIndex(of:selection)))
-        let settledSelection = selection.convert(selection.outline.boundingBoxOfPath,to:surface)
+        XCTAssertTrue(track.superview === picker)
+        XCTAssertLessThan(try XCTUnwrap(picker.subviews.firstIndex(of:track)),
+                          try XCTUnwrap(picker.subviews.firstIndex(of:selection)))
+        if picker.usesNativeGlassTabs {
+            XCTAssertTrue(picker.retainedNativeTabsView === nativeTabs)
+            XCTAssertTrue(nativeTabs?.isHidden == false)
+            XCTAssertNil(nativeTabs?.appearance,"Return to inherited Canvas appearance")
+        }
+        let settledSelection = picker.convert(picker.selectedPillOutline.boundingBoxOfPath,to:surface)
         XCTAssertEqual(settledSelection.minX,restingSelection.minX,accuracy:0.001)
         XCTAssertEqual(settledSelection.minY,restingSelection.minY,accuracy:0.001)
         XCTAssertEqual(settledSelection.size,restingSelection.size)
         XCTAssertTrue(surface.nativeBackdrop === before)
-        XCTAssertTrue(canvas.modePicker.selectionOptics === selection)
-        XCTAssertTrue(selection.superview === canvas.modePicker,"Settlement keeps the same host")
+        XCTAssertTrue(picker.selectionOptics === selection)
+        XCTAssertTrue(selection.superview === picker,"Settlement keeps the same host")
         XCTAssertNil(selection.appearance,"Return to inherited Canvas appearance")
         XCTAssertEqual(before.frame,surface.bounds)
         let frame = try XCTUnwrap(surface.nativeBackdropMaterialFrame)
@@ -301,14 +315,17 @@ import TaskbarCore
         canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
         canvas.project([.init(id:"folder:f",name:"Folder",detail:"",folder:true,available:true)],scope:nil,title:"",searching:false,selection:nil)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
-        let actions: [NSView] = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.search]
-        let optics = [canvas.settingsButton.optics,canvas.densityPicker.optics,canvas.categoryManagerButton.optics,canvas.search.optics]
-        let shadowHosts = try optics.map {
+        let buttons = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton]
+        let buttonShadows = try buttons.map {
             XCTAssertGreaterThanOrEqual($0.subviews.count,2)
             return try XCTUnwrap($0.subviews.first)
         }
-        let opticalHosts = try optics.map { try XCTUnwrap($0.subviews.dropFirst().first) }
-        let glyphHosts = try actions.map { try XCTUnwrap($0.subviews.last) }
+        let buttonForegrounds = try buttons.map { try XCTUnwrap($0.subviews.dropFirst().first) }
+        let searchOptics = canvas.search.optics
+        XCTAssertGreaterThanOrEqual(searchOptics.subviews.count,2)
+        let searchShadow = try XCTUnwrap(searchOptics.subviews.first)
+        let searchOpticalHost = try XCTUnwrap(searchOptics.subviews.dropFirst().first)
+        let searchGlyphHost = try XCTUnwrap(canvas.search.subviews.last)
         let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
         let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
         surface.appearance = NSAppearance(named:.darkAqua)
@@ -316,15 +333,20 @@ import TaskbarCore
         panel.contentView = surface
         defer { surface.detach(); panel.orderOut(nil) }
         surface.prepare(host:host,source:CGRect(x:50,y:60,width:864,height:604),viewport:surface.bounds,scale:2)
-        for (index,action) in actions.enumerated() {
-            let optical = optics[index]
-            XCTAssertTrue(optical.superview === action,"Header plates stay attached to their owning control during Genie")
-            XCTAssertTrue(optical.motionPlate)
-            XCTAssertTrue(action.subviews.last === glyphHosts[index])
-            XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
+        for (index,button) in buttons.enumerated() {
+            XCTAssertTrue(button.motionPlate)
+            XCTAssertTrue(button.subviews.first === buttonShadows[index])
+            XCTAssertTrue(button.subviews.dropFirst().first === buttonForegrounds[index])
+            XCTAssertTrue(buttonForegrounds[index].isHidden)
+            XCTAssertEqual(button.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
         }
+        XCTAssertTrue(searchOptics.superview === canvas.search,"Header plates stay attached to their owning control during Genie")
+        XCTAssertTrue(searchOptics.motionPlate)
+        XCTAssertTrue(canvas.search.subviews.last === searchGlyphHost)
+        XCTAssertEqual(searchOptics.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.aqua)
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark); surface.refreshBackdrop()
-        for optical in optics { XCTAssertEqual(optical.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua) }
+        for button in buttons { XCTAssertEqual(button.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua) }
+        XCTAssertEqual(searchOptics.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]),.darkAqua)
         let backing = try XCTUnwrap(surface.nativeBackdrop)
         for scale in [CGFloat(0.45),0.8] {
             surface.presentNativeMaterials({ path in
@@ -333,30 +355,41 @@ import TaskbarCore
                 return path.copy(using:&pose)!
             },visible:true)
             XCTAssertEqual(backing.frame,surface.bounds,"The main material must not resize its native carrier for each pose")
-            for (index,optical) in optics.enumerated() {
-                XCTAssertEqual(optical.faceFrame,actions[index].bounds)
-                XCTAssertTrue(optical.motionPlate)
+            for button in buttons {
+                XCTAssertEqual(button.faceFrame,button.bounds)
+                XCTAssertTrue(button.motionPlate)
             }
+            XCTAssertEqual(searchOptics.faceFrame,canvas.search.bounds)
+            XCTAssertTrue(searchOptics.motionPlate)
         }
         surface.presentNativeMaterials({ path in
             var offset = CGAffineTransform(translationX:host.frame.minX,y:host.frame.minY)
             return path.copy(using:&offset)!
         },visible:true)
-        let before = optics.map { $0.convert($0.outline.boundingBoxOfPath,to:surface) }
+        let beforeButtons = buttons.map { $0.convert($0.outline.boundingBoxOfPath,to:surface) }
+        let beforeSearch = searchOptics.convert(searchOptics.outline.boundingBoxOfPath,to:surface)
         surface.settled()
-        for (index,action) in actions.enumerated() {
-            let optical = optics[index]
-            XCTAssertFalse(optical.motionPlate)
-            XCTAssertTrue(optical.subviews.first === shadowHosts[index])
-            XCTAssertTrue(optical.subviews.dropFirst().first === opticalHosts[index])
-            XCTAssertFalse(opticalHosts[index].isHidden)
-            XCTAssertTrue(action.subviews.last === glyphHosts[index]); XCTAssertTrue(optical.superview === action)
-            XCTAssertNil(optical.appearance); XCTAssertEqual(optical.faceFrame,action.bounds)
-            let after = optical.convert(optical.outline.boundingBoxOfPath,to:surface)
-            XCTAssertEqual(after.minX,before[index].minX,accuracy:0.001)
-            XCTAssertEqual(after.minY,before[index].minY,accuracy:0.001)
-            XCTAssertEqual(after.size,before[index].size)
+        for (index,button) in buttons.enumerated() {
+            XCTAssertFalse(button.motionPlate)
+            XCTAssertTrue(button.subviews.first === buttonShadows[index])
+            XCTAssertTrue(button.subviews.dropFirst().first === buttonForegrounds[index])
+            XCTAssertFalse(buttonForegrounds[index].isHidden)
+            XCTAssertNil(button.appearance); XCTAssertEqual(button.faceFrame,button.bounds)
+            let after = button.convert(button.outline.boundingBoxOfPath,to:surface)
+            XCTAssertEqual(after.minX,beforeButtons[index].minX,accuracy:0.001)
+            XCTAssertEqual(after.minY,beforeButtons[index].minY,accuracy:0.001)
+            XCTAssertEqual(after.size,beforeButtons[index].size)
         }
+        XCTAssertFalse(searchOptics.motionPlate)
+        XCTAssertTrue(searchOptics.subviews.first === searchShadow)
+        XCTAssertTrue(searchOptics.subviews.dropFirst().first === searchOpticalHost)
+        XCTAssertFalse(searchOpticalHost.isHidden)
+        XCTAssertTrue(canvas.search.subviews.last === searchGlyphHost); XCTAssertTrue(searchOptics.superview === canvas.search)
+        XCTAssertNil(searchOptics.appearance); XCTAssertEqual(searchOptics.faceFrame,canvas.search.bounds)
+        let afterSearch = searchOptics.convert(searchOptics.outline.boundingBoxOfPath,to:surface)
+        XCTAssertEqual(afterSearch.minX,beforeSearch.minX,accuracy:0.001)
+        XCTAssertEqual(afterSearch.minY,beforeSearch.minY,accuracy:0.001)
+        XCTAssertEqual(afterSearch.size,beforeSearch.size)
     }
     func testGenieResumesInterruptedModeSelectionInPickerCoordinates() async throws {
         guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS26") }
@@ -376,11 +409,13 @@ import TaskbarCore
         picker.select(.list)
         CATransaction.flush()
         try await Task.sleep(for:.milliseconds(40))
-        let active = try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
+        let active: CABasicAnimation? = picker.usesNativeGlassTabs ? nil : try XCTUnwrap(optical.layer?.animation(forKey:"shelf-position") as? CABasicAnimation)
         prepare()
-        XCTAssertTrue(optical.motionPlate)
-        XCTAssertTrue(optical.superview === picker)
-        XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"),"Selection keeps running in picker coordinates inside motionLayer")
+        XCTAssertTrue(picker.motionPlate)
+        XCTAssertTrue((picker.usesNativeGlassTabs ? picker.retainedNativeTabsView : optical)?.superview === picker)
+        if !picker.usesNativeGlassTabs {
+            XCTAssertNotNil(optical.layer?.animation(forKey:"shelf-position"),"Selection keeps running in picker coordinates inside motionLayer")
+        }
         surface.presentNativeMaterials({ path in
             var transform = CGAffineTransform(a:0.6,b:0,c:0,d:0.7,tx:80,ty:140)
             return path.copy(using:&transform)!
@@ -388,9 +423,12 @@ import TaskbarCore
         CATransaction.flush()
         try await Task.sleep(for:.milliseconds(30))
         surface.settled()
-        XCTAssertFalse(optical.motionPlate)
-        XCTAssertEqual(active.duration,ShelfInteractionMotion.reduced ? 0.10 : 0.24,accuracy:0.001)
-        XCTAssertEqual(optical.faceFrame,picker.frame(for:.list))
+        XCTAssertFalse(picker.motionPlate)
+        XCTAssertEqual(picker.mode,.list)
+        if let active {
+            XCTAssertEqual(active.duration,ShelfInteractionMotion.reduced ? 0.10 : 0.24,accuracy:0.001)
+            XCTAssertEqual(optical.faceFrame,picker.frame(for:.list))
+        }
     }
     func testGestureAndLaunchKeepTheVisibleGenieBackdropAttached() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native Glass requires macOS 26") }
@@ -677,11 +715,10 @@ import TaskbarCore
             portal.toggle(at:anchor,on:screen,style:style)
             let reopening = try XCTUnwrap(portal.canvas).settingsButton
             XCTAssertTrue(reopening.usesLiquidGlass)
-            XCTAssertTrue(reopening.optics.superview === reopening)
-            XCTAssertTrue(reopening.optics.motionPlate)
+            XCTAssertTrue(reopening.motionPlate)
             try await Task.sleep(for:.milliseconds(650))
             XCTAssertTrue(try XCTUnwrap(portal.canvas).settingsButton.usesLiquidGlass)
-            XCTAssertFalse(reopening.optics.motionPlate)
+            XCTAssertFalse(reopening.motionPlate)
             XCTAssertNotNil(try XCTUnwrap(portal.canvas).search.activeEditor,"Deferred search focus activates once Genie settles")
             portal.dismiss(.settings)
         }
@@ -738,18 +775,19 @@ import TaskbarCore
         XCTAssertFalse(canvas.content.hasActiveMotion)
         XCTAssertEqual(canvas.content.borrowedOpticalPageCount,0)
         XCTAssertTrue(canvas.genieSecondaryPlates)
-        let plates: [ShelfControlPlate] = [
-            canvas.settingsButton.optics,canvas.densityPicker.optics,canvas.categoryManagerButton.optics,
-            canvas.search.optics,canvas.modePicker.selectionOptics
-        ]
-        XCTAssertTrue(plates.allSatisfy { $0.motionPlate && $0.superview !== surface })
+        let actions = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.letterButton]
+        XCTAssertTrue(actions.allSatisfy { $0.motionPlate && $0.superview !== surface })
+        XCTAssertTrue(canvas.search.optics.motionPlate && canvas.search.optics.superview !== surface)
+        XCTAssertTrue(canvas.modePicker.motionPlate)
         XCTAssertTrue(canvas.listSelection.surface.motionPlate)
         XCTAssertTrue(canvas.folderSurface.motionPlate)
         XCTAssertNotNil(surface.nativeBackdrop)
         XCTAssertTrue(surface.motionLayer.shouldRasterize)
         surface.settled()
         XCTAssertFalse(canvas.genieSecondaryPlates)
-        XCTAssertTrue(plates.allSatisfy { !$0.motionPlate })
+        XCTAssertTrue(actions.allSatisfy { !$0.motionPlate })
+        XCTAssertFalse(canvas.search.optics.motionPlate)
+        XCTAssertFalse(canvas.modePicker.motionPlate)
         XCTAssertFalse(canvas.listSelection.surface.motionPlate)
         XCTAssertFalse(canvas.folderSurface.motionPlate)
         XCTAssertFalse(surface.motionLayer.shouldRasterize)
@@ -878,6 +916,11 @@ import TaskbarCore
         XCTAssertEqual(plate.subviews.count,2)
         let shadowHost = try XCTUnwrap(plate.subviews.first)
         let opticalHost = try XCTUnwrap(plate.subviews.dropFirst().first)
+        let settingsButton = canvas.settingsButton
+        let settingsShadowHost = try XCTUnwrap(settingsButton.subviews.first)
+        let settingsForeground = try XCTUnwrap(settingsButton.subviews.dropFirst().first)
+        let picker = canvas.modePicker
+        let pickerNativeHost = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsView) : try XCTUnwrap(picker.selectionOptics.subviews.first)
         let folderSurface = canvas.folderSurface
         let folderOpticalHost = try XCTUnwrap(folderSurface.subviews.first)
         let hosts = canvas.content.hostingViewIdentities
@@ -890,6 +933,12 @@ import TaskbarCore
         XCTAssertFalse(shadowHost.isHidden)
         XCTAssertEqual(shadowHost.layer?.opacity,1)
         XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertFalse(settingsShadowHost.isHidden)
+        XCTAssertEqual(settingsShadowHost.layer?.opacity,1)
+        XCTAssertTrue(settingsButton.motionPlate)
+        XCTAssertTrue(settingsForeground.isHidden)
+        XCTAssertTrue(picker.motionPlate)
+        XCTAssertTrue(pickerNativeHost.isHidden)
         XCTAssertTrue(opticalHost.isHidden)
         XCTAssertTrue(folderOpticalHost.isHidden)
         XCTAssertTrue(pageOptical.isHidden)
@@ -911,11 +960,18 @@ import TaskbarCore
 
         surface.settled()
         XCTAssertFalse(plate.motionPlate)
+        XCTAssertFalse(settingsButton.motionPlate)
+        XCTAssertFalse(picker.motionPlate)
         XCTAssertFalse(folderSurface.motionPlate)
         XCTAssertFalse(shadowHost.isHidden)
         XCTAssertEqual(shadowHost.layer?.opacity,1)
         XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertFalse(settingsShadowHost.isHidden)
+        XCTAssertEqual(settingsShadowHost.layer?.opacity,1)
+        XCTAssertNil(settingsShadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(opticalHost.isHidden)
+        XCTAssertFalse(settingsForeground.isHidden)
+        XCTAssertFalse(pickerNativeHost.isHidden)
         XCTAssertFalse(folderOpticalHost.isHidden)
         XCTAssertFalse(pageOptical.isHidden)
         XCTAssertTrue(plate.subviews.first === shadowHost)
@@ -923,7 +979,21 @@ import TaskbarCore
         XCTAssertEqual(canvas.content.hostingViewIdentities,hosts)
 
         let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst(2).first)
+        let settingsOverlay = try XCTUnwrap(settingsButton.subviews.dropFirst(2).first)
+        let settingsGlyphs = try XCTUnwrap(settingsButton.retainedGlyphOverlay)
+        let pickerOverlay = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsMotionOverlay) : try XCTUnwrap(picker.selectionOptics.subviews.dropFirst().first)
+        let pickerLabels = picker.usesNativeGlassTabs ? try XCTUnwrap(picker.retainedNativeTabsLabelsOverlay) : nil
         XCTAssertFalse(plateOverlay.isHidden)
+        XCTAssertFalse(settingsOverlay.isHidden)
+        XCTAssertFalse(settingsGlyphs.isHidden)
+        XCTAssertEqual(settingsGlyphs.layer?.opacity,1)
+        XCTAssertNil(settingsGlyphs.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertFalse(pickerOverlay.isHidden)
+        if let pickerLabels {
+            XCTAssertFalse(pickerLabels.isHidden)
+            XCTAssertEqual(pickerLabels.layer?.opacity,1)
+            XCTAssertNil(pickerLabels.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        }
         XCTAssertFalse(folderOverlay.isHidden)
         let revealAnim = try XCTUnwrap(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
         let concealAnim = try XCTUnwrap(plateOverlay.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
@@ -938,20 +1008,26 @@ import TaskbarCore
         XCTAssertEqual(cVals.first ?? -1,1,accuracy:0.001)
         XCTAssertEqual(cVals.last ?? -1,0,accuracy:0.001)
         XCTAssertGreaterThan(cVals[8],1-rVals[8],"Porter-Duff compensation keeps concealed opacity above complement mid-fade")
-        for view in [opticalHost,plateOverlay,folderOpticalHost,folderOverlay,pageOptical] {
+        for view in [opticalHost,plateOverlay,settingsForeground,settingsOverlay,pickerNativeHost,pickerOverlay,folderOpticalHost,folderOverlay,pageOptical] {
             let fade = try XCTUnwrap(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
             XCTAssertEqual(fade.duration,ShelfGlassHandoff.duration,accuracy:0.001)
             XCTAssertEqual(fade.preferredFrameRateRange,ShelfMotionRate.range)
         }
 
         let deadline = CACurrentMediaTime() + 1.0
-        while !plateOverlay.isHidden && CACurrentMediaTime() < deadline {
+        while (!plateOverlay.isHidden || !settingsOverlay.isHidden || !pickerOverlay.isHidden) && CACurrentMediaTime() < deadline {
             try await Task.sleep(for:.milliseconds(20))
         }
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
         XCTAssertEqual(plateOverlay.layer?.opacity,0,"Concealed SDR overlay must stay at 0 opacity when hidden")
+        XCTAssertTrue(settingsOverlay.isHidden)
+        XCTAssertEqual(settingsOverlay.layer?.opacity,0)
+        XCTAssertTrue(settingsGlyphs.isHidden)
+        XCTAssertTrue(pickerOverlay.isHidden)
+        XCTAssertEqual(pickerOverlay.layer?.opacity,0)
+        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
         XCTAssertTrue(folderOverlay.isHidden)
         XCTAssertEqual(folderOverlay.layer?.opacity,0)
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
@@ -965,10 +1041,18 @@ import TaskbarCore
         try await Task.sleep(for:.milliseconds(25))
         surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
         XCTAssertTrue(plate.motionPlate)
+        XCTAssertTrue(settingsButton.motionPlate)
+        XCTAssertTrue(picker.motionPlate)
         XCTAssertTrue(folderSurface.motionPlate)
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertNil(settingsForeground.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertNil(pickerNativeHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(plateOverlay.isHidden)
         XCTAssertEqual(plateOverlay.layer?.opacity,1)
+        XCTAssertFalse(settingsOverlay.isHidden)
+        XCTAssertEqual(settingsOverlay.layer?.opacity,1)
+        XCTAssertFalse(pickerOverlay.isHidden)
+        XCTAssertEqual(pickerOverlay.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews+1)
 
         // Mid-crossfade interruption via restoreForMaterialChange cancels handoff and hides overlays synchronously.
@@ -977,20 +1061,24 @@ import TaskbarCore
         try await Task.sleep(for:.milliseconds(25))
         surface.restoreForMaterialChange()
         XCTAssertFalse(plate.motionPlate)
+        XCTAssertFalse(settingsButton.motionPlate)
+        XCTAssertFalse(picker.motionPlate)
         XCTAssertFalse(folderSurface.motionPlate)
         XCTAssertTrue(plate.subviews.first === shadowHost)
         XCTAssertFalse(shadowHost.isHidden)
         XCTAssertEqual(shadowHost.layer?.opacity,1)
         XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
-        for view in [opticalHost,folderOpticalHost,pageOptical] {
+        for view in [opticalHost,settingsForeground,pickerNativeHost,folderOpticalHost,pageOptical] {
             XCTAssertNil(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
             XCTAssertEqual(view.layer?.opacity,1)
         }
-        for overlay in [plateOverlay,folderOverlay] {
+        for overlay in [plateOverlay,settingsOverlay,pickerOverlay,folderOverlay] {
             XCTAssertNil(overlay.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
             XCTAssertEqual(overlay.layer?.opacity,0)
             XCTAssertTrue(overlay.isHidden)
         }
+        XCTAssertTrue(settingsGlyphs.isHidden)
+        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
 
         // Switching to Normal mode mid-crossfade must cancel the Glass overlay immediately.
@@ -1008,9 +1096,34 @@ import TaskbarCore
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
         XCTAssertEqual(plateOverlay.layer?.opacity,0)
+        XCTAssertNil(settingsForeground.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertEqual(settingsForeground.layer?.opacity,1)
+        XCTAssertTrue(settingsOverlay.isHidden)
+        XCTAssertEqual(settingsOverlay.layer?.opacity,0)
+        XCTAssertTrue(settingsGlyphs.isHidden)
+        XCTAssertFalse(picker.motionPlate)
+        XCTAssertTrue(pickerOverlay.isHidden)
+        XCTAssertEqual(pickerOverlay.layer?.opacity,0)
+        if let pickerLabels { XCTAssertTrue(pickerLabels.isHidden) }
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(pageOptical.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
+    }
+
+    func testColdGenieStartupCapturesNativeTabGeometryBeforeFirstDisplay() throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Native .tabs requires macOS 27") }
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect:CGRect(x:0,y:0,width:300,height:100),styleMask:.borderless,backing:.buffered,defer:false)
+        let picker = ShelfModePicker(frame:CGRect(x:20,y:20,width:236,height:36))
+        picker.renderingMode = .liquidGlass
+        picker.select(.list,animated:false)
+        panel.contentView?.addSubview(picker)
+        defer { panel.orderOut(nil); panel.contentView = nil }
+
+        picker.setMotionPlate(true)
+        let pill = picker.selectedPillOutline.boundingBoxOfPath
+        XCTAssertGreaterThan(pill.minX,165,"Cold Genie startup must capture native List pill origin instead of equal-thirds x=156")
+        XCTAssertLessThan(pill.width,70,"Cold Genie startup must capture native List pill width instead of equal-thirds w=76")
     }
 
     func testGlassHandoffCurveAndVerticalSpanHandleLightDarkReduceTransparencyAndDegenerateBounds() throws {
@@ -1377,10 +1490,12 @@ import TaskbarCore
                 let (lumaB, wB, hB) = bitmapLuma(cgB)
                 XCTAssertEqual(wA,wB); XCTAssertEqual(hA,hB)
 
+                let trackPath = CGPath(roundedRect:canvas.modePicker.bounds,cornerWidth:canvas.modePicker.bounds.height/2,cornerHeight:canvas.modePicker.bounds.height/2,transform:nil)
                 var rois: [(String,CGPath)] = [
                     ("search",convertOutline(canvas.search.optics.outline,from:canvas.search.optics)),
-                    ("settings",convertOutline(canvas.settingsButton.optics.outline,from:canvas.settingsButton.optics)),
-                    ("mode_pill",convertOutline(canvas.modePicker.selectionOptics.outline,from:canvas.modePicker.selectionOptics))
+                    ("settings",convertOutline(canvas.settingsButton.outline,from:canvas.settingsButton)),
+                    ("mode_pill",convertOutline(canvas.modePicker.selectedPillOutline,from:canvas.modePicker)),
+                    ("mode_track",convertOutline(trackPath,from:canvas.modePicker))
                 ]
                 for tileIndex in [2,3] {
                     if let tile = canvas.content.tile(at:tileIndex), tile.visibleArtworkFrame != .zero {

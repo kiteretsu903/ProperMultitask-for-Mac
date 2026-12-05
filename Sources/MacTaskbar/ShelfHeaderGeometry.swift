@@ -12,7 +12,8 @@ struct ShelfHeaderGeometry {
     init(width: CGFloat, contentInset: CGFloat, glass: Bool, searching: Bool) {
         let y: CGFloat = 28, height: CGFloat = 36
         let right = width-contentInset
-        let modeWidth = min(300,max(210,(right-contentInset)*0.36))
+        let minModeWidth: CGFloat = glass ? 236 : 210
+        let modeWidth = min(300,max(minModeWidth,(right-contentInset)*0.36))
         modes = CGRect(x:right-modeWidth,y:y,width:modeWidth,height:height)
         let auxiliarySize: CGFloat = glass ? height : 28
         let auxiliaryY = y+(height-auxiliarySize)/2
