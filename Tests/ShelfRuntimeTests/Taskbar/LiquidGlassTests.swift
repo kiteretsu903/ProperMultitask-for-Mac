@@ -44,6 +44,38 @@ import TaskbarCore
         XCTAssertNil(plate(time+0.1),"Folder morph owns the hidden artwork")
         tile.visual.setArtworkHidden(false)
         XCTAssertNotNil(plate(time+0.1))
+
+        // Lifting a Liquid Glass folder mounts a live glass lift carrier in liftOverlay.
+        canvas.content.addSubview(tile)
+        canvas.dragGrabOffset = NSPoint(x:tile.artworkFrame.midX,y:tile.artworkFrame.midY)
+        canvas.startLift(tile:tile,point:NSPoint(x:220,y:180))
+        let carrier = try XCTUnwrap(canvas.glassLiftView)
+        XCTAssertTrue(carrier.superview === canvas.liftOverlay)
+        XCTAssertNil(canvas.liftLayer.superlayer,"Glass folder lift must not mount the flat bitmap liftLayer")
+        XCTAssertEqual(carrier.cardSize.width,tile.artworkFrame.width,accuracy:0.5)
+        XCTAssertEqual(carrier.cardSize.height,tile.artworkFrame.height,accuracy:0.5)
+        let beforeMoveX = try XCTUnwrap(carrier.layer).transform.m41
+        canvas.moveLift(to:NSPoint(x:340,y:260))
+        XCTAssertEqual(try XCTUnwrap(carrier.layer).transform.m41-beforeMoveX,120,accuracy:0.5)
+        canvas.finishLiftImmediately()
+        XCTAssertNil(canvas.glassLiftView)
+        XCTAssertNil(carrier.superview)
+
+        // Regular apps and Normal-mode folders stay on the bitmap liftLayer path.
+        let appTile = ShelfTile(frame:NSRect(x:120,y:0,width:100,height:120))
+        appTile.configure(.init(id:"app:test",name:"App",detail:"",folder:false,available:true),canvas:canvas)
+        canvas.content.addSubview(appTile)
+        canvas.startLift(tile:appTile,point:NSPoint(x:200,y:160))
+        XCTAssertNil(canvas.glassLiftView)
+        XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
+        canvas.finishLiftImmediately()
+
+        canvas.style(.init(renderingMode:.normal))
+        tile.configure(.init(id:"folder:test",name:"Tools",detail:"",folder:true,available:true),canvas:canvas)
+        canvas.startLift(tile:tile,point:NSPoint(x:200,y:160))
+        XCTAssertNil(canvas.glassLiftView)
+        XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
+        canvas.finishLiftImmediately()
     }
 
     func testHeaderControlsShareHeightAndOnlyGlassShowsOuterShadows() throws {
