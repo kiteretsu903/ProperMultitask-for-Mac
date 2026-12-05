@@ -847,20 +847,19 @@ final class ShelfTile: NSView {
     var rendersLiquidGlass: Bool { usesLiquidGlass && !motionMaterialFallback }
     var motionMaterialFallback = false { didSet { refreshAppearanceColors() } }
     private(set) var genieSecondaryPlates = false
-    func setGenieSecondaryPlates(_ active: Bool) {
-        guard genieSecondaryPlates != active else { return }
+    func setGenieSecondaryPlates(_ active: Bool, crossfade: TimeInterval = 0) {
         genieSecondaryPlates = active
-        content.setGenieSecondaryPlates(active)
-        retainedRoot?.content.setGenieSecondaryPlates(active)
-        search.optics.setMotionPlate(active)
-        modePicker.selectionOptics.setMotionPlate(active)
+        content.setGenieSecondaryPlates(active,crossfade:crossfade)
+        retainedRoot?.content.setGenieSecondaryPlates(active,crossfade:crossfade)
+        search.optics.setMotionPlate(active,crossfade:crossfade)
+        modePicker.selectionOptics.setMotionPlate(active,crossfade:crossfade)
         for button in [settingsButton,densityPicker,categoryManagerButton,letterButton] {
-            button.optics.setMotionPlate(active)
+            button.optics.setMotionPlate(active,crossfade:crossfade)
         }
-        listSelection.surface.setMotionPlate(active)
-        folderSurface.motionPlate = active
-        letterIndex.markerSurface.motionPlate = active
-        letterIndex.bubbleSurface.motionPlate = active
+        listSelection.surface.setMotionPlate(active,crossfade:crossfade)
+        folderSurface.setMotionPlate(active,crossfade:crossfade)
+        letterIndex.markerSurface.setMotionPlate(active,crossfade:crossfade)
+        letterIndex.bubbleSurface.setMotionPlate(active,crossfade:crossfade)
     }
     var motionStyle: TaskbarStyle {
         var value = shelfStyle

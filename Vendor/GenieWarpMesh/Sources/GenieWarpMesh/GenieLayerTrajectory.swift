@@ -101,7 +101,7 @@ struct GenieLayerTrajectory {
         // turning every straight edge and tiny template curve into dozens of
         // native Glass segments. The mesh and original contour stay unchanged.
         let cell = vertical ? source.height/CGFloat(rows-1) : source.width/CGFloat(columns-1)
-        let tolerance = pixel/2
+        let tolerance = pixel/8
         @inline(__always) func segError(_ p:CGPoint,_ a:CGPoint,_ b:CGPoint,_ dx:CGFloat,_ dy:CGFloat,_ length:CGFloat) -> CGFloat {
             let t = length == 0 ? 0 : min(1,max(0,((p.x-a.x)*dx+(p.y-a.y)*dy)/length))
             return hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)

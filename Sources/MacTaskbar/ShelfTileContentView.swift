@@ -118,7 +118,6 @@ private struct ShelfPreviewInsertion: ViewModifier {
 @MainActor struct ShelfTileArtworkContent: View {
     let face: ShelfTileFace
     var dragSurrogate = false
-    var motionPlate = false
     var folderScale: CGFloat?
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
@@ -126,17 +125,11 @@ private struct ShelfPreviewInsertion: ViewModifier {
         let geometry = face.geometry
         let plate = ShelfFolderPlateStyle(dark:scheme == .dark,opaque:opaque)
         ZStack(alignment:.topLeading) {
-            if !face.glass || motionPlate || dragSurrogate {
-                let fill = face.glass && motionPlate && !dragSurrogate && !opaque
-                    ? Color.white.opacity(scheme == .dark ? 0.11 : 0.43)
-                    : Color(nsColor:plate.fill)
-                let stroke = face.glass && motionPlate && !dragSurrogate && !opaque
-                    ? Color.white.opacity(scheme == .dark ? 0.12 : 0.28)
-                    : Color(nsColor:plate.stroke)
+            if !face.glass || dragSurrogate {
                 ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))
-                    .fill(fill)
+                    .fill(Color(nsColor:plate.fill))
                     .overlay(ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))
-                        .stroke(stroke,lineWidth:ShelfFolderPlateStyle.lineWidth))
+                        .stroke(Color(nsColor:plate.stroke),lineWidth:ShelfFolderPlateStyle.lineWidth))
                     .opacity(face.plateVisible ? 1 : 0)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : 0.22),value:face.plateVisible)
             }
@@ -176,7 +169,6 @@ private struct ShelfPreviewInsertion: ViewModifier {
 
 @MainActor struct ShelfTileLabelContent: View {
     let face: ShelfTileFace
-    var motionPlate = false
     var body: some View {
         let item = face.item, size = face.size
         ZStack(alignment:.topLeading) {
@@ -192,7 +184,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
                 let choice = item.presentation == .letterChoice
                 let rect = choice ? CGRect(x:8,y:(size.height-36)/2,width:size.width-16,height:36)
                     : CGRect(x:letter ? 8 : 62,y:(size.height-20)/2,width:size.width-(letter ? 16 : 100),height:20)
-                if (choice || face.focus || face.pressed) && !(item.presentation == .list && (face.glass || motionPlate)) {
+                if (choice || face.focus || face.pressed) && !(item.presentation == .list && face.glass) {
                     let selection = item.presentation == .list ? face.listSelectionFrame : CGRect(origin:.zero,size:size).insetBy(dx:choice ? 8 : 2,dy:choice ? 8 : 3)
                     RoundedRectangle(cornerRadius:14).fill(Color.primary.opacity(face.pressed ? 0.13 : 0.055))
                         .frame(width:selection.width,height:selection.height).position(x:selection.midX,y:selection.midY)

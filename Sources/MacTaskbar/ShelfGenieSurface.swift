@@ -203,20 +203,20 @@ private final class ShelfGeniePlane: NSView {
             // Interactive search can finish an opening before progress reaches 0.
             // Reset the retained plate along with the foreground's identity mesh.
             presentGestureBackdrop(.identity)
-            restoreControlPlates()
+            restoreControlPlates(crossfade:ShelfGlassHandoff.duration)
         }
         CATransaction.commit()
     }
     func restoreForMaterialChange() {
         restoreNativePlates(); backdrop.isHidden = true
     }
-    private func restoreControlPlates() {
+    private func restoreControlPlates(crossfade: TimeInterval) {
         pageOptics.forEach { $0.restore() }; pageOptics.removeAll()
-        host?.canvas.setGenieSecondaryPlates(false)
+        host?.canvas.setGenieSecondaryPlates(false,crossfade:crossfade)
         controlsPrepared = false
     }
     private func restoreNativePlates() {
-        restoreControlPlates()
+        restoreControlPlates(crossfade:0)
         mainPlate?.view.removeFromSuperview(); mainPlate = nil
         if shadowPlane.superview != nil {
             if let host { host.layer?.addSublayer(host.softShadow) }

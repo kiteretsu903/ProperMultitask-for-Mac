@@ -852,4 +852,115 @@ import TaskbarCore
         XCTAssertNotNil(try XCTUnwrap(portal.canvas).search.activeEditor)
         try await portal.stop()
     }
+    func testSettledCrossfadesSecondaryMotionPlatesAndCancelsCleanlyOnInterruption() async throws {
+        guard #available(macOS 26.0,*) else { throw XCTSkip("Native Glass requires macOS 26") }
+        guard !ShelfInteractionMotion.reduced else { throw XCTSkip("Requires enabled system animations") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        let folders = (0..<6).map { ShelfTileContent(id:"folder:\($0)",name:"Folder \($0)",detail:"",folder:true,available:true) }
+        canvas.project(folders,scope:nil,title:"",searching:false,selection:nil)
+        let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+        let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1200,height:900))
+        let panel = ShelfPanel(contentRect:surface.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        panel.contentView = surface
+        panel.orderFrontRegardless()
+        defer { surface.detach(); panel.orderOut(nil) }
+
+        let plate = canvas.search.optics
+        let opticalHost = try XCTUnwrap(plate.subviews.first)
+        let folderSurface = canvas.folderSurface
+        let folderOpticalHost = try XCTUnwrap(folderSurface.subviews.first)
+        let hosts = canvas.content.hostingViewIdentities
+        let baselineContentSubviews = canvas.content.subviews.count
+        let pageOptical = try XCTUnwrap(canvas.content.subviews.first { ObjectIdentifier($0) == hosts.first })
+
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
+        XCTAssertTrue(plate.subviews.first === opticalHost)
+        XCTAssertTrue(opticalHost.isHidden)
+        XCTAssertTrue(folderOpticalHost.isHidden)
+        XCTAssertTrue(pageOptical.isHidden)
+        XCTAssertEqual(canvas.content.hostingViewIdentities,hosts)
+        XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews+1)
+        let foregroundPlane = try XCTUnwrap(canvas.content.subviews.first { $0.layer === canvas.content.foregroundLayer })
+        let pageOpticalIndex = try XCTUnwrap(canvas.content.subviews.firstIndex(of:pageOptical))
+        let foregroundIndex = try XCTUnwrap(canvas.content.subviews.firstIndex(of:foregroundPlane))
+        let pageMotionPlates = try XCTUnwrap(canvas.content.subviews.first {
+            !($0 is ShelfTile) && $0 !== pageOptical && $0 !== foregroundPlane && !hosts.contains(ObjectIdentifier($0))
+        })
+        let motionPlatesIndex = try XCTUnwrap(canvas.content.subviews.firstIndex(of:pageMotionPlates))
+        XCTAssertEqual(motionPlatesIndex,pageOpticalIndex+1)
+        XCTAssertLessThan(motionPlatesIndex,foregroundIndex)
+        XCTAssertEqual(folderSurface.subviews.count,4)
+        XCTAssertTrue(folderSurface.subviews.first === folderOpticalHost)
+        let folderOverlay = folderSurface.subviews[1]
+        XCTAssertEqual(folderSurface.subviews.firstIndex(of:folderOverlay),1)
+
+        surface.settled()
+        XCTAssertFalse(plate.motionPlate)
+        XCTAssertFalse(folderSurface.motionPlate)
+        XCTAssertFalse(opticalHost.isHidden)
+        XCTAssertFalse(folderOpticalHost.isHidden)
+        XCTAssertFalse(pageOptical.isHidden)
+        XCTAssertTrue(plate.subviews.first === opticalHost)
+        XCTAssertEqual(canvas.content.hostingViewIdentities,hosts)
+
+        let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst().first)
+        XCTAssertFalse(plateOverlay.isHidden)
+        XCTAssertFalse(folderOverlay.isHidden)
+        for view in [opticalHost,plateOverlay,folderOpticalHost,folderOverlay,pageOptical] {
+            let fade = try XCTUnwrap(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CABasicAnimation)
+            XCTAssertEqual(fade.duration,ShelfGlassHandoff.duration,accuracy:0.001)
+            XCTAssertEqual(fade.preferredFrameRateRange,ShelfMotionRate.range)
+        }
+
+        try await Task.sleep(for:.milliseconds(200))
+        XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertEqual(opticalHost.layer?.opacity,1)
+        XCTAssertTrue(plateOverlay.isHidden)
+        XCTAssertTrue(folderOverlay.isHidden)
+        XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertEqual(pageOptical.layer?.opacity,1)
+        XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
+
+        // Mid-crossfade interruption via re-prepare switches cleanly back to SDR motion overlays.
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
+        surface.settled()
+        XCTAssertNotNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        try await Task.sleep(for:.milliseconds(25))
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
+        XCTAssertTrue(plate.motionPlate)
+        XCTAssertTrue(folderSurface.motionPlate)
+        XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertFalse(plateOverlay.isHidden)
+        XCTAssertEqual(plateOverlay.layer?.opacity,1)
+        XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews+1)
+
+        // Mid-crossfade interruption via restoreForMaterialChange cancels handoff and hides overlays synchronously.
+        surface.settled()
+        XCTAssertNotNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        try await Task.sleep(for:.milliseconds(25))
+        surface.restoreForMaterialChange()
+        XCTAssertFalse(plate.motionPlate)
+        XCTAssertFalse(folderSurface.motionPlate)
+        for view in [opticalHost,plateOverlay,folderOpticalHost,folderOverlay,pageOptical] {
+            XCTAssertNil(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+            XCTAssertEqual(view.layer?.opacity,1)
+        }
+        XCTAssertTrue(plateOverlay.isHidden)
+        XCTAssertTrue(folderOverlay.isHidden)
+        XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
+
+        // Switching to Normal mode mid-crossfade must cancel the Glass overlay immediately.
+        canvas.style(.init(renderingMode:.liquidGlass),appearance:.dark)
+        surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
+        surface.settled()
+        XCTAssertNotNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        try await Task.sleep(for:.milliseconds(25))
+        canvas.style(.init(renderingMode:.normal),appearance:.dark)
+        XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertEqual(opticalHost.layer?.opacity,1)
+        XCTAssertTrue(plateOverlay.isHidden)
+    }
 }
