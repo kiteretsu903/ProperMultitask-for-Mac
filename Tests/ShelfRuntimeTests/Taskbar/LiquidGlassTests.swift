@@ -6,6 +6,46 @@ import TaskbarCore
 @MainActor final class LiquidGlassTests: XCTestCase {
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
+    func testFolderDragOmitsOpticsImmediatelyAndRestoresWithoutFade() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        canvas.style(.init(renderingMode:.liquidGlass))
+        let tile = ShelfTile(frame:NSRect(x:0,y:0,width:100,height:120))
+        tile.configure(.init(id:"folder:test",name:"Tools",detail:"",folder:true,available:true),canvas:canvas)
+        let motion = tile.visual.motion
+        func plate(_ time:Double) -> CGPath? {
+            ShelfOpticalGeometry.plate(state:tile.visual.state,motion:motion,warp:nil,origin:.zero,viewport:nil,time:time)
+        }
+        let badge = ShelfRemovalBadgeState.Value(visible:true,glass:true,frame:CGRect(x:0,y:0,width:24,height:24))
+        func removal(_ time:Double) -> ShelfBadgePaths? {
+            ShelfOpticalGeometry.badge(value:badge,motion:motion,warp:nil,origin:.zero,viewport:nil,time:time)
+        }
+        let time = CACurrentMediaTime()
+        let resting = try XCTUnwrap(plate(time)).boundingBoxOfPath
+        XCTAssertNotNil(removal(time))
+        tile.setDragConcealed(true)
+        XCTAssertGreaterThan(motion.opacity(at:time),0.99,"The first lift frame still has outgoing foreground opacity")
+        XCTAssertNil(plate(time),"Glass must disappear as soon as concealment starts")
+        XCTAssertNil(removal(time))
+        tile.setDragConcealed(false,animated:false)
+        XCTAssertEqual(motion.opacity(at:time),1)
+        XCTAssertEqual(try XCTUnwrap(plate(time)).boundingBoxOfPath,resting)
+        XCTAssertNotNil(removal(time))
+
+        // A visible merge target and its reflow keep their transformed plate.
+        tile.folderTarget = true
+        tile.visual.feedback(tile:tile,animated:false)
+        motion.setOffset(CGSize(width:20,height:10),animated:true,at:time)
+        let moving = try XCTUnwrap(plate(time+0.1)).boundingBoxOfPath
+        if !ShelfInteractionMotion.reduced { XCTAssertGreaterThan(moving.width,resting.width) }
+        XCTAssertGreaterThan(moving.midX,resting.midX)
+        tile.visual.setArtworkHidden(true)
+        XCTAssertNil(plate(time+0.1),"Folder morph owns the hidden artwork")
+        tile.visual.setArtworkHidden(false)
+        XCTAssertNotNil(plate(time+0.1))
+    }
+
     func testHeaderControlsShareHeightAndOnlyGlassShowsOuterShadows() throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))

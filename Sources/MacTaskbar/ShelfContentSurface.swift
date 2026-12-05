@@ -93,6 +93,10 @@ private struct ShelfScalarMotion {
         CGSize(width:xMotion?.value(at:time) ?? value.offset.width,height:yMotion?.value(at:time) ?? value.offset.height)
     }
     func opacity(at time:Double) -> Double { opacityMotion?.value(at:time) ?? value.opacity }
+    // Glass effects ignore wrapper opacity. Remove them at the start of a lift,
+    // even while the foreground is still evaluating its outgoing opacity curve.
+    func concealed(at time:Double) -> Bool { value.opacity <= 0.001 || opacity(at:time) <= 0.001 }
+    func artworkVisible(at time:Double) -> Bool { !value.artworkHidden && !concealed(at:time) }
     func setEditing(_ enabled:Bool, animated:Bool, at time:Double = CACurrentMediaTime()) {
         let nextReduced = ShelfInteractionMotion.reduced
         guard value.editing != enabled || reduced != nextReduced || (!enabled && !animated && exitStart != nil) else { return }
@@ -154,7 +158,7 @@ struct ShelfOpticalWarp {
     func present(_ warp:ShelfOpticalWarp, visible:Bool) { apply(warp,visible) }
     func restore() { finish() }
 }
-private struct ShelfBadgePaths {
+struct ShelfBadgePaths {
     let circle: CGPath
     let cross: CGPath
 }
@@ -222,7 +226,7 @@ private struct ShelfPageOpticalFrame {
 
 /// Shared geometry preparation for resting views and a complete live pose.
 /// During Genie the views consume the prepared paths without invoking the warp.
-@MainActor private enum ShelfOpticalGeometry {
+@MainActor enum ShelfOpticalGeometry {
     static func mapped(_ path:CGPath, origin:CGPoint, warp:ShelfOpticalWarp?) -> CGPath {
         guard let warp else { return path }
         var source = CGAffineTransform(translationX:origin.x,y:origin.y)
@@ -231,7 +235,7 @@ private struct ShelfPageOpticalFrame {
     }
     static func plate(state:ShelfTileFaceState, motion:ShelfTileMotionState, warp:ShelfOpticalWarp?,
                       origin:CGPoint, viewport:CGRect?, time:Double) -> CGPath? {
-        guard let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
+        guard motion.artworkVisible(at:time), let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
         let art = face.geometry.visibleArtworkFrame, pose = motion.pose(at:time), offset = motion.offset(at:time)
         var transform = CGAffineTransform(translationX:art.midX+pose.x+offset.width,y:art.midY+pose.y+offset.height)
             .rotated(by:pose.rotation).translatedBy(x:-art.midX,y:-art.midY)
@@ -243,7 +247,7 @@ private struct ShelfPageOpticalFrame {
     }
     static func badge(value:ShelfRemovalBadgeState.Value, motion:ShelfTileMotionState, warp:ShelfOpticalWarp?,
                       origin:CGPoint, viewport:CGRect?, time:Double) -> ShelfBadgePaths? {
-        guard value.visible else { return nil }
+        guard value.visible, !motion.concealed(at:time) else { return nil }
         let offset = motion.offset(at:time)
         let rect = value.frame.insetBy(dx:2,dy:2).offsetBy(dx:offset.width,dy:offset.height)
         if let viewport, !rect.offsetBy(dx:origin.x,dy:origin.y).intersects(viewport) { return nil }
@@ -275,7 +279,7 @@ private struct ShelfPageOpticalFrame {
     }
     var body: some View {
         let value = state.value
-        if value.visible, let paths {
+        if value.visible, !motion.concealed(at:time), let paths {
             let box = paths.circle.boundingBoxOfPath
             let shade = scheme == .dark ? (value.pressed ? 0.26 : value.hovered ? 0.22 : 0.17)
                 : (value.pressed ? 0.78 : value.hovered ? 0.84 : 0.90)
@@ -310,7 +314,7 @@ private struct ShelfPageOpticalFrame {
                 ShelfEditingArtwork(pose:motion.pose(at:time),
                     anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                     content:ZStack(alignment:.topLeading) {
-                        ShelfTileShadowContent(face:face)
+                        if motion.artworkVisible(at:time) { ShelfTileShadowContent(face:face) }
                         ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time))
                     }.frame(width:face.size.width,height:face.size.height,alignment:.topLeading))
                     .opacity(motion.value.artworkHidden ? 0 : 1)
@@ -334,7 +338,7 @@ private struct ShelfScenePath: Shape {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if let face = state.face, face.glass, face.plateVisible {
+        if motion.artworkVisible(at:time), let face = state.face, face.glass, face.plateVisible {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
             let dark = scheme == .dark
             let shape = ShelfScenePath(outline:Path(TemplateCapsule.path(in:art,cornerReferenceSize:geometry.folderCornerReferenceSize)))
