@@ -61,14 +61,11 @@ private struct MaterialSurfaceOutline: Shape {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let value = state.value, shape = MaterialSurfaceOutline(outline:value.outline)
-        ShelfGlassMotionSurface(
+        ShelfGlassMotionSurface.button(
             shape:shape,
+            size:value.size,
             dark:scheme == .dark,
-            opaque:opaque,
-            fillOpacity:scheme == .dark ? 0.12 : 0.43,
-            shadowOpacity:scheme == .dark ? 0.30 : 0.18,
-            shadowRadius:10,
-            shadowY:4
+            opaque:opaque
         ).frame(width:value.size.width,height:value.size.height)
             .environment(\.controlActiveState,.active).accessibilityHidden(true)
     }

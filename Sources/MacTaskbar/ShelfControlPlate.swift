@@ -45,8 +45,21 @@ private struct ShelfControlOutline: Shape {
                     .fill(Color.white.opacity(dark ? 0.17 : 0.9))
             }
         }.frame(width:value.size.width,height:value.size.height)
-            .shadow(color:Color.black.opacity(role == .button ? (dark ? 0.25 : 0.14) : 0),radius:8,y:3)
             .accessibilityHidden(true)
+    }
+}
+@MainActor private struct ShelfControlPlateShadowContent: View {
+    @ObservedObject var state: ShelfControlPlateState
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        let value = state.presentation
+        let dark = colorScheme == .dark
+        ShelfExteriorShadow(
+            shape:ShelfControlOutline(path:value.outline),
+            opacity:dark ? 0.25 : 0.14,
+            radius:8,
+            y:3
+        ).frame(width:value.size.width,height:value.size.height).accessibilityHidden(true)
     }
 }
 @MainActor private struct ShelfControlPlateMotionContent: View {
@@ -57,15 +70,27 @@ private struct ShelfControlOutline: Shape {
     var body: some View {
         let value = state.presentation
         let dark = colorScheme == .dark
-        ShelfGlassMotionSurface(
-            shape:ShelfControlOutline(path:value.outline),
-            dark:dark,
-            opaque:opaque,
-            fillOpacity:dark ? 0.12 : 0.43,
-            shadowOpacity:role == .button ? (dark ? 0.34 : 0.22) : (dark ? 0.24 : 0.16),
-            shadowRadius:role == .button ? 10 : 7,
-            shadowY:role == .button ? 4 : 3
-        ).frame(width:value.size.width,height:value.size.height).accessibilityHidden(true)
+        let surface: ShelfGlassMotionSurface<ShelfControlOutline> = if role == .selection {
+            ShelfGlassMotionSurface(
+                shape:ShelfControlOutline(path:value.outline),
+                opaque:opaque,
+                fillWhite:dark ? 0.520 : 0.986,
+                fillOpacity:dark ? 0.336 : 0.424,
+                outerRimOpacity:0.11,
+                rimProfile:dark
+                    ? .init(e: 0.10, se: 0.31, s: 0.31, sw: 0.32, w: 0.10, nw: 0.29, n: 0.29, ne: 0.29)
+                    : .init(e: 0.14, se: 0.70, s: 0.70, sw: 0.75, w: 0.30, nw: 0.67, n: 0.67, ne: 0.67),
+                rimWidth:dark ? 1.55 : 1.6
+            )
+        } else {
+            ShelfGlassMotionSurface.button(
+                shape:ShelfControlOutline(path:value.outline),
+                size:value.outline.boundingRect.size,
+                dark:dark,
+                opaque:opaque
+            )
+        }
+        surface.frame(width:value.size.width,height:value.size.height).accessibilityHidden(true)
     }
 }
 
@@ -77,6 +102,7 @@ private struct ShelfControlOutline: Shape {
     static let shadowInset: CGFloat = 24
     private let role: ShelfControlPlateRole
     private let state = ShelfControlPlateState()
+    private let shadowHost: NSHostingView<ShelfControlPlateShadowContent>?
     private let host: NSHostingView<ShelfControlPlateContent>
     private var motionOverlay: NSHostingView<ShelfControlPlateMotionContent>?
     private var requestedGlass = false
@@ -88,10 +114,19 @@ private struct ShelfControlOutline: Shape {
     override func hitTest(_ point:NSPoint) -> NSView? { nil }
     init(role:ShelfControlPlateRole) {
         self.role = role
+        if role == .button {
+            let shadow = NSHostingView(rootView:ShelfControlPlateShadowContent(state:state))
+            shadow.sizingOptions = []; shadow.wantsLayer = true; shadow.clipsToBounds = false
+            shadow.setAccessibilityElement(false); shadow.setAccessibilityHidden(true)
+            shadowHost = shadow
+        } else {
+            shadowHost = nil
+        }
         host = NSHostingView(rootView:ShelfControlPlateContent(state:state,role:role))
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
         setAccessibilityElement(false); setAccessibilityHidden(true)
         host.sizingOptions = []; host.wantsLayer = true; host.clipsToBounds = false
+        if let shadowHost { addSubview(shadowHost) }
         addSubview(host)
     }
     required init?(coder:NSCoder) { fatalError() }
@@ -128,6 +163,7 @@ private struct ShelfControlOutline: Shape {
         let area = faceFrame.insetBy(dx:-Self.shadowInset,dy:-Self.shadowInset)
         let outer = carrier ?? area
         if frame != outer { frame = outer }
+        if let shadowHost, shadowHost.frame != bounds { shadowHost.frame = bounds }
         if host.frame != bounds { host.frame = bounds }
         if let overlay = motionOverlay, overlay.frame != bounds { overlay.frame = bounds }
         isHidden = !visible

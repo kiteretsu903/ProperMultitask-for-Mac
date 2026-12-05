@@ -303,7 +303,11 @@ import TaskbarCore
         canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
         let actions: [NSView] = [canvas.settingsButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.search]
         let optics = [canvas.settingsButton.optics,canvas.densityPicker.optics,canvas.categoryManagerButton.optics,canvas.search.optics]
-        let opticalHosts = try optics.map { try XCTUnwrap($0.subviews.first) }
+        let shadowHosts = try optics.map {
+            XCTAssertGreaterThanOrEqual($0.subviews.count,2)
+            return try XCTUnwrap($0.subviews.first)
+        }
+        let opticalHosts = try optics.map { try XCTUnwrap($0.subviews.dropFirst().first) }
         let glyphHosts = try actions.map { try XCTUnwrap($0.subviews.last) }
         let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
         let surface = ShelfGenieSurface(frame:CGRect(x:0,y:0,width:1000,height:800))
@@ -343,7 +347,9 @@ import TaskbarCore
         for (index,action) in actions.enumerated() {
             let optical = optics[index]
             XCTAssertFalse(optical.motionPlate)
-            XCTAssertTrue(optical.subviews.first === opticalHosts[index])
+            XCTAssertTrue(optical.subviews.first === shadowHosts[index])
+            XCTAssertTrue(optical.subviews.dropFirst().first === opticalHosts[index])
+            XCTAssertFalse(opticalHosts[index].isHidden)
             XCTAssertTrue(action.subviews.last === glyphHosts[index]); XCTAssertTrue(optical.superview === action)
             XCTAssertNil(optical.appearance); XCTAssertEqual(optical.faceFrame,action.bounds)
             let after = optical.convert(optical.outline.boundingBoxOfPath,to:surface)
@@ -869,7 +875,9 @@ import TaskbarCore
         defer { surface.detach(); panel.orderOut(nil) }
 
         let plate = canvas.search.optics
-        let opticalHost = try XCTUnwrap(plate.subviews.first)
+        XCTAssertEqual(plate.subviews.count,2)
+        let shadowHost = try XCTUnwrap(plate.subviews.first)
+        let opticalHost = try XCTUnwrap(plate.subviews.dropFirst().first)
         let folderSurface = canvas.folderSurface
         let folderOpticalHost = try XCTUnwrap(folderSurface.subviews.first)
         let hosts = canvas.content.hostingViewIdentities
@@ -877,7 +885,11 @@ import TaskbarCore
         let pageOptical = try XCTUnwrap(canvas.content.subviews.first { ObjectIdentifier($0) == hosts.first })
 
         surface.prepare(host:host,source:CGRect(x:50,y:60,width:1064,height:784),viewport:surface.bounds,scale:2)
-        XCTAssertTrue(plate.subviews.first === opticalHost)
+        XCTAssertTrue(plate.subviews.first === shadowHost)
+        XCTAssertTrue(plate.subviews.dropFirst().first === opticalHost)
+        XCTAssertFalse(shadowHost.isHidden)
+        XCTAssertEqual(shadowHost.layer?.opacity,1)
+        XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertTrue(opticalHost.isHidden)
         XCTAssertTrue(folderOpticalHost.isHidden)
         XCTAssertTrue(pageOptical.isHidden)
@@ -900,13 +912,17 @@ import TaskbarCore
         surface.settled()
         XCTAssertFalse(plate.motionPlate)
         XCTAssertFalse(folderSurface.motionPlate)
+        XCTAssertFalse(shadowHost.isHidden)
+        XCTAssertEqual(shadowHost.layer?.opacity,1)
+        XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertFalse(opticalHost.isHidden)
         XCTAssertFalse(folderOpticalHost.isHidden)
         XCTAssertFalse(pageOptical.isHidden)
-        XCTAssertTrue(plate.subviews.first === opticalHost)
+        XCTAssertTrue(plate.subviews.first === shadowHost)
+        XCTAssertTrue(plate.subviews.dropFirst().first === opticalHost)
         XCTAssertEqual(canvas.content.hostingViewIdentities,hosts)
 
-        let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst().first)
+        let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst(2).first)
         XCTAssertFalse(plateOverlay.isHidden)
         XCTAssertFalse(folderOverlay.isHidden)
         let revealAnim = try XCTUnwrap(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
@@ -957,6 +973,10 @@ import TaskbarCore
         surface.restoreForMaterialChange()
         XCTAssertFalse(plate.motionPlate)
         XCTAssertFalse(folderSurface.motionPlate)
+        XCTAssertTrue(plate.subviews.first === shadowHost)
+        XCTAssertFalse(shadowHost.isHidden)
+        XCTAssertEqual(shadowHost.layer?.opacity,1)
+        XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         for view in [opticalHost,folderOpticalHost,pageOptical] {
             XCTAssertNil(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
             XCTAssertEqual(view.layer?.opacity,1)
@@ -975,6 +995,10 @@ import TaskbarCore
         XCTAssertNotNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         try await Task.sleep(for:.milliseconds(25))
         canvas.style(.init(renderingMode:.normal),appearance:.dark)
+        XCTAssertTrue(plate.subviews.first === shadowHost)
+        XCTAssertFalse(shadowHost.isHidden)
+        XCTAssertEqual(shadowHost.layer?.opacity,1)
+        XCTAssertNil(shadowHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
@@ -982,5 +1006,287 @@ import TaskbarCore
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(pageOptical.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
+    }
+
+    func testOptInSecondaryMotionPlatesMatchSettledNativeGlass() async throws {
+        guard let output = ProcessInfo.processInfo.environment["TASKBAR_GLASS_HANDOFF_VISUAL"],
+              CGPreflightScreenCaptureAccess(), #available(macOS 26.0, *) else {
+            throw XCTSkip("Owned Glass handoff capture requires opt-in and existing permission")
+        }
+        // Production ShelfPanel always renders Active Glass through TaskbarGlassAppearance.isShelfInstalled.
+        guard TaskbarGlassAppearance.isShelfInstalled else {
+            throw XCTSkip("Active Glass hook unavailable")
+        }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let directory = URL(fileURLWithPath:output)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let appNames = ["Calculator","Notes","Music","Preview","Maps","Dictionary","Shortcuts","Photos"]
+        let arts = appNames.compactMap {
+            NSWorkspace.shared.icon(forFile:"/System/Applications/\($0).app").cgImage(forProposedRect:nil,context:nil,hints:nil)
+        }
+        XCTAssertFalse(arts.isEmpty)
+        let items: [ShelfTileContent] = (0..<24).map { index in
+            if index == 2 || index == 3 {
+                return ShelfTileContent(id:"folder:\(index)",name:"Folder \(index)",detail:"",folder:true,available:true,artwork:[arts[0],arts[1 % arts.count]])
+            }
+            return ShelfTileContent(id:"app:\(index)",name:appNames[index % appNames.count],detail:"",folder:false,available:true,artwork:[arts[index % arts.count]])
+        }
+
+        final class BackdropCanvasView: NSView {
+            var mode = "light"
+            override var isFlipped: Bool { true }
+            override func draw(_ dirtyRect: NSRect) {
+                let bg: NSColor
+                let stripe: NSColor
+                let accent: NSColor
+                switch mode {
+                case "dark":
+                    bg = NSColor(srgbRed:0.12,green:0.13,blue:0.15,alpha:1)
+                    stripe = NSColor(srgbRed:0.80,green:0.83,blue:0.88,alpha:0.16)
+                    accent = NSColor(srgbRed:0.20,green:0.42,blue:0.82,alpha:0.28)
+                case "mid":
+                    bg = NSColor(srgbRed:0.50,green:0.51,blue:0.53,alpha:1)
+                    stripe = NSColor(srgbRed:0.95,green:0.96,blue:0.98,alpha:0.14)
+                    accent = NSColor(srgbRed:0.32,green:0.52,blue:0.84,alpha:0.42)
+                default:
+                    bg = NSColor(srgbRed:0.965,green:0.968,blue:0.975,alpha:1)
+                    stripe = NSColor(srgbRed:0.12,green:0.14,blue:0.18,alpha:0.12)
+                    accent = NSColor(srgbRed:0.86,green:0.91,blue:0.98,alpha:0.85)
+                }
+                bg.setFill(); bounds.fill()
+                stripe.setFill()
+                for row in 0..<24 {
+                    let y = CGFloat(120 + row * 48)
+                    let w = CGFloat(420 + (row % 5) * 90)
+                    NSBezierPath(roundedRect:CGRect(x:bounds.midX - 380,y:y,width:w,height:12),xRadius:6,yRadius:6).fill()
+                }
+                accent.setFill()
+                NSBezierPath(roundedRect:CGRect(x:bounds.midX + 120,y:bounds.midY - 60,width:340,height:54),xRadius:16,yRadius:16).fill()
+            }
+        }
+
+        let scale = screen.backingScaleFactor
+        let surfW: CGFloat = 1064, surfH: CGFloat = 784
+        let panelOrigin = CGPoint(x:floor(screen.frame.midX - surfW / 2),y:floor(screen.frame.midY - surfH / 2))
+        let panelFrame = CGRect(origin:panelOrigin,size:CGSize(width:surfW,height:surfH))
+
+        let bgView = BackdropCanvasView(frame:CGRect(origin:.zero,size:screen.frame.size))
+        let bgPanel = NSPanel(contentRect:screen.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        bgPanel.contentView = bgView; bgPanel.isOpaque = true; bgPanel.hasShadow = false
+        bgPanel.ignoresMouseEvents = true
+        bgPanel.hidesOnDeactivate = false; bgPanel.isFloatingPanel = true
+        bgPanel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        bgPanel.level = NSWindow.Level(rawValue:NSWindow.Level.screenSaver.rawValue)
+
+        let surface = ShelfGenieSurface(frame:CGRect(origin:.zero,size:CGSize(width:surfW,height:surfH)))
+        let panel = ShelfPanel(contentRect:panelFrame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        panel.contentView = surface; panel.hasShadow = false; panel.backgroundColor = .clear; panel.isOpaque = false
+        panel.hidesOnDeactivate = false; panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        panel.level = NSWindow.Level(rawValue:NSWindow.Level.screenSaver.rawValue + 1)
+        defer {
+            _ = GWMApplyLayerMesh(surface.motionLayer,nil)
+            surface.detach(); panel.orderOut(nil); panel.contentView = nil
+            bgPanel.orderOut(nil); bgPanel.contentView = nil
+        }
+
+        let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:false)
+        let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value
+        let display = try XCTUnwrap(content.displays.first { $0.displayID == displayID })
+        let cfg = SCStreamConfiguration()
+        cfg.sourceRect = CGRect(x:panel.frame.minX - screen.frame.minX,y:screen.frame.maxY - panel.frame.maxY,width:surfW,height:surfH)
+        cfg.width = Int(surfW * scale); cfg.height = Int(surfH * scale)
+        cfg.showsCursor = false; cfg.colorSpaceName = CGColorSpace.sRGB
+
+        func bitmapLuma(_ image: CGImage) -> ([Double], Int, Int) {
+            let w = image.width, h = image.height
+            var rgba = [UInt8](repeating:0,count:w * h * 4)
+            let space = CGColorSpace(name:CGColorSpace.sRGB)!
+            let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            rgba.withUnsafeMutableBytes { buf in
+                let ctx = CGContext(data:buf.baseAddress,width:w,height:h,bitsPerComponent:8,bytesPerRow:w * 4,space:space,bitmapInfo:info)!
+                ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            }
+            var luma = [Double](repeating:0,count:w * h)
+            for i in 0..<(w * h) {
+                let r = Double(rgba[i * 4]), g = Double(rgba[i * 4 + 1]), b = Double(rgba[i * 4 + 2])
+                luma[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            return (luma, w, h)
+        }
+
+        func convertOutline(_ path: CGPath, from view: NSView) -> CGPath {
+            let o = view.convert(CGPoint.zero,to:surface)
+            var t = CGAffineTransform(translationX:o.x,y:o.y)
+            return path.copy(using:&t)!
+        }
+
+        struct BandStats {
+            let meanA: Double
+            let meanB: Double
+            let mean: Double
+            let p95: Double
+            let count: Int
+        }
+
+        func measureROI(outline: CGPath, a: [Double], b: [Double], w: Int, h: Int) -> (bands: [String:BandStats], sectors: [(String, Double, Double)]) {
+            let edgePath = outline.copy(strokingWithWidth:6,lineCap:.round,lineJoin:.round,miterLimit:4)
+            let exteriorPath = outline.copy(strokingWithWidth:28,lineCap:.round,lineJoin:.round,miterLimit:4)
+            let bbox = outline.boundingBoxOfPath.insetBy(dx:-16,dy:-16)
+            let cx = outline.boundingBoxOfPath.midX, cy = outline.boundingBoxOfPath.midY
+            let x0 = max(0,Int(floor(bbox.minX))), x1 = min(Int(surfW) - 1,Int(ceil(bbox.maxX)))
+            let y0 = max(0,Int(floor(bbox.minY))), y1 = min(Int(surfH) - 1,Int(ceil(bbox.maxY)))
+            var valsA: [String:[Double]] = ["interior":[],"edge":[],"exterior":[]]
+            var valsB: [String:[Double]] = ["interior":[],"edge":[],"exterior":[]]
+            var diffs: [String:[Double]] = ["interior":[],"edge":[],"exterior":[]]
+            var sectorDiffs = [[Double]](repeating:[],count:8)
+            var sectorAbsA = [[Double]](repeating:[],count:8)
+            for py in stride(from:Double(y0) + 0.5,through:Double(y1) + 0.5,by:1.0) {
+                let row = Int((py * Double(scale)).rounded())
+                guard row >= 0 && row < h else { continue }
+                for px in stride(from:Double(x0) + 0.5,through:Double(x1) + 0.5,by:1.0) {
+                    let pt = CGPoint(x:px,y:py)
+                    let inside = outline.contains(pt)
+                    let band: String
+                    if inside {
+                        band = edgePath.contains(pt) ? "edge" : "interior"
+                    } else if exteriorPath.contains(pt) {
+                        band = "exterior"
+                    } else {
+                        continue
+                    }
+                    let col = Int((px * Double(scale)).rounded())
+                    guard col >= 0 && col < w else { continue }
+                    let idx = row * w + col
+                    let diff = b[idx] - a[idx]
+                    valsA[band]!.append(a[idx])
+                    valsB[band]!.append(b[idx])
+                    diffs[band]!.append(diff)
+                    if band == "edge" {
+                        var deg = atan2(py - cy,px - cx) * 180.0 / .pi
+                        if deg < 0 { deg += 360.0 }
+                        let sector = Int(((deg + 22.5).truncatingRemainder(dividingBy:360.0)) / 45.0)
+                        sectorDiffs[sector].append(diff)
+                        sectorAbsA[sector].append(a[idx])
+                    }
+                }
+            }
+            var out: [String:BandStats] = [:]
+            for (band, vals) in diffs {
+                guard !vals.isEmpty else { out[band] = BandStats(meanA:0,meanB:0,mean:0,p95:0,count:0); continue }
+                let mA = valsA[band]!.reduce(0,+) / Double(vals.count)
+                let mB = valsB[band]!.reduce(0,+) / Double(vals.count)
+                let mean = vals.reduce(0,+) / Double(vals.count)
+                let sortedAbs = vals.map(abs).sorted()
+                let p95 = sortedAbs[min(sortedAbs.count - 1,Int(Double(sortedAbs.count) * 0.95))]
+                out[band] = BandStats(meanA:mA,meanB:mB,mean:mean,p95:p95,count:vals.count)
+            }
+            let sectorNames = ["E","SE","S","SW","W","NW","N","NE"]
+            let sectors = (0..<8).map { i -> (String, Double, Double) in
+                let meanA = sectorAbsA[i].isEmpty ? 0 : sectorAbsA[i].reduce(0,+) / Double(sectorAbsA[i].count)
+                let meanD = sectorDiffs[i].isEmpty ? 0 : sectorDiffs[i].reduce(0,+) / Double(sectorDiffs[i].count)
+                return (sectorNames[i], meanA, meanD)
+            }
+            return (out, sectors)
+        }
+
+        var report: [[String:Any]] = []
+        for appearance in [ShelfAppearance.light,.dark] {
+            for backdropName in ["light","dark","mid"] {
+                bgView.mode = backdropName
+                bgView.needsDisplay = true
+                bgPanel.orderFrontRegardless(); bgPanel.displayIfNeeded()
+
+                let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:1000,height:720))
+                canvas.style(.init(renderingMode:.liquidGlass),appearance:appearance)
+                canvas.project(items,scope:nil,title:"",searching:false,selection:nil)
+                let host = ShelfRevealHost(canvas:canvas,shadowInset:32)
+                surface.prepare(host:host,source:surface.bounds,viewport:surface.bounds,scale:scale)
+                XCTAssertTrue(panel.prefersActiveGlass)
+                panel.orderFrontRegardless()
+                panel.displayIfNeeded(); CATransaction.flush()
+                surface.settled()
+                CATransaction.flush()
+                try await Task.sleep(for:.milliseconds(350))
+                CATransaction.flush()
+
+                let tag = "\(appearance.rawValue)-on-\(backdropName)"
+                let cgA = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(display:display,excludingWindows:[]),configuration:cfg)
+                try NSBitmapImageRep(cgImage:cgA).representation(using:.png,properties:[:])!
+                    .write(to:directory.appendingPathComponent("handoff-\(tag)-A-native.png"))
+                let (lumaA, wA, hA) = bitmapLuma(cgA)
+
+                host.canvas.setGenieSecondaryPlates(true)
+                surface.motionLayer.shouldRasterize = true
+                _ = GWMApplyLayerMesh(surface.motionLayer,nil)
+                panel.displayIfNeeded(); CATransaction.flush()
+                try await Task.sleep(for:.milliseconds(250))
+                CATransaction.flush()
+
+                let cgB = try await SCScreenshotManager.captureImage(contentFilter:SCContentFilter(display:display,excludingWindows:[]),configuration:cfg)
+                try NSBitmapImageRep(cgImage:cgB).representation(using:.png,properties:[:])!
+                    .write(to:directory.appendingPathComponent("handoff-\(tag)-B-sdr.png"))
+                let (lumaB, wB, hB) = bitmapLuma(cgB)
+                XCTAssertEqual(wA,wB); XCTAssertEqual(hA,hB)
+
+                var rois: [(String,CGPath)] = [
+                    ("search",convertOutline(canvas.search.optics.outline,from:canvas.search.optics)),
+                    ("settings",convertOutline(canvas.settingsButton.optics.outline,from:canvas.settingsButton.optics)),
+                    ("mode_pill",convertOutline(canvas.modePicker.selectionOptics.outline,from:canvas.modePicker.selectionOptics))
+                ]
+                for tileIndex in [2,3] {
+                    if let tile = canvas.content.tile(at:tileIndex), tile.visibleArtworkFrame != .zero {
+                        let tilePath = TemplateCapsule.path(in:tile.visibleArtworkFrame,cornerReferenceSize:tile.folderCornerReferenceSize)
+                        rois.append(("folder_\(tileIndex)",convertOutline(tilePath,from:tile)))
+                    }
+                }
+
+                print("=== GLASS HANDOFF ORACLE (\(tag)) ===")
+                let matched = appearance.rawValue == backdropName
+                let interiorLimit = backdropName == "mid" ? 5.0 : 3.0
+                let exteriorLimit = backdropName == "mid" ? 2.0 : 1.5
+                for (name, path) in rois {
+                    let measured = measureROI(outline:path,a:lumaA,b:lumaB,w:wA,h:hA)
+                    // Light active Search edge needs W ≈ 267 > 255 (SDR white headroom ceiling), so Search Light allows 5.0 matched.
+                    let edgeLimit = (appearance == .light && name == "search" && backdropName != "mid") ? 5.0 : (matched ? 3.5 : 5.0)
+                    for band in ["interior","edge","exterior"] {
+                        let s = measured.bands[band]!
+                        let labelRoi = name.padding(toLength:10,withPad:" ",startingAt:0)
+                        let labelBand = band.padding(toLength:8,withPad:" ",startingAt:0)
+                        let aStr = String(Double((s.meanA * 100).rounded()) / 100)
+                        let bStr = String(Double((s.meanB * 100).rounded()) / 100)
+                        let meanStr = (s.mean >= 0 ? "+" : "") + String(Double((s.mean * 100).rounded()) / 100)
+                        let p95Str = String(Double((s.p95 * 100).rounded()) / 100)
+                        print("\(labelRoi) | \(labelBand) | A=\(aStr) B=\(bStr) | mean=\(meanStr) | p95=\(p95Str) | n=\(s.count)")
+                        report.append(["appearance":appearance.rawValue,"backdrop":backdropName,"roi":name,"band":band,"meanA":s.meanA,"meanB":s.meanB,"mean":s.mean,"p95":s.p95,"count":s.count])
+                        switch band {
+                        case "interior":
+                            XCTAssertLessThanOrEqual(abs(s.mean),interiorLimit,"\(tag) \(name) interior mean")
+                            XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) interior p95")
+                        case "edge":
+                            XCTAssertLessThanOrEqual(abs(s.mean),edgeLimit,"\(tag) \(name) edge mean")
+                        case "exterior":
+                            XCTAssertLessThanOrEqual(abs(s.mean),exteriorLimit,"\(tag) \(name) exterior mean")
+                            XCTAssertLessThanOrEqual(s.p95,10.0,"\(tag) \(name) exterior p95")
+                        default: break
+                        }
+                    }
+                    let sectorSummary = measured.sectors.map { sec, meanA, meanD in
+                        let aStr = String(Double((meanA * 10).rounded()) / 10)
+                        let dStr = (meanD >= 0 ? "+" : "") + String(Double((meanD * 10).rounded()) / 10)
+                        return "\(sec)=\(aStr)(\(dStr))"
+                    }.joined(separator:" ")
+                    print("  sectors: \(sectorSummary)")
+                }
+                host.canvas.setGenieSecondaryPlates(false)
+                surface.motionLayer.shouldRasterize = false
+                surface.detach()
+            }
+        }
+
+        let json = try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys])
+        try json.write(to:directory.appendingPathComponent("metrics.json"))
     }
 }

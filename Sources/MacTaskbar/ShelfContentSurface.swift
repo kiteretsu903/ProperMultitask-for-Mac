@@ -327,18 +327,21 @@ private struct ShelfScenePath: Shape {
     var body: some View {
         if let face = state.face, face.glass, face.plateVisible {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
-            let dark = scheme == .dark, large = face.item.size != .small
+            let dark = scheme == .dark
             let shape = ShelfScenePath(outline:Path(TemplateCapsule.path(in:art,cornerReferenceSize:geometry.folderCornerReferenceSize)))
+            let rim: ShelfGlassRimProfile = dark
+                ? .init(e: 0.00, se: 0.04, s: 0.19, sw: 0.07, w: 0.02, nw: 0.09, n: 0.30, ne: 0.06)
+                : .init(e: 0.00, se: 0.08, s: 0.72, sw: 0.36, w: 0.02, nw: 0.22, n: 0.68, ne: 0.02)
             ShelfEditingArtwork(pose:motion.pose(at:time),
                 anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                 content:ShelfGlassMotionSurface(
                     shape:shape,
-                    dark:dark,
                     opaque:opaque,
-                    fillOpacity:dark ? 0.11 : 0.43,
-                    shadowOpacity:dark ? (large ? 0.24 : 0.18) : (large ? 0.13 : 0.10),
-                    shadowRadius:large ? 10 : 6,
-                    shadowY:large ? 4 : 2.5
+                    fillWhite:dark ? 0.513 : 0.975,
+                    fillOpacity:dark ? 0.339 : 0.430,
+                    outerRimOpacity:dark ? 0.12 : 0.10,
+                    rimProfile:rim,
+                    rimWidth:1.5
                 ).frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .opacity(motion.value.artworkHidden ? 0 : 1)
