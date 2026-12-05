@@ -909,8 +909,19 @@ import TaskbarCore
         let plateOverlay = try XCTUnwrap(plate.subviews.dropFirst().first)
         XCTAssertFalse(plateOverlay.isHidden)
         XCTAssertFalse(folderOverlay.isHidden)
+        let revealAnim = try XCTUnwrap(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
+        let concealAnim = try XCTUnwrap(plateOverlay.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
+        let rVals = try XCTUnwrap(revealAnim.values as? [Double])
+        let cVals = try XCTUnwrap(concealAnim.values as? [Double])
+        XCTAssertEqual(rVals.count,17)
+        XCTAssertEqual(cVals.count,17)
+        XCTAssertEqual(rVals.first ?? -1,0,accuracy:0.001)
+        XCTAssertEqual(rVals.last ?? -1,1,accuracy:0.001)
+        XCTAssertEqual(cVals.first ?? -1,1,accuracy:0.001)
+        XCTAssertEqual(cVals.last ?? -1,0,accuracy:0.001)
+        XCTAssertGreaterThan(cVals[8],1-rVals[8],"Porter-Duff compensation keeps concealed opacity above complement mid-fade")
         for view in [opticalHost,plateOverlay,folderOpticalHost,folderOverlay,pageOptical] {
-            let fade = try XCTUnwrap(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CABasicAnimation)
+            let fade = try XCTUnwrap(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey) as? CAKeyframeAnimation)
             XCTAssertEqual(fade.duration,ShelfGlassHandoff.duration,accuracy:0.001)
             XCTAssertEqual(fade.preferredFrameRateRange,ShelfMotionRate.range)
         }
@@ -919,7 +930,9 @@ import TaskbarCore
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
+        XCTAssertEqual(plateOverlay.layer?.opacity,0,"Concealed SDR overlay must stay at 0 opacity when hidden")
         XCTAssertTrue(folderOverlay.isHidden)
+        XCTAssertEqual(folderOverlay.layer?.opacity,0)
         XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(pageOptical.layer?.opacity,1)
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
@@ -944,12 +957,15 @@ import TaskbarCore
         surface.restoreForMaterialChange()
         XCTAssertFalse(plate.motionPlate)
         XCTAssertFalse(folderSurface.motionPlate)
-        for view in [opticalHost,plateOverlay,folderOpticalHost,folderOverlay,pageOptical] {
+        for view in [opticalHost,folderOpticalHost,pageOptical] {
             XCTAssertNil(view.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
             XCTAssertEqual(view.layer?.opacity,1)
         }
-        XCTAssertTrue(plateOverlay.isHidden)
-        XCTAssertTrue(folderOverlay.isHidden)
+        for overlay in [plateOverlay,folderOverlay] {
+            XCTAssertNil(overlay.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+            XCTAssertEqual(overlay.layer?.opacity,0)
+            XCTAssertTrue(overlay.isHidden)
+        }
         XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
 
         // Switching to Normal mode mid-crossfade must cancel the Glass overlay immediately.
@@ -962,5 +978,9 @@ import TaskbarCore
         XCTAssertNil(opticalHost.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
         XCTAssertEqual(opticalHost.layer?.opacity,1)
         XCTAssertTrue(plateOverlay.isHidden)
+        XCTAssertEqual(plateOverlay.layer?.opacity,0)
+        XCTAssertNil(pageOptical.layer?.animation(forKey:ShelfGlassHandoff.animationKey))
+        XCTAssertEqual(pageOptical.layer?.opacity,1)
+        XCTAssertEqual(canvas.content.subviews.count,baselineContentSubviews)
     }
 }

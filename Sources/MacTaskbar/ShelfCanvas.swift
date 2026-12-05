@@ -912,6 +912,11 @@ final class ShelfTile: NSView {
             let inputCoverage = usesLiquidGlass ? NSColor.white.withAlphaComponent(1.0/255) : NSColor.clear
             layer?.backgroundColor = inputCoverage.cgColor
         }
+        if !shelfStyle.usesLiquidGlass {
+            genieSecondaryPlates = false
+            content.setGenieSecondaryPlates(false)
+            retainedRoot?.content.setGenieSecondaryPlates(false)
+        }
         listSelection.update(animated:false)
         folderSurface.folderBorderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
         layer?.cornerRadius = 18; layer?.borderWidth = 0

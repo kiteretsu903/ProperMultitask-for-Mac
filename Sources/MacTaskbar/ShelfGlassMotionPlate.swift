@@ -90,32 +90,48 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
     }
 }
 
-/// Core Animation constant-sum opacity crossfade between the SDR motion overlay
+/// Core Animation compensated opacity crossfade between the SDR motion overlay
 /// and the resting native Liquid Glass backing at Genie settlement.
 @MainActor enum ShelfGlassHandoff {
     static let duration: TimeInterval = 0.13
     static let animationKey = "shelf-glass-handoff"
 
-    static func crossfade(reveal: CALayer?, conceal: CALayer?, duration: TimeInterval) {
-        let timing = CAMediaTimingFunction(name: .easeOut)
+    static func crossfade(reveal: CALayer?, conceal: CALayer?, duration: TimeInterval, dark: Bool = false, compensation: Double? = nil) {
+        let steps = 16
+        let k = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0.99 : (compensation ?? (dark ? 0.18 : 0.52))
+        var times: [NSNumber] = []
+        var revealValues: [Double] = []
+        var concealValues: [Double] = []
+        times.reserveCapacity(steps + 1)
+        revealValues.reserveCapacity(steps + 1)
+        concealValues.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let u = Double(i) / Double(steps)
+            let r = 1 - pow(1 - u, 2)
+            // Compensate Porter-Duff Source-Over alpha loss during crossfade.
+            let c = (1 - r) / (1 - k * r)
+            times.append(NSNumber(value: u))
+            revealValues.append(r)
+            concealValues.append(c)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let reveal {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0
-            fade.toValue = 1
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = revealValues
+            fade.keyTimes = times
+            fade.calculationMode = .linear
             fade.duration = duration
-            fade.timingFunction = timing
             ShelfMotionRate.configure(fade)
             reveal.opacity = 1
             reveal.add(fade, forKey: animationKey)
         }
         if let conceal {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 1
-            fade.toValue = 0
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = concealValues
+            fade.keyTimes = times
+            fade.calculationMode = .linear
             fade.duration = duration
-            fade.timingFunction = timing
             ShelfMotionRate.configure(fade)
             conceal.opacity = 0
             conceal.add(fade, forKey: animationKey)
@@ -123,13 +139,19 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
         CATransaction.commit()
     }
 
-    static func cancel(layers: [CALayer?]) {
+    static func finish(reveal: [CALayer?], conceal: [CALayer?], cleanup: () -> Void = {}) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in layers {
+        cleanup()
+        for layer in reveal {
             guard let layer else { continue }
             layer.removeAnimation(forKey: animationKey)
             layer.opacity = 1
+        }
+        for layer in conceal {
+            guard let layer else { continue }
+            layer.removeAnimation(forKey: animationKey)
+            layer.opacity = 0
         }
         CATransaction.commit()
     }
@@ -141,14 +163,16 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
     private var cleanup: DispatchWorkItem?
     var active: Bool { cleanup != nil }
 
-    func cancel(layers: [CALayer?]) {
+    func cancel(reveal: [CALayer?], conceal: [CALayer?], cleanup: () -> Void = {}) {
         generation &+= 1
-        cleanup?.cancel()
-        cleanup = nil
-        ShelfGlassHandoff.cancel(layers: layers)
+        self.cleanup?.cancel()
+        self.cleanup = nil
+        ShelfGlassHandoff.finish(reveal: reveal, conceal: conceal, cleanup: cleanup)
     }
 
     func schedule(after duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
+        generation &+= 1
+        self.cleanup?.cancel()
         let token = generation
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -157,7 +181,7 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
                 completion()
             }
         }
-        cleanup = work
+        self.cleanup = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 }

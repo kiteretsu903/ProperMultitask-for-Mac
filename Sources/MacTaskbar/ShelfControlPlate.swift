@@ -95,8 +95,10 @@ private struct ShelfControlOutline: Shape {
         addSubview(host)
     }
     required init?(coder:NSCoder) { fatalError() }
-    private func cancelHandoff() {
-        handoff.cancel(layers:[host.layer,motionOverlay?.layer])
+    private func cancelHandoff(hideOverlay: Bool = false) {
+        handoff.cancel(reveal:[host.layer],conceal:[motionOverlay?.layer]) {
+            if hideOverlay { self.motionOverlay?.isHidden = true }
+        }
     }
     private func syncMotionAppearance() {
         let showMotion = motionPlate && requestedGlass && role != .track
@@ -112,7 +114,9 @@ private struct ShelfControlOutline: Shape {
                 motionOverlay = created; overlay = created
             }
             if overlay.frame != bounds { overlay.frame = bounds }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
             overlay.isHidden = false; overlay.layer?.opacity = 1
+            CATransaction.commit()
             overlay.layoutSubtreeIfNeeded()
         } else {
             motionOverlay?.isHidden = true
@@ -135,7 +139,7 @@ private struct ShelfControlOutline: Shape {
             withTransaction(transaction) { state.presentation = value }
         }
         if (!glass || role == .track) && (handoff.active || motionOverlay?.isHidden == false) {
-            cancelHandoff(); syncMotionAppearance()
+            cancelHandoff(hideOverlay:true); syncMotionAppearance()
         } else if motionPlate {
             syncMotionAppearance()
         }
@@ -150,20 +154,20 @@ private struct ShelfControlOutline: Shape {
         if !motionPlate && !handoff.active && (motionOverlay == nil || motionOverlay?.isHidden == true) {
             return
         }
-        cancelHandoff()
+        if !motionPlate && handoff.active && crossfade > 0 { return }
         motionPlate = false
         host.isHidden = false
         host.layoutSubtreeIfNeeded()
         if let overlay = motionOverlay, !overlay.isHidden, requestedGlass, role != .track,
            crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
-            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade)
+            cancelHandoff()
+            let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark,compensation:dark ? 0.18 : 0.82)
             handoff.schedule(after:crossfade) { [weak self] in
-                guard let self else { return }
-                self.cancelHandoff()
-                self.motionOverlay?.isHidden = true
+                self?.cancelHandoff(hideOverlay:true)
             }
         } else {
-            motionOverlay?.isHidden = true
+            cancelHandoff(hideOverlay:true)
         }
     }
 }

@@ -621,7 +621,9 @@ private struct ShelfScenePath: Shape {
                 page.motionPlates = created; overlay = created
             }
             if overlay.frame != page.optical.frame { overlay.frame = page.optical.frame }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
             overlay.isHidden = false; overlay.layer?.opacity = 1
+            CATransaction.commit()
             overlay.layoutSubtreeIfNeeded()
         } else {
             page.motionPlates?.removeFromSuperview()
@@ -629,13 +631,14 @@ private struct ShelfScenePath: Shape {
         }
     }
     private func cancelHandoff() {
-        handoff.cancel(layers:pages.values.flatMap { [$0.optical.layer,$0.motionPlates?.layer] })
+        handoff.cancel(reveal:pages.values.map(\.optical.layer),conceal:pages.values.map { $0.motionPlates?.layer })
     }
     private func removeAllMotionPlates() {
-        cancelHandoff()
-        for page in pages.values {
-            page.motionPlates?.removeFromSuperview()
-            page.motionPlates = nil
+        handoff.cancel(reveal:pages.values.map(\.optical.layer),conceal:pages.values.map { $0.motionPlates?.layer }) {
+            for page in pages.values {
+                page.motionPlates?.removeFromSuperview()
+                page.motionPlates = nil
+            }
         }
     }
     func setGenieSecondaryPlates(_ active: Bool, crossfade: TimeInterval = 0) {
@@ -655,7 +658,7 @@ private struct ShelfScenePath: Shape {
         if !genieSecondaryPlates && !handoff.active && pages.values.allSatisfy({ $0.motionPlates == nil }) {
             return
         }
-        cancelHandoff()
+        if !genieSecondaryPlates && handoff.active && crossfade > 0 { return }
         genieSecondaryPlates = false
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -670,8 +673,10 @@ private struct ShelfScenePath: Shape {
             if let overlay = page.motionPlates, !overlay.isHidden { crossfadePages.append(page) }
         }
         if !crossfadePages.isEmpty, crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
+            cancelHandoff()
+            let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
             for page in crossfadePages {
-                ShelfGlassHandoff.crossfade(reveal:page.optical.layer,conceal:page.motionPlates?.layer,duration:crossfade)
+                ShelfGlassHandoff.crossfade(reveal:page.optical.layer,conceal:page.motionPlates?.layer,duration:crossfade,dark:dark)
             }
             handoff.schedule(after:crossfade) { [weak self] in
                 self?.removeAllMotionPlates()

@@ -111,8 +111,10 @@ private struct MaterialSurfaceOutline: Shape {
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
     func setShape(radius:CGFloat) { self.radius = radius; update() }
     func setFolderShape(cornerReferenceSize:CGFloat) { folderCornerReference = cornerReferenceSize; update() }
-    private func cancelHandoff() {
-        handoff.cancel(layers:[host.layer,motionOverlay?.layer])
+    private func cancelHandoff(hideOverlay: Bool = false) {
+        handoff.cancel(reveal:[host.layer],conceal:[motionOverlay?.layer]) {
+            if hideOverlay { self.motionOverlay?.isHidden = true }
+        }
     }
     private func syncMotionAppearance() {
         let showMotion = motionPlate && usesLiquidGlass && backdropVisible
@@ -128,7 +130,9 @@ private struct MaterialSurfaceOutline: Shape {
                 motionOverlay = created; overlay = created
             }
             if overlay.frame != bounds { overlay.frame = bounds }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
             overlay.isHidden = false; overlay.layer?.opacity = 1
+            CATransaction.commit()
             overlay.layoutSubtreeIfNeeded()
         } else {
             motionOverlay?.isHidden = true
@@ -144,25 +148,25 @@ private struct MaterialSurfaceOutline: Shape {
         if !motionPlate && !handoff.active && (motionOverlay == nil || motionOverlay?.isHidden == true) {
             return
         }
-        cancelHandoff()
+        if !motionPlate && handoff.active && crossfade > 0 { return }
         motionPlate = false
         host.isHidden = !backdropVisible
         host.layoutSubtreeIfNeeded()
         if let overlay = motionOverlay, !overlay.isHidden, usesLiquidGlass, backdropVisible,
            crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
-            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade)
+            cancelHandoff()
+            let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark,compensation:dark ? 0.18 : 0.78)
             handoff.schedule(after:crossfade) { [weak self] in
-                guard let self else { return }
-                self.cancelHandoff()
-                self.motionOverlay?.isHidden = true
+                self?.cancelHandoff(hideOverlay:true)
             }
         } else {
-            motionOverlay?.isHidden = true
+            cancelHandoff(hideOverlay:true)
         }
     }
     func setBackdropVisible(_ visible:Bool) {
         backdropVisible = visible
-        if !visible { cancelHandoff() }
+        if !visible { cancelHandoff(hideOverlay:true) }
         syncMotionAppearance()
     }
     func suspendGenieOptics() -> () -> Void {
@@ -179,7 +183,7 @@ private struct MaterialSurfaceOutline: Shape {
         let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderReference:folderCornerReference,
             glass:usesLiquidGlass,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset))
         if !usesLiquidGlass && (handoff.active || motionOverlay?.isHidden == false) {
-            cancelHandoff(); syncMotionAppearance()
+            cancelHandoff(hideOverlay:true); syncMotionAppearance()
         }
         guard state.value != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true

@@ -267,7 +267,10 @@ import AppKit
         }
         guard canvas.rendersLiquidGlass, canvas.verticalList, !canvas.editingApps, let tile else {
             cancelMotion()
-            if !canvas.rendersLiquidGlass || !canvas.verticalList { surface.removeFromSuperview() }
+            if !canvas.rendersLiquidGlass || !canvas.verticalList {
+                surface.setMotionPlate(false)
+                surface.removeFromSuperview()
+            }
             ShelfInteractionMotion.set(surface.layer!,"opacity",Float(0),duration:0.12,animated:animated)
             return
         }
