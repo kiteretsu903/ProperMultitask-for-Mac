@@ -24,16 +24,11 @@ private struct ShelfControlOutline: Shape {
         let dark = colorScheme == .dark
         Group {
             if role == .track {
-                ZStack {
-                    if !opaque, !value.outline.boundingRect.isEmpty {
-                        ShelfExteriorShadow(shape:ShelfControlOutline(path:value.outline),opacity:dark ? 0.25 : 0.14,radius:8,y:3)
-                    }
-                    ShelfControlOutline(path:value.outline)
-                        .fill(opaque
-                            ? Color(nsColor:.windowBackgroundColor)
-                            : (value.glass && dark ? Color.white : Color.black)
-                                .opacity(value.glass ? 0.08 : dark ? 0.20 : 0.055))
-                }
+                ShelfControlOutline(path:value.outline)
+                    .fill(opaque
+                        ? Color(nsColor:.windowBackgroundColor)
+                        : (value.glass && dark ? Color.white : Color.black)
+                            .opacity(value.glass ? 0.08 : dark ? 0.20 : 0.055))
             } else if #available(macOS 26.0,*), value.glass {
                 Color.clear.glassEffect(.regular,in:ShelfControlOutline(path:value.outline))
             } else if role == .button {
@@ -55,7 +50,7 @@ private struct ShelfControlOutline: Shape {
         let value = state.presentation
         let dark = colorScheme == .dark
         Group {
-            if !value.outline.boundingRect.isEmpty {
+            if value.glass, !value.outline.boundingRect.isEmpty {
                 ShelfExteriorShadow(
                     shape:ShelfControlOutline(path:value.outline),
                     opacity:dark ? 0.25 : 0.14,
@@ -115,6 +110,7 @@ private struct ShelfControlOutline: Shape {
     private let role: ShelfControlPlateRole
     private let state = ShelfControlPlateState()
     private let shadowHost: NSHostingView<ShelfControlPlateShadowContent>?
+    var retainedGlassShadowHost: NSView? { shadowHost }
     private let host: NSHostingView<ShelfControlPlateContent>
     private var motionOverlay: NSHostingView<ShelfControlPlateMotionContent>?
     private var requestedGlass = false
@@ -129,6 +125,7 @@ private struct ShelfControlOutline: Shape {
         if role == .button {
             let shadow = NSHostingView(rootView:ShelfControlPlateShadowContent(state:state))
             shadow.sizingOptions = []; shadow.wantsLayer = true; shadow.clipsToBounds = false
+            shadow.isHidden = true
             shadow.setAccessibilityElement(false); shadow.setAccessibilityHidden(true)
             shadowHost = shadow
         } else {
@@ -179,6 +176,7 @@ private struct ShelfControlOutline: Shape {
         if host.frame != bounds { host.frame = bounds }
         if let overlay = motionOverlay, overlay.frame != bounds { overlay.frame = bounds }
         isHidden = !visible
+        shadowHost?.isHidden = !glass
         var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
         outline = path.copy(using:&offset)!
         let value = ShelfControlPlateState.Presentation(outline:Path(outline),glass:glass,size:bounds.size)

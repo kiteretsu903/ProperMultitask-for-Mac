@@ -68,7 +68,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let dark = colorScheme == .dark
         let inset = ShelfControlPlate.shadowInset
         Group {
-            if value.size.width > 0, value.size.height > 0 {
+            if value.glass, value.size.width > 0, value.size.height > 0 {
                 ShelfExteriorShadow(
                     shape:Capsule(),
                     opacity:dark ? 0.25 : 0.14,
@@ -188,6 +188,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     private var pendingChangeGeneration = 0
     var changed: ((ShelfBrowseMode) -> Void)?
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
+    var retainedGlassShadowHost: NSView { shadowHost }
     var motionPlate: Bool { usesLiquidGlass ? glassMotionPlate : selectionOptics.motionPlate }
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {

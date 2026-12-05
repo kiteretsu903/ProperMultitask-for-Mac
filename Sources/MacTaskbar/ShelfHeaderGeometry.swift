@@ -15,7 +15,7 @@ struct ShelfHeaderGeometry {
         let minModeWidth: CGFloat = glass ? 236 : 210
         let modeWidth = min(300,max(minModeWidth,(right-contentInset)*0.36))
         modes = CGRect(x:right-modeWidth,y:y,width:modeWidth,height:height)
-        let auxiliarySize: CGFloat = glass ? height : 28
+        let auxiliarySize: CGFloat = height
         let auxiliaryY = y+(height-auxiliarySize)/2
         density = CGRect(x:modes.minX-auxiliarySize-10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
         categories = CGRect(x:density.minX-auxiliarySize-8,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)

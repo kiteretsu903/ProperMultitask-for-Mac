@@ -55,7 +55,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         let dark = colorScheme == .dark
         let inset = ShelfControlPlate.shadowInset
         Group {
-            if value.size.width > 0, value.size.height > 0 {
+            if value.glass, value.size.width > 0, value.size.height > 0 {
                 ShelfExteriorShadow(
                     shape:Capsule(),
                     opacity:dark ? 0.25 : 0.14,
@@ -140,7 +140,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
 
 /// SwiftUI owns the control, its interactive native Liquid Glass backing, and
 /// its keyboard focus/AX semantics, while `shadowHost` holds the persistent
-/// drop shadow and a lazy SDR `motionOverlay` crossfades back at Genie settle.
+/// Glass-only drop shadow and a lazy SDR `motionOverlay` crossfades back at Genie settle.
 @MainActor final class ShelfHeaderAction: NSView {
     private let state: ShelfHeaderActionState
     private let shadowHost: ShelfPassiveTileHost<ShelfHeaderActionShadowContent>
@@ -155,6 +155,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private(set) var motionPlate = false
     private(set) var renderingMode: SurfaceRenderingMode = .normal
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
+    var retainedGlassShadowHost: NSView { shadowHost }
     var faceFrame: CGRect { bounds }
     var outline: CGPath { CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil) }
     var action: (() -> Void)?
@@ -182,6 +183,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
         setAccessibilityElement(false)
         shadowHost.sizingOptions = []; shadowHost.wantsLayer = true; shadowHost.clipsToBounds = false
+        shadowHost.isHidden = true
         shadowHost.setAccessibilityElement(false); shadowHost.setAccessibilityHidden(true)
         foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
         hoverLayer.cornerCurve = .continuous; hoverLayer.opacity = 0; hoverLayer.zPosition = 10
@@ -331,6 +333,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         }
     }
     private func updateGeometry() {
+        shadowHost.isHidden = !usesLiquidGlass
         let inset = ShelfControlPlate.shadowInset
         let shadowFrame = bounds.insetBy(dx:-inset,dy:-inset)
         if shadowHost.frame != shadowFrame { shadowHost.frame = shadowFrame }
