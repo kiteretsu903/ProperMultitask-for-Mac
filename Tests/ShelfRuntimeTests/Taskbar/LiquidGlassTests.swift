@@ -46,6 +46,8 @@ import TaskbarCore
         XCTAssertNotNil(plate(time+0.1))
 
         // Lifting a Liquid Glass folder mounts a live glass lift carrier in liftOverlay.
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:[.borderless],backing:.buffered,defer:false)
+        window.contentView = canvas
         canvas.content.addSubview(tile)
         canvas.dragGrabOffset = NSPoint(x:tile.artworkFrame.midX,y:tile.artworkFrame.midY)
         canvas.startLift(tile:tile,point:NSPoint(x:220,y:180))
@@ -54,16 +56,22 @@ import TaskbarCore
         XCTAssertNil(canvas.liftLayer.superlayer,"Glass folder lift must not mount the flat bitmap liftLayer")
         XCTAssertEqual(carrier.cardSize.width,tile.artworkFrame.width,accuracy:0.5)
         XCTAssertEqual(carrier.cardSize.height,tile.artworkFrame.height,accuracy:0.5)
+        let expectedLiftScale: CGFloat = ShelfInteractionMotion.reduced ? 1 : 1.05
         let beforeMove = carrier.frame.origin
         canvas.moveLift(to:NSPoint(x:340,y:260))
         XCTAssertEqual(carrier.frame.origin.x-beforeMove.x,120,accuracy:0.5)
         XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
-        // Canvas layout passes must never reset the carrier back to (0, 0).
+        // AppKit layout and display passes must never reset origin to (0, 0) or scale back to 1.0.
         canvas.needsLayout = true
-        canvas.layoutSubtreeIfNeeded()
+        carrier.needsDisplay = true
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
         XCTAssertEqual(carrier.frame.origin.x-beforeMove.x,120,accuracy:0.5)
         XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
-        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(carrier.layer).transform))
+        let carrierLayer = try XCTUnwrap(carrier.layer)
+        XCTAssertTrue(CATransform3DIsIdentity(carrierLayer.transform))
+        XCTAssertEqual(carrierLayer.sublayerTransform.m11,expectedLiftScale,accuracy:0.001)
+        XCTAssertEqual(carrierLayer.sublayerTransform.m22,expectedLiftScale,accuracy:0.001)
         canvas.finishLiftImmediately()
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertNil(carrier.superview)
