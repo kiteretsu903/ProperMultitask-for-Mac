@@ -23,11 +23,15 @@ import TaskbarCore
             view.wantsLayer = true
         }
     }
+    private struct ChromeItem {
+        let view: NSView
+        let baseAlpha: Float
+    }
     private struct Chrome {
         let sourceMode: ShelfBrowseMode
         let targetMode: ShelfBrowseMode
-        let outgoingViews: [NSView]
-        let incomingViews: [NSView]
+        let outgoingViews: [ChromeItem]
+        let incomingViews: [ChromeItem]
         let letterIndex: ShelfLetterIndex?
         let previousLetters: Set<String>
     }
@@ -40,6 +44,8 @@ import TaskbarCore
     private var modes: (source:ShelfBrowseMode,target:ShelfBrowseMode)?
     private var pillOrigin: CGPoint?
     private var chrome: Chrome?
+    private var pendingChromeViews: [NSView] = []
+    private var preZeroedChromeViews: [NSView] = []
     private lazy var sourceIndicators = ShelfPageIndicators()
     private lazy var targetIndicators = ShelfPageIndicators()
     private(set) var ownsIndicatorOverlay = false
@@ -54,7 +60,7 @@ import TaskbarCore
     private(set) var previewing = false
     private(set) var travel = 0.0
     var progress: Double { travel/ShelfBrowseMotion.span }
-    var active: Bool { incoming != nil || !sources.isEmpty }
+    var active: Bool { incoming != nil || !sources.isEmpty || !pendingChromeViews.isEmpty }
     var retiring: [NSView] { sources.map(\.view) }
     var canTakeOver: Bool { !previewing && previewScene != nil && active }
     var targetIsCurrent: Bool { incoming?.scroll === canvas?.scroll }
@@ -70,8 +76,9 @@ import TaskbarCore
         }
     }
     func participatesInTransition(_ view:NSView) -> Bool {
+        if pendingChromeViews.contains(where:{ $0 === view }) { return true }
         guard active, let chrome else { return false }
-        return chrome.outgoingViews.contains { $0 === view } || chrome.incomingViews.contains { $0 === view }
+        return chrome.outgoingViews.contains { $0.view === view } || chrome.incomingViews.contains { $0.view === view }
     }
 
     func perform(to mode:ShelfBrowseMode,targetPages:Int? = nil,targetPage:Int? = nil,targetLetters:Set<String>? = nil,reduced:Bool,update:() -> Void) {
@@ -109,6 +116,38 @@ import TaskbarCore
         modes = (oldMode,mode)
         pillOrigin = pillStart
         travel = 0
+        var initialChromeOpacity: [ObjectIdentifier:Float] = [:]
+        for view in [canvas.densityPicker,canvas.categoryManagerButton,canvas.letterIndex] as [NSView] {
+            initialChromeOpacity[ObjectIdentifier(view)] = displayedOpacity(view)
+        }
+        var pending: [NSView] = []
+        if (oldMode == .categories) != (mode == .categories) {
+            pending.append(contentsOf:[canvas.densityPicker,canvas.categoryManagerButton])
+        }
+        if (oldMode == .list) != (mode == .list) {
+            pending.append(canvas.letterIndex)
+        }
+        pendingChromeViews = pending
+        defer { pendingChromeViews.removeAll() }
+        var preZeroViews: [NSView] = []
+        if mode == .categories && oldMode != .categories {
+            preZeroViews.append(contentsOf:[canvas.densityPicker,canvas.categoryManagerButton])
+        } else if mode == .list && oldMode != .list {
+            preZeroViews.append(canvas.letterIndex)
+        }
+        var preZeroed: [NSView] = []
+        if !preZeroViews.isEmpty {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for view in preZeroViews where view.isHidden {
+                view.wantsLayer = true
+                view.layer?.removeAnimation(forKey:Self.animationKey)
+                view.layer?.removeAnimation(forKey:"opacity")
+                view.layer?.opacity = 0
+                preZeroed.append(view)
+            }
+            CATransaction.commit()
+        }
+        preZeroedChromeViews = preZeroed
         update()
         guard canvas.window != nil else { cancel(); return }
         if oldScroll !== canvas.scroll { oldScroll.removeFromSuperview() }
@@ -128,11 +167,15 @@ import TaskbarCore
         if !reduced {
             incoming?.surface.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
         }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        pendingChromeViews.removeAll()
         prepareChrome(sourceMode:oldMode,targetMode:mode,sourcePages:oldPages,sourcePage:oldPage,
                       targetPages:targetPages ?? canvas.pages,targetPage:targetPage ?? canvas.targetPage,
-                      sourceLetters:oldLetters,targetLetters:targetLetters ?? canvas.letterIndex.available)
+                      sourceLetters:oldLetters,targetLetters:targetLetters ?? canvas.letterIndex.available,
+                      initialChromeOpacity:initialChromeOpacity)
         display(travel:0)
         animate(to:ShelfBrowseMotion.span,velocity:0,duration:reduced ? 0.10 : Self.duration,finalMode:mode)
+        CATransaction.commit()
     }
 
     func beginPreview(target:ShelfBrowseScene,reduced:Bool,finished:@escaping (ShelfBrowseScene?) -> Void = { _ in },commit:@escaping (ShelfBrowseScene) -> Void) {
@@ -246,6 +289,14 @@ import TaskbarCore
         scene.view.layer?.transform = CATransform3DMakeTranslation(value.pose.x,0,0)
         if !reduced { scene.surface.setForegroundDefocus(value.blur) }
     }
+    private func displayedOpacity(_ view:NSView) -> Float {
+        view.isHidden ? 0 : (view.layer?.presentation()?.opacity ?? view.layer?.opacity ?? Float(view.alphaValue))
+    }
+    private func chromeOpacity(for item:ChromeItem,incoming:Bool,progress p:Double) -> Double {
+        let base = Double(item.baseAlpha)
+        let alpha = ShelfBrowseMotion.pose(progress:p,incoming:incoming,reduced:reduced).opacity
+        return incoming ? base+(1-base)*alpha : base*alpha
+    }
     private func removeLayerAnimations() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for scene in sources+(incoming.map { [$0] } ?? []) {
@@ -254,39 +305,50 @@ import TaskbarCore
             scene.surface.defocusLayer.removeAnimation(forKey:Self.animationKey)
         }
         if let chrome {
-            for view in chrome.outgoingViews+chrome.incomingViews { view.layer?.removeAnimation(forKey:Self.animationKey) }
+            for item in chrome.outgoingViews+chrome.incomingViews {
+                item.view.layer?.removeAnimation(forKey:Self.animationKey)
+                item.view.layer?.removeAnimation(forKey:"opacity")
+            }
         }
         for indicator in [sourceIndicators,targetIndicators] { indicator.layer?.removeAnimation(forKey:Self.animationKey) }
         CATransaction.commit()
     }
     private func prepareChrome(sourceMode:ShelfBrowseMode,targetMode:ShelfBrowseMode,
                                sourcePages:Int,sourcePage:Int,targetPages:Int,targetPage:Int,
-                               sourceLetters:Set<String>,targetLetters:Set<String>) {
-        if let previous = chrome {
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            for view in previous.outgoingViews+previous.incomingViews {
-                view.layer?.removeAnimation(forKey:Self.animationKey)
-                view.layer?.opacity = 1
-            }
-            CATransaction.commit()
-            chrome = nil
-        }
+                               sourceLetters:Set<String>,targetLetters:Set<String>,
+                               initialChromeOpacity:[ObjectIdentifier:Float]? = nil) {
+        let previous = chrome
+        let preZeroed = preZeroedChromeViews
+        chrome = nil
+        preZeroedChromeViews.removeAll()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         clearChromeOverlays()
-        guard let canvas else { return }
-        var outgoingViews: [NSView] = []
-        var incomingViews: [NSView] = []
+        guard let canvas else { CATransaction.commit(); return }
+        var outgoingViews: [ChromeItem] = []
+        var incomingViews: [ChromeItem] = []
+        func appendOutgoing(_ view:NSView) {
+            let base = initialChromeOpacity?[ObjectIdentifier(view)] ?? displayedOpacity(view)
+            guard base > 0.001 else { return }
+            outgoingViews.append(ChromeItem(view:view,baseAlpha:base))
+        }
+        func appendIncoming(_ view:NSView) {
+            let base = initialChromeOpacity?[ObjectIdentifier(view)] ?? 0
+            incomingViews.append(ChromeItem(view:view,baseAlpha:base))
+        }
         let showHeaderAux = !canvas.folderPresented && !canvas.searching && !canvas.searchHeaderAnimating
         if showHeaderAux, sourceMode != targetMode {
             if sourceMode == .categories {
-                outgoingViews.append(contentsOf:[canvas.densityPicker,canvas.categoryManagerButton])
+                appendOutgoing(canvas.densityPicker)
+                appendOutgoing(canvas.categoryManagerButton)
             } else if targetMode == .categories {
-                incomingViews.append(contentsOf:[canvas.densityPicker,canvas.categoryManagerButton])
+                appendIncoming(canvas.densityPicker)
+                appendIncoming(canvas.categoryManagerButton)
             }
             if sourceMode == .list, !sourceLetters.isEmpty {
-                outgoingViews.append(canvas.letterIndex)
+                appendOutgoing(canvas.letterIndex)
             } else if targetMode == .list, !targetLetters.isEmpty {
                 canvas.letterIndex.configure(available:targetLetters)
-                incomingViews.append(canvas.letterIndex)
+                appendIncoming(canvas.letterIndex)
             }
         }
         var hasIndicators = false
@@ -295,30 +357,46 @@ import TaskbarCore
                 sourceIndicators.present(pages:sourcePages,target:sourcePage,settled:sourcePage,
                                          frame:canvas.indicatorLayout(for:sourcePages,target:sourcePage))
                 canvas.addSubview(sourceIndicators,positioned:.above,relativeTo:canvas.pageIndicators)
-                outgoingViews.append(sourceIndicators)
+                outgoingViews.append(ChromeItem(view:sourceIndicators,baseAlpha:1))
                 hasIndicators = true
             }
             if targetPages > 1 {
                 targetIndicators.present(pages:targetPages,target:targetPage,settled:targetPage,
                                          frame:canvas.indicatorLayout(for:targetPages,target:targetPage))
                 canvas.addSubview(targetIndicators,positioned:.above,relativeTo:canvas.pageIndicators)
-                incomingViews.append(targetIndicators)
+                incomingViews.append(ChromeItem(view:targetIndicators,baseAlpha:0))
                 hasIndicators = true
             }
         }
         ownsIndicatorOverlay = hasIndicators
         chrome = Chrome(sourceMode:sourceMode,targetMode:targetMode,outgoingViews:outgoingViews,
                         incomingViews:incomingViews,letterIndex:canvas.letterIndex,previousLetters:sourceLetters)
+        let activeChrome = outgoingViews+incomingViews
+        for item in activeChrome {
+            item.view.wantsLayer = true
+            item.view.layer?.removeAnimation(forKey:Self.animationKey)
+            item.view.layer?.removeAnimation(forKey:"opacity")
+            item.view.layer?.opacity = item.baseAlpha
+        }
         canvas.refreshBrowseChromeVisibility()
-        for view in outgoingViews+incomingViews { view.isHidden = false }
+        for item in activeChrome { item.view.isHidden = false }
+        let cleanupViews = (previous?.outgoingViews.map(\.view) ?? [])+(previous?.incomingViews.map(\.view) ?? [])+preZeroed
+        for view in cleanupViews where !activeChrome.contains(where:{ $0.view === view }) {
+            view.layer?.removeAnimation(forKey:Self.animationKey)
+            view.layer?.removeAnimation(forKey:"opacity")
+            view.layer?.opacity = Float(view.alphaValue)
+        }
+        CATransaction.commit()
     }
     private func updateChromeDirect(progress p:Double) {
         guard let canvas, let chrome else { return }
         canvas.modePicker.setInteractiveSelection(from:chrome.sourceMode,to:chrome.targetMode,progress:p,originPosition:pillOrigin)
-        let outAlpha = Float(ShelfBrowseMotion.pose(progress:p,incoming:false,reduced:reduced).opacity)
-        let inAlpha = Float(ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:reduced).opacity)
-        for view in chrome.outgoingViews { view.layer?.opacity = outAlpha }
-        for view in chrome.incomingViews { view.layer?.opacity = inAlpha }
+        for item in chrome.outgoingViews {
+            item.view.layer?.opacity = Float(chromeOpacity(for:item,incoming:false,progress:p))
+        }
+        for item in chrome.incomingViews {
+            item.view.layer?.opacity = Float(chromeOpacity(for:item,incoming:true,progress:p))
+        }
     }
     private func clearChromeOverlays() {
         for indicator in [sourceIndicators,targetIndicators] {
@@ -378,15 +456,21 @@ import TaskbarCore
         if let chrome, let canvas {
             canvas.modePicker.animateSelection(from:chrome.sourceMode,to:chrome.targetMode,fromPosition:pillOrigin,progressSamples:progressSamples,
                                                keyTimes:keyTimes,duration:playbackDuration,beginTime:started,finalMode:finalMode)
-            let outAlpha = progressSamples.map { ShelfBrowseMotion.pose(progress:$0,incoming:false,reduced:reduced).opacity }
-            let inAlpha = progressSamples.map { ShelfBrowseMotion.pose(progress:$0,incoming:true,reduced:reduced).opacity }
-            for view in chrome.outgoingViews where view.layer != nil {
-                view.layer!.removeAnimation(forKey:Self.animationKey)
-                add([track("opacity",outAlpha)],to:view.layer!)
+            for item in chrome.outgoingViews where item.view.layer != nil {
+                let layer = item.view.layer!
+                layer.removeAnimation(forKey:Self.animationKey)
+                layer.removeAnimation(forKey:"opacity")
+                let samples = progressSamples.map { chromeOpacity(for:item,incoming:false,progress:$0) }
+                layer.opacity = Float(samples.last ?? 0)
+                add([track("opacity",samples)],to:layer)
             }
-            for view in chrome.incomingViews where view.layer != nil {
-                view.layer!.removeAnimation(forKey:Self.animationKey)
-                add([track("opacity",inAlpha)],to:view.layer!)
+            for item in chrome.incomingViews where item.view.layer != nil {
+                let layer = item.view.layer!
+                layer.removeAnimation(forKey:Self.animationKey)
+                layer.removeAnimation(forKey:"opacity")
+                let samples = progressSamples.map { chromeOpacity(for:item,incoming:true,progress:$0) }
+                layer.opacity = Float(samples.last ?? 1)
+                add([track("opacity",samples)],to:layer)
             }
         }
         setBodyAccessibility(hidden:true)
@@ -401,11 +485,15 @@ import TaskbarCore
     func cancel() {
         stopPlayback()
         previewing = false
+        let allScenes = sources+(incoming.map { [$0] } ?? [])
         let finished = previewFinished; previewFinished = nil
         let retired = previewScene; previewScene = nil; commitPreview = nil; modes = nil; pillOrigin = nil
         let oldChrome = chrome; chrome = nil
+        let preZeroed = preZeroedChromeViews; preZeroedChromeViews.removeAll()
+        pendingChromeViews.removeAll()
+        sources.removeAll(); incoming = nil; travel = 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for scene in sources+(incoming.map { [$0] } ?? []) {
+        for scene in allScenes {
             scene.surface.restoreForegroundFocus()
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
             scene.view.layer?.opacity = 1
@@ -413,19 +501,18 @@ import TaskbarCore
             if scene.scroll !== canvas?.scroll { scene.view.removeFromSuperview() }
             else { scene.surface.setAccessibilityHidden(false) }
         }
-        if let oldChrome {
-            for view in oldChrome.outgoingViews+oldChrome.incomingViews {
-                view.layer?.removeAnimation(forKey:Self.animationKey)
-                view.layer?.opacity = 1
-            }
-        }
         clearChromeOverlays()
+        canvas?.refreshBrowseChromeVisibility()
+        let cleanupViews = (oldChrome?.outgoingViews.map(\.view) ?? [])+(oldChrome?.incomingViews.map(\.view) ?? [])+preZeroed
+        for view in cleanupViews {
+            view.layer?.removeAnimation(forKey:Self.animationKey)
+            view.layer?.removeAnimation(forKey:"opacity")
+            view.layer?.opacity = Float(view.alphaValue)
+        }
         CATransaction.commit()
-        sources.removeAll(); incoming = nil; travel = 0
         canvas?.modePicker.finishInteractiveSelection()
         canvas?.pageLayout.preparedPageRange = nil
         canvas?.content.prepare()
-        canvas?.refreshBrowseChromeVisibility()
         setBodyAccessibility(hidden:false)
         finished?(retired)
     }

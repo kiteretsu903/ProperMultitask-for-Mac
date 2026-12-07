@@ -1566,9 +1566,12 @@ final class ShelfTile: NSView {
         clearFolderForegroundMotion()
         folderSurface.isHidden = !folderPresented
         if folderFrame.width > 0 && folderFrame.height > 0 { syncFolderSurfaceGeometry() }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         for view in rootHeaderViews {
             view.layer?.removeAnimation(forKey:"shelf-header-return")
-            view.layer?.opacity = Float(view.alphaValue)
+            if !browseTransition.participatesInTransition(view) {
+                view.layer?.opacity = Float(view.alphaValue)
+            }
         }
         updateRootHeaderVisibility()
         rootBackdrop.layer?.removeAnimation(forKey:"shelf-root-retreat")
@@ -1576,6 +1579,7 @@ final class ShelfTile: NSView {
         let backdropAlpha: CGFloat = retainedRoot == nil ? 1 : 0
         rootBackdrop.alphaValue = backdropAlpha; rootBackdrop.layer?.opacity = Float(backdropAlpha)
         rootBackdrop.isHidden = retainedRoot != nil
+        CATransaction.commit()
     }
     private func clearFolderForegroundMotion() {
         folderForegroundClip.layer?.mask = nil

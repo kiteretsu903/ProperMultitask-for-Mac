@@ -228,10 +228,16 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await wait("Categories did not settle on last page") { canvas.settledPage == categoriesLast && canvas.offset == Double(categoriesLast) }
             try input.key(canvas,code:124,modifiers:[.command])
             XCTAssertEqual(canvas.browseMode,.list)
+            for button in [canvas.densityPicker,canvas.categoryManagerButton] {
+                XCTAssertNil(button.layer?.animation(forKey:"opacity"),"Committed Categories -> List transition must not spawn implicit opacity animation")
+                XCTAssertNotNil(button.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                XCTAssertEqual(button.layer?.opacity ?? -1,0,accuracy:0.001)
+            }
             try await wait("Categories -> List transition did not retire") { !canvas.browseTransition.active }
             XCTAssertFalse(canvas.letterIndex.isHidden)
             XCTAssertEqual(canvas.letterIndex.layer?.opacity ?? 0,1,accuracy:0.001)
             XCTAssertTrue(canvas.densityPicker.isHidden)
+            XCTAssertTrue(canvas.categoryManagerButton.isHidden)
             XCTAssertEqual(canvas.densityPicker.layer?.opacity ?? 0,1,accuracy:0.001)
 
             // List outer right bound does not wrap; vertical PageDown/wheel scroll vertically while Cmd+Left crosses to Categories last page.
@@ -256,6 +262,11 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try input.wheelNotch(canvas,dx:3,dy:0)
             XCTAssertEqual(canvas.browseMode,.categories)
             XCTAssertEqual(canvas.targetPage,categoriesLast,"Entering Categories backward from List must land on Categories last page")
+            for button in [canvas.densityPicker,canvas.categoryManagerButton] {
+                XCTAssertNil(button.layer?.animation(forKey:"opacity"),"Committed List -> Categories wheel transition must not spawn implicit opacity animation")
+                XCTAssertNotNil(button.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                XCTAssertEqual(button.layer?.opacity ?? -1,1,accuracy:0.001)
+            }
             try await wait("Wheel return to Categories did not retire") { !canvas.browseTransition.active }
             XCTAssertFalse(canvas.densityPicker.isHidden)
             XCTAssertEqual(canvas.densityPicker.layer?.opacity ?? 0,1,accuracy:0.001)
@@ -271,6 +282,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertEqual(canvas.browseMode,.custom)
             XCTAssertEqual(canvas.targetPage,homeLast)
             XCTAssertTrue(canvas.browseTransition.active)
+            for button in [canvas.densityPicker,canvas.categoryManagerButton] {
+                XCTAssertNil(button.layer?.animation(forKey:"opacity"),"Committed Categories -> Home swipe must not spawn implicit opacity animation")
+                XCTAssertNotNil(button.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                XCTAssertFalse(button.isHidden)
+                XCTAssertEqual(button.layer?.opacity ?? -1,0,accuracy:0.001)
+            }
             try input.pull(canvas,direction:1,steps:3)
             XCTAssertTrue(canvas.browseTransition.previewing,"Opposite-direction pull during settle must take over the live pair")
             try input.send(canvas,phase:4)
@@ -278,6 +295,31 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertTrue(canvas.content === categoriesContent,"Taken-over reversal must restore the original Categories hosts")
             XCTAssertEqual(canvas.content.hostingViewIdentities,categoriesHosts)
             try await wait("Takeover return did not retire") { !canvas.browseTransition.active }
+
+            // Interrupted reverse header switches keep category buttons free of stray implicit opacity animations.
+            portal.switchBrowseMode(.custom)
+            try await wait("Header switch to Home did not retire") { !canvas.browseTransition.active }
+            portal.switchBrowseMode(.categories)
+            portal.switchBrowseMode(.custom)
+            XCTAssertEqual(canvas.browseMode,.custom)
+            for button in [canvas.densityPicker,canvas.categoryManagerButton] {
+                XCTAssertNil(button.layer?.animation(forKey:"opacity"))
+            }
+            try await wait("Interrupted reverse header switch did not retire") { !canvas.browseTransition.active }
+            for button in [canvas.densityPicker,canvas.categoryManagerButton] {
+                XCTAssertNil(button.layer?.animation(forKey:"opacity"))
+                XCTAssertTrue(button.isHidden)
+                XCTAssertEqual(button.layer?.opacity ?? 0,1,accuracy:0.001)
+            }
+
+            // Entering List before letter headers exist must still restore pre-zeroed letterIndex opacity.
+            canvas.performBrowseChange(to:.list,targetPages:1,targetPage:0,targetLetters:[],hasPreparedScene:false) {
+                canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+                canvas.project([],scope:nil,title:"",searching:false,selection:nil)
+            }
+            try await wait("Empty List transition did not retire") { !canvas.browseTransition.active }
+            XCTAssertTrue(canvas.letterIndex.isHidden)
+            XCTAssertEqual(canvas.letterIndex.layer?.opacity ?? 0,1,accuracy:0.001)
         }
     }
 }
