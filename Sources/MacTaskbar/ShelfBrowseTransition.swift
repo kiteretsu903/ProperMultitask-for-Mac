@@ -86,7 +86,10 @@ import TaskbarCore
         let oldSurface = canvas.content
         let viewport = canvas.scroll.frame, document = canvas.scroll.contentView.bounds
         let pose = shown(canvas.scroll)
-        oldSurface.setForegroundDefocus(oldSurface.foregroundDefocus)
+        if !reduced {
+            if !oldSurface.defocusActive { oldSurface.beginDefocusOverlay(appearance:canvas.effectiveAppearance) }
+            else { oldSurface.setForegroundDefocus(oldSurface.foregroundDefocus) }
+        }
         oldSurface.freezePresentation()
         if let incoming, incoming.view !== canvas.scroll { sources.append(incoming) }
         sources.removeAll { $0.view === canvas.scroll }
@@ -122,10 +125,8 @@ import TaskbarCore
             let index = sources.indices.min { sources[$0].base.alpha < sources[$1].base.alpha }!
             sources.remove(at:index).view.removeFromSuperview()
         }
-        let scale = canvas.window?.backingScaleFactor ?? 2
         if !reduced {
-            for source in sources { source.surface.prepareForegroundDefocus(scale:scale) }
-            incoming?.surface.prepareForegroundDefocus(scale:scale)
+            incoming?.surface.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
         }
         prepareChrome(sourceMode:oldMode,targetMode:mode,sourcePages:oldPages,sourcePage:oldPage,
                       targetPages:targetPages ?? canvas.pages,targetPage:targetPage ?? canvas.targetPage,
@@ -153,9 +154,8 @@ import TaskbarCore
         incoming = Scene(view:target.scroll,surface:target.content,scroll:target.scroll)
         removeLayerAnimations()
         if !reduced {
-            let scale = canvas.window?.backingScaleFactor ?? 2
-            canvas.content.prepareForegroundDefocus(scale:scale)
-            target.content.prepareForegroundDefocus(scale:scale)
+            canvas.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
+            target.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
         }
         prepareChrome(sourceMode:sourceMode,targetMode:target.mode,sourcePages:canvas.pages,sourcePage:canvas.targetPage,
                       targetPages:target.pages,targetPage:target.page,
@@ -184,6 +184,12 @@ import TaskbarCore
         }
         stopPlayback()
         removeLayerAnimations()
+        if !reduced, let appearance = canvas?.effectiveAppearance {
+            for scene in sources+(incoming.map { [$0] } ?? []) where !scene.surface.defocusActive {
+                scene.surface.beginDefocusOverlay(appearance:appearance)
+            }
+        }
+        for scene in sources+(incoming.map { [$0] } ?? []) { scene.surface.invalidateDefocusAmount() }
         previewing = true
         display(travel:currentTravel)
         return (modes.source,modes.target,travel)
@@ -245,6 +251,7 @@ import TaskbarCore
         for scene in sources+(incoming.map { [$0] } ?? []) {
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
             scene.surface.foregroundLayer.removeAnimation(forKey:Self.animationKey)
+            scene.surface.defocusLayer.removeAnimation(forKey:Self.animationKey)
         }
         if let chrome {
             for view in chrome.outgoingViews+chrome.incomingViews { view.layer?.removeAnimation(forKey:Self.animationKey) }
@@ -355,10 +362,15 @@ import TaskbarCore
             let values = progressSamples.map { pose(scene,at:$0,incoming:incoming) }
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
             add([track("opacity",values.map { Double($0.pose.alpha) }),track("transform.translation.x",values.map { Double($0.pose.x) })],to:scene.view.layer!)
-            if !reduced {
+            if !reduced && scene.surface.defocusActive {
                 scene.surface.foregroundLayer.removeAnimation(forKey:Self.animationKey)
-                scene.surface.setForegroundDefocus(values.map(\.blur).max() ?? 0)
-                add([track(ShelfContentSurface.defocusPath,values.map { Double($0.blur) })],to:scene.surface.foregroundLayer)
+                scene.surface.defocusLayer.removeAnimation(forKey:Self.animationKey)
+                let amounts = values.map { min(1,max(0,Double($0.blur)/Double(ShelfContentSurface.defocusMaxRadius))) }
+                let sharpSamples = amounts.map(ShelfContentSurface.sharpOpacity(for:))
+                let blurSamples = amounts.map(ShelfContentSurface.blurOpacity(for:))
+                scene.surface.applyAnimatedDefocusEnd(amount:amounts.last ?? 0)
+                add([track("opacity",sharpSamples)],to:scene.surface.foregroundLayer)
+                add([track("opacity",blurSamples)],to:scene.surface.defocusLayer)
             }
         }
         for source in sources { submit(source,incoming:false) }

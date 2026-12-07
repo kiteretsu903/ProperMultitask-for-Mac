@@ -1204,6 +1204,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.queryChanged = { [weak self] in self?.query($0) }
         c.navigate = { [weak self] in self?.navigate($0) }
         c.stepPage = { [weak self] in self?.navigateOrStepBrowse(by:$0) }
+        c.appearanceChanged = { [weak self] in self?.invalidateBrowseSceneCache() }
         c.escape = { [weak self] in self?.escape() }
         c.goBack = { [weak self] in self?.back() }
         c.wheelInput = { [weak self] in self?.wheel($0) ?? true }
@@ -1722,7 +1723,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
-        cancelNavigation(); canvas?.clearDrop(); invalidateBrowseSceneCache()
+        cancelNavigation(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
@@ -1900,7 +1901,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let listY = CGFloat(listScroll)
         if let cached = warmBrowseScenes.removeValue(forKey:mode),
            cached.revision == browseSceneRevision,
-           cached.canvasSize == canvas.bounds.size {
+           cached.canvasSize == canvas.bounds.size,
+           cached.scroll.appearance?.name == canvas.effectiveAppearance.name {
             let targetPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:cached.pages) }
                 ?? min(max(0,bookmark?.page ?? 0),max(0,cached.pages-1))
             let targetFocus = entryFrom != nil ? (bookmark?.page == targetPage ? bookmark?.focus : nil) : bookmark?.focus
@@ -1949,18 +1951,22 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if self.intent.target >= max(1,canvas.pages)-1, let next = self.browsePreferences.mode.neighbor(step:1) {
                 neighbors.append(next)
             }
+            let warmDefocus = !self.readGestureReduceMotion()
+            if warmDefocus { canvas.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
             for mode in neighbors {
                 if let existing = self.warmBrowseScenes[mode],
                    existing.revision == self.browseSceneRevision,
                    existing.canvasSize == canvas.bounds.size {
                     let expectedPage = ShelfBrowseMode.edgeEntryPage(entering:mode,from:self.browsePreferences.mode,pages:existing.pages)
                     if existing.page == expectedPage && (mode != .list || abs(existing.listScrollY-CGFloat(self.listScroll)) <= 0.5) {
+                        if warmDefocus { existing.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
                         continue
                     }
                 }
                 if let scene = self.buildBrowseScene(for:mode,entryFrom:self.browsePreferences.mode) {
                     self.warmBrowseScenes[mode] = scene
                     self.requestBrowseSceneArtwork(scene)
+                    if warmDefocus { scene.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
                 }
             }
         }

@@ -625,6 +625,7 @@ final class ShelfTile: NSView {
     func beginListScrolling() {
         indexTargetLetter = nil
         cancelLetterJumpMotion()
+        if content.defocusActive { content.restoreForegroundFocus() }
     }
     func restoreListScroll(_ y:CGFloat) {
         guard verticalList else { return }
@@ -1006,6 +1007,7 @@ final class ShelfTile: NSView {
         if oldGrid.columns != pageLayout.geometry.columns || oldGrid.rows != pageLayout.geometry.rows { geometryChanged?() }
     }
     var materialAppearanceChanged: (() -> Void)?
+    var appearanceChanged: (() -> Void)?
     private func applySearchHeader(_ frame:NSRect, settingsFrame:NSRect) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         search.frame = frame
@@ -1131,7 +1133,9 @@ final class ShelfTile: NSView {
         }
         refreshTiles(self)
         content.refreshMotionContainerState()
+        content.clearDefocusCache()
         retainedRoot?.content.refreshMotionContainerState()
+        appearanceChanged?()
         materialAppearanceChanged?()
     }
     private(set) var animatingCategoryDensity = false
@@ -1309,6 +1313,7 @@ final class ShelfTile: NSView {
         let layout = ShelfPageLayout()
         let scrollView = ShelfScrollView(frame:mode == .list ? listContentFrame : rootContentFrame)
         scrollView.wantsLayer = true; scrollView.canvas = self; scrollView.drawsBackground = false
+        scrollView.appearance = effectiveAppearance
         scrollView.hasHorizontalScroller = false; scrollView.hasVerticalScroller = false
         scrollView.horizontalScrollElasticity = .none
         scrollView.verticalScrollElasticity = mode == .list ? .automatic : .none
@@ -1383,11 +1388,13 @@ final class ShelfTile: NSView {
         let clampedPage = min(max(0,scene.page),max(0,pages-1))
         targetPage = clampedPage; settledPage = clampedPage; offset = Double(clampedPage)
         scroll.canvas = self; content.canvas = self
+        scroll.appearance = nil
         for tile in content.preparedTiles { tile.canvas = self }
         scroll.updateListEdges(); updateAccessibility()
         scene.page = previousPage; scene.pages = previousPages; scene.listScrollY = previousScrollY
         scene.availableLetters = previousLetters
         scene.projection.selection = scene.selected
+        scene.scroll.appearance = effectiveAppearance
         scene.content.sceneSelection = scene.selected; scene.content.sceneSettledPage = previousPage
         for tile in scene.content.preparedTiles { tile.setPageAccessible(false) }
         scene.scroll.updateListEdges(vertical:scene.mode == .list,content:scene.content)

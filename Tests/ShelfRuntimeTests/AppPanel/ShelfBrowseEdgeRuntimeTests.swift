@@ -87,6 +87,17 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 let editor = try XCTUnwrap(canvas.search.activeEditor)
                 try input.pull(canvas,direction:1,steps:2)
                 XCTAssertTrue(canvas.browseTransition.previewing)
+                XCTAssertNil(canvas.content.foregroundLayer.filters,"Route A must not attach live Core Image filters during browse preview")
+                if !ShelfInteractionMotion.reduced {
+                    XCTAssertTrue(canvas.content.defocusActive)
+                    let contents = try XCTUnwrap(canvas.content.defocusLayer.contents)
+                    XCTAssertEqual(CFGetTypeID(contents as CFTypeRef),CGImage.typeID)
+                    let blurCG = contents as! CGImage
+                    let data = try XCTUnwrap(blurCG.dataProvider?.data) as Data
+                    XCTAssertTrue(data.contains(where:{ $0 != 0 }),"Pre-baked defocus texture should contain rendered pixels")
+                    XCTAssertGreaterThan(canvas.content.defocusLayer.opacity,0)
+                    XCTAssertLessThan(canvas.content.foregroundLayer.opacity,1)
+                }
                 let homeFace = canvas.modePicker.frame(for:.custom)
                 let categoriesFace = canvas.modePicker.frame(for:.categories)
                 let homePillX = glass ? homeFace.midX : homeFace.minX-ShelfControlPlate.shadowInset
@@ -115,6 +126,9 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertTrue(headerHit === canvas.settingsButton || headerHit.isDescendant(of:canvas.settingsButton))
                 canvas.escape?()
                 XCTAssertFalse(canvas.browseTransition.active)
+                XCTAssertFalse(canvas.content.defocusActive)
+                XCTAssertEqual(canvas.content.foregroundLayer.opacity,1)
+                XCTAssertNil(canvas.content.defocusLayer.superlayer)
                 XCTAssertTrue(canvas.content === source); XCTAssertEqual(canvas.offset,Double(last))
                 XCTAssertEqual(try? Data(contentsOf:preferences),saved)
                 try input.send(canvas,phase:4)
@@ -139,10 +153,21 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertEqual(canvas.browseMode,.categories)
                 XCTAssertFalse(canvas.content === source)
                 XCTAssertTrue(canvas.browseTransition.active)
+                if !ShelfInteractionMotion.reduced {
+                    XCTAssertTrue(canvas.content.defocusActive)
+                    let contents = try XCTUnwrap(canvas.content.defocusLayer.contents)
+                    let blurCG = contents as! CGImage
+                    let data = try XCTUnwrap(blurCG.dataProvider?.data) as Data
+                    XCTAssertTrue(data.contains(where:{ $0 != 0 }),"Incoming scene defocus texture must contain rendered pixels")
+                }
                 XCTAssertFalse(tile.activateItem(),"The retained opposite scene cannot expose AX actions through its temporary owner")
                 XCTAssertFalse(tile.showContextMenu())
                 let committed = canvas.content, committedHosts = committed.hostingViewIdentities
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
+                XCTAssertFalse(canvas.content.defocusActive)
+                XCTAssertEqual(canvas.content.foregroundLayer.opacity,1)
+                XCTAssertNil(canvas.content.defocusLayer.superlayer)
+                XCTAssertNil(canvas.content.foregroundLayer.filters)
                 XCTAssertEqual(canvas.modePicker.plate.position.x,categoriesPillX,accuracy:0.5)
                 XCTAssertNil(scroll.superview)
                 XCTAssertEqual(committed.hostingViewIdentities,committedHosts)
