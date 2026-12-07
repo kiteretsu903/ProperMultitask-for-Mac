@@ -2,7 +2,8 @@ import Foundation
 
 /// One planar pose shared by direct manipulation and prepared CA playback.
 public enum ShelfBrowseMotion {
-    public static let span = 0.1944
+    public static let span = 0.34
+    public static let maxOverpull = 0.08
     public struct Pose: Equatable, Sendable {
         public let x: Double
         public let opacity: Double
@@ -13,10 +14,10 @@ public enum ShelfBrowseMotion {
         return t*t*(3-2*t)
     }
     public static func pose(progress:Double,incoming:Bool,reduced:Bool) -> Pose {
-        let p = min(1,max(0,progress))
-        let alpha = incoming ? smooth(0.25,0.85,p) : 1-smooth(0.15,0.75,p)
-        return Pose(x:reduced ? 0 : (incoming ? p-1 : p),opacity:alpha,
-                    blur:reduced ? 0 : 6*(incoming ? 1-smooth(0.5,1,p) : smooth(0,0.5,p)))
+        let p = max(0,progress), c = min(1,p)
+        let alpha = incoming ? smooth(0,0.82,c) : 1-smooth(0,0.78,c)
+        let blur = reduced ? 0 : 6*(incoming ? 1-smooth(0.35,1,c) : smooth(0,0.65,c))
+        return Pose(x:reduced ? 0 : (incoming ? p-1 : p),opacity:alpha,blur:blur)
     }
 }
 
@@ -24,18 +25,16 @@ public enum ShelfBrowseMotion {
 /// same gesture cannot change its owner into a root-mode transition.
 public struct ShelfBrowseEdgeOrigin: Equatable, Sendable {
     public let mode: ShelfBrowseMode
-    public let page: Int
+    public let targetPage: Int
     public let pages: Int
-    public let settled: Bool
-    public init(mode:ShelfBrowseMode,page:Int,pages:Int,settled:Bool) {
-        self.mode = mode; self.page = page; self.pages = pages; self.settled = settled
+    public init(mode:ShelfBrowseMode,targetPage:Int,pages:Int) {
+        self.mode = mode; self.targetPage = targetPage; self.pages = max(1,pages)
     }
     public func neighbor(for displacement:Double) -> ShelfBrowseMode? {
-        guard settled, displacement != 0 else { return nil }
+        guard displacement != 0 else { return nil }
         let direction = displacement > 0 ? 1 : -1
-        guard direction < 0 ? page == 0 : page == pages-1 else { return nil }
-        let modes = ShelfBrowseMode.allCases, index = modes.firstIndex(of:mode)!+direction
-        return modes.indices.contains(index) ? modes[index] : nil
+        guard direction < 0 ? targetPage <= 0 : targetPage >= pages-1 else { return nil }
+        return mode.neighbor(step:direction)
     }
 }
 
@@ -81,20 +80,40 @@ public struct ShelfBrowseEdgeTransition: Sendable {
     public let direction: Double
     public private(set) var travel = 0.0
     public private(set) var finished = false
-    public var progress: Double { travel*direction/ShelfBrowseMotion.span }
+    public var unsignedTravel: Double { travel*direction }
+    public var progress: Double { unsignedTravel/ShelfBrowseMotion.span }
     public init(epoch:UInt64,source:ShelfBrowseMode,target:ShelfBrowseMode,
-                sourceBookmark:ShelfBrowseBookmark,targetBookmark:ShelfBrowseBookmark,progress:Double = 0) {
+                sourceBookmark:ShelfBrowseBookmark,targetBookmark:ShelfBrowseBookmark,travel initialTravel:Double = 0) {
         let modes = ShelfBrowseMode.allCases
         precondition(abs(modes.firstIndex(of:target)!-modes.firstIndex(of:source)!) == 1)
         self.epoch = epoch; self.source = source; self.target = target
         self.sourceBookmark = sourceBookmark; self.targetBookmark = targetBookmark
         direction = modes.firstIndex(of:target)! > modes.firstIndex(of:source)! ? 1 : -1
-        travel = min(1,max(0,progress))*ShelfBrowseMotion.span*direction
+        let limit = ShelfBrowseMotion.span+ShelfBrowseMotion.maxOverpull
+        travel = min(limit,max(0,initialTravel))*direction
     }
     public mutating func update(displacement:Double) {
-        guard !finished else { return }
-        // Discard overshoot; a reverse delta must move the picture immediately.
-        travel = min(ShelfBrowseMotion.span,max(0,(travel+displacement)*direction))*direction
+        guard !finished, displacement.isFinite else { return }
+        let signed = travel*direction, step = displacement*direction
+        if step <= 0 {
+            // Pullback moves 1:1 with zero reversal debt.
+            travel = max(0,signed+step)*direction
+            return
+        }
+        let span = ShelfBrowseMotion.span, maxOver = ShelfBrowseMotion.maxOverpull
+        if signed < span {
+            let linearRoom = span-signed
+            if step <= linearRoom {
+                travel = (signed+step)*direction
+            } else {
+                let damped = min(maxOver,(step-linearRoom)*0.45)
+                travel = (span+damped)*direction
+            }
+        } else {
+            let remaining = max(0,maxOver-(signed-span))
+            let damped = remaining > 0 ? min(remaining,step*(remaining/maxOver)*0.45) : 0
+            travel = (signed+damped)*direction
+        }
     }
     public mutating func finish(epoch:UInt64,velocity:Double,cancelled:Bool,allowShortFlick:Bool = false) -> ShelfBrowseMode? {
         guard self.epoch == epoch, !finished else { return nil }

@@ -505,7 +505,11 @@ private struct ShelfScenePath: Shape {
     private let foregroundPlane = ShelfForegroundPlane()
     static let defocusPath = "filters.shelfBrowseFocus.inputRadius"
     private var savedFocus: (filters:[Any]?,usesCI:Bool)?
+    private var currentDefocusRadius: CGFloat = 0
+    private var defocusScale: CGFloat = 2
     var foregroundLayer: CALayer { foregroundPlane.layer! }
+    var sceneSelection: String?
+    var sceneSettledPage: Int?
     private var preparing = false
     private var frozen = false
     private var presentationActive = true
@@ -555,10 +559,12 @@ private struct ShelfScenePath: Shape {
         var indices = Set(pageLayout.indices(in:viewport))
         if let id = canvas.dragLiftID, let source = values.firstIndex(where:{$0.id == id}), indexedTiles[source] != nil { indices.insert(source) }
         let ordered = indices.sorted()
+        let activeSelection = canvas.content === self ? canvas.selected : sceneSelection
+        let activeSettled = canvas.content === self ? canvas.settledPage : (sceneSettledPage ?? 0)
         guard preparedRevision != pageLayout.revision || preparedDataRevision != dataRevision ||
-              preparedSelection != canvas.selected || preparedSettled != canvas.settledPage || lastIndices != ordered else { return }
+              preparedSelection != activeSelection || preparedSettled != activeSettled || lastIndices != ordered else { return }
         preparedRevision = pageLayout.revision; preparedDataRevision = dataRevision
-        preparedSelection = canvas.selected; preparedSettled = canvas.settledPage; lastIndices = ordered
+        preparedSelection = activeSelection; preparedSettled = activeSettled; lastIndices = ordered
         // Identity follows the item across packing/reorder, rather than its
         // old slot. This also preserves the editing epoch during drag reflow.
         var previous = Dictionary(uniqueKeysWithValues:indexedTiles.values.compactMap { tile in tile.content.map { ($0.id,tile) } })
@@ -572,8 +578,8 @@ private struct ShelfScenePath: Shape {
             tile.visual.motion.activityChanged = { [weak self] in self?.refreshMotionActivity() }
             tile.visual.state.faceChanged = { [weak self] in self?.refreshMotionContainerState() }
             if tile.content != values[index] { tile.configure(values[index],canvas:canvas) }
-            tile.chosen = values[index].id == canvas.selected
-            tile.setPageAccessible(canvas.content === self && geometry.page(for:index) == canvas.settledPage)
+            tile.chosen = values[index].id == activeSelection
+            tile.setPageAccessible(canvas.content === self && geometry.page(for:index) == activeSettled)
             tile.layoutSubtreeIfNeeded()
         }
         for tile in previous.values {
@@ -626,6 +632,7 @@ private struct ShelfScenePath: Shape {
             updateLargeContainer(for:page)
             bumpMotionPlateRevision(for:page)
             page.optical.layoutSubtreeIfNeeded(); page.foreground.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded()
+            if savedFocus != nil { applyForegroundRasterization(to:page) }
         }
     }
     private func pageHasLargeGlassPlate(_ page: Page) -> Bool {
@@ -682,18 +689,37 @@ private struct ShelfScenePath: Shape {
         let value = (foregroundLayer.presentation() ?? foregroundLayer).value(forKeyPath:Self.defocusPath) as? NSNumber
         return CGFloat(value?.doubleValue ?? 0)
     }
-    func setForegroundDefocus(_ radius:CGFloat) {
-        if savedFocus == nil, radius > 0 {
+    private func applyForegroundRasterization(to page: Page) {
+        let size = page.foreground.bounds.size
+        let maxDimension: CGFloat = 6144
+        let fits = size.width > 0 && size.height > 0 && size.width*defocusScale <= maxDimension && size.height*defocusScale <= maxDimension
+        page.foreground.layer?.shouldRasterize = fits
+        page.foreground.layer?.rasterizationScale = defocusScale
+    }
+    func prepareForegroundDefocus(scale:CGFloat) {
+        defocusScale = max(1,scale)
+        if savedFocus == nil {
             let filter = CIFilter(name:"CIGaussianBlur")!
             filter.name = "shelfBrowseFocus"; filter.setValue(0,forKey:kCIInputRadiusKey)
             savedFocus = (foregroundLayer.filters,foregroundPlane.layerUsesCoreImageFilters)
             foregroundPlane.layerUsesCoreImageFilters = true
             foregroundLayer.filters = (foregroundLayer.filters ?? [])+[filter]
+            currentDefocusRadius = 0
         }
-        if savedFocus != nil { foregroundLayer.setValue(radius,forKeyPath:Self.defocusPath) }
+        for page in pages.values { applyForegroundRasterization(to:page) }
+    }
+    func setForegroundDefocus(_ radius:CGFloat) {
+        if savedFocus == nil, radius > 0 {
+            prepareForegroundDefocus(scale:window?.backingScaleFactor ?? 2)
+        }
+        guard savedFocus != nil, currentDefocusRadius != radius else { return }
+        currentDefocusRadius = radius
+        foregroundLayer.setValue(radius,forKeyPath:Self.defocusPath)
     }
     func restoreForegroundFocus() {
         foregroundLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
+        currentDefocusRadius = 0
+        for page in pages.values { page.foreground.layer?.shouldRasterize = false }
         guard let savedFocus else { return }
         foregroundLayer.filters = savedFocus.filters
         foregroundPlane.layerUsesCoreImageFilters = savedFocus.usesCI
@@ -718,6 +744,7 @@ private struct ShelfScenePath: Shape {
         }
     }
     func freezePresentation() { frozen = true; setAccessibilityHidden(true) }
+    func unfreezePresentation() { frozen = false; setAccessibilityHidden(false) }
     func releaseRetiredInputs() { retiredInputs.forEach { $0.removeFromSuperview() }; retiredInputs.removeAll() }
     func prepareForDisplay() {
         prepare()

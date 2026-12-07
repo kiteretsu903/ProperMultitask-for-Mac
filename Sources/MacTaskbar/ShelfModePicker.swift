@@ -113,13 +113,13 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         layer?.addSublayer(glassSelectionLayer)
     }
     required init?(coder:NSCoder) { fatalError() }
-    func presentSelection(_ face: CGRect, visible: Bool, dark: Bool, opaque: Bool) {
+    func presentSelection(_ face: CGRect, visible: Bool, dark: Bool, opaque: Bool, updatePosition: Bool = true) {
         selectionFaceFrame = face
         let fillAlpha: CGFloat = opaque ? (dark ? 0.22 : 0.13) : (dark ? 0.15 : 0.085)
         let fill = (dark ? NSColor.white : NSColor.black).withAlphaComponent(fillAlpha).cgColor
         glassSelectionLayer.isHidden = !visible || face.isEmpty
         glassSelectionLayer.bounds = CGRect(origin:.zero,size:face.size)
-        glassSelectionLayer.position = CGPoint(x:face.midX,y:face.midY)
+        if updatePosition { glassSelectionLayer.position = CGPoint(x:face.midX,y:face.midY) }
         glassSelectionLayer.cornerRadius = face.height/2
         glassSelectionLayer.backgroundColor = fill
     }
@@ -156,6 +156,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     var plate: CALayer { usesLiquidGlass ? indicatorView.glassSelectionLayer : selectionOptics.layer! }
     private(set) var mode = ShelfBrowseMode.custom
     private var pendingChangeGeneration = 0
+    private var interactiveTransition = false
     var changed: ((ShelfBrowseMode) -> Void)?
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var retainedGlassShadowHost: NSView { shadowHost }
@@ -218,6 +219,55 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         if hoveredMode == value { hoveredMode = nil }
         update(animated:animated)
     }
+    private func pillPosition(for face: CGRect) -> CGPoint {
+        if usesLiquidGlass { return CGPoint(x:face.midX,y:face.midY) }
+        return face.insetBy(dx:-ShelfControlPlate.shadowInset,dy:-ShelfControlPlate.shadowInset).origin
+    }
+    var displayedPillPosition: CGPoint {
+        (plate.presentation() ?? plate).position
+    }
+    func setInteractiveSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, progress: Double, originPosition: CGPoint? = nil) {
+        interactiveTransition = true
+        hoveredMode = nil; pressedMode = nil
+        let a = originPosition ?? pillPosition(for:frame(for:from)), b = pillPosition(for:frame(for:to))
+        let t = CGFloat(min(1,max(0,progress)))
+        let position = CGPoint(x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        plate.removeAnimation(forKey:"shelf-position")
+        plate.position = position
+        CATransaction.commit()
+        refreshHover(animated:false)
+    }
+    func animateSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, fromPosition: CGPoint? = nil, progressSamples: [Double], keyTimes: [NSNumber], duration: TimeInterval, beginTime: CFTimeInterval, finalMode: ShelfBrowseMode) {
+        guard !progressSamples.isEmpty else { return }
+        interactiveTransition = true
+        hoveredMode = nil; pressedMode = nil
+        let a = fromPosition ?? pillPosition(for:frame(for:from)), b = pillPosition(for:frame(for:to))
+        let points = progressSamples.map { sample -> NSValue in
+            let t = CGFloat(min(1,max(0,sample)))
+            return NSValue(point:CGPoint(x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t))
+        }
+        let targetPoint = pillPosition(for:frame(for:finalMode))
+        let animation = CAKeyframeAnimation(keyPath:"position")
+        animation.values = points; animation.keyTimes = keyTimes
+        animation.duration = duration; animation.calculationMode = .linear
+        animation.beginTime = plate.convertTime(beginTime,from:nil)
+        animation.fillMode = .both; animation.isRemovedOnCompletion = false
+        ShelfMotionRate.configure(animation)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        plate.position = targetPoint
+        plate.add(animation,forKey:"shelf-position")
+        CATransaction.commit()
+        refreshHover(animated:false)
+    }
+    func finishInteractiveSelection() {
+        guard interactiveTransition else { return }
+        interactiveTransition = false
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        plate.removeAnimation(forKey:"shelf-position")
+        CATransaction.commit()
+        update(animated:false)
+    }
     override func layout() { super.layout(); update(animated:false) }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -274,7 +324,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     }
     private func refreshHover(animated: Bool) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        let active = !motionSuppressed && !isHidden && window != nil
+        let active = !motionSuppressed && !interactiveTransition && !isHidden && window != nil
         let calibratedPress = usesLiquidGlass && calibratedGlass && active ? pressedMode : nil
         if let calibratedPress {
             indicatorView.updateHover(face:frame(for:calibratedPress),dark:dark,pressed:true,animated:animated)
@@ -311,6 +361,13 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
             let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             let selectionLayer = indicatorView.glassSelectionLayer
+            if interactiveTransition {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                indicatorView.presentSelection(face,visible:true,dark:dark,opaque:opaque,updatePosition:false)
+                CATransaction.commit()
+                refreshHover(animated:false)
+                return
+            }
             let previous = fromPosition ?? selectionLayer.presentation()?.position ?? selectionLayer.position
             let moved = indicatorView.selectionFaceFrame != face
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -331,6 +388,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         indicatorView.presentSelection(face,visible:false,dark:dark,opaque:false)
         trackOptics.present(trackPath,glass:false,visible:true)
+        if interactiveTransition {
+            refreshHover(animated:false)
+            return
+        }
         let previous = fromPosition ?? plate.presentation()?.position ?? plate.position
         let moved = selectionOptics.faceFrame != face
         CATransaction.begin(); CATransaction.setDisableActions(true)

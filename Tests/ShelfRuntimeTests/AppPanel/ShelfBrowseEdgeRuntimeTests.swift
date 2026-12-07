@@ -11,7 +11,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(5))
         }
     }
-    @MainActor private func withPortal(glass:Bool,_ body:(ShelfPortal,ShelfCanvas,URL) async throws -> Void) async throws {
+    @MainActor private func withPortal(glass:Bool,categories:[String] = ["public.app-category.utilities"],_ body:(ShelfPortal,ShelfCanvas,URL) async throws -> Void) async throws {
         _ = NSApplication.shared
         let policy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.accessory)
@@ -23,7 +23,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         var tree = ShelfArrangement(root:ids); tree.applePresetVersion = 1
         try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
         let cache = directory.appendingPathComponent("shelf-catalogue.json")
-        let records = ids.map { ShelfApplication(id:$0,name:$0,url:URL(fileURLWithPath:"/System/Applications/Calculator.app"),alternatives:[],revision:"1",keys:[]) }
+        let prefixes = ["Alpha","Bravo","Charlie","Delta","Echo","Foxtrot","Golf","Hotel","India","Juliet"]
+        let records = ids.enumerated().map { index,id in
+            ShelfApplication(id:id,name:"\(prefixes[index%prefixes.count]) \(index)",
+                             url:URL(fileURLWithPath:"/System/Applications/Calculator.app"),
+                             alternatives:[],revision:"1",keys:[],category:categories[index%categories.count])
+        }
         try JSONEncoder().encode(records).write(to:cache)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[cache]),applicationLauncher:{ _, completion in completion(nil) })
         let style = TaskbarStyle(renderingMode:glass ? .liquidGlass : .normal)
@@ -51,9 +56,20 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             timestamp += interval; cg.timestamp = UInt64(timestamp*1e9)
             canvas.scroll.scrollWheel(with:try XCTUnwrap(NSEvent(cgEvent:cg)))
         }
-        func pull(_ canvas:ShelfCanvas,direction:Double,steps:Int = 3) throws {
+        func pull(_ canvas:ShelfCanvas,direction:Double,steps:Int = 3,stepFraction:Double = 0.06) throws {
             try send(canvas,phase:1)
-            for _ in 0..<steps { try send(canvas,phase:2,dx:-direction*Double(canvas.pageLayout.geometry.width)*0.04) }
+            for _ in 0..<steps { try send(canvas,phase:2,dx:-direction*Double(canvas.pageLayout.geometry.width)*stepFraction) }
+        }
+        func wheelNotch(_ canvas:ShelfCanvas,dx:Double = 0,dy:Double = 0) throws {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:2,wheel1:Int32(dy),wheel2:Int32(dx),wheel3:0))
+            timestamp += interval; cg.timestamp = UInt64(timestamp*1e9)
+            canvas.scroll.scrollWheel(with:try XCTUnwrap(NSEvent(cgEvent:cg)))
+        }
+        func key(_ canvas:ShelfCanvas,code:UInt16,modifiers:NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:modifiers,
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:canvas.window?.windowNumber ?? 0,
+                context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code))
+            _ = canvas.key(event)
         }
     }
     @MainActor func testProductionPreviewCancelsWithoutStateChangesAndCommitsPreparedSceneWithBookmarks() async throws {
@@ -71,6 +87,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 let editor = try XCTUnwrap(canvas.search.activeEditor)
                 try input.pull(canvas,direction:1,steps:2)
                 XCTAssertTrue(canvas.browseTransition.previewing)
+                let homeFace = canvas.modePicker.frame(for:.custom)
+                let categoriesFace = canvas.modePicker.frame(for:.categories)
+                let homePillX = glass ? homeFace.midX : homeFace.minX-ShelfControlPlate.shadowInset
+                let categoriesPillX = glass ? categoriesFace.midX : categoriesFace.minX-ShelfControlPlate.shadowInset
+                XCTAssertGreaterThan(canvas.modePicker.plate.position.x,homePillX)
+                XCTAssertLessThan(canvas.modePicker.plate.position.x,categoriesPillX)
                 XCTAssertTrue(canvas.content === source); XCTAssertTrue(canvas.scroll === scroll)
                 XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(portal.intent.navigationEpoch,epoch)
                 XCTAssertEqual(portal.intent.focus,bookmark); XCTAssertEqual(try? Data(contentsOf:preferences),saved)
@@ -121,6 +143,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertFalse(tile.showContextMenu())
                 let committed = canvas.content, committedHosts = committed.hostingViewIdentities
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
+                XCTAssertEqual(canvas.modePicker.plate.position.x,categoriesPillX,accuracy:0.5)
                 XCTAssertNil(scroll.superview)
                 XCTAssertEqual(committed.hostingViewIdentities,committedHosts)
                 XCTAssertTrue(committed.preparedTiles.allSatisfy { $0.canvas === canvas })
@@ -132,4 +155,104 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testLinearLastToFirstContinuityTriggerParityAndChromeCoordination() async throws {
+        let categoryKeys = [
+            "business","developer-tools","education","entertainment","finance","games",
+            "graphics-design","healthcare-fitness","lifestyle","medical","music","news",
+            "photography","productivity","reference","social-networking","sports","travel",
+            "utilities","video","weather"
+        ].map { "public.app-category."+$0 }
+        try await withPortal(glass:true,categories:categoryKeys) { portal,canvas,_ in
+            let input = Input()
+            let homeLast = canvas.pages-1
+            XCTAssertGreaterThan(homeLast,0)
+
+            // Outer left bound at Home page 0 does not wrap.
+            try input.pull(canvas,direction:-1); try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(canvas.targetPage,0)
+            try input.key(canvas,code:123,modifiers:[.command])
+            XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(canvas.targetPage,0)
+
+            // Chained swipe while internal pagePlayback settles onto Home's last page immediately starts Categories preview.
+            canvas.navigate?(homeLast-1)
+            try await wait("Home did not reach penultimate page") { canvas.settledPage == homeLast-1 && canvas.offset == Double(homeLast-1) }
+            try input.pull(canvas,direction:1,steps:3)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.targetPage,homeLast)
+            XCTAssertEqual(canvas.settledPage,homeLast-1,"Test assumes pagePlayback is still settling toward last page")
+            XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            try input.pull(canvas,direction:1,steps:2)
+            XCTAssertTrue(canvas.browseTransition.previewing,"Outward swipe while settling onto edge page must immediately start cross-section preview")
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertEqual(canvas.targetPage,0,"Entering Categories from Home must land on Categories first page")
+
+            // Onward chained swipe during Categories transition settle immediately advances to Categories page 1.
+            XCTAssertTrue(canvas.browseTransition.active)
+            let categoriesLast = canvas.pages-1
+            XCTAssertGreaterThan(categoriesLast,0,"Fixture should have multiple Categories pages")
+            try input.pull(canvas,direction:1,steps:3)
+            XCTAssertFalse(canvas.browseTransition.active,"Onward swipe during transition settle must retire the transition and chain")
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertEqual(canvas.targetPage,1)
+            try await wait("Categories page 1 did not settle") { canvas.settledPage == 1 && canvas.offset == 1 }
+
+            // Header bookmark vs edge entry: jump to Categories last page and cross into List.
+            canvas.navigate?(categoriesLast)
+            try await wait("Categories did not settle on last page") { canvas.settledPage == categoriesLast && canvas.offset == Double(categoriesLast) }
+            try input.key(canvas,code:124,modifiers:[.command])
+            XCTAssertEqual(canvas.browseMode,.list)
+            try await wait("Categories -> List transition did not retire") { !canvas.browseTransition.active }
+            XCTAssertFalse(canvas.letterIndex.isHidden)
+            XCTAssertEqual(canvas.letterIndex.layer?.opacity ?? 0,1,accuracy:0.001)
+            XCTAssertTrue(canvas.densityPicker.isHidden)
+            XCTAssertEqual(canvas.densityPicker.layer?.opacity ?? 0,1,accuracy:0.001)
+
+            // List outer right bound does not wrap; vertical PageDown/wheel scroll vertically while Cmd+Left crosses to Categories last page.
+            try input.key(canvas,code:124,modifiers:[.command])
+            XCTAssertEqual(canvas.browseMode,.list)
+            try input.key(canvas,code:121) // PageDown
+            XCTAssertEqual(canvas.browseMode,.list)
+            XCTAssertGreaterThan(canvas.listScrollY,0)
+            let savedListY = canvas.listScrollY
+
+            // Header switch to Home restores Home's bookmark (homeLast), then header switch back to List preserves savedListY.
+            portal.switchBrowseMode(.custom)
+            XCTAssertEqual(canvas.browseMode,.custom)
+            XCTAssertEqual(canvas.targetPage,homeLast)
+            try await wait("Header switch to Home did not retire") { !canvas.browseTransition.active }
+            portal.switchBrowseMode(.list)
+            XCTAssertEqual(canvas.browseMode,.list)
+            XCTAssertEqual(canvas.listScrollY,savedListY,accuracy:1.0)
+            try await wait("Header switch to List did not retire") { !canvas.browseTransition.active }
+
+            // Horizontal wheel leftward from List crosses to Categories last page.
+            try input.wheelNotch(canvas,dx:3,dy:0)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertEqual(canvas.targetPage,categoriesLast,"Entering Categories backward from List must land on Categories last page")
+            try await wait("Wheel return to Categories did not retire") { !canvas.browseTransition.active }
+            XCTAssertFalse(canvas.densityPicker.isHidden)
+            XCTAssertEqual(canvas.densityPicker.layer?.opacity ?? 0,1,accuracy:0.001)
+            XCTAssertTrue(canvas.letterIndex.isHidden)
+            XCTAssertEqual(canvas.letterIndex.layer?.opacity ?? 0,1,accuracy:0.001)
+
+            // Reverse pullback takeover while settling: commit Categories page 0 -> Home, then pull back to Categories without recreating Categories hosts.
+            canvas.navigate?(0)
+            try await wait("Categories did not settle on page 0") { canvas.settledPage == 0 && canvas.offset == 0 }
+            let categoriesContent = canvas.content
+            let categoriesHosts = categoriesContent.hostingViewIdentities
+            try input.pull(canvas,direction:-1,steps:3); try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.custom)
+            XCTAssertEqual(canvas.targetPage,homeLast)
+            XCTAssertTrue(canvas.browseTransition.active)
+            try input.pull(canvas,direction:1,steps:3)
+            XCTAssertTrue(canvas.browseTransition.previewing,"Opposite-direction pull during settle must take over the live pair")
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertTrue(canvas.content === categoriesContent,"Taken-over reversal must restore the original Categories hosts")
+            XCTAssertEqual(canvas.content.hostingViewIdentities,categoriesHosts)
+            try await wait("Takeover return did not retire") { !canvas.browseTransition.active }
+        }
+    }
 }
