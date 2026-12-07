@@ -60,6 +60,11 @@ import SwiftUI
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet { updateColors() }
     }
+    var calibratedGlass = false {
+        didSet {
+            if oldValue != calibratedGlass { updateColors() }
+        }
+    }
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
@@ -123,6 +128,7 @@ import SwiftUI
             let glass = renderingMode.resolved == .liquidGlass
             for surface in [markerSurface,bubbleSurface] {
                 surface.renderingMode = renderingMode
+                surface.calibratedGlass = calibratedGlass
                 surface.setBackdropVisible(glass)
             }
             markerSurface.tintColor = glass ? .clear : NSColor.labelColor.withAlphaComponent(0.15)

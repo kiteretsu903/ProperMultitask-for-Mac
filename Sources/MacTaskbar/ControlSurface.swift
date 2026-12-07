@@ -13,12 +13,21 @@ private final class SurfaceContentView: NSView {
         var radius:CGFloat = 0
         var folderReference:CGFloat?
         var glass = false
+        var calibrated = false
         var tint = NSColor.clear
         var border:CGColor?
         var borderWidth:CGFloat = 0
         var samplingOutset:CGFloat = 0
+        var masksOutlineExternally = false
+        func glassCornerRadius(for size: CGSize) -> CGFloat {
+            if masksOutlineExternally { return 0 }
+            if let folderReference { return TemplateCapsule.continuousCornerRadius(for: size, reference: folderReference) }
+            let side = min(max(0,size.width),max(0,size.height))
+            return min(side/2,max(0,radius))
+        }
         var outline:Path {
             let rect = CGRect(origin:.zero,size:size)
+            if masksOutlineExternally { return Path(rect) }
             if let folderReference { return Path(TemplateCapsule.path(in:rect,cornerReferenceSize:folderReference)) }
             return RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:rect)
         }
@@ -35,43 +44,47 @@ private struct MaterialSurfaceOutline: Shape {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let value = state.value, shape = MaterialSurfaceOutline(outline:value.outline)
+        let value = state.value
+        surfaceLayer(value:value,shape:MaterialSurfaceOutline(outline:value.outline),size:value.size)
+            .frame(width:value.size.width,height:value.size.height,alignment:.topLeading)
+            .environment(\.controlActiveState,.active).accessibilityHidden(true)
+    }
+    @ViewBuilder private func surfaceLayer<S: Shape>(value: MaterialSurfaceState.Value, shape: S, size: CGSize) -> some View {
         ZStack {
             if foreground {
                 shape.fill(Color(nsColor:value.tint)).allowedDynamicRange(.standard)
-                if let border = value.border,value.borderWidth > 0 {
+                if !value.masksOutlineExternally, let border = value.border,value.borderWidth > 0 {
                     shape.stroke(Color(cgColor:border),lineWidth:value.borderWidth).allowedDynamicRange(.standard)
                 }
+            } else if value.glass, value.folderReference != nil {
+                ShelfGlassMotionSurface.folder(
+                    shape:shape,
+                    shapeBounds:CGRect(origin:.zero,size:size),
+                    containerSize:size,
+                    dark:scheme == .dark,
+                    opaque:opaque,
+                    includeShadow:true
+                )
+            } else if value.glass, value.calibrated {
+                ShelfGlassMotionSurface.button(
+                    shape:shape,
+                    shapeBounds:CGRect(origin:.zero,size:size),
+                    containerSize:size,
+                    dark:scheme == .dark,
+                    opaque:opaque
+                )
             } else if value.glass, #available(macOS 26,*) {
-                Color.clear.glassEffect(.regular,in:shape)
+                Color.clear.glassEffect(.regular,in:RoundedRectangle(cornerRadius:value.glassCornerRadius(for:size),style:.continuous))
             } else {
                 ZStack {
                     if opaque { scheme == .dark ? Color.black : Color.white }
                     else { Rectangle().fill(.ultraThinMaterial) }
-                }.frame(width:value.size.width+2*value.samplingOutset,height:value.size.height+2*value.samplingOutset)
-                    .frame(width:value.size.width,height:value.size.height).clipShape(shape)
+                }.frame(width:size.width+2*value.samplingOutset,height:size.height+2*value.samplingOutset)
+                    .frame(width:size.width,height:size.height).clipShape(shape)
             }
-        }.frame(width:value.size.width,height:value.size.height)
-            .environment(\.controlActiveState,.active).accessibilityHidden(true)
+        }
     }
 }
-@MainActor private struct MaterialSurfaceMotionContent: View {
-    @ObservedObject var state: MaterialSurfaceState
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        let value = state.value, shape = MaterialSurfaceOutline(outline:value.outline)
-        ShelfGlassMotionSurface.button(
-            shape:shape,
-            shapeBounds:CGRect(origin:.zero,size:value.size),
-            containerSize:value.size,
-            dark:scheme == .dark,
-            opaque:opaque
-        ).frame(width:value.size.width,height:value.size.height)
-            .environment(\.controlActiveState,.active).accessibilityHidden(true)
-    }
-}
-
 /// A stable owned CA/content boundary. Public SwiftUI authors every material,
 /// outline, tint and border; input/content never reparent when appearance changes.
 @MainActor final class MaterialSurface: NSView {
@@ -79,15 +92,14 @@ private struct MaterialSurfaceOutline: Shape {
     private let content = SurfaceContentView()
     private let host: ShelfPassiveTileHost<MaterialSurfaceContent>
     private let ink: ShelfPassiveTileHost<MaterialSurfaceContent>
-    private var motionOverlay: ShelfPassiveTileHost<MaterialSurfaceMotionContent>?
     private var radius:CGFloat = 0
     private(set) var folderCornerReference:CGFloat?
     var folderBorderColor:CGColor? { didSet { update() } }
     var folderBorderWidth:CGFloat = 0 { didSet { update() } }
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
     var renderingMode:SurfaceRenderingMode = .normal { didSet { update() } }
-    private(set) var motionPlate = false
-    private let handoff = ShelfGlassHandoffController()
+    var calibratedGlass = false { didSet { update() } }
+    var masksOutlineExternally = false { didSet { update() } }
     var usesLiquidGlass:Bool { renderingMode.resolved == .liquidGlass }
     private(set) var backdropVisible = true
     private var storedTint = NSColor.clear
@@ -105,67 +117,13 @@ private struct MaterialSurfaceOutline: Shape {
         setAccessibilityElement(false); update()
     }
     required init?(coder:NSCoder) { fatalError() }
-    override func layout() { super.layout(); motionOverlay?.frame = bounds; update() }
+    override func layout() { super.layout(); update() }
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
     func setShape(radius:CGFloat) { self.radius = radius; update() }
     func setFolderShape(cornerReferenceSize:CGFloat) { folderCornerReference = cornerReferenceSize; update() }
-    private func cancelHandoff(hideOverlay: Bool = false) {
-        handoff.cancel(reveal:[host.layer],conceal:[motionOverlay?.layer]) {
-            if hideOverlay { self.motionOverlay?.isHidden = true }
-        }
-    }
-    private func syncMotionAppearance() {
-        let showMotion = motionPlate && usesLiquidGlass && backdropVisible
-        host.isHidden = !backdropVisible || showMotion
-        if showMotion {
-            let overlay: ShelfPassiveTileHost<MaterialSurfaceMotionContent>
-            if let existing = motionOverlay { overlay = existing }
-            else {
-                let created = ShelfPassiveTileHost(rootView:MaterialSurfaceMotionContent(state:state))
-                created.sizingOptions = []; created.wantsLayer = true; created.clipsToBounds = false
-                created.autoresizingMask = [.width,.height]; created.setAccessibilityHidden(true)
-                addSubview(created,positioned:.above,relativeTo:host)
-                motionOverlay = created; overlay = created
-            }
-            if overlay.frame != bounds { overlay.frame = bounds }
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            overlay.isHidden = false; overlay.layer?.opacity = 1
-            CATransaction.commit()
-            overlay.layoutSubtreeIfNeeded()
-        } else {
-            motionOverlay?.isHidden = true
-        }
-    }
-    func setMotionPlate(_ active: Bool, crossfade: TimeInterval = 0) {
-        if active {
-            cancelHandoff()
-            motionPlate = true
-            syncMotionAppearance()
-            return
-        }
-        if !motionPlate && !handoff.active && (motionOverlay == nil || motionOverlay?.isHidden == true) {
-            return
-        }
-        if !motionPlate && handoff.active && crossfade > 0 { return }
-        motionPlate = false
-        host.isHidden = !backdropVisible
-        host.layoutSubtreeIfNeeded()
-        if let overlay = motionOverlay, !overlay.isHidden, usesLiquidGlass, backdropVisible,
-           crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
-            cancelHandoff()
-            let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-            ShelfGlassHandoff.crossfade(reveal:host.layer,conceal:overlay.layer,duration:crossfade,dark:dark)
-            handoff.schedule(after:crossfade) { [weak self] in
-                self?.cancelHandoff(hideOverlay:true)
-            }
-        } else {
-            cancelHandoff(hideOverlay:true)
-        }
-    }
     func setBackdropVisible(_ visible:Bool) {
         backdropVisible = visible
-        if !visible { cancelHandoff(hideOverlay:true) }
-        syncMotionAppearance()
+        host.isHidden = !visible
     }
     func suspendGenieOptics() -> () -> Void {
         let hidden = host.isHidden; host.isHidden = true
@@ -179,13 +137,10 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderReference:folderCornerReference,
-            glass:usesLiquidGlass,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset))
-        if !usesLiquidGlass && (handoff.active || motionOverlay?.isHidden == false) {
-            cancelHandoff(hideOverlay:true); syncMotionAppearance()
-        }
+            glass:usesLiquidGlass,calibrated:calibratedGlass,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset),masksOutlineExternally:masksOutlineExternally)
+        ink.isHidden = value.tint.alphaComponent == 0 && (value.masksOutlineExternally || value.border == nil || value.borderWidth <= 0)
         guard state.value != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { state.value = value }
-        if motionPlate { syncMotionAppearance() }
     }
 }

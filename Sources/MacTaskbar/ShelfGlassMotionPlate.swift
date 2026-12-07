@@ -222,130 +222,168 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
             bevel: bevel
         )
     }
-}
 
-/// Core Animation compensated opacity crossfade between the SDR motion overlay
-/// and the resting native Liquid Glass backing at Genie settlement.
-@MainActor enum ShelfGlassHandoff {
-    static let duration: TimeInterval = 0.22
-    static let animationKey = "shelf-glass-handoff"
+    static var folderShadowRadius: CGFloat { 14.5 }
+    static var folderShadowY: CGFloat { 7.0 }
+    static func folderShadowOpacity(dark: Bool) -> Double { dark ? 0.232 : 0.142 }
 
-    struct Curve {
-        let times: [NSNumber]
-        let revealValues: [Double]?
-        let concealValues: [Double]
-    }
-
-    nonisolated static func curve(dark: Bool, opaque: Bool) -> Curve {
-        let steps = 16
-        let k = dark ? 0.34 : 0.54
-        var times: [NSNumber] = []
-        var revealValues: [Double] = []
-        var concealValues: [Double] = []
-        times.reserveCapacity(steps + 1)
-        revealValues.reserveCapacity(steps + 1)
-        concealValues.reserveCapacity(steps + 1)
-        for i in 0...steps {
-            let u = Double(i) / Double(steps)
-            // C1-smooth S-curve removes the sharp onset/end velocity break.
-            let r = 0.5 * (1 - cos(.pi * u))
-            times.append(NSNumber(value: u))
-            if opaque {
-                // Under Reduce Transparency both layers are opaque and conceal sits above
-                // reveal, so keep reveal at 1 and dissolve conceal smoothly along 1 - r.
-                concealValues.append(1 - r)
-            } else {
-                // Compensate Porter-Duff Source-Over alpha loss during crossfade.
-                let c = (1 - r) / (1 - k * r)
-                revealValues.append(r)
-                concealValues.append(c)
-            }
-        }
-        return Curve(times: times, revealValues: opaque ? nil : revealValues, concealValues: concealValues)
-    }
-
-    static func crossfade(reveal: CALayer?, conceal: CALayer?, duration: TimeInterval, dark: Bool = false) {
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let sampled = curve(dark: dark, opaque: opaque)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let reveal {
-            reveal.opacity = 1
-            if let revealValues = sampled.revealValues {
-                let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = revealValues
-                fade.keyTimes = sampled.times
-                fade.calculationMode = .linear
-                fade.duration = duration
-                ShelfMotionRate.configure(fade)
-                reveal.add(fade, forKey: animationKey)
-            } else {
-                reveal.removeAnimation(forKey: animationKey)
-            }
-        }
-        if let conceal {
-            let fade = CAKeyframeAnimation(keyPath: "opacity")
-            fade.values = sampled.concealValues
-            fade.keyTimes = sampled.times
-            fade.calculationMode = .linear
-            fade.duration = duration
-            ShelfMotionRate.configure(fade)
-            conceal.opacity = 0
-            conceal.add(fade, forKey: animationKey)
-        }
-        CATransaction.commit()
-    }
-
-    static func finish(reveal: [CALayer?], conceal: [CALayer?], cleanup: () -> Void = {}) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        cleanup()
-        for layer in reveal {
-            guard let layer else { continue }
-            layer.removeAnimation(forKey: animationKey)
-            layer.opacity = 1
-        }
-        for layer in conceal {
-            guard let layer else { continue }
-            layer.removeAnimation(forKey: animationKey)
-            layer.opacity = 0
-        }
-        CATransaction.commit()
+    static func folder(shape: S, shapeBounds: CGRect, containerSize: CGSize, dark: Bool, opaque: Bool, includeShadow: Bool = false) -> Self {
+        let bevel: ShelfGlassBevelProfile = dark
+            ? .init(crestTop: 0.16, crestBottom: 0.10, crestWidth: 1.7, bloomTop: 0.055, bloomBottom: 0.045, bloomDepth: 7.5)
+            : .init(crestTop: 0.38, crestBottom: 0.32, crestWidth: 1.8, bloomTop: 0.12, bloomBottom: 0.105, bloomDepth: 7.5)
+        return Self(
+            shape: shape,
+            opaque: opaque,
+            fillWhite: dark ? 0.425 : 0.995,
+            fillOpacity: dark ? 0.345 : 0.465,
+            shapeBounds: shapeBounds,
+            containerSize: containerSize,
+            outerRimTop: dark ? 0.00 : 0.09,
+            outerRimSide: dark ? 0.36 : 0.34,
+            outerRimBottom: dark ? 0.00 : 0.12,
+            shadowOpacity: includeShadow ? folderShadowOpacity(dark: dark) : 0,
+            shadowRadius: includeShadow ? folderShadowRadius : 0,
+            shadowY: includeShadow ? folderShadowY : 0,
+            bevel: bevel
+        )
     }
 }
 
-/// Coordinates generation-guarded Core Animation crossfade cancellation and cleanup.
-@MainActor final class ShelfGlassHandoffController {
-    private var generation: UInt64 = 0
-    private var cleanup: DispatchWorkItem?
-    var active: Bool { cleanup != nil }
+private struct ShelfFolderSliceShape: Shape {
+    let path: Path
+    func path(in rect: CGRect) -> Path { path }
+}
 
-    func cancel(reveal: [CALayer?], conceal: [CALayer?], cleanup: () -> Void = {}) {
-        generation &+= 1
-        self.cleanup?.cancel()
-        self.cleanup = nil
-        ShelfGlassHandoff.finish(reveal: reveal, conceal: conceal, cleanup: cleanup)
+struct ShelfFolderGlassSlice {
+    let plate: CGImage
+    let platePad: CGFloat
+    let plateCenter: CGRect
+    let shadow: CGImage?
+    let shadowPad: CGFloat
+    let shadowCenter: CGRect
+}
+
+/// Renders one unstretched 9-slice plate and optional exterior shadow matching
+/// `ShelfGlassMotionSurface.folder` for pure Core Animation folder transitions.
+@MainActor enum ShelfFolderGlassSliceCache {
+    private struct Key: Hashable {
+        let dark: Bool
+        let opaque: Bool
+        let scaleTenths: Int
+        let refHundredths: Int
+        let capX: Int
+        let capY: Int
+        let sideW: Int
+        let sideH: Int
     }
+    private static var entries: [Key: ShelfFolderGlassSlice] = [:]
 
-    func schedule(after duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
-        generation &+= 1
-        self.cleanup?.cancel()
-        let token = generation
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.generation == token else { return }
-                self.cleanup = nil
-                completion()
+    static func slice(cornerReference: CGFloat, minSize: CGSize = CGSize(width: 80, height: 80), dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
+        let safeScale = scale.isFinite && scale > 0 ? scale : 2
+        let safeRef = cornerReference.isFinite && cornerReference > 0 ? cornerReference : 72
+        let safeW = minSize.width.isFinite && minSize.width > 0 ? minSize.width : max(80, safeRef)
+        let safeH = minSize.height.isFinite && minSize.height > 0 ? minSize.height : max(80, safeRef)
+        let effectiveRef = min(safeRef, min(safeW, safeH))
+        let cornerCap = ceil(effectiveRef * (373.0 / 1024.0)) + 1
+        let maxCapX = max(CGFloat(1), floor(safeW / 2) - 1)
+        let maxCapY = max(CGFloat(1), floor(safeH / 2) - 1)
+        let capX = min(maxCapX, cornerCap)
+        let capY = min(maxCapY, max(CGFloat(29), cornerCap))
+        let sideW = max(CGFloat(80), 2 * capX + 16)
+        // Shrink sideH below 80 only for sub-60pt dense folders so the clamped 0.38 crest
+        // rolloff stays strictly inside capY and leaves the stretched middle strip clear.
+        let sideH = capY >= 29 ? max(CGFloat(80), 2 * capY + 16) : max(2 * capY + 4, ceil(safeH))
+        let key = Key(
+            dark: dark,
+            opaque: opaque,
+            scaleTenths: Int((safeScale * 10).rounded()),
+            refHundredths: Int((effectiveRef * 100).rounded()),
+            capX: Int(capX),
+            capY: Int(capY),
+            sideW: Int(sideW),
+            sideH: Int(sideH)
+        )
+        if let cached = entries[key] { return cached }
+        let platePad: CGFloat = 1 // Preserves 0.5pt outer dark hairline outside body bounds.
+        let plateCanvasW = sideW + 2 * platePad
+        let plateCanvasH = sideH + 2 * platePad
+        let bodyRect = CGRect(x: platePad, y: platePad, width: sideW, height: sideH)
+        let plateShape = ShelfFolderSliceShape(path: Path(TemplateCapsule.path(in: bodyRect, cornerReferenceSize: effectiveRef)))
+        let plateView = ShelfGlassMotionSurface.folder(
+            shape: plateShape,
+            shapeBounds: bodyRect,
+            containerSize: CGSize(width: plateCanvasW, height: plateCanvasH),
+            dark: dark,
+            opaque: opaque,
+            includeShadow: false
+        )
+        .frame(width: plateCanvasW, height: plateCanvasH)
+        .environment(\.colorScheme, dark ? .dark : .light)
+
+        var plateImage: CGImage?
+        var shadowImage: CGImage?
+        let shadowOpacity = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowOpacity(dark: dark)
+        let shadowRadius = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowRadius
+        let shadowY = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowY
+        let shadowPad = ShelfExteriorShadow<ShelfFolderSliceShape>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY) ?? 36
+        let shadowCanvasW = sideW + 2 * shadowPad
+        let shadowCanvasH = sideH + 2 * shadowPad
+
+        appearance.performAsCurrentDrawingAppearance {
+            let plateRenderer = ImageRenderer(content: plateView)
+            plateRenderer.scale = safeScale
+            plateImage = plateRenderer.cgImage
+            if !opaque {
+                let localShape = ShelfFolderSliceShape(path: Path(TemplateCapsule.path(in: CGRect(origin: .zero, size: CGSize(width: sideW, height: sideH)), cornerReferenceSize: effectiveRef)))
+                let shadowView = ShelfExteriorShadow(
+                    shape: localShape,
+                    opacity: shadowOpacity,
+                    radius: shadowRadius,
+                    y: shadowY
+                )
+                .frame(width: sideW, height: sideH)
+                .padding(shadowPad)
+                .frame(width: shadowCanvasW, height: shadowCanvasH)
+                let shadowRenderer = ImageRenderer(content: shadowView)
+                shadowRenderer.scale = safeScale
+                shadowImage = shadowRenderer.cgImage
             }
         }
-        self.cleanup = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        guard let plate = plateImage else { return nil }
+        let plateCapX = capX + platePad
+        let plateCapY = capY + platePad
+        let plateCenter = CGRect(
+            x: plateCapX / plateCanvasW,
+            y: plateCapY / plateCanvasH,
+            width: (plateCanvasW - 2 * plateCapX) / plateCanvasW,
+            height: (plateCanvasH - 2 * plateCapY) / plateCanvasH
+        )
+        let shadowCapX = capX + shadowPad
+        let shadowCapY = capY + shadowPad
+        let shadowCenter = CGRect(
+            x: shadowCapX / shadowCanvasW,
+            y: shadowCapY / shadowCanvasH,
+            width: (shadowCanvasW - 2 * shadowCapX) / shadowCanvasW,
+            height: (shadowCanvasH - 2 * shadowCapY) / shadowCanvasH
+        )
+        let result = ShelfFolderGlassSlice(
+            plate: plate,
+            platePad: platePad,
+            plateCenter: plateCenter,
+            shadow: shadowImage,
+            shadowPad: shadowPad,
+            shadowCenter: shadowCenter
+        )
+        if entries.count >= 16 { entries.removeAll(keepingCapacity: true) }
+        entries[key] = result
+        return result
     }
 }
 
-/// Animates Core Animation hover highlights for App Panel header controls.
+/// Animates Core Animation hover and press feedback for App Panel header controls.
 @MainActor enum ShelfHeaderHover {
     static let animationKey = "shelf-header-hover"
+    static let pressAnimationKey = "shelf-header-press"
     static let enterDuration: TimeInterval = 0.09
     static let exitDuration: TimeInterval = 0.15
 
@@ -363,6 +401,41 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             ShelfMotionRate.configure(fade)
             layer.add(fade, forKey: animationKey)
+        }
+        CATransaction.commit()
+    }
+
+    static func pressTransform(scale: CGFloat, for layer: CALayer) -> CATransform3D {
+        guard abs(scale - 1) > 0.0001 else { return CATransform3DIdentity }
+        let dx = layer.bounds.width * (0.5 - layer.anchorPoint.x)
+        let dy = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+        return CATransform3D(
+            m11: scale, m12: 0, m13: 0, m14: 0,
+            m21: 0, m22: scale, m23: 0, m24: 0,
+            m31: 0, m32: 0, m33: 1, m34: 0,
+            m41: dx * (1 - scale), m42: dy * (1 - scale), m43: 0, m44: 1
+        )
+    }
+
+    static func setPressScale(_ scale: CGFloat, on layer: CALayer, animated: Bool) {
+        let effective: CGFloat = ShelfInteractionMotion.reduced ? 1 : scale
+        let target = pressTransform(scale: effective, for: layer)
+        let current = layer.presentation()?.transform ?? layer.transform
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: pressAnimationKey)
+        layer.transform = target
+        if animated, !ShelfInteractionMotion.reduced, !CATransform3DEqualToTransform(current, target) {
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.mass = 1
+            spring.stiffness = 520
+            spring.damping = 28
+            spring.initialVelocity = 0
+            spring.fromValue = NSValue(caTransform3D: current)
+            spring.toValue = NSValue(caTransform3D: target)
+            spring.duration = spring.settlingDuration
+            ShelfMotionRate.configure(spring)
+            layer.add(spring, forKey: pressAnimationKey)
         }
         CATransaction.commit()
     }

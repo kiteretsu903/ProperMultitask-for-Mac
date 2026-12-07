@@ -69,7 +69,11 @@ import TaskbarCore
         let gap = more.width*0.08, side = (more.width-gap)/2
         return NSRect(x:more.minX+CGFloat(index%2)*(side+gap),y:more.minY+CGFloat(index/2)*(side+gap),width:side,height:side)
     }
+    /// Corner scale follows one app body, independently of the folder footprint.
+    static func folderCornerReferenceSize(artworkWidth: CGFloat, size: ShelfFolderSize) -> CGFloat {
+        artworkWidth*ShelfIconGeometry.bodyFraction*(size == .small ? 1 : 1.1)
+    }
     var folderCornerReferenceSize: CGFloat {
-        appArtworkFrame.width*ShelfIconGeometry.bodyFraction*(content?.size == .small ? 1 : 1.1)
+        Self.folderCornerReferenceSize(artworkWidth:appArtworkFrame.width,size:content?.size ?? .small)
     }
 }

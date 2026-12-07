@@ -105,9 +105,9 @@ import SwiftUI
             }
         }
     }
-    func artworkImage(scale:CGFloat, appearance:NSAppearance, dragSurrogate:Bool = true) -> CGImage? {
+    func artworkImage(scale:CGFloat, appearance:NSAppearance, dragSurrogate:Bool = true, includePlate:Bool = true) -> CGImage? {
         guard let face else { return nil }
-        let renderer = ImageRenderer(content:ShelfTileArtworkContent(face:face,dragSurrogate:dragSurrogate)
+        let renderer = ImageRenderer(content:ShelfTileArtworkContent(face:face,dragSurrogate:dragSurrogate,includePlate:includePlate)
             .environment(\.colorScheme,appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? .dark : .light))
         renderer.scale = scale
         let rect = face.geometry.artworkFrame

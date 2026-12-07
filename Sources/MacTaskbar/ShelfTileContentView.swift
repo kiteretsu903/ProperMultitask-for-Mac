@@ -83,7 +83,7 @@ struct ShelfFolderPlateStyle {
     }
 }
 
-private struct ShelfTileOutline: Shape {
+struct ShelfTileOutline: Shape {
     let path: Path
     func path(in rect: CGRect) -> Path { path }
 }
@@ -118,6 +118,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
 @MainActor struct ShelfTileArtworkContent: View {
     let face: ShelfTileFace
     var dragSurrogate = false
+    var includePlate = true
     var folderScale: CGFloat?
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
@@ -125,7 +126,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
         let geometry = face.geometry
         let plate = ShelfFolderPlateStyle(dark:scheme == .dark,opaque:opaque)
         ZStack(alignment:.topLeading) {
-            if !face.glass || dragSurrogate {
+            if includePlate && (!face.glass || dragSurrogate) {
                 ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))
                     .fill(Color(nsColor:plate.fill))
                     .overlay(ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))

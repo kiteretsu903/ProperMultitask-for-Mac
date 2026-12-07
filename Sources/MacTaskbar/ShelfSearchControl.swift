@@ -86,6 +86,8 @@ import SwiftUI
     private var windowObservation: NSObjectProtocol?
     private var pendingInput: [NSEvent] = []
     private(set) var renderingMode: SurfaceRenderingMode = .normal
+    private(set) var calibratedGlass = false
+    private(set) var motionSuppressed = false
     var changed: ((String) -> Void)?
     var submit: (() -> Void)?
     var escape: (() -> Void)?
@@ -114,7 +116,7 @@ import SwiftUI
         return CGRect(x:bounds.width-30,y:(bounds.height-24)/2,width:24,height:24)
     }
     func desiredCursor(at localPoint: CGPoint) -> NSCursor {
-        guard !isHidden, !optics.motionPlate, bounds.contains(localPoint) else { return .arrow }
+        guard !isHidden, !motionSuppressed, bounds.contains(localPoint) else { return .arrow }
         if !state.text.isEmpty, clearButtonFrame.contains(localPoint) { return .arrow }
         return .iBeam
     }
@@ -248,7 +250,7 @@ import SwiftUI
     override func resetCursorRects() {
         super.resetCursorRects()
         discardCursorRects()
-        guard !isHidden, !optics.motionPlate, bounds.width > 0, bounds.height > 0 else { return }
+        guard !isHidden, !motionSuppressed, bounds.width > 0, bounds.height > 0 else { return }
         let clear = clearButtonFrame
         if clear.isEmpty {
             addCursorRect(bounds,cursor:.iBeam)
@@ -292,7 +294,7 @@ import SwiftUI
             ShelfHeaderHover.setOpacity(0,on:clearHoverLayer,animated:false)
         }
     }
-    private func clearPointerFeedback(animated: Bool) {
+    func clearPointerFeedback(animated: Bool = false) {
         lastCursorPoint = nil
         if pointerInside || pointerOverClear {
             pointerInside = false; pointerOverClear = false
@@ -303,7 +305,7 @@ import SwiftUI
     }
     private func updatePointer(at point: CGPoint?, animated: Bool) {
         lastCursorPoint = point
-        let allowed = !isHidden && !optics.motionPlate && window != nil
+        let allowed = !isHidden && !motionSuppressed && window != nil
         let inside = allowed && (point.map { bounds.contains($0) } ?? false)
         let overClear = inside && !state.text.isEmpty && clearButtonFrame.contains(point!)
         if let point, inside {
@@ -316,20 +318,26 @@ import SwiftUI
         ShelfHeaderHover.setOpacity(inside ? 1 : 0,on:searchHoverLayer,animated:animated)
         ShelfHeaderHover.setOpacity(overClear ? 1 : 0,on:clearHoverLayer,animated:animated)
     }
-    func setMotionPlate(_ active: Bool, crossfade: TimeInterval = 0) {
-        if active { clearPointerFeedback(animated:false) }
-        optics.setMotionPlate(active,crossfade:crossfade)
-        window?.invalidateCursorRects(for:self)
-        if !active, let point = lastCursorPoint {
-            updatePointer(at:point,animated:crossfade > 0)
+    func setMotionSuppressed(_ suppressed: Bool) {
+        guard motionSuppressed != suppressed else { return }
+        motionSuppressed = suppressed
+        if suppressed { clearPointerFeedback(animated:false) }
+        else if let window, window.isVisible {
+            let point = convert(window.mouseLocationOutsideOfEventStream,from:nil)
+            if bounds.contains(point) { updatePointer(at:point,animated:false) }
         }
+        window?.invalidateCursorRects(for:self)
     }
     override func accessibilityHitTest(_ point:NSPoint) -> Any? { foreground.accessibilityHitTest(point) }
-    func style(_ mode:SurfaceRenderingMode) { renderingMode = mode; updateGeometry() }
+    func style(_ mode:SurfaceRenderingMode, calibratedGlass: Bool = false) {
+        renderingMode = mode
+        self.calibratedGlass = calibratedGlass
+        updateGeometry()
+    }
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass)
+        optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass,calibrated:calibratedGlass)
         refreshHoverAppearance()
         window?.invalidateCursorRects(for:self)
     }

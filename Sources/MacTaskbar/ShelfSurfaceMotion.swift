@@ -1,14 +1,14 @@
 import AppKit
+import SwiftUI
 
-/// A normalized critically damped response: brief acceleration, fast travel,
-/// and a stable arrival. Geometry and compositor feedback share this timeline.
+/// Smooth launch/collapse timing shared across owned Core Animation folder tracks.
 @MainActor enum ShelfFolderMotion {
-    static func duration(closing: Bool, reduced: Bool) -> Double { reduced ? 0.10 : (closing ? 0.22 : 0.28) }
+    static func duration(closing: Bool, reduced: Bool) -> Double { reduced ? 0.10 : (closing ? 0.30 : 0.36) }
+    private static let curve = UnitCurve.bezier(startControlPoint:.init(x:0.22,y:0.0),endControlPoint:.init(x:0.16,y:1.0))
     static func progress(_ fraction: Double) -> Double {
         let t = min(1,max(0,fraction))
         if t == 0 || t == 1 { return t }
-        let response = 8.0
-        return (1-(1+response*t)*exp(-response*t))/(1-(1+response)*exp(-response))
+        return curve.value(at:t)
     }
     static func animation(_ key: String, duration: Double, value: (Double) -> Any) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath:key)
@@ -20,205 +20,243 @@ import AppKit
     }
 }
 
-/// Resize the actual native plate. Scaling its backing layer stretches an
-/// already-rendered material instead of letting AppKit resolve the new outline.
-@MainActor final class ShelfSurfaceMotion {
-    private var pulse: Timer?
-    private var displayPulse: ShelfDisplayPulse?
-    private(set) var radius: CGFloat = 16
-    private(set) var active = false
-    func cancel() {
-        pulse?.invalidate(); pulse = nil
-        displayPulse?.invalidate(); displayPulse = nil
-        active = false
-    }
-    func animate(_ surface: MaterialSurface, from source: NSRect, to target: NSRect,
-                 fromRadius: CGFloat, toRadius: CGFloat, duration: Double,
-                 startTime: CFTimeInterval? = nil, progress: @escaping (Double) -> Double = ShelfReveal.ease,
-                 onFrame: ((NSRect) -> Void)? = nil) {
-        cancel(); active = true; radius = fromRadius
-        func apply(_ surface: MaterialSurface, _ progress: CGFloat) {
-            let rect = NSRect(x:source.minX+(target.minX-source.minX)*progress,
-                              y:source.minY+(target.minY-source.minY)*progress,
-                              width:source.width+(target.width-source.width)*progress,
-                              height:source.height+(target.height-source.height)*progress)
-            self.radius = fromRadius+(toRadius-fromRadius)*progress
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            surface.frame = rect
-            if surface.folderCornerReference != nil { surface.setFolderShape(cornerReferenceSize:self.radius/0.365) }
-            else { surface.setShape(radius:self.radius) }
-            onFrame?(rect)
-            CATransaction.commit()
-        }
-        apply(surface,0)
-        let start = startTime ?? CACurrentMediaTime()
-        if let window = surface.window {
-            displayPulse = ShelfDisplayPulse(window:window,owner:self) { [weak self, weak surface] link in
-                guard let self, let surface else { self?.cancel(); return }
-                let time = min(1,max(0,(max(CACurrentMediaTime(),link.targetTimestamp)-start)/duration))
-                apply(surface,CGFloat(progress(time)))
-                if time >= 1 { self.cancel() }
-            }
-        } else {
-            let timer = Timer(timeInterval:1/120,repeats:true) { [weak self, weak surface] timer in
-                MainActor.assumeIsolated {
-                    guard let self, let surface else { timer.invalidate(); return }
-                    let time = min(1,max(0,(CACurrentMediaTime()-start)/duration))
-                    apply(surface,CGFloat(progress(time)))
-                    if time >= 1 { self.cancel() }
-                }
-            }
-            pulse = timer; RunLoop.main.add(timer,forMode:.common)
-        }
-    }
-}
-
-/// One visible shell and identity-matched SDR artwork bridge the root preview
-/// and expanded collection. The real cells stay mounted for a clean handoff.
+/// A single preview face dissolves into the real collection inside one calibrated
+/// Glass 9-slice or Normal backing card on pure Core Animation without crossfades
+/// or squashed corners.
 @MainActor final class ShelfFolderMorph {
-    struct Seed { let id: String; let frame: NSRect; let contents: Any? }
-    struct Flight {
-        let id: String
-        let layer: CALayer
-        let source: NSRect
-        let target: NSRect
-        let previewed: Bool
-        var sourceOnly = false
-        var caption: CALayer?
-        var captionTarget = NSRect.zero
-    }
-    static let expandedCornerReference: CGFloat = 16/0.365
     private weak var sourceTile: ShelfTile?
+    private let fallbackTile: ShelfTile?
     let anchor: NSRect
-    let seeds: [Seed]
     let overlay = ShelfDragOverlay()
-    private(set) var flights: [Flight] = []
-    private weak var collection: ShelfContentSurface?
-    private var collectionAlpha: CGFloat = 1
-    private var collectionHidden = false
     let artwork = CALayer()
-    let artworkMask = CAShapeLayer()
-    // Normal folders use a flat icon plate at rest and a live menu material
-    // when expanded. Blend them along the geometry, rather than swapping them
-    // in the final frame. Glass retains its single native optical backing.
+    let artworkMask = CALayer()
+    let sourcePreviewLayer = CALayer()
     let sourcePlate = CAShapeLayer()
-    let sourceShadow = CALayer()
-    let sourceCornerSize: CGFloat
-    private let shadowOpacity: Float
-    private weak var normalSurface: MaterialSurface?
-    private var expandedAlpha: CGFloat = 1
-    init(tile: ShelfTile, canvas: ShelfCanvas) {
-        sourceTile = tile; anchor = canvas.convert(tile.visibleArtworkFrame,from:tile)
-        sourceCornerSize = tile.folderCornerReferenceSize
-        shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:canvas.rendersLiquidGlass,large:tile.content?.size != .small)
-        sourcePlate.fillColor = tile.visual.plateFillColor
-        sourcePlate.strokeColor = tile.visual.plateStrokeColor
-        sourcePlate.lineWidth = ShelfFolderPlateStyle.lineWidth
-        sourcePlate.contentsFormat = .RGBA8Uint
-        if #available(macOS 26.0, *) { sourcePlate.preferredDynamicRange = .standard }
-        let ids = tile.content?.previewIDs ?? []
-        seeds = zip(ids,tile.visual.previews).map { Seed(id:$0.0,frame:canvas.convert($0.1.frame,from:tile),contents:$0.1.image) }
-        overlay.wantsLayer = true; overlay.layer?.isGeometryFlipped = true
-        overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
-    }
-    func begin(in canvas: ShelfCanvas) {
-        endMotion()
-        sourceTile?.setFolderMorphConcealed(true)
-        overlay.frame = canvas.bounds
-        canvas.addSubview(overlay,positioned:.below,relativeTo:canvas.liftOverlay)
-        overlay.layer?.addSublayer(sourceShadow)
-        if !canvas.rendersLiquidGlass {
-            normalSurface = canvas.folderSurface
-            expandedAlpha = canvas.folderSurface.alphaValue
-            overlay.layer?.addSublayer(sourcePlate)
-        }
-        artwork.frame = overlay.bounds; artwork.mask = artworkMask
-        artworkMask.frame = artwork.bounds
-        overlay.layer?.addSublayer(artwork)
-        collection = canvas.content; collectionAlpha = canvas.content.alphaValue
-        collectionHidden = canvas.content.isHidden
-        // Keep cells mounted for handoff, but remove their native drawing from
-        // the compositor. Opacity alone can leave AppKit backing content visible
-        // while its scroll layer is transformed during a closing transition.
-        canvas.content.alphaValue = 0
-        canvas.content.isHidden = true
-        let indexed = Dictionary(seeds.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
-        let expanded = canvas.folderSurface.frame
-        let page = max(0,min(canvas.pages-1,Int(canvas.offset.rounded())))
-        var visible = Set<String>()
-        for index in canvas.pageLayout.geometry.indices(on:page) {
-            guard canvas.items.indices.contains(index),
-                  let attributes = canvas.pageLayout.frame(at:index) else { continue }
-            let value = canvas.items[index]
-            let tile = ShelfTile(frame:NSRect(origin:.zero,size:attributes.size))
-            tile.appearance = canvas.effectiveAppearance; tile.configure(value,canvas:canvas)
-            let target = canvas.convert(tile.artworkFrame.offsetBy(dx:attributes.minX,dy:attributes.minY),from:canvas.content)
-            let seed = indexed[value.id]
-            let source = seed?.frame ?? ShelfFolderGeometry.pose(target,expanded:expanded,current:anchor)
-            let layer = CALayer(); layer.contents = seed?.contents ?? value.artwork.first
-            layer.contentsGravity = .resizeAspect; layer.frame = source
-            layer.contentsFormat = .RGBA8Uint
-            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
-            artwork.addSublayer(layer)
-            let caption = CALayer(); caption.contents = tile.captionImage(scale:canvas.window?.backingScaleFactor ?? 2)
-            caption.contentsGravity = .resize; caption.contentsFormat = .RGBA8Uint
-            if #available(macOS 26.0, *) { caption.preferredDynamicRange = .standard }
-            artwork.addSublayer(caption)
-            let captionTarget = canvas.convert(tile.captionFrame.offsetBy(dx:attributes.minX,dy:attributes.minY),from:canvas.content)
-            flights.append(Flight(id:value.id,layer:layer,source:source,target:target,previewed:seed != nil,caption:caption,captionTarget:captionTarget))
-            visible.insert(value.id)
-        }
-        // After paging, previews absent from this page still return to their
-        // original root positions. Neighboring pages never enter this overlay.
-        for seed in seeds where !visible.contains(seed.id) {
-            let layer = CALayer(); layer.contents = seed.contents; layer.contentsGravity = .resizeAspect
-            artwork.addSublayer(layer)
-            let target = NSRect(x:expanded.midX,y:expanded.midY,width:0,height:0)
-            flights.append(Flight(id:seed.id,layer:layer,source:seed.frame,target:target,previewed:true,sourceOnly:true))
-        }
-    }
+    let normalBorder = CAShapeLayer()
+    let glassPlate = CALayer()
+    let glassShadow = CALayer()
+    private let sourceShadow = CALayer()
+    private var start: CFTimeInterval = 0
+    var motionStartTime: CFTimeInterval { start }
+    private var duration: Double = 1
+    private var fromProgress: Double = 0
+    private var toProgress: Double = 1
+    private var expanded = NSRect.zero
+    private var cornerReference: CGFloat = 0
+    private var glass = false
+    private var glassDark = false
+    private var glassSmallOnlyShadow = false
+    private(set) var glassPlatePad: CGFloat = 1
+    private var glassShadowPad: CGFloat = 36
+    private weak var surface: MaterialSurface?
 
-    func update(outline: NSRect, expanded: NSRect) {
-        let delta = expanded.width-anchor.width
-        let heightDelta = expanded.height-anchor.height
-        let progress = min(1,max(0,abs(delta) > 0.001 ? (outline.width-anchor.width)/delta : (abs(heightDelta) > 0.001 ? (outline.height-anchor.height)/heightDelta : 1)))
-        ShelfIconGeometry.configureShadow(sourceShadow,body:outline,cornerReference:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
-        sourceShadow.opacity = shadowOpacity*Float(1-progress)
-        if let normalSurface {
-            sourcePlate.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
-            sourcePlate.opacity = Float(1-progress)
-            normalSurface.alphaValue = expandedAlpha*progress
-        }
-        artworkMask.path = TemplateCapsule.path(in:outline,cornerReferenceSize:sourceCornerSize+(Self.expandedCornerReference-sourceCornerSize)*progress)
-        artworkMask.fillColor = NSColor.white.cgColor
-        for flight in flights {
-            let a = flight.source, b = flight.target
-            let current = flight.previewed ? NSRect(x:a.minX+(b.minX-a.minX)*progress,y:a.minY+(b.minY-a.minY)*progress,
-                width:a.width+(b.width-a.width)*progress,height:a.height+(b.height-a.height)*progress)
-                : ShelfFolderGeometry.pose(b,expanded:expanded,current:outline)
-            flight.layer.frame = current
-            // Let previews spread before adding full-grid icons and captions.
-            flight.layer.opacity = flight.sourceOnly ? Float(1-progress) : (flight.previewed ? 1 : Float(Self.fade(progress,from:0.65,to:0.95)))
-            if let caption = flight.caption {
-                let scale = current.width/max(1,b.width)
-                let c = flight.captionTarget
-                caption.frame = NSRect(x:current.midX+(c.midX-b.midX)*scale-c.width*scale/2,
-                    y:current.midY+(c.midY-b.midY)*scale-c.height*scale/2,width:c.width*scale,height:c.height*scale)
-                caption.opacity = Float(Self.fade(progress,from:0.78,to:1))
-            }
-        }
+    init(tile: ShelfTile, anchor: NSRect? = nil, mounted: Bool = true, canvas: ShelfCanvas) {
+        sourceTile = mounted ? tile : nil; fallbackTile = mounted ? nil : tile
+        self.anchor = anchor ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
+        sourcePreviewLayer.contentsGravity = .resizeAspect
+        sourcePlate.lineWidth = ShelfFolderPlateStyle.lineWidth
+        normalBorder.fillColor = nil
+        overlay.wantsLayer = true
+        overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
+        sourcePreviewLayer.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0, *) { sourcePreviewLayer.preferredDynamicRange = .standard }
     }
-    private static func fade(_ progress: CGFloat, from start: CGFloat, to end: CGFloat) -> CGFloat {
-        let t = min(1,max(0,(progress-start)/(end-start)))
+    func outline(_ p: Double) -> NSRect {
+        NSRect(x:anchor.minX+(expanded.minX-anchor.minX)*p,y:anchor.minY+(expanded.minY-anchor.minY)*p,
+               width:anchor.width+(expanded.width-anchor.width)*p,height:anchor.height+(expanded.height-anchor.height)*p)
+    }
+    /// Displayed progress from the analytical Core Animation timeline.
+    func displayedProgress() -> Double {
+        let elapsed = duration > 0 ? (CACurrentMediaTime()-start)/duration : 1
+        return min(1,max(0,fromProgress+(toProgress-fromProgress)*ShelfFolderMotion.progress(elapsed)))
+    }
+    static func fade(_ p: Double, from: Double, to: Double) -> Double {
+        let t = min(1,max(0,(p-from)/(to-from)))
         return t*t*(3-2*t)
     }
+    /// Share the foreground dissolve with interruption sampling without a presentation layer.
+    static func foregroundOpacity(_ progress: Double) -> Double {
+        fade(progress,from:0.10,to:0.70)
+    }
+    func animate(in canvas: ShelfCanvas, closing: Bool, from initial: Double, duration: Double, interrupted: Bool = false, displayedOpacities: [Float]? = nil) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        endMotion()
+        fromProgress = initial; toProgress = closing ? 0 : 1; self.duration = duration
+        prepare(in:canvas,interrupted:interrupted)
+        // Rendering the cached preview and 9-slice plate must not consume flight time.
+        start = CACurrentMediaTime()
+        let clip = CALayer()
+        // All moving outlines use the canvas's top-left coordinate system.
+        canvas.folderForegroundClip.layer?.mask = clip
+        animateMask(clip)
+        animateMask(artworkMask)
+        animatePreview()
+        if glass { animateGlassPlate() } else { animateNormalPlate(in:canvas) }
+        animateForeground(in:canvas,closing:closing,displayedOpacities:displayedOpacities)
+        CATransaction.commit()
+    }
+    private func prepare(in canvas: ShelfCanvas, interrupted: Bool) {
+        expanded = canvas.folderFrame; cornerReference = canvas.currentFolderCornerReference
+        glass = canvas.rendersLiquidGlass; surface = canvas.folderSurface
+        // A retained morph may close after an appearance or material change.
+        if sourceTile == nil, let fallback = fallbackTile {
+            fallback.appearance = canvas.effectiveAppearance
+            fallback.visual.feedback(tile:fallback,animated:false)
+        }
+        let preview = sourceTile ?? fallbackTile
+        sourcePreviewLayer.contents = preview?.folderPreviewImage()
+        sourcePreviewLayer.contentsScale = canvas.window?.backingScaleFactor ?? 2
+        sourceTile?.setFolderMorphConcealed(true)
+        canvas.flushRetainedRootPresentation()
+        overlay.frame = canvas.bounds
+        canvas.addSubview(overlay,positioned:.below,relativeTo:canvas.folderForegroundClip)
+        artwork.frame = overlay.bounds; artwork.mask = artworkMask
+        overlay.layer?.addSublayer(artwork)
+        artwork.addSublayer(sourcePreviewLayer)
+        if glass {
+            canvas.folderSurface.masksOutlineExternally = false
+            canvas.folderSurface.frame = canvas.folderFrame
+            canvas.folderSurface.layoutSubtreeIfNeeded()
+            canvas.folderSurface.isHidden = true
+            glassDark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+            let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let scale = canvas.window?.backingScaleFactor ?? 2
+            glassSmallOnlyShadow = !canvas.retainedRootUsesLargeGlassShadow(for:sourceTile)
+            ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:cornerReference)
+            overlay.layer?.insertSublayer(sourceShadow,at:0)
+            let minSize = CGSize(width:min(anchor.width,expanded.width),height:min(anchor.height,expanded.height))
+            if let slice = ShelfFolderGlassSliceCache.slice(cornerReference:cornerReference,minSize:minSize,dark:glassDark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
+                glassPlate.contents = slice.plate
+                glassPlate.contentsScale = scale
+                glassPlate.contentsCenter = slice.plateCenter
+                glassPlate.contentsGravity = .resize
+                glassPlate.contentsFormat = .RGBA8Uint
+                if #available(macOS 26.0, *) { glassPlate.preferredDynamicRange = .standard }
+                glassPlate.opacity = 1
+                glassPlatePad = slice.platePad
+                if !opaque, let shadow = slice.shadow {
+                    glassShadow.contents = shadow
+                    glassShadow.contentsScale = scale
+                    glassShadow.contentsCenter = slice.shadowCenter
+                    glassShadow.contentsGravity = .resize
+                    glassShadow.contentsFormat = .RGBA8Uint
+                    if #available(macOS 26.0, *) { glassShadow.preferredDynamicRange = .standard }
+                    glassShadowPad = slice.shadowPad
+                    overlay.layer?.insertSublayer(glassShadow,above:sourceShadow)
+                }
+                overlay.layer?.insertSublayer(glassPlate,below:artwork)
+            }
+            return
+        }
+        canvas.folderSurface.masksOutlineExternally = true
+        canvas.folderSurface.frame = canvas.bounds
+        canvas.folderSurface.layoutSubtreeIfNeeded()
+        sourcePlate.fillColor = preview?.visual.plateFillColor
+        sourcePlate.strokeColor = preview?.visual.plateStrokeColor
+        normalBorder.strokeColor = canvas.folderSurface.folderBorderColor
+        normalBorder.lineWidth = canvas.folderSurface.folderBorderWidth
+        ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:cornerReference)
+        overlay.layer?.insertSublayer(sourceShadow,at:0)
+        overlay.layer?.insertSublayer(sourcePlate,above:sourceShadow)
+        overlay.layer?.insertSublayer(normalBorder,above:sourcePlate)
+    }
+    private func animate(_ layer: CALayer, _ key: String, value: (Double) -> Any) {
+        let animation = ShelfFolderMotion.animation(key,duration:duration) { value(fromProgress+(toProgress-fromProgress)*$0) }
+        animation.beginTime = layer.convertTime(start,from:nil)
+        layer.add(animation,forKey:"shelf-folder-"+key)
+    }
+    private func animateMask(_ mask: CALayer) {
+        mask.backgroundColor = NSColor.black.cgColor
+        mask.cornerCurve = .continuous; mask.cornerRadius = cornerReference*TemplateCapsule.continuousCornerFactor
+        animate(mask,"bounds") { NSValue(rect:NSRect(origin:.zero,size:self.outline($0).size)) }
+        animate(mask,"position") {
+            let rect = self.outline($0)
+            return NSValue(point:NSPoint(x:rect.midX,y:rect.midY))
+        }
+    }
+    private func animatePreview() {
+        animate(sourcePreviewLayer,"bounds") {
+            let rect = self.outline($0), scale = min(rect.width/self.anchor.width,rect.height/self.anchor.height)
+            return NSValue(rect:NSRect(origin:.zero,size:NSSize(width:self.anchor.width*scale,height:self.anchor.height*scale)))
+        }
+        animate(sourcePreviewLayer,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
+        animate(sourcePreviewLayer,"opacity") { 1-Self.fade($0,from:0.08,to:0.56) }
+    }
+    private func animateGlassPlate() {
+        let pad = cornerReference*ShelfIconGeometry.outsetFraction
+        animate(sourceShadow,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad)) }
+        animate(sourceShadow,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
+        let shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:(sourceTile ?? fallbackTile)?.content?.size != .small)
+        animate(sourceShadow,"opacity") { (1-$0)*Double(shadowOpacity) }
+        if glassShadow.superlayer != nil {
+            let sp = glassShadowPad
+            animate(glassShadow,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*sp,height:r.height+2*sp)) }
+            animate(glassShadow,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
+            if glassSmallOnlyShadow {
+                let startAlpha = glassDark ? (0.055/0.232) : (0.048/0.142)
+                animate(glassShadow,"opacity") { startAlpha+(1-startAlpha)*$0 }
+            } else {
+                glassShadow.opacity = 1
+            }
+        }
+        let pp = glassPlatePad
+        animate(glassPlate,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pp,height:r.height+2*pp)) }
+        animate(glassPlate,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
+    }
+    private func animateNormalPlate(in canvas: ShelfCanvas) {
+        maskNormalSurface(canvas.folderSurface)
+        let pad = cornerReference*ShelfIconGeometry.outsetFraction
+        animate(sourceShadow,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad)) }
+        animate(sourceShadow,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
+        let shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:(sourceTile ?? fallbackTile)?.content?.size != .small)
+        animate(sourceShadow,"opacity") { (1-$0)*Double(shadowOpacity) }
+        animate(sourcePlate,"path") { TemplateCapsule.path(in:self.outline($0),cornerReferenceSize:self.cornerReference) }
+        animate(sourcePlate,"opacity") { 1-$0 }
+        animate(normalBorder,"path") { TemplateCapsule.path(in:self.outline($0),cornerReferenceSize:self.cornerReference) }
+        animate(normalBorder,"opacity") { Double(canvas.folderSurface.alphaValue)*$0 }
+        animate(canvas.folderSurface.layer!,"opacity") { Double(canvas.folderSurface.alphaValue)*$0 }
+    }
+    /// Clip the expanded material in view coordinates. AppKit's relative layer
+    /// flip flag does not describe the surface's local Y direction.
+    private func maskNormalSurface(_ surface: MaterialSurface) {
+        let layer = surface.layer!
+        let mask = CAShapeLayer()
+        mask.frame = layer.bounds; mask.fillColor = NSColor.black.cgColor
+        layer.mask = mask
+        let flipped = surface.isFlipped
+        let surfaceFrame = surface.frame
+        animate(mask,"path") {
+            var rect = self.outline($0).offsetBy(dx:-surfaceFrame.minX,dy:-surfaceFrame.minY)
+            if !flipped { rect.origin.y = surfaceFrame.height-rect.maxY }
+            return TemplateCapsule.path(in:rect,cornerReferenceSize:self.cornerReference)
+        }
+    }
+    private func animateForeground(in canvas: ShelfCanvas, closing: Bool, displayedOpacities: [Float]?) {
+        for (index,view) in canvas.folderForegroundViews.enumerated() {
+            guard let layer = view.layer else { continue }
+            animate(layer,"transform") {
+                ShelfFolderGeometry.transform(frame:view.frame,anchor:layer.anchorPoint,inverted:view.isFlipped != canvas.isFlipped,
+                    expanded:self.expanded,current:self.outline($0))
+            }
+            let startingOpacity = displayedOpacities.map { Double($0[index]) } ?? Self.foregroundOpacity(fromProgress)
+            animate(layer,"opacity") { p in
+                if closing {
+                    return startingOpacity*Self.fade(p,from:min(0.18,self.fromProgress*0.5),to:max(0.0001,self.fromProgress))
+                }
+                return Self.foregroundOpacity(p)
+            }
+        }
+    }
     func endMotion() {
-        normalSurface?.alphaValue = expandedAlpha; normalSurface = nil
-        sourcePlate.removeFromSuperlayer()
-        sourceShadow.removeFromSuperlayer()
-        collection?.alphaValue = collectionAlpha; collection?.isHidden = collectionHidden; collection = nil
-        flights.forEach { $0.layer.removeFromSuperlayer(); $0.caption?.removeFromSuperlayer() }; flights.removeAll()
-        artwork.removeFromSuperlayer()
+        surface?.layer?.removeAnimation(forKey:"shelf-folder-transform")
+        surface?.layer?.removeAnimation(forKey:"shelf-folder-opacity")
+        surface?.layer?.transform = CATransform3DIdentity
+        surface?.layer?.mask?.removeAllAnimations()
+        surface?.layer?.mask = nil
+        surface?.masksOutlineExternally = false
+        glass = false; surface = nil
+        for layer in [artworkMask,sourcePreviewLayer,sourcePlate,normalBorder,sourceShadow,glassPlate,glassShadow] { layer.removeAllAnimations() }
+        for layer in [sourcePlate,normalBorder,sourceShadow,glassShadow,glassPlate,sourcePreviewLayer,artwork] { layer.removeFromSuperlayer() }
         overlay.removeFromSuperview()
     }
     func restoreSource() { endMotion(); sourceTile?.setFolderMorphConcealed(false) }
@@ -226,12 +264,6 @@ import AppKit
 
 /// Fit the foreground into the live outline without stretching app artwork.
 @MainActor enum ShelfFolderGeometry {
-    static func pose(_ frame: NSRect, expanded: NSRect, current: NSRect) -> NSRect {
-        let scale = min(current.width/max(1,expanded.width),current.height/max(1,expanded.height))
-        return NSRect(x:current.midX+(frame.midX-expanded.midX)*scale-frame.width*scale/2,
-                      y:current.midY+(frame.midY-expanded.midY)*scale-frame.height*scale/2,
-                      width:frame.width*scale,height:frame.height*scale)
-    }
     static func transform(frame: NSRect, anchor: CGPoint, inverted: Bool, expanded: NSRect, current: NSRect) -> CATransform3D {
         let scale = min(current.width/max(1,expanded.width),current.height/max(1,expanded.height))
         // NSView backing layers may have no public superlayer. Translate in the
@@ -258,7 +290,7 @@ import AppKit
         displayPulse?.invalidate(); displayPulse = nil
     }
     private func present(_ rect:CGRect) {
-        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true)
+        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true,calibrated:canvas?.calibratedGlassControls == true)
     }
     func update(animated:Bool = true) {
         guard let canvas else { return }
@@ -268,7 +300,6 @@ import AppKit
         guard canvas.rendersLiquidGlass, canvas.verticalList, !canvas.editingApps, let tile else {
             cancelMotion()
             if !canvas.rendersLiquidGlass || !canvas.verticalList {
-                surface.setMotionPlate(false)
                 surface.removeFromSuperview()
             }
             ShelfInteractionMotion.set(surface.layer!,"opacity",Float(0),duration:0.12,animated:animated)

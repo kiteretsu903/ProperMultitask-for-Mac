@@ -32,16 +32,14 @@ private final class ShelfGeniePlane: NSView {
     private weak var host: ShelfRevealHost?
     var revealHost: ShelfRevealHost? { host }
     private var savedBackdrop = true
-    private var pageOptics: [ShelfPageOpticalPlayback] = []
     private var mainPlate: (outline: CGPath, view: NSView, update: (CGPath, Bool) -> Void, refreshAppearance: () -> Void)?
     private var restoreMainOptics: (() -> Void)?
-    private var controlsPrepared = false
     var nativeBackdrop: NSView? { mainPlate?.view }
     private var mainBodyOrigin = CGPoint.zero
     private var mainBodySize = CGSize.zero
     private var gestureBackdropPose = CGAffineTransform.identity
     private var restingMainPlateConfigured = false
-    var usesNativeMaterial: Bool { mainPlate != nil || !pageOptics.isEmpty }
+    var usesNativeMaterial: Bool { mainPlate != nil }
     var motionLayer: CALayer { plane.layer! }
     var nativeShadowLayer: CALayer? { shadowPlane.superview == nil ? nil : shadowPlane.layer }
     override var isFlipped: Bool { true }
@@ -81,8 +79,8 @@ private final class ShelfGeniePlane: NSView {
         mainBodyOrigin = body.origin; mainBodySize = body.size
         host.gestureBackdropPose = { [weak self] pose in self?.presentGestureBackdrop(pose) }
         if host.canvas.usesLiquidGlass, #available(macOS 26.0, *) {
-            host.canvas.setGenieSecondaryPlates(true)
-            if !controlsPrepared {
+            host.canvas.setGenieMotionActive(true)
+            if mainPlate == nil {
                 prepareNativePlates(host:host)
                 if mainPlate != nil { placeShadowBehindGlass(host) }
                 backdrop.isHidden = true
@@ -92,9 +90,8 @@ private final class ShelfGeniePlane: NSView {
         motionLayer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { motionLayer.preferredDynamicRange = .standard }
         motionLayer.rasterizationScale = scale
-        // Secondary glass surfaces use calibrated SDR plates inside motionLayer
-        // during Genie, so motionLayer contains zero live behind-window blur
-        // and can rasterize into one GPU mesh texture when idle.
+        // All interior glass controls render with calibrated SDR surfaces under Genie,
+        // so motionLayer contains zero live behind-window blur and can rasterize when idle.
         motionLayer.shouldRasterize = !host.canvas.usesLiquidGlass || !host.canvas.content.hasActiveMotion
     }
     private func placeShadowBehindGlass(_ host: ShelfRevealHost) {
@@ -144,18 +141,9 @@ private final class ShelfGeniePlane: NSView {
             }
             mainPlate = (path,plate,update,{ [weak plate, weak canvas = host.canvas] in plate?.appearance = canvas?.appearance })
         }
-        // The main canvas plate was hidden before traversal; its original visibility
-        // is recorded separately. Secondary surfaces stay inside motionLayer as
-        // SDR plates unless active editing removal badges must remain above artwork.
+        // Keep the main canvas plate hidden before traversal; interior controls
+        // permanently render in calibrated SDR glass under Genie without handoffs.
         if savedBackdrop, mainPlate == nil { addMain(host.canvas.material.genieOpticalOutline,from:host.canvas.material) }
-        if host.canvas.editingApps {
-            let pages = host.canvas.content.beginBadgeOpticalPlayback(in:self,sourcePlane:plane,sourceFrame:host.frame)
-            for page in pages {
-                for optical in page.planes { addSubview(optical.view,positioned:optical.aboveForeground ? .above : .below,relativeTo:plane) }
-            }
-            pageOptics.append(contentsOf:pages)
-        }
-        controlsPrepared = true
     }
     func presentNativeMaterials(_ map: @escaping (CGPath) -> CGPath, visible: Bool) {
         gestureBackdropPose = .identity
@@ -164,18 +152,14 @@ private final class ShelfGeniePlane: NSView {
             mainPlate.view.layer?.setAffineTransform(.identity)
             mainPlate.update(map(mainPlate.outline),visible)
         }
-        guard !pageOptics.isEmpty else { return }
-        let warp = ShelfOpticalWarp(map:map,time:CACurrentMediaTime())
-        pageOptics.forEach { $0.present(warp,visible:visible) }
     }
     func refreshBackdrop() {
         guard let host else { return }
         mainPlate?.refreshAppearance()
-        pageOptics.forEach { $0.planes.forEach { $0.view.appearance = host.canvas.effectiveAppearance } }
         backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
         backdrop.renderingMode = host.canvas.material.renderingMode
         if host.canvas.usesLiquidGlass {
-            motionLayer.shouldRasterize = controlsPrepared && !host.canvas.content.hasActiveMotion
+            motionLayer.shouldRasterize = mainPlate != nil && !host.canvas.content.hasActiveMotion
         }
         backdrop.isHidden = host.canvas.material.backdropVisible || host.canvas.usesLiquidGlass || host.canvas.material.isHidden || !savedBackdrop
     }
@@ -192,20 +176,15 @@ private final class ShelfGeniePlane: NSView {
             // Interactive search can finish an opening before progress reaches 0.
             // Reset the retained plate along with the foreground's identity mesh.
             presentGestureBackdrop(.identity)
-            restoreControlPlates(crossfade:ShelfGlassHandoff.duration)
         }
+        host?.canvas.setGenieMotionActive(false)
         CATransaction.commit()
     }
     func restoreForMaterialChange() {
         restoreNativePlates(); backdrop.isHidden = true
     }
-    private func restoreControlPlates(crossfade: TimeInterval) {
-        pageOptics.forEach { $0.restore() }; pageOptics.removeAll()
-        host?.canvas.setGenieSecondaryPlates(false,crossfade:crossfade)
-        controlsPrepared = false
-    }
     private func restoreNativePlates() {
-        restoreControlPlates(crossfade:0)
+        host?.canvas.setGenieMotionActive(false)
         mainPlate?.view.removeFromSuperview(); mainPlate = nil
         if shadowPlane.superview != nil {
             if let host { host.layer?.addSublayer(host.softShadow) }

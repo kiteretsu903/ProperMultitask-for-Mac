@@ -207,7 +207,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let style { currentStyle = style }
         if geometryChanged { canvas?.configuration = value }
         // Drop a cached icon plane so a material switch cannot retain old glass.
-        if styleChanged { genieSurface?.motionLayer.shouldRasterize = false }
+        if styleChanged || animationChanged { genieSurface?.motionLayer.shouldRasterize = false }
         if backendChanged, let surface = genieSurface {
             genie.cancel(); layerGenie.cancel(); revealHost?.windowWarpActive = false
             surface.restoreForMaterialChange()
@@ -220,7 +220,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 flushDeferredPresentation()
             } else { finishClose(epoch:intent.presentationEpoch) }
         }
-        canvas?.style(currentStyle,appearance: shelfAppearance); genieSurface?.refreshBackdrop()
+        canvas?.style(currentStyle,appearance: shelfAppearance,calibratedControls:animation.usesGenie); genieSurface?.refreshBackdrop()
         if gestureWarmupEnabled { prepareGesturePresentation() }
     }
     private var gestureToken: UInt64?
@@ -317,7 +317,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func accessibilityDisplayChanged() {
         if gestureSession != nil { accessibilityAppearancePending = true; return }
         accessibilityAppearancePending = false
-        canvas?.style(currentStyle,appearance:shelfAppearance); genieSurface?.refreshBackdrop()
+        canvas?.style(currentStyle,appearance:shelfAppearance,calibratedControls:animation.usesGenie); genieSurface?.refreshBackdrop()
         if readGestureReduceMotion() {
             visibilityTimer?.invalidate(); visibilityTimer = nil; cancelGenie(); canvas?.cancelContentMotion()
             if intent.wantsVisible {
@@ -1009,7 +1009,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
             }
             measureGesturePreparation("style") {
-                if !reuseGestureWindow || styleChanged { canvas?.style(style,appearance:shelfAppearance) }
+                if !reuseGestureWindow || styleChanged || canvas?.calibratedGlassControls != animation.usesGenie {
+                    canvas?.style(style,appearance:shelfAppearance,calibratedControls:animation.usesGenie)
+                }
             }
             // Preparing the retained window can report its old clip position.
             // Reset after that preparation, immediately before projecting rows.
@@ -1114,7 +1116,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.browsingSnapshot = nil; self.librarySnapshot = nil
             }
             panel.alphaValue = 0; panel.ignoresMouseEvents = true
-            self.canvas?.style(self.currentStyle,appearance:self.shelfAppearance)
+            self.canvas?.style(self.currentStyle,appearance:self.shelfAppearance,calibratedControls:self.animation.usesGenie)
             self.revealHost?.logicalSize = frame.size
             let reduced = self.readGestureReduceMotion()
             let envelope = reduced ? frame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
@@ -1144,6 +1146,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let c = ShelfCanvas(frame: NSRect(origin: .zero,size: p.frame.size)); c.autoresizingMask = [.width,.height]
         c.configuration = configuration
+        c.style(currentStyle,appearance:shelfAppearance,calibratedControls:animation.usesGenie)
         let host = ShelfRevealHost(canvas: c,shadowInset:ShelfReveal.shadowInset); host.autoresizingMask = [.width,.height]
         p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
         c.browseModeChanged = { [weak self] in self?.switchBrowseMode($0) }
@@ -1844,7 +1847,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         let target = ShelfCanvas(frame:canvas.bounds)
-        target.configuration = configuration; target.style(currentStyle,appearance:shelfAppearance)
+        target.configuration = configuration; target.style(currentStyle,appearance:shelfAppearance,calibratedControls:animation.usesGenie)
         target.configureBrowse(mode:mode,size:browsePreferences.categorySize,alphabet:false)
         target.rootPositions = projection.positions
         target.project(projection.items,scope:nil,title:"",searching:false,selection:projection.selection)
@@ -2082,11 +2085,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard intent.folder != id else { return }
             if browsePreferences.mode == .categories { canvas?.setEditingApps(false) }
             interruptPagePlayback()
-            let anchor = canvas?.folderAnchor(id)
+            _ = canvas?.folderAnchor(id)
             let drag = intent.drag; intent.focus = id
             if intent.folder == nil, let index = contentProjection.items.firstIndex(where: { $0.id == id }), let canvas { intent.page = canvas.pageLayout.geometry.page(for: index) }
             intent.openFolder(id); intent.drag = drag
-            project(); canvas?.animateScopeChange(anchor: anchor); canvas?.window?.makeFirstResponder(canvas?.content); return
+            project(); canvas?.animateScopeChange(); canvas?.window?.makeFirstResponder(canvas?.content); return
         }
         guard canvas?.editingApps != true, !removingApp else { return }
         guard let app = apps[id], intent.beginLaunch() != nil else { return }

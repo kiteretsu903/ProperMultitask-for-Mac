@@ -112,6 +112,7 @@ enum ShelfRemovalRecoveryAction: Int { case authorize, finder, appManagement, ca
         var hovered = false
         var pressed = false
         var glass = false
+        var calibratedGlass = false
         var frame = CGRect.zero
     }
     @Published private(set) var value = Value()
@@ -127,6 +128,9 @@ final class ShelfRemoveButton: NSButton {
     let presentation = ShelfRemovalBadgeState()
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet { presentation.update { $0.glass = renderingMode.resolved == .liquidGlass } }
+    }
+    var calibratedGlass = false {
+        didSet { presentation.update { $0.calibratedGlass = calibratedGlass } }
     }
     override var isHidden: Bool {
         didSet { presentation.update { $0.visible = !isHidden } }

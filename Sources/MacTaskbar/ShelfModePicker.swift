@@ -7,11 +7,11 @@ import SwiftUI
         var mode = ShelfBrowseMode.custom
         var size = CGSize.zero
         var glass = false
-        var showRestLabels = true
+        var calibrated = false
     }
     @Published var presentation = Presentation()
     var choose: ((ShelfBrowseMode) -> Void)?
-    var pressedChanged: ((Bool) -> Void)?
+    var pressedChanged: ((ShelfBrowseMode, Bool) -> Void)?
 }
 
 private struct ShelfModeButtonStyle: ButtonStyle {
@@ -24,22 +24,23 @@ private struct ShelfModeButtonStyle: ButtonStyle {
 
 @MainActor private struct ShelfModeContent: View {
     @ObservedObject var state: ShelfModeState
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
         let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width)
         let segmentHeight = max(0,value.size.height-8)
-        let glassInk = colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
+        let dark = colorScheme == .dark
+        let glassInk = dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
         let buttons = HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
             ForEach(ShelfBrowseMode.allCases,id:\.self) { mode in
                 Button { state.choose?(mode) } label: {
                     Text(mode.title).font(.system(size:value.glass ? 13 : 12,weight:.medium))
                         .foregroundStyle(value.glass ? glassInk : (value.mode == mode ? Color.primary : Color.secondary))
-                        .opacity(value.showRestLabels ? 1 : 0)
                         .frame(width:segmentWidth,height:segmentHeight)
                         .contentShape(Capsule())
                 }
-                .buttonStyle(ShelfModeButtonStyle { state.pressedChanged?($0) })
+                .buttonStyle(ShelfModeButtonStyle { state.pressedChanged?(mode,$0) })
                 .accessibilityIdentifier("shelf-mode-"+mode.rawValue)
                 .accessibilityValue(value.mode == mode ? "Selected" : "")
                 .accessibilityAddTraits(value.mode == mode ? .isSelected : [])
@@ -49,8 +50,18 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         .frame(width:value.size.width,height:value.size.height)
 
         Group {
-            if #available(macOS 26.0,*), value.glass {
+            if #available(macOS 26.0,*), value.glass, !value.calibrated {
                 buttons.glassEffect(.regular.interactive(),in:Capsule())
+            } else if value.glass {
+                buttons.background {
+                    ShelfGlassMotionSurface.button(
+                        shape:Capsule(),
+                        shapeBounds:CGRect(origin:.zero,size:value.size),
+                        containerSize:value.size,
+                        dark:dark,
+                        opaque:opaque
+                    )
+                }
             } else {
                 buttons
             }
@@ -78,46 +89,6 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             }
         }
         .frame(width:value.size.width+inset*2,height:value.size.height+inset*2)
-        .accessibilityHidden(true)
-    }
-}
-
-@MainActor private struct ShelfModeMotionContent: View {
-    @ObservedObject var state: ShelfModeState
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorScheme) private var colorScheme
-    var body: some View {
-        let value = state.presentation
-        let dark = colorScheme == .dark
-        ShelfGlassMotionSurface.button(
-            shape:Capsule(),
-            shapeBounds:CGRect(origin:.zero,size:value.size),
-            containerSize:value.size,
-            dark:dark,
-            opaque:opaque
-        )
-        .frame(width:value.size.width,height:value.size.height)
-        .accessibilityHidden(true)
-    }
-}
-
-@MainActor private struct ShelfModeMotionLabelsContent: View {
-    @ObservedObject var state: ShelfModeState
-    @Environment(\.colorScheme) private var colorScheme
-    var body: some View {
-        let value = state.presentation
-        let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width)
-        let segmentHeight = max(0,value.size.height-8)
-        HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
-            ForEach(ShelfBrowseMode.allCases,id:\.self) { mode in
-                Text(mode.title)
-                    .font(.system(size:13,weight:.medium))
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
-                    .frame(width:segmentWidth,height:segmentHeight)
-            }
-        }
-        .padding(4)
-        .frame(width:value.size.width,height:value.size.height)
         .accessibilityHidden(true)
     }
 }
@@ -152,8 +123,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         glassSelectionLayer.cornerRadius = face.height/2
         glassSelectionLayer.backgroundColor = fill
     }
-    func updateHover(face: CGRect?, dark: Bool, animated: Bool) {
-        let color = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.08 : 0.05).cgColor
+    func updateHover(face: CGRect?, dark: Bool, pressed: Bool = false, animated: Bool) {
+        let alpha: CGFloat = pressed ? (dark ? 0.16 : 0.10) : (dark ? 0.08 : 0.05)
+        let color = (dark ? NSColor.white : NSColor.black).withAlphaComponent(alpha).cgColor
         CATransaction.begin(); CATransaction.setDisableActions(true)
         hoverLayer.backgroundColor = color
         if let face, !face.isEmpty {
@@ -174,13 +146,11 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     private let foreground: ShelfModeHost
     private let shadowHost: ShelfPassiveTileHost<ShelfModeShadowContent>
     private let indicatorView = ShelfModeIndicatorView()
-    private var motionOverlay: ShelfPassiveTileHost<ShelfModeMotionContent>?
-    private var labelsOverlay: ShelfPassiveTileHost<ShelfModeMotionLabelsContent>?
-    private let handoff = ShelfGlassHandoffController()
-    private var glassMotionPlate = false
     private var trackingArea: NSTrackingArea?
     private(set) var hoveredMode: ShelfBrowseMode?
-    private var isPressed = false
+    private var pressedMode: ShelfBrowseMode?
+    private var isPressed: Bool { pressedMode != nil }
+    private(set) var motionSuppressed = false
     let trackOptics = ShelfControlPlate(role:.track)
     let selectionOptics = ShelfControlPlate(role:.selection)
     var plate: CALayer { usesLiquidGlass ? indicatorView.glassSelectionLayer : selectionOptics.layer! }
@@ -189,7 +159,11 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     var changed: ((ShelfBrowseMode) -> Void)?
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
     var retainedGlassShadowHost: NSView { shadowHost }
-    var motionPlate: Bool { usesLiquidGlass ? glassMotionPlate : selectionOptics.motionPlate }
+    var calibratedGlass = false {
+        didSet {
+            if oldValue != calibratedGlass { update(animated:false) }
+        }
+    }
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {
             guard oldValue != renderingMode else { return }
@@ -203,9 +177,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     override var isFlipped: Bool { true }
     override var isHidden: Bool {
         didSet {
-            if isHidden, hoveredMode != nil || isPressed {
-                isPressed = false; hoveredMode = nil; refreshHover(animated:false)
-            }
+            if isHidden { clearPointerFeedback() }
         }
     }
     override init(frame:NSRect) {
@@ -218,9 +190,11 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
         for view in [trackOptics,selectionOptics,shadowHost,foreground,indicatorView] { addSubview(view) }
         state.choose = { [weak self] in self?.choose($0) }
-        state.pressedChanged = { [weak self] pressed in
-            guard let self, self.isPressed != pressed else { return }
-            self.isPressed = pressed
+        state.pressedChanged = { [weak self] mode, pressed in
+            guard let self else { return }
+            let next: ShelfBrowseMode? = pressed ? mode : (self.pressedMode == mode ? nil : self.pressedMode)
+            guard self.pressedMode != next else { return }
+            self.pressedMode = next
             self.refreshHover(animated:true)
         }
         update(animated:false)
@@ -251,7 +225,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         refreshHover(animated:false)
     }
     override func viewWillMove(toWindow newWindow:NSWindow?) {
-        if newWindow == nil { isPressed = false; hoveredMode = nil; refreshHover(animated:false) }
+        if newWindow == nil { clearPointerFeedback() }
         super.viewWillMove(toWindow:newWindow)
     }
     override func updateTrackingAreas() {
@@ -271,6 +245,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         return ShelfHeaderGeometry.modeSegmentFrame(in:bounds.size,at:index)
     }
     private func updateHover(at point: CGPoint, animated: Bool) {
+        guard !motionSuppressed else {
+            if hoveredMode != nil { hoveredMode = nil; refreshHover(animated:false) }
+            return
+        }
         let candidate = bounds.contains(point)
             ? ShelfBrowseMode.allCases.first { frame(for:$0).contains(point) }
             : nil
@@ -279,116 +257,36 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         hoveredMode = target
         refreshHover(animated:animated)
     }
+    func setMotionSuppressed(_ suppressed: Bool) {
+        guard motionSuppressed != suppressed else { return }
+        motionSuppressed = suppressed
+        if suppressed {
+            clearPointerFeedback()
+        } else if let window, window.isVisible {
+            updateHover(at:convert(window.mouseLocationOutsideOfEventStream,from:nil),animated:false)
+        } else {
+            refreshHover(animated:false)
+        }
+    }
+    func clearPointerFeedback() {
+        pressedMode = nil; hoveredMode = nil
+        refreshHover(animated:false)
+    }
     private func refreshHover(animated: Bool) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        let face: CGRect?
-        if let hoveredMode, hoveredMode != mode, !isPressed, !isHidden, !glassMotionPlate, window != nil {
-            face = frame(for:hoveredMode)
+        let active = !motionSuppressed && !isHidden && window != nil
+        let calibratedPress = usesLiquidGlass && calibratedGlass && active ? pressedMode : nil
+        if let calibratedPress {
+            indicatorView.updateHover(face:frame(for:calibratedPress),dark:dark,pressed:true,animated:animated)
         } else {
-            face = nil
-        }
-        indicatorView.updateHover(face:face,dark:dark,animated:animated)
-    }
-    private func setShowRestLabels(_ visible: Bool) {
-        var value = state.presentation
-        guard value.showRestLabels != visible else { return }
-        value.showRestLabels = visible
-        var transaction = Transaction(); transaction.disablesAnimations = true
-        withTransaction(transaction) { state.presentation = value }
-        foreground.layoutSubtreeIfNeeded()
-    }
-    private func ensureLabelsOverlay() -> ShelfPassiveTileHost<ShelfModeMotionLabelsContent> {
-        let labels: ShelfPassiveTileHost<ShelfModeMotionLabelsContent>
-        if let existing = labelsOverlay { labels = existing }
-        else {
-            let created = ShelfPassiveTileHost(rootView:ShelfModeMotionLabelsContent(state:state))
-            created.sizingOptions = []; created.wantsLayer = true; created.clipsToBounds = false
-            created.setAccessibilityElement(false); created.setAccessibilityHidden(true)
-            addSubview(created,positioned:.above,relativeTo:indicatorView)
-            labelsOverlay = created; labels = created
-        }
-        if labels.frame != bounds { labels.frame = bounds }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        labels.isHidden = false; labels.layer?.opacity = 1
-        CATransaction.commit()
-        labels.layoutSubtreeIfNeeded()
-        return labels
-    }
-    private func cancelHandoff(hideOverlay: Bool = false) {
-        if hideOverlay { setShowRestLabels(true) }
-        handoff.cancel(reveal:[foreground.layer],conceal:[motionOverlay?.layer]) {
-            if hideOverlay {
-                self.motionOverlay?.isHidden = true
-                self.labelsOverlay?.isHidden = true
-            }
-        }
-    }
-    private func syncGlassMotionAppearance() {
-        let showMotion = glassMotionPlate && usesLiquidGlass
-        foreground.isHidden = showMotion
-        if showMotion {
-            isPressed = false; hoveredMode = nil; refreshHover(animated:false)
-            setShowRestLabels(false)
-            let overlay: ShelfPassiveTileHost<ShelfModeMotionContent>
-            if let existing = motionOverlay { overlay = existing }
-            else {
-                let created = ShelfPassiveTileHost(rootView:ShelfModeMotionContent(state:state))
-                created.sizingOptions = []; created.wantsLayer = true; created.clipsToBounds = false
-                created.setAccessibilityElement(false); created.setAccessibilityHidden(true)
-                addSubview(created,positioned:.above,relativeTo:foreground)
-                motionOverlay = created; overlay = created
-            }
-            if overlay.frame != bounds { overlay.frame = bounds }
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            overlay.isHidden = false; overlay.layer?.opacity = 1
-            CATransaction.commit()
-            overlay.layoutSubtreeIfNeeded()
-            _ = ensureLabelsOverlay()
-        } else {
-            motionOverlay?.isHidden = true
-            if !handoff.active {
-                labelsOverlay?.isHidden = true
-                setShowRestLabels(true)
-            }
-        }
-    }
-    func setMotionPlate(_ active: Bool, crossfade: TimeInterval = 0) {
-        if usesLiquidGlass {
-            if active {
-                cancelHandoff()
-                glassMotionPlate = true
-                syncGlassMotionAppearance()
-                return
-            }
-            if !glassMotionPlate && !handoff.active,
-               motionOverlay == nil || motionOverlay?.isHidden == true,
-               labelsOverlay == nil || labelsOverlay?.isHidden == true {
-                return
-            }
-            if !glassMotionPlate && handoff.active && crossfade > 0 { return }
-            glassMotionPlate = false
-            refreshHover(animated:crossfade > 0)
-            setShowRestLabels(false)
-            foreground.isHidden = false
-            foreground.layoutSubtreeIfNeeded()
-            if let overlay = motionOverlay, !overlay.isHidden,
-               crossfade > 0, !ShelfInteractionMotion.reduced, window?.isVisible == true {
-                cancelHandoff()
-                _ = ensureLabelsOverlay()
-                let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-                ShelfGlassHandoff.crossfade(reveal:foreground.layer,conceal:overlay.layer,duration:crossfade,dark:dark)
-                handoff.schedule(after:crossfade) { [weak self] in
-                    self?.cancelHandoff(hideOverlay:true)
-                }
+            let face: CGRect? = if let hoveredMode, hoveredMode != mode, !isPressed, active {
+                frame(for:hoveredMode)
             } else {
-                cancelHandoff(hideOverlay:true)
+                nil
             }
-            return
+            indicatorView.updateHover(face:face,dark:dark,pressed:false,animated:animated)
         }
-        cancelHandoff(hideOverlay:true)
-        glassMotionPlate = false
-        selectionOptics.setMotionPlate(active,crossfade:crossfade)
-        refreshHover(animated:false)
+        if let layer { ShelfHeaderHover.setPressScale(calibratedPress != nil ? 0.975 : 1,on:layer,animated:animated) }
     }
     private func update(animated:Bool, fromPosition:CGPoint? = nil) {
         let glass = usesLiquidGlass
@@ -397,10 +295,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         if shadowHost.frame != shadowFrame { shadowHost.frame = shadowFrame }
         if foreground.frame != bounds { foreground.frame = bounds }
         if indicatorView.frame != bounds { indicatorView.frame = bounds }
-        if let overlay = motionOverlay, overlay.frame != bounds { overlay.frame = bounds }
-        if let labels = labelsOverlay, labels.frame != bounds { labels.frame = bounds }
         var value = state.presentation
-        value.mode = mode; value.size = bounds.size; value.glass = glass
+        value.mode = mode; value.size = bounds.size; value.glass = glass; value.calibrated = calibratedGlass
         if state.presentation != value {
             var transaction = Transaction(); transaction.disablesAnimations = true
             withTransaction(transaction) { state.presentation = value }
@@ -409,7 +305,6 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let face = frame(for:mode)
         let pillPath = CGPath(roundedRect:face,cornerWidth:face.height/2,cornerHeight:face.height/2,transform:nil)
         if glass {
-            selectionOptics.setMotionPlate(false)
             trackOptics.present(trackPath,glass:false,visible:false)
             selectionOptics.present(pillPath,glass:false,visible:false)
             shadowHost.isHidden = false
@@ -429,15 +324,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 ShelfMotionRate.configure(motion)
                 selectionLayer.add(motion,forKey:"shelf-position")
             } else if moved { selectionLayer.removeAnimation(forKey:"shelf-position") }
-            if glassMotionPlate { syncGlassMotionAppearance() }
-            else { refreshHover(animated:false) }
+            refreshHover(animated:false)
             return
         }
-        if handoff.active || motionOverlay?.isHidden == false || labelsOverlay?.isHidden == false {
-            cancelHandoff(hideOverlay:true)
-        }
-        glassMotionPlate = false
-        foreground.isHidden = false
         shadowHost.isHidden = true
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         indicatorView.presentSelection(face,visible:false,dark:dark,opaque:false)
