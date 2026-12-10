@@ -366,7 +366,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(portal.reorderCategories(ninePlacement,columns:10,rows:6))
 
         let menu = try XCTUnwrap(canvas.densityPicker.popupMenu)
-        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Adaptive Eighteen-grid"])
+        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Adaptive wide"])
         XCTAssertEqual(menu.items.map(\.checked),[false,true,false])
         let eighteenItem = try XCTUnwrap(menu.items.last)
         XCTAssertTrue(eighteenItem.enabled)
@@ -450,7 +450,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(canvas.categoryGridMetrics.squareColumns,4)
         XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.eighteen,.nine,.eighteen,.nine])
 
-        // Narrow width (<2 wide columns) falls back to 9-grid and disables Adaptive Eighteen-grid without losing the saved preference.
+        // Narrow width (<2 wide columns) falls back to 9-grid and disables Adaptive wide without losing the saved preference.
         canvas.frame = NSRect(x:0,y:0,width:320,height:720)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertFalse(canvas.categoryEighteenAvailable)
@@ -460,7 +460,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertFalse(narrowMenu.items[2].enabled)
         XCTAssertEqual(narrowMenu.items.map(\.checked),[false,true,false])
 
-        // Widening back restores Adaptive Eighteen-grid automatically.
+        // Widening back restores Adaptive wide automatically.
         canvas.frame = NSRect(x:0,y:0,width:1000,height:720)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertTrue(canvas.categoryEighteenAvailable)

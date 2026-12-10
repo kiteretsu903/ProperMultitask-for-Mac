@@ -685,7 +685,7 @@ final class ShelfTile: NSView {
         var menu = AppMenu()
         menu.command("Four-grid",symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
         menu.command("Nine-grid",symbol:"square.grid.3x3",checked:effective == .nine) { [weak self] in self?.categorySizeChanged?(.nine) }
-        menu.command("Adaptive Eighteen-grid",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
+        menu.command("Adaptive wide",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
         densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Category layout",menu:menu)
     }
     private func manageCategoryGroups() { manageCategories?() }
