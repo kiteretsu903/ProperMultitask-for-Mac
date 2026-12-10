@@ -20,10 +20,11 @@ import TaskbarCore
     }
     var artworkFrame: NSRect {
         if content?.category == true {
+            let span = CGFloat(content?.size.squareColumnSpan ?? 1)
             var size = bounds.size
-            if content?.size == .eighteen { size.width /= 2 }
+            size.width /= span
             var frame = Self.gridArtworkFrame(size,category:true)
-            if content?.size == .eighteen { frame.size.width += size.width }
+            if span > 1 { frame.size.width += size.width*(span-1) }
             return frame
         }
         let app = appArtworkFrame
@@ -47,10 +48,11 @@ import TaskbarCore
         let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
         let columns = small ? dimension : (content?.size.previewColumns ?? 2)
         let rows = small ? dimension : (content?.size.previewRows ?? 2)
-        let wide = content?.size == .eighteen
+        let span = content?.size.squareColumnSpan ?? 1
+        let wide = span > 1
         // Match a nine-grid card's icon size, vertical rhythm and outer inset.
-        // The added width spreads six columns without scaling their artwork.
-        let referenceWidth = wide ? art.width-bounds.width/2 : art.width
+        // The added width spreads six or nine columns without scaling their artwork.
+        let referenceWidth = wide ? art.width-bounds.width*CGFloat(span-1)/CGFloat(span) : art.width
         let referenceColumns = wide ? 3 : columns
         let inset = small ? min(art.width,art.height)*0.15 : folderCornerReferenceSize*0.18
         let gap = min(referenceWidth,art.height)*(small ? 0.07 : 0.055)

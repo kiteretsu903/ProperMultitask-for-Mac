@@ -9,7 +9,7 @@ final class ShelfBrowseTests: XCTestCase {
         let context = try XCTUnwrap(CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(NSColor.systemBlue.cgColor); context.fill(CGRect(x:0,y:0,width:2,height:2))
         let decoded = try XCTUnwrap(context.makeImage())
-        let cases: [(ShelfFolderSize,Bool)] = [(.small,false),(.four,false),(.nine,false),(.eighteen,false),(.four,true),(.nine,true),(.eighteen,true)]
+        let cases: [(ShelfFolderSize,Bool)] = [(.small,false),(.four,false),(.nine,false),(.eighteen,false),(.four,true),(.nine,true),(.eighteen,true),(.twentySeven,true)]
         for (size,category) in cases {
             let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
             let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
@@ -17,7 +17,7 @@ final class ShelfBrowseTests: XCTestCase {
             defer { window.contentView = nil; window.close() }
             canvas.style(.init())
             let restingOpacity = try XCTUnwrap(canvas.folderSurface.layer).opacity
-            canvas.configureBrowse(mode:category ? .categories : .custom,size:size,alphabet:false)
+            canvas.configureBrowse(mode:category ? .categories : .custom,size:size == .twentySeven ? .eighteen : size,alphabet:false)
             let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size,category:category)
             let apps = (0..<20).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
             canvas.rootPositions = [folder.id:.init(page:1,column:0,row:0)]
@@ -466,6 +466,24 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(canvas.categoryEighteenAvailable)
         XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.eighteen,.nine,.eighteen,.nine])
 
+        // Placing four <=9 cards on Row 0 (4/5) keeps Row 0 unexpanded, while Row 1 (Music=12, Developer Tools=11) promotes Music to 3-col 27-grid (5/5).
+        let rowFillPositions: [String:ShelfGrid.Position] = [
+            "category:Business":.init(page:0,column:0,row:0),
+            "category:Education":.init(page:0,column:2,row:0),
+            "category:Entertainment":.init(page:0,column:4,row:0),
+            "category:Finance":.init(page:0,column:6,row:0),
+            "category:Music":.init(page:0,column:0,row:2),
+            "category:Developer Tools":.init(page:0,column:4,row:2)
+        ]
+        XCTAssertTrue(portal.reorderCategories(rowFillPositions,columns:10,rows:6))
+        XCTAssertEqual(canvas.items.map(\.id),["category:Business","category:Education","category:Entertainment","category:Finance","category:Music","category:Developer Tools"])
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.nine,.nine,.twentySeven,.eighteen])
+        XCTAssertEqual(canvas.pageLayout.geometry.grid.placements[4].position,ShelfGrid.Position(page:0,column:0,row:2))
+        XCTAssertEqual(canvas.pageLayout.geometry.grid.placements[5].position,ShelfGrid.Position(page:0,column:6,row:2))
+        let promotedTile = try XCTUnwrap(canvas.content.tile(at:4))
+        XCTAssertEqual(promotedTile.previewFrame(0).width,try XCTUnwrap(canvas.content.tile(at:5)).previewFrame(0).width,accuracy:0.5)
+        XCTAssertLessThanOrEqual(promotedTile.previewFrame(8).maxX,promotedTile.artworkFrame.maxX+0.01)
+
         try XCTUnwrap(canvas.densityPicker.popupMenu?.items[1]).perform()
         try await Task.sleep(for:.milliseconds(420))
         XCTAssertFalse(canvas.categoryDensityMotionActive)
@@ -475,7 +493,7 @@ final class ShelfBrowseTests: XCTestCase {
         try await portal.stop()
         let saved = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json"))
         XCTAssertEqual(saved.categorySize,.nine)
-        XCTAssertEqual(saved.categoryOrder,["category:Business","category:Education","category:Music","category:Entertainment","category:Developer Tools","category:Finance"])
+        XCTAssertEqual(saved.categoryOrder,["category:Business","category:Education","category:Entertainment","category:Finance","category:Music","category:Developer Tools"])
     }
 
 }

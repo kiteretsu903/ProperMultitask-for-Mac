@@ -10,7 +10,7 @@ struct ShelfBrowsePreferences: Codable {
     init() {}
     static func load(from url: URL) -> Self {
         guard let data = try? Data(contentsOf:url), var value = try? JSONDecoder().decode(Self.self,from:data) else { return .init() }
-        if value.categorySize == .small { value.categorySize = .nine }
+        if value.categorySize == .small || value.categorySize == .twentySeven { value.categorySize = .nine }
         return value
     }
 }

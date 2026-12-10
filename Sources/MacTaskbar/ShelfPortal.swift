@@ -593,7 +593,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.window?.makeFirstResponder(canvas?.content)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
-        guard size != .small, intent.drag == nil else { return }
+        guard size != .small, size != .twentySeven, intent.drag == nil else { return }
         if size == .eighteen && canvas?.categoryEighteenAvailable == false { return }
         guard size != browsePreferences.categorySize else { return }
         let previousSize = browsePreferences.categorySize
@@ -2661,7 +2661,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let folder = tree.folders[id] {
             menu.divider()
             var sizes = AppMenu()
-            for size in ShelfFolderSize.allCases {
+            for size in ShelfFolderSize.homeSizes {
                 sizes.command(size.title,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
             }
             menu.submenu("Folder size",sizes)

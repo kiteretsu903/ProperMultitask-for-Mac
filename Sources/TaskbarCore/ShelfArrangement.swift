@@ -1,12 +1,20 @@
 import Foundation
 
 public enum ShelfFolderSize: Int, Codable, CaseIterable, Sendable {
-    case small = 1, four = 2, nine = 3, eighteen = 6
+    case small = 1, four = 2, nine = 3, eighteen = 6, twentySeven = 9
+    public static let homeSizes: [ShelfFolderSize] = [.small, .four, .nine, .eighteen]
+    public var squareColumnSpan: Int {
+        switch self {
+        case .small, .four, .nine: return 1
+        case .eighteen: return 2
+        case .twentySeven: return 3
+        }
+    }
     public var footprint: ShelfGrid.Footprint {
-        .init(columns:self == .small ? 1 : self == .eighteen ? 4 : 2,rows:self == .small ? 1 : 2)
+        self == .small ? .unit : .init(columns:2*squareColumnSpan,rows:2)
     }
     public var previewColumns: Int { self == .small ? 3 : rawValue }
-    public var previewRows: Int { self == .small || self == .eighteen ? 3 : rawValue }
+    public var previewRows: Int { self == .four ? 2 : 3 }
     public var previewCapacity: Int { previewColumns*previewRows }
     public var title: String {
         switch self {
@@ -14,6 +22,7 @@ public enum ShelfFolderSize: Int, Codable, CaseIterable, Sendable {
         case .four: return "Four-grid"
         case .nine: return "Nine-grid"
         case .eighteen: return "Eighteen-grid"
+        case .twentySeven: return "Twenty-seven-grid"
         }
     }
 }
@@ -77,7 +86,9 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         let rootFolders = Set(root.filter { folders[$0] != nil })
         guard (1...256).contains(placementContext.columns), (1...256).contains(placementContext.rows),
               Set(placementContext.folderSizes.keys) == rootFolders,
-              placementContext.folderSizes.values.allSatisfy({ $0.footprint.fits(columns:placementContext.columns,rows:placementContext.rows) }) else {
+              placementContext.folderSizes.values.allSatisfy({
+                  ShelfFolderSize.homeSizes.contains($0) && $0.footprint.fits(columns:placementContext.columns,rows:placementContext.rows)
+              }) else {
             throw ShelfDataError.invalid("Saved grid information is invalid. Original layout preserved.")
         }
         if let pendingApplications {
@@ -92,7 +103,8 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
             if id.hasPrefix("folder:"), folders[id] == nil { throw ShelfDataError.invalid("Missing folder definition. Original layout preserved.") }
         }
         for (id, folder) in folders {
-            guard id.hasPrefix("folder:"), !folder.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            guard id.hasPrefix("folder:"), ShelfFolderSize.homeSizes.contains(folder.size),
+                  !folder.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   Set(folder.apps).count == folder.apps.count,
                   folder.apps.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("folder:") && folders[$0] == nil }) else {
                 throw ShelfDataError.invalid("Invalid folder definition. Original layout preserved.")
@@ -199,6 +211,7 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
             next.folders[id]!.name = name
         case let .resize(id, size):
             guard next.folders[id] != nil else { throw ShelfDataError.invalid("The folder no longer exists.") }
+            guard ShelfFolderSize.homeSizes.contains(size) else { throw ShelfDataError.invalid("Unsupported folder size.") }
             next.folders[id]!.size = size
         case let .dissolve(id):
             guard let folder = folders[id], let index = root.firstIndex(of: id) else { throw ShelfDataError.invalid("The folder no longer exists.") }

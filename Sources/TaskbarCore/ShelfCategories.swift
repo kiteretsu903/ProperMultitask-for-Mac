@@ -47,17 +47,35 @@ public struct ShelfCategoryGridMetrics: Equatable, Sendable {
     public var gridRows: Int { 2*squareRows }
     public var supportsEighteen: Bool { squareColumns >= 2 }
     public func effectiveSize(for requested: ShelfFolderSize) -> ShelfFolderSize {
-        requested == .eighteen && !supportsEighteen ? .nine : requested
+        let normalized = requested == .twentySeven ? .eighteen : requested
+        return normalized == .eighteen && !supportsEighteen ? .nine : normalized
     }
     /// Uses Nine-grid for categories with at most 9 visible apps and Eighteen-grid
-    /// above that across every width that fits a wide card, falling back to
-    /// Nine-grid when narrower than two square columns.
+    /// above that across every width that fits a wide card, promoting one Eighteen-grid
+    /// card per row to 27-grid (3 columns) when `squareColumns >= 3` and first-fit
+    /// packing leaves strictly 1 square column open at row end.
     public func sizes(forAppCounts counts: [Int], requested: ShelfFolderSize) -> [ShelfFolderSize] {
         let effective = effectiveSize(for:requested)
         guard effective == .eighteen else {
             return Array(repeating:effective,count:counts.count)
         }
-        return counts.map { $0 > Self.adaptiveEighteenThreshold ? .eighteen : .nine }
+        var resolved: [ShelfFolderSize] = counts.map { $0 > Self.adaptiveEighteenThreshold ? .eighteen : .nine }
+        guard squareColumns >= 3, !resolved.isEmpty else { return resolved }
+        let packed = ShelfGrid(footprints:resolved.map(\.footprint),columns:gridColumns,rows:gridRows)
+        let rows = Dictionary(grouping:packed.placements.indices) {
+            let p = packed.placements[$0]
+            return p.page*gridRows+p.row
+        }
+        for indices in rows.values {
+            let used = indices.reduce(0) { $0 + packed.placements[$1].footprint.columns }
+            guard used == gridColumns - 2 else { continue }
+            let candidates = indices.filter { resolved[$0] == .eighteen }
+            guard let chosen = candidates.max(by: { a,b in
+                counts[a] != counts[b] ? counts[a] < counts[b] : packed.placements[a].column < packed.placements[b].column
+            }) else { continue }
+            resolved[chosen] = .twentySeven
+        }
+        return resolved
     }
 }
 
@@ -128,7 +146,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
         }
         if let placement {
-            guard placement.size != .small,
+            guard placement.size == .four || placement.size == .nine || placement.size == .eighteen,
                   (placement.size.footprint.columns...256).contains(placement.columns), (placement.size.footprint.rows...256).contains(placement.rows),
                   Set(placement.positions.keys).isSubset(of:ids),
                   placement.positions.values.allSatisfy({ $0.page >= 0 && $0.page <= max(1024,groups.count) &&

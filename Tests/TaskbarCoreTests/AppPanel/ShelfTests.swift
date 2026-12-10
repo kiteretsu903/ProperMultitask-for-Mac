@@ -31,13 +31,35 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(narrow.sizes(forAppCounts:[20,5,1],requested:.eighteen),[.nine,.nine,.nine])
 
         // Threshold > 9 applies uniformly to both even and odd widths >= 2 square columns.
+        // Rows with >= 2 empty square columns stay left-aligned and unpromoted.
         for cols in [3,4,5] {
             let metrics = ShelfCategoryGridMetrics(squareColumns:cols,squareRows:3)
             XCTAssertTrue(metrics.supportsEighteen)
             XCTAssertEqual(metrics.sizes(forAppCounts:[9,10,4,12,2],requested:.eighteen),
-                           [.nine,.eighteen,.nine,.eighteen,.nine])
+                           cols == 4 ? [.nine,.eighteen,.nine,.twentySeven,.nine] : [.nine,.eighteen,.nine,.eighteen,.nine])
             XCTAssertEqual(metrics.sizes(forAppCounts:[9,10,4],requested:.nine),[.nine,.nine,.nine])
         }
+
+        // Aggressive 1-column row-fill promotes the largest >9 card (rightmost on ties) when strictly 1 square column remains.
+        let fiveCols = ShelfCategoryGridMetrics(squareColumns:5,squareRows:3)
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[3,1,21,14,21],requested:.eighteen),
+                       [.nine,.nine,.twentySeven,.eighteen,.twentySeven])
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[11,14],requested:.eighteen),[.eighteen,.twentySeven])
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[12,12],requested:.eighteen),[.eighteen,.twentySeven])
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[14],requested:.eighteen),[.eighteen])
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[3,21],requested:.eighteen),[.nine,.eighteen])
+        XCTAssertEqual(fiveCols.sizes(forAppCounts:[3,1,4,2],requested:.eighteen),[.nine,.nine,.nine,.nine])
+
+        let fourCols = ShelfCategoryGridMetrics(squareColumns:4,squareRows:3)
+        XCTAssertEqual(fourCols.sizes(forAppCounts:[9,10,4,2],requested:.eighteen),[.nine,.eighteen,.nine,.nine])
+        let threeCols = ShelfCategoryGridMetrics(squareColumns:3,squareRows:3)
+        XCTAssertEqual(threeCols.sizes(forAppCounts:[14],requested:.eighteen),[.twentySeven])
+        XCTAssertEqual(threeCols.sizes(forAppCounts:[14,2],requested:.eighteen),[.eighteen,.nine])
+        let twoCols = ShelfCategoryGridMetrics(squareColumns:2,squareRows:3)
+        XCTAssertEqual(twoCols.sizes(forAppCounts:[14,12],requested:.eighteen),[.eighteen,.eighteen])
+
+        var homeState = ShelfArrangement(root:["folder:a"],folders:["folder:a":ShelfFolder(name:"A",apps:["app:1"],size:.four)])
+        XCTAssertThrowsError(try homeState.apply(.resize("folder:a",.twentySeven)))
 
         // First-fit backfill: when a >9 wide card wraps at row end, a following <=9 card fills the 1-slot gap.
         let sizes: [ShelfFolderSize] = [.nine,.nine,.eighteen,.eighteen,.nine]
@@ -79,7 +101,9 @@ final class ShelfSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: url,withIntermediateDirectories: true); return url
     }
     func testCorruptOrFutureFileNeverOverwritten() async throws {
-        for raw in ["not JSON", #"{"version":9,"root":[],"folders":{}}"#] {
+        let categoryOnlyFolder = #"{"version":1,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":9}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
+        let categoryOnlyContext = #"{"version":1,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":2}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
+        for raw in ["not JSON", #"{"version":9,"root":[],"folders":{}}"#, categoryOnlyFolder, categoryOnlyContext] {
             let directory = try directory(); defer { try? FileManager.default.removeItem(at: directory) }
             let url = directory.appendingPathComponent("launcher-layout.json"), bytes = Data(raw.utf8)
             try bytes.write(to: url)
