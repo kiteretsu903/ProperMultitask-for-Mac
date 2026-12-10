@@ -31,6 +31,7 @@ final class ShelfPanel: NSPanel {
             pointerTile = nil
             if let host = (contentView as? ShelfGenieSurface)?.revealHost ?? contentView as? ShelfRevealHost {
                 host.canvas.beforePointerHit?()
+                if host.canvas.handlePointerDownDuringCategoryDensityMotion(at:event.locationInWindow) { return }
                 if host.canvas.exitEditingOnBlankClick(at:event.locationInWindow) { return }
                 if let parent = host.superview,
                let tile = host.hitTest(parent.convert(event.locationInWindow,from: nil)) as? ShelfTile {
@@ -684,7 +685,7 @@ final class ShelfTile: NSView {
         var menu = AppMenu()
         menu.command("Four-grid",symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
         menu.command("Nine-grid",symbol:"square.grid.3x3",checked:effective == .nine) { [weak self] in self?.categorySizeChanged?(.nine) }
-        menu.command("Eighteen-grid",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
+        menu.command("Adaptive Eighteen-grid",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
         densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Category layout",menu:menu)
     }
     private func manageCategoryGroups() { manageCategories?() }
@@ -973,6 +974,7 @@ final class ShelfTile: NSView {
         rootBackdrop.frame = bounds; liftOverlay.frame = bounds; folderForegroundClip.frame = bounds
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
         if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
+        if laidOutSize != .zero && bounds.size != laidOutSize { cancelCategoryDensityMotion() }
         beforePageLayoutChange?()
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
@@ -1077,6 +1079,7 @@ final class ShelfTile: NSView {
         super.viewDidMoveToWindow()
         if window == nil {
             if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
+            cancelCategoryDensityMotion()
             cancelBrowseTransition()
             searchResizePulse?.invalidate(); searchResizePulse = nil
             if let frame = searchResizeTarget, let button = settingsResizeTarget { applySearchHeader(frame,settingsFrame:button) }
@@ -1447,6 +1450,8 @@ final class ShelfTile: NSView {
         layer.add(fade,forKey:"shelf-browse-fade")
     }
     private(set) var contentMotionActive = false
+    private(set) var categoryDensityMorph: ShelfCategoryDensityMorph?
+    var categoryDensityMotionActive: Bool { categoryDensityMorph != nil }
     private var contentMotionEnd: DispatchWorkItem?
     private var contentMotionGeneration = 0
     private(set) var closingFolder = false
@@ -1593,7 +1598,80 @@ final class ShelfTile: NSView {
         // owner before replacing its projection, rather than cancelling it.
         contentMotionEnd?.perform()
     }
+    func captureCategoryDensitySnapshot() -> ShelfCategoryDensitySnapshot? {
+        guard browseMode == .categories, !folderPresented, !searching,
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        var pageByID: [String:Int] = [:]
+        for index in items.indices {
+            let id = items[index].id
+            if pageByID[id] == nil { pageByID[id] = pageLayout.geometry.page(for:index) }
+        }
+        if let active = categoryDensityMorph {
+            return active.currentPresentationSnapshot(page:settledPage,pageByID:pageByID)
+        }
+        content.layoutSubtreeIfNeeded()
+        content.prepareForDisplay()
+        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let scale = window?.backingScaleFactor ?? 2
+        var cards: [ShelfCategoryDensitySnapshot.Card] = []
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for index in pageLayout.geometry.indices(on:settledPage) {
+                guard items.indices.contains(index),
+                      let frameInContent = pageLayout.frame(at:index),
+                      let tile = content.tile(at:index) else { continue }
+                tile.layoutSubtreeIfNeeded()
+                let item = items[index]
+                let tileFrame = convert(frameInContent,from:content)
+                let artworkRect = convert(tile.visibleArtworkFrame,from:tile)
+                let captionRect = convert(tile.captionFrame,from:tile)
+                let captionRenderer = ImageRenderer(content:ShelfTileCaption(item:item,size:tile.captionFrame.size)
+                    .environment(\.colorScheme,dark ? .dark : .light))
+                captionRenderer.scale = scale
+                cards.append(.init(id:item.id,size:item.size,tileFrame:tileFrame,artworkRect:artworkRect,captionRect:captionRect,
+                                   cornerReference:tile.folderCornerReferenceSize,previewImage:tile.folderPreviewImage(),
+                                   captionImage:captionRenderer.cgImage,plateFillColor:tile.visual.plateFillColor,plateStrokeColor:tile.visual.plateStrokeColor,
+                                   previewCrossfading:false,captionCrossfading:false,
+                                   initialOpacity:1,initialScale:1))
+            }
+        }
+        return ShelfCategoryDensitySnapshot(page:settledPage,cards:cards,pageByID:pageByID,fromInterruptedMorph:false)
+    }
+    func animateCategoryDensityTransition(from before: ShelfCategoryDensitySnapshot) {
+        cancelCategoryDensityMotion()
+        guard let after = captureCategoryDensitySnapshot() else { return }
+        let sameLayout = !before.fromInterruptedMorph && before.cards.count == after.cards.count && zip(before.cards,after.cards).allSatisfy { a,b in
+            a.id == b.id && a.size == b.size &&
+            abs(a.artworkRect.minX-b.artworkRect.minX) < 0.5 &&
+            abs(a.artworkRect.minY-b.artworkRect.minY) < 0.5 &&
+            abs(a.artworkRect.width-b.artworkRect.width) < 0.5 &&
+            abs(a.artworkRect.height-b.artworkRect.height) < 0.5
+        }
+        guard !sameLayout else { return }
+        let morph = ShelfCategoryDensityMorph()
+        categoryDensityMorph = morph
+        morph.start(in:self,from:before,to:after) { [weak self] in
+            self?.cancelCategoryDensityMotion()
+        }
+    }
+    func handlePointerDownDuringCategoryDensityMotion(at windowPoint: NSPoint) -> Bool {
+        guard categoryDensityMotionActive else { return false }
+        let local = convert(windowPoint,from:nil)
+        if activeContentFrame.contains(local) {
+            cancelCategoryDensityMotion()
+            return true
+        }
+        if densityPicker.isHidden || !densityPicker.bounds.contains(densityPicker.convert(windowPoint,from:nil)) {
+            cancelCategoryDensityMotion()
+        }
+        return false
+    }
+    func cancelCategoryDensityMotion() {
+        guard let morph = categoryDensityMorph else { return }
+        categoryDensityMorph = nil
+        morph.teardown(restoring:scroll)
+    }
     func cancelContentMotion() {
+        cancelCategoryDensityMotion()
         if browseChange == .none { cancelBrowseTransition() }
         folderMorph?.endMotion()
         contentMotionGeneration &+= 1
@@ -1631,6 +1709,7 @@ final class ShelfTile: NSView {
         let local = convert(point,from: superview)
         if let modalDimmer { return bounds.contains(local) ? modalDimmer : nil }
         if contentMotionActive { return bounds.contains(local) ? self : nil }
+        if categoryDensityMotionActive && activeContentFrame.contains(local) { return bounds.contains(local) ? self : nil }
         if browseTransition.active && local.y >= min(rootContentFrame.minY,listContentFrame.minY) { return bounds.contains(local) ? self : nil }
         // AppKit's private content section can intercept hits on horizontal pages.
         // Resolve our tile geometry before traversing that section's backing views.
@@ -1678,6 +1757,7 @@ final class ShelfTile: NSView {
     }
     func wheel(_ event:NSEvent) { if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
     func key(_ event: NSEvent) -> Bool {
+        cancelCategoryDensityMotion()
         if contentMotionActive && event.keyCode != 53 { return true }
         let pagingKey = (!verticalList && (event.keyCode == 121 || event.keyCode == 116)) ||
             (event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))

@@ -317,7 +317,7 @@ final class ShelfBrowseTests: XCTestCase {
             ("public.app-category.education",2),
             ("public.app-category.entertainment",6),
             ("public.app-category.finance",1),
-            ("public.app-category.music",9)
+            ("public.app-category.music",12)
         ]
         var index = 0
         for (category,count) in categorySpecs {
@@ -366,40 +366,91 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(portal.reorderCategories(ninePlacement,columns:10,rows:6))
 
         let menu = try XCTUnwrap(canvas.densityPicker.popupMenu)
-        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Eighteen-grid"])
+        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Adaptive Eighteen-grid"])
         XCTAssertEqual(menu.items.map(\.checked),[false,true,false])
         let eighteenItem = try XCTUnwrap(menu.items.last)
         XCTAssertTrue(eighteenItem.enabled)
         eighteenItem.perform()
 
+        // 9 -> Adaptive 18 starts the pure-CA per-card morph overlay and hides resting scroll until settlement.
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+        XCTAssertEqual(canvas.scroll.layer?.opacity ?? 1,0,accuracy:0.001)
+        let bodyCenterPoint = canvas.convert(NSPoint(x:canvas.scroll.frame.midX,y:canvas.scroll.frame.midY),to:canvas.superview)
+        XCTAssertTrue(canvas.hitTest(bodyCenterPoint) === canvas)
+        let densityDuringMorph = try XCTUnwrap(canvas.hitTest(densityPoint))
+        XCTAssertTrue(densityDuringMorph === canvas.densityPicker || densityDuringMorph.isDescendant(of:canvas.densityPicker))
+        let densityWindowPoint = canvas.densityPicker.convert(NSPoint(x:canvas.densityPicker.bounds.midX,y:canvas.densityPicker.bounds.midY),to:nil)
+        XCTAssertFalse(canvas.handlePointerDownDuringCategoryDensityMotion(at:densityWindowPoint))
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+
         XCTAssertEqual(canvas.categoryGridMetrics.squareColumns,5)
-        // Row 0: Music (9), Business (4), Developer Tools (11) -> Business becomes 9-grid.
-        // Row 1: Education (2), Entertainment (6), Finance (1) -> Finance becomes 9-grid.
-        XCTAssertEqual(canvas.items.map(\.size),[.eighteen,.nine,.eighteen,.eighteen,.eighteen,.nine])
+        // Strictly <= 9 apps -> 9-grid, > 9 apps -> 18-grid (Music=12, Developer Tools=11).
+        XCTAssertEqual(canvas.items.map(\.size),[.eighteen,.nine,.eighteen,.nine,.nine,.nine])
         let updatedMenu = try XCTUnwrap(canvas.densityPicker.popupMenu)
         XCTAssertEqual(updatedMenu.items.map(\.checked),[false,false,true])
 
-        // Returning to Nine-grid without dragging in mixed mode restores manual 9-grid positions.
-        try XCTUnwrap(updatedMenu.items[1]).perform()
-        XCTAssertEqual(canvas.rootPositions,ninePlacement)
-        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[2]).perform()
+        // Rapid mid-flight interruption (Adaptive 18 -> Four-grid -> Nine-grid) preserves morph across beforePointerHit and settles cleanly.
+        try XCTUnwrap(updatedMenu.items[0]).perform()
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+        canvas.beforePointerHit?()
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+        let interruptedSnapshot = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertTrue(interruptedSnapshot.fromInterruptedMorph)
+        XCTAssertFalse(interruptedSnapshot.cards.isEmpty)
+        XCTAssertTrue(interruptedSnapshot.cards.contains { $0.id == "category:Business" && $0.previewCrossfading })
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[1]).perform()
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
 
-        // Reordering in mixed mode commits the new order and recomputes row mixing cleanly.
+        // Clicking the grid body during an active morph cancels and consumes the click instead of hitting a settled tile.
+        let settledFirstTilePoint = canvas.convert(NSPoint(x:firstFrame.midX,y:firstFrame.midY),from:canvas.content)
+        let bodyWindowPoint = canvas.convert(settledFirstTilePoint,to:nil)
+        XCTAssertTrue(canvas.handlePointerDownDuringCategoryDensityMotion(at:bodyWindowPoint))
+        XCTAssertFalse(canvas.categoryDensityMotionActive)
+        XCTAssertFalse(canvas.folderPresented)
+        XCTAssertEqual(canvas.scroll.layer?.opacity ?? 0,1,accuracy:0.001)
+        XCTAssertEqual(canvas.rootPositions,ninePlacement,"Returning to Nine-grid without dragging preserves manual 9-grid positions")
+
+        // Four -> Adaptive 18 interrupted by Nine keeps morph active rather than short-circuiting matching <=9 geometry.
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[0]).perform()
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[2]).perform()
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+        let fourToEighteenSnap = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertTrue(fourToEighteenSnap.cards.contains { $0.id == "category:Business" && $0.size == .nine && $0.previewCrossfading })
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[1]).perform()
+        XCTAssertTrue(canvas.categoryDensityMotionActive)
+        try await Task.sleep(for:.milliseconds(420))
+        XCTAssertFalse(canvas.categoryDensityMotionActive)
+        XCTAssertEqual(canvas.scroll.layer?.opacity ?? 0,1,accuracy:0.001)
+
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[2]).perform()
+        try await Task.sleep(for:.milliseconds(420))
+        XCTAssertFalse(canvas.categoryDensityMotionActive)
+
+        // Reordering commits the new order and packs with first-fit backfill when a >9 card wraps at row end.
+        // Order: Business(4->2), Education(2->2), Music(12->4), Developer Tools(11->4, wraps), Entertainment(6->2, backfills col 8), Finance(1->2).
         let reorderedPositions: [String:ShelfGrid.Position] = [
-            "category:Finance":.init(page:0,column:0,row:0),
-            "category:Music":.init(page:0,column:2,row:0),
-            "category:Developer Tools":.init(page:0,column:6,row:0),
-            "category:Education":.init(page:0,column:0,row:2),
-            "category:Business":.init(page:0,column:4,row:2),
-            "category:Entertainment":.init(page:0,column:6,row:2)
+            "category:Business":.init(page:0,column:0,row:0),
+            "category:Education":.init(page:0,column:2,row:0),
+            "category:Music":.init(page:0,column:4,row:0),
+            "category:Developer Tools":.init(page:0,column:0,row:2),
+            "category:Entertainment":.init(page:0,column:8,row:0),
+            "category:Finance":.init(page:0,column:4,row:2)
         ]
         XCTAssertTrue(portal.reorderCategories(reorderedPositions,columns:10,rows:6))
-        XCTAssertEqual(canvas.items.map(\.id),["category:Finance","category:Music","category:Developer Tools","category:Education","category:Business","category:Entertainment"])
-        // Row 0: Finance(1), Music(9), Developer Tools(11) -> Finance is 9-grid.
-        // Row 1: Education(2), Business(4), Entertainment(6) -> Education is 9-grid.
-        XCTAssertEqual(canvas.items.map(\.size),[.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen])
+        XCTAssertEqual(canvas.items.map(\.id),["category:Business","category:Education","category:Music","category:Entertainment","category:Developer Tools","category:Finance"])
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.eighteen,.nine,.eighteen,.nine])
+        let entertainmentIndex = try XCTUnwrap(canvas.items.firstIndex { $0.id == "category:Entertainment" })
+        let developerIndex = try XCTUnwrap(canvas.items.firstIndex { $0.id == "category:Developer Tools" })
+        XCTAssertEqual(canvas.pageLayout.geometry.grid.placements[entertainmentIndex].position,ShelfGrid.Position(page:0,column:8,row:0))
+        XCTAssertEqual(canvas.pageLayout.geometry.grid.placements[developerIndex].position,ShelfGrid.Position(page:0,column:0,row:2))
 
-        // Narrow width (<2 wide columns) falls back to 9-grid and disables Eighteen-grid in the menu without losing the saved preference.
+        // Even column width (e.g. 900x720 -> 4 square columns) uses the same <=9 / >9 adaptive rule.
+        canvas.frame = NSRect(x:0,y:0,width:900,height:720)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.categoryGridMetrics.squareColumns,4)
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.eighteen,.nine,.eighteen,.nine])
+
+        // Narrow width (<2 wide columns) falls back to 9-grid and disables Adaptive Eighteen-grid without losing the saved preference.
         canvas.frame = NSRect(x:0,y:0,width:320,height:720)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertFalse(canvas.categoryEighteenAvailable)
@@ -409,20 +460,22 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertFalse(narrowMenu.items[2].enabled)
         XCTAssertEqual(narrowMenu.items.map(\.checked),[false,true,false])
 
-        // Widening back restores Eighteen-grid automatically.
+        // Widening back restores Adaptive Eighteen-grid automatically.
         canvas.frame = NSRect(x:0,y:0,width:1000,height:720)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertTrue(canvas.categoryEighteenAvailable)
-        XCTAssertEqual(canvas.items.map(\.size),[.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen])
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.nine,.eighteen,.nine,.eighteen,.nine])
 
         try XCTUnwrap(canvas.densityPicker.popupMenu?.items[1]).perform()
+        try await Task.sleep(for:.milliseconds(420))
+        XCTAssertFalse(canvas.categoryDensityMotionActive)
         XCTAssertTrue(canvas.items.allSatisfy { $0.size == .nine })
         XCTAssertEqual(portal.browsePreferences.categorySize,.nine)
 
         try await portal.stop()
         let saved = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json"))
         XCTAssertEqual(saved.categorySize,.nine)
-        XCTAssertEqual(saved.categoryOrder,["category:Finance","category:Music","category:Developer Tools","category:Education","category:Business","category:Entertainment"])
+        XCTAssertEqual(saved.categoryOrder,["category:Business","category:Education","category:Music","category:Entertainment","category:Developer Tools","category:Finance"])
     }
 
 }

@@ -30,21 +30,20 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(narrow.effectiveSize(for:.eighteen),.nine)
         XCTAssertEqual(narrow.sizes(forAppCounts:[20,5,1],requested:.eighteen),[.nine,.nine,.nine])
 
-        let even = ShelfCategoryGridMetrics(squareColumns:4,squareRows:3)
-        XCTAssertTrue(even.supportsEighteen)
-        XCTAssertFalse(even.mixesEighteenAndNine)
-        XCTAssertEqual(even.sizes(forAppCounts:[20,5,1,10],requested:.eighteen),[.eighteen,.eighteen,.eighteen,.eighteen])
+        // Threshold > 9 applies uniformly to both even and odd widths >= 2 square columns.
+        for cols in [3,4,5] {
+            let metrics = ShelfCategoryGridMetrics(squareColumns:cols,squareRows:3)
+            XCTAssertTrue(metrics.supportsEighteen)
+            XCTAssertEqual(metrics.sizes(forAppCounts:[9,10,4,12,2],requested:.eighteen),
+                           [.nine,.eighteen,.nine,.eighteen,.nine])
+            XCTAssertEqual(metrics.sizes(forAppCounts:[9,10,4],requested:.nine),[.nine,.nine,.nine])
+        }
 
-        // 5 square columns -> rowCapacity = 3 (two 18-grid + one 9-grid = 10 grid columns).
-        // Ties in a full row pick the rightmost card; incomplete tail stays 18-grid.
-        let five = ShelfCategoryGridMetrics(squareColumns:5,squareRows:3)
-        XCTAssertTrue(five.mixesEighteenAndNine)
-        XCTAssertEqual(five.sizes(forAppCounts:[12,3,15,4,4,8,2,1],requested:.eighteen),
-                       [.eighteen,.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen,.eighteen])
-        XCTAssertEqual(five.sizes(forAppCounts:[12,3,15],requested:.nine),[.nine,.nine,.nine])
-
-        let three = ShelfCategoryGridMetrics(squareColumns:3,squareRows:2)
-        XCTAssertEqual(three.sizes(forAppCounts:[5,10,2],requested:.eighteen),[.nine,.eighteen,.eighteen])
+        // First-fit backfill: when a >9 wide card wraps at row end, a following <=9 card fills the 1-slot gap.
+        let sizes: [ShelfFolderSize] = [.nine,.nine,.eighteen,.eighteen,.nine]
+        let packed = ShelfGrid(footprints:sizes.map(\.footprint),columns:10,rows:6)
+        XCTAssertEqual(packed.placements[3].position,ShelfGrid.Position(page:0,column:0,row:2))
+        XCTAssertEqual(packed.placements[4].position,ShelfGrid.Position(page:0,column:8,row:0))
 
         let contentLayout = ShelfContentLayout()
         contentLayout.width = 1000

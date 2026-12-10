@@ -444,7 +444,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 tree = ShelfLibrary.categories(catalogue,size:effective,order:browsePreferences.categoryOrder)
                 placement = browsePreferences.categoryPlacement
             }
-            if effective == .eighteen && metrics.mixesEighteenAndNine {
+            if effective == .eighteen {
                 let visibleIDs = tree.visibleItems(in:nil,hiding:hiddenApplications)
                 let counts = visibleIDs.map { tree.visibleItems(in:$0,hiding:hiddenApplications).count }
                 let resolved = metrics.sizes(forAppCounts:counts,requested:.eighteen)
@@ -546,6 +546,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func switchBrowseMode(_ mode:ShelfBrowseMode) {
         guard mode != browsePreferences.mode, intent.drag == nil, removalDialog == nil, !removingApp, canvas?.composing != true else { return }
+        canvas?.cancelCategoryDensityMotion()
         cancelBrowseGesture()
         let prepared = canvas?.canAdoptBrowseScene == true ? buildBrowseScene(for:mode,entryFrom:nil) : nil
         if let canvas {
@@ -595,8 +596,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard size != .small, intent.drag == nil else { return }
         if size == .eighteen && canvas?.categoryEighteenAvailable == false { return }
         guard size != browsePreferences.categorySize else { return }
-        cancelNavigation(); browsePreferences.categorySize = size; librarySnapshot = nil; invalidateBrowseSceneCache()
-        saveBrowsePreferences(); project(animateCategoryDensity:true); reflow()
+        let previousSize = browsePreferences.categorySize
+        let beforeSnapshot = (occupied && browsePreferences.mode == .categories && intent.folder == nil && intent.query.isEmpty)
+            ? canvas?.captureCategoryDensitySnapshot() : nil
+        let useSwiftUIDensityOnly = ((previousSize == .four && size == .nine) || (previousSize == .nine && size == .four))
+            && beforeSnapshot?.fromInterruptedMorph != true
+        cancelNavigation()
+        canvas?.cancelCategoryDensityMotion()
+        browsePreferences.categorySize = size; librarySnapshot = nil; invalidateBrowseSceneCache()
+        saveBrowsePreferences()
+        project(animateCategoryDensity:useSwiftUIDensityOnly); reflow()
+        if !useSwiftUIDensityOnly, let beforeSnapshot, occupied {
+            canvas?.animateCategoryDensityTransition(from:beforeSnapshot)
+        }
     }
     func toggleAlphabet() {
         guard browsePreferences.mode == .list, intent.query.isEmpty, canvas?.composing != true else { return }
@@ -1006,7 +1018,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let bookmark = preserveBrowsePosition && !wasVisible ? browseBookmarks[browsePreferences.mode] : nil
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
-        cancelNavigation(); canvas?.browseTransition.cancel(); queryWork?.cancel(); queryRevision &+= 1
+        cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel(); queryRevision &+= 1
         let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
             Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
@@ -1231,7 +1243,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         c.beforePointerHit = { [weak self] in self?.interruptPagePlayback() }
         c.armInput = { [weak self] id in
-            guard let self else { return }; self.interruptPagePlayback()
+            guard let self else { return }; self.interruptPagePlayback(); self.canvas?.cancelCategoryDensityMotion()
             self.intent.armed = id; self.intent.focus = id
         }
         c.releaseInput = { [weak self] id,inside in
@@ -2062,6 +2074,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func navigate(_ page: Int) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
+        canvas.cancelCategoryDensityMotion()
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
@@ -2106,6 +2119,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func wheel(_ event:NSEvent) -> Bool {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("wheelHandler",since:start) }
         guard intent.wantsVisible, let canvas else { return true }
+        if !event.phase.contains(.mayBegin), event.momentumPhase.isEmpty,
+           abs(event.scrollingDeltaX) > 0 || abs(event.scrollingDeltaY) > 0 {
+            canvas.cancelCategoryDensityMotion()
+        }
         if canvas.composing || intent.drag != nil {
             canvas.cancelBrowseTransition()
             return true
@@ -2256,6 +2273,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func activate(_ id: String) {
         guard removalDialog == nil else { return }
         guard intent.wantsVisible, canvas?.bodyInputBlocked != true, canvas?.search.text == intent.query else { return }
+        canvas?.cancelCategoryDensityMotion()
         if browsePreferences.mode == .list, intent.query.isEmpty {
             if id.hasPrefix("section:") { toggleAlphabet(); return }
             if id.hasPrefix("letter:") {
@@ -2325,6 +2343,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func beginDrag(_ id: String) -> UUID? {
         guard canvas?.bodyInputBlocked != true else { return nil }
+        canvas?.cancelCategoryDensityMotion()
         let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing(mode:browsePreferences.mode).folders[id] != nil
         let categoryMember = browsePreferences.mode == .categories && customCategories && apps[id] != nil && categoryControlsReady
         if browsePreferences.mode == .categories && customCategories && !categoryControlsReady { return nil }
@@ -2352,7 +2371,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let x = positions[a]!, y = positions[b]!
             return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
         }
-        if effective == .eighteen && metrics.mixesEighteenAndNine {
+        if effective == .eighteen {
             if customCategories {
                 guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
                 var next = categorySnapshot.state

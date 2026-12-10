@@ -42,44 +42,22 @@ public struct ShelfCategoryGridMetrics: Equatable, Sendable {
         self.squareColumns = max(1,squareColumns)
         self.squareRows = max(1,squareRows)
     }
+    public static let adaptiveEighteenThreshold = 9
     public var gridColumns: Int { 2*squareColumns }
     public var gridRows: Int { 2*squareRows }
     public var supportsEighteen: Bool { squareColumns >= 2 }
-    public var mixesEighteenAndNine: Bool { squareColumns >= 3 && squareColumns%2 == 1 }
     public func effectiveSize(for requested: ShelfFolderSize) -> ShelfFolderSize {
         requested == .eighteen && !supportsEighteen ? .nine : requested
     }
-    /// Packs odd-column Eighteen-grid views with one Nine-grid card per full row
-    /// (picking the card with the fewest visible apps, rightmost on ties), while
-    /// leaving an incomplete final row as Eighteen-grid and falling back to
-    /// Nine-grid when the width cannot fit a wide card.
+    /// Uses Nine-grid for categories with at most 9 visible apps and Eighteen-grid
+    /// above that across every width that fits a wide card, falling back to
+    /// Nine-grid when narrower than two square columns.
     public func sizes(forAppCounts counts: [Int], requested: ShelfFolderSize) -> [ShelfFolderSize] {
         let effective = effectiveSize(for:requested)
-        guard effective == .eighteen, mixesEighteenAndNine else {
+        guard effective == .eighteen else {
             return Array(repeating:effective,count:counts.count)
         }
-        let rowCapacity = (squareColumns-1)/2+1
-        var result: [ShelfFolderSize] = []
-        result.reserveCapacity(counts.count)
-        var start = 0
-        while start < counts.count {
-            let end = min(counts.count,start+rowCapacity)
-            if end-start < rowCapacity {
-                result.append(contentsOf:repeatElement(.eighteen,count:end-start))
-            } else {
-                var nineIndex = start
-                var minCount = counts[start]
-                for index in (start+1)..<end where counts[index] <= minCount {
-                    minCount = counts[index]
-                    nineIndex = index
-                }
-                for index in start..<end {
-                    result.append(index == nineIndex ? .nine : .eighteen)
-                }
-            }
-            start = end
-        }
-        return result
+        return counts.map { $0 > Self.adaptiveEighteenThreshold ? .eighteen : .nine }
     }
 }
 

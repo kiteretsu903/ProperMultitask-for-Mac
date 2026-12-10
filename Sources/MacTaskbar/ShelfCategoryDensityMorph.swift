@@ -1,0 +1,612 @@
+import AppKit
+import SwiftUI
+import TaskbarCore
+
+struct ShelfCategoryDensitySnapshot {
+    struct Card {
+        let id: String
+        let size: ShelfFolderSize
+        let tileFrame: NSRect
+        let artworkRect: NSRect
+        let captionRect: NSRect
+        let cornerReference: CGFloat
+        let previewImage: CGImage?
+        let captionImage: CGImage?
+        let plateFillColor: CGColor
+        let plateStrokeColor: CGColor
+        let previewCrossfading: Bool
+        let captionCrossfading: Bool
+        let initialOpacity: Float
+        let initialScale: CGFloat
+    }
+    let page: Int
+    let cards: [Card]
+    let pageByID: [String:Int]
+    let fromInterruptedMorph: Bool
+}
+
+/// Pure Core Animation per-card density transition (`4/9 ↔ Adaptive 18`):
+/// 9-slice Glass / continuous-path Normal plates morph smoothly across footprints,
+/// top-left-anchored 1:1 previews crossfade without horizontal stretching, and
+/// cross-page cards slide directionally in or out.
+@MainActor final class ShelfCategoryDensityMorph {
+    static let duration: Double = 0.32
+    static let reducedDuration: Double = 0.10
+
+    private struct ActiveCard {
+        let id: String
+        let size: ShelfFolderSize
+        let cornerReference: CGFloat
+        let fromPreviewImage: CGImage?
+        let toPreviewImage: CGImage?
+        let fromCaptionImage: CGImage?
+        let toCaptionImage: CGImage?
+        let plateFillColor: CGColor
+        let plateStrokeColor: CGColor
+        let fromTileFrame: NSRect
+        let toTileFrame: NSRect
+        let fromArtworkRect: NSRect
+        let toArtworkRect: NSRect
+        let fromCaptionRect: NSRect
+        let toCaptionRect: NSRect
+        let initialOpacity: Float
+        let initialScale: CGFloat
+        let artworkMask: CALayer?
+        let oldPreviewLayer: CALayer?
+        let newPreviewLayer: CALayer?
+        let oldCaptionLayer: CALayer?
+        let newCaptionLayer: CALayer
+        let groupLayer: CALayer?
+        let exiting: Bool
+        let directional: Bool
+    }
+
+    let overlay = ShelfDragOverlay()
+    private weak var scroll: ShelfScrollView?
+    private var start: CFTimeInterval = 0
+    private var activeDuration: Double = duration
+    private var reduced = false
+    private var scale: CGFloat = 2
+    private var completionWork: DispatchWorkItem?
+    private var generation: UInt64 = 0
+    private var activeCards: [ActiveCard] = []
+    private var ownedLayers: [CALayer] = []
+
+    init() {
+        overlay.wantsLayer = true
+        overlay.clipsToBounds = false
+        overlay.setAccessibilityElement(false)
+        overlay.setAccessibilityHidden(true)
+    }
+
+    private func progress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
+        let fraction = activeDuration > 0 ? min(1,max(0,(time-start)/activeDuration)) : 1
+        return reduced ? fraction : ShelfFolderMotion.progress(fraction)
+    }
+
+    private static func lerp(_ a: NSRect, _ b: NSRect, _ t: Double) -> NSRect {
+        let p = CGFloat(t)
+        return NSRect(x:a.minX+(b.minX-a.minX)*p,y:a.minY+(b.minY-a.minY)*p,
+                      width:a.width+(b.width-a.width)*p,height:a.height+(b.height-a.height)*p)
+    }
+
+    private static func composite(_ layers: [(image: CGImage?, size: NSSize, opacity: Double)],
+                                  into canvasSize: NSSize, scale: CGFloat, centered: Bool) -> CGImage? {
+        let active = layers.filter { $0.image != nil && $0.opacity > 0.001 }
+        guard !active.isEmpty else { return nil }
+        if active.count == 1, active[0].opacity >= 0.999,
+           abs(active[0].size.width-canvasSize.width) < 0.5,
+           abs(active[0].size.height-canvasSize.height) < 0.5 {
+            return active[0].image
+        }
+        let width = max(1,Int((canvasSize.width*scale).rounded()))
+        let height = max(1,Int((canvasSize.height*scale).rounded()))
+        guard let ctx = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,
+                                  space:CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return active.last?.image
+        }
+        for entry in active {
+            guard let img = entry.image else { continue }
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(min(1,max(0,entry.opacity))))
+            let w = entry.size.width*scale, h = entry.size.height*scale
+            // Core Graphics origin is bottom-left: previews pin top-left, captions stay centered.
+            let x = centered ? (CGFloat(width)-w)/2 : 0
+            let y = centered ? (CGFloat(height)-h)/2 : CGFloat(height)-h
+            ctx.draw(img,in:CGRect(x:x,y:y,width:w,height:h))
+            ctx.restoreGState()
+        }
+        return ctx.makeImage()
+    }
+
+    func currentPresentationSnapshot(page: Int, pageByID: [String:Int]) -> ShelfCategoryDensitySnapshot {
+        let p = progress()
+        var seen = Set<String>()
+        var cards: [ShelfCategoryDensitySnapshot.Card] = []
+        for card in activeCards.sorted(by: { !$0.exiting && $1.exiting }) where seen.insert(card.id).inserted {
+            let groupOpacity: Float
+            let groupScale: CGFloat
+            if let group = card.groupLayer {
+                if let pres = group.presentation() {
+                    groupOpacity = pres.opacity
+                    groupScale = max(0.5,min(1.5,hypot(pres.transform.m11,pres.transform.m12)))
+                } else {
+                    let f = card.exiting ? p : (1-p)
+                    groupOpacity = card.directional
+                        ? (card.exiting ? card.initialOpacity*Float(1-ShelfFolderMorph.fade(p,from:0.0,to:0.65))
+                                        : Float(ShelfFolderMorph.fade(p,from:0.25,to:1.0)))
+                        : card.initialOpacity
+                    groupScale = card.directional
+                        ? (card.exiting ? card.initialScale+(0.94-card.initialScale)*CGFloat(p)
+                                        : 0.94+(1-0.94)*CGFloat(p))
+                        : card.initialScale+(1-card.initialScale)*CGFloat(1-f)
+                }
+            } else {
+                groupOpacity = 1
+                groupScale = 1
+            }
+            if groupOpacity <= 0.05 { continue }
+
+            let tileRect: NSRect
+            if let group = card.groupLayer, let pres = group.presentation() {
+                let offset = CGPoint(x:pres.transform.m41,y:pres.transform.m42)
+                let base = card.exiting ? card.fromTileFrame : card.toTileFrame
+                tileRect = base.offsetBy(dx:offset.x,dy:offset.y)
+            } else {
+                tileRect = Self.lerp(card.fromTileFrame,card.toTileFrame,p)
+            }
+
+            let artworkRect: NSRect
+            if let mask = card.artworkMask, let pres = mask.presentation() {
+                let raw = NSRect(x:pres.position.x-pres.bounds.width/2,y:pres.position.y-pres.bounds.height/2,
+                                 width:pres.bounds.width,height:pres.bounds.height)
+                if let group = card.groupLayer, let gPres = group.presentation() {
+                    artworkRect = raw.offsetBy(dx:gPres.transform.m41,dy:gPres.transform.m42)
+                } else {
+                    artworkRect = raw
+                }
+            } else {
+                artworkRect = Self.lerp(card.fromArtworkRect,card.toArtworkRect,p)
+            }
+
+            let captionCenter: CGPoint
+            if let pres = card.newCaptionLayer.presentation() {
+                if let group = card.groupLayer, let gPres = group.presentation() {
+                    captionCenter = CGPoint(x:pres.position.x+gPres.transform.m41,y:pres.position.y+gPres.transform.m42)
+                } else {
+                    captionCenter = pres.position
+                }
+            } else {
+                let lerped = Self.lerp(card.fromCaptionRect,card.toCaptionRect,p)
+                captionCenter = CGPoint(x:lerped.midX,y:lerped.midY)
+            }
+
+            let oldPrevAlpha = Double(card.oldPreviewLayer?.presentation()?.opacity ?? (card.oldPreviewLayer == nil ? 0 : Float(1-ShelfFolderMorph.fade(p,from:0.0,to:0.65))))
+            let newPrevAlpha = Double(card.newPreviewLayer?.presentation()?.opacity ?? Float(card.oldPreviewLayer == nil ? 1 : ShelfFolderMorph.fade(p,from:0.20,to:1.0)))
+            let previewCrossfading = reduced || (card.oldPreviewLayer != nil && (oldPrevAlpha > 0.001 || newPrevAlpha < 0.999))
+            let displayedPreview = Self.composite([
+                (card.fromPreviewImage,card.fromArtworkRect.size,oldPrevAlpha),
+                (card.toPreviewImage,card.toArtworkRect.size,newPrevAlpha)
+            ],into:artworkRect.size,scale:scale,centered:false) ?? card.toPreviewImage ?? card.fromPreviewImage
+
+            let oldCapAlpha = Double(card.oldCaptionLayer?.presentation()?.opacity ?? (card.oldCaptionLayer == nil ? 0 : Float(1-ShelfFolderMorph.fade(p,from:0.0,to:0.55))))
+            let newCapAlpha = Double(card.newCaptionLayer.presentation()?.opacity ?? Float(card.oldCaptionLayer == nil ? 1 : ShelfFolderMorph.fade(p,from:0.20,to:1.0)))
+            let captionCrossfading = reduced || (card.oldCaptionLayer != nil && (oldCapAlpha > 0.001 || newCapAlpha < 0.999))
+            let captionLayers: [(image: CGImage?, size: NSSize, opacity: Double)] = [
+                (card.fromCaptionImage,card.fromCaptionRect.size,oldCapAlpha),
+                (card.toCaptionImage,card.toCaptionRect.size,newCapAlpha)
+            ]
+            let activeCaptionSizes = captionLayers.compactMap { $0.image != nil && $0.opacity > 0.001 ? $0.size : nil }
+            let captionSize = NSSize(
+                width:activeCaptionSizes.map(\.width).max() ?? card.toCaptionRect.width,
+                height:activeCaptionSizes.map(\.height).max() ?? card.toCaptionRect.height
+            )
+            let captionRect = NSRect(x:captionCenter.x-captionSize.width/2,y:captionCenter.y-captionSize.height/2,
+                                     width:captionSize.width,height:captionSize.height)
+            let displayedCaption = Self.composite(captionLayers,into:captionSize,scale:scale,centered:true) ?? card.toCaptionImage ?? card.fromCaptionImage
+
+            cards.append(.init(id:card.id,size:card.size,tileFrame:tileRect,artworkRect:artworkRect,captionRect:captionRect,
+                               cornerReference:card.cornerReference,previewImage:displayedPreview,captionImage:displayedCaption,
+                               plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,
+                               previewCrossfading:previewCrossfading,captionCrossfading:captionCrossfading,
+                               initialOpacity:groupOpacity,initialScale:groupScale))
+        }
+        return ShelfCategoryDensitySnapshot(page:page,cards:cards,pageByID:pageByID,fromInterruptedMorph:true)
+    }
+
+    func start(in canvas: ShelfCanvas, from before: ShelfCategoryDensitySnapshot, to after: ShelfCategoryDensitySnapshot, completion: @escaping () -> Void) {
+        teardown(restoring:canvas.scroll)
+        scroll = canvas.scroll
+        reduced = ShelfInteractionMotion.reduced
+        activeDuration = reduced ? Self.reducedDuration : Self.duration
+        generation &+= 1
+        let activeGen = generation
+
+        let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let scale = canvas.window?.backingScaleFactor ?? 2
+        self.scale = scale
+        let glass = canvas.rendersLiquidGlass
+
+        let beforeMap = Dictionary(uniqueKeysWithValues:before.cards.map { ($0.id,$0) })
+        let afterMap = Dictionary(uniqueKeysWithValues:after.cards.map { ($0.id,$0) })
+
+        var pendingAnimations: [(CALayer, String, CAKeyframeAnimation)] = []
+
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        overlay.frame = canvas.rootBackdrop.bounds
+        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.scroll)
+        canvas.scroll.wantsLayer = true
+        canvas.scroll.layer?.opacity = 0
+
+        func makeCurve(_ key: String, _ values: (Double) -> Any) -> CAKeyframeAnimation {
+            let anim = CAKeyframeAnimation(keyPath:key)
+            let steps = reduced ? 24 : 120
+            anim.values = (0...steps).map { step in
+                let fraction = Double(step)/Double(steps)
+                return values(reduced ? fraction : ShelfFolderMotion.progress(fraction))
+            }
+            anim.calculationMode = .linear
+            anim.duration = activeDuration
+            anim.fillMode = .both
+            anim.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(anim)
+            return anim
+        }
+
+        func queue(_ layer: CALayer, _ key: String, _ values: (Double) -> Any) {
+            pendingAnimations.append((layer,key,makeCurve(key,values)))
+        }
+
+        func configuredPreviewLayer(image: CGImage?, size: NSSize) -> CALayer {
+            let layer = CALayer()
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.contentsGravity = .resizeAspect
+            layer.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
+            layer.bounds = CGRect(origin:.zero,size:size)
+            return layer
+        }
+
+        func configuredCaptionLayer(image: CGImage?, rect: NSRect) -> CALayer {
+            let layer = CALayer()
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.contentsGravity = .resizeAspect
+            layer.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
+            layer.bounds = CGRect(origin:.zero,size:rect.size)
+            layer.position = CGPoint(x:rect.midX,y:rect.midY)
+            return layer
+        }
+
+        func installCardBackings(in host: CALayer, from oldRect: NSRect, to newRect: NSRect, cornerRef: CGFloat,
+                                 fill: CGColor, stroke: CGColor, shadowSize: ShelfFolderSize, animatedMorph: Bool) {
+            if glass {
+                let minSize = CGSize(width:min(oldRect.width,newRect.width),height:min(oldRect.height,newRect.height))
+                if let slice = ShelfFolderGlassSliceCache.slice(cornerReference:cornerRef,minSize:minSize,dark:dark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
+                    if !opaque, let shadow = slice.shadow {
+                        let shadowLayer = CALayer()
+                        shadowLayer.contents = shadow
+                        shadowLayer.contentsScale = scale
+                        shadowLayer.contentsCenter = slice.shadowCenter
+                        shadowLayer.contentsGravity = .resize
+                        shadowLayer.contentsFormat = .RGBA8Uint
+                        if #available(macOS 26.0, *) { shadowLayer.preferredDynamicRange = .standard }
+                        let sp = slice.shadowPad
+                        if animatedMorph {
+                            queue(shadowLayer,"bounds") {
+                                let r = Self.lerp(oldRect,newRect,$0)
+                                return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*sp,height:r.height+2*sp))
+                            }
+                            queue(shadowLayer,"position") {
+                                let r = Self.lerp(oldRect,newRect,$0)
+                                return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                            }
+                        } else {
+                            shadowLayer.bounds = NSRect(x:0,y:0,width:oldRect.width+2*sp,height:oldRect.height+2*sp)
+                            shadowLayer.position = NSPoint(x:oldRect.midX,y:oldRect.midY)
+                        }
+                        host.addSublayer(shadowLayer); ownedLayers.append(shadowLayer)
+                    }
+                    let plateLayer = CALayer()
+                    plateLayer.contents = slice.plate
+                    plateLayer.contentsScale = scale
+                    plateLayer.contentsCenter = slice.plateCenter
+                    plateLayer.contentsGravity = .resize
+                    plateLayer.contentsFormat = .RGBA8Uint
+                    if #available(macOS 26.0, *) { plateLayer.preferredDynamicRange = .standard }
+                    let pp = slice.platePad
+                    if animatedMorph {
+                        queue(plateLayer,"bounds") {
+                            let r = Self.lerp(oldRect,newRect,$0)
+                            return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pp,height:r.height+2*pp))
+                        }
+                        queue(plateLayer,"position") {
+                            let r = Self.lerp(oldRect,newRect,$0)
+                            return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                        }
+                    } else {
+                        plateLayer.bounds = NSRect(x:0,y:0,width:oldRect.width+2*pp,height:oldRect.height+2*pp)
+                        plateLayer.position = NSPoint(x:oldRect.midX,y:oldRect.midY)
+                    }
+                    host.addSublayer(plateLayer); ownedLayers.append(plateLayer)
+                }
+            } else {
+                let shadowLayer = CALayer()
+                ShelfIconGeometry.configureShadow(shadowLayer,body:oldRect,cornerReference:cornerRef)
+                shadowLayer.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:shadowSize != .small)
+                if animatedMorph {
+                    queue(shadowLayer,"bounds") {
+                        let r = Self.lerp(oldRect,newRect,$0)
+                        let pad = cornerRef*ShelfIconGeometry.outsetFraction
+                        return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad))
+                    }
+                    queue(shadowLayer,"position") {
+                        let r = Self.lerp(oldRect,newRect,$0)
+                        return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                    }
+                }
+                host.addSublayer(shadowLayer); ownedLayers.append(shadowLayer)
+
+                let plate = CAShapeLayer()
+                plate.fillColor = fill
+                plate.strokeColor = stroke
+                plate.lineWidth = ShelfFolderPlateStyle.lineWidth
+                if animatedMorph {
+                    queue(plate,"path") { TemplateCapsule.path(in:Self.lerp(oldRect,newRect,$0),cornerReferenceSize:cornerRef) }
+                } else {
+                    plate.path = TemplateCapsule.path(in:oldRect,cornerReferenceSize:cornerRef)
+                }
+                host.addSublayer(plate); ownedLayers.append(plate)
+            }
+        }
+
+        guard let rootLayer = overlay.layer else { CATransaction.commit(); return }
+
+        // 1. Staying cards (present on the displayed page before and after)
+        for new in after.cards {
+            guard let old = beforeMap[new.id] else { continue }
+            if reduced {
+                let oldGroup = CALayer(); oldGroup.frame = overlay.bounds
+                let newGroup = CALayer(); newGroup.frame = overlay.bounds
+                installCardBackings(in:oldGroup,from:old.artworkRect,to:old.artworkRect,cornerRef:old.cornerReference,
+                                    fill:old.plateFillColor,stroke:old.plateStrokeColor,shadowSize:old.size,animatedMorph:false)
+                let oldPreview = configuredPreviewLayer(image:old.previewImage,size:old.artworkRect.size)
+                oldPreview.position = NSPoint(x:old.artworkRect.midX,y:old.artworkRect.midY)
+                let oldCaption = configuredCaptionLayer(image:old.captionImage,rect:old.captionRect)
+                oldGroup.addSublayer(oldPreview); oldGroup.addSublayer(oldCaption)
+
+                installCardBackings(in:newGroup,from:new.artworkRect,to:new.artworkRect,cornerRef:new.cornerReference,
+                                    fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:false)
+                let newPreview = configuredPreviewLayer(image:new.previewImage,size:new.artworkRect.size)
+                newPreview.position = NSPoint(x:new.artworkRect.midX,y:new.artworkRect.midY)
+                let newCaption = configuredCaptionLayer(image:new.captionImage,rect:new.captionRect)
+                newGroup.addSublayer(newPreview); newGroup.addSublayer(newCaption)
+
+                queue(oldGroup,"opacity") { Double(old.initialOpacity)*(1-$0) }
+                queue(newGroup,"opacity") { $0 }
+                rootLayer.addSublayer(oldGroup); rootLayer.addSublayer(newGroup)
+                ownedLayers.append(contentsOf:[oldGroup,newGroup])
+                activeCards.append(.init(id:new.id,size:new.size,cornerReference:new.cornerReference,
+                    fromPreviewImage:old.previewImage,toPreviewImage:new.previewImage,
+                    fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
+                    plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
+                    fromTileFrame:old.tileFrame,toTileFrame:new.tileFrame,fromArtworkRect:old.artworkRect,toArtworkRect:new.artworkRect,
+                    fromCaptionRect:old.captionRect,toCaptionRect:new.captionRect,initialOpacity:1,initialScale:1,
+                    artworkMask:nil,oldPreviewLayer:nil,newPreviewLayer:newPreview,oldCaptionLayer:nil,newCaptionLayer:newCaption,
+                    groupLayer:newGroup,exiting:false,directional:false))
+                continue
+            }
+
+            let needsEnvelopeRecovery = old.initialOpacity < 0.999 || abs(old.initialScale-1) > 0.001
+            let hostLayer: CALayer
+            let cardGroup: CALayer?
+            if needsEnvelopeRecovery {
+                let group = CALayer()
+                let bounds = overlay.bounds
+                group.bounds = bounds
+                group.anchorPoint = CGPoint(x:new.tileFrame.midX/max(1,bounds.width),y:new.tileFrame.midY/max(1,bounds.height))
+                group.position = CGPoint(x:new.tileFrame.midX,y:new.tileFrame.midY)
+                queue(group,"opacity") { Double(old.initialOpacity)+(1-Double(old.initialOpacity))*$0 }
+                queue(group,"transform") { p in
+                    let s = old.initialScale+(1-old.initialScale)*CGFloat(p)
+                    return NSValue(caTransform3D:CATransform3DMakeScale(s,s,1))
+                }
+                rootLayer.addSublayer(group); ownedLayers.append(group)
+                hostLayer = group; cardGroup = group
+            } else {
+                hostLayer = rootLayer; cardGroup = nil
+            }
+
+            installCardBackings(in:hostLayer,from:old.artworkRect,to:new.artworkRect,cornerRef:new.cornerReference,
+                                fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:true)
+
+            let artworkContainer = CALayer()
+            artworkContainer.frame = overlay.bounds
+            let mask = CALayer()
+            mask.backgroundColor = NSColor.black.cgColor
+            mask.cornerCurve = .continuous
+            mask.cornerRadius = new.cornerReference*TemplateCapsule.continuousCornerFactor
+            queue(mask,"bounds") { NSValue(rect:NSRect(origin:.zero,size:Self.lerp(old.artworkRect,new.artworkRect,$0).size)) }
+            queue(mask,"position") {
+                let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+            }
+            artworkContainer.mask = mask
+
+            let samePreviewWithoutCrossfade = !old.previewCrossfading && old.size == new.size &&
+                abs(old.artworkRect.width-new.artworkRect.width) < 0.5 &&
+                abs(old.artworkRect.height-new.artworkRect.height) < 0.5
+            let oldPreviewLayer: CALayer?
+            let newPreviewLayer: CALayer
+            if samePreviewWithoutCrossfade {
+                let previewLayer = configuredPreviewLayer(image:new.previewImage ?? old.previewImage,size:new.artworkRect.size)
+                queue(previewLayer,"position") {
+                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                    return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
+                }
+                artworkContainer.addSublayer(previewLayer)
+                oldPreviewLayer = nil; newPreviewLayer = previewLayer
+            } else {
+                let oldLayer = configuredPreviewLayer(image:old.previewImage,size:old.artworkRect.size)
+                queue(oldLayer,"position") {
+                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                    return NSValue(point:NSPoint(x:r.minX+old.artworkRect.width/2,y:r.minY+old.artworkRect.height/2))
+                }
+                queue(oldLayer,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.65) }
+                artworkContainer.addSublayer(oldLayer)
+
+                let newLayer = configuredPreviewLayer(image:new.previewImage,size:new.artworkRect.size)
+                queue(newLayer,"position") {
+                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                    return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
+                }
+                queue(newLayer,"opacity") { ShelfFolderMorph.fade($0,from:0.20,to:1.0) }
+                artworkContainer.addSublayer(newLayer)
+                oldPreviewLayer = oldLayer; newPreviewLayer = newLayer
+            }
+            hostLayer.addSublayer(artworkContainer)
+            if cardGroup == nil { ownedLayers.append(artworkContainer) }
+
+            let sameCaptionWithoutCrossfade = !old.captionCrossfading && old.size == new.size &&
+                abs(old.captionRect.width-new.captionRect.width) < 0.5 &&
+                abs(old.captionRect.height-new.captionRect.height) < 0.5
+            let oldCaptionLayer: CALayer?
+            let activeCaption: CALayer
+            if sameCaptionWithoutCrossfade {
+                let captionLayer = configuredCaptionLayer(image:new.captionImage ?? old.captionImage,rect:new.captionRect)
+                queue(captionLayer,"position") {
+                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
+                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                }
+                hostLayer.addSublayer(captionLayer)
+                if cardGroup == nil { ownedLayers.append(captionLayer) }
+                oldCaptionLayer = nil; activeCaption = captionLayer
+            } else {
+                let oldCaption = configuredCaptionLayer(image:old.captionImage,rect:old.captionRect)
+                queue(oldCaption,"position") {
+                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
+                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                }
+                queue(oldCaption,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.55) }
+                hostLayer.addSublayer(oldCaption)
+
+                let newCaption = configuredCaptionLayer(image:new.captionImage,rect:new.captionRect)
+                queue(newCaption,"position") {
+                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
+                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                }
+                queue(newCaption,"opacity") { ShelfFolderMorph.fade($0,from:0.20,to:1.0) }
+                hostLayer.addSublayer(newCaption)
+                if cardGroup == nil { ownedLayers.append(contentsOf:[oldCaption,newCaption]) }
+                oldCaptionLayer = oldCaption; activeCaption = newCaption
+            }
+
+            activeCards.append(.init(id:new.id,size:new.size,cornerReference:new.cornerReference,
+                fromPreviewImage:old.previewImage,toPreviewImage:new.previewImage,
+                fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
+                plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
+                fromTileFrame:old.tileFrame,toTileFrame:new.tileFrame,fromArtworkRect:old.artworkRect,toArtworkRect:new.artworkRect,
+                fromCaptionRect:old.captionRect,toCaptionRect:new.captionRect,
+                initialOpacity:old.initialOpacity,initialScale:old.initialScale,
+                artworkMask:mask,oldPreviewLayer:oldPreviewLayer,newPreviewLayer:newPreviewLayer,
+                oldCaptionLayer:oldCaptionLayer,newCaptionLayer:activeCaption,groupLayer:cardGroup,exiting:false,directional:false))
+        }
+
+        func makeDirectionalCard(_ card: ShelfCategoryDensitySnapshot.Card, entering: Bool, direction: CGFloat) {
+            let group = CALayer()
+            let bounds = overlay.bounds
+            group.bounds = bounds
+            group.anchorPoint = CGPoint(x:card.tileFrame.midX/max(1,bounds.width),y:card.tileFrame.midY/max(1,bounds.height))
+            group.position = CGPoint(x:card.tileFrame.midX,y:card.tileFrame.midY)
+            installCardBackings(in:group,from:card.artworkRect,to:card.artworkRect,cornerRef:card.cornerReference,
+                                fill:card.plateFillColor,stroke:card.plateStrokeColor,shadowSize:card.size,animatedMorph:false)
+            let previewLayer = configuredPreviewLayer(image:card.previewImage,size:card.artworkRect.size)
+            previewLayer.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
+            let mask = CALayer()
+            mask.backgroundColor = NSColor.black.cgColor
+            mask.cornerCurve = .continuous
+            mask.cornerRadius = card.cornerReference*TemplateCapsule.continuousCornerFactor
+            mask.bounds = CGRect(origin:.zero,size:card.artworkRect.size)
+            mask.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
+            let artworkContainer = CALayer(); artworkContainer.frame = bounds; artworkContainer.mask = mask
+            artworkContainer.addSublayer(previewLayer)
+            let captionLayer = configuredCaptionLayer(image:card.captionImage,rect:card.captionRect)
+            group.addSublayer(artworkContainer); group.addSublayer(captionLayer)
+
+            let startOpacity = entering ? Double(0) : Double(card.initialOpacity)
+            let startScale = entering ? CGFloat(0.94) : card.initialScale
+            if reduced {
+                queue(group,"opacity") { entering ? $0 : startOpacity*(1-$0) }
+            } else {
+                let offset = direction*24
+                queue(group,"transform") { p in
+                    let dx = entering ? offset*CGFloat(1-p) : offset*CGFloat(p)
+                    let s = entering ? (startScale+(1-startScale)*CGFloat(p)) : (startScale+(0.94-startScale)*CGFloat(p))
+                    return NSValue(caTransform3D:CATransform3DScale(CATransform3DMakeTranslation(dx,0,0),s,s,1))
+                }
+                queue(group,"opacity") { p in
+                    entering ? ShelfFolderMorph.fade(p,from:0.25,to:1.0)
+                             : startOpacity*(1-ShelfFolderMorph.fade(p,from:0.0,to:0.65))
+                }
+            }
+            rootLayer.addSublayer(group); ownedLayers.append(group)
+            activeCards.append(.init(id:card.id,size:card.size,cornerReference:card.cornerReference,
+                fromPreviewImage:card.previewImage,toPreviewImage:card.previewImage,
+                fromCaptionImage:card.captionImage,toCaptionImage:card.captionImage,
+                plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,
+                fromTileFrame:card.tileFrame,toTileFrame:card.tileFrame,fromArtworkRect:card.artworkRect,toArtworkRect:card.artworkRect,
+                fromCaptionRect:card.captionRect,toCaptionRect:card.captionRect,
+                initialOpacity:Float(startOpacity),initialScale:startScale,
+                artworkMask:mask,oldPreviewLayer:nil,newPreviewLayer:previewLayer,
+                oldCaptionLayer:nil,newCaptionLayer:captionLayer,groupLayer:group,exiting:!entering,directional:true))
+        }
+
+        // 2. Exiting cards (moved off displayed page)
+        for old in before.cards where afterMap[old.id] == nil {
+            let destPage = after.pageByID[old.id] ?? (after.page+1)
+            makeDirectionalCard(old,entering:false,direction:destPage >= after.page ? 1 : -1)
+        }
+
+        // 3. Entering cards (pulled onto displayed page)
+        for new in after.cards where beforeMap[new.id] == nil {
+            let srcPage = before.pageByID[new.id] ?? (before.page+1)
+            makeDirectionalCard(new,entering:true,direction:srcPage >= before.page ? 1 : -1)
+        }
+
+        start = CACurrentMediaTime()
+        for (layer,key,anim) in pendingAnimations {
+            anim.beginTime = layer.convertTime(start,from:nil)
+            layer.add(anim,forKey:"shelf-density-"+key)
+        }
+        CATransaction.commit()
+
+        let elapsed = max(0,CACurrentMediaTime()-start)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == activeGen else { return }
+            completion()
+        }
+        completionWork = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+max(0,activeDuration-elapsed),execute:work)
+    }
+
+    func teardown(restoring scroll: ShelfScrollView?) {
+        generation &+= 1
+        completionWork?.cancel(); completionWork = nil
+        let targetScroll = scroll ?? self.scroll
+        self.scroll = nil
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for layer in ownedLayers {
+            layer.removeAllAnimations()
+            layer.removeFromSuperlayer()
+        }
+        ownedLayers.removeAll()
+        activeCards.removeAll()
+        overlay.removeFromSuperview()
+        targetScroll?.layer?.opacity = 1
+        CATransaction.commit()
+    }
+}
