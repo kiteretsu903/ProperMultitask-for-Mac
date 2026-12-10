@@ -1,6 +1,16 @@
 import AppKit
 import Carbon
 
+enum ShelfShortcutMode: String, Codable, CaseIterable {
+    case custom, doubleTapRightCommand
+    var title: String {
+        switch self {
+        case .custom: return "Custom shortcut"
+        case .doubleTapRightCommand: return "Double-tap Right ⌘"
+        }
+    }
+}
+
 struct ShelfShortcut: Codable, Equatable {
     let keyCode: UInt32
     let modifiers: UInt64
@@ -42,6 +52,10 @@ extension Settings {
     var shelfShortcutEnabled: Bool {
         get { defaults.bool(forKey:"shelfShortcutEnabled") }
         set { defaults.set(newValue,forKey:"shelfShortcutEnabled"); changed?() }
+    }
+    var shelfShortcutMode: ShelfShortcutMode {
+        get { defaults.string(forKey:"shelfShortcutMode").flatMap(ShelfShortcutMode.init(rawValue:)) ?? .custom }
+        set { defaults.set(newValue.rawValue,forKey:"shelfShortcutMode"); changed?() }
     }
     @MainActor var shelfShortcut: ShelfShortcut? {
         get {

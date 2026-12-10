@@ -91,6 +91,7 @@ import TaskbarCore
     var previewDismissTimer: Timer?
     var previewOutsideSince: TimeInterval?
     private var previewWarmup: Task<Void,Never>?
+    private var fullSizeSeedTasks: [WindowIdentity:Task<Void,Never>] = [:]
     var hoverDisplayID: UInt32?
     var fullscreenDetector = FullscreenDetector()
     var fullscreenFollowup: DispatchWorkItem?
@@ -301,7 +302,7 @@ import TaskbarCore
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
-        else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,shortcut:settings.shelfShortcut) }
+        else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,mode:settings.shelfShortcutMode,shortcut:settings.shelfShortcut) }
     }
     private func toggleShelfFromShortcut() {
         toggleShelfFromOpeningInput(displayMode:.pointer)
@@ -442,6 +443,12 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
+                if self.settings.shelfShortcutEnabled && self.settings.shelfShortcutMode == .doubleTapRightCommand &&
+                    !self.globalShortcut.registered && self.globalShortcut.awaitingPermission &&
+                    !self.openingInputsStopped && !self.openingInputSuspended &&
+                    !self.shortcutRecording && AXIsProcessTrusted() {
+                    self.configureOpeningShortcut()
+                }
                 guard !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
@@ -1301,15 +1308,49 @@ import TaskbarCore
         preview.fullSizeHover = { [weak self] card,target,entered in
             guard let self else { return }
             if !entered { self.preview.fullSize.leave(target.identity); return }
+            let current = self.windows.first(where:{ $0.identity == target.identity }) ?? target
+            if current.focused && !current.minimized && !current.appHidden {
+                if !self.preview.fullSize.selectionHeld { self.preview.fullSize.cancel() }
+                if self.snapshots.protectionActive && self.snapshots.permitted {
+                    let id = current.identity
+                    let quality = self.settings.previewFullQuality
+                    let knownSize: CGSize? = current.frame.width > 1 && current.frame.height > 1 ? current.frame.size : nil
+                    if self.fullSizeSeedTasks[id] == nil,
+                       !self.snapshots.isFresh(id,quality:quality,fullSize:true,size:knownSize) {
+                        self.fullSizeSeedTasks[id] = Task { @MainActor [weak self] in
+                            defer { self?.fullSizeSeedTasks[id] = nil }
+                            guard let self, self.snapshots.protectionActive, self.snapshots.permitted else { return }
+                            let size: CGSize?
+                            if let knownSize {
+                                size = knownSize
+                            } else if let frame = await withCheckedContinuation({ continuation in
+                                self.service.frame(id) { continuation.resume(returning:$0) }
+                            }), frame.width > 1 && frame.height > 1 {
+                                size = frame.size
+                            } else {
+                                return
+                            }
+                            guard !Task.isCancelled, self.snapshots.protectionActive,
+                                  !self.snapshots.isFresh(id,quality:quality,fullSize:true,size:size) else { return }
+                            _ = await self.snapshots.capture(id,quality:quality,fullSize:true,size:size)
+                        }
+                    }
+                }
+                return
+            }
             if self.preview.fullSize.identity == target.identity { return }
             self.preview.fullSize.schedule(target,snapshots:self.snapshots,quality:self.settings.previewFullQuality,
                                            delay:self.settings.previewFullDelay/1000,
                                            hovered:{ [weak self,weak card] in
                 guard let self, let card else { return false }
-                return !self.shelf.occupied && !self.trackingMenu && self.preview.cards.contains(where:{ $0 === card }) &&
-                    card.pointerInside && self.windows.contains(where:{ $0.identity == target.identity })
+                guard !self.shelf.occupied && !self.trackingMenu && self.preview.cards.contains(where:{ $0 === card }) &&
+                    card.pointerInside,
+                    let current = self.windows.first(where:{ $0.identity == target.identity }),
+                    !(current.focused && !current.minimized && !current.appHidden) else { return false }
+                return true
             },resolve:{ [weak self] in
-                guard let self, var current = self.windows.first(where:{ $0.identity == target.identity }) else { return nil }
+                guard let self, var current = self.windows.first(where:{ $0.identity == target.identity }),
+                      !(current.focused && !current.minimized && !current.appHidden) else { return nil }
                 guard let frame = await withCheckedContinuation({ continuation in
                     self.service.frame(target.identity) { continuation.resume(returning:$0) }
                 }) else { return nil }
@@ -1335,7 +1376,10 @@ import TaskbarCore
                          return await self.service.canCreateWindow(w.identity)
                      },
                      choose: { [weak self] w in self?.activateFromPreview(w) },
-                     perform: { [weak self] w,action in Task { await self?.performPreviewAction(action,on: w) } })
+                     perform: { [weak self] w,action in
+                         self?.cancelPreviewHover()
+                         Task { await self?.performPreviewAction(action,on: w) }
+                     })
         schedulePreviewDismiss()
     }
     func performPreviewAction(_ action: PreviewAction, on window: TrackedWindow) async {

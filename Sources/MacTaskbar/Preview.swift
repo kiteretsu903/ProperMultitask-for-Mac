@@ -13,17 +13,6 @@ enum PreviewAction: CaseIterable, Hashable {
         case .newWindow: return "plus"
         }
     }
-    // Center the visible ink of the 9-point SF Symbols within the colored dots.
-    // SwiftUI uses downward-positive local Y. Glyph image boxes include
-    // different side and baseline padding.
-    var symbolOffset: NSPoint {
-        switch self {
-        case .quitApp: return NSPoint(x: 0.25,y: -0.25)
-        case .closeWindow: return NSPoint(x: 0.75,y: -0.75)
-        case .minimizeWindow: return NSPoint(x: 0.5,y: -0.25)
-        case .newWindow: return NSPoint(x: 0.5,y: -0.25)
-        }
-    }
     var color: NSColor {
         switch self {
         case .quitApp: return NSColor(srgbRed: 0.78,green: 0.18,blue: 0.90,alpha: 1)
@@ -134,16 +123,19 @@ enum PreviewAction: CaseIterable, Hashable {
     private func cancelMotion(_ panel: NSPanel) {
         motions.removeValue(forKey: panel.windowNumber)?.cancel()
     }
+    private func interruptMotion(_ panel: NSPanel) -> (frame: NSRect, alpha: CGFloat)? {
+        motions.removeValue(forKey: panel.windowNumber)?.interrupt()
+    }
     private func cancelRefreshTasks() {
         refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
         newWindowQueries.values.forEach { $0.cancel() }; newWindowQueries.removeAll()
     }
-    private func animate(_ panel: NSPanel, to frame: NSRect, alpha: CGFloat, duration: Double,
-                         opening: Bool, completion: @escaping () -> Void) {
+    private func animate(_ panel: NSPanel, to frame: NSRect, alpha: CGFloat, curve: PanelMotionCurve,
+                         from: (frame: NSRect, alpha: CGFloat)? = nil, content: NSView? = nil,
+                         completion: @escaping () -> Void) {
         cancelMotion(panel)
         let number = panel.windowNumber
-        let timing = opening ? CAMediaTimingFunction(controlPoints:1.0/3,1,2.0/3,1) : CAMediaTimingFunction(controlPoints:1.0/3,0,2.0/3,1.0/3)
-        motions[number] = PanelMotion(panel:panel,to:frame,alpha:alpha,duration:duration,timing:timing) { [weak self] in
+        motions[number] = PanelMotion(panel:panel,to:frame,alpha:alpha,curve:curve,from:from,content:content) { [weak self] in
             self?.motions[number] = nil; completion()
         }
     }
@@ -164,7 +156,8 @@ enum PreviewAction: CaseIterable, Hashable {
         old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
         retiring.append(old); isDismissing = true
-        animate(old,to: old.frame.offsetBy(dx: 0,dy: -8),alpha: 0,duration: 0.16,opening: false) { [weak self] in
+        animate(old,to: old.frame.offsetBy(dx: 0,dy: -8),alpha: 0,
+                curve: .timing(duration: 0.16,function: CAMediaTimingFunction(controlPoints:1.0/3,0,2.0/3,1.0/3))) { [weak self] in
             old.orderOut(nil)
             self?.retiring.removeAll { $0 === old }
             self?.isDismissing = !(self?.retiring.isEmpty ?? true)
@@ -258,9 +251,9 @@ enum PreviewAction: CaseIterable, Hashable {
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
-        applyStyle(style)
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
+            applyStyle(style)
             cancelRefreshTasks()
             for (window,card) in zip(windows,cards) {
                 card.updateWindowState(window)
@@ -270,11 +263,15 @@ enum PreviewAction: CaseIterable, Hashable {
             }
             return
         }
+        presentationStyle=style
+        fullSize.reset()
         guard !windows.isEmpty else { hide(); return }
         let existing = displayID == destinationID ? panel : nil
+        let interruptedPose: (frame: NSRect, alpha: CGFloat)?
         if let existing {
             cancelRefreshTasks()
-            cancelMotion(existing); generation = UUID(); cards.forEach { $0.retire() }; cards = []
+            interruptedPose = interruptMotion(existing) ?? (existing.frame,existing.alphaValue)
+            generation = UUID(); cards.forEach { $0.retire() }; cards = []
             isPresenting = false; isSwitching = false
         } else {
             // Separate monitors may have different scales or a gap between them.
@@ -283,6 +280,7 @@ enum PreviewAction: CaseIterable, Hashable {
             hide(animated: false)
             replayShow=replay
             if let service { observeProtection(service) }
+            interruptedPose = nil
         }
         let token = generation
         let layout = PreviewLayout(windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
@@ -304,6 +302,16 @@ enum PreviewAction: CaseIterable, Hashable {
             card.frame.origin = layout.frames[i].origin
             card.hoverChanged = { [weak self,weak card] entered in
                 guard let self, let card else { return }
+                if entered {
+                    guard card.active, card.actionsScreenRect?.contains(NSEvent.mouseLocation) != true else {
+                        if self.fullHoverCard === card { self.fullHoverCard = nil }
+                        self.fullSizeHover?(card,window,false)
+                        return
+                    }
+                    self.fullHoverCard = card
+                } else if self.fullHoverCard === card {
+                    self.fullHoverCard = nil
+                }
                 self.fullSizeHover?(card,window,entered)
             }
             card.pressBegan = { [weak self] in self?.fullSize.holdForSelection(window.identity) }
@@ -312,31 +320,44 @@ enum PreviewAction: CaseIterable, Hashable {
                 choose(window)
                 self?.hide(preservingActivation:window.identity)
             }
-            card.perform = { [weak self] action in self?.hide(); perform(window,action) }
+            card.perform = { [weak self,weak card] action in
+                guard let self else { return }
+                card?.retire()
+                self.fullHoverCard = nil
+                self.fullSize.reset(animated: false)
+                self.hide(animated: false)
+                perform(window,action)
+            }
             cards.append(card)
             card.thumbnail = initialImages[window.identity] ?? snapshots.cached(window.identity)
             refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
         }
         let documentSize = CGSize(width:width-2*CGFloat(PreviewLayout.chromeInset),height:layout.size.height-2*CGFloat(PreviewLayout.chromeInset))
-        let chrome = PreviewChrome(frame:NSRect(origin:.zero,size:p.frame.size),style:style,cards:cards,documentSize:documentSize)
-        chrome.identifier = NSUserInterfaceItemIdentifier("preview-content"); p.contentView = chrome
-        chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded()
+        let chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
+        chrome.identifier = NSUserInterfaceItemIdentifier("preview-content")
         panel = p; displayID = destinationID
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            p.contentView = chrome
             p.setFrame(finalFrame,display: true); p.alphaValue = 1
             chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return
         }
         if existing != nil {
-            isSwitching = true; p.orderFrontRegardless()
-            animate(p,to: finalFrame,alpha: 1,duration: 0.12,opening: true) { [weak self] in
+            isSwitching = true
+            animate(p,to: finalFrame,alpha: 1,
+                    curve: .spring(perceptualDuration: 0.19,bounce: 0.04,fadeDuration: 0.18),
+                    from: interruptedPose,content: chrome) { [weak self] in
                 if self?.generation == token { self?.isSwitching = false }
             }
+            p.orderFrontRegardless()
             return
         }
+        p.contentView = chrome
+        chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded()
         p.alphaValue = 0; p.setFrame(finalFrame.offsetBy(dx: 0,dy: -10),display: false)
         p.orderFrontRegardless(); isPresenting = true
-        animate(p,to: finalFrame,alpha: 1,duration: 0.22,opening: true) { [weak self] in
+        animate(p,to: finalFrame,alpha: 1,
+                curve: .timing(duration: 0.22,function: CAMediaTimingFunction(controlPoints:1.0/3,1,2.0/3,1))) { [weak self] in
             if self?.generation == token { self?.isPresenting = false }
         }
     }

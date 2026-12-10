@@ -171,7 +171,7 @@ struct ShelfCategoryManagerData {
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
             rectangleSummary,status,runningSummary,controller?.loginLaunch.status ?? "",
             "\(controller?.displays.count ?? 0)|\(controller?.panels.count ?? 0)",
-            "\(s.shelfShortcutEnabled)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
+            "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller?.globalGesture.status ?? "")"
         ]
         let next = values.joined(separator:"\n")
@@ -420,14 +420,18 @@ struct ShelfCategoryManagerData {
         Group {
             Section("Open App Panel") {
                 toggle("Global keyboard shortcut",\Settings.shelfShortcutEnabled,id:"shelf-shortcut-enabled")
-                HStack {
-                    Text("Shortcut"); Spacer()
-                    ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0; model.refresh() },
-                                          recordingChanged:{ model.controller?.recordOpeningShortcut($0) })
-                        .frame(width:170,height:28)
-                    Button("Reset to F4") { settings.shelfShortcut = nil; model.refresh() }
-                        .accessibilityIdentifier("shelf-shortcut-default")
-
+                Picker("Mode",selection:model.binding(\Settings.shelfShortcutMode)) {
+                    ForEach(ShelfShortcutMode.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.disabled(!settings.shelfShortcutEnabled).accessibilityIdentifier("shelf-shortcut-mode")
+                if settings.shelfShortcutMode == .custom {
+                    HStack {
+                        Text("Shortcut"); Spacer()
+                        ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0; model.refresh() },
+                                              recordingChanged:{ model.controller?.recordOpeningShortcut($0) })
+                            .frame(width:170,height:28)
+                        Button("Reset to F4") { settings.shelfShortcut = nil; model.refresh() }
+                            .accessibilityIdentifier("shelf-shortcut-default")
+                    }.disabled(!settings.shelfShortcutEnabled)
                 }
                 note(model.controller?.globalShortcut.status ?? "Off")
                     .accessibilityIdentifier("shelf-shortcut-status")
@@ -437,8 +441,12 @@ struct ShelfCategoryManagerData {
                         model.refresh()
                     }.accessibilityIdentifier("shelf-shortcut-retry")
                 }
-                note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling or quitting restores it.")
-                note("Record a keyboard shortcut or a standard function key such as F4. If the key performs a system action, use Fn/Globe to send the function key.")
+                if settings.shelfShortcutMode == .custom {
+                    note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling, switching modes, or quitting restores it.")
+                    note("Record a keyboard shortcut or a standard function key such as F4. If the key performs a system action, use Fn/Globe to send the function key.")
+                } else {
+                    note("Opens on the pointer’s display, ready to search. Double-tap Right ⌘ again to close. Left ⌘ and ⌘ shortcuts still work normally, and Launchpad shortcuts remain untouched.")
+                }
             }
             Section("Trackpad gesture") {
                 toggle("Four-finger pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")

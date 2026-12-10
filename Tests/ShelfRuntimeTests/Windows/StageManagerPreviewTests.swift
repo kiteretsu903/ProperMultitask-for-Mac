@@ -13,30 +13,43 @@ import XCTest
         c.setFillColor(CGColor(gray:0,alpha:alpha)); c.fill(CGRect(x:0,y:0,width:256*coverage,height:256))
         return NSImage(cgImage:try XCTUnwrap(c.makeImage()),size:CGSize(width:800,height:600))
     }
-    func testActivationInheritsOnlyVerifiedNormalPixels() async throws {
+    func testStageManagerGatingSkipsGeometryChecksWhenDisabledAndProtectsVerifiedWhenEnabled() async throws {
         for fullSize in [false,true] {
-            for verification in ["disabled","missing-before","missing-after","verified"] {
+            for scenario in ["disabled","compressed","missing-before","missing-after","verified"] {
                 let good = try image()
-                var enabled = false, reads = 0, captures = 0
+                var enabled = scenario != "disabled", reads = 0, captures = 0
                 let service = SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{ true },
                     serverSize:{ _ in
                         reads += 1
-                        if verification == "missing-before" || (verification == "missing-after" && reads == 2) { return nil }
+                        if scenario == "missing-before" || (scenario == "missing-after" && reads == 2) { return nil }
+                        if scenario == "compressed" { return CGSize(width:240,height:180) }
                         return CGSize(width:800,height:600)
                     },stageManagerEnabled:{ enabled })
-                service.stageManagerProtection = verification != "disabled"
+                service.stageManagerProtection = true
                 service.updateWindowStates([tracked()])
-                let ordinary = await service.capture(identity,fresh:true,fullSize:fullSize)
-                XCTAssertTrue(ordinary === good,"Ordinary display remains usable: \(verification)")
-                if verification == "disabled" { XCTAssertEqual(reads,0) }
-                enabled = true; service.stageManagerProtection = true; service.beginPreviewSession()
-                if verification == "verified" {
+                let result = await service.capture(identity,fresh:true,fullSize:fullSize)
+
+                if scenario == "disabled" {
+                    XCTAssertEqual(reads,0,"Stage Manager disabled must execute zero readServerSize checks")
+                    XCTAssertTrue(result === good)
+                    XCTAssertEqual(service.protectedPreviewCount,0)
+                    XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
+                    // Unverified captures taken while Stage Manager was off are not inherited on enable.
+                    enabled = true; service.beginPreviewSession()
+                    XCTAssertEqual(service.cacheEntryCount,0)
+                    XCTAssertEqual(service.protectedPreviewCount,0)
+                } else if scenario == "verified" {
+                    XCTAssertEqual(reads,2)
+                    XCTAssertTrue(result === good)
                     XCTAssertTrue(service.cached(identity,fullSize:fullSize) === good)
                     XCTAssertEqual(service.protectedPreviewCount,1)
-                    XCTAssertEqual(captures,1,"Verified pixels are inherited without refocusing or recapture")
+                    XCTAssertEqual(captures,1)
+                    XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
                 } else {
-                    XCTAssertEqual(service.cacheEntryCount,0,verification)
-                    XCTAssertEqual(service.protectedPreviewCount,0,verification)
+                    XCTAssertNil(result,scenario)
+                    XCTAssertEqual(service.cacheEntryCount,0,scenario)
+                    XCTAssertEqual(service.protectedPreviewCount,0,scenario)
+                    XCTAssertEqual(service.placeholder(identity),"Bring this window to the front once",scenario)
                 }
             }
         }

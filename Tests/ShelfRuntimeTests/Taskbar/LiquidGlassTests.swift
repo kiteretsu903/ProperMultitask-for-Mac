@@ -116,7 +116,7 @@ import TaskbarCore
         }
     }
 
-    func testFolderDragOmitsOpticsImmediatelyAndRestoresWithoutFade() throws {
+    func testFolderDragOmitsOpticsImmediatelyAndRestoresWithoutFade() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
@@ -186,7 +186,37 @@ import TaskbarCore
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertNil(carrier.superview)
 
-        // Regular apps and Normal-mode folders stay on the bitmap liftLayer path.
+        // Settling a projected Liquid Glass folder back onto its grid cell preserves resting shadow continuity and tears down synchronously.
+        let projectedFolder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.nine)
+        canvas.project([projectedFolder],scope:nil,title:"",searching:false,selection:nil)
+        canvas.layoutSubtreeIfNeeded()
+        let glassTile = try XCTUnwrap(canvas.content.tile(at:0))
+        canvas.dragValid = { id, _ in id == projectedFolder.id }
+        let glassSource = canvas.nativeDragSource(id:projectedFolder.id,nonce:UUID())
+        canvas.dragGrabOffset = NSPoint(x:glassTile.artworkFrame.midX,y:glassTile.artworkFrame.midY)
+        canvas.startLift(tile:glassTile,point:NSPoint(x:220,y:180))
+        let settleCarrier = try XCTUnwrap(canvas.glassLiftView)
+        canvas.moveLift(to:NSPoint(x:320,y:240))
+        glassSource.finished()
+        XCTAssertTrue(canvas.glassLiftView === settleCarrier)
+        XCTAssertTrue(settleCarrier.restingShadowState.value.visible)
+        XCTAssertTrue(settleCarrier.restingShadowState.value.tileLarge)
+        XCTAssertFalse(settleCarrier.restingShadowHost.isHidden)
+        XCTAssertEqual(settleCarrier.restingShadowHost.alphaValue,1,accuracy:0.001)
+        XCTAssertEqual(settleCarrier.restingShadowHost.frame.minX,-ShelfGlassLiftView.shadowInset,accuracy:0.5)
+        if !ShelfInteractionMotion.reduced {
+            XCTAssertNotNil(settleCarrier.restingShadowHost.layer?.animation(forKey:"shelf-opacity"))
+        }
+        for _ in 0..<50 where canvas.glassLiftView != nil {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        XCTAssertNil(canvas.glassLiftView)
+        XCTAssertNil(settleCarrier.superview)
+        XCTAssertNil(canvas.dragLiftID)
+        XCTAssertEqual(glassTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
+        XCTAssertNotNil(ShelfOpticalGeometry.plate(state:glassTile.visual.state,motion:glassTile.visual.motion,origin:.zero,viewport:nil,time:CACurrentMediaTime()))
+
+        // Regular apps and Normal-mode folders stay on the bitmap liftLayer path, with Normal folder settle preserving resting shadow.
         let appTile = ShelfTile(frame:NSRect(x:120,y:0,width:100,height:120))
         appTile.configure(.init(id:"app:test",name:"App",detail:"",folder:false,available:true),canvas:canvas)
         canvas.content.addSubview(appTile)
@@ -196,11 +226,29 @@ import TaskbarCore
         canvas.finishLiftImmediately()
 
         canvas.style(.init(renderingMode:.normal))
-        tile.configure(.init(id:"folder:test",name:"Tools",detail:"",folder:true,available:true),canvas:canvas)
-        canvas.startLift(tile:tile,point:NSPoint(x:200,y:160))
+        canvas.project([projectedFolder],scope:nil,title:"",searching:false,selection:nil)
+        canvas.layoutSubtreeIfNeeded()
+        let normalTile = try XCTUnwrap(canvas.content.tile(at:0))
+        let normalSource = canvas.nativeDragSource(id:projectedFolder.id,nonce:UUID())
+        canvas.dragGrabOffset = NSPoint(x:normalTile.artworkFrame.midX,y:normalTile.artworkFrame.midY)
+        canvas.startLift(tile:normalTile,point:NSPoint(x:200,y:160))
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
-        canvas.finishLiftImmediately()
+        normalSource.finished()
+        XCTAssertTrue(canvas.liftRestingShadowLayer.superlayer === canvas.liftLayer)
+        XCTAssertEqual(canvas.liftRestingShadowLayer.opacity,
+                       ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:true),accuracy:0.001)
+        XCTAssertGreaterThan(canvas.liftRestingShadowLayer.opacity,0)
+        if !ShelfInteractionMotion.reduced {
+            XCTAssertNotNil(canvas.liftRestingShadowLayer.animation(forKey:"shelf-opacity"))
+        }
+        for _ in 0..<50 where canvas.liftLayer.superlayer != nil {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        XCTAssertNil(canvas.liftLayer.superlayer)
+        XCTAssertNil(canvas.liftRestingShadowLayer.superlayer)
+        XCTAssertNil(canvas.dragLiftID)
+        XCTAssertEqual(normalTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
     }
 
     func testHeaderControlsShareHeightAndOnlyGlassShowsOuterShadows() throws {

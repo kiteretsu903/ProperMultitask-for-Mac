@@ -67,9 +67,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var loaded = false
     private var loadError: String?
     private var saveError: String?
-    private var launchError: String?
-    private var removalDialog: AppDialog?
-    private var removalConfirmation: AppDialogController?
+    private var activeDialog: AppDialog?
+    private var activeDialogController: AppDialogController?
+    private var pendingSaveFailurePrompt = false
+    private var pendingLoadFailurePrompt = false
+    private var pendingCategoryFailurePrompt: String?
+    private var pendingCategoryFailureIsReconcile = false
+    private var lastPresentedReconcileError: String?
+    private var suppressingPromptDrain = false
     private var removingApp = false
     private let requiresSpaceSwitch: (URL) -> Bool
     private let applicationLauncher: (URL, @escaping @MainActor (Error?) -> Void) -> Void
@@ -288,6 +293,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let saved = await writer.load()
                 guard intent.generation == generation, intent.lifecycle == .running else { return }
                 layout = saved.layout; loadError = saved.error; loaded = true
+                if loadError != nil {
+                    pendingLoadFailurePrompt = true
+                    drainPendingFailurePrompts()
+                }
             }
             let cached = await index.cached()
             guard intent.generation == generation, intent.lifecycle == .running else { return }
@@ -466,6 +475,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot) {
         guard snapshot.revision >= categorySnapshot.revision else { return }
         categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
+        if snapshot.loadError == nil { pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false }
         cachedSections = nil; invalidateBrowseSceneCache()
         canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
         notifyCategoriesChanged()
@@ -493,7 +503,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let previous = categorySnapshot
         let records = ShelfLibrary.categoryApplications(catalogue)
         let order = browsePreferences.categoryOrder, placement = browsePreferences.categoryPlacement
-        categoryBusy = true; categoryError = nil
+        let isReconcile: Bool
+        if case .reconcile = command { isReconcile = true } else { isReconcile = false; lastPresentedReconcileError = nil }
+        categoryBusy = true; categoryError = nil; pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false
         if let optimistic {
             categorySnapshot = .init(state:optimistic,revision:previous.revision,loadError:nil)
             librarySnapshot = nil; invalidateBrowseSceneCache()
@@ -504,7 +516,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             defer {
                 categoryBusy = false
                 canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
-                notifyCategoriesChanged(); flushDeferredPresentation(); updateError()
+                notifyCategoriesChanged(); flushDeferredPresentation()
             }
             do {
                 var currentRecords = records
@@ -517,11 +529,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     currentRecords = ShelfLibrary.categoryApplications(fresh)
                 }
                 let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
+                lastPresentedReconcileError = nil
                 acceptCategorySnapshot(result)
                 return true
             } catch {
                 if optimistic != nil { acceptCategorySnapshot(previous) }
-                categoryError = "Groups were not saved. Your previous grouping was kept. \(error.localizedDescription)"
+                let message = "Groups were not saved. Your previous grouping was kept. \(error.localizedDescription)"
+                categoryError = message
+                if (intent.wantsVisible || occupied), (!isReconcile || message != lastPresentedReconcileError) {
+                    pendingCategoryFailurePrompt = message
+                    pendingCategoryFailureIsReconcile = isReconcile
+                }
                 if occupied, intent.drag == nil { project() }
                 return false
             }
@@ -530,6 +548,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func retryCategoryLoad() async {
         guard !categoryBusy else { return }
+        lastPresentedReconcileError = nil
         let snapshot = await categoryStore.load(retry:true)
         categoryLoaded = true; acceptCategorySnapshot(snapshot)
         if categoryControlsReady { _ = await changeCategories(.reconcile) }
@@ -545,7 +564,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     func switchBrowseMode(_ mode:ShelfBrowseMode) {
-        guard mode != browsePreferences.mode, intent.drag == nil, removalDialog == nil, !removingApp, canvas?.composing != true else { return }
+        guard mode != browsePreferences.mode, intent.drag == nil, activeDialog == nil, !removingApp, canvas?.composing != true else { return }
         canvas?.cancelCategoryDensityMotion()
         cancelBrowseGesture()
         let prepared = canvas?.canAdoptBrowseScene == true ? buildBrowseScene(for:mode,entryFrom:nil) : nil
@@ -1050,7 +1069,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if !wasOccupied && !reuseGestureWindow { retireHiddenPresentationWindow() }
                 makePanel()
             }
-            canvas?.search.text = ""; canvas?.cancelContentMotion(); launchError = nil; wheelInput = ShelfWheelInput()
+            canvas?.search.text = ""; canvas?.cancelContentMotion(); wheelInput = ShelfWheelInput()
             measureGesturePreparation("presence") { publishPresence() }
             let destination = Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment)
             let prepareLayout = !wasOccupied || !sameDisplay || destination != revealFrame
@@ -1296,11 +1315,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.renameEvent = { [weak self] event in self?.recordEvent("rename",details: ["phase":event]) }
         c.renameFolder = { [weak self] in
             guard let self, self.browsePreferences.mode == .custom, let id = self.intent.folder, let folder = self.browsing(mode:self.browsePreferences.mode).folders[id],
-                  self.loaded, self.loadError == nil, self.saveError == nil else { return }
+                  self.loaded else { return }
+            if let loadError = self.loadError { self.presentLoadFailure(loadError); return }
+            if let saveError = self.saveError { self.presentSaveFailure(saveError); return }
             self.renameID = id; self.canvas?.beginRename(folder.name)
         }
         c.renameCommit = { [weak self] name in guard let self, let id = self.renameID else { return }; self.renameID = nil; self.change(.rename(id,name)) }
-        c.retryAction = { [weak self] in self?.retrySave() }
         c.geometryChanged = { [weak self] in
             guard let self else { return }
             self.invalidateBrowseSceneCache()
@@ -1338,7 +1358,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.browseTransition.cancel()
         canvas?.setEditingApps(false)
         canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
-        removalConfirmation?.cancel()
+        suppressingPromptDrain = true
+        activeDialogController?.cancel()
+        suppressingPromptDrain = false
         canvas?.cancelRename(); renameID = nil
         queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
@@ -1666,6 +1688,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if gestureWarmupEnabled && !hiddenGesturePrepared { prepareGesturePresentation() }
     }
     private func installVisibleSession() {
+        if !preparingGesture, intent.wantsVisible, saveError != nil {
+            pendingSaveFailurePrompt = true
+        }
         guard localMonitor == nil else { return }
         let mask: NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
@@ -1740,10 +1765,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func outsideClick(_ event: NSEvent, source: String) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":opener.contains(point),"overShelf":panel?.frame.contains(point) == true])
-        guard removalDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
+        guard activeDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
     private func endVisibleSession() {
+        pendingSaveFailurePrompt = false
+        pendingCategoryFailurePrompt = nil
+        pendingCategoryFailureIsReconcile = false
+        suppressingPromptDrain = true
+        activeDialogController?.cancel()
+        suppressingPromptDrain = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
@@ -1800,7 +1831,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else if canvas.verticalList && abs(canvas.listScrollY-restoreY) > 0.5 {
             canvas.restoreListScroll(restoreY)
         }
-        deliverArtwork(); updateError()
+        deliverArtwork()
         scheduleAdjacentBrowseWarming()
     }
     private func deliverArtwork() {
@@ -1863,6 +1894,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let keys = deferredArtwork; deferredArtwork.removeAll(keepingCapacity:true)
         if !keys.isEmpty { applyPreparedArtwork(keys) }
         if intent.wantsVisible { scheduleAdjacentBrowseWarming() }
+        drainPendingFailurePrompts()
     }
     private func refreshArtwork(at index: Int, scale: CGFloat, updates: inout [Int:[CGImage]]) {
         guard contentProjection.items.indices.contains(index), contentProjection.artworkIDs.indices.contains(index) else { return }
@@ -1910,7 +1942,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
         intent.folder == nil && canvas.canAdoptBrowseScene && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
         !alphabetPresented && !canvas.editingApps && !canvas.letterIndex.scrubbing &&
-        removalDialog == nil && !removingApp && !canvas.contentMotionActive && !presentationAnimating
+        activeDialog == nil && !removingApp && !canvas.contentMotionActive && !presentationAnimating
     }
     private func requestBrowseSceneArtwork(_ scene: ShelfBrowseScene) {
         let scale = panel?.backingScaleFactor ?? 2
@@ -2042,7 +2074,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func navigateOrStepBrowse(by step: Int) {
         guard intent.wantsVisible, let canvas, step != 0,
-              intent.drag == nil, removalDialog == nil, !removingApp, !canvas.composing else { return }
+              intent.drag == nil, activeDialog == nil, !removingApp, !canvas.composing else { return }
         if canvas.browseTransition.active {
             guard !canvas.browseTransition.previewing else { return }
             canvas.browseTransition.cancel()
@@ -2271,7 +2303,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let id = canvas.selected { activate(id) }
     }
     private func activate(_ id: String) {
-        guard removalDialog == nil else { return }
+        guard activeDialog == nil else { return }
         guard intent.wantsVisible, canvas?.bodyInputBlocked != true, canvas?.search.text == intent.query else { return }
         canvas?.cancelCategoryDensityMotion()
         if browsePreferences.mode == .list, intent.query.isEmpty {
@@ -2347,7 +2379,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let categoryCard = browsePreferences.mode == .categories && intent.folder == nil && browsing(mode:browsePreferences.mode).folders[id] != nil
         let categoryMember = browsePreferences.mode == .categories && customCategories && apps[id] != nil && categoryControlsReady
         if browsePreferences.mode == .categories && customCategories && !categoryControlsReady { return nil }
-        guard browsePreferences.mode == .custom || categoryCard || categoryMember, !hiddenApplications.contains(id), loaded, loadError == nil, saveError == nil, intent.query.isEmpty, dragID == nil, browsing(mode:browsePreferences.mode).root.contains(id) || browsing(mode:browsePreferences.mode).parent(of:id) != nil else { return nil }
+        guard browsePreferences.mode == .custom || categoryCard || categoryMember, !hiddenApplications.contains(id), loaded, intent.query.isEmpty, dragID == nil, browsing(mode:browsePreferences.mode).root.contains(id) || browsing(mode:browsePreferences.mode).parent(of:id) != nil else { return nil }
+        if let loadError { presentLoadFailure(loadError); return nil }
+        if let saveError { presentSaveFailure(saveError); return nil }
         interruptPagePlayback()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
@@ -2361,7 +2395,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
         let positions: [String:ShelfGrid.Position]
         do { positions = try tree.includingHiddenPositions(inputPositions,hiding:hiddenApplications,columns:columns,rows:rows) }
-        catch { categoryError = error.localizedDescription; updateError(); return false }
+        catch { categoryError = error.localizedDescription; return false }
         let footprints = tree.root.map { tree.folders[$0]?.size.footprint ?? .unit }
         guard Set(positions.keys) == Set(tree.root),
               footprints.allSatisfy({ $0.fits(columns:columns,rows:rows) }) else { return false }
@@ -2379,7 +2413,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     _ = try custom.apply(.reorderGroups(ordered),installed:ShelfLibrary.categoryApplications(catalogue))
                     next.custom = custom
                     return beginCategoryCommand(.edit(.reorderGroups(ordered)),optimistic:next) != nil
-                } catch { categoryError = error.localizedDescription; updateError(); return false }
+                } catch { categoryError = error.localizedDescription; return false }
             }
             browsePreferences.categoryOrder = ordered
             browsePreferences.categoryPlacement = nil
@@ -2395,7 +2429,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 _ = try custom.apply(.place(placement),installed:ShelfLibrary.categoryApplications(catalogue))
                 next.custom = custom
                 return beginCategoryCommand(.edit(.place(placement)),optimistic:next) != nil
-            } catch { categoryError = error.localizedDescription; updateError(); return false }
+            } catch { categoryError = error.localizedDescription; return false }
         }
         browsePreferences.categoryOrder = ordered
         browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
@@ -2436,7 +2470,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 var optimistic = categorySnapshot.state; optimistic.custom = custom
                 let accepted = beginCategoryCommand(.edit(action),optimistic:optimistic) != nil
                 if accepted { dragCommitted = true }; return accepted
-            } catch { categoryError = error.localizedDescription; updateError(); return false }
+            } catch { categoryError = error.localizedDescription; return false }
         }
         let tree = browsing(mode:browsePreferences.mode), action: ShelfArrangement.Change
         if let target, tree.folders[target] != nil { action = .move(id,folder: target,index: tree.folders[target]!.apps.count) }
@@ -2496,7 +2530,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Finish the AppKit drag before replacing/recycling its source views.
             if intent.drag == nil { project() }
             return true
-        } catch { launchError = error.localizedDescription; updateError(); return false }
+        } catch { return false }
     }
     private func enqueueSave(_ snapshot: ShelfArrangement, sequence: UInt64) {
         let previous = saveTail, acceptedAt = ProcessInfo.processInfo.systemUptime
@@ -2512,21 +2546,99 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } catch {
                 self.saveError = "Arrangement not saved: \(error.localizedDescription)"
                 self.recordEvent("saveFailed",details: ["sequence":sequence])
+                if self.intent.wantsVisible {
+                    self.pendingSaveFailurePrompt = true
+                    self.drainPendingFailurePrompts()
+                }
             }
-            self.updateError()
         }
-        updateError()
     }
     func retrySave() {
-        guard saveError != nil else { return }; saveError = nil; enqueueSave(layout,sequence: sequence)
+        guard saveError != nil else { return }; saveError = nil; pendingSaveFailurePrompt = false; enqueueSave(layout,sequence: sequence)
     }
-    private func updateError() { canvas?.showError(loadError ?? saveError ?? categoryError ?? launchError ?? (sequence > durable ? "Saving arrangement…" : nil),retryable: saveError != nil) }
+    private func drainPendingFailurePrompts() {
+        guard !suppressingPromptDrain, activeDialog == nil, intent.wantsVisible, !presentationAnimating, !authorizingRemoval, !removingApp else { return }
+        if pendingSaveFailurePrompt, let saveError {
+            presentSaveFailure(saveError)
+        } else if pendingLoadFailurePrompt, let loadError {
+            presentLoadFailure(loadError)
+        } else if let categoryMessage = pendingCategoryFailurePrompt {
+            presentCategoryFailure(categoryMessage)
+        }
+    }
+    @discardableResult
+    private func presentDialog(_ dialog: AppDialog, completion: @escaping (AppDialogResponse) -> Void = { _ in }) -> Bool {
+        guard !suppressingPromptDrain, let panel, intent.wantsVisible, activeDialog == nil, !authorizingRemoval else { return false }
+        activeDialog = dialog
+        let controller = AppDialogController(dialog:dialog,parent:panel) { [weak self] response in
+            guard let self else { return }
+            self.activeDialog = nil; self.activeDialogController = nil; self.canvas?.setModalDimmed(false)
+            completion(response)
+            self.drainPendingFailurePrompts()
+        }
+        activeDialogController = controller; canvas?.setModalDimmed(true)
+        controller.present()
+        return true
+    }
+    private func presentSaveFailure(_ message: String) {
+        let dialog = AppDialog(
+            title:"Arrangement not saved",
+            message:"\(message)\n\nChanges cannot be saved until saving succeeds. Choose Retry to try again.",
+            actions:[.init(id:0,title:"Retry"),.init(id:1,title:"Cancel",cancel:true)]
+        )
+        if presentDialog(dialog,completion:{ [weak self] response in
+            if response == .action(0) { self?.retrySave() }
+        }) {
+            pendingSaveFailurePrompt = false
+        }
+    }
+    private func presentLoadFailure(_ message: String) {
+        let dialog = AppDialog(
+            title:"Could not load App Panel arrangement",
+            message:"\(message)\n\nArrangement editing and app removal are disabled to protect your saved layout file.",
+            actions:[.init(id:0,title:"OK",cancel:true)]
+        )
+        if presentDialog(dialog) {
+            pendingLoadFailurePrompt = false
+        }
+    }
+    private func presentCategoryFailure(_ message: String) {
+        let dialog = AppDialog(
+            title:"Categories could not be updated",
+            message:message,
+            actions:[.init(id:0,title:"OK",cancel:true)]
+        )
+        if presentDialog(dialog) {
+            pendingCategoryFailurePrompt = nil
+            if pendingCategoryFailureIsReconcile {
+                lastPresentedReconcileError = message
+                pendingCategoryFailureIsReconcile = false
+            }
+        }
+    }
+    private func presentRemovalFailure(name: String, url: URL, error: Error) {
+        let dialog = AppDialog(
+            title:"Could not remove “\(name)”",
+            message:error.localizedDescription,
+            icon:NSWorkspace.shared.icon(forFile:url.path),
+            details:url.path,
+            actions:[.init(id:0,title:"OK",cancel:true)]
+        )
+        presentDialog(dialog)
+    }
     private func confirmRemoval(_ id: String) {
-        guard !removingApp, removalDialog == nil, intent.wantsVisible, loaded, loadError == nil, saveError == nil,
-              intent.drag == nil, let app = apps[id], let panel else { return }
+        guard !removingApp, activeDialog == nil, intent.wantsVisible, loaded,
+              intent.drag == nil, let app = apps[id], panel != nil else { return }
+        if let loadError { presentLoadFailure(loadError); return }
+        if let saveError { presentSaveFailure(saveError); return }
         let target: ShelfRemovalTarget
         do { target = try ShelfRemovalTarget(url: app.url) }
-        catch { launchError = error.localizedDescription; updateError(); return }
+        catch {
+            ShelfRemovalFailure.record(error)
+            presentRemovalFailure(name:app.name,url:app.url,error:error)
+            requestScan()
+            return
+        }
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
         }
@@ -2535,15 +2647,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             icon:NSWorkspace.shared.icon(forFile:target.url.path),
             details:target.url.path + (app.alternatives.isEmpty ? "" : "\nOther installed copies will be kept."),
             actions:[.init(id:0,title:"Move to Trash",destructive:true),.init(id:1,title:"Cancel",cancel:true)])
-        removalDialog = dialog
-        let finish: (AppDialogResponse) -> Void = { [weak self] response in
-            guard let self else { return }
-            self.removalDialog = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
-            guard response == .action(0) else { return }
+        presentDialog(dialog) { [weak self] response in
+            guard let self, response == .action(0) else { return }
             self.removingApp = true
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.removingApp = false }
+                var removalError: Error?
                 do {
                     try target.validate()
                     for process in running where !process.isTerminated {
@@ -2557,30 +2666,28 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                         $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
                     }) else { throw ShelfRemovalError("The app is still running. Finish saving or quit it, then try again.") }
                     try await target.recycle()
-                    self.launchError = nil
                     self.requestScan()
                 } catch {
                     ShelfRemovalFailure.record(error)
-                    self.launchError = "Could not remove \(app.name): \(error.localizedDescription)"
-                    if ShelfRemovalFailure.needsPermission(error) {
-                        self.presentRemovalPermission(name:app.name,target:target,error:error)
-                    }
+                    removalError = error
                 }
-                self.updateError()
+                self.removingApp = false
+                if let removalError {
+                    if ShelfRemovalFailure.needsPermission(removalError) {
+                        self.presentRemovalPermission(name:app.name,target:target,error:removalError)
+                    } else {
+                        self.presentRemovalFailure(name:app.name,url:target.url,error:removalError)
+                    }
+                } else {
+                    self.drainPendingFailurePrompts()
+                }
             }
         }
-        let confirmation = AppDialogController(dialog:dialog,parent:panel,completion:finish)
-        removalConfirmation = confirmation; canvas?.setModalDimmed(true)
-        confirmation.present()
     }
     private func presentRemovalPermission(name: String, target: ShelfRemovalTarget, error: Error) {
-        guard let panel, intent.wantsVisible, removalDialog == nil else { return }
         let dialog = ShelfRemovalFailure.dialog(name:name,target:target,error:error)
-        removalDialog = dialog
-        let confirmation = AppDialogController(dialog:dialog,parent:panel) { [weak self] response in
-            guard let self else { return }
-            self.removalDialog = nil; self.removalConfirmation = nil; self.canvas?.setModalDimmed(false)
-            guard case .action(let id) = response else { return }
+        presentDialog(dialog) { [weak self] response in
+            guard let self, case .action(let id) = response else { return }
             switch ShelfRemovalRecoveryAction(rawValue:id) {
             case .authorize:
                 self.authorizeRemoval(name:name,target:target)
@@ -2590,40 +2697,43 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     try target.validate()
                     self.dismiss(.outsideInteraction)
                     NSWorkspace.shared.activateFileViewerSelecting([target.url])
-                } catch { self.launchError = error.localizedDescription; self.updateError() }
+                } catch {
+                    ShelfRemovalFailure.record(error)
+                    self.presentRemovalFailure(name:name,url:target.url,error:error)
+                }
             case .appManagement:
                 self.dismiss(.settings)
                 NSWorkspace.shared.open(ShelfRemovalFailure.appManagementURL)
             default: break
             }
         }
-        removalConfirmation = confirmation; canvas?.setModalDimmed(true)
-        confirmation.present()
     }
     private var authorizingRemoval = false
     private func authorizeRemoval(name: String, target: ShelfRemovalTarget) {
         guard !removingApp, !authorizingRemoval else { return }
         removingApp = true; authorizingRemoval = true; canvas?.setModalDimmed(true)
-        launchError = "Waiting for administrator validation…"; updateError()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer {
-                self.removingApp = false; self.authorizingRemoval = false
-                self.canvas?.setModalDimmed(false); self.updateError()
-                if self.intent.wantsVisible { NSApp.activate(ignoringOtherApps:true); self.panel?.makeKey() }
-            }
+            var failure: Error?
             do {
                 try target.validate()
                 guard !NSWorkspace.shared.runningApplications.contains(where: {
                     $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
                 }) else { throw ShelfRemovalError("The app is running again. Quit it and try removing it again.") }
                 try await ShelfAuthorizedTrash.recycle(target)
-                self.launchError = nil; self.requestScan()
+                self.requestScan()
             } catch is CancellationError {
-                self.launchError = "Removal cancelled. The app was kept."
             } catch {
                 ShelfRemovalFailure.record(error)
-                self.launchError = "Could not remove \(name): \(error.localizedDescription)"
+                failure = error
+            }
+            self.removingApp = false; self.authorizingRemoval = false
+            self.canvas?.setModalDimmed(false)
+            if self.intent.wantsVisible { NSApp.activate(ignoringOtherApps:true); self.panel?.makeKey() }
+            if let failure {
+                self.presentRemovalFailure(name:name,url:target.url,error:failure)
+            } else {
+                self.drainPendingFailurePrompts()
             }
         }
     }

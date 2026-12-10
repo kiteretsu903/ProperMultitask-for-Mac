@@ -47,10 +47,17 @@ struct PreviewCardGeometry {
         guard let view = selectionInput, let window = view.window, window.isVisible else { return nil }
         return window.convertToScreen(view.convert(view.bounds,to:nil))
     }
-    var pointerInside: Bool {
-        guard let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
-        return frame.intersection(viewport).contains(NSEvent.mouseLocation)
+    var actionsScreenRect: CGRect? {
+        guard let image = imageScreenRect else { return nil }
+        return geometry.actions.offsetBy(dx: image.minX - geometry.image.minX, dy: image.minY - geometry.image.minY)
     }
+    func pointerInsideFullSizeZone(at point: CGPoint = NSEvent.mouseLocation) -> Bool {
+        guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
+        guard frame.intersection(viewport).contains(point) else { return false }
+        if let actionsRect = actionsScreenRect, actionsRect.contains(point) { return false }
+        return true
+    }
+    var pointerInside: Bool { pointerInsideFullSizeZone() }
     private var screenFrame: CGRect? {
         guard let image = imageScreenRect else { return nil }
         return CGRect(x:image.minX-geometry.image.minX,y:image.minY-geometry.image.minY,width:geometry.size.width,height:geometry.size.height)
@@ -88,6 +95,7 @@ struct PreviewCardGeometry {
     func activate() { if active, container?.window?.isVisible == true { choose?() } }
     func performAction(_ kind: PreviewAction) {
         guard active, container?.window?.isVisible == true, kind != .newWindow || newWindowAvailable else { return }
+        retire()
         perform?(kind)
     }
     func retire() { active = false; pointerHovered = false; focusedActions.removeAll(); actionsPresented = false; selectionInput?.cancelPress() }
@@ -173,25 +181,98 @@ private struct PreviewActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.brightness(configuration.isPressed ? -0.08 : 0) }
 }
 
+private extension PreviewAction {
+    var liquidGlassFillTop: Color {
+        switch self {
+        case .quitApp: return Color(red: 0.90, green: 0.56, blue: 0.98, opacity: 0.72)
+        case .closeWindow: return Color(red: 1.00, green: 0.54, blue: 0.50, opacity: 0.72)
+        case .minimizeWindow: return Color(red: 1.00, green: 0.87, blue: 0.36, opacity: 0.78)
+        case .newWindow: return Color(red: 0.38, green: 0.73, blue: 1.00, opacity: 0.72)
+        }
+    }
+    var liquidGlassFillBottom: Color {
+        switch self {
+        case .quitApp: return Color(red: 0.78, green: 0.28, blue: 0.90, opacity: 0.60)
+        case .closeWindow: return Color(red: 0.98, green: 0.34, blue: 0.30, opacity: 0.62)
+        case .minimizeWindow: return Color(red: 0.98, green: 0.72, blue: 0.08, opacity: 0.68)
+        case .newWindow: return Color(red: 0.10, green: 0.50, blue: 0.98, opacity: 0.62)
+        }
+    }
+    var liquidGlassRim: Color {
+        switch self {
+        case .quitApp: return Color(red: 0.66, green: 0.10, blue: 0.80, opacity: 0.92)
+        case .closeWindow: return Color(red: 0.93, green: 0.16, blue: 0.14, opacity: 0.92)
+        case .minimizeWindow: return Color(red: 0.84, green: 0.52, blue: 0.00, opacity: 0.94)
+        case .newWindow: return Color(red: 0.00, green: 0.36, blue: 0.88, opacity: 0.92)
+        }
+    }
+    var liquidGlassGlyph: Color {
+        switch self {
+        case .quitApp: return Color(red: 0.24, green: 0.01, blue: 0.32)
+        case .closeWindow: return Color(red: 0.52, green: 0.00, blue: 0.02)
+        case .minimizeWindow: return Color(red: 0.50, green: 0.19, blue: 0.00)
+        case .newWindow: return Color(red: 0.00, green: 0.13, blue: 0.45)
+        }
+    }
+}
+
 @MainActor private struct PreviewActionControl: View {
     @ObservedObject var card: PreviewCard
     let kind: PreviewAction
     @State private var hovered = false
     @FocusState private var keyboardFocused: Bool
     @AccessibilityFocusState private var accessibilityFocused: Bool
+    @ViewBuilder private func dotBackground(enabled: Bool, usesGlass: Bool) -> some View {
+        if usesGlass {
+            ZStack {
+                Circle().fill(
+                    LinearGradient(
+                        colors: [kind.liquidGlassFillTop,kind.liquidGlassFillBottom],
+                        startPoint: .top,endPoint: .bottom
+                    )
+                )
+                Circle().fill(
+                    RadialGradient(
+                        colors: [Color.white.opacity(0.24),Color.clear],
+                        center: UnitPoint(x: 0.5,y: 0.32),
+                        startRadius: 0,endRadius: 7
+                    )
+                )
+                Circle().strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.42),Color.clear,Color.white.opacity(0.14)],
+                        startPoint: .top,endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+                .padding(0.5)
+            }
+            .opacity(enabled ? 1 : 0.42)
+        } else {
+            Circle().fill(Color(nsColor:kind.color).opacity(enabled ? 1 : 0.4))
+        }
+    }
     var body: some View {
         let enabled = kind != .newWindow || card.newWindowAvailable
+        let usesGlass = card.style.usesLiquidGlass
         Button { card.performAction(kind) } label: {
-            Image(systemName:kind.symbol).font(.system(size:9,weight:.semibold))
-                .foregroundStyle(Color(white:0.10).opacity(enabled ? 0.85 : 0.55))
-                .frame(width:9,height:9).offset(x:kind.symbolOffset.x,y:kind.symbolOffset.y)
+            Image(systemName:kind.symbol).font(.system(size:8.5,weight:.bold))
+                .foregroundStyle(usesGlass ? kind.liquidGlassGlyph.opacity(enabled ? 0.95 : 0.45) : Color(white:0.10).opacity(enabled ? 0.85 : 0.55))
                 .frame(width:14,height:14)
-                .background(Color(nsColor:kind.color).opacity(enabled ? 1 : 0.4),in:Circle())
-                .overlay(Circle().strokeBorder(Color.black.opacity(enabled ? 0.12 : 0.05),lineWidth:0.5))
+                .background { dotBackground(enabled:enabled,usesGlass:usesGlass) }
+                .overlay(
+                    Circle().strokeBorder(
+                        usesGlass ? kind.liquidGlassRim.opacity(enabled ? 1 : 0.38) : Color.black.opacity(enabled ? 0.12 : 0.05),
+                        lineWidth: usesGlass ? 0.75 : 0.5
+                    )
+                )
                 .brightness(hovered && enabled ? 0.06 : 0)
                 .frame(width:20,height:24).contentShape(Rectangle())
                 .allowedDynamicRange(.standard)
-        }.buttonStyle(PreviewActionStyle()).disabled(!enabled).onHover { hovered = $0 }
+        }.buttonStyle(PreviewActionStyle()).disabled(!enabled).onHover { over in
+            hovered = over
+            if over, card.active { card.hoverChanged?(false) }
+        }
             .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
             .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(kind,focused:focused) }
             .help(kind == .newWindow ? card.newWindowHint : card.actionLabel(kind))
@@ -256,6 +337,11 @@ private struct PreviewActionStyle: ButtonStyle {
                 .opacity(card.actionsPresented ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
                 .allowsHitTesting(card.actionsPresented)
+                .onHover { inside in
+                    guard card.active else { return }
+                    if inside { card.hoverChanged?(false) }
+                    else if card.pointerInsideFullSizeZone() { card.hoverChanged?(true) }
+                }
                 .position(position(geometry.actions))
         }.frame(width:geometry.size.width,height:geometry.size.height)
             .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)

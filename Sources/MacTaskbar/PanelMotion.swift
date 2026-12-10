@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 @MainActor private final class PanelMotionHost: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -6,9 +7,19 @@ import AppKit
     }
 }
 
+enum PanelMotionCurve {
+    case timing(duration: TimeInterval, function: CAMediaTimingFunction)
+    case spring(perceptualDuration: TimeInterval, bounce: CGFloat, fadeDuration: TimeInterval)
+}
+
 /// Keep the native window stationary while its already-laid-out content moves.
 /// Finish/cancel restores ordinary AppKit geometry before enabling interaction.
 @MainActor final class PanelMotion {
+    private static let animationKeys = [
+        "panel-motion-position",
+        "panel-motion-transform",
+        "panel-motion-opacity"
+    ]
     private weak var panel: NSPanel?
     private let content: NSView
     private let host: NSView
@@ -23,35 +34,81 @@ import AppKit
     private var ending: DispatchWorkItem?
     private var finished = false
 
-    init(panel: NSPanel, to destination: NSRect, alpha: CGFloat, duration: TimeInterval,
-         timing: CAMediaTimingFunction, completion: @escaping () -> Void) {
-        self.panel = panel; content = panel.contentView!
-        source = panel.frame; self.destination = destination.integral
-        sourceAlpha = panel.alphaValue; destinationAlpha = alpha
+    init(panel: NSPanel, to destination: NSRect, alpha: CGFloat, curve: PanelMotionCurve,
+         from: (frame: NSRect, alpha: CGFloat)? = nil, content replacementContent: NSView? = nil,
+         completion: @escaping () -> Void) {
+        self.panel = panel
+        let activeContent = replacementContent ?? panel.contentView!
+        content = activeContent
+        source = from?.frame ?? panel.frame
+        self.destination = destination.integral
+        sourceAlpha = from?.alpha ?? panel.alphaValue
+        destinationAlpha = alpha
         envelope = source.union(self.destination).integral
         originalShadow = panel.hasShadow; originalIgnoresMouse = panel.ignoresMouseEvents
-        originalAutoresizing = content.autoresizingMask
+        originalAutoresizing = activeContent.autoresizingMask
         host = PanelMotionHost(frame: NSRect(origin: .zero,size: envelope.size))
         host.wantsLayer = true
         panel.disableScreenUpdatesUntilFlush()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        content.removeFromSuperview(); panel.contentView = host
+        if replacementContent == nil { activeContent.removeFromSuperview() }
+        panel.contentView = host
         panel.setFrame(envelope,display: false)
-        content.autoresizingMask = []; content.frame = NSRect(origin: .zero,size: self.destination.size)
-        content.wantsLayer = true; host.addSubview(content); content.layoutSubtreeIfNeeded()
-        let layer = content.layer!
+        activeContent.autoresizingMask = []; activeContent.frame = NSRect(origin: .zero,size: self.destination.size)
+        activeContent.wantsLayer = true; host.addSubview(activeContent); activeContent.layoutSubtreeIfNeeded()
+        let layer = activeContent.layer!
         layer.anchorPoint = .zero
+        let startPosition = NSPoint(x:source.minX-envelope.minX,y:source.minY-envelope.minY)
         let targetPosition = NSPoint(x:self.destination.minX-envelope.minX,y:self.destination.minY-envelope.minY)
+        let startTransform = CATransform3DMakeScale(
+            source.width/max(1,self.destination.width),
+            source.height/max(1,self.destination.height),1)
         layer.position = targetPosition; layer.transform = CATransform3DIdentity; layer.opacity = Float(alpha)
-        let move = CABasicAnimation(keyPath:"position")
-        move.fromValue = NSPoint(x:source.minX-envelope.minX,y:source.minY-envelope.minY); move.toValue = targetPosition
-        let scale = CABasicAnimation(keyPath:"transform")
-        scale.fromValue = NSValue(caTransform3D:CATransform3DMakeScale(source.width/self.destination.width,source.height/self.destination.height,1))
-        scale.toValue = NSValue(caTransform3D:CATransform3DIdentity)
-        let fade = CABasicAnimation(keyPath:"opacity"); fade.fromValue = sourceAlpha; fade.toValue = alpha
-        let group = CAAnimationGroup(); group.animations = [move,scale,fade]
-        group.duration = duration; group.timingFunction = timing; group.fillMode = .forwards; group.isRemovedOnCompletion = false
-        layer.add(group,forKey:"panel-motion")
+        let completionDelay: TimeInterval
+        switch curve {
+        case .timing(let duration, let function):
+            let move = CABasicAnimation(keyPath:"position")
+            move.fromValue = startPosition; move.toValue = targetPosition
+            move.duration = duration; move.timingFunction = function
+            move.fillMode = .forwards; move.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(move)
+            let scale = CABasicAnimation(keyPath:"transform")
+            scale.fromValue = NSValue(caTransform3D:startTransform); scale.toValue = NSValue(caTransform3D:CATransform3DIdentity)
+            scale.duration = duration; scale.timingFunction = function
+            scale.fillMode = .forwards; scale.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(scale)
+            let fade = CABasicAnimation(keyPath:"opacity")
+            fade.fromValue = sourceAlpha; fade.toValue = alpha
+            fade.duration = duration; fade.timingFunction = function
+            fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(fade)
+            layer.add(move,forKey:"panel-motion-position")
+            layer.add(scale,forKey:"panel-motion-transform")
+            layer.add(fade,forKey:"panel-motion-opacity")
+            completionDelay = duration
+        case .spring(let perceptualDuration, let bounce, let fadeDuration):
+            let move = CASpringAnimation(perceptualDuration:perceptualDuration,bounce:bounce)
+            move.keyPath = "position"
+            move.fromValue = startPosition; move.toValue = targetPosition
+            move.duration = move.settlingDuration
+            move.fillMode = .forwards; move.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(move)
+            let scale = CASpringAnimation(perceptualDuration:perceptualDuration,bounce:bounce)
+            scale.keyPath = "transform"
+            scale.fromValue = NSValue(caTransform3D:startTransform); scale.toValue = NSValue(caTransform3D:CATransform3DIdentity)
+            scale.duration = scale.settlingDuration
+            scale.fillMode = .forwards; scale.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(scale)
+            let fade = CABasicAnimation(keyPath:"opacity")
+            fade.fromValue = sourceAlpha; fade.toValue = alpha
+            fade.duration = fadeDuration; fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+            fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(fade)
+            layer.add(move,forKey:"panel-motion-position")
+            layer.add(scale,forKey:"panel-motion-transform")
+            layer.add(fade,forKey:"panel-motion-opacity")
+            completionDelay = max(move.settlingDuration,max(scale.settlingDuration,fadeDuration))
+        }
         // Native shadow follows the composited content alpha and transform.
         // Keep it enabled during playback instead of popping it back at completion.
         panel.alphaValue = 1
@@ -61,7 +118,7 @@ import AppKit
             guard let self, !self.finished else { return }
             self.restore(frame:self.destination,alpha:self.destinationAlpha); completion()
         }
-        ending = end; DispatchQueue.main.asyncAfter(deadline:.now()+duration,execute:end)
+        ending = end; DispatchQueue.main.asyncAfter(deadline:.now()+completionDelay,execute:end)
     }
     var visibleFrame: NSRect {
         guard !finished, let layer = content.layer?.presentation() else { return finished ? (panel?.frame ?? destination) : source }
@@ -71,6 +128,17 @@ import AppKit
     var visibleAlpha: CGFloat {
         finished ? (panel?.alphaValue ?? destinationAlpha) :
             (content.layer?.presentation().map { CGFloat($0.opacity) } ?? sourceAlpha)
+    }
+    /// Sample current pose and detach timers/animations without flushing or laying out outgoing views.
+    func interrupt() -> (frame: NSRect, alpha: CGFloat) {
+        let frame = visibleFrame
+        let alpha = visibleAlpha
+        finished = true
+        ending?.cancel(); ending = nil
+        if let layer = content.layer {
+            Self.animationKeys.forEach { layer.removeAnimation(forKey:$0) }
+        }
+        return (frame,alpha)
     }
     func cancel() {
         guard !finished else { return }
@@ -83,8 +151,10 @@ import AppKit
         finished = true; ending?.cancel(); ending = nil
         panel.disableScreenUpdatesUntilFlush()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        content.layer?.removeAnimation(forKey:"panel-motion")
-        content.layer?.transform = CATransform3DIdentity; content.layer?.opacity = 1
+        if let layer = content.layer {
+            Self.animationKeys.forEach { layer.removeAnimation(forKey:$0) }
+            layer.transform = CATransform3DIdentity; layer.opacity = 1
+        }
         content.removeFromSuperview(); panel.contentView = content
         panel.setFrame(frame,display:false)
         content.frame = NSRect(origin:.zero,size:panel.frame.size)

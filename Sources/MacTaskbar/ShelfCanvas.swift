@@ -172,6 +172,21 @@ private struct ShelfLiftOutline: Shape {
     }
 }
 
+@MainActor final class ShelfGlassRestingShadowState: ObservableObject {
+    struct Value: Equatable {
+        var pageLarge = false
+        var tileLarge = false
+        var visible = false
+    }
+    @Published private(set) var value = Value()
+    func update(pageLarge: Bool, tileLarge: Bool, visible: Bool) {
+        let next = Value(pageLarge:pageLarge,tileLarge:tileLarge,visible:visible)
+        guard value != next else { return }
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { value = next }
+    }
+}
+
 @MainActor private struct ShelfGlassLiftShadowContent: View {
     let outline: Path
     let size: CGSize
@@ -184,13 +199,53 @@ private struct ShelfLiftOutline: Shape {
     }
 }
 
+@MainActor private struct ShelfGlassRestingShadowContent: View {
+    let outline: Path
+    let size: CGSize
+    let cornerReferenceSize: CGFloat
+    let inset: CGFloat
+    @ObservedObject var state: ShelfGlassRestingShadowState
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    var body: some View {
+        let value = state.value
+        let dark = scheme == .dark
+        ZStack {
+            if value.visible {
+                if !opaque {
+                    ShelfExteriorShadow(
+                        shape:ShelfLiftOutline(path:outline),
+                        opacity:ShelfGlassMotionSurface<ShelfLiftOutline>.folderShadowOpacity(dark:dark,large:value.pageLarge),
+                        radius:ShelfGlassMotionSurface<ShelfLiftOutline>.folderShadowRadius(large:value.pageLarge),
+                        y:ShelfGlassMotionSurface<ShelfLiftOutline>.folderShadowY(large:value.pageLarge)
+                    )
+                    .frame(width:size.width,height:size.height)
+                }
+                if let shadow = ShelfIconGeometry.shadowImage {
+                    let scale = CGFloat(ShelfIconGeometry.rendition)*ShelfIconGeometry.bodyFraction/max(1,cornerReferenceSize)
+                    let cap = 63.5/scale
+                    let outset = cornerReferenceSize*ShelfIconGeometry.outsetFraction
+                    Image(decorative:shadow,scale:scale)
+                        .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
+                        .frame(width:size.width+outset*2,height:size.height+outset*2)
+                        .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:value.tileLarge)))
+                }
+            }
+        }
+        .frame(width:size.width+inset*2,height:size.height+inset*2)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Live Liquid Glass drag carrier for folders on macOS 26+.
 /// Tracks pointer translation via `frame.origin` and grab-anchored scaling via
 /// `layer.sublayerTransform` so AppKit view-layer geometry sync never resets
 /// translation to `(0, 0)` or scale back to `1.0` during display passes.
 @MainActor final class ShelfGlassLiftView: NSView {
-    static let shadowInset: CGFloat = 28
+    static let shadowInset: CGFloat = 36
     let shadowHost: NSView
+    let restingShadowHost: NSView
+    let restingShadowState = ShelfGlassRestingShadowState()
     let glassHost: NSView
     private let artworkView = ShelfDragOverlay()
     private let grabLocal: CGPoint
@@ -205,18 +260,27 @@ private struct ShelfLiftOutline: Shape {
         let initialOrigin = CGPoint(x:pointer.x-grabLocal.x,y:pointer.y-grabLocal.y)
         let outline = Path(TemplateCapsule.path(in:CGRect(origin:.zero,size:size),cornerReferenceSize:cornerReferenceSize))
         let shadow = NSHostingView(rootView:ShelfGlassLiftShadowContent(outline:outline,size:size,inset:Self.shadowInset))
+        let restingShadow = NSHostingView(rootView:ShelfGlassRestingShadowContent(outline:outline,size:size,cornerReferenceSize:cornerReferenceSize,inset:Self.shadowInset,state:restingShadowState))
         let glass = NSHostingView(rootView:ShelfGlassLiftPlateContent(outline:outline,size:size))
         shadowHost = shadow
+        restingShadowHost = restingShadow
         glassHost = glass
         super.init(frame:CGRect(origin:initialOrigin,size:size))
         wantsLayer = true; clipsToBounds = false
         setAccessibilityElement(false); setAccessibilityHidden(true)
 
+        let shadowFrame = CGRect(x:-Self.shadowInset,y:-Self.shadowInset,
+                                 width:size.width+Self.shadowInset*2,height:size.height+Self.shadowInset*2)
         shadow.sizingOptions = []; shadow.wantsLayer = true; shadow.clipsToBounds = false
-        shadow.frame = CGRect(x:-Self.shadowInset,y:-Self.shadowInset,
-                              width:size.width+Self.shadowInset*2,height:size.height+Self.shadowInset*2)
+        shadow.frame = shadowFrame
         shadow.alphaValue = 0
         shadow.setAccessibilityElement(false); shadow.setAccessibilityHidden(true)
+
+        restingShadow.sizingOptions = []; restingShadow.wantsLayer = true; restingShadow.clipsToBounds = false
+        restingShadow.frame = shadowFrame
+        restingShadow.alphaValue = 0
+        restingShadow.isHidden = true
+        restingShadow.setAccessibilityElement(false); restingShadow.setAccessibilityHidden(true)
 
         glass.sizingOptions = []; glass.wantsLayer = true; glass.clipsToBounds = false
         glass.frame = CGRect(origin:.zero,size:size)
@@ -230,6 +294,7 @@ private struct ShelfLiftOutline: Shape {
         artworkView.setAccessibilityElement(false); artworkView.setAccessibilityHidden(true)
 
         addSubview(shadow)
+        addSubview(restingShadow)
         addSubview(glass)
         addSubview(artworkView)
     }
@@ -261,12 +326,16 @@ private struct ShelfLiftOutline: Shape {
 
     func prepare(at pointer: NSPoint, initialScale: CGFloat) {
         let targetOrigin = origin(for:pointer)
+        restingShadowState.update(pageLarge:false,tileLarge:false,visible:false)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer?.removeAllAnimations()
         shadowHost.layer?.removeAllAnimations()
+        restingShadowHost.layer?.removeAllAnimations()
         frame = CGRect(origin:targetOrigin,size:cardSize)
         alphaValue = 1
         shadowHost.alphaValue = 0
+        restingShadowHost.alphaValue = 0
+        restingShadowHost.isHidden = true
         layer?.sublayerTransform = scaleTransform(x:initialScale,y:initialScale).caTransform3DValue
         CATransaction.commit()
         layoutSubtreeIfNeeded()
@@ -287,29 +356,78 @@ private struct ShelfLiftOutline: Shape {
         CATransaction.commit()
     }
 
-    func settle(to pointer: NSPoint, scaleX: CGFloat, scaleY: CGFloat, duration: Double) {
+    func settle(to pointer: NSPoint, scaleX: CGFloat, scaleY: CGFloat, duration: Double,
+                restingShadow: (pageLarge: Bool, tileLarge: Bool)? = nil) {
+        let effectiveDuration = ShelfInteractionMotion.reduced ? 0.10 : duration
+        let timing = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
         let targetOrigin = origin(for:pointer)
-        let fromPosition = layer?.presentation()?.position ?? frame.origin
+        let fromPosition = layer?.presentation()?.position ?? layer?.position ?? frame.origin
+        let targetTransformValue = scaleTransform(x:scaleX,y:scaleY)
+        let targetTransform = targetTransformValue.caTransform3DValue
+        let fromTransform = layer?.presentation()?.sublayerTransform ?? layer?.sublayerTransform ?? CATransform3DIdentity
+        let fromShadowOpacity = shadowHost.layer?.presentation()?.opacity ?? Float(shadowHost.alphaValue)
+        let fromRestingOpacity = restingShadowHost.isHidden ? Float(0) : (restingShadowHost.layer?.presentation()?.opacity ?? Float(restingShadowHost.alphaValue))
+
+        if let restingShadow {
+            restingShadowState.update(pageLarge:restingShadow.pageLarge,tileLarge:restingShadow.tileLarge,visible:true)
+        } else {
+            restingShadowState.update(pageLarge:false,tileLarge:false,visible:false)
+        }
+
         CATransaction.begin(); CATransaction.setDisableActions(true)
         frame.origin = targetOrigin
+        layer?.sublayerTransform = targetTransform
+        shadowHost.alphaValue = 0
+        if restingShadow != nil {
+            restingShadowHost.isHidden = false
+            restingShadowHost.alphaValue = 1
+            restingShadowHost.layoutSubtreeIfNeeded()
+            restingShadowHost.displayIfNeeded()
+        } else {
+            restingShadowHost.alphaValue = 0
+            restingShadowHost.isHidden = true
+        }
         CATransaction.commit()
-        if let layer, fromPosition != targetOrigin {
-            let move = CABasicAnimation(keyPath:"position")
-            move.fromValue = NSValue(point:fromPosition)
-            move.toValue = NSValue(point:targetOrigin)
-            move.duration = ShelfInteractionMotion.reduced ? 0.10 : duration
-            move.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
-            layer.add(move,forKey:"shelf-position")
+        let targetPosition = layer?.position ?? targetOrigin
+
+        func pin(_ animation: CABasicAnimation, on targetLayer: CALayer, key: String) {
+            animation.duration = effectiveDuration
+            animation.timingFunction = timing
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = false
+            targetLayer.add(animation,forKey:key)
         }
+
         if let layer {
-            ShelfInteractionMotion.set(layer,"sublayerTransform",scaleTransform(x:scaleX,y:scaleY),duration:duration)
+            if fromPosition != targetPosition {
+                let move = CABasicAnimation(keyPath:"position")
+                move.fromValue = NSValue(point:fromPosition)
+                move.toValue = NSValue(point:targetPosition)
+                pin(move,on:layer,key:"shelf-position")
+            }
+            if !CATransform3DEqualToTransform(fromTransform,targetTransform) {
+                let scale = CABasicAnimation(keyPath:"sublayerTransform")
+                scale.fromValue = NSValue(caTransform3D:fromTransform)
+                scale.toValue = targetTransformValue
+                pin(scale,on:layer,key:"shelf-sublayerTransform")
+            }
         }
-        animateShadowOpacity(to:0,duration:duration)
+        if let shadowLayer = shadowHost.layer, abs(fromShadowOpacity) > 0.001 {
+            let fade = CABasicAnimation(keyPath:"opacity")
+            fade.fromValue = fromShadowOpacity; fade.toValue = Float(0)
+            pin(fade,on:shadowLayer,key:"shelf-opacity")
+        }
+        if restingShadow != nil, let restingLayer = restingShadowHost.layer, abs(1 - fromRestingOpacity) > 0.001 {
+            let fade = CABasicAnimation(keyPath:"opacity")
+            fade.fromValue = fromRestingOpacity; fade.toValue = Float(1)
+            pin(fade,on:restingLayer,key:"shelf-opacity")
+        }
     }
 
     func teardown() {
         layer?.removeAllAnimations()
         shadowHost.layer?.removeAllAnimations()
+        restingShadowHost.layer?.removeAllAnimations()
         removeFromSuperview()
     }
 }
@@ -595,7 +713,7 @@ final class ShelfTile: NSView {
         var hit = hitTest(parent.convert(windowPoint,from:nil))
         while let view = hit, view !== self {
             if view is ShelfTile || view is NSControl || view is NSTextView ||
-                view is ShelfFolderHeading || view is ShelfCategoryBackControl || view is ShelfSearchControl || view is ShelfHeaderAction || view is ShelfModePicker || view is ShelfPageIndicators || view is ShelfStatus { return false }
+                view is ShelfFolderHeading || view is ShelfCategoryBackControl || view is ShelfSearchControl || view is ShelfHeaderAction || view is ShelfModePicker || view is ShelfPageIndicators { return false }
             hit = view.superview
         }
         setEditingApps(false)
@@ -702,10 +820,10 @@ final class ShelfTile: NSView {
     private var retiredDragScrolls: [ShelfScrollView] = []
     private(set) var pageLayout = ShelfPageLayout()
     private(set) lazy var content = ShelfContentSurface(layout:pageLayout)
-    let status = ShelfStatus()
     let empty = ShelfEmptyMessage(frame:.zero)
     let liftOverlay = ShelfDragOverlay()
     let liftLayer = CALayer()
+    let liftRestingShadowLayer = CALayer()
     private(set) var glassLiftView: ShelfGlassLiftView?
     private var liftAnchorPoint = CGPoint(x:0.5,y:0.5)
     private var liftBoundsSize = CGSize.zero
@@ -779,7 +897,6 @@ final class ShelfTile: NSView {
     var renameFolder: (() -> Void)?
     var renameCommit: ((String) -> Void)?
     var renameEvent: ((String) -> Void)?
-    var retryAction: (() -> Void)?
     var geometryChanged: (() -> Void)?
     var openSettings: (() -> Void)?
     private var folderHover = ShelfFolderHover()
@@ -925,9 +1042,8 @@ final class ShelfTile: NSView {
         scroll.hasHorizontalScroller = false; scroll.hasVerticalScroller = false
         scroll.horizontalScrollElasticity = .none; scroll.verticalScrollElasticity = .none
         scroll.contentView.postsBoundsChangedNotifications = true
-        status.state.retry = { [weak self] in self?.retryAction?() }
         folderForegroundClip.wantsLayer = true
-        [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,densityPicker,categoryManagerButton,letterButton,status,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -1312,23 +1428,13 @@ final class ShelfTile: NSView {
     func indicatorLayout(for pageCount: Int, target: Int) -> NSRect {
         let shown = min(15,max(1,pageCount))
         let width: CGFloat = min(18,max(12,(bounds.width-128)/CGFloat(shown)))
-        let statusBelowDots = status.message != nil && pageCount > 1 && !folderPresented
         return NSRect(x:(bounds.width-CGFloat(shown)*width)/2,
-                      y:folderPresented ? folderFrame.maxY-32 : bounds.height-(statusBelowDots ? 47 : 38),
-                      width:CGFloat(shown)*width,height:statusBelowDots ? 20 : 24)
+                      y:folderPresented ? folderFrame.maxY-32 : bounds.height-38,
+                      width:CGFloat(shown)*width,height:24)
     }
     private func layoutIndicators() {
-        let statusBelowDots = status.message != nil && pages > 1 && !folderPresented
         pageIndicators.present(pages:pages,target:targetPage,settled:settledPage,frame:indicatorLayout(for:pages,target:targetPage))
         if browseTransition.ownsIndicatorOverlay { pageIndicators.isHidden = true }
-        // Both rows fit inside the existing 48pt footer; the app grid never
-        // moves when an asynchronous error arrives or clears.
-        let rightInset: CGFloat = status.retryable ? 88 : 24
-        let messageFrame = NSRect(x:24,y:bounds.height-(statusBelowDots ? 23 : 29),
-            width:max(0,bounds.width-24-rightInset),height:statusBelowDots ? 16 : 20)
-        let retryFrame = NSRect(x:bounds.width-76,y:bounds.height-(statusBelowDots ? 25 : 31),
-            width:52,height:statusBelowDots ? 20 : 24)
-        status.present(message:status.message,retryable:status.retryable,messageFrame:messageFrame,retryFrame:retryFrame)
     }
     func refreshBrowseChromeVisibility() {
         updateRootHeaderVisibility(forFolderClose:closingFolder)
@@ -1738,10 +1844,6 @@ final class ShelfTile: NSView {
         if folderPresented && !folderFrame.contains(local) && (hit === material || hit === folderSurface) { return self }
         if editingApps, hit == nil || hit === scroll || hit === scroll.contentView || hit === content || hit === rootBackdrop || hit === folderSurface { return bounds.contains(local) ? self : nil }
         return hit
-    }
-    func showError(_ message: String?, retryable: Bool) {
-        status.present(message:message,retryable:retryable,messageFrame:status.messageFrame,retryFrame:status.retryFrame)
-        layoutIndicators()
     }
     func select(_ id: String) { selected = id; selectionChanged?(id); updateCells() }
     func arm(_ id: String) {
@@ -2153,6 +2255,7 @@ final class ShelfTile: NSView {
         } else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             liftLayer.removeAllAnimations(); liftLayer.contents = image; liftLayer.contentsGravity = .resizeAspect
+            liftRestingShadowLayer.removeAllAnimations(); liftRestingShadowLayer.removeFromSuperlayer()
             liftLayer.bounds = CGRect(origin:.zero,size:liftStartFrame.size)
             liftLayer.anchorPoint = liftAnchorPoint
             liftLayer.position = point; liftLayer.opacity = 1
@@ -2178,6 +2281,9 @@ final class ShelfTile: NSView {
         content.layoutSubtreeIfNeeded()
         var destination: NSRect?
         var fadesIntoFolder = false
+        var targetItem: ShelfTileContent?
+        var targetTile: ShelfTile?
+        var targetCornerReference: CGFloat?
         for (i,item) in items.enumerated() {
             guard item.id == id || item.previewIDs.contains(id) || item.id == committedFolderTarget, let attr = pageLayout.frame(at:i) else { continue }
             let tile = ShelfTile(frame:attr); tile.content = item
@@ -2191,6 +2297,9 @@ final class ShelfTile: NSView {
                 art = art.insetBy(dx:art.width*0.4,dy:art.height*0.4)
                 fadesIntoFolder = true
             }
+            targetItem = item
+            targetTile = content.tile(at:i)
+            targetCornerReference = (targetTile ?? tile).folderCornerReferenceSize
             destination = convert(art.offsetBy(dx:attr.minX,dy:attr.minY),from:content); break
         }
         let end = destination ?? liftStartFrame
@@ -2198,20 +2307,73 @@ final class ShelfTile: NSView {
         let scaleX = liftBoundsSize.width > 0 ? end.width/liftBoundsSize.width : 1
         let scaleY = liftBoundsSize.height > 0 ? end.height/liftBoundsSize.height : 1
         let generation = liftGeneration
+        let returningFolder = !fadesIntoFolder ? (targetItem.flatMap { $0.id == id && $0.folder ? $0 : nil }) : nil
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self, self.liftGeneration == generation else { return }
                 self.finishLiftImmediately()
             }
         }
         if let glassLiftView {
-            glassLiftView.settle(to:position,scaleX:scaleX,scaleY:scaleY,duration:0.24)
+            let restingShadow = returningFolder.map { folder in
+                (pageLarge:content.usesLargeGlassShadow(for:targetTile),tileLarge:folder.size != .small)
+            }
+            glassLiftView.settle(to:position,scaleX:scaleX,scaleY:scaleY,duration:0.24,restingShadow:restingShadow)
         } else {
-            ShelfInteractionMotion.set(liftLayer,"position",NSValue(point:position),duration:0.24)
-            ShelfInteractionMotion.set(liftLayer,"transform",NSValue(caTransform3D:CATransform3DMakeScale(scaleX,scaleY,1)),duration:0.24)
-            ShelfInteractionMotion.set(liftLayer,"shadowOpacity",Float(0),duration:0.24)
-            if fadesIntoFolder { ShelfInteractionMotion.set(liftLayer,"opacity",Float(0),duration:0.24) }
+            let duration = ShelfInteractionMotion.reduced ? 0.10 : 0.24
+            let timing = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+            func pin(_ animation: CABasicAnimation, on layer: CALayer, key: String) {
+                animation.duration = duration; animation.timingFunction = timing
+                animation.fillMode = .forwards; animation.isRemovedOnCompletion = false
+                layer.add(animation,forKey:key)
+            }
+            let oldPosition = liftLayer.presentation()?.position ?? liftLayer.position
+            let oldTransform = liftLayer.presentation()?.transform ?? liftLayer.transform
+            let targetTransform = CATransform3DMakeScale(scaleX,scaleY,1)
+            let oldShadowOpacity = liftLayer.presentation()?.shadowOpacity ?? liftLayer.shadowOpacity
+            let oldOpacity = liftLayer.presentation()?.opacity ?? liftLayer.opacity
+            let restingOpacity = returningFolder.map { ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:$0.size != .small) }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            liftLayer.position = position
+            liftLayer.transform = targetTransform
+            liftLayer.shadowOpacity = 0
+            if fadesIntoFolder { liftLayer.opacity = 0 }
+            if let restingOpacity, let cornerRef = targetCornerReference {
+                liftRestingShadowLayer.removeAllAnimations()
+                ShelfIconGeometry.configureShadow(liftRestingShadowLayer,body:CGRect(origin:.zero,size:liftBoundsSize),cornerReference:cornerRef)
+                liftRestingShadowLayer.opacity = restingOpacity
+                if liftRestingShadowLayer.superlayer !== liftLayer { liftLayer.addSublayer(liftRestingShadowLayer) }
+            } else {
+                liftRestingShadowLayer.removeAllAnimations()
+                liftRestingShadowLayer.removeFromSuperlayer()
+            }
+            CATransaction.commit()
+            if oldPosition != position {
+                let move = CABasicAnimation(keyPath:"position")
+                move.fromValue = NSValue(point:oldPosition); move.toValue = NSValue(point:position)
+                pin(move,on:liftLayer,key:"shelf-position")
+            }
+            if !CATransform3DEqualToTransform(oldTransform,targetTransform) {
+                let scale = CABasicAnimation(keyPath:"transform")
+                scale.fromValue = NSValue(caTransform3D:oldTransform); scale.toValue = NSValue(caTransform3D:targetTransform)
+                pin(scale,on:liftLayer,key:"shelf-transform")
+            }
+            if abs(oldShadowOpacity) > 0.001 {
+                let fade = CABasicAnimation(keyPath:"shadowOpacity")
+                fade.fromValue = oldShadowOpacity; fade.toValue = Float(0)
+                pin(fade,on:liftLayer,key:"shelf-shadowOpacity")
+            }
+            if fadesIntoFolder, abs(oldOpacity) > 0.001 {
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = oldOpacity; fade.toValue = Float(0)
+                pin(fade,on:liftLayer,key:"shelf-opacity")
+            }
+            if let restingOpacity {
+                let fade = CABasicAnimation(keyPath:"opacity")
+                fade.fromValue = Float(0); fade.toValue = restingOpacity
+                pin(fade,on:liftRestingShadowLayer,key:"shelf-opacity")
+            }
         }
         CATransaction.commit()
     }
@@ -2228,9 +2390,11 @@ final class ShelfTile: NSView {
 
             }
         }
+        content.flushOpticalPages()
         content.prepareForDisplay()
         content.displayIfNeeded()
         glassLiftView?.teardown(); glassLiftView = nil
+        liftRestingShadowLayer.removeAllAnimations(); liftRestingShadowLayer.removeFromSuperlayer()
         liftLayer.removeAllAnimations(); liftLayer.removeFromSuperlayer()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }; retiredDragScrolls.removeAll()
         CATransaction.commit()

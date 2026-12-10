@@ -42,4 +42,132 @@ import XCTest
         XCTAssertTrue(snapshots.cached(item.identity,quality:.native,fullSize:true,size:item.frame.size) === image)
     }
 
+    func testControllerSuppressesFullSizeOnlyForFocusedVisibleWindowWhileGroupSiblingsSchedule() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(DisplayState.read().first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.fullsize-controller-test."+UUID().uuidString
+        let smallImage = NSImage(size:CGSize(width:48,height:32))
+        var allowSmall = true
+        var nativeImage: NSImage?
+        var stageManagerEnabled = false
+        let frontSize = CGSize(width:480,height:320)
+        let snapshots = SnapshotService(
+            captureQualityImage:{ _, quality in quality == .native ? nativeImage : (allowSmall ? smallImage : nil) },
+            permission:{ true },
+            serverSize:{ _ in frontSize },
+            stageManagerEnabled:{ stageManagerEnabled })
+        let controller = TaskbarController(stateDirectory:directory,e2e:false,settingsSuite:suite,
+                                           readActiveSpaces:{ [:] },snapshotService:snapshots)
+        let hostWindow = NSWindow(contentRect:NSRect(x:display.screen.frame.midX-60,y:display.screen.frame.minY+40,width:120,height:32),
+                                  styleMask:[.borderless],backing:.buffered,defer:false)
+        let button = TaskButton()
+        button.frame = NSRect(x:0,y:0,width:120,height:32)
+        hostWindow.contentView = button
+        hostWindow.orderFrontRegardless()
+        defer {
+            snapshots.stopProtectedPreviews()
+            controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+            controller.preview.hide(animated:false)
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel(); controller.admissionFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            hostWindow.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            try? FileManager.default.removeItem(at:directory)
+        }
+
+        func makeWindow(_ id: UInt32, focused: Bool, minimized: Bool, appHidden: Bool) throws -> TrackedWindow {
+            var item = try window(id)
+            item.focused = focused; item.minimized = minimized; item.appHidden = appHidden
+            return item
+        }
+        let frontFocused = try makeWindow(1,focused:true,minimized:false,appHidden:false)
+        let background = try makeWindow(2,focused:false,minimized:false,appHidden:false)
+        let minimizedFocused = try makeWindow(3,focused:true,minimized:true,appHidden:false)
+        let hiddenFocused = try makeWindow(4,focused:true,minimized:false,appHidden:true)
+        let group = [frontFocused,background,minimizedFocused,hiddenFocused]
+
+        for item in group { _ = await snapshots.capture(item.identity) }
+        XCTAssertTrue(controller.acceptScan(WindowScan(
+            windows:group,successfulPIDs:[42],runningPIDs:[42],activeSpaces:[:],confirmedClosed:[],
+            serverWindowIDs:Set(group.map(\.identity.windowID)),fullscreenSurfaces:[],frontPID:42,presentingPID:nil),
+            spaceRevision:controller.spaceRevision))
+
+        controller.showPreview(group,button:button,display:display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        for _ in 0..<60 where controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        await settle()
+        let panel = try XCTUnwrap(controller.preview.panel)
+        panel.layoutIfNeeded()
+        XCTAssertEqual(controller.preview.cards.map(\.identity),group.map(\.identity),"Thumbnail cards remain shown for all windows including frontmost focused")
+        XCTAssertTrue(controller.preview.cards.allSatisfy { $0.thumbnail === smallImage })
+
+        func alignCardUnderPointer(_ card: PreviewCard) throws {
+            let rect = try XCTUnwrap(card.imageScreenRect)
+            let point = CGPoint(x:rect.midX,y:rect.minY+12)
+            let mouse = NSEvent.mouseLocation
+            panel.setFrameOrigin(NSPoint(x:panel.frame.origin.x+mouse.x-point.x,
+                                         y:panel.frame.origin.y+mouse.y-point.y))
+        }
+
+        let focusedCard = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == frontFocused.identity }))
+        if NSEvent.pressedMouseButtons == 0 {
+            try alignCardUnderPointer(focusedCard)
+            XCTAssertTrue(focusedCard.pointerInside)
+        }
+        controller.preview.fullSizeHover?(focusedCard,frontFocused,true)
+        XCTAssertNil(controller.preview.fullSize.identity,"Frontmost focused visible window must suppress FullSizePreview")
+        XCTAssertFalse(controller.preview.fullSize.isPreparing)
+
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        // Background, minimized, and hidden siblings in the same group still schedule FullSizePreview.
+        for target in [background,minimizedFocused,hiddenFocused] {
+            let card = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == target.identity }))
+            try alignCardUnderPointer(card)
+            XCTAssertTrue(card.pointerInside,"Card \(target.identity.windowID) should align under pointer")
+            controller.preview.fullSizeHover?(card,target,true)
+            XCTAssertEqual(controller.preview.fullSize.identity,target.identity)
+            XCTAssertTrue(controller.preview.fullSize.isPreparing)
+        }
+
+        // Moving onto the focused card cancels a non-held FullSizePreview.
+        try alignCardUnderPointer(focusedCard)
+        controller.preview.fullSizeHover?(focusedCard,frontFocused,true)
+        XCTAssertNil(controller.preview.fullSize.identity)
+        XCTAssertFalse(controller.preview.fullSize.isPreparing)
+
+        // When Stage Manager protection is active, hovering the focused visible card still suppresses
+        // FullSizePreview while silently seeding the full-size protected preview cache.
+        controller.preview.hide(animated:false)
+        let seededFullImage = NSImage(size:frontFocused.frame.size)
+        allowSmall = false
+        nativeImage = seededFullImage
+        stageManagerEnabled = true
+        snapshots.stageManagerProtection = true
+        snapshots.beginPreviewSession()
+        XCTAssertTrue(snapshots.protectionActive)
+        XCTAssertEqual(snapshots.protectedPreviewCount,0)
+
+        controller.showPreview([frontFocused],button:button,display:display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        for _ in 0..<60 where controller.preview.isPreparing || controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        await settle()
+        let stagePanel = try XCTUnwrap(controller.preview.panel)
+        stagePanel.layoutIfNeeded()
+        let stageFocusedCard = try XCTUnwrap(controller.preview.cards.first)
+        controller.preview.fullSizeHover?(stageFocusedCard,frontFocused,true)
+        XCTAssertNil(controller.preview.fullSize.identity)
+        XCTAssertFalse(controller.preview.fullSize.isPreparing)
+        for _ in 0..<40 where snapshots.protectedPreviewCount == 0 {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        XCTAssertNil(controller.preview.fullSize.identity)
+        XCTAssertEqual(snapshots.protectedPreviewCount,1)
+        XCTAssertTrue(snapshots.cached(frontFocused.identity,quality:.native,fullSize:true,size:frontFocused.frame.size) === seededFullImage)
+    }
+
 }

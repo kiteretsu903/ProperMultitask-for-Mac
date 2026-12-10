@@ -223,9 +223,13 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
         )
     }
 
-    static var folderShadowRadius: CGFloat { 14.5 }
-    static var folderShadowY: CGFloat { 7.0 }
-    static func folderShadowOpacity(dark: Bool) -> Double { dark ? 0.232 : 0.142 }
+    static var folderShadowRadius: CGFloat { folderShadowRadius(large: true) }
+    static var folderShadowY: CGFloat { folderShadowY(large: true) }
+    static func folderShadowRadius(large: Bool) -> CGFloat { large ? 14.5 : 7.5 }
+    static func folderShadowY(large: Bool) -> CGFloat { large ? 7.0 : 4.5 }
+    static func folderShadowOpacity(dark: Bool, large: Bool = true) -> Double {
+        large ? (dark ? 0.232 : 0.142) : (dark ? 0.055 : 0.048)
+    }
 
     static func folder(shape: S, shapeBounds: CGRect, containerSize: CGSize, dark: Bool, opaque: Bool, includeShadow: Bool = false) -> Self {
         let bevel: ShelfGlassBevelProfile = dark
