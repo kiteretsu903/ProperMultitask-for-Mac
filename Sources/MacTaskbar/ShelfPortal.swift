@@ -431,18 +431,28 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func browsing(mode:ShelfBrowseMode) -> ShelfArrangement {
         if mode == .categories {
-            let dimensions = canvas?.categoryGridDimensions ?? (columns:10,rows:6)
+            let metrics = canvas?.categoryGridMetrics ?? ShelfCategoryGridMetrics(squareColumns:5,squareRows:3)
+            let dimensions = (columns:metrics.gridColumns,rows:metrics.gridRows)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
+            let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
             let placement: ShelfCategoryGridPlacement?
             var tree: ShelfArrangement
             if customCategories, let custom = categorySnapshot.state.custom {
-                tree = custom.projection(ShelfLibrary.categoryApplications(catalogue),size:browsePreferences.categorySize)
+                tree = custom.projection(ShelfLibrary.categoryApplications(catalogue),size:effective)
                 placement = custom.placement
             } else {
-                tree = ShelfLibrary.categories(catalogue,size:browsePreferences.categorySize,order:browsePreferences.categoryOrder)
+                tree = ShelfLibrary.categories(catalogue,size:effective,order:browsePreferences.categoryOrder)
                 placement = browsePreferences.categoryPlacement
             }
-            tree.recordPlacement(placement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows,size:browsePreferences.categorySize) ?? [:],columns:dimensions.columns,rows:dimensions.rows)
+            if effective == .eighteen && metrics.mixesEighteenAndNine {
+                let visibleIDs = tree.visibleItems(in:nil,hiding:hiddenApplications)
+                let counts = visibleIDs.map { tree.visibleItems(in:$0,hiding:hiddenApplications).count }
+                let resolved = metrics.sizes(forAppCounts:counts,requested:.eighteen)
+                for (id,size) in zip(visibleIDs,resolved) { tree.folders[id]?.size = size }
+                tree.recordPlacement([:],columns:dimensions.columns,rows:dimensions.rows)
+            } else {
+                tree.recordPlacement(placement?.positions(for:tree.root,columns:dimensions.columns,rows:dimensions.rows,size:effective) ?? [:],columns:dimensions.columns,rows:dimensions.rows)
+            }
             librarySnapshotGrid = dimensions
             librarySnapshot = tree
             return tree
@@ -582,7 +592,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.window?.makeFirstResponder(canvas?.content)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
-        guard size != .small, size != browsePreferences.categorySize, intent.drag == nil else { return }
+        guard size != .small, intent.drag == nil else { return }
+        if size == .eighteen && canvas?.categoryEighteenAvailable == false { return }
+        guard size != browsePreferences.categorySize else { return }
         cancelNavigation(); browsePreferences.categorySize = size; librarySnapshot = nil; invalidateBrowseSceneCache()
         saveBrowsePreferences(); project(animateCategoryDensity:true); reflow()
     }
@@ -2326,27 +2338,48 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
         guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
         let tree = browsing(mode:browsePreferences.mode)
+        let metrics = canvas?.categoryGridMetrics ?? ShelfCategoryGridMetrics(squareColumns:max(1,columns/2),squareRows:max(1,rows/2))
+        let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
         let positions: [String:ShelfGrid.Position]
         do { positions = try tree.includingHiddenPositions(inputPositions,hiding:hiddenApplications,columns:columns,rows:rows) }
         catch { categoryError = error.localizedDescription; updateError(); return false }
-        guard Set(positions.keys) == Set(tree.root), browsePreferences.categorySize.footprint.fits(columns:columns,rows:rows) else { return false }
-        let grid = ShelfGrid(footprints:tree.root.map { _ in browsePreferences.categorySize.footprint },columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
+        let footprints = tree.root.map { tree.folders[$0]?.size.footprint ?? .unit }
+        guard Set(positions.keys) == Set(tree.root),
+              footprints.allSatisfy({ $0.fits(columns:columns,rows:rows) }) else { return false }
+        let grid = ShelfGrid(footprints:footprints,columns:columns,rows:rows,anchors:tree.root.map { positions[$0] })
         guard zip(tree.root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { return false }
+        let ordered = tree.root.sorted { a,b in
+            let x = positions[a]!, y = positions[b]!
+            return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
+        }
+        if effective == .eighteen && metrics.mixesEighteenAndNine {
+            if customCategories {
+                guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
+                var next = categorySnapshot.state
+                do {
+                    _ = try custom.apply(.reorderGroups(ordered),installed:ShelfLibrary.categoryApplications(catalogue))
+                    next.custom = custom
+                    return beginCategoryCommand(.edit(.reorderGroups(ordered)),optimistic:next) != nil
+                } catch { categoryError = error.localizedDescription; updateError(); return false }
+            }
+            browsePreferences.categoryOrder = ordered
+            browsePreferences.categoryPlacement = nil
+            librarySnapshot = nil; invalidateBrowseSceneCache(); saveBrowsePreferences()
+            if intent.drag == nil { project() }
+            return true
+        }
         if customCategories {
             guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
             var next = categorySnapshot.state
-            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:browsePreferences.categorySize,positions:positions)
+            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
             do {
                 _ = try custom.apply(.place(placement),installed:ShelfLibrary.categoryApplications(catalogue))
                 next.custom = custom
                 return beginCategoryCommand(.edit(.place(placement)),optimistic:next) != nil
             } catch { categoryError = error.localizedDescription; updateError(); return false }
         }
-        browsePreferences.categoryOrder = tree.root.sorted { a,b in
-            let x = positions[a]!, y = positions[b]!
-            return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
-        }
-        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:browsePreferences.categorySize,positions:positions)
+        browsePreferences.categoryOrder = ordered
+        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
         librarySnapshot = nil; invalidateBrowseSceneCache(); saveBrowsePreferences()
         if intent.drag == nil { project() }
         return true

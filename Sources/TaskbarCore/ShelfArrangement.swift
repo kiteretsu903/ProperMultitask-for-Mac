@@ -8,13 +8,6 @@ public enum ShelfFolderSize: Int, Codable, CaseIterable, Sendable {
     public var previewColumns: Int { self == .small ? 3 : rawValue }
     public var previewRows: Int { self == .small || self == .eighteen ? 3 : rawValue }
     public var previewCapacity: Int { previewColumns*previewRows }
-    public var nextCategorySize: Self {
-        switch self {
-        case .four: .nine
-        case .nine: .eighteen
-        case .eighteen, .small: .four
-        }
-    }
     public var title: String {
         switch self {
         case .small: return "Small folder"

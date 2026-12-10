@@ -369,6 +369,7 @@ import TaskbarCore
         XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.search.layer)))
         XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.modePicker.layer)))
         XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.settingsButton.layer)))
+        XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.densityPicker.layer)))
         XCTAssertFalse(layerHasSDF(canvas.content.layer!))
 
         // Switching to Soft Focus Fast restores native live .glassEffect on interior controls.

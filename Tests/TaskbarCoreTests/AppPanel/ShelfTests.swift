@@ -24,6 +24,54 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(state,accepted)
     }
 
+    @MainActor func testCategoryGridMetricsMixesOddRowsFallsBackWhenNarrowAndReordersGroups() throws {
+        let narrow = ShelfCategoryGridMetrics(squareColumns:1,squareRows:3)
+        XCTAssertFalse(narrow.supportsEighteen)
+        XCTAssertEqual(narrow.effectiveSize(for:.eighteen),.nine)
+        XCTAssertEqual(narrow.sizes(forAppCounts:[20,5,1],requested:.eighteen),[.nine,.nine,.nine])
+
+        let even = ShelfCategoryGridMetrics(squareColumns:4,squareRows:3)
+        XCTAssertTrue(even.supportsEighteen)
+        XCTAssertFalse(even.mixesEighteenAndNine)
+        XCTAssertEqual(even.sizes(forAppCounts:[20,5,1,10],requested:.eighteen),[.eighteen,.eighteen,.eighteen,.eighteen])
+
+        // 5 square columns -> rowCapacity = 3 (two 18-grid + one 9-grid = 10 grid columns).
+        // Ties in a full row pick the rightmost card; incomplete tail stays 18-grid.
+        let five = ShelfCategoryGridMetrics(squareColumns:5,squareRows:3)
+        XCTAssertTrue(five.mixesEighteenAndNine)
+        XCTAssertEqual(five.sizes(forAppCounts:[12,3,15,4,4,8,2,1],requested:.eighteen),
+                       [.eighteen,.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen,.eighteen])
+        XCTAssertEqual(five.sizes(forAppCounts:[12,3,15],requested:.nine),[.nine,.nine,.nine])
+
+        let three = ShelfCategoryGridMetrics(squareColumns:3,squareRows:2)
+        XCTAssertEqual(three.sizes(forAppCounts:[5,10,2],requested:.eighteen),[.nine,.eighteen,.eighteen])
+
+        let contentLayout = ShelfContentLayout()
+        contentLayout.width = 1000
+        contentLayout.height = 660
+        contentLayout.horizontalInset = 24
+        contentLayout.verticalInset = 36
+        contentLayout.columns = 10
+        contentLayout.rows = 6
+        contentLayout.count = 3
+        contentLayout.footprints = [ShelfFolderSize.eighteen,.nine,.eighteen].map(\.footprint)
+        XCTAssertEqual(contentLayout.gridHeight,588)
+        XCTAssertEqual(try XCTUnwrap(contentLayout.frame(at:0)).minY,36,accuracy:0.01)
+        XCTAssertEqual(try XCTUnwrap(contentLayout.frame(at:2)).width,380.8,accuracy:0.01)
+
+        let apps = [
+            ShelfCategoryApplication(id:"a",categoryID:"category:Alpha",categoryName:"Alpha"),
+            ShelfCategoryApplication(id:"b",categoryID:"category:Beta",categoryName:"Beta")
+        ]
+        var custom = ShelfCategoryLayout.baseline(apps,placement:.init(columns:10,rows:6,size:.nine,positions:["category:Alpha":.init(page:0,column:0,row:0),"category:Beta":.init(page:0,column:2,row:0),ShelfCategoryLayout.otherID:.init(page:0,column:4,row:0)]))
+        // Empty Other is hidden from visible root projection, and must stay after reordered visible groups.
+        XCTAssertTrue(try custom.apply(.reorderGroups(["category:Beta","category:Alpha"]),installed:apps))
+        XCTAssertEqual(custom.groups.map(\.id),["category:Beta","category:Alpha",ShelfCategoryLayout.otherID])
+        XCTAssertNil(custom.placement)
+        XCTAssertThrowsError(try custom.apply(.reorderGroups(["category:Alpha"]),installed:apps))
+        XCTAssertThrowsError(try custom.apply(.reorderGroups(["category:Alpha","category:Alpha"]),installed:apps))
+    }
+
 }
 
 final class ShelfSnapshotTests: XCTestCase {

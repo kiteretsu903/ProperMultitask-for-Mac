@@ -11,9 +11,11 @@ enum ShelfHeaderActionContent: Equatable { case symbol(String), text(String) }
         var glass = false
         var calibrated = false
         var size = CGSize.zero
+        var menuRevision: UInt64 = 0
     }
     let identifier: String
     @Published private(set) var presentation: Presentation
+    var menu: AppMenu?
     var activate: (() -> Void)?
     var pressedChanged: ((Bool) -> Void)?
     init(content:ShelfHeaderActionContent, identifier:String, label:String, help:String) {
@@ -76,20 +78,35 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     var body: some View {
         let value = state.presentation
         let dark = colorScheme == .dark
-        let button = Button { state.activate?() } label: {
-            ShelfHeaderActionGlyph(content:value.content)
-                .foregroundStyle(.primary)
-                .frame(width:value.size.width,height:value.size.height)
-                .contentShape(Capsule())
+        let label = ShelfHeaderActionGlyph(content:value.content)
+            .foregroundStyle(.primary)
+            .frame(width:value.size.width,height:value.size.height)
+            .contentShape(Capsule())
+        let control = Group {
+            if let menu = state.menu {
+                Menu {
+                    AppMenuContent(menu:menu)
+                } label: {
+                    label
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) })
+            } else {
+                Button { state.activate?() } label: {
+                    label
+                }
+                .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) })
+            }
         }
-        .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) }).disabled(!value.enabled)
+        .disabled(!value.enabled)
         .focused($focused).focusEffectDisabled()
 
         Group {
             if #available(macOS 26.0,*), value.glass, !value.calibrated {
-                button.glassEffect(.regular.interactive(value.enabled),in:Capsule())
+                control.glassEffect(.regular.interactive(value.enabled),in:Capsule())
             } else if value.glass {
-                button.background {
+                control.background {
                     ShelfGlassMotionSurface.button(
                         shape:Capsule(),
                         shapeBounds:CGRect(origin:.zero,size:value.size),
@@ -99,7 +116,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                     )
                 }
             } else {
-                button.background {
+                control.background {
                     Capsule()
                         .fill(Color.white.opacity(dark ? 0.12 : 0.8))
                         .overlay(Capsule().stroke(Color.primary.opacity(0.10),lineWidth:0.5))
@@ -138,6 +155,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     var faceFrame: CGRect { bounds }
     var outline: CGPath { CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil) }
     var action: (() -> Void)?
+    var popupMenu: AppMenu? { state.menu }
     var enabled: Bool {
         get { state.presentation.enabled }
         set {
@@ -172,8 +190,11 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         }
     }
     required init?(coder:NSCoder) { fatalError() }
-    func configure(_ content:ShelfHeaderActionContent, label:String, help:String) {
+    func configure(_ content:ShelfHeaderActionContent, label:String, help:String, menu:AppMenu? = nil) {
+        let hadMenu = state.menu != nil
+        state.menu = menu
         var value = state.presentation; value.content = content; value.label = label; value.help = help
+        if menu != nil || hadMenu { value.menuRevision &+= 1 }
         state.update(value)
     }
     func activate() { guard enabled else { return }; action?() }

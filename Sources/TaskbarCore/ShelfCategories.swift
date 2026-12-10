@@ -35,6 +35,54 @@ public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct ShelfCategoryGridMetrics: Equatable, Sendable {
+    public let squareColumns: Int
+    public let squareRows: Int
+    public init(squareColumns: Int, squareRows: Int) {
+        self.squareColumns = max(1,squareColumns)
+        self.squareRows = max(1,squareRows)
+    }
+    public var gridColumns: Int { 2*squareColumns }
+    public var gridRows: Int { 2*squareRows }
+    public var supportsEighteen: Bool { squareColumns >= 2 }
+    public var mixesEighteenAndNine: Bool { squareColumns >= 3 && squareColumns%2 == 1 }
+    public func effectiveSize(for requested: ShelfFolderSize) -> ShelfFolderSize {
+        requested == .eighteen && !supportsEighteen ? .nine : requested
+    }
+    /// Packs odd-column Eighteen-grid views with one Nine-grid card per full row
+    /// (picking the card with the fewest visible apps, rightmost on ties), while
+    /// leaving an incomplete final row as Eighteen-grid and falling back to
+    /// Nine-grid when the width cannot fit a wide card.
+    public func sizes(forAppCounts counts: [Int], requested: ShelfFolderSize) -> [ShelfFolderSize] {
+        let effective = effectiveSize(for:requested)
+        guard effective == .eighteen, mixesEighteenAndNine else {
+            return Array(repeating:effective,count:counts.count)
+        }
+        let rowCapacity = (squareColumns-1)/2+1
+        var result: [ShelfFolderSize] = []
+        result.reserveCapacity(counts.count)
+        var start = 0
+        while start < counts.count {
+            let end = min(counts.count,start+rowCapacity)
+            if end-start < rowCapacity {
+                result.append(contentsOf:repeatElement(.eighteen,count:end-start))
+            } else {
+                var nineIndex = start
+                var minCount = counts[start]
+                for index in (start+1)..<end where counts[index] <= minCount {
+                    minCount = counts[index]
+                    nineIndex = index
+                }
+                for index in start..<end {
+                    result.append(index == nineIndex ? .nine : .eighteen)
+                }
+            }
+            start = end
+        }
+        return result
+    }
+}
+
 public struct ShelfCategoryGridPlacement: Codable, Equatable, Sendable {
     public let columns: Int
     public let rows: Int
@@ -180,6 +228,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case reorderApps(String, [String])
         case insertApps([String], to: String, index: Int?)
         case moveGroup(String, offset: Int)
+        case reorderGroups([String])
         case place(ShelfCategoryGridPlacement)
     }
 
@@ -267,6 +316,14 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             guard let index = groups.firstIndex(where:{ $0.id == id }), abs(offset) == 1,
                   groups.indices.contains(index+offset) else { return false }
             next.groups.swapAt(index,index+offset); next.placement = nil
+        case let .reorderGroups(ordered):
+            let visible = projection(installed,size:.nine).root
+            guard ordered.count == visible.count, Set(ordered) == Set(visible) else {
+                throw ShelfDataError.invalid("The category grid changed during the drag.")
+            }
+            let definitions = Dictionary(uniqueKeysWithValues:groups.map { ($0.id,$0) })
+            next.groups = (ordered+groups.map(\.id).filter { !ordered.contains($0) }).compactMap { definitions[$0] }
+            next.placement = nil
         case let .place(placement):
             let root = projection(installed,size:placement.size).root
             guard Set(placement.positions.keys) == Set(root), placement.size != .small, placement.size.footprint.fits(columns:placement.columns,rows:placement.rows) else {

@@ -601,7 +601,7 @@ final class ShelfTile: NSView {
         return true
     }
     let modePicker = ShelfModePicker(frame:.zero)
-    let densityPicker = ShelfHeaderAction(.symbol("square.grid.3x3"),identifier:"shelf-category-density",label:"Category layout",help:"Switch to 4-grid")
+    let densityPicker = ShelfHeaderAction(.symbol("square.grid.3x3"),identifier:"shelf-category-density",label:"Category layout",help:"Category layout")
     let categoryManagerButton = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"shelf-category-manager",label:"Manage apps",help:"Manage apps")
     var manageCategories: (() -> Void)?
     private var customCategoryGrouping = false
@@ -675,10 +675,18 @@ final class ShelfTile: NSView {
         else if browseMode != mode || alphabetPresented != alphabet { indexTargetLetter = nil }
         browseMode = mode; alphabetPresented = alphabet; modePicker.select(mode,animated:browseChange == .none)
         categorySize = size
-        let symbol = size == .eighteen ? "rectangle.grid.3x2" : size == .nine ? "square.grid.3x3" : "square.grid.2x2"
-        densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Switch to \(categorySize.nextCategorySize.previewCapacity)-grid")
+        updateDensityPickerMenu()
     }
-    private func changeDensity() { categorySizeChanged?(categorySize.nextCategorySize) }
+    private func updateDensityPickerMenu() {
+        let available = categoryEighteenAvailable
+        let effective = categoryGridMetrics.effectiveSize(for:categorySize)
+        let symbol = effective == .eighteen ? "rectangle.grid.3x2" : effective == .nine ? "square.grid.3x3" : "square.grid.2x2"
+        var menu = AppMenu()
+        menu.command("Four-grid",symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
+        menu.command("Nine-grid",symbol:"square.grid.3x3",checked:effective == .nine) { [weak self] in self?.categorySizeChanged?(.nine) }
+        menu.command("Eighteen-grid",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
+        densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Category layout",menu:menu)
+    }
     private func manageCategoryGroups() { manageCategories?() }
     private func chooseLetter() { showAlphabet?() }
     let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:"Taskbar settings",help:"Taskbar settings")
@@ -831,9 +839,20 @@ final class ShelfTile: NSView {
     private var laidOutCount = -1
     override var isFlipped: Bool { true }
     private var categoryAnchorsGrid: (columns:Int,rows:Int)?
+    private static let gridShadowVerticalBleed: CGFloat = 36
     private var rootContentFrame: NSRect {
         // One header row ends at 64pt; keep a 20pt gap and the footer at 48pt.
         NSRect(x:0,y:84,width:max(136,bounds.width),height:max(96,bounds.height-132))
+    }
+    private var rootGridVerticalBleed: CGFloat {
+        let frame = rootContentFrame
+        return min(Self.gridShadowVerticalBleed,frame.minY,max(0,bounds.height-frame.maxY))
+    }
+    private var rootScrollFrame: NSRect {
+        rootContentFrame.insetBy(dx:0,dy:-rootGridVerticalBleed)
+    }
+    private var activeContentFrame: NSRect {
+        folderPresented ? scroll.frame : (verticalList ? listContentFrame : rootContentFrame)
     }
     private var listContentFrame: NSRect {
         // Keep the header fixed, but let rows reach the panel's inner edge.
@@ -841,13 +860,18 @@ final class ShelfTile: NSView {
     }
     // Reclaim header space as row spacing without changing saved grid density.
     private var rootDensityHeight: CGFloat { max(96,bounds.height-172) }
-    var categoryGridDimensions: (columns:Int,rows:Int) {
+    var categoryGridMetrics: ShelfCategoryGridMetrics {
         let height = rootDensityHeight
         let rows = max(1,min(4,Int(height/170)))
         let side = min(180,max(144,height/CGFloat(rows)-32))
-        let columns = max(categorySize == .eighteen ? 2 : 1,Int(max(1,bounds.width-48)/(side+24)))
-        return (2*columns,2*rows)
+        let squareColumns = max(1,Int(max(1,bounds.width-48)/(side+24)))
+        return ShelfCategoryGridMetrics(squareColumns:squareColumns,squareRows:rows)
     }
+    var categoryGridDimensions: (columns:Int,rows:Int) {
+        let metrics = categoryGridMetrics
+        return (metrics.gridColumns,metrics.gridRows)
+    }
+    var categoryEighteenAvailable: Bool { categoryGridMetrics.supportsEighteen }
     private var headerContentInset: CGFloat {
         // One stable header for every projection, using the category card edges.
         let grid = categoryGridDimensions
@@ -862,7 +886,7 @@ final class ShelfTile: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame); wantsLayer = true
         modePicker.changed = { [weak self] in self?.browseModeChanged?($0) }
-        densityPicker.action = { [weak self] in self?.changeDensity() }
+        updateDensityPickerMenu()
         categoryManagerButton.action = { [weak self] in self?.manageCategoryGroups() }
         letterButton.action = { [weak self] in self?.chooseLetter() }
         letterIndex.jump = { [weak self] letter in
@@ -955,6 +979,7 @@ final class ShelfTile: NSView {
         let header = ShelfHeaderGeometry(width:bounds.width,contentInset:headerContentInset,glass:usesLiquidGlass,searching:searching)
         modePicker.frame = header.modes
         densityPicker.frame = header.density
+        updateDensityPickerMenu()
         categoryManagerButton.frame = header.categories
         letterButton.frame = header.alphabet
         resizeSearchHeader(to:header.search,settingsFrame:header.settings,animated:!folderPresented && !ShelfInteractionMotion.reduced)
@@ -980,14 +1005,16 @@ final class ShelfTile: NSView {
         layoutHeading()
         allCategoriesButton.frame = NSRect(x:folderFrame.minX+16,y:folderFrame.minY+14,width:140,height:26)
         let oldGrid = (columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
+        let gridVerticalBleed = (!folderPresented && !verticalList) ? rootGridVerticalBleed : 0
         scroll.frame = folderPresented
             ? NSRect(x: folderFrame.minX,y: folderFrame.minY+56,width: max(120,folderFrame.width),height: max(96,folderFrame.height-96))
-            : (verticalList ? listContentFrame : rootContentFrame)
+            : (verticalList ? listContentFrame : rootScrollFrame)
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.geometry.verticalList = verticalList
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = verticalList ? .automatic : .none
         pageLayout.geometry.horizontalInset = folderPresented ? 16 : 24
+        pageLayout.geometry.verticalInset = gridVerticalBleed
         pageLayout.geometry.width = scroll.bounds.width; pageLayout.geometry.height = scroll.bounds.height
         if folderPresented {
             pageLayout.geometry.columns = max(1,min(configuration.columns,Int(pageLayout.geometry.gridWidth/72)))
@@ -1000,9 +1027,16 @@ final class ShelfTile: NSView {
                 }
             }
             updateRootPackingDimensions()
+            let cols = pageLayout.geometry.columns, rws = pageLayout.geometry.rows
+            if pageLayout.geometry.footprints.contains(where:{ !$0.fits(columns:cols,rows:rws) }) {
+                pageLayout.geometry.footprints = pageLayout.geometry.footprints.map {
+                    $0.fits(columns:cols,rows:rws) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:cols,rows:rws) ? ShelfFolderSize.nine.footprint : .unit)
+                }
+                pageLayout.geometry.anchors = []
+            }
         }
         pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
-        empty.frame = NSRect(x: 24,y: scroll.frame.minY+24,width: bounds.width-48,height: 40)
+        empty.frame = NSRect(x: 24,y: activeContentFrame.minY+24,width: bounds.width-48,height: 40)
         layoutIndicators(); setOffset(offset); scroll.updateListEdges(); listSelection.update(animated:false)
         if oldGrid.columns != pageLayout.geometry.columns || oldGrid.rows != pageLayout.geometry.rows { geometryChanged?() }
     }
@@ -1232,7 +1266,7 @@ final class ShelfTile: NSView {
         // updates retain the visible page hosts and their input adapters.
         let focused = window?.firstResponder === content
         let layout = ShelfPageLayout()
-        layout.geometry.width = pageLayout.geometry.width; layout.geometry.height = pageLayout.geometry.height; layout.geometry.horizontalInset = pageLayout.geometry.horizontalInset
+        layout.geometry.width = pageLayout.geometry.width; layout.geometry.height = pageLayout.geometry.height; layout.geometry.horizontalInset = pageLayout.geometry.horizontalInset; layout.geometry.verticalInset = pageLayout.geometry.verticalInset
         layout.geometry.columns = pageLayout.geometry.columns; layout.geometry.rows = pageLayout.geometry.rows; layout.geometry.verticalList = verticalList
         layout.geometry.listHeaders = pageLayout.geometry.listHeaders
         layout.geometry.count = items.count; layout.geometry.footprints = items.map { $0.size.footprint }; layout.geometry.anchors = pageLayout.geometry.anchors
@@ -1311,7 +1345,7 @@ final class ShelfTile: NSView {
     }
     func makeBrowseScene(mode: ShelfBrowseMode, page: Int, listScrollY: CGFloat, categorySize: ShelfFolderSize, projection: ShelfContentProjection, revision: UInt64) -> ShelfBrowseScene {
         let layout = ShelfPageLayout()
-        let scrollView = ShelfScrollView(frame:mode == .list ? listContentFrame : rootContentFrame)
+        let scrollView = ShelfScrollView(frame:mode == .list ? listContentFrame : rootScrollFrame)
         scrollView.wantsLayer = true; scrollView.canvas = self; scrollView.drawsBackground = false
         scrollView.appearance = effectiveAppearance
         scrollView.hasHorizontalScroller = false; scrollView.hasVerticalScroller = false
@@ -1324,6 +1358,7 @@ final class ShelfTile: NSView {
         layout.geometry.verticalList = mode == .list
         layout.geometry.listHeaders = mode == .list ? projection.items.indices.filter { projection.items[$0].presentation == .letterHeader } : []
         layout.geometry.horizontalInset = 24
+        layout.geometry.verticalInset = mode == .list ? 0 : rootGridVerticalBleed
         layout.geometry.width = scrollView.bounds.width
         layout.geometry.height = scrollView.bounds.height
         let grid = mode == .categories ? categoryGridDimensions : (columns:rootGridColumns,rows:rootGridRows)
@@ -1600,7 +1635,7 @@ final class ShelfTile: NSView {
         // AppKit's private content section can intercept hits on horizontal pages.
         // Resolve our tile geometry before traversing that section's backing views.
         if !letterIndex.isHidden && letterIndex.frame.contains(local) { return letterIndex.hitTest(local) ?? letterIndex }
-        if scroll.frame.contains(local), !scroll.isHidden {
+        if activeContentFrame.contains(local), !scroll.isHidden {
             let gridPoint = content.convert(local,from: self)
             let page = Int(floor(gridPoint.x/max(1,pageLayout.geometry.width)))
             for index in pageLayout.geometry.indices(on: page) {
@@ -1724,12 +1759,12 @@ final class ShelfTile: NSView {
         guard validDrag(sender) else { return [] }
         let point = convert(sender.draggingLocation,from: nil)
         if folderPresented && !folderFrame.contains(point) { dragBack() }
-        guard !folderPresented, scroll.frame.contains(point) else { return [] }
+        guard !folderPresented, activeContentFrame.contains(point) else { return [] }
         return dragUpdate(sender)
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        validDrag(sender) && !folderPresented && scroll.frame.contains(convert(sender.draggingLocation,from: nil))
+        validDrag(sender) && !folderPresented && activeContentFrame.contains(convert(sender.draggingLocation,from: nil))
     }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard prepareForDragOperation(sender) else { return false }
@@ -1752,12 +1787,21 @@ final class ShelfTile: NSView {
     private func layoutRetainedRoot() {
         guard let saved = retainedRoot else { return }
         let grid = activeFolder.category ? categoryGridDimensions : (columns:rootGridColumns,rows:rootGridRows)
-        let changed = saved.scroll.frame != rootContentFrame || saved.layout.geometry.columns != grid.columns || saved.layout.geometry.rows != grid.rows
+        let bleed = rootGridVerticalBleed
+        let targetFrame = rootScrollFrame
+        let changed = saved.scroll.frame != targetFrame || saved.layout.geometry.verticalInset != bleed || saved.layout.geometry.columns != grid.columns || saved.layout.geometry.rows != grid.rows
         let rootPage = saved.scroll.contentView.bounds.minX/max(1,saved.layout.geometry.width)
-        saved.scroll.frame = rootContentFrame
-        saved.layout.geometry.width = rootContentFrame.width
-        saved.layout.geometry.height = rootContentFrame.height
+        saved.scroll.frame = targetFrame
+        saved.layout.geometry.verticalInset = bleed
+        saved.layout.geometry.width = targetFrame.width
+        saved.layout.geometry.height = targetFrame.height
         saved.layout.geometry.columns = grid.columns; saved.layout.geometry.rows = grid.rows
+        if saved.layout.geometry.footprints.contains(where:{ !$0.fits(columns:grid.columns,rows:grid.rows) }) {
+            saved.layout.geometry.footprints = saved.layout.geometry.footprints.map {
+                $0.fits(columns:grid.columns,rows:grid.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:grid.columns,rows:grid.rows) ? ShelfFolderSize.nine.footprint : .unit)
+            }
+            saved.layout.geometry.anchors = []
+        }
         saved.layout.invalidate(); saved.content.frame.size = saved.layout.geometry.contentSize
         saved.scroll.contentView.scroll(to:NSPoint(x:rootPage*saved.layout.geometry.width,y:0))
         saved.scroll.reflectScrolledClipView(saved.scroll.contentView)
@@ -1790,7 +1834,7 @@ final class ShelfTile: NSView {
     // A CA page settle moves the destination content under a stationary drag.
     // AppKit can issue an exit while the pointer is still inside our viewport.
     func dragExited(_ info: NSDraggingInfo?) {
-        guard let info, validDrag(info), scroll.frame.contains(convert(info.draggingLocation,from:nil)) else { clearDrop(); return }
+        guard let info, validDrag(info), activeContentFrame.contains(convert(info.draggingLocation,from:nil)) else { clearDrop(); return }
         _ = dragUpdate(info)
     }
     func dragBack() { clearDrop(); dragBackAction?() }
@@ -1819,7 +1863,7 @@ final class ShelfTile: NSView {
     @discardableResult func updateDrop(source: String, point: NSPoint, time: Double) -> NSDragOperation {
         dropProposal = nil
         let local = scroll.convert(point,from:content)
-        let inside = scroll.bounds.contains(local)
+        let inside = activeContentFrame.contains(convert(point,from:content))
         let direction = inside ? (local.x < 24 ? -1 : local.x > scroll.bounds.width-24 ? 1 : 0) : 0
         if let step = dragEdge.update(direction:direction,time:time) { navigate?(targetPage+step) }
         guard inside, abs(offset-Double(targetPage)) <= 0.01, !contentMotionActive else { resetDropFeedback(); return [] }
@@ -1927,7 +1971,7 @@ final class ShelfTile: NSView {
             if case .place(let plan) = action, let i = items.firstIndex(where:{$0.id == source}),
                let frame = pageLayout.frame(at:i) {
                 let old = pageLayout.geometry.grid.placements[i], q = plan[i]
-                gap = frame.offsetBy(dx:CGFloat(q.page-old.page)*pageLayout.geometry.width+CGFloat(q.column-old.column)*pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),dy:CGFloat(q.row-old.row)*pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
+                gap = frame.offsetBy(dx:CGFloat(q.page-old.page)*pageLayout.geometry.width+CGFloat(q.column-old.column)*pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),dy:CGFloat(q.row-old.row)*pageLayout.geometry.gridHeight/CGFloat(pageLayout.geometry.rows))
             } else if case .insert(let index) = action {
                 let old = items.firstIndex(where:{$0.id == source}) ?? items.count
                 let slot = max(0,min(items.count-1,index-(old < index ? 1 : 0)))
@@ -1944,11 +1988,11 @@ final class ShelfTile: NSView {
         return .move
     }
     private func previewRootPositions(_ positions: [String:ShelfGrid.Position], source: String) {
-        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
+        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.gridHeight/CGFloat(pageLayout.geometry.rows))
         var offsets: [String:NSPoint] = [:]
         for (i,item) in items.enumerated() where item.id != source {
             guard let p = positions[item.id], let attr = pageLayout.frame(at:i) else { continue }
-            offsets[item.id] = NSPoint(x:CGFloat(p.page)*pageLayout.geometry.width+pageLayout.geometry.horizontalInset+CGFloat(p.column)*cell.width-attr.minX,y:CGFloat(p.row)*cell.height-attr.minY)
+            offsets[item.id] = NSPoint(x:CGFloat(p.page)*pageLayout.geometry.width+pageLayout.geometry.horizontalInset+CGFloat(p.column)*cell.width-attr.minX,y:pageLayout.geometry.verticalInset+CGFloat(p.row)*cell.height-attr.minY)
         }
         applyReflow(offsets)
     }
@@ -1958,12 +2002,12 @@ final class ShelfTile: NSView {
         if let old { order.remove(at:old) }
         let destination = max(0,min(order.count,index-((old ?? Int.max) < index ? 1 : 0)))
         order.insert(source,at:destination)
-        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.height/CGFloat(pageLayout.geometry.rows))
+        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.gridHeight/CGFloat(pageLayout.geometry.rows))
         var offsets: [String:NSPoint] = [:]
         for (i,id) in items.map(\.id).enumerated() where id != source {
             guard let new = order.firstIndex(of:id), let attr = pageLayout.frame(at:i) else { continue }
             let x = CGFloat(new/capacity)*pageLayout.geometry.width+pageLayout.geometry.horizontalInset+CGFloat(new%pageLayout.geometry.columns)*cell.width
-            let y = CGFloat(new%capacity/pageLayout.geometry.columns)*cell.height
+            let y = pageLayout.geometry.verticalInset+CGFloat(new%capacity/pageLayout.geometry.columns)*cell.height
             offsets[id] = NSPoint(x:x-attr.minX,y:y-attr.minY)
         }
         applyReflow(offsets)

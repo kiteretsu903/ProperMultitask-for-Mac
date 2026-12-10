@@ -7,7 +7,9 @@ import Foundation
     public var width: CGFloat = 712 { didSet { if oldValue != width { listFrames = nil } } }
     public var height: CGFloat = 404
     public var horizontalInset: CGFloat = 0
+    public var verticalInset: CGFloat = 0
     public var gridWidth: CGFloat { max(1,width-2*horizontalInset) }
+    public var gridHeight: CGFloat { max(1,height-2*verticalInset) }
     public var columns = 7 { didSet { if oldValue != columns { packing = nil } } }
     public var rows = 4 { didSet { if oldValue != rows { packing = nil } } }
     public var count = 0 { didSet { if oldValue != count { packing = nil; listFrames = nil } } }
@@ -74,8 +76,8 @@ import Foundation
         guard grid.placements.indices.contains(index) else { return nil }
         let p = grid.placements[index]
         return CGRect(x:CGFloat(p.page)*width+horizontalInset+CGFloat(p.column)*gridWidth/CGFloat(max(1,columns)),
-                      y:CGFloat(p.row)*height/CGFloat(max(1,rows)),
-                      width:CGFloat(p.footprint.columns)*gridWidth/CGFloat(max(1,columns)),height:CGFloat(p.footprint.rows)*height/CGFloat(max(1,rows)))
+                      y:verticalInset+CGFloat(p.row)*gridHeight/CGFloat(max(1,rows)),
+                      width:CGFloat(p.footprint.columns)*gridWidth/CGFloat(max(1,columns)),height:CGFloat(p.footprint.rows)*gridHeight/CGFloat(max(1,rows)))
     }
     public func neighbor(of index: Int, key: UInt16) -> Int {
         guard let frame = frame(at:index) else { return index }

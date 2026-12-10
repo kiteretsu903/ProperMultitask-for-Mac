@@ -305,4 +305,124 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertNil(preferences.categoryPlacement?.positions(for:["category:Music"],columns:4,rows:4,size:.four))
     }
 
+    @MainActor func testCategoriesMixedEighteenLayoutNarrowFallbackShadowBleedAndPopupMenu() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let root = directory.appendingPathComponent("Apps")
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        let categorySpecs: [(String,Int)] = [
+            ("public.app-category.business",4),
+            ("public.app-category.developer-tools",11),
+            ("public.app-category.education",2),
+            ("public.app-category.entertainment",6),
+            ("public.app-category.finance",1),
+            ("public.app-category.music",9)
+        ]
+        var index = 0
+        for (category,count) in categorySpecs {
+            for _ in 0..<count {
+                let name = "App \(String(format:"%02d",index))"
+                let id = "test.mix.\(index)"
+                index += 1
+                let contents = root.appendingPathComponent(name+".app/Contents")
+                try FileManager.default.createDirectory(at:contents.appendingPathComponent("MacOS"),withIntermediateDirectories:true)
+                let plist = ["CFBundleIdentifier":id,"CFBundleName":name,"CFBundlePackageType":"APPL","CFBundleExecutable":"fixture","LSApplicationCategoryType":category]
+                try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0).write(to:contents.appendingPathComponent("Info.plist"))
+                let executable = contents.appendingPathComponent("MacOS/fixture")
+                try Data("#!/bin/sh\nexit 0\n".utf8).write(to:executable)
+                try FileManager.default.setAttributes([.posixPermissions:0o755],ofItemAtPath:executable.path)
+            }
+        }
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[root]))
+        portal.configure(.init(columns:8,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        portal.start(); try await Task.sleep(nanoseconds:350_000_000)
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init(renderingMode:.liquidGlass))
+        try await Task.sleep(nanoseconds:500_000_000)
+        let canvas = try XCTUnwrap(portal.canvas)
+        portal.switchBrowseMode(.categories)
+        let deadline = CACurrentMediaTime()+2
+        while canvas.browseTransition.active && CACurrentMediaTime() < deadline { try await Task.sleep(for:.milliseconds(5)) }
+
+        // Root grid scroll view bleeds 36pt vertically for exterior shadows without shifting tiles or stealing header hits.
+        XCTAssertEqual(canvas.scroll.frame.minY,48,accuracy:0.01)
+        XCTAssertEqual(canvas.scroll.frame.maxY,canvas.bounds.height-12,accuracy:0.01)
+        let firstFrame = try XCTUnwrap(canvas.pageLayout.frame(at:0))
+        XCTAssertEqual(canvas.convert(firstFrame,from:canvas.content).minY,84,accuracy:0.01)
+        let densityPoint = canvas.convert(NSPoint(x:canvas.densityPicker.frame.midX,y:canvas.densityPicker.frame.midY),to:canvas.superview)
+        let densityHit = try XCTUnwrap(canvas.hitTest(densityPoint))
+        XCTAssertTrue(densityHit === canvas.densityPicker || densityHit.isDescendant(of:canvas.densityPicker))
+
+        // Save manual 9-grid placement, switch to 18-grid via popup menu, verify 5-column mixed rows, then restore 9-grid.
+        let ninePlacement: [String:ShelfGrid.Position] = [
+            "category:Music":.init(page:0,column:0,row:0),
+            "category:Business":.init(page:0,column:2,row:0),
+            "category:Developer Tools":.init(page:0,column:4,row:0),
+            "category:Education":.init(page:0,column:6,row:0),
+            "category:Entertainment":.init(page:0,column:8,row:0),
+            "category:Finance":.init(page:0,column:0,row:2)
+        ]
+        XCTAssertTrue(portal.reorderCategories(ninePlacement,columns:10,rows:6))
+
+        let menu = try XCTUnwrap(canvas.densityPicker.popupMenu)
+        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Eighteen-grid"])
+        XCTAssertEqual(menu.items.map(\.checked),[false,true,false])
+        let eighteenItem = try XCTUnwrap(menu.items.last)
+        XCTAssertTrue(eighteenItem.enabled)
+        eighteenItem.perform()
+
+        XCTAssertEqual(canvas.categoryGridMetrics.squareColumns,5)
+        // Row 0: Music (9), Business (4), Developer Tools (11) -> Business becomes 9-grid.
+        // Row 1: Education (2), Entertainment (6), Finance (1) -> Finance becomes 9-grid.
+        XCTAssertEqual(canvas.items.map(\.size),[.eighteen,.nine,.eighteen,.eighteen,.eighteen,.nine])
+        let updatedMenu = try XCTUnwrap(canvas.densityPicker.popupMenu)
+        XCTAssertEqual(updatedMenu.items.map(\.checked),[false,false,true])
+
+        // Returning to Nine-grid without dragging in mixed mode restores manual 9-grid positions.
+        try XCTUnwrap(updatedMenu.items[1]).perform()
+        XCTAssertEqual(canvas.rootPositions,ninePlacement)
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[2]).perform()
+
+        // Reordering in mixed mode commits the new order and recomputes row mixing cleanly.
+        let reorderedPositions: [String:ShelfGrid.Position] = [
+            "category:Finance":.init(page:0,column:0,row:0),
+            "category:Music":.init(page:0,column:2,row:0),
+            "category:Developer Tools":.init(page:0,column:6,row:0),
+            "category:Education":.init(page:0,column:0,row:2),
+            "category:Business":.init(page:0,column:4,row:2),
+            "category:Entertainment":.init(page:0,column:6,row:2)
+        ]
+        XCTAssertTrue(portal.reorderCategories(reorderedPositions,columns:10,rows:6))
+        XCTAssertEqual(canvas.items.map(\.id),["category:Finance","category:Music","category:Developer Tools","category:Education","category:Business","category:Entertainment"])
+        // Row 0: Finance(1), Music(9), Developer Tools(11) -> Finance is 9-grid.
+        // Row 1: Education(2), Business(4), Entertainment(6) -> Education is 9-grid.
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen])
+
+        // Narrow width (<2 wide columns) falls back to 9-grid and disables Eighteen-grid in the menu without losing the saved preference.
+        canvas.frame = NSRect(x:0,y:0,width:320,height:720)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertFalse(canvas.categoryEighteenAvailable)
+        XCTAssertEqual(canvas.categoryGridMetrics.squareColumns,1)
+        XCTAssertTrue(canvas.items.allSatisfy { $0.size == .nine })
+        let narrowMenu = try XCTUnwrap(canvas.densityPicker.popupMenu)
+        XCTAssertFalse(narrowMenu.items[2].enabled)
+        XCTAssertEqual(narrowMenu.items.map(\.checked),[false,true,false])
+
+        // Widening back restores Eighteen-grid automatically.
+        canvas.frame = NSRect(x:0,y:0,width:1000,height:720)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.categoryEighteenAvailable)
+        XCTAssertEqual(canvas.items.map(\.size),[.nine,.eighteen,.eighteen,.nine,.eighteen,.eighteen])
+
+        try XCTUnwrap(canvas.densityPicker.popupMenu?.items[1]).perform()
+        XCTAssertTrue(canvas.items.allSatisfy { $0.size == .nine })
+        XCTAssertEqual(portal.browsePreferences.categorySize,.nine)
+
+        try await portal.stop()
+        let saved = ShelfBrowsePreferences.load(from:directory.appendingPathComponent("shelf-browse.json"))
+        XCTAssertEqual(saved.categorySize,.nine)
+        XCTAssertEqual(saved.categoryOrder,["category:Finance","category:Music","category:Developer Tools","category:Education","category:Business","category:Entertainment"])
+    }
+
 }
