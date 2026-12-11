@@ -111,11 +111,12 @@ final class ShelfScrollView: NSScrollView {
     weak var canvas: ShelfCanvas?
     override func scrollWheel(with event: NSEvent) {
         guard let canvas else { return }
+        canvas.suspendPointerLight()
         if canvas.routeWheel(event) { return }
         if canvas.verticalList { scrollNatively(event) }
     }
     func scrollNatively(_ event:NSEvent) {
-        canvas?.beginListScrolling()
+        canvas?.noteNativeScrollEvent(event)
         super.scrollWheel(with:event)
         canvas?.verticalScrolled()
     }
@@ -533,11 +534,14 @@ final class ShelfTile: NSView {
     var labelY: CGFloat { geometry.labelY }
     func previewFrame(_ index: Int) -> NSRect { geometry.previewFrame(index) }
     func entrancePreviewFrame(_ index: Int) -> NSRect { geometry.entrancePreviewFrame(index) }
-    func containsEditingTarget(_ point: NSPoint) -> Bool {
-        guard content?.presentation == .grid else { return bounds.contains(point) }
-        let width = min(bounds.width-8,((content?.name ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:12)]).width+8)
-        let label = NSRect(x:(bounds.width-width)/2,y:labelY,width:width,height:min(34,max(14,bounds.height-labelY)))
-        return visibleArtworkFrame.contains(point) || label.contains(point)
+    func containsPointerTarget(_ point: NSPoint) -> Bool {
+        guard let presentation = content?.presentation else { return false }
+        switch presentation {
+        case .grid: return visibleArtworkFrame.contains(point)
+        case .list: return listSelectionFrame.contains(point)
+        case .letterChoice: return bounds.insetBy(dx: 8, dy: 8).contains(point)
+        case .letterHeader: return bounds.contains(point)
+        }
     }
     var listSelectionFrame: NSRect {
         let nameWidth = ((content?.name ?? "") as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:15)]).width
@@ -604,7 +608,6 @@ final class ShelfTile: NSView {
         let reused = content?.id != value.id
         pressed = false; content = value
         if reused { canvas.applyReflow(to:self,animated:false) }
-        toolTip = value.name + (value.available || value.folder ? "" : " — Unavailable")
         rebuildVisual(animatePreviewLayout:canvas.animatingCategoryDensity)
     }
     func applyArtwork(_ images: [CGImage]) {
@@ -633,7 +636,9 @@ final class ShelfTile: NSView {
         return true
     }
     override func mouseDown(with event: NSEvent) {
-        guard content?.available != false, canvas?.bodyInputBlocked != true, let id = target(at: convert(event.locationInWindow,from: nil)) else { return }
+        let point = convert(event.locationInWindow,from: nil)
+        guard content?.available != false, canvas?.bodyInputBlocked != true,
+              containsPointerTarget(point), let id = target(at: point) else { return }
         cancelLongPress(); enteredEditing = false
         pressedID = id
         origin = event.locationInWindow; dragStarted = false; pressed = true
@@ -682,10 +687,11 @@ final class ShelfTile: NSView {
         defer { origin = nil; pressed = false; pressedID = nil }
         guard !enteredEditing, !dragStarted, let id = pressedID else { return }
         let point = convert(event.locationInWindow,from: nil)
-        canvas?.release(id,inside: bounds.contains(point) && target(at: point) == id)
+        canvas?.release(id,inside: containsPointerTarget(point) && target(at: point) == id)
     }
     override func rightMouseDown(with event: NSEvent) {
-        guard let id = content?.id, let menu = canvas?.contextMenuForItem?(id) else { return }; canvas?.keyboardFocusVisible = false; canvas?.select(id)
+        let point = convert(event.locationInWindow,from: nil)
+        guard containsPointerTarget(point), let id = content?.id, let menu = canvas?.contextMenuForItem?(id) else { return }; canvas?.keyboardFocusVisible = false; canvas?.select(id)
         canvas?.contextMenuPresenter.popUp(menu,with:event,for:self)
     }
 
@@ -714,6 +720,10 @@ final class ShelfTile: NSView {
         }
         let label = editing ? "Done editing" : "Taskbar settings"
         settingsButton.configure(.symbol(editing ? "checkmark.circle.fill" : "gearshape"),label:label,help:label)
+        content.updateBadgeVisibility(editing:editing)
+        retainedRoot?.content.updateBadgeVisibility(editing:editing)
+        pointerLightCache = nil
+        suspendPointerLight()
     }
     func exitEditingOnBlankClick(at windowPoint: NSPoint) -> Bool {
         guard editingApps, let parent = superview, bounds.contains(convert(windowPoint,from:nil)) else { return false }
@@ -757,6 +767,8 @@ final class ShelfTile: NSView {
         setListScroll(y)
     }
     private func setListScroll(_ y:CGFloat) {
+        pointerLightCache = nil
+        suspendPointerLight()
         cancelLetterJumpMotion()
         scroll.contentView.scroll(to:NSPoint(x:0,y:max(0,min(y,content.bounds.height-scroll.contentView.bounds.height))))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -782,6 +794,7 @@ final class ShelfTile: NSView {
         layer.add(glide,forKey:"shelf-letter-jump")
     }
     func verticalScrolled() {
+        pointerLightCache = nil
         scroll.updateListEdges()
         guard verticalList else { return }
         let maximum = max(0,content.bounds.height-scroll.contentView.bounds.height)
@@ -856,11 +869,163 @@ final class ShelfTile: NSView {
     var folderPresented: Bool { scope != nil && !searching }
     private(set) var folderFrame = NSRect.zero
     var selected: String?
+    private struct PointerLightCacheKey: Equatable {
+        let contentID: ObjectIdentifier
+        let layoutRevision: Int
+        let originInContent: CGPoint
+        let clipSize: CGSize
+        let tileCount: Int
+        let verticalList: Bool
+        let backingScale: CGFloat
+        let darkAppearance: Bool
+    }
+    private struct PointerLightCache {
+        let key: PointerLightCacheKey
+        let edgeRadius: CGFloat
+        let items: [(id: String, rect: CGRect, outline: CGPath)]
+        let edges: PointerLight.BakedEdges?
+    }
+    private let pointerLightOverlay = PointerLightOverlay()
+    var pointerLight: PointerLightView { pointerLightOverlay.view }
+    private var pointerLightCache: PointerLightCache?
+    private var scrollObservers: [NSObjectProtocol] = []
+    private var liveListScrolling = false
+    private var nativeScrollHoldUntil: TimeInterval = 0
+    var nativeListScrollActive: Bool {
+        verticalList && (liveListScrolling || ProcessInfo.processInfo.systemUptime < nativeScrollHoldUntil)
+    }
+    var pointerLightBlocked: (() -> Bool)?
+    func clearPointerLight() { pointerLightOverlay.clear(animated: true) }
+    func suspendPointerLight() {
+        pointerLightCache = nil
+        pointerLightOverlay.detach(animated: false)
+    }
+    func endNativeListScroll() {
+        liveListScrolling = false
+        nativeScrollHoldUntil = 0
+    }
+    func noteNativeScrollEvent(_ event: NSEvent) {
+        beginListScrolling()
+        if !event.momentumPhase.isEmpty {
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                endNativeListScroll()
+                return
+            }
+        }
+        if !liveListScrolling, !event.phase.contains(.ended), !event.phase.contains(.cancelled) {
+            nativeScrollHoldUntil = ProcessInfo.processInfo.systemUptime + 0.15
+        }
+        suspendPointerLight()
+    }
+    private func reconcilePointerLight() {
+        guard pointerLight.target != nil || pointerLight.edgesVisible else { return }
+        if let window, window.isVisible {
+            updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+        } else {
+            suspendPointerLight()
+        }
+    }
+    func updatePointerLight(at windowPoint: NSPoint) {
+        guard PointerLight.enabled(shelfStyle),
+              let window,
+              !editingApps,
+              !bodyInputBlocked,
+              !categoryDensityMotionActive,
+              !closingFolder,
+              dragLiftID == nil,
+              !draggingProjection,
+              !nativeListScrollActive,
+              !content.defocusActive,
+              modalDimmer == nil,
+              pointerLightBlocked?() != true else {
+            suspendPointerLight()
+            return
+        }
+        var clipInCanvas = convert(scroll.bounds,from:scroll)
+        if folderPresented { clipInCanvas = clipInCanvas.intersection(folderFrame) }
+        let localInCanvas = convert(windowPoint,from:nil)
+        guard !clipInCanvas.isNull, !clipInCanvas.isEmpty, clipInCanvas.contains(localInCanvas) else {
+            pointerLightOverlay.clear(animated: true)
+            return
+        }
+        let originInContent = content.convert(clipInCanvas.origin,from:self)
+        let screenFrame = window.convertToScreen(convert(clipInCanvas,to:nil))
+        pointerLightOverlay.attach(to:window,screenFrame:screenFrame,appearance:effectiveAppearance)
+        let tiles = content.preparedTiles
+        let backingScale = window.backingScaleFactor
+        let darkAppearance = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let key = PointerLightCacheKey(
+            contentID:ObjectIdentifier(content),
+            layoutRevision:pageLayout.revision,
+            originInContent:originInContent,
+            clipSize:clipInCanvas.size,
+            tileCount:tiles.count,
+            verticalList:verticalList,
+            backingScale:backingScale,
+            darkAppearance:darkAppearance
+        )
+        let cache: PointerLightCache
+        if let existing = pointerLightCache, existing.key == key {
+            cache = existing
+        } else {
+            let edgeRadius: CGFloat
+            if verticalList {
+                let rowHeight = tiles.first {
+                    !$0.isHidden && $0.alphaValue >= 0.99 && !$0.morphArtworkHidden &&
+                    $0.content != nil && $0.content?.presentation != .letterHeader && $0.content?.presentation != .letterChoice
+                }?.frame.height ?? 0
+                edgeRadius = 1.5*rowHeight
+            } else {
+                let geometry = pageLayout.geometry
+                edgeRadius = geometry.gridWidth/CGFloat(max(1,geometry.columns))
+            }
+            let visibleInContent = CGRect(origin:originInContent,size:clipInCanvas.size).insetBy(dx:-edgeRadius,dy:-edgeRadius)
+            var outlines: [CGPath] = []
+            var entries: [(id: String, rect: CGRect, outline: CGPath)] = []
+            for tile in tiles {
+                guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.morphArtworkHidden,
+                      let item = tile.content,
+                      item.presentation != .letterHeader, item.presentation != .letterChoice,
+                      tile.frame.intersects(visibleInContent) else { continue }
+                let localRect: NSRect
+                let localOutline: CGPath
+                if item.presentation == .list {
+                    localRect = tile.listSelectionFrame
+                    localOutline = CGPath(roundedRect:localRect,cornerWidth:14,cornerHeight:14,transform:nil)
+                } else if item.folder {
+                    localRect = tile.visibleArtworkFrame
+                    localOutline = TemplateCapsule.path(in:localRect,cornerReferenceSize:tile.folderCornerReferenceSize)
+                } else {
+                    localRect = tile.visibleArtworkFrame
+                    localOutline = TemplateCapsule.path(in:localRect)
+                }
+                let dx = tile.frame.minX-originInContent.x
+                let dy = tile.frame.minY-originInContent.y
+                var shift = CGAffineTransform(translationX:dx,y:dy)
+                let overlayOutline = localOutline.copy(using:&shift)!
+                outlines.append(overlayOutline)
+                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),overlayOutline))
+            }
+            let bakedEdges = PointerLight.bakeInnerRim(
+                outlines: outlines, lineWidth: 1.0, scale: backingScale,
+                alpha: darkAppearance ? 0.52 : 0.62
+            )
+            cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,edges:bakedEdges)
+            pointerLightCache = cache
+        }
+        guard cache.edgeRadius > 0 else { pointerLightOverlay.clear(animated:true); return }
+        let pContent = content.convert(windowPoint,from:nil)
+        let pOverlay = CGPoint(x:pContent.x-originInContent.x,y:pContent.y-originInContent.y)
+        let hovered = cache.items.first { $0.rect.contains(pOverlay) }.map { ($0.id,$0.outline) }
+        pointerLight.present(pointer:pOverlay,surface:hovered,edges:cache.edges.map(PointerLightView.EdgeContent.bitmap),edgeRadius:cache.edgeRadius)
+    }
+
     private var modalDimmer: NSView?
     func setModalDimmed(_ dimmed: Bool) {
         modalDimmer?.removeFromSuperview(); modalDimmer = nil
         setAccessibilityHidden(dimmed)
         guard dimmed else { return }
+        suspendPointerLight()
         let view = AppDialogScrimHost(rootView:AppDialogScrim())
         view.sizingOptions = []; view.frame = bounds; view.autoresizingMask = [.width,.height]
         view.setAccessibilityHidden(true)
@@ -1042,6 +1207,18 @@ final class ShelfTile: NSView {
         scroll.hasHorizontalScroller = false; scroll.hasVerticalScroller = false
         scroll.horizontalScrollElasticity = .none; scroll.verticalScrollElasticity = .none
         scroll.contentView.postsBoundsChangedNotifications = true
+        let center = NotificationCenter.default
+        scrollObservers.append(center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.liveListScrolling = true
+                self?.suspendPointerLight()
+            }
+        })
+        scrollObservers.append(center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.liveListScrolling = false
+            }
+        })
         folderForegroundClip.wantsLayer = true
         [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
@@ -1058,6 +1235,11 @@ final class ShelfTile: NSView {
         addSubview(liftOverlay)
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit {
+        MainActor.assumeIsolated {
+            for token in scrollObservers { NotificationCenter.default.removeObserver(token) }
+        }
+    }
     private func updateRootPackingDimensions() {
         let dimensions: (columns:Int,rows:Int)
         if alphabetPresented && !searching { dimensions = (7,4) }
@@ -1089,6 +1271,7 @@ final class ShelfTile: NSView {
         super.layout()
         rootBackdrop.frame = bounds; liftOverlay.frame = bounds; folderForegroundClip.frame = bounds
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
+        pointerLightCache = nil
         if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
         if laidOutSize != .zero && bounds.size != laidOutSize { cancelCategoryDensityMotion() }
         beforePageLayoutChange?()
@@ -1194,6 +1377,8 @@ final class ShelfTile: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            pointerLightOverlay.detach(animated: false)
+            pointerLightCache = nil
             if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
             cancelCategoryDensityMotion()
             cancelBrowseTransition()
@@ -1210,6 +1395,7 @@ final class ShelfTile: NSView {
         if active {
             finishClosingFolder()
             cancelContentMotion()
+            suspendPointerLight()
         }
         search.setMotionSuppressed(active)
         modePicker.setMotionSuppressed(active)
@@ -1273,6 +1459,12 @@ final class ShelfTile: NSView {
         }
         listSelection.update(animated:false)
         folderSurface.folderBorderWidth = shelfStyle.usesLiquidGlass ? 0 : 0.5
+        pointerLightCache = nil
+        if !PointerLight.enabled(shelfStyle) {
+            suspendPointerLight()
+        } else {
+            reconcilePointerLight()
+        }
         layer?.cornerRadius = 18; layer?.borderWidth = 0
         needsDisplay = true
         func refreshTiles(_ view: NSView) {
@@ -1288,6 +1480,7 @@ final class ShelfTile: NSView {
     }
     private(set) var animatingCategoryDensity = false
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?, animateCategoryDensity: Bool = false) {
+        pointerLightCache = nil
         if browseChange == .adopt, scope == nil, !searching, self.scope == nil, !self.searching {
             clearDrop()
             cancelContentMotion()
@@ -1353,6 +1546,9 @@ final class ShelfTile: NSView {
         letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
         needsLayout = true; layoutSubtreeIfNeeded(); updatePages()
         verticalScrolled()
+        if (changed || retained || restored), !draggingProjection {
+            reconcilePointerLight()
+        }
         if let previous = finishingFrames {
             finishingFrames = nil
             for item in content.preparedTiles {
@@ -1376,6 +1572,8 @@ final class ShelfTile: NSView {
         }
     }
     private func replaceProjectionView() {
+        pointerLightCache = nil
+        pointerLightOverlay.detach(animated:false)
         // Scope/search changes replace the scene; page motion and artwork
         // updates retain the visible page hosts and their input adapters.
         let focused = window?.firstResponder === content
@@ -1412,9 +1610,15 @@ final class ShelfTile: NSView {
     }
     func setOffset(_ value: Double) {
         guard !verticalList else { return }
-        offset = min(Double(max(0,pages-1)),max(0,value))
+        let clamped = min(Double(max(0,pages-1)),max(0,value))
+        let moved = abs(clamped-offset) > 0.0001
+        if moved { pointerLightCache = nil }
+        offset = clamped
         scroll.contentView.scroll(to: NSPoint(x: offset*Double(pageLayout.geometry.width),y: 0)); scroll.reflectScrolledClipView(scroll.contentView)
         content.prepare()
+        if moved, pointerLight.target != nil || pointerLight.edgesVisible {
+            suspendPointerLight()
+        }
     }
     func updatePages() {
         content.setAccessibilityValue("Page \(settledPage+1) of \(pages)")
@@ -1629,6 +1833,7 @@ final class ShelfTile: NSView {
         cancelContentMotion()
         let duration = ShelfFolderMotion.duration(closing:closing,reduced:reduced)
         contentMotionActive = true; closingFolder = closing
+        suspendPointerLight()
         folderSurface.masksOutlineExternally = false
         folderSurface.frame = folderFrame
         folderSurface.setFolderShape(cornerReferenceSize:currentFolderCornerReference)
@@ -1746,6 +1951,7 @@ final class ShelfTile: NSView {
         guard !sameLayout else { return }
         let morph = ShelfCategoryDensityMorph()
         categoryDensityMorph = morph
+        suspendPointerLight()
         morph.start(in:self,from:before,to:after) { [weak self] in
             self?.cancelCategoryDensityMotion()
         }
@@ -1818,7 +2024,7 @@ final class ShelfTile: NSView {
                    let tile = content.tile(at:index) {
                     let tilePoint = tile.convert(local,from: self)
                     if !tile.removeButton.isHidden && tile.removeButton.frame.contains(tilePoint) { return tile.removeButton }
-                    if editingApps && !tile.containsEditingTarget(tilePoint) { return self }
+                    guard tile.containsPointerTarget(tilePoint) else { return content }
                     return tile
                 }
             }
@@ -1846,7 +2052,7 @@ final class ShelfTile: NSView {
         guard modalDimmer == nil, !contentMotionActive else { return true }
         return wheelInput?(event) ?? !verticalList
     }
-    func wheel(_ event:NSEvent) { if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
+    func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
     func key(_ event: NSEvent) -> Bool {
         cancelCategoryDensityMotion()
         if contentMotionActive && event.keyCode != 53 { return true }
@@ -2222,6 +2428,7 @@ final class ShelfTile: NSView {
         }
         guard let id = tile.content?.id, let image = tile.snapshotArtwork(dragSurrogate:!useGlassLift) else { return }
         dragLiftID = id; nativeDragTile = tile; liftEnding = false; liftGeneration += 1
+        suspendPointerLight()
         liftStartFrame = convert(tile.artworkFrame,from:tile)
         liftBoundsSize = liftStartFrame.size
         let grab = dragGrabOffset ?? CGPoint(x:tile.artworkFrame.midX,y:tile.artworkFrame.midY)

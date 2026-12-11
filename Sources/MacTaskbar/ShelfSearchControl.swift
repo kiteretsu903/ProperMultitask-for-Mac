@@ -26,6 +26,7 @@ import SwiftUI
                 state.text = $0; state.changed?()
             }))
                 .font(.system(size:13)).textFieldStyle(.plain)
+                .autocorrectionDisabled(true).textContentType(nil)
                 .focused($focused).focusEffectDisabled()
                 .tint(state.revealsCaret ? Color.primary : .clear)
                 .accessibilityIdentifier("shelf-search").accessibilityLabel("Search apps")

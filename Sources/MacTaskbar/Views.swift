@@ -85,6 +85,16 @@ final class TaskButton: NSView, NSDraggingSource {
         controlSurface?.update(button:self,animatedWidth:animatedWidth)
     }
     var controlPresentation: TaskbarControlPresentation? { controlSurface?.presentation }
+    func presentPointerLight(at local: NSPoint, edgeRadius: CGFloat) {
+        guard let surface = controlSurface else { return }
+        let over = bounds.contains(local)
+        let dx = max(0, max(bounds.minX - local.x, local.x - bounds.maxX))
+        let dy = max(0, max(bounds.minY - local.y, local.y - bounds.maxY))
+        let edges = hypot(dx, dy) <= edgeRadius ? surface.outline : nil
+        if !over && edges == nil && surface.light.target == nil && !surface.light.edgesVisible { return }
+        surface.light.present(pointer: local, surface: over ? (accessibilityIdentifier(), surface.outline) : nil, edges: edges.map(PointerLightView.EdgeContent.stroke), edgeRadius: edgeRadius)
+    }
+    func clearPointerLight(animated: Bool = true) { controlSurface?.light.clear(animated: animated) }
     func highlight(_ flag: Bool) { isHighlighted = flag; controlSurface?.update(button:self) }
     func activate() {
         guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { return }
@@ -153,6 +163,7 @@ final class TaskButton: NSView, NSDraggingSource {
         // mouse-up cannot also activate the window, including a cancelled drag.
         pointerPress = nil; draggedItem = item
         hovered = false; highlight(false)
+        (superview?.superview as? TaskbarBackground)?.suspendPointerLight()
         reorderStarted?()
         guard window != nil, !isHiddenOrHasHiddenAncestor, reorderItem == item else {
             draggedItem = nil; reorderEnded?(); return
@@ -195,6 +206,7 @@ final class TaskButton: NSView, NSDraggingSource {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard fileDragActivate != nil, Self.containsFiles(sender.draggingPasteboard) else { return [] }
         fileDragActive = true
+        (superview?.superview as? TaskbarBackground)?.suspendPointerLight()
         fileDragHover.enter(at: ProcessInfo.processInfo.systemUptime)
         hovered = true; controlSurface?.update(button: self)
         fileDragEntered?()
@@ -211,7 +223,7 @@ final class TaskButton: NSView, NSDraggingSource {
     override func draggingExited(_ sender: NSDraggingInfo?) { endFileDrag() }
     override func draggingEnded(_ sender: NSDraggingInfo) { endFileDrag() }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { endFileDrag() }
+        if newWindow == nil { endFileDrag(); clearPointerLight(animated: false) }
         if newWindow !== window { cancelPointerPress() }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -247,6 +259,38 @@ final class TaskbarBackground: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { updateReorder(sender,commit: true) == .move }
     var contextMenuProvider: (() -> AppMenu?)?
     private let contextPresenter = AppContextMenuPresenter()
+    private var pointerLightActive = false
+    func suspendPointerLight(animated: Bool = true) {
+        guard pointerLightActive else { return }
+        pointerLightActive = false
+        for case let button as TaskButton in controls.subviews {
+            button.clearPointerLight(animated: animated)
+        }
+    }
+    func reconcilePointerLight() {
+        guard pointerLightActive else { return }
+        if let window, window.isVisible {
+            updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+        } else {
+            suspendPointerLight(animated: false)
+        }
+    }
+    func updatePointerLight(at windowPoint: NSPoint) {
+        let buttons = controls.subviews.compactMap { $0 as? TaskButton }.filter { !$0.isHidden }
+        let local = convert(windowPoint, from: nil)
+        guard PointerLight.enabled(style),
+              let bar = window as? BarPanel,
+              bar.targetPresented, !bar.isSliding, !bar.isSettlingLayout,
+              !buttons.contains(where: { $0.draggedItem != nil || $0.fileDragActive }),
+              bounds.contains(local) else {
+            suspendPointerLight()
+            return
+        }
+        pointerLightActive = true
+        for button in buttons {
+            button.presentPointerLight(at: button.convert(windowPoint, from: nil), edgeRadius: 2.0 * button.bounds.height)
+        }
+    }
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = contextMenuProvider?() else { super.rightMouseDown(with: event); return }
         contextPresenter.popUp(menu,with:event,for:self)
@@ -262,6 +306,7 @@ final class TaskbarBackground: NSView {
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle) {
         self.style = style; controls.frame = bounds; backdrop.configure(style,size:bounds.size)
+        if !PointerLight.enabled(style) { suspendPointerLight(animated: false) }
     }
 }
 
@@ -408,6 +453,7 @@ final class BarPanel: NSPanel {
     }
 
     func parkDesktopSurface() {
+        background.suspendPointerLight(animated: false)
         if hasPersistentDesktopSurface {
             ignoresMouseEvents = true
             stopMotion()
@@ -519,6 +565,7 @@ final class BarPanel: NSPanel {
         reorderMotionGeneration += 1
         let generation = reorderMotionGeneration
         isSettlingLayout = true; ignoresMouseEvents = false
+        background.suspendPointerLight()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.reorderMotionGeneration == generation else { return }
@@ -621,6 +668,7 @@ final class BarPanel: NSPanel {
         hide(sender,preservingDesktopArrival: false)
     }
     private func hide(_ sender: Any?, preservingDesktopArrival: Bool) {
+        background.suspendPointerLight(animated: false)
         super.orderOut(sender)
         if !preservingDesktopArrival {
             desktopArrivalGeneration += 1
@@ -688,6 +736,7 @@ final class BarPanel: NSPanel {
         if !visible && fadeOut {
             ignoresMouseEvents = true
             motionStart = start; motionOpacityStart = opacity; motionActive = true; isFadingFullscreen = true
+            background.suspendPointerLight()
             let generation = motionGeneration
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = opacity; fade.toValue = 0; fade.duration = 0.12
@@ -710,6 +759,7 @@ final class BarPanel: NSPanel {
         ignoresMouseEvents = true
         if visible || !isVisible { orderFrontRegardless() }
         motionStart = start; motionOpacityStart = opacity; motionActive = true
+        background.suspendPointerLight()
         let generation = motionGeneration, distance = Double(frame.height+6)
         let animation = CAKeyframeAnimation(keyPath: "transform.translation.y")
         animation.values = (0...60).map { step in
@@ -743,6 +793,7 @@ final class BarPanel: NSPanel {
         stopMotion(); orderOut(nil)
     }
     func resetDesktopInteraction() {
+        background.suspendPointerLight(animated: false)
         background.clearReorderMarker()
         for button in buttons + [shelfButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false)

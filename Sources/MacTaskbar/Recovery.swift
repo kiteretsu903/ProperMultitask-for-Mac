@@ -144,6 +144,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "fullscreenRevealDelay"); changed?() }
     }
     var previews: Bool { get { defaults.object(forKey: "previews") as? Bool ?? true } set { defaults.set(newValue, forKey: "previews"); changed?() } }
+    var pointerLight: Bool { get { defaults.object(forKey: "pointerLight") as? Bool ?? true } set { defaults.set(newValue, forKey: "pointerLight"); changed?() } }
     var groupItemsByApp: Bool { get { defaults.object(forKey: "groupItemsByApp") as? Bool ?? true } set { defaults.set(newValue,forKey: "groupItemsByApp"); changed?() } }
     var mergeMode: AppMergeMode {
         get { defaults.string(forKey: "mergeMode").flatMap(AppMergeMode.init(rawValue:)) ?? .whenFull }

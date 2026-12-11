@@ -7,6 +7,7 @@ def application_info(name, executable, bundle_id, accessory):
                 CFBundleIdentifier=bundle_id, CFBundlePackageType='APPL', CFBundleVersion='1',
                 CFBundleShortVersionString='0.1.0', LSMinimumSystemVersion='14.0',
                 NSHighResolutionCapable=True, LSUIElement=accessory,
+                NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac=True,
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
     if executable == 'MacTaskbar':
         info['UTExportedTypeDeclarations'] = [dict(

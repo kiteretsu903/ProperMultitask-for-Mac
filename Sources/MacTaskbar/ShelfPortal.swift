@@ -503,6 +503,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let isReconcile: Bool
         if case .reconcile = command { isReconcile = true } else { isReconcile = false; lastPresentedReconcileError = nil }
         categoryBusy = true; categoryError = nil; pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false
+        canvas?.suspendPointerLight()
         if let optimistic {
             categorySnapshot = .init(state:optimistic,revision:previous.revision,loadError:nil)
             librarySnapshot = nil; invalidateBrowseSceneCache()
@@ -876,6 +877,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                               animationSpeed:direction == .outward ? ShelfGestureTiming.outwardAnimationSpeed : ShelfGestureTiming.animationSpeed),lastTimestamp:CACurrentMediaTime(),
                                freshHiddenOpening:freshHiddenOpening,hasPresented:hasPresented || visibility > 0,
                                startHiddenDisplayClock:freshHiddenOpening,latestSample:latestSample,needsOpeningFocus:needsOpeningFocus)
+        canvas?.suspendPointerLight()
         if startPulse { installGesturePulse(token,panel:panel) }
         recordEvent("gestureStarted",details:["token":token,"direction":direction.rawValue,"q":progress,"alpha":visibility])
     }
@@ -973,7 +975,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             "alpha":gestureSession?.playback.visibility ?? -1])
         visibilityTimer?.invalidate(); visibilityTimer=nil
         let restoreEarlyFocus = !wantsVisible && panel?.isKeyWindow == true
-        if !wantsVisible { panel?.orderOut(nil) }
+        if !wantsVisible { canvas?.suspendPointerLight(); panel?.orderOut(nil) }
         restoreGestureFocus(restoreEarlyFocus)
         gestureSession=nil
         if wantsVisible {
@@ -1067,6 +1069,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Prepare one full-size layout before exposing the icon-sized surface.
             if prepareLayout && !preparingGesture {
                 panel?.alphaValue = 0
+                canvas?.suspendPointerLight()
                 panel?.orderOut(nil); cancelGenie()
                 if !singlePassGenie {
                     panel?.setFrame(revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset),display: false)
@@ -1205,6 +1208,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         p.hidesOnDeactivate = false; p.isFloatingPanel = true; p.becomesKeyOnlyIfNeeded = false
         p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue+2); p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         p.animationBehavior = .none; p.isMovable = false
+        p.acceptsMouseMovedEvents = true
         if let host = revealHost, canvas != nil {
             p.contentView = genieSurface ?? host; p.setAccessibilityLabel("App Panel"); panel = p
             return
@@ -1249,6 +1253,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self?.cancelBrowseGesture(); self?.interruptPagePlayback()
         }
         c.beforePointerHit = { [weak self] in self?.interruptPagePlayback() }
+        c.pointerLightBlocked = { [weak self] in
+            guard let self else { return true }
+            return self.intent.drag != nil || self.presentationAnimating || self.gestureToken != nil || self.browseEdge != nil || self.pagePlayback != nil || self.pageMotion != nil || self.categoryBusy
+        }
         c.armInput = { [weak self] id in
             guard let self else { return }; self.interruptPagePlayback(); self.canvas?.cancelCategoryDensityMotion()
             self.intent.armed = id; self.intent.focus = id
@@ -1347,7 +1355,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.dismiss(immediate: immediate)
         onVisibilityChange?(intent.wantsVisible)
         if immediate {
-            visibilityTimer?.invalidate(); visibilityTimer = nil; panel?.orderOut(nil); cancelGenie(resetWarp:false)
+            visibilityTimer?.invalidate(); visibilityTimer = nil; canvas?.keyboardFocusVisible = false; canvas?.suspendPointerLight(); panel?.orderOut(nil); cancelGenie(resetWarp:false)
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
             opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
         } else if case .appLaunch = reason {
@@ -1357,6 +1365,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Rebuilding it here produces a brightness flash before the exit starts.
             if wasAnimating || genieSurface != nil || (revealHost?.keepsFlatSurface == true && !currentStyle.usesLiquidGlass) { cancelGenie(preservingGlass:true); settleReveal() }
             launchDepartureActive = true
+            canvas?.suspendPointerLight()
             let epoch = intent.presentationEpoch
             recordEvent("launchDepartureStarted",details:["speed":launchSpeed,"duration":ShelfLaunchDeparture.duration/launchSpeed])
             revealHost?.depart(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,speed:launchSpeed,nativeBackdrop:genieSurface?.nativeBackdrop) { [weak self] in
@@ -1442,6 +1451,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         visibilityTimer = timer
+        canvas?.suspendPointerLight()
     }
 
     static func genieDirection(anchor: NSRect, panel: NSRect) -> GenieDirection {
@@ -1511,6 +1521,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func animateGenie(epoch: UInt64, opening: Bool) {
         guard let panel, let host = revealHost else { return }
+        canvas?.suspendPointerLight()
         nativeWindowNeedsRenewal = true; hiddenGesturePrepared = false
         let complete: () -> Void = { [weak self] in
             guard let self, self.intent.presentationEpoch == epoch else { return }
@@ -1656,6 +1667,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func finishClose(epoch: UInt64) {
         guard intent.presented(epoch: epoch), !intent.wantsVisible else { return }
         softFocusPlayback = nil
+        canvas?.keyboardFocusVisible = false
+        canvas?.suspendPointerLight()
         panel?.orderOut(nil); cancelGenie(resetWarp:false); revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
         revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
@@ -1743,6 +1756,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let session = gestureSession else { return revealFrame }
         return revealFrame.union(ShelfGestureOverpull.presentationFrame(revealFrame,progress:session.progress))
     }
+    func updatePointerLight(at screenPoint: NSPoint) {
+        guard occupied, intent.wantsVisible, gestureSession == nil, let panel, panel.isVisible, let canvas else {
+            canvas?.suspendPointerLight()
+            return
+        }
+        if visibleInteractionFrame.contains(screenPoint) {
+            canvas.updatePointerLight(at: panel.convertPoint(fromScreen: screenPoint))
+        } else {
+            canvas.clearPointerLight()
+        }
+    }
+    func suspendPointerLight() {
+        canvas?.suspendPointerLight()
+    }
     private func outsideClick(_ event: NSEvent, source: String) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":opener.contains(point),"overShelf":panel?.frame.contains(point) == true])
@@ -1759,7 +1786,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
-        cancelNavigation(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
+        cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
@@ -2102,6 +2129,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             pageMotion = nil; intent.settle(epoch: epoch); syncNavigation(); deliverArtwork(); flushDeferredPresentation(); return
         }
         pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to,bounds: pageMotion?.bounds)
+        canvas.suspendPointerLight()
         deliverArtwork()
         pagePlayback = ShelfPagePlayback(canvas:canvas,motion:pageMotion!) { [weak self] in
             guard let self, self.intent.navigationEpoch == epoch else { return }
@@ -2251,6 +2279,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages,allowShortFlick:input?.wasLimited == true)
         pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
                                      bounds:intent.gestureBounds(pages:canvas.pages))
+        canvas.suspendPointerLight()
         if metrics.enabled {
             recordEvent("scrollRelease",details:["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled])
         }
@@ -2347,6 +2376,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let loadError { presentLoadFailure(loadError); return nil }
         if let saveError { presentSaveFailure(saveError); return nil }
         interruptPagePlayback()
+        canvas?.suspendPointerLight()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
         dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus)

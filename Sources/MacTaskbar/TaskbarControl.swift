@@ -114,7 +114,7 @@ struct TaskbarControlShape: Shape {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
             } else if value.style.usesLiquidGlass, #available(macOS 26,*) {
-                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:value.style.selectionColor.withAlphaComponent(value.style.selectionStrength)) : nil).interactive(),in:shape)
+                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:value.style.selectionColor.withAlphaComponent(value.style.selectionStrength)) : nil),in:shape)
             } else if reduceTransparency {
                 shape.fill(value.style.dark ? Color.black : .white)
             } else {
@@ -202,7 +202,11 @@ struct TaskbarControlShape: Shape {
 @MainActor final class ControlSurface: NSView {
     private let state = TaskbarControlState()
     private let optics: NSHostingView<TaskbarControlOptics>
+    let light = PointerLightView()
     private let foreground: NSHostingView<TaskbarControlForeground>
+    private var outlineOrigin: CGPoint?
+    private var outlineGeometry: TaskbarControlGeometry?
+    private(set) var outline: CGPath = CGPath(rect: .zero, transform: nil)
     var presentation: TaskbarControlPresentation? { state.value }
     override var isFlipped: Bool { true }
     init(frame: NSRect, onActivate: @escaping () -> Void) {
@@ -212,21 +216,37 @@ struct TaskbarControlShape: Shape {
         state.activate = onActivate
         for host in [optics as NSView,foreground] { host.clipsToBounds = false }
         optics.sizingOptions = []; foreground.sizingOptions = []
-        addSubview(optics); addSubview(foreground)
+        light.autoresizingMask = [.width,.height]
+        addSubview(optics); addSubview(light); addSubview(foreground)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     func update(button: TaskButton, animatedWidth: Bool = false) {
-        frame = button.bounds; optics.frame = bounds; foreground.frame = bounds
+        frame = button.bounds; optics.frame = bounds; light.frame = bounds; foreground.frame = bounds
         appearance = button.style.appearance
         let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
             compact:button.compactContent,launcher:button.isLaunchpadGrid,roundedSquare:button.roundedSquare)
+        let originChanged = outlineOrigin != button.frame.origin
+        let geometryChanged = outlineGeometry != geometry
+        if geometryChanged {
+            outlineGeometry = geometry
+            outline = TaskbarControlShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath
+        }
+        outlineOrigin = button.frame.origin
+        if (geometryChanged || originChanged), (light.target != nil || light.edgesVisible) {
+            if let background = button.superview?.superview as? TaskbarBackground,
+               let window = button.window, window.isVisible {
+                background.updatePointerLight(at:window.mouseLocationOutsideOfEventStream)
+            } else {
+                light.clear(animated:false)
+            }
+        }
         let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
             icon:geometry.edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon,
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
-            pressed:button.isHighlighted,hovered:button.hovered)
+            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !PointerLight.enabled(button.style)))
         state.update(value,animatedWidth:animatedWidth)
     }
 

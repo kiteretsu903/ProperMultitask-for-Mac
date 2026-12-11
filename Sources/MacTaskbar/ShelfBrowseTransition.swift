@@ -79,6 +79,7 @@ import TaskbarCore
     }
 
     func perform(to mode:ShelfBrowseMode,targetPages:Int? = nil,targetPage:Int? = nil,targetLetters:Set<String>? = nil,reduced:Bool,update:() -> Void) {
+        canvas.suspendPointerLight()
         if previewing { cancel() }
         let oldMode = canvas.browseMode
         let pillStart = active ? canvas.modePicker.displayedPillPosition : nil
@@ -175,6 +176,7 @@ import TaskbarCore
 
     func beginPreview(target:ShelfBrowseScene,reduced:Bool,finished:@escaping (ShelfBrowseScene?) -> Void = { _ in },commit:@escaping (ShelfBrowseScene) -> Void) {
         precondition(!active)
+        canvas.suspendPointerLight()
         let sourceMode = canvas.browseMode
         self.reduced = reduced
         visualSign = modeDirection(from:sourceMode,to:target.mode)

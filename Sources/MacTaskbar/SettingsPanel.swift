@@ -148,7 +148,7 @@ struct ShelfCategoryManagerData {
         let s = settings
         excludedAppMetadata.request(s.excludedTaskbarApps)
         let values: [String] = [
-            "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
+            "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller.snapshots.cachedBytes)|\(controller.snapshots.protectedPreviewBytes)",
@@ -549,6 +549,8 @@ struct ShelfCategoryManagerData {
                 note(SurfaceRenderingMode.supportsLiquidGlass
                      ? "Uses the system glass appearance for the taskbar, previews and App Panel. Glass highlights may use HDR."
                      : "Liquid Glass requires macOS 26 or later.")
+                toggle("Pointer light",\Settings.pointerLight,id:"pointer-light")
+                note("Soft light follows the pointer over taskbar items and App Panel icons.")
             }
             Section {
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"permission-window-control") { model.owner?.openAX() }

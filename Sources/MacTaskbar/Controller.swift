@@ -834,6 +834,7 @@ import TaskbarCore
         }
         p.presentationSettled = { [weak self] in
             self?.updateMousePassthrough(); self?.writeStatus(); self?.scheduleDesktopPreparation()
+            self?.updateTaskbarPointerLight(at: NSEvent.mouseLocation)
         }
         p.shelfButton.enter = { [weak self] in self?.reconcilePreviewHover() }
         p.shelfButton.context = { [weak self] in self?.appsContextMenu() ?? AppMenu() }
@@ -1126,6 +1127,7 @@ import TaskbarCore
         panel.setPresented(true,animated: !panel.desktopArrivalPending)
         if let frames = reorderFrom { panel.animateReorder(from: frames) }
         else if animateCenter && !fadeContent { panel.animateCenteredLayout(from: previousPositions) }
+        panel.background.reconcilePointerLight()
     }
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }
@@ -1142,6 +1144,21 @@ import TaskbarCore
         preview.reconcileFullSizeHover()
         updateMousePassthrough()
         reconcilePreviewHover()
+        updateTaskbarPointerLight(at: point)
+        if trackingMenu {
+            shelf.suspendPointerLight()
+        } else {
+            shelf.updatePointerLight(at: point)
+        }
+    }
+    private func updateTaskbarPointerLight(at screenPoint: NSPoint) {
+        for panel in panels.values {
+            if panel.isVisible && panel.frame.contains(screenPoint) {
+                panel.background.updatePointerLight(at: panel.convertPoint(fromScreen: screenPoint))
+            } else {
+                panel.background.suspendPointerLight()
+            }
+        }
     }
     func updateFullscreenReveal(renderChanges: Bool = true) {
         let hidden = settings.autoHideTaskbar ? Set(displays.map { $0.geometry.id }) : fullscreenHiddenDisplays

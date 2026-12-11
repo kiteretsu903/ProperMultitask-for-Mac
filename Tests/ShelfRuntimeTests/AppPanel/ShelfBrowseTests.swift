@@ -430,4 +430,89 @@ final class ShelfBrowseTests: XCTestCase {
         try await portal.stop()
     }
 
+    @MainActor func testTileHitRestrictedToIconBodyNoToolTipAndFocusResetOnClose() async throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false; window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        canvas.style(.init())
+        let app = ShelfTileContent(id:"app:0",name:"Calculator",detail:"Application",folder:false,available:true)
+        canvas.project([app],scope:nil,title:"",searching:false,selection:nil)
+        let tile = try XCTUnwrap(canvas.content.tile(at:0))
+        XCTAssertNil(tile.toolTip)
+
+        func hit(inTile point: NSPoint) -> NSView? {
+            let canvasPoint = canvas.convert(point,from:tile)
+            return canvas.hitTest(canvas.convert(canvasPoint,to:canvas.superview))
+        }
+        let artCenter = NSPoint(x:tile.visibleArtworkFrame.midX,y:tile.visibleArtworkFrame.midY)
+        let marginPoint = NSPoint(x:2,y:tile.visibleArtworkFrame.midY)
+        let labelPoint = NSPoint(x:tile.bounds.midX,y:tile.labelY+6)
+        XCTAssertTrue(hit(inTile:artCenter) === tile)
+        XCTAssertTrue(hit(inTile:marginPoint) === canvas.content)
+        XCTAssertTrue(hit(inTile:labelPoint) === canvas.content)
+
+        canvas.removalKind = { _ in .storeReceipt }
+        canvas.setEditingApps(true)
+        XCTAssertTrue(hit(inTile:artCenter) === tile)
+        XCTAssertTrue(hit(inTile:marginPoint) === canvas.content)
+        XCTAssertTrue(hit(inTile:labelPoint) === canvas.content)
+        let removeCenter = NSPoint(x:tile.removeButton.frame.midX,y:tile.removeButton.frame.midY)
+        XCTAssertTrue(hit(inTile:removeCenter) === tile.removeButton)
+        canvas.setEditingApps(false)
+
+        var armedIDs: [String] = []
+        var releasedEvents: [(String,Bool)] = []
+        canvas.armInput = { armedIDs.append($0) }
+        canvas.releaseInput = { releasedEvents.append(($0,$1)) }
+        func mouseEvent(_ type: NSEvent.EventType, inTile point: NSPoint) throws -> NSEvent {
+            let windowPoint = tile.convert(point,to:nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(with:type,location:windowPoint,modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1))
+        }
+        tile.mouseDown(with:try mouseEvent(.leftMouseDown,inTile:marginPoint))
+        tile.mouseUp(with:try mouseEvent(.leftMouseUp,inTile:marginPoint))
+        XCTAssertTrue(armedIDs.isEmpty)
+        XCTAssertTrue(releasedEvents.isEmpty)
+
+        tile.mouseDown(with:try mouseEvent(.leftMouseDown,inTile:artCenter))
+        tile.mouseUp(with:try mouseEvent(.leftMouseUp,inTile:marginPoint))
+        XCTAssertEqual(armedIDs,["app:0"])
+        XCTAssertEqual(releasedEvents.count,1)
+        XCTAssertEqual(releasedEvents.first?.0,"app:0")
+        XCTAssertEqual(releasedEvents.first?.1,false)
+
+        // Open folders must preserve drag destination routing over tile labels and padding.
+        canvas.project([app],scope:"folder:0",title:"Tools",searching:false,selection:nil)
+        let folderTile = try XCTUnwrap(canvas.content.tile(at:0))
+        let folderLabelHit = canvas.hitTest(canvas.convert(canvas.convert(NSPoint(x:folderTile.bounds.midX,y:folderTile.labelY+6),from:folderTile),to:canvas.superview))
+        XCTAssertTrue(folderLabelHit === canvas.content)
+        XCTAssertTrue(folderLabelHit?.registeredDraggedTypes.contains(ShelfCanvas.dragType) == true)
+
+        let listApp = ShelfTileContent(id:"app:0",name:"Calculator",detail:"Application",folder:false,available:true,presentation:.list)
+        canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+        canvas.project([listApp],scope:nil,title:"",searching:false,selection:nil)
+        let listTile = try XCTUnwrap(canvas.content.tile(at:0))
+        let listHitPoint = NSPoint(x:listTile.listSelectionFrame.midX,y:listTile.listSelectionFrame.midY)
+        let listTrailingPoint = NSPoint(x:listTile.bounds.maxX-4,y:listTile.bounds.midY)
+        let listHitView = canvas.hitTest(canvas.convert(canvas.convert(listHitPoint,from:listTile),to:canvas.superview))
+        let listTrailingView = canvas.hitTest(canvas.convert(canvas.convert(listTrailingPoint,from:listTile),to:canvas.superview))
+        XCTAssertTrue(listHitView === listTile)
+        XCTAssertTrue(listTrailingView === canvas.content)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
+        portal.configure(.init(columns:8,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        portal.start(); try await Task.sleep(nanoseconds:150_000_000)
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
+        let portalCanvas = try XCTUnwrap(portal.canvas)
+        portalCanvas.keyboardFocusVisible = true
+        portal.dismiss(.settings)
+        XCTAssertFalse(portalCanvas.keyboardFocusVisible)
+        try await portal.stop()
+    }
+
 }

@@ -345,7 +345,7 @@ private struct ShelfScenePath: Shape {
                 ShelfSceneTile(state:tile.visual.state,motion:tile.visual.motion,time:time).accessibilityHidden(true)
             }.buttonStyle(.plain).disabled(!semantics.value.enabled)
                 .accessibilityLabel(semantics.value.name).accessibilityIdentifier(semantics.value.identifier)
-                .help(semantics.value.help).accessibilityAddTraits(semantics.value.selected ? .isSelected : [])
+                .accessibilityHint(semantics.value.help).accessibilityAddTraits(semantics.value.selected ? .isSelected : [])
                 .accessibilityAction(.showMenu) { _ = tile.showContextMenu() }
             if removal.value.visible {
                 Button { tile.removeApplication() } label: { Color.clear.contentShape(Circle()) }
@@ -547,6 +547,11 @@ private struct ShelfScenePath: Shape {
         layout.changed = { [weak self] in self?.needsLayout = true }
     }
     required init?(coder:NSCoder) { fatalError() }
+    func updateBadgeVisibility(editing: Bool) {
+        for page in pages.values {
+            if page.badges.isHidden == editing { page.badges.isHidden = !editing }
+        }
+    }
     func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; cachedDefocus = nil; needsLayout = true; prepare() }
     /// Keep the retained page snapshot current when later layout prepares its tiles.
     func applyArtwork(_ updates: [Int:[CGImage]]) {
@@ -617,6 +622,7 @@ private struct ShelfScenePath: Shape {
                 optical.sizingOptions = []; foreground.sizingOptions = []; badges.sizingOptions = []
                 for host in [optical,foreground,badges] { host.wantsLayer = true; host.clipsToBounds = false }
                 optical.setAccessibilityHidden(true); badges.setAccessibilityHidden(true)
+                badges.isHidden = !canvas.editingApps
                 addSubview(optical,positioned:.below,relativeTo:foregroundPlane)
                 foregroundPlane.addSubview(foreground)
                 addSubview(badges,positioned:.above,relativeTo:nil)
@@ -644,6 +650,7 @@ private struct ShelfScenePath: Shape {
             if entriesChanged || plateChanged || largeChanged { bumpMotionPlateRevision(for:page) }
             page.optical.layoutSubtreeIfNeeded(); page.foreground.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded()
         }
+        updateBadgeVisibility(editing:canvas.editingApps)
     }
     private func pageHasActivePlateMotion(_ page: Page) -> Bool {
         page.state.entries.contains {
@@ -671,7 +678,9 @@ private struct ShelfScenePath: Shape {
     func refreshMotionContainerState() {
         guard !preparing else { return }
         let calibratedBadges = canvas?.calibratedGlassControls == true
+        let editing = canvas?.editingApps == true
         for page in pages.values {
+            if page.badges.isHidden == editing { page.badges.isHidden = !editing }
             if page.state.calibratedGlassBadges != calibratedBadges {
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { page.state.calibratedGlassBadges = calibratedBadges }
@@ -831,7 +840,10 @@ private struct ShelfScenePath: Shape {
     override func mouseDown(with event:NSEvent) { if canvas?.editingApps == true { canvas?.setEditingApps(false) } }
     override func rightMouseDown(with event:NSEvent) { canvas?.rightMouseDown(with:event) }
     override func keyDown(with event:NSEvent) { if canvas?.key(event) != true { super.keyDown(with:event) } }
-    override func scrollWheel(with event:NSEvent) { if canvas?.verticalList == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) } }
+    override func scrollWheel(with event:NSEvent) {
+        canvas?.suspendPointerLight()
+        if canvas?.verticalList == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) }
+    }
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         guard !isHidden, !isAccessibilityHidden(), let window else { return nil }
         let local = convert(window.convertPoint(fromScreen:point),from:nil)
