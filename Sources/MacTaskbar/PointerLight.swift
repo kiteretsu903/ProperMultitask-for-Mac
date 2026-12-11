@@ -76,18 +76,18 @@ enum PointerLight {
     }
 
     private static let surfaceGlowDark = makeRadialImage(stops: [
-        (0.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.36)),
-        (0.45, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18)),
+        (0.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.27)),
+        (0.50, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.12)),
         (1.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.0)),
     ])
     private static let surfaceGlowLight = makeRadialImage(stops: [
-        (0.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.48)),
-        (0.45, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.24)),
+        (0.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.36)),
+        (0.50, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16)),
         (1.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.0)),
     ])
     private static let edgeMaskImage = makeRadialImage(stops: [
         (0.0, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1.0)),
-        (0.55, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.55)),
+        (0.50, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.48)),
         (1.0, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.0)),
     ])
 
@@ -143,7 +143,7 @@ enum PointerLight {
             edgeContainer.isHidden = true
             edgeStroke.anchorPoint = .zero
             edgeStroke.fillColor = nil
-            edgeStroke.lineWidth = 1.25
+            edgeStroke.lineWidth = 1.0
             edgeImage.anchorPoint = .zero
             edgeImage.contentsGravity = .resize
             edgeImage.contentsFormat = .RGBA8Uint
@@ -306,7 +306,7 @@ enum PointerLight {
             slot.mask.path = outline.copy(using: &translation)
             let short = min(rawBox.width, rawBox.height)
             let long = max(rawBox.width, rawBox.height)
-            let radius = max(1.0 * short, min(1.85 * short, 0.45 * long))
+            let radius = max(0.95 * short, min(1.70 * short, 0.45 * long))
             let diameter = max(1, radius * 2)
             let glowBounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             if slot.glow.bounds != glowBounds { slot.glow.bounds = glowBounds }
@@ -376,8 +376,8 @@ enum PointerLight {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let glowImage = dark ? Self.surfaceGlowDark : Self.surfaceGlowLight
         let edgeColor = dark
-            ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.58).cgColor
-            : NSColor(srgbRed: 0.22, green: 0.22, blue: 0.22, alpha: 0.44).cgColor
+            ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.46).cgColor
+            : NSColor(srgbRed: 0.28, green: 0.28, blue: 0.28, alpha: 0.34).cgColor
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

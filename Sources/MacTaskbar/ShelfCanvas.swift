@@ -1008,7 +1008,7 @@ final class ShelfTile: NSView {
             }
             let bakedEdges = PointerLight.bakeInnerRim(
                 outlines: outlines, lineWidth: 1.0, scale: backingScale,
-                alpha: darkAppearance ? 0.52 : 0.62
+                alpha: darkAppearance ? 0.36 : 0.42
             )
             cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,edges:bakedEdges)
             pointerLightCache = cache
