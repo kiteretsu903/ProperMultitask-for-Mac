@@ -119,6 +119,7 @@ class RepoLintTests(unittest.TestCase):
         self.write("docs/wiki/note.md", "# Wiki\n")
         self.write("AGENTS.md", "a" * (repo_lint.MAX_AGENTS_MD_BYTES + 1))
         self.write("docs/notes/big.md", "b" * (repo_lint.MAX_NOTES_TOTAL_BYTES + 1))
+        self.write("docs/notes/zh.md", "# 中文\n")
         res_bad = repo_lint.lint(self.root)
         self.assertFalse(res_bad["ok"])
         joined = "\n".join(res_bad["errors"])
@@ -126,6 +127,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("Retired directory `docs/wiki/`", joined)
         self.assertIn("AGENTS.md is", joined)
         self.assertIn("docs/notes/*.md total is", joined)
+        self.assertIn("[doc-english]", joined)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
 TASKBAR_CORE_ALLOWED_IMPORTS = {"Foundation", "CoreGraphics", "CoreFoundation", "Darwin"}
@@ -402,6 +403,13 @@ def check_docs(root: Path, errors: list[str]) -> None:
         rel = src.relative_to(root).as_posix()
         raw = src.read_text(encoding="utf-8", errors="replace")
         prose = _strip_code_fences(raw)
+
+        if rel != "THIRD_PARTY.md":
+            for line_no, line in enumerate(raw.splitlines(), 1):
+                for ch in line:
+                    if unicodedata.category(ch).startswith("L") and not unicodedata.name(ch, "").startswith("LATIN"):
+                        errors.append(f"[doc-english] Non-English letter {ch!r} in {rel}:{line_no}; keep technical docs in English.")
+                        break
 
         for ghost in BANNED_GHOST_SYMBOLS:
             if ghost in raw:

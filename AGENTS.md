@@ -26,7 +26,7 @@ Mac Taskbar has never been publicly released. Do not add or retain compatibility
 
 ## Documentation discipline
 
-Encode new invariants, CLI usage, and recurring bug classes in `scripts/repo_lint.py`, types, `--help`, or tests rather than prose. Keep `AGENTS.md` and `docs/notes` within their `scripts/repo_lint.py` byte budgets and reserve `docs/notes` for non-derivable OS, WindowServer, graphics, or build constraints.
+Keep documentation in English and encode new invariants, CLI usage, and recurring bug classes in `scripts/repo_lint.py`, types, `--help`, or tests rather than prose. Keep `AGENTS.md` and `docs/notes` within their `scripts/repo_lint.py` byte budgets, reserve `docs/notes` for non-derivable OS, WindowServer, graphics, or build constraints, and update or delete affected lines in `docs/notes` in the same change only when one of those constraints changes.
 
 ## Domain notes
 
