@@ -199,8 +199,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                             }
                         }.padding(.horizontal,12)
                     }
-                    Text("Other collects apps without a group.").font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal:false,vertical:true).padding(.horizontal,12).padding(.bottom,12)
+                    Spacer(minLength:0)
                 }.frame(minWidth:220,idealWidth:245,maxWidth:290)
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
@@ -210,7 +209,6 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                     }
                     if !model.customCategories {
                         HStack {
-                            Text("Switch to Custom to organize groups.").font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button("Switch to Custom") { model.categoryGrouping.wrappedValue = .custom }
                                 .accessibilityIdentifier("category-manager-enable-custom")
@@ -246,8 +244,10 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                             }
                         }
                     VStack(alignment:.leading,spacing:8) {
-                        Text(selectedApps.isEmpty ? "Select apps to move or hide them." : "\(selectedApps.count) selected")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if !selectedApps.isEmpty {
+                            Text("\(selectedApps.count) selected")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         HStack {
                             Button("Hide") { changeVisibility(toHide,hidden:true) }
                                 .help("Hide from App Panel").accessibilityLabel("Hide from App Panel")
@@ -294,7 +294,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                     pendingDeletion = nil
                 }
             } message: {
-                Text("Apps in “\(pendingDeletion?.name ?? "")” will move to Other. New apps will not recreate this group automatically.")
+                Text("Apps in “\(pendingDeletion?.name ?? "")” will move to Other.")
             }
     }
     private func changeVisibility(_ ids: [String], hidden: Bool) {

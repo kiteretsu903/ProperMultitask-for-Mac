@@ -9,7 +9,6 @@ import TaskbarCore
     private var enabledRequest = 0
     private(set) var error = ""
     private(set) var restarting = false
-    var preservedEdit: Bool { snapshot.preservedEdit }
     var changed: (() -> Void)?
     init(directory: URL, allowed: Bool) {
         self.allowed = allowed
@@ -64,15 +63,15 @@ import TaskbarCore
     }
     func drain() async { await worker?.drain() }
     func summary(_ c: TaskbarController) -> String {
-        if !allowed { return "Unavailable in isolated test sessions." }
+        if !allowed { return "Unavailable" }
         if !error.isEmpty { return error }
         if restarting { return "Restarting Rectangle…" }
         if !snapshot.ready { return "Loading Rectangle settings…" }
-        if !installed { return "Install Rectangle to enable compatibility." }
+        if !installed { return "Rectangle is not installed." }
         let restart = needsRestart ? " Restart Rectangle to apply." : ""
-        if !enabled { return (preservedEdit ? "Off. Your external gap edit was kept." : "Off. Existing Rectangle settings are preserved.") + restart }
-        let scope = snapshot.mainScreenOnly ? "main display only (Rectangle setting)" : "all displays"
-        if c.settings.autoHideTaskbar { return "Paused for auto-hide; using the original gap.\(restart)" }
+        if !enabled { return "Off" + restart }
+        let scope = snapshot.mainScreenOnly ? "main display only" : "all displays"
+        if c.settings.autoHideTaskbar { return "Paused during auto-hide.\(restart)" }
         let gap = snapshot.state?.lastApplied.number ?? 0
         return "\(Int(gap)) pt bottom gap, \(scope).\(restart)"
     }
@@ -85,19 +84,19 @@ import TaskbarCore
         _ = await flush(c)
         guard error.isEmpty else { return false }
         guard needsRestart, let app = running, let url = app.bundleURL else { return true }
-        guard app.terminate() else { error = "Rectangle could not quit. Quit and reopen it manually."; return false }
+        guard app.terminate() else { error = "Could not quit Rectangle. Reopen it manually."; return false }
         for _ in 0..<50 {
             if app.isTerminated { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        guard app.isTerminated else { error = "Rectangle did not quit. No force quit was used; reopen it manually after quitting."; return false }
+        guard app.isTerminated else { error = "Rectangle did not quit. Quit and reopen it manually."; return false }
         do {
             let config = NSWorkspace.OpenConfiguration(); config.activates = false
             _ = try await NSWorkspace.shared.openApplication(at: url,configuration: config)
             if let worker { _ = await worker.observeProcess(processToken) }
             return error.isEmpty
         } catch {
-            self.error = "Rectangle could not reopen. Open it manually. \(error.localizedDescription)"
+            self.error = "Could not reopen Rectangle: \(error.localizedDescription)"
             return false
         }
     }

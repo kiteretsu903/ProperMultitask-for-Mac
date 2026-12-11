@@ -47,8 +47,8 @@ public enum RectangleGapError: Error, LocalizedError {
     case externalChange, invalidGap
     public var errorDescription: String? {
         switch self {
-        case .externalChange: return "Rectangle’s gap changed outside Mac Taskbar. Sync paused; turn compatibility off to keep that edit."
-        case .invalidGap: return "Rectangle’s current gap is not a valid nonnegative number. It was left unchanged."
+        case .externalChange: return "Rectangle’s gap was changed externally. Compatibility paused."
+        case .invalidGap: return "Rectangle’s gap setting is invalid."
         }
     }
 }

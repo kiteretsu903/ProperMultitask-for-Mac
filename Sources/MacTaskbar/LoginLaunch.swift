@@ -18,13 +18,12 @@ import ServiceManagement
     var canRetry: Bool { allowed && error != nil && attemptedEnabled != nil }
     var status: String {
         if let error { return error }
-        guard allowed else { return "Unavailable in this isolated test session." }
+        guard allowed else { return "Unavailable" }
         switch state {
-        case .notRegistered: return "Off"
-        case .enabled: return "Enabled — starts quietly when you sign in."
-        case .requiresApproval: return "Approval required in System Settings."
-        case .notFound: return "Off — no login registration found."
-        @unknown default: return "Login service status unavailable."
+        case .notRegistered, .notFound: return "Off"
+        case .enabled: return "Enabled"
+        case .requiresApproval: return "Approval required in System Settings"
+        @unknown default: return "Unavailable"
         }
     }
     func refresh() {

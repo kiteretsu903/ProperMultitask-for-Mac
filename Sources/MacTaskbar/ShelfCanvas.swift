@@ -450,7 +450,7 @@ final class ShelfTile: NSView {
         let value = ShelfTileAccessibility.Value(visible:pageAccessible && !dragConcealed,
             enabled:content.map { $0.available || $0.folder } ?? false,selected:chosen,
             name:content?.name ?? "",identifier:"shelf-item-"+(content?.id ?? ""),
-            help:(content?.detail ?? "") + (canvas?.searching == true ? ". Organization is available in the context menu; search result dragging is disabled." : ""))
+            help:content?.detail ?? "")
         if semantics.value != value { semantics.value = value }
     }
     private var longPress: Timer?
@@ -467,7 +467,7 @@ final class ShelfTile: NSView {
         refreshAccessibility()
         removeButton.renderingMode = canvas?.rendersLiquidGlass == true ? .liquidGlass : .normal
         removeButton.calibratedGlass = canvas?.calibratedGlassControls == true
-        removeButton.toolTip = kind == .storeReceipt ? "Move to Trash" : "Move to Trash — support files may remain"
+        removeButton.toolTip = "Move to Trash"
         let art = visibleArtworkFrame
         removeButton.frame = content?.presentation == .list ? NSRect(x:bounds.width-36,y:(bounds.height-24)/2,width:24,height:24) : NSRect(x: max(0,art.minX-9),y: max(0,art.minY-9),width: 24,height: 24)
         removeButton.presentation.update { $0.frame = removeButton.frame }

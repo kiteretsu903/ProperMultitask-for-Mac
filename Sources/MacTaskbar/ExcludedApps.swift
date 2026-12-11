@@ -100,9 +100,6 @@ extension SettingsPanelModel {
     @ObservedObject var model: SettingsPanelModel
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Text("Hide these apps from the taskbar. They remain available in App Panel.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal:false,vertical:true)
             if model.excludedApps.isEmpty {
                 Text("No excluded apps").foregroundStyle(.secondary)
             } else {

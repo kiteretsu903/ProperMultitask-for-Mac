@@ -151,14 +151,14 @@ import ApplicationServices
         guard permission() else { status = "Accessibility permission required."; changed?(); return }
         systemSettings = readSystemSettings(); lastSettingsRead = ProcessInfo.processInfo.systemUptime
         _ = desktop.start(); refreshEligibility()
-        guard eventTap.start() else { status = "System gesture capture unavailable. Check Accessibility permission, then retry."; changed?(); return }
+        guard eventTap.start() else { status = "Accessibility permission required."; changed?(); return }
         eventTap.failed = { [weak self] in
             guard let self else { return }; self.abortProgress(); self.source.stop(); self.desktop.stop(); self.registered = false
-            self.status = "Gesture capture stopped. Retry to reconnect."; self.changed?()
+            self.status = "Gesture capture stopped."; self.changed?()
         }
-        guard source.start() else { eventTap.stop(); status = "Trackpad input unavailable on this Mac."; changed?(); return }
+        guard source.start() else { eventTap.stop(); status = "No trackpad found."; changed?(); return }
         let monitor = makeMonitor { [weak self] in self?.restartDevices() }
-        guard monitor.start() else { source.stop(); eventTap.stop(); status = "Trackpad device monitoring unavailable."; changed?(); return }
+        guard monitor.start() else { source.stop(); eventTap.stop(); status = "Trackpad monitoring unavailable."; changed?(); return }
         self.monitor = monitor; registered = true; refreshEligibility()
     }
     private func restartDevices() {
@@ -167,7 +167,7 @@ import ApplicationServices
         // Keep the active tap across device enumeration so the tail of an
         // already-owned native pinch cannot leak to Dock during hotplug.
         guard permission(), eventTap.active, source.start() else {
-            eventTap.stop(); registered = false; status = "Trackpad input disconnected. Retry to reconnect."; changed?(); return
+            eventTap.stop(); registered = false; status = "Trackpad disconnected."; changed?(); return
         }
         refreshEligibility()
     }
@@ -176,7 +176,7 @@ import ApplicationServices
         desktop.check()
         if ProcessInfo.processInfo.systemUptime-lastSettingsRead >= 1 { refreshSystemSettings() }
         if !permission() || !eventTap.active {
-            abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check Accessibility permission, then retry."; changed?()
+            abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check Accessibility permission."; changed?()
         }
     }
     func updateVisible(_ visible: Bool) { source.updateVisible(visible) }
@@ -213,13 +213,12 @@ import ApplicationServices
         updateStatus(); changed?()
     }
     private func updateStatus() {
-        if source.deviceCount == 0 { status = "Waiting for a trackpad…" }
-        else if desktop.mode == .showDesktop { status = "System Show Desktop is active — pinch in restores your windows." }
-        else if desktop.mode == .missionControl { status = "Paused while Mission Control is active." }
-        else if desktop.mode == .unknown { status = "Waiting for a normal application window. Desktop state is uncertain, so the system keeps the gesture." }
-        else if systemSettings.openingConflict { status = "Ready — system \(systemSettings.openingName!) pinch is on. Turn it off in Trackpad Settings to avoid conflicts. Only captured gestures open App Panel." }
-        else if systemSettings.openingUnknown { status = "Ready — system \(systemSettings.openingName!) pinch setting is unknown. Only captured gestures open App Panel." }
-        else { status = "Ready — pinch in to open, spread out to close." }
+        if source.deviceCount == 0 { status = "No trackpad connected" }
+        else if desktop.mode == .showDesktop { status = "Paused during Show Desktop" }
+        else if desktop.mode == .missionControl { status = "Paused during Mission Control" }
+        else if desktop.mode == .unknown { status = "Waiting for desktop state" }
+        else if systemSettings.openingConflict { status = "Ready (conflicts with system \(systemSettings.openingName!) pinch)" }
+        else { status = "Ready" }
     }
 }
 

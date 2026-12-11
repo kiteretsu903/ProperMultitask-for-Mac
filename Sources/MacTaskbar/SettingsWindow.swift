@@ -17,12 +17,12 @@ enum SettingsPage: String, CaseIterable {
     }
     var contentHeight: CGFloat {
         switch self {
-        case .general: return 580
-        case .taskbar: return 655
-        case .windows: return 340
-        case .previews: return 560
-        case .launchpad: return 640
-        case .advanced: return 400
+        case .general: return 540
+        case .taskbar: return 630
+        case .windows: return 290
+        case .previews: return 480
+        case .launchpad: return 530
+        case .advanced: return 355
         }
     }
     var symbol: String {
@@ -122,7 +122,7 @@ enum SettingsPage: String, CaseIterable {
     }
     func updateStatus() {
         model.refresh()
-        setExpansionHeight(page:.launchpad,key:"custom-categories",height:model.customCategories ? 135 : 0)
+        setExpansionHeight(page:.launchpad,key:"custom-categories",height:model.customCategories ? 72 : 0)
     }
     func showCategoryManager(selecting group: String? = nil) {
         guard model.categoryControlsReady, window.attachedSheet == nil,

@@ -2580,7 +2580,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func presentSaveFailure(_ message: String) {
         let dialog = AppDialog(
             title:"Arrangement not saved",
-            message:"\(message)\n\nChanges cannot be saved until saving succeeds. Choose Retry to try again.",
+            message:message,
             actions:[.init(id:0,title:"Retry"),.init(id:1,title:"Cancel",cancel:true)]
         )
         if presentDialog(dialog,completion:{ [weak self] response in
@@ -2592,7 +2592,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func presentLoadFailure(_ message: String) {
         let dialog = AppDialog(
             title:"Could not load App Panel arrangement",
-            message:"\(message)\n\nArrangement editing and app removal are disabled to protect your saved layout file.",
+            message:"\(message)\n\nEditing is disabled until the layout can be loaded.",
             actions:[.init(id:0,title:"OK",cancel:true)]
         )
         if presentDialog(dialog) {
@@ -2640,9 +2640,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
         }
         let dialog = AppDialog(title:"Move “\(app.name)” to the Trash?",
-            message:(target.kind == .storeReceipt ? "Documents and support files will be kept." : "Support files and background components may remain.") + (running.isEmpty ? "" : "\nThe app will quit first."),
+            message:running.isEmpty ? "This application will be moved to the Trash." : "The application will quit and be moved to the Trash.",
             icon:NSWorkspace.shared.icon(forFile:target.url.path),
-            details:target.url.path + (app.alternatives.isEmpty ? "" : "\nOther installed copies will be kept."),
+            details:target.url.path,
             actions:[.init(id:0,title:"Move to Trash",destructive:true),.init(id:1,title:"Cancel",cancel:true)])
         presentDialog(dialog) { [weak self] response in
             guard let self, response == .action(0) else { return }
@@ -2653,7 +2653,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 do {
                     try target.validate()
                     for process in running where !process.isTerminated {
-                        guard process.terminate() else { throw ShelfRemovalError("The app did not agree to quit. Nothing was removed.") }
+                        guard process.terminate() else { throw ShelfRemovalError("Could not quit the application.") }
                     }
                     let deadline = ProcessInfo.processInfo.systemUptime + 15
                     while running.contains(where: { !$0.isTerminated }), ProcessInfo.processInfo.systemUptime < deadline {
@@ -2661,7 +2661,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     }
                     guard !NSWorkspace.shared.runningApplications.contains(where: {
                         $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
-                    }) else { throw ShelfRemovalError("The app is still running. Finish saving or quit it, then try again.") }
+                    }) else { throw ShelfRemovalError("Quit the application and try again.") }
                     try await target.recycle()
                     self.requestScan()
                 } catch {
@@ -2716,7 +2716,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 try target.validate()
                 guard !NSWorkspace.shared.runningApplications.contains(where: {
                     $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
-                }) else { throw ShelfRemovalError("The app is running again. Quit it and try removing it again.") }
+                }) else { throw ShelfRemovalError("Quit the application and try again.") }
                 try await ShelfAuthorizedTrash.recycle(target)
                 self.requestScan()
             } catch is CancellationError {

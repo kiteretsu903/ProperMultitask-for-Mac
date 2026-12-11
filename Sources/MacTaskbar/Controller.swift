@@ -1652,7 +1652,7 @@ import TaskbarCore
     func contextMenu(_ window: TrackedWindow) -> AppMenu {
         var menu = AppMenu()
         menu.command("Activate") { [weak self] in self?.activate(window) }
-        menu.command("Minimize using macOS") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } }
+        menu.command("Minimize") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } }
         menu.divider()
         menu.command("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } }
         return menu

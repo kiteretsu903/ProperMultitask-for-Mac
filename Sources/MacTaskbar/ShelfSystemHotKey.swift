@@ -47,7 +47,7 @@ final class ShelfSystemHotKeyLease {
     }
     func acquire(_ shortcut: ShelfShortcut, allowed: Bool) throws {
         guard let current = control.read(), current.enabled, current.matches(shortcut) else { return }
-        guard allowed else { throw Failure("This test instance cannot override the system shortcut.") }
+        guard allowed else { throw Failure("Cannot override the system shortcut.") }
         guard release() else { throw Failure("The original Launchpad shortcut could not be restored.") }
         let journal = Journal(ownerPID:getpid(),original:current)
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)

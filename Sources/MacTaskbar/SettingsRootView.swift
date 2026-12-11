@@ -61,7 +61,7 @@ enum SettingsPrompt: Identifiable {
             switch prompt {
             case .resetCategories:
                 Alert(title:Text("Reset custom groups?"),
-                    message:Text("Added groups, renamed groups and manual app assignments will be replaced with the current app categories. Custom mode and the new app setting will be kept."),
+                    message:Text("Custom groups and app assignments will be replaced with the default categories."),
                     primaryButton:.cancel { navigation.answer?(prompt,false) },
                     secondaryButton:.destructive(Text("Reset Groups")) { navigation.answer?(prompt,true) })
             case .restartRectangle(let closeAfter):

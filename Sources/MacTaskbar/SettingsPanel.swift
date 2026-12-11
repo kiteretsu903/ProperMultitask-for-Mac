@@ -134,16 +134,11 @@ struct ShelfCategoryManagerData {
         let inputIssue = shortcutNeedsRecovery ||
             (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused")
         return limited || inputIssue || controller.loginLaunch.needsApproval || controller.loginLaunch.error != nil
-            ? "Running — attention needed" : "Running normally"
+            ? "Attention needed" : "Running"
     }
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
-    var status: String {
-        if !controller.notice.isEmpty { return controller.notice }
-        return settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar
-            ? "Fill/snap adjustment is on. \(controller.workArea.pausedCount) conflicting windows paused."
-            : "The taskbar overlays the bottom edge. Dock settings are unchanged."
-    }
+    var status: String { controller.notice }
     func refresh() {
         let s = settings
         excludedAppMetadata.request(s.excludedTaskbarApps)
@@ -253,10 +248,7 @@ struct ShelfCategoryManagerData {
                 Picker("Appearance",selection:model.binding(\Settings.theme)) {
                     Text("Follow System").tag("system"); Text("Dark").tag("black"); Text("Light").tag("white")
                 }.accessibilityIdentifier("taskbar-theme")
-                VStack(alignment:.leading,spacing:5) {
-                    slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
-                    note("Adds a dark or light tint over the background.")
-                }
+                slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
             }
             Section {
                 Picker("Style",selection:model.binding(\Settings.layout)) {
@@ -273,10 +265,7 @@ struct ShelfCategoryManagerData {
                 }.pickerStyle(.segmented).accessibilityIdentifier("item-width-mode")
                 slider(settings.itemWidthMode == .adaptive ? "Maximum width" : "Capsule width",model.binding(\Settings.buttonWidth),range:Settings.buttonWidthRange,id:"button-width")
                 if settings.itemWidthMode == .adaptive {
-                    VStack(alignment:.leading,spacing:5) {
-                        toggle("Keep item widths stable",\Settings.keepItemWidthsStable,id:"stable-item-widths")
-                        note("Size items when they first appear, then keep their widths as titles change.")
-                    }
+                    toggle("Keep item widths stable",\Settings.keepItemWidthsStable,id:"stable-item-widths")
                 }
             }
             Section {
@@ -294,11 +283,10 @@ struct ShelfCategoryManagerData {
                 }
             }
             Section {
-                disclosure("Spacing & icons",symbol:"arrow.left.and.right",extraHeight:140) {
+                disclosure("Spacing & icons",symbol:"arrow.left.and.right",extraHeight:115) {
                     slider("Outer margins",model.binding(\Settings.floatingGap),range:0...24,id:"outer-margins")
                     slider("Between capsules",model.binding(\Settings.floatingCapsuleGap),range:0...TaskbarSpacing.maximumCapsuleGap,id:"capsule-gap")
                     toggle("Icons fill capsule height",\Settings.edgeToEdgeAppIcons,id:"edge-icons")
-                    note("When off, app icons use 80% of the capsule height.")
                 }
             }
             Section {
@@ -311,16 +299,16 @@ struct ShelfCategoryManagerData {
                     .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
             }
             Section {
-                disclosure("Excluded apps",symbol:"app.badge",extraHeight:250) {
+                disclosure("Excluded apps",symbol:"app.badge",extraHeight:230) {
                     ExcludedAppsSettings(model:model)
                 }
             }
         }
         .onChange(of:settings.itemWidthMode) { _, mode in
-            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:mode == .adaptive ? 65 : 0)
+            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:mode == .adaptive ? 36 : 0)
         }
         .onAppear {
-            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:settings.itemWidthMode == .adaptive ? 65 : 0)
+            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:settings.itemWidthMode == .adaptive ? 36 : 0)
         }
     }
     private var windows: some View {
@@ -328,23 +316,16 @@ struct ShelfCategoryManagerData {
             Section {
                 toggle("Auto-hide outside fullscreen",\Settings.autoHideTaskbar,id:"auto-hide")
                 toggle("Show windows from all desktops",\Settings.allSpaces,id:"all-spaces")
-                VStack(alignment:.leading,spacing:5) {
-                    slider("Reveal delay",model.revealDelay,range:0...3000,step:100,unit:"ms",id:"reveal-delay")
-                    note("Hold the pointer at the bottom edge to reveal the taskbar.")
-                }
+                slider("Reveal delay",model.revealDelay,range:0...3000,step:100,unit:"ms",id:"reveal-delay")
             }
             Section {
-                VStack(alignment:.leading,spacing:5) {
-                    toggle("Keep maximized windows clear",\Settings.keepTaskbarSpaceClear,id:"work-area")
-                    note("Applies to fill and snap actions. Paused during auto-hide.")
-                    note(model.status)
-                }
+                toggle("Keep maximized windows clear",\Settings.keepTaskbarSpaceClear,id:"work-area")
+                if !model.status.isEmpty { note(model.status) }
             }
             Section {
-                disclosure("Rectangle compatibility",symbol:"rectangle.split.2x2",extraHeight:110) {
+                disclosure("Rectangle compatibility",symbol:"rectangle.split.2x2",extraHeight:90) {
                     Toggle("Match Rectangle’s bottom gap",isOn:model.rectangleEnabled).toggleStyle(.switch)
                         .disabled(!model.rectangleAvailable).accessibilityIdentifier("rectangle-compatibility")
-                    note("The previous gap is restored when disabled.")
                     note(model.rectangleSummary)
                     Button("Restart Rectangle…") { model.owner?.confirmRectangleRestart(closeAfter: false) }.disabled(!model.restartAvailable)
                 }
@@ -355,15 +336,10 @@ struct ShelfCategoryManagerData {
         Group {
             Section {
                 toggle("Show previews on hover",\Settings.previews,id:"preview-enabled")
-                VStack(alignment:.leading,spacing:5) {
-                    slider("Preview height",model.binding(\Settings.previewHeight),range:PreviewLayout.heightRange,step:10,id:"preview-height")
-                    note("Width follows each window’s proportions.")
-                }
+                slider("Preview height",model.binding(\Settings.previewHeight),range:PreviewLayout.heightRange,step:10,id:"preview-height")
             }
             Section {
                 toggle("Protect previews from Stage Manager distortion",\Settings.previewStageManagerProtection,id:"preview-stage-manager-protection")
-                note("Keep the last clear image when Stage Manager returns a shrunken or nearly empty capture. Bring a window to the front once if its preview is missing. On by default; active only when system Stage Manager is on.")
-                note("Active only while system Stage Manager is on, checked when opening or switching previews, or when window focus changes. The last clear thumbnail and full-size image stay in memory, exempt from normal cache limits, expiry, Clear cache and memory reclamation. No disk backups. Protected images can exceed the chosen cache limit; released when the window closes, protection is turned off, Stage Manager is detected off or the app quits.")
                 if model.controller.snapshots.protectedPreviewCount > 0 {
                     LabeledContent("Protected preview images",value:ByteCountFormatter.string(fromByteCount:Int64(model.controller.snapshots.protectedPreviewBytes),countStyle:.memory))
                         .accessibilityIdentifier("preview-protected-cache-usage")
@@ -375,11 +351,7 @@ struct ShelfCategoryManagerData {
                     ForEach(PreviewCaptureQuality.fullSizeOptions,id:\.self) { Text($0.fullSizeTitle).tag($0) }
                 }.accessibilityIdentifier("preview-full-quality")
                 slider("Full-size hover delay",model.fullPreviewDelay,range:0...2,step:0.1,unit:"s",id:"preview-full-delay")
-                note("Hold over a thumbnail to see the window at its actual size. It appears when its image is ready.")
-                VStack(alignment:.leading,spacing:5) {
-                    toggle("Smooth preview-to-window transition",\Settings.previewSmoothTransition,id:"preview-smooth-transition")
-                    note("Keep the full-size preview visible until the window is ready. Turn off if switching windows freezes or feels delayed.")
-                }
+                toggle("Smooth preview-to-window transition",\Settings.previewSmoothTransition,id:"preview-smooth-transition")
             }
             Section {
                 Picker("Preview memory limit",selection:model.binding(\Settings.previewCacheBudget)) {
@@ -391,16 +363,13 @@ struct ShelfCategoryManagerData {
                     Button("Clear preview cache") { model.clearPreviewCache() }
                         .disabled(model.controller.snapshots.cachedBytes == 0)
                         .accessibilityIdentifier("preview-cache-clear")
-                    note("This limit and Clear cache apply to the regular in-memory preview cache. While Stage Manager protection is active, its last clear images are exempt from the limit, expiry, clearing and memory reclamation. All preview images stay in memory; nothing is backed up to disk. The limit does not bound the app’s total memory.")
                     slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
-                    note("Reuse captures within this interval. Zero captures a fresh image on each request.")
                 }
             }
             Section {
-                disclosure("Timing",symbol:"clock",extraHeight:100) {
+                disclosure("Timing",symbol:"clock",extraHeight:76) {
                     slider("Show delay",model.binding(\Settings.previewShowDelay),range:0...1500,step:10,unit:"ms",id:"preview-show-delay")
                     slider("Hide delay",model.binding(\Settings.previewHideDelay),range:0...1500,step:10,unit:"ms",id:"preview-hide-delay")
-                    note("On first hover, the preview also waits for its image to be ready.")
                 }.disabled(!settings.previews)
             }
         }
@@ -430,19 +399,12 @@ struct ShelfCategoryManagerData {
                         model.refresh()
                     }.accessibilityIdentifier("shelf-shortcut-retry")
                 }
-                if settings.shelfShortcutMode == .custom {
-                    note("Opens on the pointer’s display, ready to search. Press again to close. When enabled, replaces the matching Launchpad shortcut; disabling, switching modes, or quitting restores it.")
-                    note("Record a keyboard shortcut or a standard function key such as F4. If the key performs a system action, use Fn/Globe to send the function key.")
-                } else {
-                    note("Opens on the pointer’s display, ready to search. Double-tap Right ⌘ again to close. Left ⌘ and ⌘ shortcuts still work normally, and Launchpad shortcuts remain untouched.")
-                }
             }
             Section("Trackpad gesture") {
                 toggle("Four-finger pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
                 Picker("Open on",selection:model.binding(\Settings.shelfGestureDisplay)) {
                     ForEach(ShelfGestureDisplay.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-gesture-display")
-                note("Choose the display for opening. An open panel stays on its current display until closed.")
                 note(model.controller.globalGesture.status).accessibilityIdentifier("shelf-gesture-status")
                 if settings.shelfGestureEnabled {
                     note(model.controller.globalGesture.systemSettings.summary)
@@ -451,7 +413,6 @@ struct ShelfCategoryManagerData {
                         Button("Check System Gestures") { model.controller.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
                     }
                 }
-                note("Pinch your thumb and three fingers together to open. Spread them apart to close an open panel. When the panel is closed, spreading keeps the system action. Two-finger gestures and directional swipes stay available.")
                 if settings.shelfGestureEnabled, !model.accessibilityGranted {
                     Button("Open Accessibility Settings") { model.owner?.openAX() }.accessibilityIdentifier("shelf-gesture-permission")
                 }
@@ -472,15 +433,11 @@ struct ShelfCategoryManagerData {
                     ForEach(ShelfCategoryGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("category-grouping").disabled(!model.categoryControlsReady)
                 if model.customCategories {
-                    note("Starts from your automatic categories. Switching to Automatic keeps your custom groups.")
                     Picker("Newly installed apps",selection:model.newApplicationGrouping) {
                         ForEach(ShelfNewApplicationGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
                     }.accessibilityIdentifier("category-new-apps").disabled(!model.categoryControlsReady)
-                    note("Only new apps use this choice. Existing assignments stay as you set them.")
                     Button("Reset Groups…") { model.owner?.confirmCategoryReset() }
                         .accessibilityIdentifier("category-reset").disabled(!model.categoryControlsReady)
-                } else {
-                    note("Uses each app’s category. Group names and app membership are fixed; card positions can be arranged.")
                 }
                 Button("Manage Apps…") { model.owner?.showCategoryManager() }
                     .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
@@ -499,10 +456,9 @@ struct ShelfCategoryManagerData {
                 slider("Rows",model.grid(\ShelfConfiguration.rows),range:4...7,unit:"",id:"shelf-setting-1")
             }
             Section {
-                disclosure("Panel size",symbol:"arrow.up.left.and.arrow.down.right",extraHeight:140) {
+                disclosure("Panel size",symbol:"arrow.up.left.and.arrow.down.right",extraHeight:115) {
                     slider("Width",model.dimension(\ShelfConfiguration.width),range:760...1440,step:10,id:"shelf-setting-2")
                     slider("Height",model.dimension(\ShelfConfiguration.height),range:570...1000,step:10,id:"shelf-setting-3")
-                    note("Fits smaller displays automatically. Position follows the taskbar alignment.")
                     Button("Reset Size & Grid") { model.resetGrid() }.accessibilityIdentifier("shelf-reset-grid")
                 }
             }
@@ -514,7 +470,6 @@ struct ShelfCategoryManagerData {
                 Toggle("Launch at login",isOn:model.loginStartup).accessibilityIdentifier("login-startup-enabled")
                     .disabled(!model.controller.loginLaunch.allowed)
                 note(model.controller.loginLaunch.status).accessibilityIdentifier("login-startup-status")
-                note("Starts the taskbar quietly. App Panel and settings stay closed.")
                 if model.controller.loginLaunch.needsApproval {
                     Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
                         .accessibilityIdentifier("login-startup-settings")
@@ -529,7 +484,9 @@ struct ShelfCategoryManagerData {
                 note("\(model.controller.displays.count) displays · \(model.controller.panels.count) taskbars")
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"general-permission-window-control") { model.owner?.openAX() }
                 permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"general-permission-screen-recording") { model.owner?.openSC() }
-                if !model.screenRecordingGranted { note(settings.previews ? "Window previews need Screen Recording permission." : "Window previews are turned off.") }
+                if settings.previews && !model.screenRecordingGranted {
+                    note("Window previews need Screen Recording permission.")
+                }
                 HStack { Text("App Panel shortcut"); Spacer(); Text(model.controller.globalShortcut.status).foregroundStyle(.secondary) }
                     .accessibilityIdentifier("runtime-shortcut")
                 HStack { Text("App Panel gesture"); Spacer(); Text(model.controller.globalGesture.status).foregroundStyle(.secondary) }
@@ -546,11 +503,10 @@ struct ShelfCategoryManagerData {
             Section {
                 toggle("Liquid Glass",\Settings.liquidGlassEnabled,id:"liquid-glass")
                     .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
-                note(SurfaceRenderingMode.supportsLiquidGlass
-                     ? "Uses the system glass appearance for the taskbar, previews and App Panel. Glass highlights may use HDR."
-                     : "Liquid Glass requires macOS 26 or later.")
+                if !SurfaceRenderingMode.supportsLiquidGlass {
+                    note("Requires macOS 26 or later.")
+                }
                 toggle("Pointer light",\Settings.pointerLight,id:"pointer-light")
-                note("Soft light follows the pointer over taskbar items and App Panel icons.")
             }
             Section {
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"permission-window-control") { model.owner?.openAX() }

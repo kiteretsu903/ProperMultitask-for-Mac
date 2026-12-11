@@ -40,7 +40,7 @@ struct ShelfRemovalTarget {
     func validate() throws {
         let latest = try Self(url: url)
         guard latest.kind == kind, latest.identity == identity else {
-            throw ShelfRemovalError("The application changed after confirmation. Please try again.")
+            throw ShelfRemovalError("The application changed. Please try again.")
         }
     }
     @MainActor func recycle() async throws {
@@ -81,9 +81,8 @@ enum ShelfRemovalFailure {
         Logger(subsystem:"app.mactaskbar.local",category:"AppRemoval").error("Trash operation failed: \(codes,privacy:.public)")
     }
     @MainActor static func dialog(name: String, target: ShelfRemovalTarget, error: Error) -> AppDialog {
-        let notWritable = !FileManager.default.isWritableFile(atPath:target.url.path)
         let canAuthorize = ShelfAuthorizedTrash.supports(target.url)
-        let message = (notWritable ? "This app’s folder is not writable by your account. " : "") + (canAuthorize ? "Authorize this removal with macOS to move the confirmed app to your Trash. Cancelling keeps the app in place." : "You can finish removing this app in Finder.") + "\n\nIf macOS blocks app changes, allow Mac Taskbar in System Settings → Privacy & Security → App Management."
+        let message = (canAuthorize ? "Administrator permission is required to move this app to the Trash." : "Finish removing this app in Finder.") + "\n\nOr allow Mac Taskbar in System Settings → Privacy & Security → App Management."
         var actions: [AppDialog.Action] = []
         if canAuthorize { actions.append(.init(id:ShelfRemovalRecoveryAction.authorize.rawValue,title:"Authorize and Move to Trash",destructive:true)) }
         actions.append(.init(id:ShelfRemovalRecoveryAction.finder.rawValue,title:"Show in Finder"))

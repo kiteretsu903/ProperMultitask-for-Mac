@@ -40,9 +40,9 @@ enum PreviewCacheBudget: Int, CaseIterable {
     var title: String {
         switch self {
         case .off: return "Off"
-        case .economical: return "Save memory (128 MiB)"
-        case .balanced: return "Balanced (256 MiB)"
-        case .generous: return "More cached previews (512 MiB)"
+        case .economical: return "128 MiB"
+        case .balanced: return "256 MiB"
+        case .generous: return "512 MiB"
         }
     }
 }

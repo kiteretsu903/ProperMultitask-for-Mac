@@ -15,7 +15,7 @@ enum ShelfAuthorizedTrash {
     static func script(helper: URL, request: AuthorizedTrashRequest) throws -> String {
         let encoded = try JSONEncoder().encode(request).base64EncodedString()
         let command = shellQuote(helper.path)+" "+shellQuote(encoded)
-        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral("Mac Taskbar needs permission to move the confirmed application to your Trash.")
+        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral("Mac Taskbar needs permission to move this application to the Trash.")
     }
     static func execute(_ source: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in

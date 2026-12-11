@@ -51,7 +51,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         lease = .init(directory:directory,control:control); self.allowSystemOverride = allowSystemOverride
         self.permission = permission
         self.registerHotKey = registerHotKey ?? Self.registerCarbonHotKey
-        if !lease.release() { status = "Restore the original Launchpad shortcut before enabling." }
+        if !lease.release() { status = "Restore the Launchpad shortcut first." }
     }
     private static func registerCarbonHotKey(_ value: ShelfShortcut, context: UnsafeMutableRawPointer?) -> (OSStatus, (() -> Void)?) {
         let types = [EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed)),
@@ -80,7 +80,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         if mode == .doubleTapRightCommand {
             guard permission() else {
                 activeMode = .doubleTapRightCommand; shortcut = nil; registered = false; awaitingPermission = true
-                status = "Allow Accessibility permission to detect Double-tap Right ⌘."
+                status = "Accessibility permission required."
                 changed?(); return
             }
             let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -92,23 +92,23 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
                 return event
             }
             guard globalMonitor != nil, localMonitor != nil else {
-                stop(); status = "Double-tap Right ⌘ monitor unavailable."; changed?(); return
+                stop(); status = "Shortcut monitor unavailable."; changed?(); return
             }
             activeMode = .doubleTapRightCommand; shortcut = nil; awaitingPermission = false; registered = true
-            status = "Ready — Double-tap Right ⌘"; changed?()
+            status = "Ready (Double-tap Right ⌘)"; changed?()
             return
         }
-        guard let value else { status = "Choose a valid shortcut."; changed?(); return }
+        guard let value else { status = "Choose a shortcut."; changed?(); return }
         do { try lease.acquire(value,allowed:allowSystemOverride) }
         catch { status = error.localizedDescription; changed?(); return }
         let context = Unmanaged.passUnretained(self).toOpaque()
         let (result, unregister) = registerHotKey(value,context)
         guard result == noErr else {
-            stop(); status = "Shortcut unavailable (\(result)). Choose another combination or change the conflicting shortcut."
+            stop(); status = "Shortcut unavailable (error \(result))."
             changed?(); return
         }
         unregisterHotKey = unregister
-        activeMode = .custom; shortcut = value; awaitingPermission = false; registered = true; status = "Ready — \(value.title)"; changed?()
+        activeMode = .custom; shortcut = value; awaitingPermission = false; registered = true; status = "Ready (\(value.title))"; changed?()
     }
     func receive(kind: UInt32) {
         guard registered, activeMode == .custom else { return }
@@ -177,7 +177,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
     func stop() {
         recording = false
         unregister()
-        status = lease.release() ? "Off" : "The original Launchpad shortcut still needs restoration."
+        status = lease.release() ? "Off" : "Launchpad shortcut needs restoration."
     }
     private func unregister() {
         unregisterHotKey?(); unregisterHotKey = nil
