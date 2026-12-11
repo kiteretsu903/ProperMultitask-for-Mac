@@ -163,11 +163,12 @@ struct ShelfBadgePaths {
     @Published var calibratedGlassBadges = false
     @Published var motionPlateRevision: UInt64 = 0
     var size = CGSize.zero
-    func present(_ values:[Entry],size:CGSize) {
-        guard self.size != size || entries.count != values.count || !zip(entries,values).allSatisfy({ $0.tile === $1.tile && $0.frame == $1.frame }) else { return }
+    @discardableResult func present(_ values:[Entry],size:CGSize) -> Bool {
+        guard self.size != size || entries.count != values.count || !zip(entries,values).allSatisfy({ $0.tile === $1.tile && $0.frame == $1.frame }) else { return false }
         self.size = size
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { entries = values }
+        return true
     }
 }
 
@@ -239,8 +240,7 @@ struct ShelfBadgePaths {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let value = state.value
-        if value.visible, !motion.concealed(at:time),
-           let paths = ShelfOpticalGeometry.badge(value:value,motion:motion,origin:.zero,viewport:nil,time:time) {
+        if let paths = ShelfOpticalGeometry.badge(value:value,motion:motion,origin:.zero,viewport:nil,time:time) {
             let box = paths.circle.boundingBoxOfPath
             let dark = scheme == .dark
             let shade = dark ? (value.pressed ? 0.26 : value.hovered ? 0.22 : 0.17)
@@ -328,7 +328,6 @@ private struct ShelfScenePath: Shape {
                     includeShadow:false
                 ).frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
-                .opacity(motion.value.artworkHidden ? 0 : 1)
                 .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                 .offset(motion.offset(at:time)).opacity(motion.opacity(at:time))
         }
@@ -403,7 +402,6 @@ private struct ShelfScenePath: Shape {
         var fading: [ShadowShape] = []
         for entry in state.entries {
             let motion = entry.tile.visual.motion
-            guard !motion.value.artworkHidden else { continue }
             let tileTime = motion.animating ? time : 0
             let alpha = motion.opacity(at:tileTime)
             guard alpha > 0 else { continue }
@@ -497,6 +495,7 @@ private struct ShelfScenePath: Shape {
         let optical: NSView
         let foreground: NSView
         let badges: NSView
+        var motionValues: [ShelfTileMotionState.Value] = []
         init(state:ShelfPageState,optical:NSView,foreground:NSView,badges:NSView) {
             self.state = state; self.optical = optical; self.foreground = foreground; self.badges = badges
         }
@@ -537,7 +536,6 @@ private struct ShelfScenePath: Shape {
     override var isFlipped: Bool { true }
     var preparedTiles: [ShelfTile] { indexedTiles.keys.sorted().compactMap { indexedTiles[$0] } }
     var preparedIndices: [Int] { indexedTiles.keys.sorted() }
-    var hostingViewIdentities: [ObjectIdentifier] { pages.keys.sorted().flatMap { index in [ObjectIdentifier(pages[index]!.optical),ObjectIdentifier(pages[index]!.foreground),ObjectIdentifier(pages[index]!.badges)] } }
     init(layout:ShelfPageLayout) {
         self.pageLayout = layout
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
@@ -614,7 +612,7 @@ private struct ShelfScenePath: Shape {
             else {
                 let state = ShelfPageState()
                 let optical = ShelfPassiveTileHost(rootView:ShelfRenderedMotionPlates(state:state))
-                let foreground = ShelfPassiveTileHost(rootView:ShelfRenderedForegroundItems(state:state))
+                let foreground = NSHostingView(rootView:ShelfRenderedForegroundItems(state:state))
                 let badges = ShelfPassiveTileHost(rootView:ShelfRenderedBadgePage(state:state))
                 optical.sizingOptions = []; foreground.sizingOptions = []; badges.sizingOptions = []
                 for host in [optical,foreground,badges] { host.wantsLayer = true; host.clipsToBounds = false }
@@ -634,19 +632,23 @@ private struct ShelfScenePath: Shape {
                 return .init(index:position,tile:tile,frame:frame.offsetBy(dx:-CGFloat(index)*geometry.width,dy:0))
             }
             if page.state.presentationActive != presentationActive { page.state.presentationActive = presentationActive }
-            page.state.present(entries,size:size)
+            let entriesChanged = page.state.present(entries,size:size)
             let active = entries.contains { $0.tile.visual.motion.animating }
             if page.state.motionActive != active { page.state.motionActive = active }
-            let plateActive = entries.contains {
-                let face = $0.tile.visual.state.face
-                return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
-            }
-            if page.state.plateMotionActive != plateActive { page.state.plateMotionActive = plateActive }
+            let plateActive = pageHasActivePlateMotion(page)
+            let plateChanged = page.state.plateMotionActive != plateActive
+            if plateChanged { page.state.plateMotionActive = plateActive }
             let calibratedBadges = canvas.calibratedGlassControls
             if page.state.calibratedGlassBadges != calibratedBadges { page.state.calibratedGlassBadges = calibratedBadges }
-            updateLargeContainer(for:page)
-            bumpMotionPlateRevision(for:page)
+            let largeChanged = updateLargeContainer(for:page)
+            if entriesChanged || plateChanged || largeChanged { bumpMotionPlateRevision(for:page) }
             page.optical.layoutSubtreeIfNeeded(); page.foreground.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded()
+        }
+    }
+    private func pageHasActivePlateMotion(_ page: Page) -> Bool {
+        page.state.entries.contains {
+            let face = $0.tile.visual.state.face
+            return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
         }
     }
     private func pageHasLargeGlassPlate(_ page: Page) -> Bool {
@@ -655,11 +657,12 @@ private struct ShelfScenePath: Shape {
             return face?.glass == true && face?.plateVisible == true && face?.item.size != .small
         }
     }
-    private func updateLargeContainer(for page: Page) {
+    @discardableResult private func updateLargeContainer(for page: Page) -> Bool {
         let large = pageHasLargeGlassPlate(page)
-        guard page.state.largeContainer != large else { return }
+        guard page.state.largeContainer != large else { return false }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { page.state.largeContainer = large }
+        return true
     }
     private func bumpMotionPlateRevision(for page: Page) {
         var transaction = Transaction(); transaction.disablesAnimations = true
@@ -673,20 +676,17 @@ private struct ShelfScenePath: Shape {
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { page.state.calibratedGlassBadges = calibratedBadges }
             }
-            updateLargeContainer(for:page)
-            bumpMotionPlateRevision(for:page)
-            let plateActive = page.state.entries.contains {
-                let face = $0.tile.visual.state.face
-                return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
-            }
+            let plateActive = pageHasActivePlateMotion(page)
             if page.state.plateMotionActive != plateActive { page.state.plateMotionActive = plateActive }
+            _ = updateLargeContainer(for:page)
+            bumpMotionPlateRevision(for:page)
             page.optical.layoutSubtreeIfNeeded()
             page.badges.layoutSubtreeIfNeeded()
         }
     }
     func flushOpticalPages() {
         for page in pages.values {
-            updateLargeContainer(for:page)
+            _ = updateLargeContainer(for:page)
             bumpMotionPlateRevision(for:page)
             page.optical.layoutSubtreeIfNeeded()
             page.foreground.layoutSubtreeIfNeeded()
@@ -734,9 +734,9 @@ private struct ShelfScenePath: Shape {
             .max { $0.area < $1.area }?.page
         guard let page = visiblePage else { return }
         let rawSample = viewport.insetBy(dx:-20,dy:-20).intersection(page.foreground.frame).integral
-        guard !rawSample.isEmpty, rawSample.width >= 1, rawSample.height >= 1 else { return }
+        guard !rawSample.isEmpty else { return }
         let localSample = page.foreground.convert(rawSample,from:self)
-        let pixelWidth = max(1,Int(rawSample.width)), pixelHeight = max(1,Int(rawSample.height))
+        let pixelWidth = Int(rawSample.width), pixelHeight = Int(rawSample.height)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixelWidth,pixelsHigh:pixelHeight,
                                          bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,
                                          colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
@@ -773,7 +773,7 @@ private struct ShelfScenePath: Shape {
     }
     func setForegroundDefocus(_ radius:CGFloat) {
         guard defocusActive else { return }
-        let b = min(1,max(0,radius/Self.defocusMaxRadius))
+        let b = radius/Self.defocusMaxRadius
         guard b != defocusAmount else { return }
         defocusAmount = b
         foregroundLayer.opacity = Float(Self.sharpOpacity(for:Double(b)))
@@ -781,10 +781,9 @@ private struct ShelfScenePath: Shape {
     }
     func applyAnimatedDefocusEnd(amount:Double) {
         guard defocusActive else { return }
-        let b = min(1,max(0,amount))
-        defocusAmount = CGFloat(b)
-        foregroundLayer.opacity = Float(Self.sharpOpacity(for:b))
-        defocusLayer.opacity = Float(Self.blurOpacity(for:b))
+        defocusAmount = CGFloat(amount)
+        foregroundLayer.opacity = Float(Self.sharpOpacity(for:amount))
+        defocusLayer.opacity = Float(Self.blurOpacity(for:amount))
     }
     func invalidateDefocusAmount() {
         defocusAmount = -1
@@ -810,13 +809,15 @@ private struct ShelfScenePath: Shape {
         guard !preparing else { return }
         for page in pages.values {
             let active = page.state.entries.contains { $0.tile.visual.motion.animating }
-            if active != page.state.motionActive { page.state.motionActive = active }
-            let plateActive = page.state.entries.contains {
-                let face = $0.tile.visual.state.face
-                return face?.glass == true && face?.plateVisible == true && $0.tile.visual.motion.animating
-            }
-            if plateActive != page.state.plateMotionActive { page.state.plateMotionActive = plateActive }
-            bumpMotionPlateRevision(for:page)
+            let activeChanged = active != page.state.motionActive
+            if activeChanged { page.state.motionActive = active }
+            let plateActive = pageHasActivePlateMotion(page)
+            let plateChanged = plateActive != page.state.plateMotionActive
+            if plateChanged { page.state.plateMotionActive = plateActive }
+            let motionValues = page.state.entries.map(\.tile.visual.motion.value)
+            let valuesChanged = motionValues != page.motionValues
+            if valuesChanged { page.motionValues = motionValues }
+            if activeChanged || plateChanged || valuesChanged { bumpMotionPlateRevision(for:page) }
         }
     }
     func freezePresentation() { frozen = true; setAccessibilityHidden(true) }
@@ -831,6 +832,16 @@ private struct ShelfScenePath: Shape {
     override func rightMouseDown(with event:NSEvent) { canvas?.rightMouseDown(with:event) }
     override func keyDown(with event:NSEvent) { if canvas?.key(event) != true { super.keyDown(with:event) } }
     override func scrollWheel(with event:NSEvent) { if canvas?.verticalList == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) } }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard !isHidden, !isAccessibilityHidden(), let window else { return nil }
+        let local = convert(window.convertPoint(fromScreen:point),from:nil)
+        let visible = enclosingScrollView?.documentVisibleRect ?? bounds
+        guard visible.contains(local) else { return nil }
+        for page in pages.values where page.state.presentationActive && page.foreground.frame.contains(local) {
+            if let hit = page.foreground.accessibilityHitTest(point) { return hit }
+        }
+        return super.accessibilityHitTest(point)
+    }
     override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
     override func draggingUpdated(_ sender:NSDraggingInfo) -> NSDragOperation { canvas?.dragUpdate(sender) ?? [] }
     override func draggingExited(_ sender:NSDraggingInfo?) { canvas?.dragExited(sender) }

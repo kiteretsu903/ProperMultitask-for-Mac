@@ -4,8 +4,8 @@ import TaskbarCore
 
 enum WindowContentEvidence { case clear, visible, unavailable }
 
-// Accessed only on WindowService's serial queue. An unknown capture is never
-// proof of transparency; a confirmed-clear candidate remains retryable.
+// Guarded across AX worker and MainActor via LockedContentAdmission.
+// An unknown capture is never proof of transparency; a confirmed-clear candidate remains retryable.
 struct ContentWindowAdmission {
     struct Pending {
         var clear = false
@@ -80,9 +80,7 @@ enum WindowContentCapture {
     }
     static func classify(_ image: CGImage) -> WindowContentEvidence {
         guard [.premultipliedFirst,.premultipliedLast,.first,.last,.alphaOnly].contains(image.alphaInfo),
-              image.bitsPerComponent == 8,
-              image.width > 0, image.height > 0, image.width <= 8192, image.height <= 8192,
-              image.width * image.height <= 16_000_000 else { return .unavailable }
+              image.bitsPerComponent == 8 else { return .unavailable }
         // Native size, no grid sampling or percentage threshold: sparse visible
         // content must not become a supposedly empty window.
         guard let context = CGContext(data: nil,width: image.width,height: image.height,bitsPerComponent: 8,

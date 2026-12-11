@@ -37,7 +37,6 @@ private final class ShelfGeniePlane: NSView {
     var nativeBackdrop: NSView? { mainPlate?.view }
     private var mainBodyOrigin = CGPoint.zero
     private var mainBodySize = CGSize.zero
-    private var gestureBackdropPose = CGAffineTransform.identity
     private var restingMainPlateConfigured = false
     var usesNativeMaterial: Bool { mainPlate != nil }
     var motionLayer: CALayer { plane.layer! }
@@ -56,13 +55,10 @@ private final class ShelfGeniePlane: NSView {
             savedBackdrop = host.canvas.material.backdropVisible
             self.host = host
         }
-        restingMainPlateConfigured = false; gestureBackdropPose = .identity
+        restingMainPlateConfigured = false
         mainPlate?.view.layer?.setAffineTransform(.identity)
         frame = CGRect(origin:.zero,size:viewport.size)
         backdrop.frame = bounds; plane.frame = bounds
-        backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
-        backdrop.renderingMode = host.canvas.material.renderingMode
-        backdrop.isHidden = host.canvas.material.backdropVisible || host.canvas.usesLiquidGlass || host.canvas.material.isHidden || !savedBackdrop
         if host.canvas.usesLiquidGlass, restoreMainOptics == nil {
             restoreMainOptics = host.canvas.material.suspendGenieOptics()
         }
@@ -83,16 +79,12 @@ private final class ShelfGeniePlane: NSView {
             if mainPlate == nil {
                 prepareNativePlates(host:host)
                 if mainPlate != nil { placeShadowBehindGlass(host) }
-                backdrop.isHidden = true
             }
         }
         refreshBackdrop()
         motionLayer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { motionLayer.preferredDynamicRange = .standard }
         motionLayer.rasterizationScale = scale
-        // All interior glass controls render with calibrated SDR surfaces under Genie,
-        // so motionLayer contains zero live behind-window blur and can rasterize when idle.
-        motionLayer.shouldRasterize = !host.canvas.usesLiquidGlass || !host.canvas.content.hasActiveMotion
     }
     private func placeShadowBehindGlass(_ host: ShelfRevealHost) {
         // The foreground mesh originally carried the shadow above the separate
@@ -146,7 +138,6 @@ private final class ShelfGeniePlane: NSView {
         if savedBackdrop, mainPlate == nil { addMain(host.canvas.material.genieOpticalOutline,from:host.canvas.material) }
     }
     func presentNativeMaterials(_ map: @escaping (CGPath) -> CGPath, visible: Bool) {
-        gestureBackdropPose = .identity
         restingMainPlateConfigured = false
         if let mainPlate {
             mainPlate.view.layer?.setAffineTransform(.identity)
@@ -158,9 +149,9 @@ private final class ShelfGeniePlane: NSView {
         mainPlate?.refreshAppearance()
         backdrop.appearance = host.canvas.usesLiquidGlass ? host.canvas.appearance : host.canvas.effectiveAppearance
         backdrop.renderingMode = host.canvas.material.renderingMode
-        if host.canvas.usesLiquidGlass {
-            motionLayer.shouldRasterize = mainPlate != nil && !host.canvas.content.hasActiveMotion
-        }
+        // All interior glass controls render with calibrated SDR surfaces under Genie,
+        // so motionLayer contains zero live behind-window blur and can rasterize when idle.
+        motionLayer.shouldRasterize = (!host.canvas.usesLiquidGlass || mainPlate != nil) && !host.canvas.content.hasActiveMotion
         backdrop.isHidden = host.canvas.material.backdropVisible || host.canvas.usesLiquidGlass || host.canvas.material.isHidden || !savedBackdrop
     }
     override func viewDidChangeEffectiveAppearance() {
@@ -213,7 +204,6 @@ private final class ShelfGeniePlane: NSView {
     }
     private func presentGestureBackdrop(_ pose: CGAffineTransform) {
         guard let mainPlate else { return }
-        gestureBackdropPose = pose
         if !restingMainPlateConfigured || mainPlate.view.frame != bounds {
             let box = mainPlate.outline.boundingBoxOfPath
             var transform = CGAffineTransform(translationX:-box.minX,y:-box.minY)
@@ -240,7 +230,6 @@ private final class ShelfGeniePlane: NSView {
     }
     func detach() {
         host?.gestureBackdropPose = nil
-        host?.canvas.material.setBackdropVisible(savedBackdrop)
         host?.removeFromSuperview(); host?.autoresizingMask = [.width,.height]
         restoreNativePlates()
         host = nil; motionLayer.shouldRasterize = false

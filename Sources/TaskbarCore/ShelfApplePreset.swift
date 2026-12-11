@@ -29,7 +29,7 @@ public enum ShelfApplePreset {
         "com.apple.QuickTimePlayerX", "com.apple.Preview", "com.apple.TextEdit",
         "com.apple.calculator", "com.apple.Dictionary", "com.apple.FontBook",
         "com.apple.Stickies", "com.apple.PhotoBooth", "com.apple.Chess",
-        "com.apple.DVDPlayer", "com.apple.grapher", "com.apple grapher",
+        "com.apple.DVDPlayer", "com.apple.grapher",
         "com.apple.AboutThisMacLauncher", "com.apple.apps.launcher", "com.apple.archiveutility",
         "com.apple.DeskCam", "com.apple.DirectoryUtility", "com.apple.ExpansionSlotUtility",
         "com.apple.appleseed.FeedbackAssistant", "com.apple.FolderActionsSetup", "com.apple.IPAInstaller",

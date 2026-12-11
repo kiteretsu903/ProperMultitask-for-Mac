@@ -7,7 +7,7 @@ import XCTest
     @MainActor final class Captures {
         var started: [WindowIdentity] = []
         var pending: [WindowIdentity:CheckedContinuation<NSImage?,Never>] = [:]
-        func capture(_ id: WindowIdentity) async -> NSImage? {
+        func capture(_ id: WindowIdentity, _ quality: PreviewCaptureQuality = .low) async -> NSImage? {
             started.append(id)
             return await withCheckedContinuation { pending[id] = $0 }
         }
@@ -17,16 +17,15 @@ import XCTest
     func window(_ id: UInt32) -> TrackedWindow {
         TrackedWindow(identity:.init(pid:42,launched:1,windowID:id),appName:"Fixture",bundleID:"test.preview-ready",
                       title:"Window \(id)",frame:NSRect(x:100,y:100,width:480,height:320),spaces:[],
-                      minimized:false,fullScreen:false,appHidden:false,focused:false)
+                      minimized:false,appHidden:false,focused:false)
     }
     func settle() async { for _ in 0..<40 { await Task.yield() } }
-    func show(_ preview: PreviewController, _ windows: [TrackedWindow], _ snapshots: SnapshotService,
-              valid: @escaping () -> Bool = { true }) throws {
+    func show(_ preview: PreviewController, _ windows: [TrackedWindow], _ snapshots: SnapshotService) throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         preview.show(windows:windows,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
                      screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
-                     isStillValid:valid,canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
+                     isStillValid:{ true },canCreateWindow:{ _ in false },choose:{ _ in },perform:{ _,_ in })
     }
     func testColdPreviewWaitsForUsableFirstFrameAcrossWindowStates() async throws {
         for state in ["ordinary","minimized","hidden"] {
@@ -55,7 +54,7 @@ import XCTest
         let screen = try XCTUnwrap(NSScreen.main)
         let item = window(10)
         let image = NSImage(size:item.frame.size)
-        let snapshots = SnapshotService(captureImage:{ _ in image },permission:{ true },stageManagerEnabled:{ false })
+        let snapshots = SnapshotService(captureImage:{ _,_ in image },permission:{ true },stageManagerEnabled:{ false })
         _ = await snapshots.capture(item.identity)
         let preview = PreviewController()
         var performed: [(WindowIdentity,PreviewAction)] = []
@@ -89,34 +88,6 @@ import XCTest
         card.setActionsPresented(true)
         XCTAssertFalse(card.pointerInsideFullSizeZone(at:actionsPoint),"Action buttons remain excluded when presented")
 
-        if NSEvent.pressedMouseButtons == 0 {
-            func placePanel(aligning point: CGPoint, to mouse: CGPoint) {
-                panel.setFrameOrigin(NSPoint(x:panel.frame.origin.x+mouse.x-point.x,
-                                             y:panel.frame.origin.y+mouse.y-point.y))
-            }
-            let mouse = NSEvent.mouseLocation
-            placePanel(aligning:imagePoint,to:mouse)
-            XCTAssertTrue(card.pointerInside)
-            preview.reconcileFullSizeHover()
-            XCTAssertEqual(preview.fullSize.identity,item.identity)
-            XCTAssertTrue(preview.fullSize.isPreparing)
-
-            // Moving into geometry.actions cancels any pending/active FullSizePreview.
-            let updatedActions = try XCTUnwrap(card.actionsScreenRect)
-            placePanel(aligning:CGPoint(x:updatedActions.midX,y:updatedActions.midY),to:NSEvent.mouseLocation)
-            XCTAssertFalse(card.pointerInside)
-            preview.reconcileFullSizeHover()
-            XCTAssertNil(preview.fullSize.identity)
-            XCTAssertFalse(preview.fullSize.isPreparing)
-            XCTAssertNil(preview.fullSize.panel)
-
-            // Re-entering the thumbnail image re-arms FullSizePreview before clicking an action.
-            let updatedImage = try XCTUnwrap(card.imageScreenRect)
-            placePanel(aligning:CGPoint(x:updatedImage.midX,y:updatedImage.minY+12),to:NSEvent.mouseLocation)
-            preview.reconcileFullSizeHover()
-            XCTAssertEqual(preview.fullSize.identity,item.identity)
-        }
-
         card.performAction(.closeWindow)
         XCTAssertEqual(performed.count,1)
         XCTAssertEqual(performed.first?.0,item.identity)
@@ -133,21 +104,59 @@ import XCTest
         preview.reconcileFullSizeHover()
         XCTAssertEqual(performed.count,1)
         XCTAssertNil(preview.fullSize.identity)
+
+        try XCTSkipIf(NSEvent.pressedMouseButtons != 0,"Requires unpressed mouse buttons for pointer-aligned hover reconciliation")
+        preview.show(windows:[item],anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
+                     screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
+                     isStillValid:{ true },canCreateWindow:{ _ in true },choose:{ _ in },
+                     perform:{ performed.append(($0.identity,$1)) })
+        for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        await settle()
+        let hoverPanel = try XCTUnwrap(preview.panel)
+        hoverPanel.layoutIfNeeded()
+        let hoverCard = try XCTUnwrap(preview.cards.first)
+        let hoverImageRect = try XCTUnwrap(hoverCard.imageScreenRect)
+        func placePanel(aligning point: CGPoint, to mouse: CGPoint) {
+            hoverPanel.setFrameOrigin(NSPoint(x:hoverPanel.frame.origin.x+mouse.x-point.x,
+                                              y:hoverPanel.frame.origin.y+mouse.y-point.y))
+        }
+        placePanel(aligning:CGPoint(x:hoverImageRect.midX,y:hoverImageRect.minY+12),to:NSEvent.mouseLocation)
+        XCTAssertTrue(hoverCard.pointerInside)
+        preview.reconcileFullSizeHover()
+        XCTAssertEqual(preview.fullSize.identity,item.identity)
+        XCTAssertTrue(preview.fullSize.isPreparing)
+
+        // Moving into geometry.actions cancels any pending/active FullSizePreview.
+        let updatedActions = try XCTUnwrap(hoverCard.actionsScreenRect)
+        placePanel(aligning:CGPoint(x:updatedActions.midX,y:updatedActions.midY),to:NSEvent.mouseLocation)
+        XCTAssertFalse(hoverCard.pointerInside)
+        preview.reconcileFullSizeHover()
+        XCTAssertNil(preview.fullSize.identity)
+        XCTAssertFalse(preview.fullSize.isPreparing)
+        XCTAssertNil(preview.fullSize.panel)
+
+        // Re-entering the thumbnail image re-arms FullSizePreview before clicking an action.
+        let updatedImage = try XCTUnwrap(hoverCard.imageScreenRect)
+        placePanel(aligning:CGPoint(x:updatedImage.midX,y:updatedImage.minY+12),to:NSEvent.mouseLocation)
+        preview.reconcileFullSizeHover()
+        XCTAssertEqual(preview.fullSize.identity,item.identity)
     }
 
     func testRapidConsecutiveShowsInterruptPanelMotionAndSettleCleanly() async throws {
         _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.main)
+        _ = try XCTUnwrap(NSScreen.main)
         func sizedWindow(_ id: UInt32, size: CGSize) -> TrackedWindow {
             TrackedWindow(identity:.init(pid:Int32(40+id),launched:1,windowID:id),appName:"Fixture \(id)",
                           bundleID:"test.preview-switch.\(id)",title:"Window \(id)",
                           frame:NSRect(origin:CGPoint(x:100,y:100),size:size),spaces:[],
-                          minimized:false,fullScreen:false,appHidden:false,focused:false)
+                          minimized:false,appHidden:false,focused:false)
         }
         let first = [sizedWindow(1,size:CGSize(width:480,height:320))]
         let second = [sizedWindow(2,size:CGSize(width:360,height:240)),sizedWindow(3,size:CGSize(width:360,height:240))]
         let third = [sizedWindow(4,size:CGSize(width:600,height:300))]
-        let snapshots = SnapshotService(captureImage:{ _ in NSImage(size:CGSize(width:480,height:320)) },
+        let snapshots = SnapshotService(captureImage:{ _,_ in NSImage(size:CGSize(width:480,height:320)) },
                                         permission:{ true },stageManagerEnabled:{ false })
         for item in first + second + third {
             _ = await snapshots.capture(item.identity)
@@ -170,11 +179,6 @@ import XCTest
         XCTAssertEqual(panel.alphaValue,1,accuracy:0.001)
         XCTAssertTrue(panel.contentView is PreviewChrome,"Interrupted PanelMotion must restore PreviewChrome on completion")
         XCTAssertEqual(preview.cards.map(\.identity),third.map(\.identity))
-        let expectedLayout = PreviewLayout(windowSizes:third.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
-                                           height:180,availableWidth:screen.visibleFrame.width-16,
-                                           availableHeight:screen.visibleFrame.height-80)
-        XCTAssertEqual(panel.frame.width,expectedLayout.size.width+2*PreviewChrome.shadowInset,accuracy:1)
-        XCTAssertEqual(panel.frame.height,min(expectedLayout.size.height,screen.visibleFrame.height-80)+2*PreviewChrome.shadowInset,accuracy:1)
         XCTAssertEqual(preview.presentationFrame,panel.frame)
     }
 

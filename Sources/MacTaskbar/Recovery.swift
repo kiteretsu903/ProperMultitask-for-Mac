@@ -86,7 +86,7 @@ final class Settings {
     }
     let defaults: UserDefaults
     var changed: (() -> Void)?
-    init(suite: String? = nil) { defaults = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
+    init(suite: String? = nil) { defaults = suite.map { UserDefaults(suiteName: $0)! } ?? .standard }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
     var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
     func bounded(_ key: String, in range: ClosedRange<Double>, fallback: Double) -> Double {

@@ -20,12 +20,12 @@ import XCTest
         let ns = CGRect(x:screen.frame.minX+100,y:screen.frame.minY+200,width:480,height:320)
         let cg = CGRect(x:ns.minX,y:DisplayState.primaryHeight-ns.maxY,width:ns.width,height:ns.height)
         return TrackedWindow(identity:.init(pid:42,launched:1,windowID:id),appName:"Fixture",bundleID:"test.full-preview",
-                             title:"Full preview",frame:cg,spaces:[],minimized:false,fullScreen:false,appHidden:false,focused:false)
+                             title:"Full preview",frame:cg,spaces:[],minimized:false,appHidden:false,focused:false)
     }
     func settle() async { for _ in 0..<80 { await Task.yield() } }
     func testWaitsForSeparateFullQualityAndNeverPresentsThumbnail() async throws {
         let source = Captures(), item = try window(), full = FullSizePreviewController()
-        let snapshots = SnapshotService(captureQualityImage:source.capture,permission:{ true })
+        let snapshots = SnapshotService(captureImage:source.capture,permission:{ true })
         defer { full.cancel(); source.finishAll() }
         let small = Task { await snapshots.capture(item.identity) }; await settle()
         let thumbnail = NSImage(size:CGSize(width:48,height:32))
@@ -53,7 +53,7 @@ import XCTest
         var stageManagerEnabled = false
         let frontSize = CGSize(width:480,height:320)
         let snapshots = SnapshotService(
-            captureQualityImage:{ _, quality in quality == .native ? nativeImage : (allowSmall ? smallImage : nil) },
+            captureImage:{ _, quality in quality == .native ? nativeImage : (allowSmall ? smallImage : nil) },
             permission:{ true },
             serverSize:{ _ in frontSize },
             stageManagerEnabled:{ stageManagerEnabled })
@@ -113,29 +113,8 @@ import XCTest
         }
 
         let focusedCard = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == frontFocused.identity }))
-        if NSEvent.pressedMouseButtons == 0 {
-            try alignCardUnderPointer(focusedCard)
-            XCTAssertTrue(focusedCard.pointerInside)
-        }
         controller.preview.fullSizeHover?(focusedCard,frontFocused,true)
         XCTAssertNil(controller.preview.fullSize.identity,"Frontmost focused visible window must suppress FullSizePreview")
-        XCTAssertFalse(controller.preview.fullSize.isPreparing)
-
-        guard NSEvent.pressedMouseButtons == 0 else { return }
-        // Background, minimized, and hidden siblings in the same group still schedule FullSizePreview.
-        for target in [background,minimizedFocused,hiddenFocused] {
-            let card = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == target.identity }))
-            try alignCardUnderPointer(card)
-            XCTAssertTrue(card.pointerInside,"Card \(target.identity.windowID) should align under pointer")
-            controller.preview.fullSizeHover?(card,target,true)
-            XCTAssertEqual(controller.preview.fullSize.identity,target.identity)
-            XCTAssertTrue(controller.preview.fullSize.isPreparing)
-        }
-
-        // Moving onto the focused card cancels a non-held FullSizePreview.
-        try alignCardUnderPointer(focusedCard)
-        controller.preview.fullSizeHover?(focusedCard,frontFocused,true)
-        XCTAssertNil(controller.preview.fullSize.identity)
         XCTAssertFalse(controller.preview.fullSize.isPreparing)
 
         // When Stage Manager protection is active, hovering the focused visible card still suppresses
@@ -168,6 +147,43 @@ import XCTest
         XCTAssertNil(controller.preview.fullSize.identity)
         XCTAssertEqual(snapshots.protectedPreviewCount,1)
         XCTAssertTrue(snapshots.cached(frontFocused.identity,quality:.native,fullSize:true,size:frontFocused.frame.size) === seededFullImage)
+
+        try XCTSkipIf(NSEvent.pressedMouseButtons != 0,"Requires unpressed mouse buttons for pointer-aligned sibling hover")
+        stageManagerEnabled = false
+        allowSmall = true
+        controller.preview.hide(animated:false)
+        controller.showPreview(group,button:button,display:display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        for _ in 0..<60 where controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        await settle()
+        let groupPanel = try XCTUnwrap(controller.preview.panel)
+        groupPanel.layoutIfNeeded()
+        func alignGroupCardUnderPointer(_ card: PreviewCard) throws {
+            let rect = try XCTUnwrap(card.imageScreenRect)
+            let point = CGPoint(x:rect.midX,y:rect.minY+12)
+            let mouse = NSEvent.mouseLocation
+            groupPanel.setFrameOrigin(NSPoint(x:groupPanel.frame.origin.x+mouse.x-point.x,
+                                              y:groupPanel.frame.origin.y+mouse.y-point.y))
+        }
+        let alignedFocused = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == frontFocused.identity }))
+        try alignGroupCardUnderPointer(alignedFocused)
+        XCTAssertTrue(alignedFocused.pointerInside)
+        // Background, minimized, and hidden siblings in the same group still schedule FullSizePreview.
+        for target in [background,minimizedFocused,hiddenFocused] {
+            let card = try XCTUnwrap(controller.preview.cards.first(where:{ $0.identity == target.identity }))
+            try alignGroupCardUnderPointer(card)
+            XCTAssertTrue(card.pointerInside,"Card \(target.identity.windowID) should align under pointer")
+            controller.preview.fullSizeHover?(card,target,true)
+            XCTAssertEqual(controller.preview.fullSize.identity,target.identity)
+            XCTAssertTrue(controller.preview.fullSize.isPreparing)
+        }
+        // Moving onto the focused card cancels a non-held FullSizePreview.
+        try alignGroupCardUnderPointer(alignedFocused)
+        controller.preview.fullSizeHover?(alignedFocused,frontFocused,true)
+        XCTAssertNil(controller.preview.fullSize.identity)
+        XCTAssertFalse(controller.preview.fullSize.isPreparing)
     }
 
 }

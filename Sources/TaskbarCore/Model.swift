@@ -21,7 +21,7 @@ public struct DisplayGeometry: Equatable, Codable {
 }
 
 public enum Geometry {
-    public static func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : max(0, r.width) * max(0, r.height) }
+    public static func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
     public static func owner(of window: CGRect, displays: [DisplayGeometry]) -> DisplayGeometry? {
         displays.max { area(window.intersection($0.frame)) < area(window.intersection($1.frame)) }
             .flatMap { area(window.intersection($0.frame)) > 0 ? $0 : nil }
@@ -45,7 +45,6 @@ public struct BarLayout {
     public var overflow: [LayoutItem]
     public var widths: [CGFloat]
     public var collapsedApps: Set<String>
-    public var compact: Bool = false
 }
 public enum AppMergeMode: String, CaseIterable {
     case always, whenFull, never
@@ -60,8 +59,8 @@ public enum AppMergeMode: String, CaseIterable {
 public enum LayoutEngine {
     public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull,
                               preferredWidths: [String:CGFloat]? = nil, groupWidths: [String:CGFloat] = [:]) -> BarLayout {
-        let width = buttonWidth.isFinite ? max(1,buttonWidth) : 164
-        let gap = max(0,spacing), room = max(0,available)
+        let width = max(1, buttonWidth)
+        let gap = spacing, room = available
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
         var groups = mode == .always ? Set(input.map(\.app)) :
             (mode == .whenFull ? previousGroups.intersection(Set(input.map(\.app))) : [])
@@ -77,8 +76,8 @@ public enum LayoutEngine {
         func itemWidth(_ item: LayoutItem, grouped: Bool) -> CGFloat {
             guard let preferredWidths else { return width }
             let natural = grouped ? groupWidths[item.app] : item.windows.first.flatMap { preferredWidths[$0] }
-            guard let natural, natural.isFinite else { return width }
-            return min(width,max(1,natural))
+            guard let natural else { return width }
+            return min(width, max(1, natural))
         }
         func required(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
             items.reduce(0) { $0+itemWidth($1,grouped:groups.contains($1.app))+gap }

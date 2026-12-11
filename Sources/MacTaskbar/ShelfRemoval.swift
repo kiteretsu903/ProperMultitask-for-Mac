@@ -28,33 +28,24 @@ struct ShelfRemovalTarget {
     let url: URL
     let kind: ShelfRemovalKind
     let identity: TrashFileIdentity
-    private let file: UInt64
-    private let device: UInt64
-    private let modified: Date?
     init(url: URL) throws {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL
-        guard canonical.path == url.standardizedFileURL.path, ShelfRemovalKind.inspect(canonical) != .protected else {
+        let kind = ShelfRemovalKind.inspect(canonical)
+        guard canonical.path == url.standardizedFileURL.path, kind != .protected else {
             throw ShelfRemovalError("This application cannot be removed from App Panel.")
         }
-        let attributes = try FileManager.default.attributesOfItem(atPath: canonical.path)
-        guard let file = attributes[.systemFileNumber] as? NSNumber,
-              let device = attributes[.systemNumber] as? NSNumber else {
-            throw ShelfRemovalError("Could not verify the application on disk.")
-        }
-        self.url = canonical; self.kind = ShelfRemovalKind.inspect(canonical)
+        self.url = canonical; self.kind = kind
         self.identity = try TrashFileIdentity.read(canonical)
-        self.file = file.uint64Value; self.device = device.uint64Value
-        self.modified = attributes[.modificationDate] as? Date
     }
     func validate() throws {
         let latest = try Self(url: url)
-        guard latest.file == file, latest.device == device, latest.modified == modified, latest.kind == kind, latest.identity == identity else {
+        guard latest.kind == kind, latest.identity == identity else {
             throw ShelfRemovalError("The application changed after confirmation. Please try again.")
         }
     }
-    @MainActor func recycle(using operation: ([URL]) async throws -> [URL:URL] = { try await NSWorkspace.shared.recycle($0) }) async throws {
+    @MainActor func recycle() async throws {
         try validate()
-        let result = try await operation([url])
+        let result = try await NSWorkspace.shared.recycle([url])
         guard result.keys.contains(where: { $0.standardizedFileURL.path == url.path }), !FileManager.default.fileExists(atPath: url.path) else {
             throw ShelfRemovalError("The application was not moved to the Trash.")
         }
@@ -80,7 +71,7 @@ enum ShelfRemovalFailure {
     }
     static func errors(_ error: Error) -> [NSError] {
         var result: [NSError] = [], current: NSError? = error as NSError
-        while let value = current, result.count < 8, !result.contains(where: { $0 === value }) {
+        while let value = current {
             result.append(value); current = value.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         return result
@@ -152,6 +143,9 @@ final class ShelfRemoveButton: NSButton {
     }
     override func hitTest(_ point:NSPoint) -> NSView? {
         bounds.contains(convert(point,from:superview)) && !isHidden ? self : nil
+    }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        superview?.accessibilityHitTest(point) ?? super.accessibilityHitTest(point)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

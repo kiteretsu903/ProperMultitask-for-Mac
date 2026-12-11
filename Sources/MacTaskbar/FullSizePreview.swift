@@ -8,16 +8,16 @@ import TaskbarCore
     private var completion: (() -> Void)?
     private weak var panel: NSPanel?
     private let alpha: CGFloat
-    init(panel: NSPanel, alpha: CGFloat, duration: Double, framesEnabled: Bool, completion: @escaping () -> Void) {
+    init(panel: NSPanel, alpha: CGFloat, duration: Double, completion: @escaping () -> Void) {
         self.panel = panel; self.alpha = alpha; self.completion = completion
         let start = CACurrentMediaTime(), initial = panel.alphaValue
-        if framesEnabled { pulse = ShelfDisplayPulse(window:panel) { [weak self,weak panel] _ in
+        pulse = ShelfDisplayPulse(window:panel) { [weak self,weak panel] _ in
             guard let self, let panel else { return }
             let progress = min(1,max(0,(CACurrentMediaTime()-start)/duration))
             let eased = 1-pow(1-progress,3)
             panel.alphaValue = initial+(alpha-initial)*eased
             if progress >= 1 { self.finish() }
-        } }
+        }
         // A display can stop delivering frames (sleep, Space/display change).
         // Retirement must still complete without a display-link callback.
         let end = DispatchWorkItem { [weak self] in self?.finish() }
@@ -50,11 +50,7 @@ import TaskbarCore
     private var phase = Phase.hover
     private var activation: Task<Void,Never>?
     private var deadline: DispatchWorkItem?
-    private let animationFramesEnabled: Bool
-    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    var mousePressed: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
     var selectionHeld: Bool { phase != .hover }
-    init(animationFramesEnabled: Bool = true) { self.animationFramesEnabled = animationFramesEnabled }
 
     private func setDeadline(_ seconds: Double) {
         deadline?.cancel()
@@ -99,8 +95,8 @@ import TaskbarCore
     private func fade(_ panel: NSPanel, alpha: CGFloat, duration: Double, completion: @escaping () -> Void = {}) {
         let number = panel.windowNumber
         fades.removeValue(forKey:number)?.cancel()
-        guard !reduceMotion() else { panel.alphaValue = alpha; completion(); return }
-        fades[number] = FullSizePreviewFade(panel:panel,alpha:alpha,duration:duration,framesEnabled:animationFramesEnabled) { [weak self] in
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { panel.alphaValue = alpha; completion(); return }
+        fades[number] = FullSizePreviewFade(panel:panel,alpha:alpha,duration:duration) { [weak self] in
             self?.fades[number] = nil; completion()
         }
     }
@@ -123,7 +119,7 @@ import TaskbarCore
                 // mouseDown/mouseUp. Polling must not retire the image ahead
                 // of those events; selection tracking or its deadline ends it.
                 if self.phase == .pressing { return }
-                if self.mousePressed() {
+                if NSEvent.pressedMouseButtons != 0 {
                     if let id = self.identity, self.panel != nil { self.holdForSelection(id) }
                     else { self.cancel() }
                 } else if !hovered() { self.cancel() }
@@ -139,7 +135,7 @@ import TaskbarCore
         }
         request = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(nanoseconds:UInt64(delay * 1_000_000_000)) }
-            guard !Task.isCancelled, hovered(), let current = await resolve(), current.identity == window.identity else {
+            guard !Task.isCancelled, hovered(), let current = await resolve() else {
                 if self?.revision == token { self?.cancel() }; return
             }
             // Capture full quality on demand, including hidden/minimized windows.
@@ -154,11 +150,11 @@ import TaskbarCore
             guard !Task.isCancelled, let self, self.revision == token else { return }
             guard hovered(), snapshots.protectionRevision == policyRevision, snapshots.permitted, let image, let final = await resolve(),
                   !Task.isCancelled, self.revision == token, snapshots.protectionRevision == policyRevision,
-                  final.identity == window.identity, final.frame.size == current.frame.size, hovered() else {
+                  final.frame.size == current.frame.size, hovered() else {
                 if self.revision == token { self.cancel() }; return
             }
             let frame = Self.screenFrame(final.frame,primaryHeight:DisplayState.primaryHeight)
-            guard frame.width > 0, frame.height > 0, [frame.minX,frame.minY,frame.width,frame.height].allSatisfy(\.isFinite),
+            guard frame.width > 0, frame.height > 0,
                   NSScreen.screens.contains(where:{ $0.frame.intersects(frame) }) else { self.cancel(); return }
             let panel = NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             panel.title = "Full-size window preview"
@@ -171,7 +167,7 @@ import TaskbarCore
             let view = FullSizePreviewSurface(image:image,label:"Full-size preview of \(final.title.isEmpty ? final.appName : final.title)",frame:NSRect(origin:.zero,size:frame.size))
             self.cacheReleases[panel.windowNumber] = release; transferred = true
             panel.contentView = view; self.panel = panel; self.isPreparing = false; self.request = nil
-            panel.alphaValue = self.reduceMotion() ? 1 : 0
+            panel.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
             panel.orderFrontRegardless()
             self.fade(panel,alpha:1,duration:0.14)
         }
@@ -196,7 +192,7 @@ import TaskbarCore
         }
         if let old = panel {
             fades.removeValue(forKey:old.windowNumber)?.cancel()
-            if animated && old.alphaValue > 0 && !reduceMotion() {
+            if animated && old.alphaValue > 0 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 retiring.append(old)
                 fade(old,alpha:0,duration:fadeDuration) { [weak self] in
                     old.orderOut(nil); self?.cacheReleases.removeValue(forKey:old.windowNumber)?(); self?.retiring.removeAll { $0 === old }

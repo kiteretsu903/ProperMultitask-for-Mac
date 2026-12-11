@@ -10,7 +10,6 @@ struct TaskbarControlGeometry: Equatable {
     let badgeFont: CGFloat
     let edgeIcon: Bool
     let square: Bool
-    let leadingInset: CGFloat
     let badgeRadius: CGFloat
     static func textSize(_ text: String, font: NSFont) -> CGSize {
         (text as NSString).size(withAttributes:[.font:font])
@@ -30,7 +29,6 @@ struct TaskbarControlGeometry: Equatable {
         badgeFont = 11*style.size.textCompensation*scale
         edgeIcon = style.edgeToEdgeAppIcons && !text.isEmpty && !launcher
         square = style.layout.isFloating
-        leadingInset = edgeIcon ? 0.5 : 0
         let showsTitle = !compact && !text.isEmpty
         let iconSize = h*(launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
         let inset = edgeIcon ? 0 : h*0.1
@@ -90,10 +88,10 @@ struct TaskbarControlShape: Shape {
     let geometry: TaskbarControlGeometry
     func path(in rect: CGRect) -> Path {
         if geometry.edgeIcon {
-            return Path(TaskbarCapsuleContour.path(in:rect,reference:rect.height,leadingInset:geometry.leadingInset))
+            return Path(TaskbarCapsuleContour.path(in:rect))
         }
         if geometry.square {
-            let value = ConcentricCapsule.geometry(in:rect,artworkFraction:ConcentricCapsule.paddedArtworkFraction)
+            let value = ConcentricCapsule.geometry(in:rect)
             guard value.padding > 0 else { return Path(value.path) }
             let stroke = value.path.copy(strokingWithWidth:value.padding*2,lineCap:.round,lineJoin:.round,miterLimit:1)
             // A stroked contour has an opposite-winding inner boundary. Joining
@@ -207,10 +205,11 @@ struct TaskbarControlShape: Shape {
     private let foreground: NSHostingView<TaskbarControlForeground>
     var presentation: TaskbarControlPresentation? { state.value }
     override var isFlipped: Bool { true }
-    override init(frame: NSRect) {
-        optics = PassiveTaskbarHost(rootView:TaskbarControlOptics(state:state))
+    init(frame: NSRect, onActivate: @escaping () -> Void) {
+        optics = NSHostingView(rootView:TaskbarControlOptics(state:state))
         foreground = NSHostingView(rootView:TaskbarControlForeground(state:state))
         super.init(frame:frame); clipsToBounds = false; setAccessibilityElement(false)
+        state.activate = onActivate
         for host in [optics as NSView,foreground] { host.clipsToBounds = false }
         optics.sizingOptions = []; foreground.sizingOptions = []
         addSubview(optics); addSubview(foreground)
@@ -228,7 +227,7 @@ struct TaskbarControlShape: Shape {
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
             pressed:button.isHighlighted,hovered:button.hovered)
-        state.activate = { [weak button] in button?.activate() }; state.update(value,animatedWidth:animatedWidth)
+        state.update(value,animatedWidth:animatedWidth)
     }
 
 }
@@ -270,12 +269,11 @@ struct TaskbarControlShape: Shape {
     private let marker: NSHostingView<TaskbarMarkerView>
     var markerView: NSView { marker }
     override init(frame: NSRect) {
-        host = PassiveTaskbarHost(rootView:TaskbarBackdropView(state:state))
+        host = NSHostingView(rootView:TaskbarBackdropView(state:state))
         marker = PassiveTaskbarHost(rootView:TaskbarMarkerView(state:state)); marker.sizingOptions = []
         super.init(frame:frame); setAccessibilityElement(false); host.sizingOptions = []; addSubview(host)
     }
     required init?(coder: NSCoder) { fatalError() }
-    var style: TaskbarStyle { state.style }
     func configure(_ style: TaskbarStyle, size: CGSize) {
         frame.size = size; host.frame = bounds; marker.frame = bounds; appearance = style.appearance
         var transaction = Transaction(); transaction.disablesAnimations = true

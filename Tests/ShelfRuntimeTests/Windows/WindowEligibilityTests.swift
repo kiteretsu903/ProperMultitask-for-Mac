@@ -1,14 +1,9 @@
 import XCTest
-import AppKit
 @testable import MacTaskbar
 @testable import TaskbarCore
 
 final class WindowEligibilityTests: XCTestCase {
     let id = WindowIdentity(pid: 42,launched: 1,windowID: 7)
-    var popup: WindowEligibilityFacts {
-        .init(layer: 101,main: false,modal: false,fullscreen: false,
-              closeAbsent: true,minimizeAbsent: true,zoomAbsent: true,movable: true,resizable: false)
-    }
     func testNewUnknownWaitsForLateServerEvidenceWithoutFlashing() {
         var history = WindowEligibilityHistory()
         XCTAssertFalse(history.includes(history.resolve(.unresolved,identity:id),identity:id,now:0))

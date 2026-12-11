@@ -98,13 +98,12 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
             status = "Ready — Double-tap Right ⌘"; changed?()
             return
         }
-        guard let value, value.valid else { status = "Choose a valid shortcut."; changed?(); return }
+        guard let value else { status = "Choose a valid shortcut."; changed?(); return }
         do { try lease.acquire(value,allowed:allowSystemOverride) }
         catch { status = error.localizedDescription; changed?(); return }
         let context = Unmanaged.passUnretained(self).toOpaque()
         let (result, unregister) = registerHotKey(value,context)
         guard result == noErr else {
-            unregister?()
             stop(); status = "Shortcut unavailable (\(result)). Choose another combination or change the conflicting shortcut."
             changed?(); return
         }
@@ -188,10 +187,4 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
     }
     func pause() { stop(); if !lease.pending { status = "Paused" }; changed?() }
     func pauseForRecording() { recording = true; unregister(); status = "Recording shortcut…"; changed?() }
-    deinit {
-        unregisterHotKey?()
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-        _ = lease.release()
-    }
 }

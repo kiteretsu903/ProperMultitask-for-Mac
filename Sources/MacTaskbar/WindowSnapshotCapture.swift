@@ -94,14 +94,11 @@ final class WindowSnapshotProvider: @unchecked Sendable {
         let size=(row?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation:$0)?.size }
         // Query Spaces only for an anomalous aspect, not on every screenshot.
         guard TransitionImageGuard.hasAbnormalAspect(imageWidth:image.width,imageHeight:image.height,serverSize:size) else { return false }
-        return TransitionImageGuard.rejects(imageWidth:image.width,imageHeight:image.height,serverSize:size,
-            windowSpaces:spaceAPI.spaces(id.windowID),activeSpaces:Set(spaceAPI.activeSpaces().values))
+        return TransitionImageGuard.rejects(windowSpaces:spaceAPI.spaces(id.windowID),activeSpaces:Set(spaceAPI.activeSpaces().values))
     }
     func capture(_ id: WindowIdentity, quality: PreviewCaptureQuality) async -> CGImage? {
-        let pid = id.pid, launched = id.launched, number = id.windowID
-        return await withCheckedContinuation { continuation in
+        await withCheckedContinuation { continuation in
             queue.async { [self] in
-                let id = WindowIdentity(pid:pid,launched:launched,windowID:number)
                 guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let connection, let captureWindows else {
                     continuation.resume(returning:nil); return
                 }
@@ -136,15 +133,12 @@ final class WindowSnapshotProvider: @unchecked Sendable {
 /// aspect before quality resampling; missing Space evidence never proves clipping.
 enum TransitionImageGuard {
     static func hasAbnormalAspect(imageWidth: Int, imageHeight: Int, serverSize: CGSize?) -> Bool {
-        guard imageWidth > 0, imageHeight > 0, let size=serverSize,
-              size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return false }
+        guard let size = serverSize, size.width > 0, size.height > 0 else { return false }
         let imageAspect=Double(imageWidth)/Double(imageHeight), serverAspect=Double(size.width/size.height)
         return abs(imageAspect-serverAspect)/serverAspect > 0.02
     }
-    static func rejects(imageWidth: Int, imageHeight: Int, serverSize: CGSize?,
-                        windowSpaces: [UInt64]?, activeSpaces: Set<UInt64>) -> Bool {
-        guard hasAbnormalAspect(imageWidth:imageWidth,imageHeight:imageHeight,serverSize:serverSize),
-              let spaces=windowSpaces, !spaces.isEmpty, !activeSpaces.isEmpty else { return false }
+    static func rejects(windowSpaces: [UInt64]?, activeSpaces: Set<UInt64>) -> Bool {
+        guard let spaces = windowSpaces, !spaces.isEmpty, !activeSpaces.isEmpty else { return false }
         return Set(spaces).isDisjoint(with:activeSpaces)
     }
 }

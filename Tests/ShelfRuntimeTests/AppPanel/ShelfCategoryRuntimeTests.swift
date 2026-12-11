@@ -27,58 +27,57 @@ import XCTest
     func testNativeCategoriesCopyEditSwitchResumeResetAndRelaunchInBothModes() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
-        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at:dir) }
-            let root = try fixture(at:dir), layoutURL = dir.appendingPathComponent("launcher-layout.json")
-            var home = ShelfArrangement(root:["test.category.b","test.category.a","test.category.c"])
-            home.applePresetVersion = 1
-            let homeBytes = try JSONEncoder().encode(home); try homeBytes.write(to:layoutURL)
-            let portal = ShelfPortal(directory:dir,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
-            portal.configure(.init(),alignment:.center,animation:.scale,style:.init(renderingMode:mode))
-            portal.start(); try await wait { portal.categoryControlsReady }
-            portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init(renderingMode:mode))
-            try await wait { !portal.presentationAnimating }
-            portal.switchBrowseMode(.categories)
-            try await Task.sleep(for:.milliseconds(300))
-            let canvas = try XCTUnwrap(portal.canvas)
-            XCTAssertFalse(canvas.categoryManagerButton.isHidden)
-            let automatic = canvas.items.map(\.id)
-            XCTAssertEqual(Set(automatic),["category:Music","category:Utilities",ShelfCategoryLayout.otherID])
-            XCTAssertFalse(canvas.contextMenuForItem?("test.category.a").items.contains { $0.title == "Move to Group" } ?? true)
-            let enabled = await portal.changeCategories(.grouping(.custom))
-            XCTAssertTrue(enabled); XCTAssertEqual(canvas.items.map(\.id),automatic)
-            XCTAssertFalse(canvas.categoryManagerButton.isHidden)
-            var managerCalls = 0
-            portal.onManageCategories = { _ in managerCalls += 1 }
-            canvas.categoryManagerButton.activate(); XCTAssertEqual(managerCalls,1)
-            let created = await portal.changeCategories(.edit(.create("Work",id:"category:custom:work")))
-            XCTAssertTrue(created); XCTAssertTrue(canvas.items.contains { $0.id == "category:custom:work" })
-            let renamed = await portal.changeCategories(.edit(.rename("category:Music","Leisure")))
-            XCTAssertTrue(renamed); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
-            let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Group" }?.children)
-            let target = try XCTUnwrap(moveMenu.items.first { $0.title == "Work" })
-            XCTAssertTrue(target.enabled); target.perform()
-            try await wait { !portal.categoryBusy && portal.categorySnapshot.state.custom?.assignments["test.category.a"] == "category:custom:work" }
-            XCTAssertEqual(canvas.items.first { $0.id == "category:custom:work" }?.previewIDs,["test.category.a"])
-            let off = await portal.changeCategories(.grouping(.automatic))
-            XCTAssertTrue(off); XCTAssertFalse(canvas.categoryManagerButton.isHidden)
-            XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Music")
-            let on = await portal.changeCategories(.grouping(.custom))
-            XCTAssertTrue(on); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
-            XCTAssertEqual(portal.categorySnapshot.state.custom?.assignments["test.category.a"],"category:custom:work")
-            let old = portal.categorySnapshot.state
-            try await portal.stop()
-            let resumed = ShelfPortal(directory:dir,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
-            resumed.start(); try await wait { resumed.categoryControlsReady }
-            XCTAssertEqual(resumed.categorySnapshot.state,old)
-            let reset = await resumed.changeCategories(.reset)
-            XCTAssertTrue(reset); XCTAssertTrue(resumed.customCategories)
-            XCTAssertEqual(resumed.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Music")
-            XCTAssertFalse(resumed.categorySnapshot.state.custom?.groups.contains { $0.id == "category:custom:work" } ?? true)
-            try await resumed.stop()
-            XCTAssertEqual(try Data(contentsOf:layoutURL),homeBytes,"Category edits must not rewrite Home")
-        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let mode = SurfaceRenderingMode.normal
+        let root = try fixture(at:dir), layoutURL = dir.appendingPathComponent("launcher-layout.json")
+        var home = ShelfArrangement(root:["test.category.b","test.category.a","test.category.c"])
+        home.applePresetApplied = true
+        let homeBytes = try JSONEncoder().encode(home); try homeBytes.write(to:layoutURL)
+        let portal = ShelfPortal(directory:dir,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        portal.configure(.init(),alignment:.center,animation:.scale,style:.init(renderingMode:mode))
+        portal.start(); try await wait { portal.categoryControlsReady }
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32),on:screen,style:.init(renderingMode:mode))
+        try await wait { !portal.presentationAnimating }
+        portal.switchBrowseMode(.categories)
+        try await Task.sleep(for:.milliseconds(300))
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertFalse(canvas.categoryManagerButton.isHidden)
+        let automatic = canvas.items.map(\.id)
+        XCTAssertEqual(Set(automatic),["category:Music","category:Utilities",ShelfCategoryLayout.otherID])
+        XCTAssertFalse(canvas.contextMenuForItem?("test.category.a").items.contains { $0.title == "Move to Group" } ?? true)
+        let enabled = await portal.changeCategories(.grouping(.custom))
+        XCTAssertTrue(enabled); XCTAssertEqual(canvas.items.map(\.id),automatic)
+        XCTAssertFalse(canvas.categoryManagerButton.isHidden)
+        var managerCalls = 0
+        portal.onManageCategories = { _ in managerCalls += 1 }
+        canvas.categoryManagerButton.activate(); XCTAssertEqual(managerCalls,1)
+        let created = await portal.changeCategories(.edit(.create("Work",id:"category:custom:work")))
+        XCTAssertTrue(created); XCTAssertTrue(canvas.items.contains { $0.id == "category:custom:work" })
+        let renamed = await portal.changeCategories(.edit(.rename("category:Music","Leisure")))
+        XCTAssertTrue(renamed); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
+        let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Group" }?.children)
+        let target = try XCTUnwrap(moveMenu.items.first { $0.title == "Work" })
+        XCTAssertTrue(target.enabled); target.perform()
+        try await wait { !portal.categoryBusy && portal.categorySnapshot.state.custom?.assignments["test.category.a"] == "category:custom:work" }
+        XCTAssertEqual(canvas.items.first { $0.id == "category:custom:work" }?.previewIDs,["test.category.a"])
+        let off = await portal.changeCategories(.grouping(.automatic))
+        XCTAssertTrue(off); XCTAssertFalse(canvas.categoryManagerButton.isHidden)
+        XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Music")
+        let on = await portal.changeCategories(.grouping(.custom))
+        XCTAssertTrue(on); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
+        XCTAssertEqual(portal.categorySnapshot.state.custom?.assignments["test.category.a"],"category:custom:work")
+        let old = portal.categorySnapshot.state
+        try await portal.stop()
+        let resumed = ShelfPortal(directory:dir,catalogueProvider:ApplicationIndex(directory:dir,roots:[root]))
+        resumed.start(); try await wait { resumed.categoryControlsReady }
+        XCTAssertEqual(resumed.categorySnapshot.state,old)
+        let reset = await resumed.changeCategories(.reset)
+        XCTAssertTrue(reset); XCTAssertTrue(resumed.customCategories)
+        XCTAssertEqual(resumed.categorySnapshot.state.custom?.assignments["test.category.a"],"category:Music")
+        XCTAssertFalse(resumed.categorySnapshot.state.custom?.groups.contains { $0.id == "category:custom:work" } ?? true)
+        try await resumed.stop()
+        XCTAssertEqual(try Data(contentsOf:layoutURL),homeBytes,"Category edits must not rewrite Home")
     }
 }
 

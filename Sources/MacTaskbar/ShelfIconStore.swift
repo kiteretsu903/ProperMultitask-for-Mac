@@ -27,7 +27,7 @@ struct ShelfIconStore: Sendable {
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url),
                   let key = try? JSONDecoder().decode(ArtworkQueue.Key.self,from: data),
-                  !ids.contains(key.id), url.lastPathComponent == file(key.id,extension: "json").lastPathComponent else { continue }
+                  !ids.contains(key.id) else { continue }
             try? FileManager.default.removeItem(at: file(key.id,extension: "png"))
             try? FileManager.default.removeItem(at: url)
         }

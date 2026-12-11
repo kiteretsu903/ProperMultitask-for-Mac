@@ -20,10 +20,8 @@ private final class SurfaceContentView: NSView {
         var samplingOutset:CGFloat = 0
         var masksOutlineExternally = false
         func glassCornerRadius(for size: CGSize) -> CGFloat {
-            if masksOutlineExternally { return 0 }
-            if let folderReference { return TemplateCapsule.continuousCornerRadius(for: size, reference: folderReference) }
-            let side = min(max(0,size.width),max(0,size.height))
-            return min(side/2,max(0,radius))
+            let side = min(size.width,size.height)
+            return min(side/2,radius)
         }
         var outline:Path {
             let rect = CGRect(origin:.zero,size:size)
@@ -102,8 +100,7 @@ private struct MaterialSurfaceOutline: Shape {
     var masksOutlineExternally = false { didSet { update() } }
     var usesLiquidGlass:Bool { renderingMode.resolved == .liquidGlass }
     private(set) var backdropVisible = true
-    private var storedTint = NSColor.clear
-    var tintColor:NSColor { get { storedTint } set { setTint(newValue) } }
+    var tintColor:NSColor = .clear { didSet { update() } }
     var genieOpticalOutline:CGPath { state.value.outline.cgPath }
     override init(frame:NSRect) {
         host = ShelfPassiveTileHost(rootView:MaterialSurfaceContent(state:state))
@@ -129,15 +126,10 @@ private struct MaterialSurfaceOutline: Shape {
         let hidden = host.isHidden; host.isHidden = true
         return { [weak self] in self?.host.isHidden = hidden }
     }
-    func setTint(_ color:NSColor) {
-        let rgb = color.usingColorSpace(.sRGB) ?? .clear
-        func bounded(_ value:CGFloat) -> CGFloat { value.isFinite ? min(1,max(0,value)) : 0 }
-        storedTint = NSColor(srgbRed:bounded(rgb.redComponent),green:bounded(rgb.greenComponent),blue:bounded(rgb.blueComponent),alpha:bounded(rgb.alphaComponent))
-        update()
-    }
     private func update() {
+        let tint = tintColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
         let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderReference:folderCornerReference,
-            glass:usesLiquidGlass,calibrated:calibratedGlass,tint:tintColor,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:max(0,backdropSamplingOutset),masksOutlineExternally:masksOutlineExternally)
+            glass:usesLiquidGlass,calibrated:calibratedGlass,tint:tint,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:backdropSamplingOutset,masksOutlineExternally:masksOutlineExternally)
         ink.isHidden = value.tint.alphaComponent == 0 && (value.masksOutlineExternally || value.border == nil || value.borderWidth <= 0)
         guard state.value != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true

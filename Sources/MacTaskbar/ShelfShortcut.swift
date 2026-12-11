@@ -60,12 +60,23 @@ extension Settings {
     @MainActor var shelfShortcut: ShelfShortcut? {
         get {
             guard let data = defaults.data(forKey:"shelfShortcut") else { return .defaultBinding }
-            guard let value = try? JSONDecoder().decode(ShelfShortcut.self,from:data), value.valid else { return nil }
-            return value
+            do {
+                let value = try JSONDecoder().decode(ShelfShortcut.self,from:data)
+                guard value.valid else {
+                    NSLog("Invalid shelfShortcut stored in UserDefaults")
+                    return nil
+                }
+                return value
+            } catch {
+                NSLog("Failed to decode shelfShortcut from UserDefaults: %@", error.localizedDescription)
+                return nil
+            }
         }
         set {
-            if let newValue { guard newValue.valid, let data = try? JSONEncoder().encode(newValue) else { return }; defaults.set(data,forKey:"shelfShortcut") }
-            else { defaults.removeObject(forKey:"shelfShortcut") }
+            if let newValue {
+                precondition(newValue.valid)
+                defaults.set(try! JSONEncoder().encode(newValue),forKey:"shelfShortcut")
+            } else { defaults.removeObject(forKey:"shelfShortcut") }
             changed?()
         }
     }

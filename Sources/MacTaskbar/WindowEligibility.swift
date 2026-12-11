@@ -12,7 +12,6 @@ struct WindowEligibilityFacts {
     var closeAbsent: Bool?
     var minimizeAbsent: Bool?
     var zoomAbsent: Bool?
-    var movable: Bool?
     var resizable: Bool?
     var parent: WindowIdentity?
     var initialObservation = false
@@ -38,10 +37,8 @@ enum WindowEligibilityDecision: Equatable {
 }
 
 enum WindowEligibility {
-    static let version = 1
     static func resolve(_ f: WindowEligibilityFacts, identity: WindowIdentity) -> WindowEligibilityDecision {
-        if let parent = f.parent, parent.pid == identity.pid, parent.launched == identity.launched,
-           parent.windowID != identity.windowID { return .attached(parent) }
+        if let parent = f.parent { return .attached(parent) }
         if f.fullscreen == true || f.main == true || f.modal == true { return .independent }
         guard let layer = f.layer else { return .unresolved }
         if layer <= Int(CGWindowLevelForKey(.normalWindow)) {
@@ -88,20 +85,17 @@ extension WindowEligibilityFacts {
         f.closeAbsent = AX.absent(window,kAXCloseButtonAttribute)
         f.minimizeAbsent = AX.absent(window,kAXMinimizeButtonAttribute)
         f.zoomAbsent = AX.absent(window,kAXZoomButtonAttribute)
-        func settable(_ key: String) -> Bool? {
-            var value = DarwinBoolean(false)
-            let error = AXUIElementIsAttributeSettable(window,key as CFString,&value)
-            return error == .success ? value.boolValue : nil
+        var resizableValue = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(window,kAXSizeAttribute as CFString,&resizableValue) == .success {
+            f.resizable = resizableValue.boolValue
         }
-        f.movable = settable(kAXPositionAttribute)
-        f.resizable = settable(kAXSizeAttribute)
         return f
     }
     var diagnostic: [String:Any] {
-        ["ruleVersion":WindowEligibility.version,"initialObservation":initialObservation,"main":main as Any? ?? NSNull(),
+        ["initialObservation":initialObservation,"main":main as Any? ?? NSNull(),
          "modal":modal as Any? ?? NSNull(),"fullscreen":fullscreen as Any? ?? NSNull(),
          "closeAbsent":closeAbsent as Any? ?? NSNull(),"minimizeAbsent":minimizeAbsent as Any? ?? NSNull(),
-         "zoomAbsent":zoomAbsent as Any? ?? NSNull(),"movable":movable as Any? ?? NSNull(),
+         "zoomAbsent":zoomAbsent as Any? ?? NSNull(),
          "resizable":resizable as Any? ?? NSNull(),"parent":parent?.token as Any? ?? NSNull()]
     }
 }

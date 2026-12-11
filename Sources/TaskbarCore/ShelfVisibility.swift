@@ -14,7 +14,7 @@ extension ShelfArrangement {
         let visible = visibleItems(in:folder,hiding:hidden), canonical = items(in:folder)
         let index = max(0,visibleIndex)
         if index < visible.count {
-            return canonical.firstIndex(of:visible[index]) ?? canonical.count
+            return canonical.firstIndex(of:visible[index])!
         }
         return canonical.count
     }

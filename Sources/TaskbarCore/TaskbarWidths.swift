@@ -22,14 +22,10 @@ public struct TaskbarWidthCache {
         entries.values.filter { $0.pendingTitle != nil }.map { $0.pendingSince+Self.settlingDelay }.min()
     }
     public mutating func width(identity: String, title: String, measured: @autoclosure () -> CGFloat, stable: Bool, now: TimeInterval) -> CGFloat {
-        func measurement() -> CGFloat {
-            let value = measured()
-            return value.isFinite ? max(1,value) : 164
-        }
         guard var entry = entries[identity] else {
-            let measured = measurement()
-            entries[identity] = Entry(title:title,width:measured)
-            return measured
+            let value = measured()
+            entries[identity] = Entry(title: title, width: value)
+            return value
         }
         if stable { return entry.width }
         if title == entry.title {
@@ -37,7 +33,7 @@ public struct TaskbarWidthCache {
         } else if entry.pendingTitle != title {
             entry.pendingTitle = title; entry.pendingSince = now
         } else if now >= entry.pendingSince+Self.settlingDelay {
-            entry.title = title; entry.width = measurement(); entry.pendingTitle = nil
+            entry.title = title; entry.width = measured(); entry.pendingTitle = nil
         }
         entries[identity] = entry
         return entry.width

@@ -36,7 +36,7 @@ import CGSPrivate
     }
     private var clockProgress: Double {
         guard let started else { return startProgress }
-        let t = min(1,max(0,(CACurrentMediaTime()-started)/max(0.001,span)))
+        let t = min(1,max(0,(CACurrentMediaTime()-started)/span))
         return startProgress+(endProgress-startProgress)*t
     }
     public func cancel() {
@@ -114,7 +114,7 @@ import CGSPrivate
         }
         let sampleTime = max(lastTargetTimestamp,target)
         lastTargetTimestamp = sampleTime
-        let elapsed = max(0,sampleTime-started!), ended = elapsed >= span
+        let elapsed = sampleTime-started!, ended = elapsed >= span
         // A slow optical commit can cross the deadline. Submit its exact end
         // on the next callback rather than doing two full poses in this one.
         let p = ended ? endProgress : startProgress+(endProgress-startProgress)*elapsed/span
@@ -131,14 +131,14 @@ import CGSPrivate
             if let liveShadowLayer { _ = GWMApplyLayerMesh(liveShadowLayer,nil) }
             CATransaction.commit()
         }
-        guard generation == token else { return }
         let finished = completion; completion = nil; finished?()
     }
     private func submit(from: Double, to: Double, duration: TimeInterval, screen: NSScreen?, completion: @escaping () -> Void) -> Bool {
         guard let layer, let trajectory else { return false }
         if liveMaterial != nil { return submitLive(from:from,to:to,duration:duration,screen:screen,completion:completion) }
+        let duration = max(0.001,duration)
         let prepare = CACurrentMediaTime()
-        let count = max(2,Int(ceil(max(0.001,duration)*240))+1)
+        let count = max(2,Int(ceil(duration*240))+1)
         var values: [AnyObject] = [], paths: [CGPath] = [], times: [NSNumber] = []
         values.reserveCapacity(count); paths.reserveCapacity(count); times.reserveCapacity(count)
         for i in 0..<count {
@@ -157,7 +157,7 @@ import CGSPrivate
         guard GWMApplyLayerMesh(layer,values.first!) else { CATransaction.commit(); cancel(); return false }
         if let first = paths.first { mask?.path = first }
         CATransaction.commit()
-        self.completion = completion; startProgress = from; endProgress = to; span = max(0.001,duration)
+        self.completion = completion; startProgress = from; endProgress = to; span = duration
         started = nil; isAnimating = true; requested = CACurrentMediaTime(); firstCallbackDelay = 0
         keyframeCount = count; preparationDuration = requested-prepare
         let playback: () -> Void = { [weak self, weak layer] in

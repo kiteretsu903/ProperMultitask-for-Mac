@@ -9,7 +9,6 @@ import Foundation
     private var lastSaved: Value?
     private var drainWaiters: [CheckedContinuation<Void,Never>] = []
     var onFailure: ((Error) -> Void)?
-    var pendingCount: Int { pending == nil ? 0 : 1 }
 
     init(label: String, write: @escaping (Value) throws -> Void) {
         queue = DispatchQueue(label: label,qos: .utility)

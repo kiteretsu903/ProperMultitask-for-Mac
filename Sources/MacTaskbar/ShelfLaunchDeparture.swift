@@ -5,7 +5,6 @@ import CoreImage
 @MainActor final class ShelfLaunchDeparture {
     static let duration: TimeInterval = 0.32 / 1.2
     static let animationKey = "shelf-launch-depth"
-    static let planeKey = "shelf-launch-plane"
     static let blurPath = "filters.shelfLaunchDefocus.inputRadius"
     private let canvas: ShelfCanvas
     private weak var window: NSWindow?
@@ -27,12 +26,12 @@ import CoreImage
     }
     private var saved: [SavedLayer] = []
 
-    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, elapsed: TimeInterval = 0, motionView: ShelfGlassDepartureSurface? = nil, nativeBackdrop: NSView? = nil, completion: @escaping () -> Void) {
+    init(canvas: ShelfCanvas, reduced: Bool, speed: Double = 1, lead: TimeInterval = 0, motionView: ShelfGlassDepartureSurface? = nil, nativeBackdrop: NSView? = nil, completion: @escaping () -> Void) {
         self.canvas = canvas; window = canvas.window; hadShadow = canvas.window?.hasShadow ?? false
         let plane: NSView = motionView?.foreground ?? canvas
-        guard let surface = plane.layer else { completion(); return }
+        let surface = plane.layer!
         let rate = max(1,speed)
-        let totalDuration = max(0.05,(reduced ? 0.10 : Self.duration) / rate-elapsed)
+        let totalDuration = max(0.05,(reduced ? 0.10 : Self.duration) / rate)
         let prelude = min(lead,totalDuration*0.3)
         let duration = totalDuration-prelude
         headerLead = prelude
@@ -202,7 +201,6 @@ import CoreImage
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for state in saved.reversed() {
             state.layer.removeAnimation(forKey:Self.animationKey)
-            state.layer.removeAnimation(forKey:Self.planeKey)
             state.layer.transform = state.transform; state.layer.anchorPoint = state.anchor
             state.layer.position = state.position; state.layer.opacity = state.opacity
             state.layer.borderColor = state.borderColor; state.layer.backgroundColor = state.backgroundColor

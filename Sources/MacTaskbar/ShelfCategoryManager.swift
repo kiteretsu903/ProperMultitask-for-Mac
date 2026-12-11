@@ -8,7 +8,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     let applications: [String]
 }
 
-@MainActor final class ShelfCategoryManagerDrag: ObservableObject {
+@MainActor final class ShelfCategoryManagerDrag {
     static let type = "app.mactaskbar.category-apps"
     static let contentType = UTType(exportedAs:type,conformingTo:.data)
     private var active: ShelfCategoryManagerDragPayload?
@@ -17,16 +17,9 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     var hasActiveSession: Bool { active != nil && !pending }
     func data(_ applications: [String]) -> Data? {
         guard !pending else { return nil }
-        active = .init(nonce:UUID(),applications:applications)
-        return active.flatMap { try? JSONEncoder().encode($0) }
-    }
-    func provider(_ applications: [String]) -> NSItemProvider {
-        guard let data = data(applications) else { return NSItemProvider() }
-        let provider = NSItemProvider()
-        provider.registerDataRepresentation(forTypeIdentifier:Self.type,visibility:.ownProcess) { completion in
-            completion(data,nil); return nil
-        }
-        return provider
+        let payload = ShelfCategoryManagerDragPayload(nonce:UUID(),applications:applications)
+        active = payload
+        return try! JSONEncoder().encode(payload)
     }
     func finishSession() { active = nil }
     func clear() { generation &+= 1; active = nil; pending = false }
@@ -90,7 +83,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         window.makeKeyAndOrderFront(nil)
     }
     func close() {
-        guard model.controller?.shelf.categoryBusy != true else { return }
+        guard !model.controller.shelf.categoryBusy else { return }
         drag.clear()
         window.sheetParent?.endSheet(window); window.orderOut(nil)
     }
@@ -100,7 +93,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
 @MainActor struct ShelfCategoryManagerView: View {
     @ObservedObject var model: SettingsPanelModel
     @ObservedObject var selection: ShelfCategoryManagerSelection
-    @ObservedObject var drag: ShelfCategoryManagerDrag
+    let drag: ShelfCategoryManagerDrag
     let close: () -> Void
     @State private var selectedApps = Set<String>()
     @State private var hoveredGroup: String?
@@ -109,12 +102,40 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     @State private var name = ""
     @State private var pendingDeletion: ShelfCategoryGroup?
     @FocusState private var editingName: Bool
-    private var group: ShelfCategoryGroup? { model.categoryGroups.first { $0.id == selection.group } }
     private var allApps: Bool { selection.group == ShelfCategoryManagerSelection.allAppsID }
     private var hiddenApps: Bool { selection.group == ShelfCategoryManagerSelection.hiddenAppsID }
     private func filtered(_ apps: [ShelfApplication]) -> [ShelfApplication] {
         let value = query.trimmingCharacters(in:.whitespacesAndNewlines)
         return value.isEmpty ? apps : apps.filter { $0.name.localizedStandardContains(value) }
+    }
+    @ViewBuilder private func groupRow(_ item: ShelfCategoryGroup, data: ShelfCategoryManagerData) -> some View {
+        let members = data.members[item.id] ?? []
+        let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
+        let countText = visible == members.count ? "\(visible)" : "\(visible)/\(members.count)"
+        let highlighted = hoveredGroup == item.id
+        ShelfCategoryGroupTarget(
+            name:item.name,
+            count:countText,
+            identifier:"category-group-"+item.id,
+            available:model.customCategories && model.categoryControlsReady,
+            enabled:model.categoryControlsReady,
+            drag:drag,
+            receive:{ providers in
+                drag.accept(providers,to:item.id,model:model) { selectedApps.removeAll() }
+            },
+            hover:{ value in
+                if value { hoveredGroup = item.id }
+                else if hoveredGroup == item.id { hoveredGroup = nil }
+            }
+        )
+        .frame(maxWidth:.infinity).frame(height:24)
+        .background {
+            RoundedRectangle(cornerRadius:9,style:.continuous)
+                .fill(Color.accentColor.opacity(highlighted ? 0.13 : 0))
+                .overlay(RoundedRectangle(cornerRadius:9,style:.continuous).strokeBorder(Color.accentColor.opacity(highlighted ? 0.65 : 0),lineWidth:1))
+                .padding(.horizontal,-8).padding(.vertical,-5)
+        }
+        .tag(item.id)
     }
     var body: some View {
         let data = model.categoryManagerData
@@ -140,25 +161,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                         }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
                         Section("Groups") {
                             ForEach(data.layout.groups) { item in
-                                let members = data.members[item.id] ?? []
-                                let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
-                                ShelfCategoryGroupTarget(name:item.name,count:visible == members.count ? "\(visible)" : "\(visible)/\(members.count)",
-                                    identifier:"category-group-"+item.id,available:model.customCategories && model.categoryControlsReady,
-                                    enabled:model.categoryControlsReady,
-                                    drag:drag,receive:{ providers in
-                                        drag.accept(providers,to:item.id,model:model) { selectedApps.removeAll() }
-                                    },hover:{ value in
-                                        if value { hoveredGroup = item.id }
-                                        else if hoveredGroup == item.id { hoveredGroup = nil }
-                                    })
-                                    .frame(maxWidth:.infinity).frame(height:24)
-                                    .background {
-                                        RoundedRectangle(cornerRadius:9,style:.continuous)
-                                            .fill(Color.accentColor.opacity(hoveredGroup == item.id ? 0.13 : 0))
-                                            .overlay(RoundedRectangle(cornerRadius:9,style:.continuous).strokeBorder(Color.accentColor.opacity(hoveredGroup == item.id ? 0.65 : 0),lineWidth:1))
-                                            .padding(.horizontal,-8).padding(.vertical,-5)
-                                    }
-                                    .tag(item.id)
+                                groupRow(item,data:data)
                             }
                         }
                     }.listStyle(.sidebar).accessibilityLabel("Application scopes")
@@ -274,7 +277,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                 }
                 Spacer()
                 Button("Done",action:close).keyboardShortcut(.cancelAction)
-                    .disabled(model.controller?.shelf.categoryBusy == true).accessibilityIdentifier("category-manager-done")
+                    .disabled(model.controller.shelf.categoryBusy).accessibilityIdentifier("category-manager-done")
             }.padding(12)
         }.frame(minWidth:680,minHeight:420)
             .onDisappear { drag.clear(); hoveredGroup = nil }

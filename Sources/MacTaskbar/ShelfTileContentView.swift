@@ -41,9 +41,9 @@ struct ShelfPreview: Identifiable {
         var result = (0..<count).map { index -> ShelfPreview in
             let direct = item.size == .small || index < item.directPreviewCount
             let rect = direct ? geometry.previewFrame(index) : geometry.entrancePreviewFrame(index-item.directPreviewCount)
-            return .init(id:item.previewIDs.indices.contains(index) ? item.previewIDs[index] : "slot:\(index)",image:item.artwork[index],
+            return .init(id:item.previewIDs[index],image:item.artwork[index],
                          frame:rect.insetBy(dx:-rect.width*ShelfIconGeometry.outsetFraction,dy:-rect.height*ShelfIconGeometry.outsetFraction),
-                         target:!direct || item.size == .small ? item.id : item.previewIDs.indices.contains(index) ? item.previewIDs[index] : item.id)
+                         target:!direct || item.size == .small ? item.id : item.previewIDs[index])
         }
         if item.size != .small && !item.category && item.artwork.count <= item.size.previewCapacity-1 {
             let rect = geometry.previewFrame(item.size.previewCapacity-1)

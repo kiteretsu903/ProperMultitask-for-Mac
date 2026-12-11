@@ -9,9 +9,7 @@ struct ShelfPinchReleaseMotion: Equatable, Sendable {
     let braking: Double
 
     var crossingSpeed: Double {
-        guard velocity.isFinite, confidence.isFinite, braking.isFinite else { return 0 }
-        return ShelfGesturePlayback.maximumTrackingRate * tanh(max(0,velocity)/16)
-            * min(1,max(0,confidence)) * min(1,max(0,braking))
+        ShelfGesturePlayback.maximumTrackingRate * tanh(velocity/16) * confidence * braking
     }
 }
 
@@ -20,8 +18,7 @@ struct ShelfPinchMotionHistory {
     private var samples: [Sample] = []
 
     mutating func observe(position: Double, time: Double) {
-        guard position.isFinite, time.isFinite,
-              samples.last.map({ time > $0.time }) ?? true else { return }
+        guard samples.last.map({ time > $0.time }) ?? true else { return }
         samples.append(.init(position:position,time:time))
         samples.removeAll { time-$0.time > 0.12 }
         if samples.count > 24 { samples.removeFirst(samples.count-24) }

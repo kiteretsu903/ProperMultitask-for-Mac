@@ -29,16 +29,7 @@ id GWMCreateLayerMesh(const CGPoint *from,const CGPoint *to,NSUInteger columns,N
         id mutable=[mesh mutableCopy];
         if ([mutable respondsToSelector:NSSelectorFromString(@"setSubdivisionSteps:")]) {
             [mutable setValue:@0 forKey:@"subdivisionSteps"];
-            id flat=[mutable copy];
-#if !__has_feature(objc_arc)
-            [mutable release];mesh=[flat autorelease];
-#else
-            mesh=flat;
-#endif
-        } else {
-#if !__has_feature(objc_arc)
-            [mutable release];
-#endif
+            mesh=[mutable copy];
         }
     } @catch(NSException *exception) { mesh=nil; }
     free(vertices);free(faces);return mesh;
@@ -53,9 +44,7 @@ BOOL GWMAnimateLayerMesh(CALayer *layer,NSArray *values,NSArray<NSNumber *> *tim
         motion.values=values;motion.keyTimes=times;motion.duration=duration;
         motion.calculationMode=kCAAnimationLinear;
         motion.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-        if (@available(macOS 12.0, *)) {
-            motion.preferredFrameRateRange=CAFrameRateRangeMake(80.0f,120.0f,120.0f);
-        }
+        motion.preferredFrameRateRange=CAFrameRateRangeMake(80.0f,120.0f,120.0f);
         [layer addAnimation:motion forKey:key];return YES;
     } @catch(NSException *exception) { return NO; }
 }

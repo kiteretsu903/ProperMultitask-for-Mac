@@ -98,5 +98,10 @@ Live Glass callback completion now chooses its pose from one timestamp before op
 ## ProMotion cadence and mid-flight outline streamlining (December 2026)
 
 - `GWMLayerMesh.m` and `GenieLayerEffect.swift` request an 80-120 Hz `CAFrameRateRange` (`preferred: 120`) on both the live `CADisplayLink` and prepared `CAKeyframeAnimation` tracks (`arm` and `mask`).
+
+## Target and dead-code cleanup (December 2026)
+
+- Removed legacy pre-macOS 14 `@available` guards and non-ARC `#if` branches in `GWMLayerMesh.m` (package requires macOS 14+ with ARC).
+- Removed the unused 2-argument `nativeMaterialOutline` overload in `GenieLayerTrajectory.swift`, and cleaned redundant guards across `GenieAnimationClock.swift`, `GenieLayerEffect.swift`, and `GenieEffect.swift`.
 - `GenieLayerEffect.stepLive` clamps the live clock monotonically (`max(lastTargetTimestamp, max(now, link.targetTimestamp))`) while preserving the single-pose terminal yield.
 - `GenieLayerTrajectory.nativeMaterialOutline(_:at:mesh:)` retains the `pixel / 8` mid-flight flatness tolerance and exact resting contour at `progress == 0`, while avoiding heap-allocated `[CGFloat]`/`[CGPoint]` buffers during path segment subdivision. See the [120Hz optimization record](../../docs/raw/2026-12-04-genie-120hz-optimization.md).

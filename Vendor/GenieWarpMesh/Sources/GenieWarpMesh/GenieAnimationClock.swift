@@ -16,7 +16,6 @@ struct GenieAnimationClock {
     }
 
     mutating func advance(to presentationTime: TimeInterval, duration: TimeInterval) -> Double {
-        guard presentationTime.isFinite else { return rawTime }
         let origin = anchorTime ?? presentationTime
         anchorTime = origin
         let timestamp = max(presentationTime,lastPresentationTime ?? presentationTime)
@@ -48,7 +47,6 @@ public struct GenieAnimationDiagnostics {
     public private(set) var lateSubmissions = 0
     private var lastTarget: TimeInterval?
     mutating func recordTarget(_ target: TimeInterval) {
-        guard target.isFinite, target > 0 else { return }
         if let previous = lastTarget {
             if target <= previous { repeatedTargets += 1 }
             else { maxTargetGap = max(maxTargetGap,target-previous) }
@@ -56,7 +54,7 @@ public struct GenieAnimationDiagnostics {
         lastTarget = target
     }
     mutating func recordSubmission(start: TimeInterval,end: TimeInterval) {
-        guard start.isFinite, end.isFinite, end >= start else { return }
+        guard end >= start else { return }
         maxWarpSubmission = max(maxWarpSubmission,end-start)
         if let lastTarget, end > lastTarget { lateSubmissions += 1 }
     }

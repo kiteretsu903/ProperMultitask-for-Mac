@@ -33,8 +33,12 @@ import TaskbarCore
             "accessibility":AXIsProcessTrusted(),"screenRecording":CGPreflightScreenCaptureAccess(),
             "physicalDisplayCount":controller.displays.count,"timestamp":ISO8601DateFormatter().string(from: Date()),
             "fixturePID":fixturePID ?? 0]
-        if let data = try? JSONSerialization.data(withJSONObject: result,options: [.prettyPrinted,.sortedKeys]) {
-            try? data.write(to: folder.appendingPathComponent("e2e-results.json"),options: .atomic)
+        let url = folder.appendingPathComponent("e2e-results.json")
+        do {
+            let data = try JSONSerialization.data(withJSONObject: result,options: [.prettyPrinted,.sortedKeys])
+            try data.write(to: url,options: .atomic)
+        } catch {
+            NSLog("E2ERunner.report failed for %@: %@", url.path, error.localizedDescription)
         }
     }
 }

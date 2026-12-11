@@ -9,9 +9,24 @@ struct ShelfBrowsePreferences: Codable {
     var categoryPlacement: ShelfCategoryGridPlacement?
     init() {}
     static func load(from url: URL) -> Self {
-        guard let data = try? Data(contentsOf:url), var value = try? JSONDecoder().decode(Self.self,from:data) else { return .init() }
-        if value.categorySize == .small || value.categorySize == .twentySeven { value.categorySize = .nine }
-        return value
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .init() }
+        catch {
+            NSLog("Failed to read %@: %@", url.path, error.localizedDescription)
+            return .init()
+        }
+        do {
+            let value = try JSONDecoder().decode(Self.self, from: data)
+            guard value.categorySize != .small, value.categorySize != .twentySeven else {
+                NSLog("Invalid categorySize %@ in %@; using defaults", String(describing: value.categorySize), url.path)
+                return .init()
+            }
+            return value
+        } catch {
+            NSLog("Failed to decode %@: %@", url.path, error.localizedDescription)
+            return .init()
+        }
     }
 }
 enum ShelfTilePresentation { case grid, list, letterHeader, letterChoice }

@@ -145,8 +145,7 @@ actor ApplicationIndex {
     struct Key: Hashable, Codable, Sendable { let id: String; let revision: String; let pixels: Int }
     private struct Request { let key: Key; let url: URL }
     private struct Prepared { let request: Request; let image: CGImage?; let current: Bool; let diskHit: Bool }
-    private let prepareImage: @Sendable (URL,Int) -> CGImage?
-    private let disk: ShelfIconStore?
+    private let disk: ShelfIconStore
     private let workers: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility; return q }()
     private var cache: [Key:CGImage] = [:]
     private var latest: [String:CGImage] = [:]
@@ -174,12 +173,12 @@ actor ApplicationIndex {
     var bytes: Int { latest.values.reduce(0) { $0+$1.bytesPerRow*$1.height } }
     var diagnostics: [String:Int] { ["active":active.count,"pending":pending.count,"cacheBytes":bytes,
         "cacheEntries":latest.count,"catalogueEntries":catalogue.count,"diskHits":diskHits,"prepared":preparedCount,"motionDeferred":motionWork.deferredCount] }
-    init(directory: URL? = nil, prepare: @escaping @Sendable (URL,Int) -> CGImage? = { url,pixels in ArtworkQueue.prepare(url,pixels: pixels) }) {
-        prepareImage = prepare; disk = directory.map(ShelfIconStore.init)
+    init(directory: URL) {
+        disk = ShelfIconStore(directory: directory)
     }
     // One 128-pixel rendition covers the 56-point artwork on standard and Retina
     // displays. Moving between screens never invalidates an already decoded icon.
-    func key(_ app: ShelfApplication, scale: CGFloat) -> Key {
+    func key(_ app: ShelfApplication) -> Key {
         Key(id: app.id,revision: app.revision+"|"+app.url.absoluteString,pixels: 128)
     }
     func image(_ key: Key) -> CGImage? { cache[key] ?? latest[key.id] }
@@ -190,17 +189,16 @@ actor ApplicationIndex {
         cache = cache.filter { ids.contains($0.key.id) }; latest = latest.filter { ids.contains($0.key) }
         failures = failures.filter { ids.contains($0.key.id) }
         cachedKey = cachedKey.filter { ids.contains($0.key) }
-        if let disk {
-            // Barrier orders pruning after old jobs and before the new catalogue's jobs.
-            workers.addBarrierBlock { disk.prune(retaining: ids) }
-        }
-        request([],scale: 2)
+        // Barrier orders pruning after old jobs and before the new catalogue's jobs.
+        let disk = disk
+        workers.addBarrierBlock { disk.prune(retaining: ids) }
+        request([])
     }
-    func request(_ applications: [ShelfApplication], scale: CGFloat) {
+    func request(_ applications: [ShelfApplication]) {
         stopped = false
         var seen = Set<Key>()
         desired = (applications+catalogue).compactMap { app in
-            let key = key(app,scale: scale)
+            let key = key(app)
             return seen.insert(key).inserted ? Request(key: key,url: app.url) : nil
         }
         wanted = Set(desired.map(\.key)); wantedIDs = Set(desired.map { $0.key.id })
@@ -216,10 +214,10 @@ actor ApplicationIndex {
             pending.append(request)
         }
     }
-    func resume() { request([],scale: 2) }
+    func resume() { request([]) }
     func retryFailuresIfDue() {
         guard !stopped, failures.values.contains(where: { Date.timeIntervalSinceReferenceDate-$0 >= 30 }) else { return }
-        request([],scale: 2)
+        request([])
     }
     func stop() { stopped = true; delivering = false; motionWork.cancelPending(); desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
     private func pump() {
@@ -227,20 +225,20 @@ actor ApplicationIndex {
         // Finish at most the two already-running jobs. Do not feed further
         // decode/disk work or main-thread cache publication into an animation.
         if motionWork.deferIfNeeded(.artwork,{ [weak self] in self?.deliver() }) { return }
-        while !stopped && active.count < 2,
+        while active.count < 2,
               let index = pending.firstIndex(where: { request in !active.contains(where: { $0.id == request.key.id }) }) {
             let request = pending.remove(at: index); active.insert(request.key)
-            let prepare = prepareImage, disk = disk, needsFallback = latest[request.key.id] == nil
+            let disk = disk, needsFallback = latest[request.key.id] == nil
             workers.addOperation { [weak self] in
-                let cached = disk?.load(request.key,current: true)
-                if cached == nil, needsFallback, let fallback = disk?.load(request.key,current: false) {
+                let cached = disk.load(request.key,current: true)
+                if cached == nil, needsFallback, let fallback = disk.load(request.key,current: false) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self, !self.stopped else { return }
                         self.ready.append(Prepared(request: request,image: fallback,current: false,diskHit: true)); self.scheduleDelivery()
                     }
                 }
-                let image = cached ?? autoreleasepool { prepare(request.url,request.key.pixels) }
-                if cached == nil, let image { disk?.save(image,key: request.key) }
+                let image = cached ?? autoreleasepool { Self.prepare(request.url,pixels: request.key.pixels) }
+                if cached == nil, let image { disk.save(image,key: request.key) }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.active.remove(request.key)
@@ -257,7 +255,7 @@ actor ApplicationIndex {
         DispatchQueue.main.async { [weak self] in self?.deliver() }
     }
     private func deliver() {
-        guard !stopped else { delivering = false; return }
+        guard !stopped else { return }
         if motionWork.deferIfNeeded(.artwork,{ [weak self] in self?.deliver() }) { return }
         let start = ProcessInfo.processInfo.systemUptime
         var changed = Set<Key>()

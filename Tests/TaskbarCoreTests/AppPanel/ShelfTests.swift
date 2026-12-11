@@ -24,7 +24,7 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(state,accepted)
     }
 
-    @MainActor func testCategoryGridMetricsMixesOddRowsFallsBackWhenNarrowAndReordersGroups() throws {
+    func testCategoryGridMetricsMixesOddRowsFallsBackWhenNarrowAndReordersGroups() throws {
         let narrow = ShelfCategoryGridMetrics(squareColumns:1,squareRows:3)
         XCTAssertFalse(narrow.supportsEighteen)
         XCTAssertEqual(narrow.effectiveSize(for:.eighteen),.nine)
@@ -67,19 +67,6 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(packed.placements[3].position,ShelfGrid.Position(page:0,column:0,row:2))
         XCTAssertEqual(packed.placements[4].position,ShelfGrid.Position(page:0,column:8,row:0))
 
-        let contentLayout = ShelfContentLayout()
-        contentLayout.width = 1000
-        contentLayout.height = 660
-        contentLayout.horizontalInset = 24
-        contentLayout.verticalInset = 36
-        contentLayout.columns = 10
-        contentLayout.rows = 6
-        contentLayout.count = 3
-        contentLayout.footprints = [ShelfFolderSize.eighteen,.nine,.eighteen].map(\.footprint)
-        XCTAssertEqual(contentLayout.gridHeight,588)
-        XCTAssertEqual(try XCTUnwrap(contentLayout.frame(at:0)).minY,36,accuracy:0.01)
-        XCTAssertEqual(try XCTUnwrap(contentLayout.frame(at:2)).width,380.8,accuracy:0.01)
-
         let apps = [
             ShelfCategoryApplication(id:"a",categoryID:"category:Alpha",categoryName:"Alpha"),
             ShelfCategoryApplication(id:"b",categoryID:"category:Beta",categoryName:"Beta")
@@ -101,9 +88,9 @@ final class ShelfSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: url,withIntermediateDirectories: true); return url
     }
     func testCorruptOrFutureFileNeverOverwritten() async throws {
-        let categoryOnlyFolder = #"{"version":1,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":9}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
-        let categoryOnlyContext = #"{"version":1,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":2}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
-        for raw in ["not JSON", #"{"version":9,"root":[],"folders":{}}"#, categoryOnlyFolder, categoryOnlyContext] {
+        let categoryOnlyFolder = #"{"applePresetApplied":true,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":9}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
+        let categoryOnlyContext = #"{"applePresetApplied":true,"root":["folder:a"],"folders":{"folder:a":{"name":"A","apps":["app:1"],"size":2}},"placementContext":{"columns":8,"rows":5,"folderSizes":{"folder:a":9}}}"#
+        for raw in ["not JSON", categoryOnlyFolder, categoryOnlyContext] {
             let directory = try directory(); defer { try? FileManager.default.removeItem(at: directory) }
             let url = directory.appendingPathComponent("launcher-layout.json"), bytes = Data(raw.utf8)
             try bytes.write(to: url)

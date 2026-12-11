@@ -9,7 +9,7 @@ struct ShelfCategoryManagerData {
     let members: [String:[ShelfApplication]]
     let names: [String:String]
     let hiddenApplications: Set<String>
-    init(applications: [ShelfApplication], layout: ShelfCategoryLayout, hiddenApplications: Set<String> = []) {
+    init(applications: [ShelfApplication], layout: ShelfCategoryLayout, hiddenApplications: Set<String>) {
         self.applications = applications; self.layout = layout
         self.hiddenApplications = hiddenApplications
         let grouped = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
@@ -27,132 +27,121 @@ struct ShelfCategoryManagerData {
 /// preference store, and no per-refresh invalidation when nothing changed.
 @MainActor final class SettingsPanelModel: ObservableObject {
     let settings: Settings
-    weak var controller: TaskbarController?
+    unowned let controller: TaskbarController
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
     @Published var excludedAppError = ""
     let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
-    init(settings: Settings, controller: TaskbarController? = nil) {
+    init(settings: Settings, controller: TaskbarController) {
         self.settings = settings; self.controller = controller
         excludedAppMetadata.changed = { [weak self] in self?.objectWillChange.send() }
     }
     func binding<Value>(_ key: ReferenceWritableKeyPath<Settings,Value>) -> Binding<Value> {
-        Binding(get:{ self.settings[keyPath:key] },set:{ value in
-            if key == \Settings.groupItemsByApp, let grouped = value as? Bool, let controller = self.controller {
-                controller.setGroupItemsByApp(grouped)
-            } else { self.settings[keyPath:key] = value }
-            self.refresh()
-        })
+        Binding(get:{ self.settings[keyPath:key] },set:{ self.settings[keyPath:key] = $0 })
+    }
+    var groupItemsByApp: Binding<Bool> {
+        Binding(get:{ self.settings.groupItemsByApp },set:{ self.controller.setGroupItemsByApp($0) })
     }
     var overlay: Binding<Double> {
-        Binding(get:{ self.settings.backgroundOpacity*100 },set:{ self.settings.backgroundOpacity = $0/100; self.refresh() })
+        Binding(get:{ self.settings.backgroundOpacity*100 },set:{ self.settings.backgroundOpacity = $0/100 })
     }
     var selectionStrength: Binding<Double> {
-        Binding(get:{ self.settings.selectionStrength*100 },set:{ self.settings.selectionStrength = $0/100; self.refresh() })
+        Binding(get:{ self.settings.selectionStrength*100 },set:{ self.settings.selectionStrength = $0/100 })
     }
     var selectionColor: Binding<Color> {
         Binding(get:{ Color(nsColor:SelectionTint.color(hex:self.settings.selectionCustomColor) ?? .controlAccentColor) },set:{
-            self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0)); self.refresh()
+            self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0))
         })
     }
     var revealDelay: Binding<Double> {
-        Binding(get:{ self.settings.fullscreenRevealDelay*1000 },set:{ self.settings.fullscreenRevealDelay = ($0/100).rounded()/10; self.refresh() })
+        Binding(get:{ self.settings.fullscreenRevealDelay*1000 },set:{ self.settings.fullscreenRevealDelay = $0/1000 })
     }
     var fullPreviewDelay: Binding<Double> {
-        Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000; self.refresh() })
+        Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000 })
     }
     var previewCacheUsage: String {
         guard settings.previewCacheBudget != .off else { return "Off" }
-        let bytes = controller?.snapshots.cachedBytes ?? 0
-        return String(format:"%.1f MiB of %d MiB",Double(bytes)/1048576,settings.previewCacheBudget.rawValue)
+        return String(format:"%.1f MiB of %d MiB",Double(controller.snapshots.cachedBytes)/1048576,settings.previewCacheBudget.rawValue)
     }
-    func clearPreviewCache() { controller?.snapshots.clearCachedImages(); refresh() }
+    func clearPreviewCache() { controller.snapshots.clearCachedImages(); refresh() }
     func grid(_ key: WritableKeyPath<ShelfConfiguration,Int>) -> Binding<Double> {
         Binding(get:{ Double(self.settings.shelfConfiguration[keyPath:key]) },set:{ value in
             var config = self.settings.shelfConfiguration; config[keyPath:key] = Int(value.rounded())
-            self.settings.shelfConfiguration = config; self.refresh()
+            self.settings.shelfConfiguration = config
         })
     }
     func dimension(_ key: WritableKeyPath<ShelfConfiguration,Double>) -> Binding<Double> {
         Binding(get:{ self.settings.shelfConfiguration[keyPath:key] },set:{ value in
-            var config = self.settings.shelfConfiguration; config[keyPath:key] = (value/10).rounded()*10
-            self.settings.shelfConfiguration = config; self.refresh()
+            var config = self.settings.shelfConfiguration; config[keyPath:key] = value
+            self.settings.shelfConfiguration = config
         })
     }
-    func resetGrid() { settings.shelfConfiguration = .init(); refresh() }
+    func resetGrid() { settings.shelfConfiguration = .init() }
     var categoryGrouping: Binding<ShelfCategoryGrouping> {
-        Binding(get:{ self.controller?.shelf.categorySnapshot.state.grouping ?? .automatic },set:{
+        Binding(get:{ self.controller.shelf.categorySnapshot.state.grouping },set:{
             self.changeCategories(.grouping($0))
         })
     }
     var newApplicationGrouping: Binding<ShelfNewApplicationGrouping> {
-        Binding(get:{ self.controller?.shelf.categorySnapshot.state.newApplications ?? .metadata },set:{
+        Binding(get:{ self.controller.shelf.categorySnapshot.state.newApplications },set:{
             self.changeCategories(.newApplications($0))
         })
     }
-    var customCategories: Bool { controller?.shelf.customCategories ?? false }
-    var categoryControlsReady: Bool { controller?.shelf.categoryControlsReady ?? false }
-    var categoryManagerLayout: ShelfCategoryLayout? {
-        guard let shelf = controller?.shelf else { return nil }
-        if shelf.customCategories { return shelf.categorySnapshot.state.custom }
-        return .baseline(ShelfLibrary.categoryApplications(shelf.categoryApplications))
+    var customCategories: Bool { controller.shelf.customCategories }
+    var categoryControlsReady: Bool { controller.shelf.categoryControlsReady }
+    var categoryManagerLayout: ShelfCategoryLayout {
+        if customCategories { return controller.shelf.categorySnapshot.state.custom! }
+        return .baseline(ShelfLibrary.categoryApplications(controller.shelf.categoryApplications))
     }
-    var categoryGroups: [ShelfCategoryGroup] { categoryManagerLayout?.groups ?? [] }
-    var categoryManagerApplications: [ShelfApplication] { controller?.shelf.categoryApplications ?? [] }
+    var categoryGroups: [ShelfCategoryGroup] { categoryManagerLayout.groups }
+    var categoryManagerApplications: [ShelfApplication] { controller.shelf.categoryApplications }
     var categoryManagerData: ShelfCategoryManagerData {
-        let applications = categoryManagerApplications
-        let layout = customCategories ? controller?.shelf.categorySnapshot.state.custom : nil
-        return .init(applications:applications,layout:layout ?? .baseline(ShelfLibrary.categoryApplications(applications)),
-                     hiddenApplications:controller?.shelf.categorySnapshot.state.hiddenApplications ?? [])
+        .init(applications:categoryManagerApplications,layout:categoryManagerLayout,
+              hiddenApplications:controller.shelf.categorySnapshot.state.hiddenApplications)
     }
     var categoryStatus: String? {
-        guard let shelf = controller?.shelf else { return nil }
+        let shelf = controller.shelf
         if let error = shelf.categoryError { return error }
         if shelf.categoryBusy { return "Saving groups…" }
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
     }
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
-        guard let shelf = controller?.shelf, shelf.categoryControlsReady else { completion?(false); return }
-        Task { [weak self] in
-            let success = await shelf.changeCategories(command)
-            self?.refresh(); completion?(success)
+        Task { @MainActor in
+            let success = await controller.shelf.changeCategories(command)
+            refresh(); completion?(success)
         }
     }
     var rectangleEnabled: Binding<Bool> {
-        Binding(get:{ self.controller?.rectangle.enabled ?? false },set:{ value in
-            guard let controller = self.controller else { return }
-            controller.rectangle.setEnabled(value,controller:controller); self.refresh()
+        Binding(get:{ self.controller.rectangle.enabled },set:{ value in
+            self.controller.rectangle.setEnabled(value,controller:self.controller); self.refresh()
         })
     }
     var rectangleAvailable: Bool {
-        guard let r = controller?.rectangle else { return false }
+        let r = controller.rectangle
         return r.canEnable || (r.enabled && !r.restarting)
     }
-    var rectangleSummary: String { controller.map { $0.rectangle.summary($0) } ?? "Rectangle is not available." }
-    var restartAvailable: Bool { controller.map { $0.rectangle.needsRestart && !$0.rectangle.restarting } ?? false }
+    var rectangleSummary: String { controller.rectangle.summary(controller) }
+    var restartAvailable: Bool { controller.rectangle.needsRestart && !controller.rectangle.restarting }
     var loginStartup: Binding<Bool> {
-        Binding(get:{ self.controller?.loginLaunch.enabled ?? false },set:{ self.controller?.loginLaunch.setEnabled($0); self.refresh() })
+        Binding(get:{ self.controller.loginLaunch.enabled },set:{ self.controller.loginLaunch.setEnabled($0); self.refresh() })
     }
     var shortcutNeedsRecovery: Bool {
-        guard let c = controller else { return false }
-        return c.globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !c.globalShortcut.registered && c.globalShortcut.status != "Paused")
+        controller.globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !controller.globalShortcut.registered && controller.globalShortcut.status != "Paused")
     }
     var runningSummary: String {
-        guard let c = controller else { return "Status unavailable" }
         let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
         let inputIssue = shortcutNeedsRecovery ||
-            (settings.shelfGestureEnabled && c.globalGesture.needsAttention && c.globalGesture.status != "Paused")
-        return limited || inputIssue || c.loginLaunch.needsApproval || c.loginLaunch.error != nil
+            (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused")
+        return limited || inputIssue || controller.loginLaunch.needsApproval || controller.loginLaunch.error != nil
             ? "Running — attention needed" : "Running normally"
     }
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
-    var screenRecordingGranted: Bool { controller?.snapshots.permitted ?? CGPreflightScreenCaptureAccess() }
+    var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String {
-        guard let c = controller else { return "" }
-        if !c.notice.isEmpty { return c.notice }
+        if !controller.notice.isEmpty { return controller.notice }
         return settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar
-            ? "Fill/snap adjustment is on. \(c.workArea.pausedCount) conflicting windows paused."
+            ? "Fill/snap adjustment is on. \(controller.workArea.pausedCount) conflicting windows paused."
             : "The taskbar overlays the bottom edge. Dock settings are unchanged."
     }
     func refresh() {
@@ -162,17 +151,17 @@ struct ShelfCategoryManagerData {
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller?.snapshots.cachedBytes ?? 0)|\(controller?.snapshots.protectedPreviewBytes ?? 0)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller.snapshots.cachedBytes)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
-            "\(controller?.shelf.categoryUIRevision ?? 0)",
+            "\(controller.shelf.categoryUIRevision)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             s.excludedTaskbarApps.joined(separator:"|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
-            rectangleSummary,status,runningSummary,controller?.loginLaunch.status ?? "",
-            "\(controller?.displays.count ?? 0)|\(controller?.panels.count ?? 0)",
-            "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller?.globalShortcut.status ?? "")",
-            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller?.globalGesture.status ?? "")"
+            rectangleSummary,status,runningSummary,controller.loginLaunch.status,
+            "\(controller.displays.count)|\(controller.panels.count)",
+            "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)"
         ]
         let next = values.joined(separator:"\n")
         guard next != fingerprint else { return }
@@ -314,7 +303,7 @@ struct ShelfCategoryManagerData {
             }
             Section {
                 toggle("Show Apps label",\Settings.showAppsLabel,id:"show-apps-label")
-                toggle("Group windows by app",\Settings.groupItemsByApp,id:"group-items")
+                Toggle("Group windows by app",isOn:model.groupItemsByApp).toggleStyle(.switch).accessibilityIdentifier("group-items")
                 Picker("Merge windows",selection:model.binding(\Settings.mergeMode)) {
                     ForEach(AppMergeMode.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.disabled(!settings.groupItemsByApp).accessibilityIdentifier("merge-mode")
@@ -357,7 +346,7 @@ struct ShelfCategoryManagerData {
                         .disabled(!model.rectangleAvailable).accessibilityIdentifier("rectangle-compatibility")
                     note("The previous gap is restored when disabled.")
                     note(model.rectangleSummary)
-                    Button("Restart Rectangle…") { model.owner?.restartRectangle() }.disabled(!model.restartAvailable)
+                    Button("Restart Rectangle…") { model.owner?.confirmRectangleRestart(closeAfter: false) }.disabled(!model.restartAvailable)
                 }
             }
         }
@@ -375,8 +364,8 @@ struct ShelfCategoryManagerData {
                 toggle("Protect previews from Stage Manager distortion",\Settings.previewStageManagerProtection,id:"preview-stage-manager-protection")
                 note("Keep the last clear image when Stage Manager returns a shrunken or nearly empty capture. Bring a window to the front once if its preview is missing. On by default; active only when system Stage Manager is on.")
                 note("Active only while system Stage Manager is on, checked when opening or switching previews, or when window focus changes. The last clear thumbnail and full-size image stay in memory, exempt from normal cache limits, expiry, Clear cache and memory reclamation. No disk backups. Protected images can exceed the chosen cache limit; released when the window closes, protection is turned off, Stage Manager is detected off or the app quits.")
-                if let snapshots=model.controller?.snapshots, snapshots.protectedPreviewCount > 0 {
-                    LabeledContent("Protected preview images",value:ByteCountFormatter.string(fromByteCount:Int64(snapshots.protectedPreviewBytes),countStyle:.memory))
+                if model.controller.snapshots.protectedPreviewCount > 0 {
+                    LabeledContent("Protected preview images",value:ByteCountFormatter.string(fromByteCount:Int64(model.controller.snapshots.protectedPreviewBytes),countStyle:.memory))
                         .accessibilityIdentifier("preview-protected-cache-usage")
                 }
                 Picker("Thumbnail quality",selection:model.binding(\Settings.previewSmallQuality)) {
@@ -400,7 +389,7 @@ struct ShelfCategoryManagerData {
                     LabeledContent("Cached images",value:model.previewCacheUsage)
                         .accessibilityIdentifier("preview-cache-usage")
                     Button("Clear preview cache") { model.clearPreviewCache() }
-                        .disabled((model.controller?.snapshots.cachedBytes ?? 0) == 0)
+                        .disabled(model.controller.snapshots.cachedBytes == 0)
                         .accessibilityIdentifier("preview-cache-clear")
                     note("This limit and Clear cache apply to the regular in-memory preview cache. While Stage Manager protection is active, its last clear images are exempt from the limit, expiry, clearing and memory reclamation. All preview images stay in memory; nothing is backed up to disk. The limit does not bound the app’s total memory.")
                     slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
@@ -426,18 +415,18 @@ struct ShelfCategoryManagerData {
                 if settings.shelfShortcutMode == .custom {
                     HStack {
                         Text("Shortcut"); Spacer()
-                        ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0; model.refresh() },
-                                              recordingChanged:{ model.controller?.recordOpeningShortcut($0) })
+                        ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0 },
+                                              recordingChanged:{ model.controller.recordOpeningShortcut($0) })
                             .frame(width:170,height:28)
-                        Button("Reset to F4") { settings.shelfShortcut = nil; model.refresh() }
+                        Button("Reset to F4") { settings.shelfShortcut = nil }
                             .accessibilityIdentifier("shelf-shortcut-default")
                     }.disabled(!settings.shelfShortcutEnabled)
                 }
-                note(model.controller?.globalShortcut.status ?? "Off")
+                note(model.controller.globalShortcut.status)
                     .accessibilityIdentifier("shelf-shortcut-status")
-                if model.controller?.canRetryOpeningShortcut == true {
+                if model.controller.canRetryOpeningShortcut {
                     Button("Retry Shortcut") {
-                        model.controller?.retryOpeningShortcut()
+                        model.controller.retryOpeningShortcut()
                         model.refresh()
                     }.accessibilityIdentifier("shelf-shortcut-retry")
                 }
@@ -454,20 +443,20 @@ struct ShelfCategoryManagerData {
                     ForEach(ShelfGestureDisplay.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("shelf-gesture-display")
                 note("Choose the display for opening. An open panel stays on its current display until closed.")
-                note(model.controller?.globalGesture.status ?? "Off").accessibilityIdentifier("shelf-gesture-status")
+                note(model.controller.globalGesture.status).accessibilityIdentifier("shelf-gesture-status")
                 if settings.shelfGestureEnabled {
-                    note(model.controller?.globalGesture.systemSettings.summary ?? "System gesture settings unavailable.")
+                    note(model.controller.globalGesture.systemSettings.summary)
                     HStack {
                         Button("Open Trackpad Settings") { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!) }.accessibilityIdentifier("shelf-gesture-system-settings")
-                        Button("Check System Gestures") { model.controller?.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
+                        Button("Check System Gestures") { model.controller.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
                     }
                 }
                 note("Pinch your thumb and three fingers together to open. Spread them apart to close an open panel. When the panel is closed, spreading keeps the system action. Two-finger gestures and directional swipes stay available.")
                 if settings.shelfGestureEnabled, !model.accessibilityGranted {
                     Button("Open Accessibility Settings") { model.owner?.openAX() }.accessibilityIdentifier("shelf-gesture-permission")
                 }
-                if model.controller?.canRetryOpeningGesture == true {
-                    Button(model.controller?.globalGesture.registered == true ? "Reconnect Gesture" : "Retry Gesture") { model.controller?.retryOpeningGesture(); model.refresh() }.accessibilityIdentifier("shelf-gesture-retry")
+                if model.controller.canRetryOpeningGesture {
+                    Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") { model.controller.retryOpeningGesture(); model.refresh() }.accessibilityIdentifier("shelf-gesture-retry")
                 }
             }
             Section {
@@ -498,10 +487,10 @@ struct ShelfCategoryManagerData {
                 if let status = model.categoryStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         .accessibilityIdentifier("category-status")
-                    if model.controller?.shelf.categorySnapshot.loadError != nil {
+                    if model.controller.shelf.categorySnapshot.loadError != nil {
                         Button("Retry Loading Groups") {
-                            Task { await model.controller?.shelf.retryCategoryLoad(); model.refresh() }
-                        }.disabled(model.controller?.shelf.categoryBusy == true)
+                            Task { await model.controller.shelf.retryCategoryLoad(); model.refresh() }
+                        }.disabled(model.controller.shelf.categoryBusy)
                     }
                 }
             }
@@ -523,27 +512,27 @@ struct ShelfCategoryManagerData {
         Group {
             Section("Startup") {
                 Toggle("Launch at login",isOn:model.loginStartup).accessibilityIdentifier("login-startup-enabled")
-                    .disabled(model.controller?.loginLaunch.allowed != true)
-                note(model.controller?.loginLaunch.status ?? "Status unavailable").accessibilityIdentifier("login-startup-status")
+                    .disabled(!model.controller.loginLaunch.allowed)
+                note(model.controller.loginLaunch.status).accessibilityIdentifier("login-startup-status")
                 note("Starts the taskbar quietly. App Panel and settings stay closed.")
-                if model.controller?.loginLaunch.needsApproval == true {
-                    Button("Open Login Items Settings") { model.controller?.loginLaunch.openSettings() }
+                if model.controller.loginLaunch.needsApproval {
+                    Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
                         .accessibilityIdentifier("login-startup-settings")
                 }
-                if model.controller?.loginLaunch.canRetry == true {
-                    Button("Retry Login Startup") { model.controller?.loginLaunch.retry(); model.refresh() }
+                if model.controller.loginLaunch.canRetry {
+                    Button("Retry Login Startup") { model.controller.loginLaunch.retry(); model.refresh() }
                         .accessibilityIdentifier("login-startup-retry")
                 }
             }
             Section("Running status") {
                 Label(model.runningSummary,systemImage:"circle.fill").accessibilityIdentifier("runtime-summary")
-                if let c = model.controller { note("\(c.displays.count) displays · \(c.panels.count) taskbars") }
+                note("\(model.controller.displays.count) displays · \(model.controller.panels.count) taskbars")
                 permissionRow("Window control",granted:model.accessibilityGranted,id:"general-permission-window-control") { model.owner?.openAX() }
                 permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"general-permission-screen-recording") { model.owner?.openSC() }
                 if !model.screenRecordingGranted { note(settings.previews ? "Window previews need Screen Recording permission." : "Window previews are turned off.") }
-                HStack { Text("App Panel shortcut"); Spacer(); Text(model.controller?.globalShortcut.status ?? "Off").foregroundStyle(.secondary) }
+                HStack { Text("App Panel shortcut"); Spacer(); Text(model.controller.globalShortcut.status).foregroundStyle(.secondary) }
                     .accessibilityIdentifier("runtime-shortcut")
-                HStack { Text("App Panel gesture"); Spacer(); Text(model.controller?.globalGesture.status ?? "Off").foregroundStyle(.secondary) }
+                HStack { Text("App Panel gesture"); Spacer(); Text(model.controller.globalGesture.status).foregroundStyle(.secondary) }
                     .accessibilityIdentifier("runtime-gesture")
                 if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
                     Button("Configure App Panel Inputs…") { model.owner?.show(page:.launchpad) }

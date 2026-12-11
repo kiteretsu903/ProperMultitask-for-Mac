@@ -32,10 +32,8 @@ struct DesktopPanelContent: Equatable {
     var desktops: [UInt32:Set<UInt64>] = [:]
     var retiring: [BarPanel] = []
     var preparation: DispatchWorkItem?
-    private(set) var generation: UInt64 = 0
 
     func cancelPreparation() {
-        generation &+= 1
         preparation?.cancel(); preparation = nil
     }
     func retire(_ panel: BarPanel) {
@@ -81,8 +79,6 @@ extension TaskbarController {
                 cache.fullscreen[display.geometry.id] = panel
             }
         } else {
-            // Only positively identified ordinary desktops may own prepared bars.
-            guard cache.desktops[display.geometry.id]?.contains(space) == true else { return false }
             let key = DesktopPanelKey(display: display.geometry.id,space: space)
             if let existing = cache.panels[key] { panel = existing }
             else {
@@ -95,8 +91,7 @@ extension TaskbarController {
                 }
                 cache.panels[key] = panel
             }
-            panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
-            panel.keepsDesktopSurfaceVisible = panel.keepsDesktopSurfaceReady
+            panel.keepsDesktopSurfaceVisible = !settings.autoHideTaskbar
         }
         guard panel !== previous else { return false }
         let leavingFullscreen = previous.fullscreenActive && !nativeFullscreen
@@ -115,9 +110,8 @@ extension TaskbarController {
     func scheduleDesktopPreparation(delay: TimeInterval = 0.2) {
         let cache = desktopPanelCache
         cache.cancelPreparation()
-        let generation = cache.generation
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.desktopPanelCache.generation == generation else { return }
+            guard let self else { return }
             self.desktopPanelCache.preparation = nil
             guard self.canPrepareDesktopPanels() else {
                 self.scheduleDesktopPreparation(); return
@@ -194,9 +188,8 @@ extension TaskbarController {
                     cache.panels[key] = panel
                 }
                 guard !panels.values.contains(where: { $0 === panel }) else { continue }
-                panel.keepsDesktopSurfaceReady = !settings.autoHideTaskbar
-                panel.keepsDesktopSurfaceVisible = panel.keepsDesktopSurfaceReady
-                if !panel.keepsDesktopSurfaceReady && panel.isVisible { panel.prepareDesktopChange() }
+                panel.keepsDesktopSurfaceVisible = !settings.autoHideTaskbar
+                if !panel.keepsDesktopSurfaceVisible && panel.isVisible { panel.prepareDesktopChange() }
                 else if panel.alphaValue != 0 || !panel.desktopArrivalPending { panel.parkDesktopSurface() }
                 panel.resetDesktopInteraction()
                 renderPanel(panel,on: display,space: space,preparing: true)

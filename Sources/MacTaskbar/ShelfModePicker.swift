@@ -79,7 +79,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let dark = colorScheme == .dark
         let inset = ShelfControlPlate.shadowInset
         Group {
-            if value.glass, value.size.width > 0, value.size.height > 0 {
+            if value.glass {
                 ShelfExteriorShadow(
                     shape:Capsule(),
                     opacity:dark ? 0.25 : 0.14,
@@ -159,7 +159,6 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     private var interactiveTransition = false
     var changed: ((ShelfBrowseMode) -> Void)?
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
-    var retainedGlassShadowHost: NSView { shadowHost }
     var calibratedGlass = false {
         didSet {
             if oldValue != calibratedGlass { update(animated:false) }
@@ -168,12 +167,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     var renderingMode: SurfaceRenderingMode = .normal {
         didSet {
             guard oldValue != renderingMode else { return }
-            pendingChangeGeneration &+= 1
             update(animated:false)
         }
-    }
-    static func backgroundColor(dark:Bool) -> NSColor {
-        NSColor.black.withAlphaComponent(dark ? 0.20 : 0.055)
     }
     override var isFlipped: Bool { true }
     override var isHidden: Bool {
@@ -272,7 +267,6 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         update(animated:false)
-        refreshHover(animated:false)
     }
     override func viewWillMove(toWindow newWindow:NSWindow?) {
         if newWindow == nil { clearPointerFeedback() }
@@ -338,7 +332,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         }
         if let layer { ShelfHeaderHover.setPressScale(calibratedPress != nil ? 0.975 : 1,on:layer,animated:animated) }
     }
-    private func update(animated:Bool, fromPosition:CGPoint? = nil) {
+    private func update(animated:Bool) {
         let glass = usesLiquidGlass
         let inset = ShelfControlPlate.shadowInset
         let shadowFrame = bounds.insetBy(dx:-inset,dy:-inset)
@@ -368,7 +362,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 refreshHover(animated:false)
                 return
             }
-            let previous = fromPosition ?? selectionLayer.presentation()?.position ?? selectionLayer.position
+            let previous = selectionLayer.presentation()?.position ?? selectionLayer.position
             let moved = indicatorView.selectionFaceFrame != face
             CATransaction.begin(); CATransaction.setDisableActions(true)
             indicatorView.presentSelection(face,visible:true,dark:dark,opaque:opaque)
@@ -392,7 +386,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             refreshHover(animated:false)
             return
         }
-        let previous = fromPosition ?? plate.presentation()?.position ?? plate.position
+        let previous = plate.presentation()?.position ?? plate.position
         let moved = selectionOptics.faceFrame != face
         CATransaction.begin(); CATransaction.setDisableActions(true)
         selectionOptics.present(pillPath,glass:false,visible:true)

@@ -26,15 +26,18 @@ public struct ShelfGrid: Sendable {
         public let footprint: Footprint
         public var position: Position { Position(page: page,column: column,row: row) }
     }
+    public let columns: Int
+    public let rows: Int
     public let placements: [Placement]
     public var pageCount: Int { (placements.map(\.page).max() ?? 0)+1 }
     public func indices(on page: Int) -> [Int] { placements.indices.filter { placements[$0].page == page }.sorted {
         let a = placements[$0], b = placements[$1]; return a.row == b.row ? a.column < b.column : a.row < b.row
     } }
-    private init(resolved: [Placement]) { placements = resolved }
+    private init(resolved: [Placement], columns: Int, rows: Int) { placements = resolved; self.columns = columns; self.rows = rows }
     public init(footprints: [Footprint], columns: Int, rows: Int) {
         let columns = max(1,columns), rows = max(1,rows)
         precondition(footprints.allSatisfy { $0.fits(columns:columns,rows:rows) })
+        self.columns = columns; self.rows = rows
         var placements: [Placement] = []
         var occupied = Array(repeating: false,count: columns*rows), page = 0
         for size in footprints {
@@ -91,7 +94,7 @@ extension ShelfGrid {
                 if fits(p,size) { place(index,p,size); break search }
             } } }
         }
-        self.init(resolved:result.compactMap { $0 })
+        self.init(resolved:result.compactMap { $0 }, columns: columns, rows: rows)
     }
 }
 
@@ -112,7 +115,7 @@ public struct ShelfDragEdge: Sendable {
 extension ShelfGrid {
     /// Keep the resized folder on this page. Overflow gets newly inserted pages;
     /// existing later pages retain every relative position.
-    public func resizing(_ source: Int, to size: Footprint, columns: Int, rows: Int) -> [Position]? {
+    public func resizing(_ source: Int, to size: Footprint) -> [Position]? {
         guard placements.indices.contains(source), size.fits(columns:columns,rows:rows) else { return nil }
         let old = placements[source], page = old.page
         let anchor = Position(page:page,column:min(old.column,columns-size.columns),row:min(old.row,rows-size.rows))
@@ -137,9 +140,9 @@ extension ShelfGrid {
             if let found { result[i] = found; reserve(found,size) }
             else { overflow.append(i) }
         }
-        return insertingOverflow(overflow,after:page,into:result,columns:columns,rows:rows)
+        return insertingOverflow(overflow,after:page,into:result)
     }
-    private func insertingOverflow(_ overflow: [Int], after page: Int, into positions: [Position], columns: Int, rows: Int) -> [Position] {
+    private func insertingOverflow(_ overflow: [Int], after page: Int, into positions: [Position]) -> [Position] {
         guard !overflow.isEmpty else { return positions }
         let spill = ShelfGrid(footprints:overflow.map { placements[$0].footprint },columns:columns,rows:rows)
         var result = positions.map { p in
@@ -154,8 +157,7 @@ extension ShelfGrid {
 extension ShelfGrid {
     /// Fill single-cell gaps in each page's visual order. Large folders keep their
     /// rectangles, and no item crosses a page boundary during compaction.
-    public func fillingGaps(columns: Int, rows: Int) -> [Position] {
-        guard columns > 0, rows > 0 else { return placements.map(\.position) }
+    public func fillingGaps() -> [Position] {
         var result = placements.map(\.position)
         for page in Set(placements.map(\.page)) {
             let indices = indices(on:page)
@@ -207,7 +209,7 @@ extension ShelfArrangement {
 
     public func fillingRootGaps(columns: Int, rows: Int) -> Self {
         let grid = ShelfGrid(footprints:root.map { folders[$0]?.size.footprint ?? .unit },columns:columns,rows:rows,anchors:root.map { positions?[$0] })
-        let plan = grid.fillingGaps(columns:columns,rows:rows)
+        let plan = grid.fillingGaps()
         guard plan != grid.placements.map(\.position) else { return self }
         var result = self
         result.recordPlacement(Dictionary(uniqueKeysWithValues:zip(root,plan)),columns:columns,rows:rows)
@@ -221,9 +223,8 @@ extension ShelfGrid {
     /// with their source page. Large folders insert fresh overflow pages directly
     /// after the destination; later pages shift intact, never cascading reflow.
     public func inserting(_ source: Int, relativeTo target: Int?, after: Bool,
-                          onPage page: Int, columns: Int, rows: Int) -> [Position]? {
-        guard placements.indices.contains(source), page >= 0, page < pageCount,
-              placements.allSatisfy({ $0.footprint.fits(columns:columns,rows:rows) }) else { return nil }
+                          onPage page: Int) -> [Position]? {
+        guard placements.indices.contains(source), page >= 0, page < pageCount else { return nil }
         let origin = placements[source].page
         var destination = indices(on:page).filter { $0 != source }
         let insertion = target.flatMap { destination.firstIndex(of:$0) }.map { $0 + (after ? 1 : 0) } ?? destination.count
@@ -257,7 +258,11 @@ extension ShelfGrid {
             return output
         }
         var overflow: [Int] = []
-        while pack(destination,page:page) == nil {
+        let packedDestination: [Int: Position]
+        while true {
+            if let packed = pack(destination, page: page) {
+                packedDestination = packed; break
+            }
             if !placements[source].footprint.isUnit {
                 guard let last = destination.lastIndex(where: { $0 != source }) else { return nil }
                 overflow.insert(destination.remove(at:last),at:0)
@@ -267,7 +272,7 @@ extension ShelfGrid {
                 overflow.insert(destination.removeLast(),at:0)
             }
         }
-        for (i,q) in pack(destination,page:page)! { result[i] = q }
+        for (i,q) in packedDestination { result[i] = q }
         if origin != page {
             var remaining = indices(on:origin)
             let slot = remaining.firstIndex(of:source)!
@@ -276,7 +281,7 @@ extension ShelfGrid {
             guard let packed = pack(remaining,page:origin) else { return nil }
             for (i,q) in packed { result[i] = q }
         }
-        return !placements[source].footprint.isUnit ? insertingOverflow(overflow,after:page,into:result,columns:columns,rows:rows) : result
+        return !placements[source].footprint.isUnit ? insertingOverflow(overflow,after:page,into:result) : result
     }
 }
 
@@ -302,7 +307,7 @@ extension ShelfArrangement {
         for index in root.indices {
             let current = folders[root[index]]?.size.footprint ?? .unit
             if current != footprints[index] {
-                let plan = grid.resizing(index,to:current,columns:columns,rows:rows)!
+                let plan = grid.resizing(index,to:current)!
                 footprints[index] = current
                 grid = ShelfGrid(footprints:footprints,columns:columns,rows:rows,anchors:plan.map(Optional.some))
             }
@@ -316,7 +321,7 @@ extension ShelfArrangement {
         let context = placementContext
         let grid = ShelfGrid(footprints:root.map { canonicalFootprint(for:$0) },columns:context.columns,rows:context.rows,anchors:root.map { positions?[$0] })
         var result = self
-        result.positions = Dictionary(uniqueKeysWithValues:zip(root,grid.fillingGaps(columns:context.columns,rows:context.rows)))
+        result.positions = Dictionary(uniqueKeysWithValues:zip(root,grid.fillingGaps()))
         return result
     }
 }

@@ -54,7 +54,6 @@ final class TaskButton: NSView, NSDraggingSource {
     var windowInactive = false
     var hovered = false
     private(set) var style = TaskbarStyle()
-    var floating: Bool { style.layout.isFloating }
     private var controlSurface: ControlSurface?
     var clicked: (() -> Void)?
     var enter: (() -> Void)?
@@ -80,17 +79,12 @@ final class TaskButton: NSView, NSDraggingSource {
     func applyStyle(_ style: TaskbarStyle, animatedWidth: Bool = false) {
         self.style = style
         if controlSurface == nil {
-            let surface = ControlSurface(frame: bounds)
+            let surface = ControlSurface(frame: bounds) { [weak self] in self?.activate() }
             surface.setAccessibilityElement(false); addSubview(surface); controlSurface = surface
         }
         controlSurface?.update(button:self,animatedWidth:animatedWidth)
-        needsDisplay = true
     }
     var controlPresentation: TaskbarControlPresentation? { controlSurface?.presentation }
-    var iconRect: NSRect? {
-        guard let geometry = controlSurface?.presentation?.geometry, let window else { return nil }
-        return window.convertToScreen(convert(geometry.icon,to:nil))
-    }
     func highlight(_ flag: Bool) { isHighlighted = flag; controlSurface?.update(button:self) }
     func activate() {
         guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { return }
@@ -123,7 +117,7 @@ final class TaskButton: NSView, NSDraggingSource {
         let items = peers.compactMap { peer -> (frame:CGRect,value:TaskbarControlPresentation)? in
             guard let value = peer.controlPresentation else { return nil }; return (peer.frame,value)
         }
-        guard let artwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window?.backingScaleFactor ?? 2) else { return false }
+        guard let artwork = TaskbarDragArtwork.render(items,grabbed:accessibilityIdentifier(),scale:window!.backingScaleFactor) else { return false }
         let canvas = convert(artwork.frame,from:parent)
         singleReorderPreview = ReorderPreview(frame:canvas,image:artwork.single)
         groupReorderPreview = ReorderPreview(frame:canvas,image:artwork.group)
@@ -151,14 +145,14 @@ final class TaskButton: NSView, NSDraggingSource {
     }
     override func mouseDragged(with event: NSEvent) {
         guard let press = pointerPress else { return }
-        guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { cancelPointerPress(); return }
+        guard !isHiddenOrHasHiddenAncestor else { cancelPointerPress(); return }
         highlight(bounds.contains(convert(event.locationInWindow,from:nil)))
         guard let item = press.reorderItem,
               hypot(event.locationInWindow.x-press.origin.x,event.locationInWindow.y-press.origin.y) >= 5 else { return }
         // Consume the press before handing over to AppKit. The drag's eventual
         // mouse-up cannot also activate the window, including a cancelled drag.
         pointerPress = nil; draggedItem = item
-        highlight(false); hovered = false; controlSurface?.update(button: self)
+        hovered = false; highlight(false)
         reorderStarted?()
         guard window != nil, !isHiddenOrHasHiddenAncestor, reorderItem == item else {
             draggedItem = nil; reorderEnded?(); return
@@ -177,10 +171,9 @@ final class TaskButton: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         guard pointerPress != nil else { return }
         pointerPress = nil
-        let activate = isEnabled && window != nil && !isHiddenOrHasHiddenAncestor &&
-            bounds.contains(convert(event.locationInWindow,from:nil))
+        let inside = bounds.contains(convert(event.locationInWindow,from:nil))
         highlight(false)
-        if activate { self.activate() }
+        if inside { activate() }
     }
     private func cancelPointerPress() {
         guard pointerPress != nil else { return }
@@ -211,15 +204,12 @@ final class TaskButton: NSView, NSDraggingSource {
     override func wantsPeriodicDraggingUpdates() -> Bool { true }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard fileDragActive, window?.isVisible == true, !isHidden,
-              bounds.contains(convert(sender.draggingLocation, from: nil)),
-              Self.containsFiles(sender.draggingPasteboard) else { endFileDrag(); return [] }
+              bounds.contains(convert(sender.draggingLocation, from: nil)) else { endFileDrag(); return [] }
         if fileDragHover.update(at: ProcessInfo.processInfo.systemUptime) { fileDragActivate?() }
         return []
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { endFileDrag() }
     override func draggingEnded(_ sender: NSDraggingInfo) { endFileDrag() }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { endFileDrag(); return false }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil { endFileDrag() }
         if newWindow !== window { cancelPointerPress() }
@@ -239,7 +229,6 @@ final class TaskbarBackground: NSView {
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
         guard let source = sender.draggingSource as? TaskButton, source.window === window,
               source.draggedItem != nil, source.reorderItem == source.draggedItem, !source.isHiddenOrHasHiddenAncestor,
-              sender.draggingPasteboard.availableType(from: [TaskButton.reorderType]) != nil,
               sender.draggingSourceOperationMask.contains(.move),
               let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
             clearReorderMarker(); return []
@@ -265,7 +254,6 @@ final class TaskbarBackground: NSView {
     let controls = NSView()
     private var style = TaskbarStyle()
     var prefersActiveGlass: Bool { style.usesLiquidGlass }
-    var materialOpacity: CGFloat? { style.tintOpacity }
     override init(frame: NSRect) {
         super.init(frame:frame); clipsToBounds = false; controls.clipsToBounds = false
         backdrop.autoresizingMask = [.width,.height]; controls.autoresizingMask = [.width,.height]
@@ -282,7 +270,6 @@ final class BarPanel: NSPanel {
     private let attachDesktopSpace: (Int, UInt64?) -> Void
     private let readDesktopMembership: (Int) -> [UInt64]?
     var desktopPresentationSpace: UInt64?
-    var keepsDesktopSurfaceReady = false
     var keepsDesktopSurfaceVisible = false
     private let readOrdinaryDesktopSpaces: () -> Set<UInt64>?
     private(set) var desktopArrivalPending = false
@@ -426,7 +413,7 @@ final class BarPanel: NSPanel {
             stopMotion()
             return
         }
-        guard keepsDesktopSurfaceReady, isVisible, hasPreparedMembership,
+        guard keepsDesktopSurfaceVisible, isVisible, hasPreparedMembership,
               !allowsFullscreenPresentation, !fullscreenActive else { prepareDesktopChange(); return }
         desktopArrivalGeneration += 1
         desktopArrivalPending = true; desktopArrivalScheduled = false
@@ -445,7 +432,7 @@ final class BarPanel: NSPanel {
             // persistence was enabled again. Reset its offscreen position too.
             targetPresented = true; restingProgress = 0; applySlide()
         }
-        guard keepsDesktopSurfaceReady, desktopArrivalPending, alphaValue == 0,
+        guard keepsDesktopSurfaceVisible, desktopArrivalPending, alphaValue == 0,
               targetPresented, !fullscreenActive, !allowsFullscreenPresentation,
               let space = desktopPresentationSpace else { return }
         attachDesktopSpace(windowNumber,space)
@@ -453,11 +440,11 @@ final class BarPanel: NSPanel {
         if !isVisible { super.orderFrontRegardless() }
         attachDesktopSpace(windowNumber,space)
         guard hasPreparedMembership else { hide(nil,preservingDesktopArrival: true); return }
-        if keepsDesktopSurfaceVisible { commitDesktopArrival(allowInactive: true) }
+        commitDesktopArrival(allowInactive: true)
     }
 
     private func presentReadyDesktopSurface() -> Bool {
-        guard keepsDesktopSurfaceReady, isVisible, desktopArrivalPending,
+        guard keepsDesktopSurfaceVisible, isVisible, desktopArrivalPending,
               !allowsFullscreenPresentation, let space = desktopPresentationSpace,
               readPresentationSpace() == ActiveSpace(id: space,kind: .desktop),
               hasPreparedMembership else { return false }
@@ -482,7 +469,7 @@ final class BarPanel: NSPanel {
             CATransaction.setCompletionBlock { [weak self] in
                 DispatchQueue.main.async {
                     guard let self, self.desktopArrivalGeneration == generation else { return }
-                    guard self.desktopArrivalPending, self.isVisible, self.targetPresented else {
+                    guard self.isVisible else {
                         self.desktopArrivalScheduled = false
                         return
                     }
@@ -490,7 +477,7 @@ final class BarPanel: NSPanel {
                           (allowInactive ? self.keepsDesktopSurfaceVisible && !self.fullscreenActive && self.hasOrdinaryPreparedMembership :
                             self.readPresentationSpace() == ActiveSpace(id: prepared,kind: .desktop)),
                           !self.allowsFullscreenPresentation,
-                          !self.keepsDesktopSurfaceReady || self.hasPreparedMembership else {
+                          !self.keepsDesktopSurfaceVisible || self.hasPreparedMembership else {
                         self.orderOut(nil)
                         if allowInactive { self.presentationSettled?() }
                         return
@@ -538,7 +525,6 @@ final class BarPanel: NSPanel {
             self.isSettlingLayout = false; self.presentationSettled?()
         }
         for (button,old) in moving {
-            button.wantsLayer = true
             let motion = CABasicAnimation(keyPath: "transform")
             motion.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(old.minX-button.frame.minX,old.minY-button.frame.minY,0))
             motion.toValue = NSValue(caTransform3D: CATransform3DIdentity)
@@ -554,30 +540,26 @@ final class BarPanel: NSPanel {
     var groups = Set<String>()
     var displayID: UInt32
     let displayUUID: String
-    init(display: DisplayState, readPresentationSpace: (() -> ActiveSpace?)? = nil,
-         attachFullscreenSpace: ((Int, UInt64) -> Void)? = nil,
-         attachDesktopSpace: ((Int, UInt64?) -> Void)? = nil,
-         readDesktopMembership: ((Int) -> [UInt64]?)? = nil,
-         readOrdinaryDesktopSpaces: (() -> Set<UInt64>?)? = nil,
+    init(display: DisplayState,
          separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
         _ = TaskbarGlassAppearance.isInstalled
         displayID = display.geometry.id
         displayUUID = display.uuid
         let spaceAPI = PrivateWindowAPI()
-        self.readPresentationSpace = readPresentationSpace ?? {
+        self.readPresentationSpace = {
             let states = spaceAPI.activeSpaceStates()
             return display.spaceValue(in: states,separateSpaces: separateSpaces)
         }
-        self.attachDesktopSpace = attachDesktopSpace ?? { windowNumber, space in
+        self.attachDesktopSpace = { windowNumber, space in
             spaceAPI.attachToDesktopSpace(windowNumber: windowNumber,space: space,display: display.uuid,
                                            main: display.geometry.id == CGMainDisplayID(),separateSpaces: separateSpaces)
         }
-        self.readDesktopMembership = readDesktopMembership ?? { spaceAPI.spaces(UInt32($0)) }
-        self.readOrdinaryDesktopSpaces = readOrdinaryDesktopSpaces ?? {
+        self.readDesktopMembership = { spaceAPI.spaces(UInt32($0)) }
+        self.readOrdinaryDesktopSpaces = {
             guard let catalog = spaceAPI.desktopSpaceIDs() else { return nil }
             return display.spaceValue(in: catalog,separateSpaces: separateSpaces)
         }
-        self.attachFullscreenSpace = attachFullscreenSpace ?? { windowNumber, space in
+        self.attachFullscreenSpace = { windowNumber, space in
             spaceAPI.attachToFullscreenSpace(windowNumber: windowNumber,space: space)
         }
         super.init(contentRect: NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,height: 32),
@@ -652,9 +634,6 @@ final class BarPanel: NSPanel {
         }
         configureFullscreenAccess(false)
     }
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
-        super.setFrame(frameRect, display: flag)
-    }
     func configureFrame(display: DisplayState, height: CGFloat) {
         let target = NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,
                             height: height)
@@ -663,9 +642,6 @@ final class BarPanel: NSPanel {
             setFrame(target,display: true); viewport.frame = NSRect(origin: .zero,size: target.size)
             background.setFrameSize(target.size); applySlide()
         }
-        // Per-control shadows keep the floating edge quiet; the default panel
-        // shadow adds a second, much darker contour around the silhouettes.
-        hasShadow = false
     }
     private func applySlide() {
         // The compositor translates content inside a clipped, stationary window,
@@ -696,19 +672,19 @@ final class BarPanel: NSPanel {
             return
         }
         let first = !hasPresented, start = hiddenProgress
-        let opacity = background.layer?.presentation()?.opacity ?? (motionActive ? motionOpacityStart : (background.layer?.opacity ?? 1))
+        let opacity = background.layer!.presentation()?.opacity ?? (motionActive ? motionOpacityStart : background.layer!.opacity)
         hasPresented = true; targetPresented = visible
         cancelSlide()
         let target = visible ? 0.0 : 1.0
         restingProgress = target
-        guard animated, !first, let layer = background.layer,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard animated, !first, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             applySlide()
             if visible {
                 if !presentReadyDesktopSurface() { orderFrontRegardless() }
             } else { orderOut(nil) }
             return
         }
+        let layer = background.layer!
         if !visible && fadeOut {
             ignoresMouseEvents = true
             motionStart = start; motionOpacityStart = opacity; motionActive = true; isFadingFullscreen = true

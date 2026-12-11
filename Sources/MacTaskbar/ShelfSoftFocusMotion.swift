@@ -32,9 +32,6 @@ struct ShelfSoftFocusMotion {
         return (springDuration*(u-amount*sin(angle)/(2*Double.pi)),
                 speed*(1-amount*cos(angle)))
     }
-    func contentOpacity(_ progress: Double) -> Double {
-        Self.contentOpacity(progress)
-    }
     func value(at time: TimeInterval) -> Double {
         if time >= duration { return to }
         return from+Self.spring.value(target:to-from,initialVelocity:velocity,time:clock(at:time).time)

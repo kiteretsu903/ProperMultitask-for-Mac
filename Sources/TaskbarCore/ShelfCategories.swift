@@ -47,8 +47,7 @@ public struct ShelfCategoryGridMetrics: Equatable, Sendable {
     public var gridRows: Int { 2*squareRows }
     public var supportsEighteen: Bool { squareColumns >= 2 }
     public func effectiveSize(for requested: ShelfFolderSize) -> ShelfFolderSize {
-        let normalized = requested == .twentySeven ? .eighteen : requested
-        return normalized == .eighteen && !supportsEighteen ? .nine : normalized
+        requested == .eighteen && !supportsEighteen ? .nine : requested
     }
     /// Uses Nine-grid for categories with at most 9 visible apps and Eighteen-grid
     /// above that across every width that fits a wide card, promoting one Eighteen-grid
@@ -228,9 +227,37 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case place(ShelfCategoryGridPlacement)
     }
 
+    private mutating func moveAppsUnchecked(_ ids: [String], to: String, installed: [ShelfCategoryApplication]) throws {
+        let available = Set(installed.map(\.id))
+        guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
+              Set(ids).count == ids.count,
+              ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
+            throw ShelfDataError.invalid("The selected apps or destination group changed.")
+        }
+        for id in ids where assignments[id] != to {
+            for index in groups.indices { groups[index].appOrder.removeAll { $0 == id } }
+            assignments[id] = to; appendToSavedOrder(id,to:to)
+        }
+    }
+
+    private mutating func reorderAppsUnchecked(_ id: String, _ order: [String], installed: [ShelfCategoryApplication]) throws {
+        guard let index = groups.firstIndex(where:{ $0.id == id }), groups[index].appSort == .custom,
+              Set(order).count == order.count,
+              Set(order) == Set(installed.map(\.id).filter { assignments[$0] == id }) else {
+            throw ShelfDataError.invalid("The group or its applications changed. Nothing was reordered.")
+        }
+        // Absent identities keep their slots when present apps are rearranged.
+        let present = Set(order)
+        var cursor = 0
+        groups[index].appOrder = groups[index].appOrder.map { old in
+            guard present.contains(old) else { return old }
+            defer { cursor += 1 }; return order[cursor]
+        }
+        groups[index].appOrder.append(contentsOf:order.dropFirst(cursor))
+    }
+
     @discardableResult public mutating func apply(_ change: Change,
                                                   installed: [ShelfCategoryApplication]) throws -> Bool {
-        try validate()
         var next = self
         switch change {
         case let .create(raw, id):
@@ -258,16 +285,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             if let placement { next.placement =  .init(columns:placement.columns,rows:placement.rows,size:placement.size,
                 positions:placement.positions.filter { $0.key != id }) }
         case let .moveApps(ids, to):
-            let available = Set(installed.map(\.id))
-            guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
-                  Set(ids).count == ids.count,
-                  ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
-                throw ShelfDataError.invalid("The selected apps or destination group changed.")
-            }
-            for id in ids where assignments[id] != to {
-                for index in next.groups.indices { next.groups[index].appOrder.removeAll { $0 == id } }
-                next.assignments[id] = to; next.appendToSavedOrder(id,to:to)
-            }
+            try next.moveAppsUnchecked(ids,to:to,installed:installed)
         case let .insertApps(ids, to, index):
             let sourceOrder = installed.map(\.id).filter { assignments[$0] == to }
             let displayed = orderedApplications(sourceOrder,in:to)
@@ -275,7 +293,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                   index == nil || target.appSort == .custom else {
                 throw ShelfDataError.invalid("Choose Custom app order before rearranging this group.")
             }
-            _ = try next.apply(.moveApps(ids,to:to),installed:installed)
+            try next.moveAppsUnchecked(ids,to:to,installed:installed)
             if let index {
                 guard index >= 0, index <= displayed.count else {
                     throw ShelfDataError.invalid("The insertion position changed.")
@@ -284,7 +302,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                 let insertion = displayed.prefix(index).filter { !moving.contains($0) }.count
                 var order = displayed.filter { !moving.contains($0) }
                 order.insert(contentsOf:ids,at:insertion)
-                _ = try next.apply(.reorderApps(to,order),installed:installed)
+                try next.reorderAppsUnchecked(to,order,installed:installed)
             }
         case let .sortApps(id, sort):
             guard let index = next.groups.firstIndex(where:{ $0.id == id }) else {
@@ -295,19 +313,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
             next.groups[index].appSort = sort
         case let .reorderApps(id, order):
-            guard let index = next.groups.firstIndex(where:{ $0.id == id }), next.groups[index].appSort == .custom,
-                  Set(order).count == order.count,
-                  Set(order) == Set(installed.map(\.id).filter { assignments[$0] == id }) else {
-                throw ShelfDataError.invalid("The group or its applications changed. Nothing was reordered.")
-            }
-            // Absent identities keep their slots when present apps are rearranged.
-            let present = Set(order)
-            var cursor = 0
-            next.groups[index].appOrder = next.groups[index].appOrder.map { old in
-                guard present.contains(old) else { return old }
-                defer { cursor += 1 }; return order[cursor]
-            }
-            next.groups[index].appOrder.append(contentsOf:order.dropFirst(cursor))
+            try next.reorderAppsUnchecked(id,order,installed:installed)
         case let .moveGroup(id, offset):
             guard let index = groups.firstIndex(where:{ $0.id == id }), abs(offset) == 1,
                   groups.indices.contains(index+offset) else { return false }
@@ -369,14 +375,13 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
 }
 
 public struct ShelfCategoryState: Codable, Equatable, Sendable {
-    public var version = 1
     public var grouping: ShelfCategoryGrouping = .automatic
     public var newApplications: ShelfNewApplicationGrouping = .metadata
     public var custom: ShelfCategoryLayout?
     public var hiddenApplications: Set<String> = []
     public init() {}
     public func validate() throws {
-        guard version == 1, grouping != .custom || custom != nil, hiddenApplications.allSatisfy({ !$0.isEmpty }) else {
+        guard grouping != .custom || custom != nil, hiddenApplications.allSatisfy({ !$0.isEmpty }) else {
             throw ShelfDataError.invalid("Unsupported category grouping data. The original file was kept.")
         }
         try custom?.validate()

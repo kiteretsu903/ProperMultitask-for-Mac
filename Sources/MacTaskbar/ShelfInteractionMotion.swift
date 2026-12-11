@@ -33,8 +33,6 @@ import SwiftUI
     let motion = ShelfTileMotionState()
     private var retireWork: DispatchWorkItem?
     var face: ShelfTileFace? { state.face }
-    var previews: [ShelfPreview] { face?.previews ?? [] }
-    private(set) var plateOutline = CGPath(rect:.zero,transform:nil)
     private(set) var plateFillColor = NSColor.clear.cgColor
     private(set) var plateStrokeColor = NSColor.clear.cgColor
     static let previewDuration: Double = 0.30
@@ -51,7 +49,6 @@ import SwiftUI
                                   folderTarget:tile.folderTarget,concealedPreview:item.folder ? tile.canvas?.dragLiftID : nil,
                                   focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.morphArtworkHidden,
                                   glass:tile.canvas?.rendersLiquidGlass == true,reduced:ShelfInteractionMotion.reduced)
-        plateOutline = tile.folderOutline(in:tile.visibleArtworkFrame)
         tile.effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
             let style = ShelfFolderPlateStyle(dark:dark)

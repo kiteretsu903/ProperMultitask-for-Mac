@@ -1,15 +1,13 @@
 import XCTest
-import CoreFoundation
 @testable import TaskbarCore
 
 final class RectangleGapTests: XCTestCase {
     final class Preferences: RectangleGapPreferences {
+        let mainScreenOnly = false
         var value = RectangleGapValue()
         var writes = 0
-        var failWrite = false
         func read() throws -> RectangleGapValue { value }
         func write(_ value: RectangleGapValue) throws {
-            if failWrite { throw CocoaError(.fileWriteUnknown) }
             self.value = value; writes += 1
         }
     }

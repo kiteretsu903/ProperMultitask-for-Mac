@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-import TaskbarCore
 @testable import MacTaskbar
 @testable import GenieWarpMesh
 

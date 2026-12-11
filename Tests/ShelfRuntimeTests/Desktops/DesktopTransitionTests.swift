@@ -44,7 +44,7 @@ final class DesktopTransitionTests: XCTestCase {
     private func window(_ id: UInt32, on display: DisplayState, space: UInt64, custom: Bool = false) -> TrackedWindow {
         TrackedWindow(identity: .init(pid: 42,launched: 1,windowID: id),appName: "Fixture",bundleID: "test.fixture",
             title: "Window \(id)",frame: custom ? display.geometry.frame : display.geometry.frame.insetBy(dx: 100,dy: 100),
-            spaces: [space],minimized: false,fullScreen: false,appHidden: false,focused: false,
+            spaces: [space],minimized: false,appHidden: false,focused: false,
             nativeFullscreen: false,customFullscreenStructure: custom)
     }
 

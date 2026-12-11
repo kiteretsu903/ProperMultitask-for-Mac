@@ -13,13 +13,6 @@ enum ShelfGestureOverpull {
 
     static func dailyTarget(limit: Double) -> Double { min(0.03,limit*0.60) }
 
-    /// One extended display coordinate: below 1 reveals, above 1 stretches.
-    /// The scale derivative at 1 is .08 on both sides for every panel size.
-    static func offset(progress: Double, limit: Double) -> Double {
-        guard progress > 1, limit > 0 else { return 0 }
-        return min(limit,0.08*(progress-1))
-    }
-
     static func progress(rawAmount: Double, origin: Double, limit: Double) -> Double {
         let raw = max(0,rawAmount), origin = min(1,max(minimumProgress,origin))
         if raw <= fullTravel { return origin+(1-origin)*raw/fullTravel }
@@ -79,14 +72,8 @@ enum ShelfGestureOverpull {
         frame.width > 0 && frame.height > 0 ? 0.10 : 0
     }
 
-    static func presentationFrame(_ frame: CGRect, visibility: Double = 1, overpull: Double) -> CGRect {
-        let base = 0.92+0.08*min(1,max(0,visibility))
-        let width = frame.width*base*(1+overpull), height = frame.height*base*(1+overpull)
-        return CGRect(x:frame.midX-width/2,y:frame.midY-height/2,width:width,height:height)
-    }
-
     static func envelope(frame: CGRect, limit: Double, shadowInset: CGFloat) -> CGRect {
-        frame.union(presentationFrame(frame,overpull:limit))
+        frame.union(presentationFrame(frame,progress:1+limit/0.08))
             .insetBy(dx:-shadowInset,dy:-shadowInset).integral
     }
 }
@@ -215,30 +202,27 @@ struct ShelfGesturePlayback {
         }
     }
 
-    var overpull: Double { progress > 1 || physicalRelease?.isElastic == true ? 0.08*(progress-1) : 0 }
-    var overpullVelocity: Double { progress > 1 || physicalRelease?.isElastic == true ? 0.08*velocity : 0 }
     var hasPendingInwardStretch: Bool { inwardLimit != nil && requestedProgress > 1.0001 }
     var requestedPose: Double { requestedProgress }
     var releaseCrossingSpeed: Double { (physicalRelease?.crossingSpeed ?? pendingCrossingSpeed ?? 0)*clockRate }
     var hiddenPose: Double { minimumProgress }
 
-    init(visibility: Double, overpull: Double = 0, overpullVelocity: Double = 0,
-         progress: Double? = nil, velocity: Double? = nil, couplesOpacity: Bool = true,
+    init(visibility: Double, progress: Double, velocity: Double = 0,
+         couplesOpacity: Bool = true,
          animationSpeed: Double = ShelfGestureTiming.animationSpeed) {
         precondition(animationSpeed.isFinite && animationSpeed > 0)
         playbackRate = animationSpeed
         self.visibility = visibility
-        self.progress = progress ?? ((0.92+0.08*visibility)*(1+overpull)-0.92)/0.08
-        self.velocity = velocity ?? (0.92+0.08*visibility)*overpullVelocity/0.08
-        minimumProgress = self.progress < 0 ? Self.freshStartProgress : 0
-        maximumProgress = max(1,self.progress)
-        if overpull != 0 { inwardLimit = max(0.1,abs(overpull)) }
-        requestedProgress = self.progress; requestedVisibility = visibility
+        self.progress = progress
+        self.velocity = velocity
+        minimumProgress = progress < 0 ? Self.freshStartProgress : 0
+        maximumProgress = max(1,progress)
+        requestedProgress = progress; requestedVisibility = visibility
         self.couplesOpacity = couplesOpacity
-        opacityOriginProgress = self.progress; opacityOrigin = visibility
+        opacityOriginProgress = progress; opacityOrigin = visibility
     }
 
-    mutating func trackInward(rawAmount: Double, origin: Double, velocity: Double, limit: Double,
+    mutating func trackInward(rawAmount: Double, origin: Double, limit: Double,
                               initializeHidden: Bool = false, opacityOrigin: Double? = nil) {
         let target = ShelfGestureOverpull.progress(rawAmount:rawAmount,origin:origin,limit:limit)
         if initializeHidden, inwardLimit == nil {
@@ -268,14 +252,14 @@ struct ShelfGesturePlayback {
     mutating func advanceToFirstDisplay(_ history: ShelfPinchTrackingHistory, through end: TimeInterval,
                                         limit: Double) -> (seconds: TimeInterval, startProgress: Double)? {
         guard freshOpening, !independentFreshOpacity, releaseTarget == nil,
-              history.confirmedAt.isFinite, end.isFinite, end > history.confirmedAt else { return nil }
+              end > history.confirmedAt else { return nil }
         // Match the admission window and avoid unbounded work after a stall.
         let start = max(history.confirmedAt,end-0.4)
-        let samples = history.samples.filter { $0.time.isFinite && $0.rawAmount.isFinite && $0.time <= end }
+        let samples = history.samples.filter { $0.time <= end }
         let first = samples.last(where:{ $0.time <= start }) ?? samples.first
         guard let first, first.time < end else { return nil }
         func setTarget(_ sample: ShelfPinchTrackingSample, playback: inout Self) {
-            playback.trackInward(rawAmount:sample.rawAmount,origin:0,velocity:0,limit:limit,opacityOrigin:0)
+            playback.trackInward(rawAmount:sample.rawAmount,origin:0,limit:limit,opacityOrigin:0)
         }
         setTarget(first,playback:&self)
         beginFreshInwardDisplay()
@@ -298,17 +282,9 @@ struct ShelfGesturePlayback {
         return (end-evaluatedFrom,startProgress)
     }
 
-    /// Refresh the newest input while preparation is hidden. Displayed pose and
-    /// momentum remain at the actual paced state, even for an ended gesture.
-    mutating func refreshUnpresentedInwardTarget(rawAmount: Double, origin: Double, velocity: Double,
-                                         limit: Double, opacityOrigin: Double) {
-        freshOpening = true
-        trackInward(rawAmount:rawAmount,origin:origin,velocity:velocity,limit:limit,opacityOrigin:opacityOrigin)
-    }
-
-    mutating func track(visibility: Double, velocity: Double, overpull: Double = 0, alpha: Double? = nil) {
+    mutating func track(visibility: Double, alpha: Double? = nil) {
         inwardLimit = nil
-        requestedProgress = ((0.92+0.08*visibility)*(1+overpull)-0.92)/0.08
+        requestedProgress = visibility
         maximumProgress = max(maximumProgress,requestedProgress)
         requestedVisibility = min(1,max(0,alpha ?? visibility))
         trackingOpacity = couplesOpacity

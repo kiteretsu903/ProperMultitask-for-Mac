@@ -5,24 +5,18 @@ import TaskbarCore
 /// completion and physical completion are distinct: a timed-out SDK call keeps
 /// its slot until it actually returns, and waiting jobs cannot grow unbounded.
 @MainActor final class ContentCaptureBroker {
+    private static let maximumWaiting = 32
     private struct Job {
         var id: WindowIdentity
         var completion: (WindowContentEvidence) -> Void
-        var delivered = false
     }
     private var jobs: [UUID:Job] = [:]
     private var waiting: [UUID] = []
     private var tasks: [UUID:Task<Void,Never>] = [:]
-    private let capture: @MainActor (WindowIdentity) async -> WindowContentEvidence
-    private let maximumWaiting: Int
     var activeCount: Int { tasks.count }
     var waitingCount: Int { waiting.count }
-    init(maximumWaiting: Int = 32, capture: @escaping @MainActor (WindowIdentity) async -> WindowContentEvidence = WindowContentCapture.capture) {
-        self.maximumWaiting = maximumWaiting; self.capture = capture
-    }
     func enqueue(_ id: WindowIdentity, token: UUID, completion: @escaping (WindowContentEvidence) -> Void) {
-        guard jobs[token] == nil else { return }
-        guard waiting.count < maximumWaiting else {
+        guard waiting.count < Self.maximumWaiting else {
             RefreshDiagnostics.shared.record("content.queue-limit")
             completion(.unavailable); return
         }
@@ -31,19 +25,18 @@ import TaskbarCore
         drain()
     }
     func expire(_ token: UUID) {
-        guard var job = jobs[token], !job.delivered else { return }
-        job.delivered = true
+        guard let job = jobs.removeValue(forKey: token) else { return }
         RefreshDiagnostics.shared.record("content.logical-timeout",fields: ["pid":job.id.pid,"window":job.id.windowID,
             "request":token.uuidString,"physicallyRunning":tasks[token] != nil])
-        if tasks[token] == nil { jobs[token] = nil; waiting.removeAll { $0 == token } }
-        else { jobs[token] = job; tasks[token]?.cancel() }
+        if tasks[token] == nil { waiting.removeAll { $0 == token } }
+        else { tasks[token]?.cancel() }
         job.completion(.unavailable)
     }
     func retain(_ ids: Set<WindowIdentity>) {
         for (token,job) in jobs where !ids.contains(job.id) {
             waiting.removeAll { $0 == token }
-            if tasks[token] != nil { jobs[token]?.delivered = true; tasks[token]?.cancel() }
-            else { jobs[token] = nil }
+            jobs[token] = nil
+            tasks[token]?.cancel()
         }
     }
     private func drain() {
@@ -55,13 +48,13 @@ import TaskbarCore
                 guard let self else { return }
                 RefreshDiagnostics.shared.record("content.started",fields: ["pid":job.id.pid,"window":job.id.windowID,
                     "request":token.uuidString,"active":self.tasks.count])
-                let evidence = await self.capture(job.id)
+                let evidence = await WindowContentCapture.capture(job.id)
                 self.tasks[token] = nil
                 let completed = self.jobs.removeValue(forKey: token)
                 RefreshDiagnostics.shared.record("content.finished",fields: ["pid":job.id.pid,"window":job.id.windowID,
                     "request":token.uuidString,"evidence":String(describing: evidence),"active":self.tasks.count],
                     elapsed: ProcessInfo.processInfo.systemUptime-started)
-                if completed?.delivered == false { completed?.completion(evidence) }
+                completed?.completion(evidence)
                 self.drain()
             }
         }

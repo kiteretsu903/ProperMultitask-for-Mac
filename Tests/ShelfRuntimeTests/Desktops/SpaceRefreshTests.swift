@@ -36,7 +36,7 @@ final class SpaceRefreshTests: XCTestCase {
     private func window(_ id: UInt32, space: UInt64, display: DisplayState) -> TrackedWindow {
         TrackedWindow(identity: .init(pid: 42,launched: 1,windowID: id),appName: "Fixture",bundleID: "test.fixture",
                       title: "Window \(id)",frame: display.geometry.frame.insetBy(dx: 100,dy: 100),spaces: [space],
-                      minimized: false,fullScreen: false,appHidden: false,focused: false)
+                      minimized: false,appHidden: false,focused: false)
     }
 
     @MainActor func testOldScanCannotRestorePreviousSpaceOrRemoveCachedWindows() throws {

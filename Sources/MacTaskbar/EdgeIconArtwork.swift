@@ -10,9 +10,9 @@ import AppKit
         guard let source else { return nil }
         if let cached = cache.object(forKey: source) { return cached }
         let size = 128
-        guard let context = CGContext(data: nil,width: size,height: size,bitsPerComponent: 8,bytesPerRow: size*4,
-            space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return source }
+        let context = CGContext(data: nil,width: size,height: size,bitsPerComponent: 8,bytesPerRow: size*4,
+            space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context,flipped: false)
         source.draw(in: NSRect(x: 0,y: 0,width: size,height: size),from: .zero,operation: .copy,fraction: 1)

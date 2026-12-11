@@ -8,15 +8,6 @@ import XCTest
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass requires macOS 26") }
         _ = NSApplication.shared
         let selector = NSSelectorFromString("_hasActiveAppearance")
-        guard let inheritedMethod = class_getInstanceMethod(NSPanel.self,selector) else {
-            throw XCTSkip("AppKit appearance hook unavailable")
-        }
-        let booleanMethod = try XCTUnwrap(class_getInstanceMethod(NSWindow.self,#selector(getter:NSWindow.isKeyWindow)))
-        let inheritedType = method_copyReturnType(inheritedMethod)
-        let booleanType = method_copyReturnType(booleanMethod)
-        defer { free(inheritedType); free(booleanType) }
-        guard method_getNumberOfArguments(inheritedMethod) == 2,
-              strcmp(inheritedType,booleanType) == 0 else { throw XCTSkip("AppKit appearance ABI changed") }
         XCTAssertTrue(TaskbarGlassAppearance.isShelfInstalled)
         let panel = ShelfPanel(contentRect:CGRect(x:0,y:0,width:1000,height:800),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         let canvas = ShelfCanvas(frame:CGRect(x:0,y:0,width:800,height:540))

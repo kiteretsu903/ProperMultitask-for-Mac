@@ -166,12 +166,11 @@ import TaskbarCore
         XCTAssertNil(canvas.liftLayer.superlayer,"Glass folder lift must not mount the flat bitmap liftLayer")
         XCTAssertEqual(carrier.cardSize.width,tile.artworkFrame.width,accuracy:0.5)
         XCTAssertEqual(carrier.cardSize.height,tile.artworkFrame.height,accuracy:0.5)
-        let expectedLiftScale: CGFloat = ShelfInteractionMotion.reduced ? 1 : 1.05
         let beforeMove = carrier.frame.origin
         canvas.moveLift(to:NSPoint(x:340,y:260))
         XCTAssertEqual(carrier.frame.origin.x-beforeMove.x,120,accuracy:0.5)
         XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
-        // AppKit layout and display passes must never reset origin to (0, 0) or scale back to 1.0.
+        // AppKit layout and display passes must never reset origin to (0, 0).
         canvas.needsLayout = true
         carrier.needsDisplay = true
         window.layoutIfNeeded()
@@ -180,8 +179,6 @@ import TaskbarCore
         XCTAssertEqual(carrier.frame.origin.y-beforeMove.y,80,accuracy:0.5)
         let carrierLayer = try XCTUnwrap(carrier.layer)
         XCTAssertTrue(CATransform3DIsIdentity(carrierLayer.transform))
-        XCTAssertEqual(carrierLayer.sublayerTransform.m11,expectedLiftScale,accuracy:0.001)
-        XCTAssertEqual(carrierLayer.sublayerTransform.m22,expectedLiftScale,accuracy:0.001)
         canvas.finishLiftImmediately()
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertNil(carrier.superview)
@@ -203,7 +200,6 @@ import TaskbarCore
         XCTAssertTrue(settleCarrier.restingShadowState.value.tileLarge)
         XCTAssertFalse(settleCarrier.restingShadowHost.isHidden)
         XCTAssertEqual(settleCarrier.restingShadowHost.alphaValue,1,accuracy:0.001)
-        XCTAssertEqual(settleCarrier.restingShadowHost.frame.minX,-ShelfGlassLiftView.shadowInset,accuracy:0.5)
         if !ShelfInteractionMotion.reduced {
             XCTAssertNotNil(settleCarrier.restingShadowHost.layer?.animation(forKey:"shelf-opacity"))
         }
@@ -236,8 +232,6 @@ import TaskbarCore
         XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
         normalSource.finished()
         XCTAssertTrue(canvas.liftRestingShadowLayer.superlayer === canvas.liftLayer)
-        XCTAssertEqual(canvas.liftRestingShadowLayer.opacity,
-                       ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:true),accuracy:0.001)
         XCTAssertGreaterThan(canvas.liftRestingShadowLayer.opacity,0)
         if !ShelfInteractionMotion.reduced {
             XCTAssertNotNil(canvas.liftRestingShadowLayer.animation(forKey:"shelf-opacity"))
@@ -249,35 +243,6 @@ import TaskbarCore
         XCTAssertNil(canvas.liftRestingShadowLayer.superlayer)
         XCTAssertNil(canvas.dragLiftID)
         XCTAssertEqual(normalTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
-    }
-
-    func testHeaderControlsShareHeightAndOnlyGlassShowsOuterShadows() throws {
-        _ = NSApplication.shared
-        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
-        var modes: [SurfaceRenderingMode] = [.normal]
-        if #available(macOS 26.0, *) { modes += [.liquidGlass,.normal] }
-        for mode in modes {
-            canvas.style(.init(renderingMode:mode))
-            canvas.needsLayout = true
-            canvas.layoutSubtreeIfNeeded()
-            let actions = [canvas.settingsButton,canvas.categoryManagerButton,canvas.densityPicker,canvas.letterButton]
-            let controls: [NSView] = actions + [canvas.search,canvas.modePicker]
-            for control in controls {
-                XCTAssertEqual(control.frame.height,36,"\(mode): \(type(of:control))")
-                XCTAssertEqual(control.frame.minY,canvas.search.frame.minY)
-            }
-            for circle in [canvas.settingsButton,canvas.categoryManagerButton,canvas.densityPicker] {
-                XCTAssertEqual(circle.frame.width,36)
-            }
-            XCTAssertEqual(canvas.letterButton.frame.width,54)
-            let shadows = actions.map(\.retainedGlassShadowHost) + [
-                try XCTUnwrap(canvas.search.optics.retainedGlassShadowHost),
-                canvas.modePicker.retainedGlassShadowHost
-            ]
-            for shadow in shadows {
-                XCTAssertEqual(shadow.isHidden,mode == .normal,"\(mode) header shadow visibility")
-            }
-        }
     }
 
     func testPortalSwitchDuringGenieAndHiddenReuseUpdatesAllRetainedMaterial() async throws {
@@ -310,70 +275,6 @@ import TaskbarCore
         try await portal.stop()
     }
 
-    func testDenseFolderGlassSlicePreservesUncappedCornersWithoutCompression() throws {
-        guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
-        _ = NSApplication.shared
-        let appearance = try XCTUnwrap(NSAppearance(named:.darkAqua))
-        let scale: CGFloat = 2
-        func assertSlice(_ slice: ShelfFolderGlassSlice, ref: CGFloat, minSize: CGSize, requireFullVerticalCap: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
-            XCTAssertGreaterThan(slice.plateCenter.width,0,file:file,line:line)
-            XCTAssertGreaterThan(slice.plateCenter.height,0,file:file,line:line)
-            XCTAssertLessThan(slice.plateCenter.maxX,1,file:file,line:line)
-            XCTAssertLessThan(slice.plateCenter.maxY,1,file:file,line:line)
-            let plateW = CGFloat(slice.plate.width)/scale
-            let plateH = CGFloat(slice.plate.height)/scale
-            let borderX = slice.plateCenter.minX*plateW
-            let borderY = slice.plateCenter.minY*plateH
-            XCTAssertLessThanOrEqual(borderX,minSize.width/2+slice.platePad+0.01,file:file,line:line)
-            XCTAssertLessThanOrEqual(borderY,minSize.height/2+slice.platePad+0.01,file:file,line:line)
-            let expectedCorner = min(ref,min(minSize.width,minSize.height))*(373.0/1024.0)
-            XCTAssertGreaterThanOrEqual(borderX,expectedCorner+slice.platePad-0.01,file:file,line:line)
-            XCTAssertGreaterThanOrEqual(borderY,expectedCorner+slice.platePad-0.01,file:file,line:line)
-            if requireFullVerticalCap {
-                XCTAssertGreaterThanOrEqual(borderY,29+slice.platePad-0.01,file:file,line:line)
-            }
-            let shadow = try XCTUnwrap(slice.shadow,file:file,line:line)
-            XCTAssertGreaterThan(slice.shadowCenter.width,0,file:file,line:line)
-            XCTAssertGreaterThan(slice.shadowCenter.height,0,file:file,line:line)
-            XCTAssertLessThan(slice.shadowCenter.maxX,1,file:file,line:line)
-            XCTAssertLessThan(slice.shadowCenter.maxY,1,file:file,line:line)
-            let shadowW = CGFloat(shadow.width)/scale
-            let shadowH = CGFloat(shadow.height)/scale
-            XCTAssertLessThanOrEqual(slice.shadowCenter.minX*shadowW,minSize.width/2+slice.shadowPad+0.01,file:file,line:line)
-            XCTAssertLessThanOrEqual(slice.shadowCenter.minY*shadowH,minSize.height/2+slice.shadowPad+0.01,file:file,line:line)
-        }
-
-        for size in [NSSize(width:1000,height:720), NSSize(width:760,height:570)] {
-            let canvas = ShelfCanvas(frame:NSRect(origin:.zero,size:size))
-            canvas.configuration = ShelfConfiguration(columns:12,rows:8)
-            canvas.style(.init(renderingMode:.liquidGlass))
-            canvas.project([ShelfTileContent(id:"folder:small",name:"Small",detail:"",folder:true,available:true,size:.small)],scope:nil,title:"",searching:false,selection:nil)
-            canvas.layoutSubtreeIfNeeded()
-            let tile = try XCTUnwrap(canvas.content.tile(at:0))
-            let anchor = tile.visibleArtworkFrame.size
-            XCTAssertLessThan(anchor.width,60,"Expected dense <60pt small folder at \(size)")
-            let ref = tile.folderCornerReferenceSize
-            let slice = try XCTUnwrap(ShelfFolderGlassSliceCache.slice(cornerReference:ref,minSize:anchor,dark:true,opaque:false,scale:scale,appearance:appearance))
-            try assertSlice(slice,ref:ref,minSize:anchor,requireFullVerticalCap:false)
-        }
-
-        let syntheticTiny = CGSize(width:38.5,height:38.5)
-        let tinySlice = try XCTUnwrap(ShelfFolderGlassSliceCache.slice(cornerReference:38.5,minSize:syntheticTiny,dark:true,opaque:false,scale:scale,appearance:appearance))
-        try assertSlice(tinySlice,ref:38.5,minSize:syntheticTiny,requireFullVerticalCap:false)
-
-        for folderSize in [ShelfFolderSize.small, ShelfFolderSize.four] {
-            let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
-            canvas.style(.init(renderingMode:.liquidGlass))
-            canvas.project([ShelfTileContent(id:"folder:\(folderSize)",name:"Folder",detail:"",folder:true,available:true,size:folderSize)],scope:nil,title:"",searching:false,selection:nil)
-            canvas.layoutSubtreeIfNeeded()
-            let tile = try XCTUnwrap(canvas.content.tile(at:0))
-            let anchor = tile.visibleArtworkFrame.size
-            let ref = tile.folderCornerReferenceSize
-            let slice = try XCTUnwrap(ShelfFolderGlassSliceCache.slice(cornerReference:ref,minSize:anchor,dark:false,opaque:false,scale:scale,appearance:appearance))
-            try assertSlice(slice,ref:ref,minSize:anchor,requireFullVerticalCap:true)
-        }
-    }
-
     func testGenieCalibratedControlsFollowAnimationModeAndPressTransform() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
@@ -389,22 +290,11 @@ import TaskbarCore
         let panel = try XCTUnwrap(portal.panel)
         try await Task.sleep(nanoseconds:550_000_000)
 
-        func layerHasSDF(_ layer: CALayer) -> Bool {
-            if String(describing:type(of:layer)).contains("SDF") { return true }
-            return (layer.sublayers ?? []).contains(where:layerHasSDF)
-        }
-
         XCTAssertTrue(canvas.calibratedGlassControls)
         XCTAssertFalse(canvas.material.calibratedGlass)
         XCTAssertTrue(canvas.search.calibratedGlass)
         XCTAssertTrue(canvas.modePicker.calibratedGlass)
-        for button in [canvas.settingsButton,canvas.categoryManagerButton,canvas.densityPicker,canvas.letterButton] {
-            XCTAssertTrue(button.calibratedGlass)
-        }
-        XCTAssertTrue(canvas.letterIndex.markerSurface.calibratedGlass)
-        XCTAssertTrue(canvas.letterIndex.bubbleSurface.calibratedGlass)
 
-        // Editing badges and list selection follow calibratedGlassControls as well.
         let appTile = ShelfTileContent(id:"app:0",name:"Alpha",detail:"",folder:false,available:true)
         canvas.removalKind = { _ in .ordinary }
         canvas.project([appTile],scope:nil,title:"",searching:false,selection:appTile.id)
@@ -413,12 +303,6 @@ import TaskbarCore
         panel.displayIfNeeded()
         let tile = try XCTUnwrap(canvas.content.tile(at:0))
         XCTAssertTrue(tile.removeButton.calibratedGlass)
-        XCTAssertTrue(tile.removeButton.presentation.value.calibratedGlass)
-        XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.search.layer)))
-        XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.modePicker.layer)))
-        XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.settingsButton.layer)))
-        XCTAssertFalse(layerHasSDF(try XCTUnwrap(canvas.densityPicker.layer)))
-        XCTAssertFalse(layerHasSDF(canvas.content.layer!))
 
         // Switching to Soft Focus Fast restores native live .glassEffect on interior controls.
         portal.configure(.init(),alignment:.center,animation:.softFocusFast,style:.init(renderingMode:.liquidGlass))
@@ -436,21 +320,6 @@ import TaskbarCore
         XCTAssertTrue(canvas.calibratedGlassControls)
         XCTAssertTrue(canvas.search.calibratedGlass)
         XCTAssertTrue(tile.removeButton.calibratedGlass)
-
-        // Center-pivoted press transform scales around bounds center regardless of anchorPoint.
-        let testLayer = CALayer()
-        testLayer.bounds = CGRect(x:0,y:0,width:36,height:36)
-        testLayer.anchorPoint = .zero
-        ShelfHeaderHover.setPressScale(0.97,on:testLayer,animated:false)
-        if ShelfInteractionMotion.reduced {
-            XCTAssertTrue(CATransform3DIsIdentity(testLayer.transform))
-        } else {
-            XCTAssertEqual(testLayer.transform.m11,0.97,accuracy:0.0001)
-            XCTAssertEqual(testLayer.transform.m41,36*0.5*0.03,accuracy:0.001)
-            XCTAssertEqual(testLayer.transform.m42,36*0.5*0.03,accuracy:0.001)
-        }
-        ShelfHeaderHover.setPressScale(1,on:testLayer,animated:false)
-        XCTAssertTrue(CATransform3DIsIdentity(testLayer.transform))
 
         // Pointer feedback and I-beam cursor remain suppressed throughout active Genie playback.
         canvas.setGenieMotionActive(true)

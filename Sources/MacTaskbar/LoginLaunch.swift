@@ -1,30 +1,16 @@
 import AppKit
 import ServiceManagement
 
-@MainActor protocol LoginLaunchBackend: AnyObject {
-    var state: SMAppService.Status { get }
-    func register() throws
-    func unregister() throws
-    func openSettings()
-}
-@MainActor private final class SystemLoginLaunchBackend: LoginLaunchBackend {
-    var state: SMAppService.Status { SMAppService.mainApp.status }
-    func register() throws { try SMAppService.mainApp.register() }
-    func unregister() throws { try SMAppService.mainApp.unregister() }
-    func openSettings() { SMAppService.openSystemSettingsLoginItems() }
-}
-
 /// The system service is the source of truth. Never register during startup or
 /// restore a cached preference over a change made in System Settings.
 @MainActor final class LoginLaunchService {
-    private let backend: any LoginLaunchBackend
     let allowed: Bool
     private(set) var state: SMAppService.Status = .notRegistered
     private(set) var error: String?
     private var attemptedEnabled: Bool?
     var changed: (() -> Void)?
-    init(allowed: Bool = true, backend: (any LoginLaunchBackend)? = nil) {
-        self.allowed = allowed; self.backend = backend ?? SystemLoginLaunchBackend()
+    init(allowed: Bool = true) {
+        self.allowed = allowed
         refresh()
     }
     var enabled: Bool { state == .enabled || state == .requiresApproval }
@@ -42,7 +28,7 @@ import ServiceManagement
         }
     }
     func refresh() {
-        let next: SMAppService.Status = allowed ? backend.state : .notRegistered
+        let next: SMAppService.Status = allowed ? SMAppService.mainApp.status : .notRegistered
         guard state != next else { return }
         state = next; error = nil; attemptedEnabled = nil; changed?()
     }
@@ -51,20 +37,20 @@ import ServiceManagement
         refresh(); error = nil; attemptedEnabled = value
         do {
             if value {
-                if !enabled { try backend.register() }
-            } else if enabled { try backend.unregister() }
+                if !enabled { try SMAppService.mainApp.register() }
+            } else if enabled { try SMAppService.mainApp.unregister() }
         } catch {
             self.error = "Could not \(value ? "enable" : "disable") login startup: \(error.localizedDescription)"
         }
         // A successful registration may still require approval. Even a throwing
         // call can change state; show the actual result alongside any failure.
-        state = backend.state
+        state = SMAppService.mainApp.status
         if (value && enabled) || (!value && state == .notRegistered) { error = nil }
         if error == nil { attemptedEnabled = nil }
         changed?()
     }
     func retry() { if let value = attemptedEnabled { setEnabled(value) } }
-    func openSettings() { guard allowed else { return }; backend.openSettings() }
+    func openSettings() { guard allowed else { return }; SMAppService.openSystemSettingsLoginItems() }
 }
 
 enum LaunchOrigin {

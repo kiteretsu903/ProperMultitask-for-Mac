@@ -437,9 +437,8 @@ final class ShelfTile: NSView {
     weak var canvas: ShelfCanvas?
     var content: ShelfTileContent?
     var chosen = false { didSet { if oldValue != chosen { refreshAccessibility(); visual.feedback(tile:self) } } }
-    var folderCandidate = false { didSet { if oldValue != folderCandidate { needsDisplay = true } } }
     var folderTarget = false { didSet { if oldValue != folderTarget { visual.feedback(tile:self) } } }
-    var pressed = false { didSet { if oldValue != pressed { visual.feedback(tile:self); needsDisplay = true; canvas?.listSelection.update() } } }
+    var pressed = false { didSet { if oldValue != pressed { visual.feedback(tile:self); canvas?.listSelection.update() } } }
     let removeButton = ShelfRemoveButton(frame: .zero)
     let semantics = ShelfTileAccessibility()
     private var pageAccessible = true
@@ -494,7 +493,6 @@ final class ShelfTile: NSView {
         visual.feedback(tile:self,animated:false)
         alphaValue = canvas?.dragOpacity(for:content?.id ?? "") ?? 1
     }
-    func setMorphArtworkHidden(_ hidden: Bool) { visual.setArtworkHidden(hidden); visual.feedback(tile:self,animated:false) }
     var captionFrame: NSRect {
         NSRect(x:4,y:labelY,width:bounds.width-8,height:max(14,min(34,bounds.height-labelY)))
     }
@@ -522,6 +520,9 @@ final class ShelfTile: NSView {
         removeButton.isHidden = true; removeButton.target = self; removeButton.action = #selector(removeApplication); addSubview(removeButton)
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        (superview as? ShelfContentSurface)?.accessibilityHitTest(point) ?? super.accessibilityHitTest(point)
+    }
     private var geometry: ShelfTileGeometry { ShelfTileGeometry(content:content,bounds:bounds) }
     var appArtworkFrame: NSRect { geometry.appArtworkFrame }
     static func gridArtworkFrame(_ size: NSSize, category: Bool) -> NSRect {
@@ -597,22 +598,19 @@ final class ShelfTile: NSView {
         self.canvas = canvas
         isHidden = false
         setDragConcealed(canvas.dragOpacity(for:value.id) == 0,animated:false)
-        alphaValue = canvas.dragOpacity(for:value.id)
         visual.setArtworkHidden(folderMorphConcealed)
-        if alphaValue < 1 { canvas.trackDimmedTile(self) }
-        folderCandidate = canvas.dropFolderCandidate == value.id
         folderTarget = canvas.dropFolderTarget == value.id
-        if let old = content, old == value { self.canvas = canvas; updateRemovalControl(); return }
+        if let old = content, old == value { updateRemovalControl(); return }
         let reused = content?.id != value.id
-        pressed = false; content = value; self.canvas = canvas
+        pressed = false; content = value
         if reused { canvas.applyReflow(to:self,animated:false) }
         toolTip = value.name + (value.available || value.folder ? "" : " — Unavailable")
-        rebuildVisual(animatePreviewLayout:canvas.animatingCategoryDensity); updateRemovalControl(); needsDisplay = true
+        rebuildVisual(animatePreviewLayout:canvas.animatingCategoryDensity)
     }
     func applyArtwork(_ images: [CGImage]) {
         guard let old = content else { return }
         guard old.artwork.count != images.count || !zip(old.artwork,images).allSatisfy({ $0 === $1 }) else { return }
-        content?.artwork = images; rebuildVisual(); needsDisplay = true
+        content?.artwork = images; rebuildVisual()
     }
     func activateItem() -> Bool {
         guard superview === canvas?.content, semantics.value.visible, semantics.value.enabled, canvas?.bodyInputBlocked != true,
@@ -657,7 +655,12 @@ final class ShelfTile: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard canvas?.bodyInputBlocked != true, let origin, let id = content?.id, !dragStarted,
               hypot(event.locationInWindow.x-origin.x,event.locationInWindow.y-origin.y) >= 5 else { return }
+        var pointerReleased: Bool {
+            (NSEvent.pressedMouseButtons & 1) == 0 ||
+                NSApp.nextEvent(matching:.leftMouseUp,until:.distantPast,inMode:.eventTracking,dequeue:false) != nil
+        }
         cancelLongPress()
+        if pointerReleased { dragStarted = true; pressed = false; canvas?.release(id,inside:false); return }
         guard let nonce = canvas?.beginDrag?(id) else { return }
         dragStarted = true; pressed = false
         canvas?.dragGrabOffset = convert(origin,from: nil)
@@ -666,6 +669,10 @@ final class ShelfTile: NSView {
         // AppKit owns the drag lifecycle; one compositor layer owns its image.
         // A transparent native image avoids a second, mismatched drag snapshot.
         canvas?.startLift(tile:self,point:canvas!.convert(event.locationInWindow,from:nil))
+        if pointerReleased {
+            canvas?.endDrag?(); canvas?.clearDrop(); canvas?.dragGrabOffset = nil; canvas?.finishLiftImmediately()
+            return
+        }
         dragging.setDraggingFrame(NSRect(x:0,y:0,width:1,height:1),contents:NSImage(size:NSSize(width:1,height:1)))
         let session = beginDraggingSession(with: [dragging],event: event,source: canvas!.nativeDragSource(id:id,nonce:nonce))
         session.animatesToStartingPositionsOnCancelOrFail = false
@@ -723,9 +730,7 @@ final class ShelfTile: NSView {
     let densityPicker = ShelfHeaderAction(.symbol("square.grid.3x3"),identifier:"shelf-category-density",label:"Category layout",help:"Category layout")
     let categoryManagerButton = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"shelf-category-manager",label:"Manage apps",help:"Manage apps")
     var manageCategories: (() -> Void)?
-    private var customCategoryGrouping = false
-    func configureCategoryEditing(_ custom: Bool, available: Bool) {
-        customCategoryGrouping = custom
+    func configureCategoryEditing(available: Bool) {
         categoryManagerButton.enabled = available
         updateRootHeaderVisibility()
     }
@@ -885,7 +890,6 @@ final class ShelfTile: NSView {
     var commitFolderDrop: ((String,String,[String:ShelfGrid.Position]?) -> Bool)?
     var commitDrop: ((String,String?,Int,String?) -> Bool)?
     var rootInsertionPlan: ((String,ShelfGrid.Position) -> [String:ShelfGrid.Position]?)?
-    var rootInsertionPosition: ((String,ShelfGrid.Position) -> ShelfGrid.Position?)?
     var commitRootInsertion: ((String,ShelfGrid.Position) -> Bool)?
     var commitSpatialDrop: ((String,[String:ShelfGrid.Position],Int,Int) -> Bool)?
     var rootPositions: [String:ShelfGrid.Position] = [:]
@@ -917,21 +921,17 @@ final class ShelfTile: NSView {
         }
         guard let i = items.firstIndex(where:{$0.id == source}),
               let frame = pageLayout.frame(at:i) else { return pointer }
-        let tile = ShelfTile(frame:frame); tile.content = items[i]
-        return NSPoint(x:pointer.x+tile.artworkFrame.midX-grab.x,y:pointer.y+tile.artworkFrame.midY-grab.y)
+        let geometry = ShelfTileGeometry(content:items[i],bounds:frame)
+        return NSPoint(x:pointer.x+geometry.artworkFrame.midX-grab.x,y:pointer.y+geometry.artworkFrame.midY-grab.y)
     }
     private func visibleDropFrame(_ index: Int) -> NSRect? {
         guard let frame = pageLayout.frame(at:index) else { return nil }
         let offset = reflowOffsets[items[index].id] ?? .zero
         return frame.offsetBy(dx:offset.x,dy:offset.y)
     }
-    private(set) var dropFolderCandidate: String?
     private(set) var dropFolderTarget: String?
     private var dropProposal: ShelfDropProposal?
-    private var dimmedIDs = Set<String>()
-    private let dimmedTiles = NSHashTable<ShelfTile>.weakObjects()
     private var nativeSources: [UUID:ShelfNativeDragSource] = [:]
-    func trackDimmedTile(_ tile: ShelfTile) { dimmedTiles.add(tile) }
     func dragOpacity(for id: String) -> CGFloat { id == dragLiftID ? 0 : 1 }
     func nativeDragSource(id: String, nonce: UUID) -> ShelfNativeDragSource {
         let source = ShelfNativeDragSource { [weak self] in
@@ -1217,11 +1217,6 @@ final class ShelfTile: NSView {
             button.setMotionSuppressed(active)
         }
     }
-    var motionStyle: TaskbarStyle {
-        var value = shelfStyle
-        value.dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        return value
-    }
     func style(_ style: TaskbarStyle, appearance mode: ShelfAppearance = .dark, calibratedControls: Bool? = nil) {
         if shelfStyle != style { cancelBrowseTransition() }
         let geometryChanged = shelfStyle.usesLiquidGlass != style.usesLiquidGlass
@@ -1281,7 +1276,7 @@ final class ShelfTile: NSView {
         layer?.cornerRadius = 18; layer?.borderWidth = 0
         needsDisplay = true
         func refreshTiles(_ view: NSView) {
-            if let tile = view as? ShelfTile { tile.rebuildVisual(); tile.needsDisplay = true }
+            if let tile = view as? ShelfTile { tile.rebuildVisual() }
             else { view.subviews.forEach(refreshTiles) }
         }
         refreshTiles(self)
@@ -1559,7 +1554,6 @@ final class ShelfTile: NSView {
     private(set) var categoryDensityMorph: ShelfCategoryDensityMorph?
     var categoryDensityMotionActive: Bool { categoryDensityMorph != nil }
     private var contentMotionEnd: DispatchWorkItem?
-    private var contentMotionGeneration = 0
     private(set) var closingFolder = false
     private(set) var folderMorph: ShelfFolderMorph?
     var currentFolderCornerReference: CGFloat {
@@ -1623,17 +1617,15 @@ final class ShelfTile: NSView {
         let interrupted = contentMotionActive
         let initialProgress = closing ? (interrupted ? folderMorph?.displayedProgress() ?? 1 : 1) : 0
         let displayed: [Float] = views.map {
-            guard let layer = $0.layer else {
-                return reduced ? Float($0.alphaValue) : Float(ShelfFolderMorph.foregroundOpacity(initialProgress))
-            }
+            let layer = $0.layer!
             return layer.animation(forKey:"shelf-folder-opacity") != nil ? (layer.presentation()?.opacity ?? layer.opacity) : layer.opacity
         }
-        let backdropLayer = rootBackdrop.layer
-        let backdropAnimated = backdropLayer?.animation(forKey:"shelf-root-retreat") != nil
-        let backdropPresentation = backdropAnimated ? backdropLayer?.presentation() : nil
-        let displayedBackdropOpacity = backdropAnimated ? (backdropPresentation?.opacity ?? Float(1-initialProgress)) : (backdropLayer?.opacity ?? Float(1-initialProgress))
-        let displayedBackdropScale = backdropAnimated ? ((backdropPresentation?.value(forKeyPath:"transform.scale") as? NSNumber)?.doubleValue ?? (1-0.12*initialProgress)) : Double(backdropLayer?.transform.m11 ?? CGFloat(1-0.12*initialProgress))
-        let displayedBackdropPosition = backdropPresentation?.position ?? backdropLayer?.position
+        let backdropLayer = rootBackdrop.layer!
+        let backdropAnimated = backdropLayer.animation(forKey:"shelf-root-retreat") != nil
+        let backdropPresentation = backdropAnimated ? backdropLayer.presentation() : nil
+        let displayedBackdropOpacity = backdropAnimated ? (backdropPresentation?.opacity ?? backdropLayer.opacity) : backdropLayer.opacity
+        let displayedBackdropScale = backdropAnimated ? ((backdropPresentation?.value(forKeyPath:"transform.scale") as? NSNumber)?.doubleValue ?? Double(backdropLayer.transform.m11)) : Double(backdropLayer.transform.m11)
+        let displayedBackdropPosition = backdropPresentation?.position ?? backdropLayer.position
         cancelContentMotion()
         let duration = ShelfFolderMotion.duration(closing:closing,reduced:reduced)
         contentMotionActive = true; closingFolder = closing
@@ -1642,16 +1634,15 @@ final class ShelfTile: NSView {
         folderSurface.setFolderShape(cornerReferenceSize:currentFolderCornerReference)
         folderSurface.isHidden = rendersLiquidGlass && !reduced && folderMorph != nil
         if !folderSurface.isHidden { folderSurface.layoutSubtreeIfNeeded() }
-        let generation = contentMotionGeneration
         let finishItem = DispatchWorkItem { [weak self] in
-            guard let self, self.contentMotionGeneration == generation else { return }
+            guard let self else { return }
             CATransaction.begin(); CATransaction.setDisableActions(true)
             self.cancelContentMotion()
             completion?()
             CATransaction.commit()
         }
         contentMotionEnd = finishItem
-        if !reduced { folderMorph?.animate(in:self,closing:closing,from:initialProgress,duration:duration,interrupted:interrupted,displayedOpacities:interrupted ? displayed : nil) }
+        if !reduced { folderMorph?.animate(in:self,closing:closing,from:initialProgress,duration:duration,displayedOpacities:interrupted ? displayed : nil) }
         else { folderMorph?.restoreSource() }
         let start = (!reduced ? folderMorph?.motionStartTime : nil) ?? CACurrentMediaTime()
         func opacity(from: Float, to: Float) -> CAKeyframeAnimation {
@@ -1667,10 +1658,11 @@ final class ShelfTile: NSView {
             updateRootHeaderVisibility(forFolderClose:true)
             for view in rootHeaderViews where !view.isHidden {
                 view.wantsLayer = true
-                if let layer = view.layer { install(opacity(from:0,to:1),on:layer,key:"shelf-header-return") }
+                install(opacity(from:0,to:1),on:view.layer!,key:"shelf-header-return")
             }
         }
-        if let layer = rootBackdrop.layer {
+        do {
+            let layer = rootBackdrop.layer!
             rootBackdrop.isHidden = false; rootBackdrop.alphaValue = closing ? 1 : 0
             let initialOpacity = interrupted ? displayedBackdropOpacity : (closing ? Float(0) : Float(1))
             var animations: [CAAnimation] = [opacity(from:initialOpacity,to:closing ? 1 : 0)]
@@ -1679,7 +1671,7 @@ final class ShelfTile: NSView {
                 let endScale = closing ? 1.0 : 0.88
                 let retreat = ShelfFolderMotion.animation("transform.scale",duration:duration) { initialScale+(endScale-initialScale)*$0 }
                 let recessed = NSPoint(x:layer.position.x+(0.5-layer.anchorPoint.x)*layer.bounds.width*0.12,y:layer.position.y+(0.5-layer.anchorPoint.y)*layer.bounds.height*0.12)
-                let initialPosition = interrupted ? (displayedBackdropPosition ?? layer.position) : (closing ? recessed : layer.position)
+                let initialPosition = interrupted ? displayedBackdropPosition : (closing ? recessed : layer.position)
                 let endPosition = closing ? layer.position : recessed
                 let center = ShelfFolderMotion.animation("position",duration:duration) {
                     NSValue(point:NSPoint(x:initialPosition.x+(endPosition.x-initialPosition.x)*$0,y:initialPosition.y+(endPosition.y-initialPosition.y)*$0))
@@ -1692,7 +1684,7 @@ final class ShelfTile: NSView {
         }
         for (index,view) in views.enumerated() where reduced {
             view.wantsLayer = true
-            guard let layer = view.layer else { continue }
+            let layer = view.layer!
             let initial = interrupted ? displayed[index] : (closing ? Float(view.alphaValue) : 0)
             install(opacity(from:initial,to:closing ? 0 : Float(view.alphaValue)),on:layer,key:"shelf-folder-opacity")
         }
@@ -1722,8 +1714,7 @@ final class ShelfTile: NSView {
         var cards: [ShelfCategoryDensitySnapshot.Card] = []
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for index in pageLayout.geometry.indices(on:settledPage) {
-                guard items.indices.contains(index),
-                      let frameInContent = pageLayout.frame(at:index),
+                guard let frameInContent = pageLayout.frame(at:index),
                       let tile = content.tile(at:index) else { continue }
                 tile.layoutSubtreeIfNeeded()
                 let item = items[index]
@@ -1780,7 +1771,6 @@ final class ShelfTile: NSView {
         cancelCategoryDensityMotion()
         if browseChange == .none { cancelBrowseTransition() }
         folderMorph?.endMotion()
-        contentMotionGeneration &+= 1
         contentMotionEnd?.cancel(); contentMotionEnd = nil; contentMotionActive = false; closingFolder = false
         clearFolderForegroundMotion()
         folderSurface.isHidden = !folderPresented
@@ -1824,8 +1814,7 @@ final class ShelfTile: NSView {
             let gridPoint = content.convert(local,from: self)
             let page = Int(floor(gridPoint.x/max(1,pageLayout.geometry.width)))
             for index in pageLayout.geometry.indices(on: page) {
-                let path = IndexPath(item:index,section:0)
-                if pageLayout.frame(at:path.item)?.contains(gridPoint) == true,
+                if pageLayout.frame(at:index)?.contains(gridPoint) == true,
                    let tile = content.tile(at:index) {
                     let tilePoint = tile.convert(local,from: self)
                     if !tile.removeButton.isHidden && tile.removeButton.frame.contains(tilePoint) { return tile.removeButton }
@@ -1880,7 +1869,7 @@ final class ShelfTile: NSView {
         if verticalList && (event.keyCode == 121 || event.keyCode == 116) { restoreListScroll(listScrollY + (event.keyCode == 121 ? 1 : -1)*scroll.bounds.height); return true }
         if pagingKey {
             let step = (event.keyCode == 121 || event.keyCode == 124) ? 1 : -1
-            if let stepPage { stepPage(step) } else { navigate?(targetPage+step) }
+            stepPage?(step)
             return true
         }
         if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) { contextMenuPresenter.popUp(menu,at: NSPoint(x: 24,y: 90),for: self); return true }
@@ -2050,7 +2039,7 @@ final class ShelfTile: NSView {
         if let step = dragEdge.update(direction:direction,time:time) { navigate?(targetPage+step) }
         guard inside, abs(offset-Double(targetPage)) <= 0.01, !contentMotionActive else { resetDropFeedback(); return [] }
         let point = dragVisualCenter(source:source,pointer:point)
-        let sourceIsFolder = dragSourceIsFolder?(source) ?? items.first(where:{$0.id == source})?.folder ?? false
+        let sourceIsFolder = dragSourceIsFolder?(source) == true
         let pageItems = pageLayout.geometry.indices(on:targetPage)
         if acceptedInsertion == nil, let original = pageItems.first(where: { items[$0].id == source }),
            visibleDropFrame(original)?.contains(point) == true {
@@ -2070,17 +2059,14 @@ final class ShelfTile: NSView {
         let attr = hit.flatMap { visibleDropFrame($0) }
         var candidate: String?
         if let target, let frame = attr, !sourceIsFolder, scope == nil {
-            let tile = ShelfTile(frame:frame); tile.content = target
-            let art = tile.visibleArtworkFrame.offsetBy(dx:frame.minX,dy:frame.minY)
+            let geometry = ShelfTileGeometry(content:target,bounds:frame)
+            let art = geometry.visibleArtworkFrame.offsetBy(dx:frame.minX,dy:frame.minY)
             if folderHover.contains(point,in:art,target:target.id) { candidate = target.id }
         }
-        _ = folderHover.update(candidate,point:point,time:time)
-        dropFolderCandidate = candidate; dropFolderTarget = candidate
-        for item in content.preparedTiles {
-            do { let tile = item;
-                tile.folderCandidate = tile.content?.id == candidate
-                tile.folderTarget = tile.content?.id == candidate
-            }
+        folderHover.update(candidate,time:time)
+        dropFolderTarget = candidate
+        for tile in content.preparedTiles {
+            tile.folderTarget = tile.content?.id == candidate
         }
         if let folder = candidate {
             insertionKey = nil; acceptedInsertion = nil
@@ -2118,7 +2104,7 @@ final class ShelfTile: NSView {
         calculatingInsertion = true
         defer { calculatingInsertion = false }
         if scope == nil, let sourceIndex = items.firstIndex(where:{$0.id == source}) {
-            guard let plan = pageLayout.geometry.grid.inserting(sourceIndex,relativeTo:hit,after:after,onPage:targetPage,columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows) else { resetDropFeedback(); return [] }
+            guard let plan = pageLayout.geometry.grid.inserting(sourceIndex,relativeTo:hit,after:after,onPage:targetPage) else { resetDropFeedback(); return [] }
             spatialPlan = plan
             previewRootPositions(Dictionary(uniqueKeysWithValues:zip(items.map(\.id),plan)),source:source)
             action = .place(plan)
@@ -2211,8 +2197,6 @@ final class ShelfTile: NSView {
     }
     private func clearSpatialPreview() {
         spatialPlan = nil
-        dimmedIDs.removeAll()
-        dimmedTiles.allObjects.forEach { $0.alphaValue = dragOpacity(for:$0.content?.id ?? "") }; dimmedTiles.removeAllObjects()
         applyReflow([:])
     }
     private func displayedFrames() -> [String:NSRect] {
@@ -2286,11 +2270,11 @@ final class ShelfTile: NSView {
         var targetCornerReference: CGFloat?
         for (i,item) in items.enumerated() {
             guard item.id == id || item.previewIDs.contains(id) || item.id == committedFolderTarget, let attr = pageLayout.frame(at:i) else { continue }
-            let tile = ShelfTile(frame:attr); tile.content = item
-            var art = tile.artworkFrame
+            let geometry = ShelfTileGeometry(content:item,bounds:attr)
+            var art = geometry.artworkFrame
             if item.id != id, let slot = item.previewIDs.firstIndex(of:id) {
                 let last = item.size.previewCapacity-1
-                let body = item.size == .small || slot < item.directPreviewCount ? tile.previewFrame(min(slot,item.size.previewCapacity-1)) : tile.entrancePreviewFrame(min(slot-last,3))
+                let body = item.size == .small || slot < item.directPreviewCount ? geometry.previewFrame(min(slot,item.size.previewCapacity-1)) : geometry.entrancePreviewFrame(min(slot-last,3))
                 art = body.insetBy(dx:-body.width*ShelfIconGeometry.outsetFraction,dy:-body.height*ShelfIconGeometry.outsetFraction)
             }
             if item.id == committedFolderTarget && !item.previewIDs.contains(id) {
@@ -2299,7 +2283,7 @@ final class ShelfTile: NSView {
             }
             targetItem = item
             targetTile = content.tile(at:i)
-            targetCornerReference = (targetTile ?? tile).folderCornerReferenceSize
+            targetCornerReference = targetTile?.folderCornerReferenceSize ?? geometry.folderCornerReferenceSize
             destination = convert(art.offsetBy(dx:attr.minX,dy:attr.minY),from:content); break
         }
         let end = destination ?? liftStartFrame
@@ -2384,11 +2368,8 @@ final class ShelfTile: NSView {
         // Reveal the real artwork and remove the lift in one render transaction.
         // Fading the tile here leaves a blank frame after the lift disappears.
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        content.preparedTiles.forEach { item in
-            do { let tile = item;
-                tile.setDragConcealed(false,animated:false); tile.visual.feedback(tile:tile,animated:false)
-
-            }
+        content.preparedTiles.forEach { tile in
+            tile.setDragConcealed(false,animated:false); tile.visual.feedback(tile:tile,animated:false)
         }
         content.flushOpticalPages()
         content.prepareForDisplay()
@@ -2416,8 +2397,7 @@ final class ShelfTile: NSView {
             guard plan.count == items.count else { clearDrop(); return false }
             result = commitSpatialDrop?(source,Dictionary(uniqueKeysWithValues:zip(proposal.identities,plan)),pageLayout.geometry.columns,pageLayout.geometry.rows) == true
         case .folder(let target):
-            if let commitFolderDrop { result = commitFolderDrop(source,target,folderPreviewPlan) }
-            else { result = commitDrop?(source,scope,0,target) == true }
+            result = commitFolderDrop?(source,target,folderPreviewPlan) == true
         case .extract(let position): result = commitRootInsertion?(source,position) == true
         case .insert(let index): result = commitDrop?(source,scope,index,nil) == true
         }
@@ -2430,12 +2410,11 @@ final class ShelfTile: NSView {
     }
     private func resetDropFeedback() {
         insertionKey = nil; acceptedInsertion = nil; acceptedInsertionPlan = nil; folderPreviewPlan = nil
-        dropProposal = nil; folderHover = ShelfFolderHover(); dropFolderCandidate = nil; dropFolderTarget = nil
+        dropProposal = nil; folderHover = ShelfFolderHover(); dropFolderTarget = nil
         calculatingInsertion = false
         clearSpatialPreview()
         content.preparedTiles.forEach {
-            ($0 as? ShelfTile)?.folderCandidate = false
-            ($0 as? ShelfTile)?.folderTarget = false
+            $0.folderTarget = false
         }
     }
     func clearDrop() {

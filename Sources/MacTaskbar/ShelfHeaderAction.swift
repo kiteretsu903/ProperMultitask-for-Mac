@@ -151,9 +151,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private(set) var calibratedGlass = false
     private(set) var renderingMode: SurfaceRenderingMode = .normal
     var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
-    var retainedGlassShadowHost: NSView { shadowHost }
-    var faceFrame: CGRect { bounds }
-    var outline: CGPath { CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil) }
     var action: (() -> Void)?
     var popupMenu: AppMenu? { state.menu }
     var enabled: Bool {

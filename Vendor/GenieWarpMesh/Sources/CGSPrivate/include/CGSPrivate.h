@@ -33,11 +33,7 @@ extern CGSConnectionID GWMMainConnectionID(void);
 
 // MARK: - Window Bounds API
 
-/// Get the bounds of a window directly from the window server.
-/// Unlike NSWindow.frame, this returns real-time bounds even during a title bar drag.
-/// @param cid    Connection ID from GWMMainConnectionID().
-/// @param wid    The window number (NSWindow.windowNumber).
-/// @param bounds Pointer to a CGRect to receive the window bounds (CG coordinate system, top-left origin).
+/// Returns whether the private Core Graphics window warp symbol resolved at launch.
 extern bool GWMAvailable(void);
 
 // MARK: - Mesh Warp API

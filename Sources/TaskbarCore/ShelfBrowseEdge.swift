@@ -60,40 +60,21 @@ public struct ShelfBrowseGestureOwner: Sendable {
     }
 }
 
-public struct ShelfBrowseBookmark: Equatable, Sendable {
-    public var page: Int
-    public var focus: String?
-    public var listOffset: Double
-    public init(page:Int,focus:String?,listOffset:Double = 0) {
-        self.page = page; self.focus = focus; self.listOffset = listOffset
-    }
-}
-
-/// A preview owns one adjacent destination and two immutable bookmarks. It has
-/// no persistence or focus side effects; a matching session can commit once.
+/// A preview owns one adjacent destination. It has no persistence or focus side effects.
 public struct ShelfBrowseEdgeTransition: Sendable {
-    public let epoch: UInt64
-    public let source: ShelfBrowseMode
     public let target: ShelfBrowseMode
-    public let sourceBookmark: ShelfBrowseBookmark
-    public let targetBookmark: ShelfBrowseBookmark
     public let direction: Double
     public private(set) var travel = 0.0
-    public private(set) var finished = false
     public var unsignedTravel: Double { travel*direction }
-    public var progress: Double { unsignedTravel/ShelfBrowseMotion.span }
-    public init(epoch:UInt64,source:ShelfBrowseMode,target:ShelfBrowseMode,
-                sourceBookmark:ShelfBrowseBookmark,targetBookmark:ShelfBrowseBookmark,travel initialTravel:Double = 0) {
+    public init(source:ShelfBrowseMode,target:ShelfBrowseMode,travel initialTravel:Double = 0) {
         let modes = ShelfBrowseMode.allCases
         precondition(abs(modes.firstIndex(of:target)!-modes.firstIndex(of:source)!) == 1)
-        self.epoch = epoch; self.source = source; self.target = target
-        self.sourceBookmark = sourceBookmark; self.targetBookmark = targetBookmark
+        self.target = target
         direction = modes.firstIndex(of:target)! > modes.firstIndex(of:source)! ? 1 : -1
         let limit = ShelfBrowseMotion.span+ShelfBrowseMotion.maxOverpull
         travel = min(limit,max(0,initialTravel))*direction
     }
     public mutating func update(displacement:Double) {
-        guard !finished, displacement.isFinite else { return }
         let signed = travel*direction, step = displacement*direction
         if step <= 0 {
             // Pullback moves 1:1 with zero reversal debt.
@@ -115,11 +96,7 @@ public struct ShelfBrowseEdgeTransition: Sendable {
             travel = (signed+damped)*direction
         }
     }
-    public mutating func finish(epoch:UInt64,velocity:Double,cancelled:Bool,allowShortFlick:Bool = false) -> ShelfBrowseMode? {
-        guard self.epoch == epoch, !finished else { return nil }
-        finished = true
-        guard !cancelled,
-              Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity,allowShortFlick:allowShortFlick)) == direction else { return nil }
-        return target
+    public func finish(velocity:Double,allowShortFlick:Bool = false) -> ShelfBrowseMode? {
+        Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity,allowShortFlick:allowShortFlick)) == direction ? target : nil
     }
 }

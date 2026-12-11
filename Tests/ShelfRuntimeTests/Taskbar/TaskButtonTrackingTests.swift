@@ -4,13 +4,12 @@ import XCTest
 @testable import TaskbarCore
 
 final class TaskButtonTrackingTests: XCTestCase {
-    @MainActor private func withButton(reorderable: Bool = true,
-                                      _ body: (NSPanel,TaskButton) throws -> Void) rethrows {
+    @MainActor private func withButton(_ body: (NSPanel,TaskButton) throws -> Void) rethrows {
         _ = NSApplication.shared
         let panel = NSPanel(contentRect: NSRect(x: 40,y: 40,width: 160,height: 80),
                             styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         let button = TaskButton(); button.frame = NSRect(x: 0,y: 0,width: 100,height: 40)
-        if reorderable { button.reorderItem = LayoutItem(app: "test.fixture",windows: ["1"]) }
+        button.reorderItem = LayoutItem(app: "test.fixture",windows: ["1"])
         panel.contentView?.addSubview(button)
         defer {
             button.clicked = nil; button.reorderStarted = nil; button.reorderEnded = nil
@@ -20,20 +19,19 @@ final class TaskButtonTrackingTests: XCTestCase {
     }
 
     @MainActor private func event(_ type: NSEvent.EventType, panel: NSPanel, x: CGFloat = 20,
-                                 y: CGFloat = 20, count: Int = 1,
+                                 y: CGFloat = 20,
                                  modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(with: type,location: NSPoint(x: x,y: y),modifierFlags: modifiers,
             timestamp: 0,windowNumber: panel.windowNumber,context: nil,eventNumber: 1,
-            clickCount: count,pressure: type == .leftMouseUp ? 0 : 1)!
+            clickCount: 1,pressure: type == .leftMouseUp ? 0 : 1)!
     }
 
-    @MainActor private func press(_ button: TaskButton, panel: NSPanel, x: CGFloat = 20,
-                                 count: Int = 1, modifiers: NSEvent.ModifierFlags = []) {
+    @MainActor private func press(_ button: TaskButton, panel: NSPanel) {
         // Bound a regression to the old synchronous tracking loop. It consumes
         // this release immediately; the event-driven path leaves it queued.
-        let release = event(.leftMouseUp,panel: panel,x: x,count: count,modifiers: modifiers)
+        let release = event(.leftMouseUp,panel: panel)
         NSApp.postEvent(release,atStart: true)
-        button.mouseDown(with: event(.leftMouseDown,panel: panel,x: x,count: count,modifiers: modifiers))
+        button.mouseDown(with: event(.leftMouseDown,panel: panel))
         _ = NSApp.nextEvent(matching: .leftMouseUp,until: .distantPast,inMode: .eventTracking,dequeue: true)
     }
 

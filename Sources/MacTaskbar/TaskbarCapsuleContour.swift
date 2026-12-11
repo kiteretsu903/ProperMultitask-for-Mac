@@ -3,10 +3,10 @@ import AppKit
 // Keep the trailing capsule unchanged. Tuck only the leading cap under the
 // original-size artwork, joining back to full height within the icon width.
 enum TaskbarCapsuleContour {
-    static func path(in rect:CGRect, reference:CGFloat, leadingInset:CGFloat) -> CGPath {
-        let original = TemplateCapsule.path(in:rect,cornerReferenceSize:reference)
+    static func path(in rect:CGRect) -> CGPath {
+        let original = TemplateCapsule.path(in:rect)
         let h = min(rect.width,rect.height)
-        let inset = min(max(0,leadingInset),h*0.08)
+        let inset = min(0.5,h*0.08)
         guard inset > 0, rect.width > h*1.6 else { return original }
         let start = rect.minX+h/2, end = rect.minX+h
         let ratio = (h-2*inset)/h

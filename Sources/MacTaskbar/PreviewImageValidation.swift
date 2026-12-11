@@ -18,7 +18,7 @@ enum PreviewImageValidation {
             guard let context = CGContext(data:bytes.baseAddress,width:side,height:side,
                                           bitsPerComponent:8,bytesPerRow:stride,space:CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else {
-                return true
+                return false
             }
             context.interpolationQuality = .none
             context.setBlendMode(.copy)
@@ -26,9 +26,5 @@ enum PreviewImageValidation {
             let visible = Swift.stride(from:3,to:bytes.count,by:4).filter { bytes[$0] > 16 }.count
             return Double(visible) / Double(side * side) >= 0.05
         }
-    }
-    static func previewImage(_ image: CGImage, size: CGSize) -> NSImage? {
-        guard hasUsableImage(image) else { return nil }
-        return NSImage(cgImage:image,size:size)
     }
 }

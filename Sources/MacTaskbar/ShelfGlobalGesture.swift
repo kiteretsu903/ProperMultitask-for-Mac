@@ -79,7 +79,7 @@ import ApplicationServices
             if !eventTap.owns(sample.token) { source.finishCapture(sample.token) }
             progress(sample); return
         }
-        guard registered, eventTap.active, source.accepts(sample.token), directionAllowed(direction), sample.ownsGesture,
+        guard registered, eventTap.active, source.accepts(sample.token), directionAllowed(), sample.ownsGesture,
               ProcessInfo.processInfo.systemUptime-queued < 0.4,
               ownershipGranted || eventTap.owns(sample.token) || (systemSettings.allowsRawFallback(direction) && eventTap.allowsRawFallback(direction)) else { return }
         if let old = activeProgress, old.token != sample.token { abortProgress() }
@@ -118,20 +118,16 @@ import ApplicationServices
 
     private func authorizedDisplayInput(for admitted: ShelfPinchSnapshot, includeHistory: Bool) -> ShelfPinchFirstDisplayInput? {
         guard let direction = admitted.direction, registered, eventTap.active,
-              directionAllowed(direction), source.accepts(admitted.token),
+              directionAllowed(), source.accepts(admitted.token),
               !(latestCaptureDecision?.token == admitted.token && latestCaptureDecision?.decision == .pass),
               eventTap.owns(admitted.token)
                 || (latestCaptureDecision?.token == admitted.token && latestCaptureDecision?.decision == .own)
                 || (systemSettings.allowsRawFallback(direction) && eventTap.allowsRawFallback(direction)) else { return nil }
         let (current,samples) = includeHistory ? source.presentationSnapshotWithTrackingSamples() : (source.presentationSnapshot(),[])
         guard current.token == admitted.token, current.direction == direction,
-              current.phase != .cancelled, current.ownsGesture,
-              current.amount.isFinite, current.velocity.isFinite,
-              current.rawAmount?.isFinite != false, current.rawVelocity?.isFinite != false,
-              current.inputTime?.isFinite != false, current.receivedTime?.isFinite != false,
-              current.terminalReceivedTime?.isFinite != false else { return nil }
+              current.phase != .cancelled, current.ownsGesture else { return nil }
         let received = current.phase == .ended ? current.terminalReceivedTime ?? current.receivedTime : current.receivedTime
-        guard let received, received.isFinite else { return nil }
+        guard let received else { return nil }
         let age = ProcessInfo.processInfo.systemUptime-received
         guard age >= 0, age < 0.4 else { return nil }
         if let time = current.inputTime, let old = admitted.inputTime, time < old { return (admitted,nil) }
@@ -171,7 +167,7 @@ import ApplicationServices
         // Keep the active tap across device enumeration so the tail of an
         // already-owned native pinch cannot leak to Dock during hotplug.
         guard permission(), eventTap.active, source.start() else {
-            source.stop(); eventTap.stop(); registered = false; status = "Trackpad input disconnected. Retry to reconnect."; changed?(); return
+            eventTap.stop(); registered = false; status = "Trackpad input disconnected. Retry to reconnect."; changed?(); return
         }
         refreshEligibility()
     }
@@ -204,16 +200,15 @@ import ApplicationServices
         if value != systemSettings { systemSettings = value; refreshEligibility() }
         desktop.check()
     }
-    private func directionAllowed(_ direction: ShelfPinchDirection) -> Bool {
+    private func directionAllowed() -> Bool {
         // System settings are advisory. Actual event ownership decides whether
         // we can open without also triggering the native system action.
         desktop.mode == .normal
     }
     private func refreshEligibility() {
-        if let sample = activeProgress, let direction = sample.direction, !directionAllowed(direction) { abortProgress() }
-        source.updateEligibility(inward:directionAllowed(.inward),outward:directionAllowed(.outward))
+        source.updateEligibility(inward:directionAllowed(),outward:directionAllowed())
         if let sample = activeProgress ?? settlingProgress,
-           (sample.phase == .tracking && !source.accepts(sample.token)) || !directionAllowed(sample.direction ?? .inward) { abortProgress() }
+           (sample.phase == .tracking && !source.accepts(sample.token)) || !directionAllowed() { abortProgress() }
         guard registered else { return }
         updateStatus(); changed?()
     }

@@ -4,16 +4,13 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfGestureMotionTests: XCTestCase {
-    func points(_ scale:Double) -> [ShelfPinchContact] {
-        [(-0.22,-0.20),(0.22,-0.20),(-0.22,0.20),(0.22,0.20)].enumerated().map { .init(id:$0.offset,x:0.5+$0.element.0*scale,y:0.5+$0.element.1*scale) }
-    }
     @MainActor func testRealPortalReversalReleaseCancelAndExternalInterruption() async throws {
         _=NSApplication.shared
         let screen=try XCTUnwrap(NSScreen.main)
         for glass in [false,true] {
             let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at:directory) }
-            let portal=ShelfPortal(directory:directory,usesGenie:false,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
+            let portal=ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
             let style=TaskbarStyle(renderingMode:glass ? .liquidGlass : .normal)
             portal.configure(.init(),alignment:.center,animation:.scale,style:style); portal.start()
             let anchor=NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+5,width:36,height:32)

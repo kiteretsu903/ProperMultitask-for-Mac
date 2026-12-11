@@ -44,18 +44,9 @@ import SwiftUI
     private var focusRequest = 0
     private var recordingGeneration = 0
     private(set) var recording = false
-    var value: ShelfShortcut? { get { currentValue } set { currentValue = newValue; render() } }
     var changed: ((ShelfShortcut) -> Void)?
     var recordingChanged: ((Bool) -> Void)?
     private var tokens: [NSObjectProtocol] = []
-    var isEnabled: Bool {
-        get { enabled }
-        set {
-            enabled = newValue
-            if !newValue { finish(restoreFocus:false) }
-            render()
-        }
-    }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { false }
@@ -70,8 +61,8 @@ import SwiftUI
     convenience init() { self.init(frame:.zero) }
     required init?(coder:NSCoder) { fatalError() }
     private func render() {
-        let title = invalid ? "Use a modifier or F-key" : recording ? "Press Shortcut…" : value?.title ?? "Choose Shortcut…"
-        host.rootView = ShelfShortcutRecorderContent(title:title,recording:recording,value:value?.title ?? "Not set",
+        let title = invalid ? "Use a modifier or F-key" : recording ? "Press Shortcut…" : currentValue?.title ?? "Choose Shortcut…"
+        host.rootView = ShelfShortcutRecorderContent(title:title,recording:recording,value:currentValue?.title ?? "Not set",
             enabled:enabled,focusRequest:focusRequest,begin:{ [weak self] in self?.beginRecording() })
     }
     func synchronize(value:ShelfShortcut?,enabled:Bool) {
@@ -102,7 +93,7 @@ import SwiftUI
         })
     }
     func beginRecording() {
-        guard isEnabled, !recording, window?.makeFirstResponder(self) == true else { return }
+        guard enabled, !recording, window?.makeFirstResponder(self) == true else { return }
         recordingGeneration += 1; invalid = false; recording = true; render(); recordingChanged?(true)
     }
     private func finish(restoreFocus:Bool) {
@@ -128,7 +119,7 @@ import SwiftUI
         if event.keyCode == 53 { finish(restoreFocus:true); return }
         let shortcut = ShelfShortcut(keyCode:UInt32(event.keyCode),modifiers:UInt64(event.modifierFlags.rawValue & ShelfShortcut.modifierMask),keyName:ShelfShortcut.name(UInt32(event.keyCode)))
         guard shortcut.valid else { invalid = true; render(); NSSound.beep(); return }
-        value = shortcut; changed?(shortcut); finish(restoreFocus:true)
+        currentValue = shortcut; changed?(shortcut); finish(restoreFocus:true)
     }
     deinit { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
 }

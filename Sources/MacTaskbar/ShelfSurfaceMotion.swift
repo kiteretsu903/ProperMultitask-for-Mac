@@ -67,7 +67,7 @@ import SwiftUI
     }
     /// Displayed progress from the analytical Core Animation timeline.
     func displayedProgress() -> Double {
-        let elapsed = duration > 0 ? (CACurrentMediaTime()-start)/duration : 1
+        let elapsed = (CACurrentMediaTime()-start)/duration
         return min(1,max(0,fromProgress+(toProgress-fromProgress)*ShelfFolderMotion.progress(elapsed)))
     }
     static func fade(_ p: Double, from: Double, to: Double) -> Double {
@@ -78,11 +78,11 @@ import SwiftUI
     static func foregroundOpacity(_ progress: Double) -> Double {
         fade(progress,from:0.10,to:0.70)
     }
-    func animate(in canvas: ShelfCanvas, closing: Bool, from initial: Double, duration: Double, interrupted: Bool = false, displayedOpacities: [Float]? = nil) {
+    func animate(in canvas: ShelfCanvas, closing: Bool, from initial: Double, duration: Double, displayedOpacities: [Float]? = nil) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         endMotion()
         fromProgress = initial; toProgress = closing ? 0 : 1; self.duration = duration
-        prepare(in:canvas,interrupted:interrupted)
+        prepare(in:canvas)
         // Rendering the cached preview and 9-slice plate must not consume flight time.
         start = CACurrentMediaTime()
         let clip = CALayer()
@@ -95,7 +95,7 @@ import SwiftUI
         animateForeground(in:canvas,closing:closing,displayedOpacities:displayedOpacities)
         CATransaction.commit()
     }
-    private func prepare(in canvas: ShelfCanvas, interrupted: Bool) {
+    private func prepare(in canvas: ShelfCanvas) {
         expanded = canvas.folderFrame; cornerReference = canvas.currentFolderCornerReference
         glass = canvas.rendersLiquidGlass; surface = canvas.folderSurface
         // A retained morph may close after an appearance or material change.
@@ -248,9 +248,7 @@ import SwiftUI
         }
     }
     func endMotion() {
-        surface?.layer?.removeAnimation(forKey:"shelf-folder-transform")
         surface?.layer?.removeAnimation(forKey:"shelf-folder-opacity")
-        surface?.layer?.transform = CATransform3DIdentity
         surface?.layer?.mask?.removeAllAnimations()
         surface?.layer?.mask = nil
         surface?.masksOutlineExternally = false
@@ -279,21 +277,18 @@ import SwiftUI
 
 @MainActor final class ShelfListSelection {
     let surface = ShelfControlPlate(role:.selection)
-    private var pulse: Timer?
     private var displayPulse: ShelfDisplayPulse?
-    private weak var canvas: ShelfCanvas?
+    private unowned let canvas: ShelfCanvas
     init(canvas:ShelfCanvas) {
         self.canvas = canvas; surface.layer?.opacity = 0
     }
     private func cancelMotion() {
-        pulse?.invalidate(); pulse = nil
         displayPulse?.invalidate(); displayPulse = nil
     }
     private func present(_ rect:CGRect) {
-        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true,calibrated:canvas?.calibratedGlassControls == true)
+        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true,calibrated:canvas.calibratedGlassControls)
     }
     func update(animated:Bool = true) {
-        guard let canvas else { return }
         let tile = canvas.content.preparedTiles.first {
             $0.content?.presentation == .list && ($0.pressed || ($0.chosen && canvas.keyboardFocusVisible))
         }
@@ -324,15 +319,9 @@ import SwiftUI
                     step(max(CACurrentMediaTime(),link.targetTimestamp))
                 }
             } else {
-                let timer = Timer(timeInterval:1/120,repeats:true) { [weak self] timer in
-                    MainActor.assumeIsolated {
-                        guard self != nil else { timer.invalidate(); return }
-                        step(CACurrentMediaTime())
-                    }
-                }
-                pulse = timer; RunLoop.main.add(timer,forMode:.common)
+                present(target)
             }
-        } else if (pulse == nil && displayPulse == nil) || !animated { cancelMotion(); present(target) }
+        } else if displayPulse == nil || !animated { cancelMotion(); present(target) }
         ShelfInteractionMotion.set(surface.layer!,"opacity",Float(1),duration:0.12,animated:animated)
     }
 }

@@ -7,7 +7,7 @@ extension Settings {
     var excludedTaskbarApps: [String] {
         get { defaults.stringArray(forKey:"excludedTaskbarApps") ?? [] }
         set {
-            let ids = Set(newValue.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }).sorted()
+            let ids = Set(newValue).sorted()
             guard ids != excludedTaskbarApps else { return }
             defaults.set(ids,forKey:"excludedTaskbarApps"); changed?()
         }
@@ -34,12 +34,10 @@ struct ExcludedTaskbarApp: Identifiable {
 /// lookups belong on a worker, with one active batch and the latest requested IDs.
 @MainActor final class ExcludedAppMetadataLoader {
     private let queue = DispatchQueue(label: "app.mactaskbar.excluded-app-metadata",qos: .utility)
-    private let load: (String) -> ExcludedTaskbarApp
     private var requested = Set<String>()
     private var loading = false
     private(set) var entries: [String:ExcludedTaskbarApp] = [:]
     var changed: (() -> Void)?
-    init(load: @escaping (String) -> ExcludedTaskbarApp = ExcludedTaskbarApp.load) { self.load = load }
     func request(_ ids: [String]) {
         requested = Set(ids)
         entries = entries.filter { requested.contains($0.key) }
@@ -47,9 +45,8 @@ struct ExcludedTaskbarApp: Identifiable {
         let missing = requested.subtracting(entries.keys).sorted()
         guard !missing.isEmpty else { return }
         loading = true
-        let load = load
         queue.async {
-            let loaded = missing.map(load)
+            let loaded = missing.map(ExcludedTaskbarApp.load)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 for entry in loaded where self.requested.contains(entry.id) { self.entries[entry.id] = entry }
@@ -77,11 +74,10 @@ extension SettingsPanelModel {
         }
         settings.excludedTaskbarApps = ids
         excludedAppError = invalid ? "Choose an application with a bundle identifier." : ""
-        refresh()
     }
     func removeExcludedApp(_ id: String) {
         settings.excludedTaskbarApps.removeAll { $0 == id }
-        excludedAppError = ""; refresh()
+        excludedAppError = ""
     }
     func chooseExcludedApps() {
         let picker = NSOpenPanel()

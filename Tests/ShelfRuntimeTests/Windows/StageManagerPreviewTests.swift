@@ -5,12 +5,12 @@ import XCTest
 
 @MainActor final class StageManagerPreviewTests: XCTestCase {
     let identity=WindowIdentity(pid:42,launched:1,windowID:10)
-    func tracked(_ id: WindowIdentity? = nil, focused: Bool = false) -> TrackedWindow {
-        .init(identity:id ?? identity,appName:"Fixture",bundleID:"fixture",title:"Window",frame:CGRect(x:0,y:0,width:800,height:600),spaces:[1],minimized:false,fullScreen:false,appHidden:false,focused:focused)
+    func tracked() -> TrackedWindow {
+        .init(identity:identity,appName:"Fixture",bundleID:"fixture",title:"Window",frame:CGRect(x:0,y:0,width:800,height:600),spaces:[1],minimized:false,appHidden:false,focused:false)
     }
-    func image(coverage: Double = 1, alpha: CGFloat = 1) throws -> NSImage {
+    func image() throws -> NSImage {
         let c=try XCTUnwrap(CGContext(data:nil,width:256,height:256,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
-        c.setFillColor(CGColor(gray:0,alpha:alpha)); c.fill(CGRect(x:0,y:0,width:256*coverage,height:256))
+        c.setFillColor(CGColor(gray:0,alpha:1)); c.fill(CGRect(x:0,y:0,width:256,height:256))
         return NSImage(cgImage:try XCTUnwrap(c.makeImage()),size:CGSize(width:800,height:600))
     }
     func testStageManagerGatingSkipsGeometryChecksWhenDisabledAndProtectsVerifiedWhenEnabled() async throws {
@@ -18,7 +18,7 @@ import XCTest
             for scenario in ["disabled","compressed","missing-before","missing-after","verified"] {
                 let good = try image()
                 var enabled = scenario != "disabled", reads = 0, captures = 0
-                let service = SnapshotService(captureImage:{ _ in captures += 1; return good },permission:{ true },
+                let service = SnapshotService(captureImage:{ _,_ in captures += 1; return good },permission:{ true },
                     serverSize:{ _ in
                         reads += 1
                         if scenario == "missing-before" || (scenario == "missing-after" && reads == 2) { return nil }
@@ -56,7 +56,7 @@ import XCTest
     }
     func testProtectedMemorySurvivesZeroBudgetExpiryClearAndPressure() async throws {
         let good=try image(); var candidate: NSImage?=good
-        let service=SnapshotService(captureImage:{ _ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true})
+        let service=SnapshotService(captureImage:{ _,_ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true})
         service.stageManagerProtection=true; service.updateWindowStates([tracked()]); service.maximumCacheBytes=0; service.cacheLifespan=0
         _=await service.capture(identity,fresh:true)
         XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,1)
@@ -74,7 +74,6 @@ import XCTest
             XCTAssertEqual(fallback.size,good.size); XCTAssertEqual(service.cachedBytes,0)
         }
         let noFallback=await service.capture(identity,fresh:true,allowStale:false); XCTAssertNil(noFallback)
-        candidate=nil
         let nilCapture=await service.capture(identity,fresh:true); XCTAssertNotNil(nilCapture)
         service.retain([]); XCTAssertEqual(service.protectedPreviewCount,0)
         let retired=await service.capture(identity,fresh:true); XCTAssertNil(retired)

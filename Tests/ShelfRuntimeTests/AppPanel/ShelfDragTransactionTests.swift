@@ -10,7 +10,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
         let ids = (0..<12).map { "app:\($0)" }
-        var tree = ShelfArrangement(root:ids); tree.applePresetVersion = 1
+        var tree = ShelfArrangement(root:ids); tree.applePresetApplied = true
         let file = directory.appendingPathComponent("launcher-layout.json")
         try JSONEncoder().encode(tree).write(to:file)
         let apps = ids.map { ShelfApplication(id:$0,name:$0,url:directory.appendingPathComponent($0+".app"),alternatives:[],revision:"1",keys:[],category:"public.app-category.utilities") }

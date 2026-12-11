@@ -22,7 +22,6 @@ public struct ShelfPageMotion: Sendable {
         self.position = position; self.velocity = velocity; self.target = target; self.bounds = bounds
     }
     public mutating func advance(seconds: Double) {
-        guard seconds.isFinite, seconds > 0 else { return }
         let time = seconds
         var omega = 20.0
         // At a hard destination boundary, choose enough critical damping to

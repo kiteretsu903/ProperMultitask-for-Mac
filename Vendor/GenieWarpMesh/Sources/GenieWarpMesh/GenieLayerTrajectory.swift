@@ -76,9 +76,6 @@ struct GenieLayerTrajectory {
         }
         return path
     }
-    func nativeMaterialOutline(_ outline: CGPath, at progress: Double) -> CGPath {
-        nativeMaterialOutline(outline,at:progress,mesh:points(at:progress))
-    }
     /// A live pose shares the same points with its foreground mesh and all optics.
     func nativeMaterialOutline(_ outline: CGPath, at progress: Double, mesh: [CGPoint]) -> CGPath {
         if progress == 0 {

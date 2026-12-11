@@ -2,7 +2,6 @@ import XCTest
 @testable import TaskbarCore
 
 final class CoreTests: XCTestCase {
-    let main = DisplayGeometry(id: 1,frame: CGRect(x: 0,y: 0,width: 1440,height: 900),scale: 2)
     func testCrowdingUsesOverflowWithoutShrinkingOrLosingWindows() {
         let cases: [(width: CGFloat,spacing: CGFloat,available: CGFloat,count: Int,mode: AppMergeMode,visible: Int)] = [
             (160,3,800,50,.whenFull,4),

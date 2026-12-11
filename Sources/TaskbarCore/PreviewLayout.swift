@@ -24,7 +24,7 @@ public struct PreviewLayout {
 
     public init(windowSizes: [CGSize], height: Double, availableWidth: Double, availableHeight: Double) {
         let maxWidth = max(Self.minimumCardWidth,availableWidth-16)
-        imageHeight = min(Self.normalizedHeight(height),max(40,availableHeight-72))
+        imageHeight = min(height, max(40, availableHeight-72))
         let cardHeight = imageHeight+56
         var rows: [[CGRect]] = [[]]
         var x = 0.0

@@ -14,9 +14,6 @@ struct PreviewCardGeometry {
         title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:32)
         actions = CGRect(x:image.minX+12,y:image.maxY-40,width:92,height:28)
     }
-    func action(_ kind: PreviewAction) -> CGRect {
-        CGRect(x:actions.minX+6+CGFloat(kind.index)*20,y:actions.minY+2,width:20,height:24)
-    }
 }
 
 @MainActor final class PreviewCard: ObservableObject {
@@ -68,10 +65,6 @@ struct PreviewCardGeometry {
         let local = view.convert(window.convertPoint(fromScreen:point),from:nil)
         return view.containsSelection(local)
     }
-    func actionScreenRect(_ kind: PreviewAction) -> CGRect? {
-        guard let image = imageScreenRect else { return nil }
-        return geometry.action(kind).offsetBy(dx:image.minX-geometry.image.minX,dy:image.minY-geometry.image.minY)
-    }
     func excludesSelection(_ imageLocal: CGPoint) -> Bool {
         actionsPresented && geometry.actions.contains(CGPoint(x:imageLocal.x+geometry.image.minX,y:imageLocal.y+geometry.image.minY))
     }
@@ -92,9 +85,9 @@ struct PreviewCardGeometry {
         let value = active && (pointerHovered || !focusedActions.isEmpty)
         if actionsPresented != value { actionsPresented = value }
     }
-    func activate() { if active, container?.window?.isVisible == true { choose?() } }
+    func activate() { if active { choose?() } }
     func performAction(_ kind: PreviewAction) {
-        guard active, container?.window?.isVisible == true, kind != .newWindow || newWindowAvailable else { return }
+        guard active, kind != .newWindow || newWindowAvailable else { return }
         retire()
         perform?(kind)
     }
@@ -126,7 +119,7 @@ struct PreviewCardGeometry {
         bounds.contains(point) && visibleRect.contains(point) && card?.active == true && card?.excludesSelection(point) == false
     }
     override func mouseDown(with event: NSEvent) {
-        guard window?.isVisible == true, !isHidden, card?.active == true else { return }
+        guard card?.active == true else { return }
         pressing = true; card?.pressBegan?()
     }
     override func mouseDragged(with event: NSEvent) {
@@ -150,7 +143,7 @@ struct PreviewCardGeometry {
     func makeNSView(context: Context) -> PreviewSelectionInput {
         let view = PreviewSelectionInput(); view.card = card; card.selectionInput = view; return view
     }
-    func updateNSView(_ view: PreviewSelectionInput, context: Context) { view.card = card; card.selectionInput = view }
+    func updateNSView(_ view: PreviewSelectionInput, context: Context) {}
     static func dismantleNSView(_ view: PreviewSelectionInput, coordinator: ()) {
         view.cancelPress()
         if view.card?.selectionInput === view { view.card?.selectionInput = nil }
@@ -271,7 +264,6 @@ private extension PreviewAction {
                 .allowedDynamicRange(.standard)
         }.buttonStyle(PreviewActionStyle()).disabled(!enabled).onHover { over in
             hovered = over
-            if over, card.active { card.hoverChanged?(false) }
         }
             .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
             .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(kind,focused:focused) }
@@ -353,12 +345,10 @@ private extension PreviewAction {
 }
 
 @MainActor private final class PreviewSceneState: ObservableObject {
-    struct ScrollRequest: Equatable { let id: WindowIdentity; let revision = UUID() }
     let cards: [PreviewCard]
     let rows: [[PreviewCard]]
     let documentSize: CGSize
     @Published var style: TaskbarStyle
-    @Published var scrollRequest: ScrollRequest?
     init(cards:[PreviewCard],documentSize:CGSize,style:TaskbarStyle) {
         self.cards = cards; self.documentSize = documentSize; self.style = style
         rows = Dictionary(grouping:cards,by:{ $0.frame.minY }).sorted { $0.key > $1.key }.map { $0.value.sorted { $0.frame.minX < $1.frame.minX } }
@@ -373,23 +363,19 @@ private extension PreviewAction {
             PreviewPlate(style:state.style,radius:CGFloat(PreviewLayout.plateCornerRadius))
                 .shadow(color:.black.opacity(state.style.dark ? 0.22 : 0.16),radius:12,y:3)
                 .padding(inset)
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(alignment:.leading,spacing:0) {
-                        ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
-                            HStack(alignment:.top,spacing:0) {
-                                ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
-                                    PreviewCardContent(card:card).id(card.identity)
-                                        .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
-                                }
-                            }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
-                        }
-                    }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
-                }.scrollIndicators(.automatic)
-                    .onChange(of:state.scrollRequest) { _,request in
-                        if let request { proxy.scrollTo(request.id,anchor:.top) }
+            ScrollView(.vertical) {
+                VStack(alignment:.leading,spacing:0) {
+                    ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
+                        HStack(alignment:.top,spacing:0) {
+                            ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
+                                PreviewCardContent(card:card).id(card.identity)
+                                    .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
+                            }
+                        }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
                     }
-            }.padding(inset+CGFloat(PreviewLayout.chromeInset))
+                }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
+            }.scrollIndicators(.automatic)
+                .padding(inset+CGFloat(PreviewLayout.chromeInset))
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }
@@ -412,7 +398,6 @@ private extension PreviewAction {
     }
     required init?(coder: NSCoder) { fatalError() }
     func applyStyle(_ style:TaskbarStyle) { if state.style != style { state.style = style }; state.cards.forEach { $0.applyStyle(style) } }
-    func scrollTo(_ id:WindowIdentity) { state.scrollRequest = .init(id:id) }
 }
 
 @MainActor struct FullSizePreviewContent: View {

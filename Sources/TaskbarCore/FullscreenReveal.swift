@@ -19,7 +19,7 @@ public struct FullscreenReveal {
         guard autoHide else { self = Self(); return false }
         if !wasAutoHiding {
             wasAutoHiding = true; leaveSince = nil
-            revealed = (atEdge && Self.boundedDelay(delay) == 0) || (keepVisibleOnActivation && interacting)
+            revealed = (atEdge && delay == 0) || (keepVisibleOnActivation && interacting)
             edgeSince = atEdge ? now : nil
             return revealed
         }
@@ -31,7 +31,7 @@ public struct FullscreenReveal {
             }
         } else if atEdge {
             let since = edgeSince ?? now; edgeSince = since
-            if now-since >= Self.boundedDelay(delay) { revealed = true; leaveSince = nil }
+            if now-since >= delay { revealed = true; leaveSince = nil }
         } else { edgeSince = nil }
         return revealed
     }

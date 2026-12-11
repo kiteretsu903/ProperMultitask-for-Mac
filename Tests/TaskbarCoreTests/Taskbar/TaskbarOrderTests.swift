@@ -15,9 +15,6 @@ final class TaskbarOrderTests: XCTestCase {
                      LayoutItem(app: "A",windows: ["a2"]),LayoutItem(app: "C",windows: ["c1"]),
                      LayoutItem(app: "B",windows: ["b2"])]
     func order() -> TaskbarOrder { var order = TaskbarOrder(); order.reconcile(inventory); return order }
-    func tokens(_ order: TaskbarOrder, _ items: [LayoutItem]? = nil) -> [String] {
-        order.arranged(items ?? inventory).flatMap(\.windows)
-    }
     func testEveryMovePreservesAllWindowsAndAppContiguity() {
         for source in inventory {
             for target in inventory {

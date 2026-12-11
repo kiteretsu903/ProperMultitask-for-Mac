@@ -68,7 +68,6 @@ struct ShelfCategoryDensitySnapshot {
     private var reduced = false
     private var scale: CGFloat = 2
     private var completionWork: DispatchWorkItem?
-    private var generation: UInt64 = 0
     private var activeCards: [ActiveCard] = []
     private var ownedLayers: [CALayer] = []
 
@@ -80,7 +79,7 @@ struct ShelfCategoryDensitySnapshot {
     }
 
     private func progress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
-        let fraction = activeDuration > 0 ? min(1,max(0,(time-start)/activeDuration)) : 1
+        let fraction = min(1,max(0,(time-start)/activeDuration))
         return reduced ? fraction : ShelfFolderMotion.progress(fraction)
     }
 
@@ -101,11 +100,9 @@ struct ShelfCategoryDensitySnapshot {
         }
         let width = max(1,Int((canvasSize.width*scale).rounded()))
         let height = max(1,Int((canvasSize.height*scale).rounded()))
-        guard let ctx = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,
-                                  space:CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return active.last?.image
-        }
+        let ctx = CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,
+                            space:CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         for entry in active {
             guard let img = entry.image else { continue }
             ctx.saveGState()
@@ -130,7 +127,7 @@ struct ShelfCategoryDensitySnapshot {
             if let group = card.groupLayer {
                 if let pres = group.presentation() {
                     groupOpacity = pres.opacity
-                    groupScale = max(0.5,min(1.5,hypot(pres.transform.m11,pres.transform.m12)))
+                    groupScale = hypot(pres.transform.m11,pres.transform.m12)
                 } else {
                     let f = card.exiting ? p : (1-p)
                     groupOpacity = card.directional
@@ -220,9 +217,6 @@ struct ShelfCategoryDensitySnapshot {
         scroll = canvas.scroll
         reduced = ShelfInteractionMotion.reduced
         activeDuration = reduced ? Self.reducedDuration : Self.duration
-        generation &+= 1
-        let activeGen = generation
-
         let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let scale = canvas.window?.backingScaleFactor ?? 2
@@ -364,7 +358,7 @@ struct ShelfCategoryDensitySnapshot {
             }
         }
 
-        guard let rootLayer = overlay.layer else { CATransaction.commit(); return }
+        let rootLayer = overlay.layer!
 
         // 1. Staying cards (present on the displayed page before and after)
         for new in after.cards {
@@ -585,8 +579,7 @@ struct ShelfCategoryDensitySnapshot {
         CATransaction.commit()
 
         let elapsed = max(0,CACurrentMediaTime()-start)
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.generation == activeGen else { return }
+        let work = DispatchWorkItem {
             completion()
         }
         completionWork = work
@@ -594,7 +587,6 @@ struct ShelfCategoryDensitySnapshot {
     }
 
     func teardown(restoring scroll: ShelfScrollView?) {
-        generation &+= 1
         completionWork?.cancel(); completionWork = nil
         let targetScroll = scroll ?? self.scroll
         self.scroll = nil

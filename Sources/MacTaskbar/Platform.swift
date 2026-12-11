@@ -196,7 +196,6 @@ struct TrackedWindow: Equatable {
     var frame: CGRect
     var spaces: [UInt64]
     var minimized: Bool
-    var fullScreen: Bool
     var appHidden: Bool
     var focused: Bool
     var nativeFullscreen: Bool? = nil
@@ -297,12 +296,11 @@ final class WindowService {
     private var observerLifetimes: [Int32:WindowNotificationLifetime] = [:]
     private var registrations: [String:(token: UUID,state: NotificationRegistration)] = [:]
     private var pendingRegistrations: [String:UUID] = [:] // Main-thread owned.
-    private let notificationTransport: WindowNotificationTransport
+    private let notificationTransport = WindowNotificationTransport()
     private var startupTickets: [Int32:UUID] = [:]
     var onInventoryEvent: ((InventoryEvent) -> Void)?
     var onlyPID: Int32?
     private let taskbarIcons = TaskbarIconCache()
-    private var processIdentities = ProcessIdentityCache()
     private var admission = WindowAdmission()
     private var eligibilityHistory = WindowEligibilityHistory()
     private let contentAdmission = LockedContentAdmission()
@@ -312,13 +310,6 @@ final class WindowService {
     private var validityBusy = false // Main-thread scheduling, one queued probe at most.
     private var validityCursor = 0 // Worker-owned below.
     private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
-    private let commandLookup: ((WindowIdentity,WindowCommandRequest) -> Bool)?
-
-    init(notificationTransport: WindowNotificationTransport = WindowNotificationTransport(),
-         commandLookup: ((WindowIdentity,WindowCommandRequest) -> Bool)? = nil) {
-        self.notificationTransport = notificationTransport
-        self.commandLookup = commandLookup
-    }
 
     private func emit(_ event: InventoryEvent) {
         onInventoryEvent?(event)
@@ -373,8 +364,7 @@ final class WindowService {
             self.admission.beginScan()
             for app in apps {
                 let pid = app.processIdentifier, element = AXUIElementCreateApplication(pid)
-                guard let launched = self.processIdentities.resolve(pid: pid,launchDate: app.launchDate?.timeIntervalSince1970,
-                                                                   kernel: ProcessLaunch.kernelTime(pid)) else { continue }
+                guard let launched = ProcessLaunch.kernelTime(pid) else { continue }
                 launches[pid] = launched
                 if let requestedPIDs, !requestedPIDs.contains(pid) { continue }
                 AXUIElementSetMessagingTimeout(element, 0.18)
@@ -382,7 +372,6 @@ final class WindowService {
                 successful.insert(pid)
                 let focused = AX.element(element, kAXFocusedWindowAttribute).flatMap { PrivateWindowAPI.shared.id($0) }
                 for w in windows {
-                    AXUIElementSetMessagingTimeout(w, 0.18)
                     guard let role = AX.value(w, kAXRoleAttribute) as? String else {
                         successful.remove(pid); continue
                     }
@@ -462,9 +451,9 @@ final class WindowService {
                         if !decision.include { continue }
                     }
                     all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? "Application", bundleID: app.bundleIdentifier ?? "pid:\(pid)",
-                                             title: AX.value(w, kAXTitleAttribute) as? String ?? "Untitled", frame: frame,
+                                             title: AX.value(w, kAXTitleAttribute) as? String ?? "", frame: frame,
                                              spaces: PrivateWindowAPI.shared.spaces(id) ?? [], minimized: minimized,
-                                             fullScreen: native == true, appHidden: app.isHidden,
+                                             appHidden: app.isHidden,
                                              focused: frontPID == pid && focused == id,
                                              nativeFullscreen: native,
                                              customFullscreenStructure: customStructure,
@@ -473,11 +462,9 @@ final class WindowService {
             }
             let pids = Set(apps.map(\.processIdentifier))
             let present = Set(all.map(\.identity))
-            let closed = WindowClosureValidation.confirmedClosed(elements:self.elements,present:present,
-                runningPIDs:pids,successfulPIDs:successful,requestedPIDs:requestedPIDs)
+            let closed = WindowClosureValidation.confirmedClosed(elements:self.elements,present:present,successfulPIDs:successful)
             // Retain failed apps' references for recovery, remove only terminated processes here.
             self.elements = self.elements.filter { pids.contains($0.key.pid) && !closed.contains($0.key) }
-            self.processIdentities.retain(pids)
             self.admission.retain(Set(self.elements.keys))
             self.contentAdmission.retain(Set(self.elements.keys))
             self.eligibilityHistory.retain(Set(self.elements.keys))
@@ -524,12 +511,12 @@ final class WindowService {
             }
             self.validityBackoff = self.validityBackoff.filter { ids.contains($0.key) }
             var checked = 0, visited = 0, invalid = Set<WindowIdentity>()
-            while !candidates.isEmpty && visited < candidates.count && checked < 8 {
+            while visited < candidates.count && checked < 8 {
                 if ProcessInfo.processInfo.systemUptime-started >= 0.012 { break }
                 let id = candidates[self.validityCursor % candidates.count]
                 self.validityCursor = (self.validityCursor+1) % candidates.count; visited += 1
                 if let retry = self.validityBackoff[id], retry.until > started { continue }
-                guard let element = self.elements[id] else { continue }
+                let element = self.elements[id]!
                 // The serial worker owns this reference. Restore its normal
                 // timeout before allowing any scan or user action to run.
                 AXUIElementSetMessagingTimeout(element,0.025)
@@ -666,9 +653,8 @@ final class WindowService {
         guard pendingRegistrations[key] != token, slot.1.shouldAttempt(now: now) else { return }
         registrations[key] = slot; pendingRegistrations[key] = token
         notificationTransport.register(observer,element:element,name:name,context:Unmanaged.passUnretained(self).toOpaque(),lifetime:lifetime) { [weak self] error in
-            guard let self, self.pendingRegistrations[key] == token,
-                  var current = self.registrations[key], current.token == token,
-                  self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
+            guard let self, self.pendingRegistrations[key] == token else { return }
+            var current = self.registrations[key]!
             self.pendingRegistrations[key] = nil
             let finished = ProcessInfo.processInfo.systemUptime
             let outcome: NotificationRegistration.Outcome = error == .success || error == .notificationAlreadyRegistered ? .registered :
@@ -678,8 +664,7 @@ final class WindowService {
                 "error":error.rawValue,"attempt":current.state.attempts,"retryAt":current.state.nextAttempt ?? -1],elapsed:finished-now)
             if current.state.fastRetry, let next = current.state.nextAttempt {
                 DispatchQueue.main.asyncAfter(deadline: .now()+max(0,next-finished)) { [weak self] in
-                    guard let self, self.registrations[key]?.token == token,
-                          self.observers[pid].map({ CFEqual($0,observer) }) == true else { return }
+                    guard let self, self.registrations[key]?.token == token else { return }
                     self.registerNotification(observer,element:element,pid:pid,id:id,lifetime:lifetime,name:name)
                 }
             }
@@ -723,8 +708,8 @@ final class WindowService {
     func resetObservers() { for pid in Array(observers.keys) { forgetObserver(pid) } }
 
     private func matchesProcess(_ identity: WindowIdentity) -> Bool {
-        guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated else { return false }
-        return processIdentities.matches(identity,kernel: ProcessLaunch.kernelTime(identity.pid)) ?? ProcessLaunch.matches(identity,app: app)
+        guard let app = NSRunningApplication(processIdentifier: identity.pid) else { return false }
+        return ProcessLaunch.matches(identity,app: app)
     }
     func validateProcess(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
         queue.async {
@@ -824,7 +809,7 @@ final class WindowService {
     }
 
     private func newWindowCommand(_ identity: WindowIdentity, request: WindowCommandRequest? = nil) -> AXUIElement? {
-        guard request?.isCancelled != true, resolve(identity) != nil, request?.isCancelled != true else { return nil }
+        guard resolve(identity) != nil, request?.isCancelled != true else { return nil }
         let app = AXUIElementCreateApplication(identity.pid)
         AXUIElementSetMessagingTimeout(app,0.1)
         guard let menu = AX.element(app,kAXMenuBarAttribute) else { return nil }
@@ -849,28 +834,17 @@ final class WindowService {
         }
         return shortcut
     }
-    @discardableResult func canCreateWindow(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) -> WindowCommandRequest {
-        let request = WindowCommandRequest()
-        request.setCompletion(completion)
-        enqueueWindowCommandLookup(identity,request:request)
-        return request
-    }
     func canCreateWindow(_ identity: WindowIdentity) async -> Bool {
         let request = WindowCommandRequest()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 request.setCompletion { continuation.resume(returning:$0) }
-                if Task.isCancelled { request.cancel() }
-                enqueueWindowCommandLookup(identity,request:request)
+                queue.async {
+                    guard !request.isCancelled else { return }
+                    request.complete(self.newWindowCommand(identity,request:request) != nil)
+                }
             }
         } onCancel: { request.cancel() }
-    }
-    private func enqueueWindowCommandLookup(_ identity: WindowIdentity, request: WindowCommandRequest) {
-        queue.async {
-            guard !request.isCancelled else { return }
-            let available = self.commandLookup?(identity,request) ?? (self.newWindowCommand(identity,request:request) != nil)
-            request.complete(available)
-        }
     }
     func createWindow(_ identity: WindowIdentity, completion: @escaping (Bool) -> Void) {
         queue.async {
@@ -914,7 +888,6 @@ final class WindowService {
     func stopProtectedPreviews() {
         stageManagerProtection=false
         clearCachedImages()
-        protectedPreviews.removeAll()
     }
     var smallQuality: PreviewCaptureQuality = .high {
         didSet {
@@ -984,9 +957,6 @@ final class WindowService {
         if protectionActive && rejectedWindows.contains(id) { return "Bring this window to the front once" }
         return "Preview unavailable"
     }
-    private func noteRejected(_ id: WindowIdentity) {
-        rejectedWindows.insert(id)
-    }
     var cacheLifespan: Double = 30
     var maximumCacheBytes = PreviewCacheBudget.economical.bytes { didSet { trimCache() } }
     private var minimizedWindows: Set<WindowIdentity> = []
@@ -998,8 +968,8 @@ final class WindowService {
         if focused != focusedWindows { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         focusedWindows=focused
         minimizedWindows = Set(windows.filter(\.minimized).map(\.identity))
-        nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen ?? $0.fullScreen }.map(\.identity))
-        for window in windows where window.frame.width > 1 && window.frame.height > 1 {
+        nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen == true }.map(\.identity))
+        for window in windows {
             windowSizes[window.identity] = window.frame.size
         }
         if !newlyFocused.isEmpty, stageManagerProtection {
@@ -1018,11 +988,10 @@ final class WindowService {
     var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
     var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var cacheEntryCount: Int { cache.count }
-    private let captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
+    private let captureImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
     private var content: SCShareableContent?
     private var contentDate = Date.distantPast
-    private var contentRequest: (token: UUID,task: Task<SCShareableContent?,Never>)?
-    private let captureImage: ((WindowIdentity) async -> NSImage?)?
+    private var contentRequest: (token: UUID,task: Task<Result<SCShareableContent,Error>,Never>)?
     private let permission: () -> Bool
     private let now: () -> Date
     private final class Request {
@@ -1037,19 +1006,17 @@ final class WindowService {
     private var requests: [Key:Request] = [:]
     private var waiting: [Request] = []
     private var active = 0
-    private let maximumWaiting: Int
+    private static let maximumWaiting = 64
     private let captureTimeout: TimeInterval
     var activeCaptureCount: Int { active }
     var waitingCaptureCount: Int { waiting.count }
-    init(captureImage: ((WindowIdentity) async -> NSImage?)? = nil,
-         captureQualityImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)? = nil,
+    init(captureImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)? = nil,
          permission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
          serverSize: @escaping (WindowIdentity) async -> CGSize? = StageManagerPreviewGuard.serverSize,
          stageManagerEnabled: @escaping () -> Bool = StageManagerSystemSettings.enabled,
-         now: @escaping () -> Date = Date.init, maximumWaiting: Int = 64, captureTimeout: TimeInterval = 8) {
-        self.captureImage = captureImage; self.captureQualityImage = captureQualityImage; self.permission = permission; self.readServerSize = serverSize; self.now = now
+         now: @escaping () -> Date = Date.init, captureTimeout: TimeInterval = 8) {
+        self.captureImage = captureImage; self.permission = permission; self.readServerSize = serverSize; self.now = now
         self.systemStageManagerEnabled=stageManagerEnabled
-        self.maximumWaiting = maximumWaiting
         self.captureTimeout = captureTimeout
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
         pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
@@ -1138,7 +1105,7 @@ final class WindowService {
         if !fresh, isFresh(id,quality:key.quality,fullSize:fullSize,size:size), var entry = cache[key] {
             entry.accessed = now(); cache[key] = entry; return entry.image
         }
-        guard permitted else { return allowStale ? await fallback(key) : nil }
+        guard permitted else { return allowStale ? fallback(key) : nil }
         let waiter = UUID()
         let result: NSImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -1148,10 +1115,9 @@ final class WindowService {
                     // Cancelled/retired requests leave waiting immediately. When
                     // genuine demand still fills the queue, prefer the newest
                     // hover over an older capture that has not been submitted.
-                    if active >= 2 && waiting.count >= maximumWaiting {
+                    if active >= 2 && waiting.count >= Self.maximumWaiting {
                         RefreshDiagnostics.shared.record("snapshot.queue-limit",fields:["pid":id.pid,"window":id.windowID])
-                        guard let oldest = waiting.first else { continuation.resume(returning:nil); return }
-                        retire(oldest)
+                        retire(waiting[0])
                     }
                     requests[key] = request; waiting.append(request)
                     let deadline = DispatchWorkItem { [weak self,weak request] in
@@ -1170,12 +1136,12 @@ final class WindowService {
             Task { @MainActor [weak self] in self?.cancel(key,waiter:waiter) }
         }
         if let result { return result }
-        return allowStale && !Task.isCancelled ? await fallback(key) : nil
+        return allowStale && !Task.isCancelled ? fallback(key) : nil
     }
-    private func fallback(_ key: Key) async -> NSImage? {
+    private func fallback(_ key: Key) -> NSImage? {
         if let image=cached(key.id,quality:key.quality,fullSize:key.fullSize,size:key.size) { return image }
         guard protectionActive else { return nil }
-        return !Task.isCancelled ? protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)] : nil
+        return protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)]
     }
     private func cancel(_ key: Key, waiter: UUID) {
         guard let request = requests[key] else { return }
@@ -1215,15 +1181,13 @@ final class WindowService {
                 if guarded && !normalBefore {
                     rejected = true
                 } else {
-                    if let captureQualityImage { image = await captureQualityImage(request.id,request.key.quality) }
-                    else if let captureImage { image = await captureImage(request.id) }
+                    if let captureImage { image = await captureImage(request.id,request.key.quality) }
                     else { image = await nativeCapture(request.id,quality:request.key.quality,size:request.key.size) }
                     if normalBefore, image != nil {
                         // A window can enter the sidebar while the capture is in
                         // flight. Check geometry again before publishing pixels.
-                        let normalGeometry=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
-                        approved=normalGeometry
-                        if guarded && !approved { image=nil; rejected=true }
+                        approved=StageManagerPreviewGuard.hasNormalGeometry(server:await readServerSize(request.id),accessibility:windowSizes[request.id])
+                        if !approved { image=nil }
                     }
                 }
                 if guarded && image == nil { rejected=true }
@@ -1235,7 +1199,7 @@ final class WindowService {
                 if requests[request.key] === request {
                     requests[request.key] = nil
                     request.deadline?.cancel(); request.deadline = nil
-                    if guarded && rejected { noteRejected(request.id) }
+                    if rejected { rejectedWindows.insert(request.id) }
                     if image != nil { rejectedWindows.remove(request.id) }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
@@ -1263,47 +1227,52 @@ final class WindowService {
         let backend = WindowSnapshotBackend.select(majorVersion:ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
                                                     nativeFullscreen:nativeFullscreenWindows.contains(id))
         if backend == .skyLight {
-            guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), permitted, !Task.isCancelled else { return nil }
+            guard let cg = await WindowSnapshotProvider.shared.capture(id,quality:quality), !Task.isCancelled else { return nil }
             return NSImage(cgImage:cg,size:logicalSize ?? CGSize(width:cg.width,height:cg.height))
         }
         let hadRecentContent = content != nil && now().timeIntervalSince(contentDate) <= 2
-        do {
-            if content == nil || now().timeIntervalSince(contentDate) > 2 {
-                if contentRequest == nil {
-                    contentRequest = (UUID(),Task { try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false) })
-                }
-                if let request = contentRequest {
-                    let result = await request.task.value
-                    // Another waiter may already be refreshing a missing window.
-                    // Completion of this generation cannot erase its newer task.
-                    if contentRequest?.token == request.token {
-                        contentRequest = nil
-                        if let result { content = result; contentDate = now() }
+        if content == nil || now().timeIntervalSince(contentDate) > 2 {
+            if contentRequest == nil {
+                contentRequest = (UUID(),Task {
+                    do { return .success(try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:false)) }
+                    catch { return .failure(error) }
+                })
+            }
+            if let request = contentRequest {
+                let result = await request.task.value
+                // Another waiter may already be refreshing a missing window.
+                // Completion of this generation cannot erase its newer task.
+                if contentRequest?.token == request.token {
+                    contentRequest = nil
+                    switch result {
+                    case .success(let value): content = value; contentDate = now()
+                    case .failure(let error):
+                        RefreshDiagnostics.shared.record("snapshot.shareable-content-failed",fields:["error":error.localizedDescription])
                     }
                 }
             }
-            guard !Task.isCancelled else { return nil }
-            guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else {
-                // A newly opened window can be absent from the two-second list cache.
-                if hadRecentContent && retryMissing {
-                    contentDate = .distantPast
-                    return await nativeCapture(id,quality:quality,size:size,retryMissing:false)
-                }
-                return nil
+        }
+        guard !Task.isCancelled else { return nil }
+        guard let window = content?.windows.first(where: { $0.windowID == id.windowID && $0.owningApplication?.processID == id.pid }) else {
+            // A newly opened window can be absent from the two-second list cache.
+            if hadRecentContent && retryMissing {
+                contentDate = .distantPast
+                return await nativeCapture(id,quality:quality,size:size,retryMissing:false)
             }
-            let config = SCStreamConfiguration()
-            if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
-            let nsFrame = CGRect(x:window.frame.minX,y:DisplayState.primaryHeight-window.frame.maxY,width:window.frame.width,height:window.frame.height)
-            let screen = NSScreen.screens.max { a,b in
-                let x = a.frame.intersection(nsFrame), y = b.frame.intersection(nsFrame)
-                return (x.isNull ? 0 : x.width*x.height) < (y.isNull ? 0 : y.width*y.height)
-            }
-            let pixels = quality.pixels(for:logicalSize ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
-            config.width = Int(pixels.width); config.height = Int(pixels.height)
-            config.showsCursor = false; config.ignoreShadowsSingleWindow = true
-            guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
-            return NSImage(cgImage:cg,size:logicalSize ?? window.frame.size)
-        } catch { return nil }
+            return nil
+        }
+        let config = SCStreamConfiguration()
+        if #available(macOS 15.0, *) { config.captureDynamicRange = .SDR }
+        let nsFrame = CGRect(x:window.frame.minX,y:DisplayState.primaryHeight-window.frame.maxY,width:window.frame.width,height:window.frame.height)
+        let screen = NSScreen.screens.max { a,b in
+            let x = a.frame.intersection(nsFrame), y = b.frame.intersection(nsFrame)
+            return (x.isNull ? 0 : x.width*x.height) < (y.isNull ? 0 : y.width*y.height)
+        }
+        let pixels = quality.pixels(for:logicalSize ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
+        config.width = Int(pixels.width); config.height = Int(pixels.height)
+        config.showsCursor = false; config.ignoreShadowsSingleWindow = true
+        guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
+        return NSImage(cgImage:cg,size:logicalSize ?? window.frame.size)
     }
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)

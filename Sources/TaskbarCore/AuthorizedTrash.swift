@@ -18,17 +18,16 @@ public struct TrashFileIdentity: Codable, Equatable, Sendable {
 }
 
 public struct AuthorizedTrashRequest: Codable, Sendable {
-    public let version: Int
     public let source: String
     public let identity: TrashFileIdentity
     public let userID: UInt32
     public init(source: URL, identity: TrashFileIdentity, userID: UInt32) {
-        version = 1; self.source = source.path; self.identity = identity; self.userID = userID
+        self.source = source.path; self.identity = identity; self.userID = userID
     }
     public func validate(roots: [URL], ownBundle: URL) throws -> URL {
         let url = URL(fileURLWithPath:source)
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL
-        guard version == 1, userID != 0, source == canonical.path,
+        guard userID != 0, source == canonical.path,
               canonical.pathExtension.lowercased() == "app",
               canonical.path != ownBundle.resolvingSymlinksInPath().standardizedFileURL.path,
               roots.contains(where: {

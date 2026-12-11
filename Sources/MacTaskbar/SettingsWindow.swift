@@ -38,7 +38,7 @@ enum SettingsPage: String, CaseIterable {
 }
 
 @MainActor final class SettingsWindow: NSObject, NSWindowDelegate {
-    weak var controller: TaskbarController?
+    unowned let controller: TaskbarController
     let window: NSWindow
     let navigation = SettingsNavigation()
     let model: SettingsPanelModel
@@ -50,7 +50,6 @@ enum SettingsPage: String, CaseIterable {
     private var sizedPage: SettingsPage?
     private var resizingPage = false
     private(set) var categoryManager: ShelfCategoryManagerWindow?
-    var selectedPage: SettingsPage { navigation.page }
     init(controller: TaskbarController) {
         self.controller = controller
         model = SettingsPanelModel(settings:controller.settings,controller:controller)
@@ -62,10 +61,9 @@ enum SettingsPage: String, CaseIterable {
         let host = NSHostingController(rootView:SettingsRootView(model:model,navigation:navigation))
         host.sizingOptions = []
         window.contentViewController = host
-        window.title = SettingsPage.general.title
         window.delegate = self; window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width:540,height:220)
-        window.setContentSize(NSSize(width:580,height:height)); window.center()
+        window.center()
         navigation.changed = { [weak self] in
             guard let self else { return }
             if self.window.firstResponder is ShelfShortcutRecordingControl { self.window.makeFirstResponder(nil) }
@@ -85,7 +83,7 @@ enum SettingsPage: String, CaseIterable {
         if sizedPage == page { resizeForPage(force:true) }
     }
     private func resizeForPage(force: Bool = false) {
-        let page = selectedPage
+        let page = navigation.page
         window.title = page.title
         guard sizedPage != page || force else { return }
         // User resizes are saved by windowDidResize. Keep the requested height
@@ -114,11 +112,9 @@ enum SettingsPage: String, CaseIterable {
             rectangleOpeningSession += 1
             let session = rectangleOpeningSession
             openingRectangleGap = nil
-            if let c = controller {
-                c.rectangle.flush(c) { [weak self] snapshot in
-                    guard let self, self.rectangleOpeningSession == session else { return }
-                    self.openingRectangleGap = snapshot.currentGap
-                }
+            controller.rectangle.flush(controller) { [weak self] snapshot in
+                guard let self, self.rectangleOpeningSession == session else { return }
+                self.openingRectangleGap = snapshot.currentGap
             }
         }
         if let page { navigation.select(page) }
@@ -131,7 +127,7 @@ enum SettingsPage: String, CaseIterable {
     func showCategoryManager(selecting group: String? = nil) {
         guard model.categoryControlsReady, window.attachedSheet == nil,
               navigation.prompt == nil, !presentingRectangleRestart else { return }
-        controller?.shelf.refreshCategoryCatalogue()
+        controller.shelf.refreshCategoryCatalogue()
         if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model:model) }
         categoryManager?.show(parent:window,selecting:group)
     }
@@ -146,47 +142,43 @@ enum SettingsPage: String, CaseIterable {
         case .resetCategories:
             if accepted { model.changeCategories(.reset) }
         case .restartRectangle(let closeAfter):
-            guard let controller else { presentingRectangleRestart = false; return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { self.presentingRectangleRestart = false; self.updateStatus() }
                 if accepted {
-                    guard await controller.rectangle.restart(controller) else { return }
+                    guard await self.controller.rectangle.restart(self.controller) else { return }
                 }
                 if closeAfter { self.window.orderOut(nil) }
             }
         }
     }
-    @objc func openAX() {
+    func openAX() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
-    @objc func openSC() {
+    func openSC() {
         Task {
             // Make a real ScreenCaptureKit request first; preflight alone does not register
             // the app in the permission list on newer macOS versions.
-            await controller?.snapshots.requestPermission()
+            await controller.snapshots.requestPermission()
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
             updateStatus()
         }
     }
-    @objc func restartRectangle() {
-        confirmRectangleRestart(closeAfter: false)
-    }
-    private func confirmRectangleRestart(closeAfter: Bool) {
+    func confirmRectangleRestart(closeAfter: Bool) {
         guard !presentingRectangleRestart, window.attachedSheet == nil, navigation.prompt == nil,
-              let c = controller, !c.rectangle.restarting else { return }
+              !controller.rectangle.restarting else { return }
         presentingRectangleRestart = true
         Task { [weak self] in
             guard let self else { return }
-            let snapshot = await c.rectangle.flush(c)
+            let snapshot = await self.controller.rectangle.flush(self.controller)
             self.updateStatus()
             guard snapshot.error.isEmpty else {
                 self.presentingRectangleRestart = false
                 if closeAfter { self.window.orderOut(nil) }
                 return
             }
-            guard c.rectangle.needsRestart,
+            guard self.controller.rectangle.needsRestart,
                   !closeAfter || Self.shouldPromptForRectangleRestart(opening:self.openingRectangleGap,current:snapshot.currentGap) else {
                 self.presentingRectangleRestart = false
                 if closeAfter { self.window.orderOut(nil) }
@@ -199,6 +191,5 @@ enum SettingsPage: String, CaseIterable {
         guard let opening, let current else { return false }
         return opening != current
     }
-    @objc func close() { confirmRectangleRestart(closeAfter:true) }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { close(); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { confirmRectangleRestart(closeAfter:true); return false }
 }

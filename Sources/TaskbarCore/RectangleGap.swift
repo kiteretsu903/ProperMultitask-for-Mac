@@ -38,7 +38,6 @@ public protocol RectangleGapPreferences {
     func write(_ value: RectangleGapValue) throws
     var mainScreenOnly: Bool { get }
 }
-public extension RectangleGapPreferences { var mainScreenOnly: Bool { false } }
 public protocol RectangleGapJournal {
     func load() throws -> RectangleGapState?
     func save(_ state: RectangleGapState) throws
@@ -74,8 +73,7 @@ public final class RectangleGapCoordinator {
         try save(s)
     }
     private func apply(_ value: RectangleGapValue, processToken: String?) throws {
-        guard var s = state else { return }
-        guard try preferences.read() == s.lastApplied else { throw RectangleGapError.externalChange }
+        var s = state!
         guard value != s.lastApplied else { return }
         if s.restartToken != processToken || s.restartToken == nil {
             s.restartBaseline = processToken == nil ? nil : s.lastApplied
@@ -112,7 +110,6 @@ public final class RectangleGapCoordinator {
         guard try preferences.read() == s.lastApplied else { throw RectangleGapError.externalChange }
         let target: RectangleGapValue
         if let gap = requiredGap {
-            guard gap.isFinite, gap >= 0 else { throw RectangleGapError.invalidGap }
             target = s.original.number == gap ? s.original : try RectangleGapValue(number: gap)
         } else { target = s.original }
         try apply(target,processToken: processToken)
@@ -134,6 +131,6 @@ public final class RectangleGapCoordinator {
     }
     /// Rectangle exposes a single gap. Choose the largest additional inset needed by covered displays.
     public static func requiredGap(barHeight: Double, bottomInsets: [Double]) -> Double {
-        bottomInsets.map { ceil(max(0,barHeight - max(0,$0))) }.max() ?? ceil(barHeight)
+        bottomInsets.map { ceil(max(0, barHeight - $0)) }.max() ?? ceil(barHeight)
     }
 }

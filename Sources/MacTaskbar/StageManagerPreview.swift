@@ -13,8 +13,7 @@ import TaskbarCore
 enum StageManagerPreviewGuard {
     static func hasNormalGeometry(server: CGSize?, accessibility: CGSize?) -> Bool {
         guard let server, let accessibility,
-              server.width.isFinite, server.height.isFinite, accessibility.width.isFinite, accessibility.height.isFinite,
-              server.width > 0, server.height > 0, accessibility.width > 0, accessibility.height > 0 else { return false }
+              server.width > 0, server.height > 0 else { return false }
         // A single compressed axis can still be a transformed window; keep the last clear image until geometry recovers.
         return server.width >= accessibility.width*0.9 && server.height >= accessibility.height*0.9
     }

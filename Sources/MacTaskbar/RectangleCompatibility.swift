@@ -42,9 +42,8 @@ import TaskbarCore
         enabledRequest += 1
         let request = enabledRequest
         requestedEnabled = enabled; changed?()
-        worker.setEnabled(enabled,context: context(controller)) { [weak self] snapshot in
+        worker.setEnabled(enabled,context: context(controller)) { [weak self] _ in
             guard let self else { return }
-            self.accept(snapshot)
             if self.enabledRequest == request { self.requestedEnabled = nil; self.changed?() }
         }
     }
@@ -55,9 +54,7 @@ import TaskbarCore
     /// Queues before returning, so this captures the opening baseline before subsequent UI edits.
     func flush(_ c: TaskbarController, completion: @escaping (RectangleGapSnapshot) -> Void) {
         guard let worker else { completion(snapshot); return }
-        worker.flush(context(c)) { [weak self] snapshot in
-            self?.accept(snapshot); completion(snapshot)
-        }
+        worker.flush(context(c), completion: completion)
     }
     func flush(_ c: TaskbarController) async -> RectangleGapSnapshot {
         guard let worker else { return snapshot }
@@ -97,7 +94,7 @@ import TaskbarCore
         do {
             let config = NSWorkspace.OpenConfiguration(); config.activates = false
             _ = try await NSWorkspace.shared.openApplication(at: url,configuration: config)
-            if let worker { accept(await worker.observeProcess(processToken)) }
+            if let worker { _ = await worker.observeProcess(processToken) }
             return error.isEmpty
         } catch {
             self.error = "Rectangle could not reopen. Open it manually. \(error.localizedDescription)"

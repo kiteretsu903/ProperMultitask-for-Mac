@@ -21,8 +21,8 @@ import TaskbarCore
         duration = timeline.duration
         let samples = timeline.states
         let state = samples.last!
-        let minimum = max(0,Int(floor(samples.map(\.position).min() ?? motion.position)))
-        let maximum = min(canvas.pages-1,Int(ceil(samples.map(\.position).max() ?? motion.position)))
+        let minimum = max(0,Int(floor(samples.map(\.position).min()!)))
+        let maximum = min(canvas.pages-1,Int(ceil(samples.map(\.position).max()!)))
         // Keep the current neighbor pages alive through takeover. Narrowing
         // this to just the travel range evicts a page that direct input may
         // immediately need again, moving expensive host creation into the event.
@@ -41,11 +41,12 @@ import TaskbarCore
         animation.timingFunction = CAMediaTimingFunction(name:.linear)
         ShelfMotionRate.configure(animation)
         started = CACurrentMediaTime()
-        if let layer = clip.layer { animation.beginTime = layer.convertTime(started,from:nil) }
+        let layer = clip.layer!
+        animation.beginTime = layer.convertTime(started,from:nil)
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated { self?.finish() }
         }
-        clip.layer?.add(animation,forKey:Self.key)
+        layer.add(animation,forKey:Self.key)
         CATransaction.commit()
     }
     private func motion(at hostTime: TimeInterval) -> ShelfPageMotion {
@@ -78,13 +79,12 @@ import TaskbarCore
         // The renderer may already have submitted another frame. Match the
         // running timeline when the replacement can reach the compositor.
         let screen = canvas.window?.screen
-        let minimumInterval = screen?.minimumRefreshInterval ?? 0
-        let interval = minimumInterval > 0 ? minimumInterval : screen?.displayUpdateGranularity ?? 0
-        let frameInterval = interval.isFinite && interval > 0 ? interval : 1.0/60
+        let interval = screen.map { $0.minimumRefreshInterval > 0 ? $0.minimumRefreshInterval : $0.displayUpdateGranularity } ?? 0
+        let frameInterval = interval > 0 ? interval : 1.0/60
         // Allow for the layout and transaction submission before that frame.
         let submissionAllowance = min(0.002,frameInterval/4)
         let result = motion(at:CACurrentMediaTime()+frameInterval+submissionAllowance)
-        clip.layer?.removeAnimation(forKey:Self.key)
+        clip.layer!.removeAnimation(forKey:Self.key)
         canvas.setOffset(result.position+delta)
         CATransaction.commit()
         CATransaction.flush()
@@ -103,7 +103,7 @@ import TaskbarCore
     }
     private func restore(at position: Double) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        clip.layer?.removeAnimation(forKey:Self.key)
+        clip.layer!.removeAnimation(forKey:Self.key)
         canvas.setOffset(position)
         layout.preparedPageRange = nil
         canvas.content.layoutSubtreeIfNeeded()

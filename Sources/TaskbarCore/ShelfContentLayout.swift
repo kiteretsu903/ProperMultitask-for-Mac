@@ -10,8 +10,8 @@ import Foundation
     public var verticalInset: CGFloat = 0
     public var gridWidth: CGFloat { max(1,width-2*horizontalInset) }
     public var gridHeight: CGFloat { max(1,height-2*verticalInset) }
-    public var columns = 7 { didSet { if oldValue != columns { packing = nil } } }
-    public var rows = 4 { didSet { if oldValue != rows { packing = nil } } }
+    public var columns = 7 { didSet { precondition(columns >= 1); if oldValue != columns { packing = nil } } }
+    public var rows = 4 { didSet { precondition(rows >= 1); if oldValue != rows { packing = nil } } }
     public var count = 0 { didSet { if oldValue != count { packing = nil; listFrames = nil } } }
     public var footprints: [ShelfGrid.Footprint] = [] { didSet { if oldValue != footprints { packing = nil } } }
     public var listHeaders: [Int] = [] { didSet { if oldValue != listHeaders { listFrames = nil } } }
@@ -53,16 +53,20 @@ import Foundation
         packing = value; return value
     }
     public func slot(for index: Int) -> Int {
-        guard grid.placements.indices.contains(index) else { return 0 }
+        precondition(grid.placements.indices.contains(index))
         let p = grid.placements[index]; return p.page*capacity+p.row*columns+p.column
     }
-    public func page(for index: Int) -> Int { if verticalList { return 0 }; return grid.placements.indices.contains(index) ? grid.placements[index].page : 0 }
+    public func page(for index: Int) -> Int {
+        if verticalList { return 0 }
+        precondition(grid.placements.indices.contains(index))
+        return grid.placements[index].page
+    }
     public func indices(on page: Int) -> [Int] { verticalList ? (page == 0 ? Array(0..<count) : []) : grid.indices(on:page) }
     public func closestItem(on page: Int, to index: Int) -> Int? {
         let slot = slot(for:index)%capacity
         return indices(on:page).min { abs(self.slot(for:$0)%capacity-slot) < abs(self.slot(for:$1)%capacity-slot) }
     }
-    public var capacity: Int { max(1,columns*rows) }
+    public var capacity: Int { columns*rows }
     public var pageCount: Int { verticalList ? 1 : grid.pageCount }
     public var contentSize: CGSize {
         if verticalList { _ = prepareList(); return CGSize(width:width,height:max(height,listContentHeight)) }
@@ -75,9 +79,9 @@ import Foundation
         }
         guard grid.placements.indices.contains(index) else { return nil }
         let p = grid.placements[index]
-        return CGRect(x:CGFloat(p.page)*width+horizontalInset+CGFloat(p.column)*gridWidth/CGFloat(max(1,columns)),
-                      y:verticalInset+CGFloat(p.row)*gridHeight/CGFloat(max(1,rows)),
-                      width:CGFloat(p.footprint.columns)*gridWidth/CGFloat(max(1,columns)),height:CGFloat(p.footprint.rows)*gridHeight/CGFloat(max(1,rows)))
+        return CGRect(x:CGFloat(p.page)*width+horizontalInset+CGFloat(p.column)*gridWidth/CGFloat(columns),
+                      y:verticalInset+CGFloat(p.row)*gridHeight/CGFloat(rows),
+                      width:CGFloat(p.footprint.columns)*gridWidth/CGFloat(columns),height:CGFloat(p.footprint.rows)*gridHeight/CGFloat(rows))
     }
     public func neighbor(of index: Int, key: UInt16) -> Int {
         guard let frame = frame(at:index) else { return index }

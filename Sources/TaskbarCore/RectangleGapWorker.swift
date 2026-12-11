@@ -71,20 +71,23 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
                 // Synchronize before reading Rectangle's display-scope preference as well.
                 snapshot.currentGap = try preferences.read()
                 snapshot.mainScreenOnly = preferences.mainScreenOnly
+                var wrote = false
                 switch command {
                 case .load: break
                 case .refresh(let context):
                     try coordinator.reconcile(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                    wrote = true
                 case .setEnabled(let enabled, let context):
                     if enabled {
                         try coordinator.enable(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
                         snapshot.preservedEdit = false
                     } else { snapshot.preservedEdit = try coordinator.disable(processToken: context.processToken) }
+                    wrote = true
                 case .observeProcess(let token): try coordinator.observeProcess(token)
                 case .drain: break
                 }
                 // Confirmation gets the actual external preference after the transaction, not lastApplied.
-                snapshot.currentGap = try preferences.read()
+                if wrote { snapshot.currentGap = try preferences.read() }
                 snapshot.error = ""
             } catch {
                 snapshot.currentGap = nil
@@ -100,13 +103,12 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
     private var active = false
     private var delayedRefresh: Task<Void, Never>?
     private var nextPeriodicRefresh = ProcessInfo.processInfo.systemUptime
-    private let refreshInterval: TimeInterval
+    private static let defaultRefreshInterval: TimeInterval = 1
     public private(set) var snapshot = RectangleGapSnapshot()
     public var changed: ((RectangleGapSnapshot) -> Void)?
 
-    public init(preferences: RectangleGapPreferences, journal: RectangleGapJournal, refreshInterval: TimeInterval = 1) {
+    public init(preferences: RectangleGapPreferences, journal: RectangleGapJournal) {
         storage = Storage(preferences: preferences,journal: journal)
-        self.refreshInterval = max(0,refreshInterval)
         enqueue(.load)
     }
     public func refresh(_ context: RectangleGapContext) { enqueue(.refresh(context),periodic: true) }
@@ -122,9 +124,9 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
     }
     /// UI edits can arrive while a flush is in flight. Confirm only a snapshot whose input is still current.
     /// Bound retries so ongoing edits cannot indefinitely prevent the settings window from closing.
-    public func flushLatest(context: () -> RectangleGapContext, revision: () -> Int, maximumPasses: Int = 8) async -> RectangleGapSnapshot {
+    public func flushLatest(context: () -> RectangleGapContext, revision: () -> Int) async -> RectangleGapSnapshot {
         var latest = snapshot
-        for _ in 0..<max(1,maximumPasses) {
+        for _ in 0..<8 {
             let requestedContext = context(), requestedRevision = revision()
             latest = await flush(requestedContext)
             if requestedRevision == revision(), requestedContext == context() { return latest }
@@ -163,7 +165,7 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
             let result = storage.execute(request.command,periodic: request.periodic)
             Task { @MainActor [self] in
                 self.active = false
-                self.nextPeriodicRefresh = ProcessInfo.processInfo.systemUptime + self.refreshInterval
+                self.nextPeriodicRefresh = ProcessInfo.processInfo.systemUptime + Self.defaultRefreshInterval
                 if self.snapshot != result { self.snapshot = result; self.changed?(result) }
                 request.completion?(result)
                 self.startNext()

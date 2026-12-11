@@ -15,7 +15,6 @@ final class WorkAreaPermit: @unchecked Sendable {
     private var actions = WorkAreaActions()
     private var lastEnabled = false
     private var generation = 0
-    private var stopped = false
     private(set) var adjustmentCount = 0
     private(set) var lastAdjustment: [String: Any] = [:]
     var pausedCount: Int { attempts.paused.count }
@@ -24,10 +23,10 @@ final class WorkAreaPermit: @unchecked Sendable {
         pending?.cancel(); pending = nil; permit.cancel()
     }
     func reset() { cancel(); generation += 1; attempts = WorkAreaAttempts(); actions = WorkAreaActions() }
-    func stop() { stopped = true; reset() }
+    func stop() { reset() }
     func configure(enabled: Bool) {
-        cancel()
         if enabled != lastEnabled { reset(); lastEnabled = enabled }
+        else { cancel() }
     }
 
     @discardableResult func pointerChanged(down: Bool) -> Bool {
@@ -37,10 +36,7 @@ final class WorkAreaPermit: @unchecked Sendable {
 
     func schedule(_ controller: TaskbarController, freshWindows: [TrackedWindow]) {
         cancel()
-        guard !stopped else { return }
-        let enabled = controller.settings.keepTaskbarSpaceClear && !controller.settings.autoHideTaskbar
-        configure(enabled: enabled)
-        guard enabled else { return }
+        guard lastEnabled else { return }
         let ids = Set(controller.windows.map(\.identity))
         attempts.retain(ids); actions.retain(ids)
         actions.pointerChanged(down: NSEvent.pressedMouseButtons != 0)
@@ -59,13 +55,12 @@ final class WorkAreaPermit: @unchecked Sendable {
     }
 
     private func apply(_ c: TaskbarController, windows: [TrackedWindow]) {
-        guard c.settings.keepTaskbarSpaceClear, !c.settings.autoHideTaskbar,
-              !c.trackingMenu, NSEvent.pressedMouseButtons == 0 else { return }
+        guard !c.trackingMenu, NSEvent.pressedMouseButtons == 0 else { return }
         let ticket = WorkAreaPermit(); permit = ticket
         let currentGeneration = generation
         for w in windows {
             guard actions.shouldCorrect(w.identity,frame: w.frame,now: ProcessInfo.processInfo.systemUptime),
-                  w.standardWindow, w.nativeFullscreen == false, !w.fullScreen,
+                  w.standardWindow, w.nativeFullscreen == false,
                   w.customFullscreenStructure == false, !w.minimized, !w.appHidden,
                   let owner = Geometry.owner(of: w.frame,displays: c.displays.map(\.geometry)),
                   let display = c.displays.first(where: { $0.geometry.id == owner.id }),

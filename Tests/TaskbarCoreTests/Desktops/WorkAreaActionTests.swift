@@ -27,6 +27,3 @@ final class WorkAreaActionTests: XCTestCase {
         XCTAssertFalse(a.shouldCorrect(id,frame: moved,now: 3.5))
     }
 }
-
-final class TaskbarSpacingTests: XCTestCase {
-}

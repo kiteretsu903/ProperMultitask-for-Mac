@@ -140,10 +140,9 @@ enum PreviewAction: CaseIterable, Hashable {
         }
     }
 
-    func hide(animated: Bool = true, preservingActivation id: WindowIdentity? = nil) {
+    private func teardownPanels(animated: Bool, preservingActivation id: WindowIdentity? = nil) {
         if !(id.map { fullSize.isActivating($0) } ?? false) { fullSize.reset(animated:animated) }
         fullHoverCard = nil
-        replayShow=nil; stopObservingProtection?(); stopObservingProtection=nil; observedSnapshots=nil
         cancelPreparation()
         cancelRefreshTasks()
         generation = UUID(); isPresenting = false; isSwitching = false
@@ -162,6 +161,11 @@ enum PreviewAction: CaseIterable, Hashable {
             self?.retiring.removeAll { $0 === old }
             self?.isDismissing = !(self?.retiring.isEmpty ?? true)
         }
+    }
+
+    func hide(animated: Bool = true, preservingActivation id: WindowIdentity? = nil) {
+        replayShow = nil; stopObservingProtection?(); stopObservingProtection = nil; observedSnapshots = nil
+        teardownPanels(animated: animated, preservingActivation: id)
     }
     func hide(on display: UInt32) {
         if preparationDisplay == display { cancelPreparation() }
@@ -253,7 +257,7 @@ enum PreviewAction: CaseIterable, Hashable {
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
-            applyStyle(style)
+            if style != presentationStyle { applyStyle(style) }
             cancelRefreshTasks()
             for (window,card) in zip(windows,cards) {
                 card.updateWindowState(window)
@@ -263,9 +267,7 @@ enum PreviewAction: CaseIterable, Hashable {
             }
             return
         }
-        presentationStyle=style
         fullSize.reset()
-        guard !windows.isEmpty else { hide(); return }
         let existing = displayID == destinationID ? panel : nil
         let interruptedPose: (frame: NSRect, alpha: CGFloat)?
         if let existing {
@@ -276,10 +278,7 @@ enum PreviewAction: CaseIterable, Hashable {
         } else {
             // Separate monitors may have different scales or a gap between them.
             // Start on the destination display instead of flying across desktops.
-            let replay=replayShow, service=observedSnapshots
-            hide(animated: false)
-            replayShow=replay
-            if let service { observeProtection(service) }
+            teardownPanels(animated: false)
             interruptedPose = nil
         }
         let token = generation
@@ -320,11 +319,8 @@ enum PreviewAction: CaseIterable, Hashable {
                 choose(window)
                 self?.hide(preservingActivation:window.identity)
             }
-            card.perform = { [weak self,weak card] action in
+            card.perform = { [weak self] action in
                 guard let self else { return }
-                card?.retire()
-                self.fullHoverCard = nil
-                self.fullSize.reset(animated: false)
                 self.hide(animated: false)
                 perform(window,action)
             }
@@ -364,17 +360,17 @@ enum PreviewAction: CaseIterable, Hashable {
     private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,
                          prepared:Set<WindowIdentity>,canCreateWindow:@escaping (TrackedWindow) async -> Bool) {
         let token=generation, policyRevision=snapshots.protectionRevision
-        refreshTasks.append(Task { [weak self,weak card] in
-            guard !prepared.contains(window.identity) else { return }
-            // Minimized and hidden windows can be captured in place.
-            let image = await snapshots.capture(window.identity)
-            guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
-            if let image { card.thumbnail = image }
-            card.placeholder = snapshots.placeholder(window.identity)
-        })
+        if !prepared.contains(window.identity) {
+            refreshTasks.append(Task { [weak self,weak card] in
+                // Minimized and hidden windows can be captured in place.
+                let image = await snapshots.capture(window.identity)
+                guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
+                if let image { card.thumbnail = image }
+                card.placeholder = snapshots.placeholder(window.identity)
+            })
+        }
         let query = newWindowQueries[window.identity.pid] ?? Task {
-            guard !Task.isCancelled else { return false }
-            return await canCreateWindow(window)
+            await canCreateWindow(window)
         }
         newWindowQueries[window.identity.pid] = query
         refreshTasks.append(Task { [weak self,weak card] in

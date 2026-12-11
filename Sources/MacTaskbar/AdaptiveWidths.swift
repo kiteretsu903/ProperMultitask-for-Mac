@@ -49,7 +49,7 @@ extension TaskbarController {
             widthConfiguration = configuration; itemWidths.reset(); widthUpdate?.cancel(); widthUpdate = nil
         }
         guard configuration.mode == .adaptive else { return (nil,[:]) }
-        let now = itemWidthClock()
+        let now = ProcessInfo.processInfo.systemUptime
         var widths: [String:CGFloat] = [:]
         for window in current {
             let title = window.title.isEmpty ? window.appName : window.title
@@ -60,12 +60,12 @@ extension TaskbarController {
             let title = configuration.showAppNames ? members[0].appName : ""
             return TaskButton.naturalCapsuleWidth(title,count:members.count,style:settings.style)
         }
-        armWidthUpdate()
+        armWidthUpdate(configuration: configuration)
         return (widths,groups)
     }
-    func armWidthUpdate() {
+    private func armWidthUpdate(configuration: TaskbarWidthConfiguration) {
         widthUpdate?.cancel(); widthUpdate = nil
-        guard settings.itemWidthMode == .adaptive, !settings.keepItemWidthsStable, let deadline = itemWidths.nextDeadline else { return }
+        guard !configuration.stable, let deadline = itemWidths.nextDeadline else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.widthUpdate = nil
@@ -74,6 +74,6 @@ extension TaskbarController {
             self.render(); self.writeStatus()
         }
         widthUpdate = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+max(0.01,deadline-itemWidthClock()),execute:work)
+        DispatchQueue.main.asyncAfter(deadline:.now()+max(0.01,deadline-ProcessInfo.processInfo.systemUptime),execute:work)
     }
 }

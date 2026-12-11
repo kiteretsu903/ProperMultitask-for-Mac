@@ -56,14 +56,12 @@ import SwiftUI
 /// A temporary public SwiftUI context-menu anchor in the existing input owner.
 /// No native menu items or private SwiftUI view/layer traversal are involved.
 @MainActor final class AppContextMenuPresenter {
-    private var presenting = false
     func popUp(_ menu: AppMenu, with event: NSEvent, for owner: NSView) {
-        guard !presenting, !menu.items.isEmpty, owner.window != nil else { return }
-        presenting = true
+        guard !menu.items.isEmpty else { return }
         let host = NSHostingView(rootView:AppContextMenuContent(menu:menu))
         host.sizingOptions = []; host.frame = owner.bounds
         owner.addSubview(host)
-        defer { host.removeFromSuperview(); presenting = false }
+        defer { host.removeFromSuperview() }
         host.layoutSubtreeIfNeeded()
         // The native input adapter owns primary presses. Forward only this
         // secondary event through the public hit-testing/responder API.

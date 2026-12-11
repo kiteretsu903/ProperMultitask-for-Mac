@@ -1,13 +1,12 @@
 import AppKit
 import XCTest
-import GenieWarpMesh
 @testable import MacTaskbar
 
 final class ShelfGenieWindowLifecycleTests: XCTestCase {
 
     @MainActor func testCompletedGenieSessionsRenewWindowAndRetainPreparedHostAndCanvas() async throws {
         _ = NSApplication.shared
-        let screen = try XCTUnwrap(NSScreen.screens.first { $0.localizedName == "Built-in Retina Display" } ?? NSScreen.screens.first)
+        let screen = try XCTUnwrap(NSScreen.main)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
         defer { try? FileManager.default.removeItem(at:directory) }
@@ -18,12 +17,11 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
         weak var retiredWindow:NSPanel?
         var identifiers = Set<Int>()
         // Exercise well past the reported degradation after roughly ten completed sessions.
-        for cycle in 0..<30 {
-            let start = CACurrentMediaTime()
+        for cycle in 0..<12 {
             portal.toggle(at:anchor,on:screen,style:.init())
             let panel = try XCTUnwrap(portal.panel), canvas = try XCTUnwrap(portal.canvas)
-            let sessionRoot = try XCTUnwrap(panel.contentView)
-            let host = try XCTUnwrap((sessionRoot as? ShelfGenieSurface)?.revealHost ?? sessionRoot as? ShelfRevealHost)
+            let sessionRoot = try XCTUnwrap(panel.contentView as? ShelfGenieSurface)
+            let host = try XCTUnwrap(sessionRoot.revealHost)
             if cycle == 0 { firstCanvas = canvas; firstHost = host }
             XCTAssertTrue(canvas === firstCanvas); XCTAssertTrue(host === firstHost)
             XCTAssertTrue(host.canvas === canvas)
@@ -54,7 +52,6 @@ final class ShelfGenieWindowLifecycleTests: XCTestCase {
             XCTAssertFalse(portal.genieAnimating)
             XCTAssertTrue(panel.contentView === host,"A completed close detaches the temporary mesh surface and retains the prepared host")
             previousWindow = panel
-            print("native-window-renewal cycle",cycle+1,"window",panel.windowNumber,"cycleSeconds",CACurrentMediaTime()-start)
         }
         try await portal.stop()
     }

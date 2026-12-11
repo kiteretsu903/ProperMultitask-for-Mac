@@ -22,10 +22,9 @@ struct ShelfFolderHover {
     private(set) var armed = false
     private var enteredAt = 0.0
     // Acceptance is spatial. Only spring-opening an existing folder waits.
-    mutating func update(_ candidate: String?, point: NSPoint, time: Double) -> Bool {
+    mutating func update(_ candidate: String?, time: Double) {
         if target != candidate { target = candidate; enteredAt = time }
         armed = candidate != nil
-        return armed
     }
     func shouldOpen(at time: Double) -> Bool { armed && time-enteredAt >= 0.8 }
     func contains(_ point: NSPoint, in artwork: NSRect, target id: String) -> Bool {

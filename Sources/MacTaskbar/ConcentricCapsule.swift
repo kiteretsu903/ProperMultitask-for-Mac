@@ -6,8 +6,8 @@ import AppKit
 enum ConcentricCapsule {
     static let paddedArtworkFraction: CGFloat = 0.8 * 824 / 1024
 
-    static func geometry(in rect: CGRect, artworkFraction: CGFloat) -> (path: CGPath, padding: CGFloat) {
-        let padding = min(rect.width,rect.height) * (1-min(1,max(0.01,artworkFraction))) / 2
+    static func geometry(in rect: CGRect) -> (path: CGPath, padding: CGFloat) {
+        let padding = min(rect.width,rect.height) * (1-paddedArtworkFraction) / 2
         return (TemplateCapsule.path(in: rect.insetBy(dx: padding,dy: padding)),padding)
     }
 

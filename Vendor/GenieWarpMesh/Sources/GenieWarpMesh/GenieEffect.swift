@@ -196,6 +196,11 @@ public class GenieEffect {
         prepareWarpSession(for:window)
 		self.isReversed = false
 		self.completion = completion
+		animationCorrectedFrame = computeCorrectedFrame(
+			sourceFrame: window.frame,
+			targetFrame: targetRect,
+			direction: resolvedDirection
+		)
 
 		startAnimation()
 	}
@@ -352,13 +357,6 @@ public class GenieEffect {
 	private func startAnimation() {
 		isAnimating = true
 
-		// 補正フレームの計算（近接時のみ）
-		animationCorrectedFrame = computeCorrectedFrame(
-			sourceFrame: originalFrame,
-			targetFrame: targetRect,
-			direction: direction
-		)
-
 		// 再生方向に応じたカットオフ値で startTime をオフセット
 		// 退避移動がある場合はオプションに応じて開始カットオフを無効化（順再生のみ）
 		var cutoffStart = isReversed ? restoreRawTStart : minimizeRawTStart
@@ -440,7 +438,7 @@ public class GenieEffect {
         // and duration while avoiding callback latency in the animation clock.
         let target = link.targetTimestamp
         diagnostics.recordTarget(target)
-        tick(at:target.isFinite && target > 0 ? target : callbackTime)
+        tick(at:target)
 	}
 
 	// MARK: - Per-frame Update
@@ -683,8 +681,7 @@ public class GenieEffect {
 		}
 
         if passesThroughTarget {
-            applyPassageWarp(to:window,frame:computeFrame,cgFrameY:computeCgFrameY,
-                             screenHeight:screenHeight,time:p)
+            applyPassageWarp(to:window,session:session,frame:computeFrame,cgFrameY:computeCgFrameY,time:p)
             return
         }
 
@@ -761,12 +758,11 @@ public class GenieEffect {
 		}
 	}
 
-    private func applyPassageWarp(to window: NSWindow, frame: CGRect, cgFrameY: CGFloat,
-                                  screenHeight: CGFloat, time: CGFloat) {
-        guard let session = warpSession else { fail(.cannotComplete); return }
+    private func applyPassageWarp(to window: NSWindow, session: WarpSession, frame: CGRect, cgFrameY: CGFloat,
+                                  time: CGFloat) {
         let passage = GeniePassage(
             frame:CGRect(x:frame.minX,y:cgFrameY,width:frame.width,height:frame.height),
-            entry:CGRect(x:targetRect.minX,y:screenHeight-targetRect.maxY,
+            entry:CGRect(x:targetRect.minX,y:session.screenHeight-targetRect.maxY,
                          width:targetRect.width,height:targetRect.height),
             direction:direction,time:time,pixel:session.pixel)
         if !passage.hasVisibleArea && !isReversed {

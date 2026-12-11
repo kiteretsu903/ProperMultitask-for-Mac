@@ -23,7 +23,7 @@ final class ShelfCleanupTests: XCTestCase {
         _ = try fixture(directory,"Existing",id:"test.existing")
         _ = try fixture(directory,"Later Page",id:"test.later")
         var tree = ShelfArrangement(root:["test.existing","test.later"])
-        tree.applePresetVersion = 1
+        tree.applePresetApplied = true
         tree.positions = ["test.existing":.init(page:0,column:0,row:0),"test.later":.init(page:2,column:0,row:0)]
         let url = directory.appendingPathComponent("launcher-layout.json")
         try JSONEncoder().encode(tree).write(to:url)
@@ -77,7 +77,7 @@ final class ShelfCleanupTests: XCTestCase {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
         var tree = ShelfArrangement(root:["missing","folder:f"],folders:["folder:f":.init(name:"Keep",apps:["also.missing"])])
-        tree.applePresetVersion = 1
+        tree.applePresetApplied = true
         tree.positions = ["missing":.init(page:0,column:0,row:0),"folder:f":.init(page:2,column:0,row:0)]
         let url = directory.appendingPathComponent("launcher-layout.json")
         try JSONEncoder().encode(tree).write(to:url)

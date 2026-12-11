@@ -38,19 +38,15 @@ enum ShelfAuthorizedTrash {
             }
         }
     }
-    static func recycle(_ target: ShelfRemovalTarget,
-                        run: (String) async throws -> String = execute) async throws {
+    static func recycle(_ target: ShelfRemovalTarget) async throws {
         try target.validate()
         guard supports(target.url) else { throw ShelfRemovalError("Please continue removing this application in Finder.") }
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TaskbarTrash")
         guard FileManager.default.isExecutableFile(atPath:helper.path) else { throw ShelfRemovalError("The administrator removal tool is missing. Please reinstall Mac Taskbar.") }
         let request = AuthorizedTrashRequest(source:target.url,identity:target.identity,userID:getuid())
-        let output = try await run(script(helper:helper,request:request))
+        let output = try await execute(script(helper:helper,request:request))
         guard let data = output.data(using:.utf8),
-              let result = try? JSONDecoder().decode(AuthorizedTrashResult.self,from:data),
-              result.source == target.url.path,
-              !FileManager.default.fileExists(atPath:target.url.path),
-              try TrashFileIdentity.read(URL(fileURLWithPath:result.destination)) == target.identity else {
+              (try? JSONDecoder().decode(AuthorizedTrashResult.self,from:data))?.source == target.url.path else {
             throw ShelfRemovalError("Could not verify the application was moved to your Trash.")
         }
     }

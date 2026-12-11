@@ -71,7 +71,7 @@ public struct TaskbarOrder: Codable, Equatable {
             var order = independentWindows
             let moving = order.filter { source.windows.contains($0) }
             order.removeAll { source.windows.contains($0) }
-            guard let index = order.firstIndex(of: token) else { return false }
+            let index = order.firstIndex(of: token)!
             order.insert(contentsOf: moving,at: index + (target.after ? 1 : 0))
             independentWindows = order
             return self != before
@@ -81,14 +81,14 @@ public struct TaskbarOrder: Codable, Equatable {
                   var members = windows[source.app], members.contains(token) else { return false }
             let moving = members.filter { source.windows.contains($0) }
             members.removeAll { source.windows.contains($0) }
-            guard let index = members.firstIndex(of: token) else { return false }
+            let index = members.firstIndex(of: token)!
             members.insert(contentsOf: moving,at: index + (target.after ? 1 : 0))
             windows[source.app] = members
         } else {
             // Crossing app boundaries moves the whole block, including windows
             // currently filtered out on another display or Space.
             apps.removeAll { $0 == source.app }
-            guard let index = apps.firstIndex(of: target.app) else { return false }
+            let index = apps.firstIndex(of: target.app)!
             apps.insert(source.app,at: index + (target.after ? 1 : 0))
         }
         return self != before

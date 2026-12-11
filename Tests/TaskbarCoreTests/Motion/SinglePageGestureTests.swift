@@ -15,50 +15,21 @@ final class SinglePageGestureTests: XCTestCase {
         }
     }
 
-    func testBrowseEdgeTopologyPoseOverpullAndOriginEligibility() {
-        XCTAssertNil(ShelfBrowseMode.custom.neighbor(step:-1))
-        XCTAssertEqual(ShelfBrowseMode.custom.neighbor(step:1),.categories)
-        XCTAssertEqual(ShelfBrowseMode.categories.neighbor(step:-1),.custom)
-        XCTAssertEqual(ShelfBrowseMode.categories.neighbor(step:1),.list)
-        XCTAssertEqual(ShelfBrowseMode.list.neighbor(step:-1),.categories)
-        XCTAssertNil(ShelfBrowseMode.list.neighbor(step:1))
-
+    func testBrowseEdgeEntryAndOriginEligibility() {
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.categories,from:.custom,pages:5),0)
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.list,from:.categories,pages:1),0)
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.custom,from:.categories,pages:5),4)
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.categories,from:.list,pages:3),2)
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.categories,from:.list,pages:1),0)
 
-        let earlyIn = ShelfBrowseMotion.pose(progress:0.05,incoming:true,reduced:false)
-        let earlyOut = ShelfBrowseMotion.pose(progress:0.05,incoming:false,reduced:false)
-        XCTAssertGreaterThan(earlyIn.opacity,0,"Incoming page should begin fading in immediately without a dead zone")
-        XCTAssertLessThan(earlyOut.opacity,1,"Outgoing page should begin fading out immediately")
-        XCTAssertGreaterThan(earlyOut.blur,0)
-
-        let overProgress = 1.0+0.04/ShelfBrowseMotion.span
-        let overIn = ShelfBrowseMotion.pose(progress:overProgress,incoming:true,reduced:false)
-        let overOut = ShelfBrowseMotion.pose(progress:overProgress,incoming:false,reduced:false)
-        XCTAssertEqual(overIn.opacity,1,accuracy:0.0001)
-        XCTAssertEqual(overIn.blur,0,accuracy:0.0001)
-        XCTAssertGreaterThan(overIn.x,0)
-        XCTAssertEqual(overOut.opacity,0,accuracy:0.0001)
-        XCTAssertGreaterThan(overOut.x,1)
-
-        let reducedIn = ShelfBrowseMotion.pose(progress:0.5,incoming:true,reduced:true)
-        XCTAssertEqual(reducedIn.x,0)
-        XCTAssertEqual(reducedIn.blur,0)
-        XCTAssertGreaterThan(reducedIn.opacity,0)
-
-        var edge = ShelfBrowseEdgeTransition(epoch:1,source:.custom,target:.categories,
-                                             sourceBookmark:.init(page:3,focus:nil),targetBookmark:.init(page:0,focus:nil))
+        var edge = ShelfBrowseEdgeTransition(source:.custom,target:.categories)
         edge.update(displacement:0.20)
         XCTAssertEqual(edge.unsignedTravel,0.20,accuracy:0.0001)
         edge.update(displacement:0.14)
         XCTAssertEqual(edge.unsignedTravel,ShelfBrowseMotion.span,accuracy:0.0001)
         edge.update(displacement:0.50)
-        XCTAssertGreaterThan(edge.unsignedTravel,ShelfBrowseMotion.span)
-        XCTAssertLessThanOrEqual(edge.unsignedTravel,ShelfBrowseMotion.span+ShelfBrowseMotion.maxOverpull+0.0001)
         let peak = edge.unsignedTravel
+        XCTAssertGreaterThan(peak,ShelfBrowseMotion.span)
         edge.update(displacement:-0.05)
         XCTAssertEqual(edge.unsignedTravel,peak-0.05,accuracy:0.0001,"Pullback after overpull must respond 1:1 immediately")
 

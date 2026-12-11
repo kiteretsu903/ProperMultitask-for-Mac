@@ -34,8 +34,6 @@ extension ShelfTrackpadInputProviding {
     func presentationSnapshotWithTrackingSamples() -> (ShelfPinchSnapshot,[ShelfPinchTrackingSample]) {
         (presentationSnapshot(),[])
     }
-    var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get { nil } set {} }
-    func updateEligibility(inward: Bool, outward: Bool) {}
 }
 protocol ShelfGestureDeviceMonitor: AnyObject {
     func start() -> Bool

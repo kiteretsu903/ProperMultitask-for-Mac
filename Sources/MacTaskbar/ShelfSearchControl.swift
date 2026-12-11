@@ -7,7 +7,6 @@ import SwiftUI
     @Published var revealsCaret = false
     var revealCaret: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
-    var explicitFocus: (() -> Void)?
     var composing: (() -> Bool)?
     var changed: (() -> Void)?
     var clear: (() -> Void)?
@@ -30,7 +29,7 @@ import SwiftUI
                 .focused($focused).focusEffectDisabled()
                 .tint(state.revealsCaret ? Color.primary : .clear)
                 .accessibilityIdentifier("shelf-search").accessibilityLabel("Search apps")
-                .accessibilityAction { state.explicitFocus?() }
+                .accessibilityAddTraits(.isSearchField)
                 .onSubmit { state.submit?() }
                 .onKeyPress(.escape) {
                     guard state.composing?() != true else { return .ignored }
@@ -105,7 +104,7 @@ import SwiftUI
             let wasEmpty = state.text.isEmpty
             editRevision &+= 1; state.text = newValue; lastPublished = newValue
             if wasEmpty != newValue.isEmpty {
-                refreshHoverAppearance()
+                if !newValue.isEmpty { refreshHoverAppearance() }
                 window?.invalidateCursorRects(for:self)
             }
             if newValue.isEmpty { clearHoverChanged() }
@@ -155,14 +154,13 @@ import SwiftUI
         layer?.addSublayer(searchHoverLayer)
         layer?.addSublayer(clearHoverLayer)
         state.changed = { [weak self] in guard let self else { return }; self.publishEdit(self.state.text) }
-        state.explicitFocus = { [weak self] in self?.focus(explicit:true) }
         state.clear = { [weak self] in
             guard let self else { return }
             self.text = ""; self.changed?(""); self.focus(explicit:true)
         }
         state.submit = { [weak self] in guard let self, self.activeEditor?.hasMarkedText() != true else { return }; self.submit?() }
-        state.escape = { [weak self] in guard let self, self.activeEditor?.hasMarkedText() != true else { return }; self.escape?() }
-        state.moveDown = { [weak self] in guard let self, self.activeEditor?.hasMarkedText() != true else { return }; self.moveDown?() }
+        state.escape = { [weak self] in self?.escape?() }
+        state.moveDown = { [weak self] in self?.moveDown?() }
         textObservation = NotificationCenter.default.addObserver(forName:NSText.didChangeNotification,object:nil,queue:.main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let editor = note.object as? NSTextView, self.activeEditor === editor else { return }
@@ -188,7 +186,7 @@ import SwiftUI
             let wasEmpty = self.state.text.isEmpty
             self.state.text = value; self.lastPublished = value; self.changed?(value)
             if wasEmpty != value.isEmpty {
-                self.refreshHoverAppearance()
+                if !value.isEmpty { self.refreshHoverAppearance() }
                 self.window?.invalidateCursorRects(for:self)
             }
             if value.isEmpty { self.clearHoverChanged() }
@@ -249,7 +247,6 @@ import SwiftUI
     }
     override func resetCursorRects() {
         super.resetCursorRects()
-        discardCursorRects()
         guard !isHidden, !motionSuppressed, bounds.width > 0, bounds.height > 0 else { return }
         let clear = clearButtonFrame
         if clear.isEmpty {

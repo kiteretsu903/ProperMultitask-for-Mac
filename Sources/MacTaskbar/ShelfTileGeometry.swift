@@ -44,7 +44,7 @@ import TaskbarCore
     func previewFrame(_ index: Int) -> NSRect {
         let art = artworkFrame
         let small = content?.size == .small
-        let previewCount = max(content?.previewIDs.count ?? 0,content?.artwork.count ?? 0)
+        let previewCount = content?.previewIDs.count ?? 0
         let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
         let columns = small ? dimension : (content?.size.previewColumns ?? 2)
         let rows = small ? dimension : (content?.size.previewRows ?? 2)

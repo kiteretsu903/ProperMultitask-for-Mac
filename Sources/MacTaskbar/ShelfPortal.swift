@@ -83,7 +83,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var saveTail: Task<Void,Never>?
     private var discovery: Task<Void,Never>?
     private var queryWork: DispatchWorkItem?
-    private var queryRevision: UInt64 = 0
     private var rescanWork: DispatchWorkItem?
     private var refreshTimer: Timer?
     private var diagnosticsTimer: Timer?
@@ -153,14 +152,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private let preferLayerGenie: Bool
     private var layerGenieFailed = false
     private var layerGenieEnabled: Bool { (currentStyle.usesLiquidGlass || preferLayerGenie) && !layerGenieFailed && GenieLayerEffect.isAvailable }
-    private let usesGenie: Bool
     private var genieFailed = false
     private var genieFailureCount = 0
     private var animation: ShelfAnimation = .genie
     private var scaleFrameCount = 0
     private var scaleFirstCallbackDelay: TimeInterval = 0
     private var scaleMaxCallbackGap: TimeInterval = 0
-    private var genieEnabled: Bool { usesGenie && animation.usesGenie && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var genieEnabled: Bool { animation.usesGenie && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
     var presentationAnimating: Bool { gestureSession != nil || visibilityTimer != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
@@ -206,7 +204,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         // A settled material switch also changes the effective animation. Keep
         // that panel/editor in place; only active motion needs cancellation.
         if (geometryChanged || (animationChanged && (!backendChanged || presentationAnimating))) && occupied { dismiss(.settings) }
-        if geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged { invalidateBrowseSceneCache() }
+        invalidateBrowseSceneCache()
         hiddenGesturePrepared = false
         if geometryChanged { establishedRootGrid = nil }
         configuration = value; self.alignment = alignment; shelfAppearance = appearance; self.animation = animation
@@ -242,7 +240,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         browseSceneRevision &+= 1
         warmBrowseScenes.removeAll()
     }
-    private var browseEdgeEpoch: UInt64 = 0
     private var pendingListEvents: [NSEvent] = []
     private var suppressHorizontalMomentum = false
     private var cancelledBrowseInput = false
@@ -256,9 +253,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var scanAgain = false
     private var proofEvents: [[String:Any]] = []
     private lazy var callbackTrace = ShelfCallbackTrace(directory:directory)
-    init(directory: URL, proof: Bool = false, usesGenie: Bool = true, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil, artworkProvider: ArtworkQueue? = nil,
+    init(directory: URL, proof: Bool = false, catalogueProvider: ApplicationIndex? = nil, storage: ShelfSnapshotWriter? = nil, applicationLauncher: ((URL, @escaping @MainActor (Error?) -> Void) -> Void)? = nil, requiresSpaceSwitch: ((URL) -> Bool)? = nil, genieEffect: GenieEffect? = nil, categoryStorage: ShelfCategoryStore? = nil, artworkProvider: ArtworkQueue? = nil,
          gestureReduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
-        self.usesGenie = usesGenie; self.genie = genieEffect ?? GenieEffect()
+        self.genie = genieEffect ?? GenieEffect()
         readGestureReduceMotion = gestureReduceMotion
         preferLayerGenie = genieEffect == nil
         self.requiresSpaceSwitch = requiresSpaceSwitch ?? ShelfLaunchSpacePolicy.requiresSwitch
@@ -395,7 +392,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 existing.root.removeAll { pending.contains($0) }
                 cleaned.positions = existing.fillingCanonicalGaps().positions
             }
-            if layout.applePresetVersion != nil {
+            if layout.applePresetApplied {
                 if layout.positions != nil || establishedRootGrid != nil {
                     let grid = canonicalRootGridDimensions
                     cleaned = cleaned.admittingApplications(values.map(\.id),columns:grid.columns,rows:grid.rows)
@@ -412,7 +409,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if changed || organizationChanged { hiddenGesturePrepared = false }
         if confirmed { categoryCatalogueReady = true }
         if changed { librarySnapshot = nil; cachedSections = nil }
-        let needsPreset = applyPreset && loaded && loadError == nil && layout.applePresetVersion == nil && !values.isEmpty
+        let needsPreset = applyPreset && loaded && loadError == nil && !layout.applePresetApplied && !values.isEmpty
         if changed || needsPreset || organizationChanged { invalidateBrowseSceneCache() }
         if needsPreset { hiddenGesturePrepared = false }
         guard changed || needsPreset || organizationChanged else {
@@ -426,9 +423,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             apps = Dictionary(values.map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
         }
         if confirmed { synchronizeCategories() }
-        if applyPreset, loaded, loadError == nil, layout.applePresetVersion == nil, !values.isEmpty {
+        if applyPreset, loaded, loadError == nil, !layout.applePresetApplied, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
-            layout = preset; layout.applePresetVersion = 1
+            layout = preset; layout.applePresetApplied = true
             sequence &+= 1; enqueueSave(layout,sequence: sequence)
             if intent.folder == nil && intent.query.isEmpty {
                 intent.rootPage = 0; intent.rootFocus = nil; intent.page = 0; intent.target = 0; intent.offset = 0; intent.focus = nil
@@ -440,7 +437,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func browsing(mode:ShelfBrowseMode) -> ShelfArrangement {
         if mode == .categories {
-            let metrics = canvas?.categoryGridMetrics ?? ShelfCategoryGridMetrics(squareColumns:5,squareRows:3)
+            let metrics = canvas!.categoryGridMetrics
             let dimensions = (columns:metrics.gridColumns,rows:metrics.gridRows)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
             let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
@@ -477,7 +474,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
         if snapshot.loadError == nil { pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false }
         cachedSections = nil; invalidateBrowseSceneCache()
-        canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
+        canvas?.configureCategoryEditing(available:categoryControlsReady)
         notifyCategoriesChanged()
         if occupied, intent.drag == nil, !presentationAnimating { project() }
     }
@@ -510,12 +507,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             categorySnapshot = .init(state:optimistic,revision:previous.revision,loadError:nil)
             librarySnapshot = nil; invalidateBrowseSceneCache()
         }
-        canvas?.configureCategoryEditing(customCategories,available:false); notifyCategoriesChanged()
+        canvas?.configureCategoryEditing(available:false); notifyCategoriesChanged()
         let task = Task { [weak self] in
             guard let self else { return false }
             defer {
                 categoryBusy = false
-                canvas?.configureCategoryEditing(customCategories,available:categoryControlsReady)
+                canvas?.configureCategoryEditing(available:categoryControlsReady)
                 notifyCategoriesChanged(); flushDeferredPresentation()
             }
             do {
@@ -577,7 +574,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfBrowseScene? = nil,entryPage:Int? = nil) {
         if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
-        cancelNavigation(); queryWork?.cancel(); queryRevision &+= 1
+        cancelNavigation(); queryWork?.cancel()
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
         if !intent.query.isEmpty { intent.search("") }
         if intent.folder != nil { intent.back() }
@@ -730,7 +727,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             revealHost?.beginGesturePresentation(reduced:reduced)
             revealProgress = startingVisibility
             startGesturePlayback(sample.token,direction:direction,from:startingVisibility,panel:panel,
-                                 overpullLimit:limit,reduced:reduced,freshHiddenOpening:initializeHidden && !reduced,
+                                 overpullLimit:limit,reduced:reduced,progress:startingVisibility,freshHiddenOpening:initializeHidden && !reduced,
                                  startPulse:!(initializeHidden && !reduced),latestSample:latestSample,needsOpeningFocus:initializeHidden)
             if initializeHidden && !reduced { gestureSession?.firstDisplayInput = firstDisplayInput }
             if initializeHidden, !reduced, sample.phase == .tracking, let latestSample {
@@ -770,26 +767,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             "v":session.playback.velocity,"origin":session.origin])
         if !refreshedDuringPreparation, sample.phase == .tracking, let prepared = session.preparedPose,
            prepared.phase == .ended || sample.isOlderTracking(than:prepared) { return true }
-        let amount=min(1,max(0,sample.amount))
+        let amount=sample.amount
         session.latestSample = latestSample ?? session.latestSample
         if direction == .inward, !session.reduced {
-            session.playback.trackInward(rawAmount:pose.rawAmount ?? min(1,max(0,pose.amount)),origin:min(1,max(session.playback.hiddenPose,session.origin)),
-                                         velocity:pose.rawVelocity ?? pose.velocity,limit:session.overpullLimit,
+            session.playback.trackInward(rawAmount:pose.rawAmount ?? pose.amount,origin:min(1,max(session.playback.hiddenPose,session.origin)),
+                                         limit:session.overpullLimit,
                                          initializeHidden:initializeHidden,opacityOrigin:session.opacityOrigin)
-            if session.freshHiddenOpening && !session.hasPresented {
-                session.playback.refreshUnpresentedInwardTarget(rawAmount:pose.rawAmount ?? pose.amount,
-                    origin:min(1,max(session.playback.hiddenPose,session.origin)),velocity:pose.rawVelocity ?? pose.velocity,
-                    limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
-                traceCallback("gestureHiddenTargetUpdated",details:["token":sample.token,"q":session.progress,
-                    "requested":session.playback.requestedPose,"v":session.playback.velocity,
-                    "terminal":pose.phase == .ended])
-            }
         } else {
             let lower = session.playback.hiddenPose
             let target = direction == .outward ? lower+(session.origin-lower)*(1-amount) : session.origin+(1-session.origin)*amount
             let alpha = direction == .outward ? session.opacityOrigin*(1-amount)
                 : session.opacityOrigin+(1-session.opacityOrigin)*amount
-            session.playback.track(visibility:target,velocity:direction == .inward ? sample.velocity : -sample.velocity,alpha:alpha)
+            session.playback.track(visibility:target,alpha:alpha)
         }
         traceCallback("gestureInputAfterTrack",details:["token":sample.token,"phase":String(describing:sample.phase),
             "q":session.progress,"requested":session.playback.requestedPose,"alpha":session.playback.visibility,
@@ -878,18 +867,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     private func startGesturePlayback(_ token: UInt, direction: ShelfPinchDirection, from visibility: Double, panel: NSPanel,
-                                      overpullLimit: Double, reduced: Bool, progress: Double? = nil, velocity: Double = 0,
+                                      overpullLimit: Double, reduced: Bool, progress: Double, velocity: Double = 0,
                                       freshHiddenOpening: Bool = false, hasPresented: Bool = false, startPulse: Bool = true,
                                       latestSample: (() -> ShelfPinchSnapshot?)? = nil, needsOpeningFocus: Bool = false) {
         visibilityTimer?.invalidate()
-        let origin = progress ?? visibility
-        gestureSession = .init(token:token,direction:direction,origin:origin,opacityOrigin:visibility,overpullLimit:overpullLimit,reduced:reduced,
-                               playback:.init(visibility:visibility,progress:origin,velocity:velocity,couplesOpacity:!reduced,
+        gestureSession = .init(token:token,direction:direction,origin:progress,opacityOrigin:visibility,overpullLimit:overpullLimit,reduced:reduced,
+                               playback:.init(visibility:visibility,progress:progress,velocity:velocity,couplesOpacity:!reduced,
                                               animationSpeed:direction == .outward ? ShelfGestureTiming.outwardAnimationSpeed : ShelfGestureTiming.animationSpeed),lastTimestamp:CACurrentMediaTime(),
                                freshHiddenOpening:freshHiddenOpening,hasPresented:hasPresented || visibility > 0,
                                startHiddenDisplayClock:freshHiddenOpening,latestSample:latestSample,needsOpeningFocus:needsOpeningFocus)
         if startPulse { installGesturePulse(token,panel:panel) }
-        recordEvent("gestureStarted",details:["token":token,"direction":direction.rawValue,"q":origin,"alpha":visibility])
+        recordEvent("gestureStarted",details:["token":token,"direction":direction.rawValue,"q":progress,"alpha":visibility])
     }
     private func installGesturePulse(_ token: UInt, panel: NSPanel) {
         visibilityTimer = ShelfDisplayPulse(window:panel) { [weak self] link in
@@ -929,12 +917,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             session.unavailableInputSince = nil
             if latest.phase == .ended {
                 session.playback.trackInward(rawAmount:latest.rawAmount ?? latest.amount,origin:session.origin,
-                    velocity:latest.rawVelocity ?? latest.velocity,limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
+                    limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
                 traceCallback("gesturePulseTerminal",details:["token":token,"terminalReceivedTime":latest.terminalReceivedTime ?? -1])
                 if settleGesture(latest,session:&session) { return }
             } else {
                 session.playback.trackInward(rawAmount:latest.rawAmount ?? latest.amount,origin:session.origin,
-                    velocity:latest.rawVelocity ?? latest.velocity,limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
+                    limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
             }
         }
         var evaluatedFirstDisplay: (seconds: TimeInterval, startProgress: Double)?
@@ -1037,7 +1025,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let bookmark = preserveBrowsePosition && !wasVisible ? browseBookmarks[browsePreferences.mode] : nil
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
-        cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel(); queryRevision &+= 1
+        cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel()
         let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
             Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
@@ -1290,12 +1278,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let result = unchanged || self.change(.placeRoot(positions,columns:columns,rows:rows))
             if result { self.dragCommitted = true }; return result
         }
-        c.rootInsertionPosition = { [weak self, weak c] id,position in
-            guard let self, let c else { return nil }
-            var next = self.browsing(mode:self.browsePreferences.mode)
-            guard (try? next.apply(.extractToRoot(id,position,columns:c.rootGridColumns,rows:c.rootGridRows))) == true else { return nil }
-            return next.fillingRootGaps(columns:c.rootGridColumns,rows:c.rootGridRows).positions?[id]
-        }
         c.rootInsertionPlan = { [weak self, weak c] id,position in
             guard let self, let c else { return nil }
             var next = self.browsing(mode:self.browsePreferences.mode)
@@ -1362,7 +1344,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         activeDialogController?.cancel()
         suppressingPromptDrain = false
         canvas?.cancelRename(); renameID = nil
-        queryWork?.cancel(); queryRevision &+= 1
         intent.dismiss(immediate: immediate)
         onVisibilityChange?(intent.wantsVisible)
         if immediate {
@@ -1482,7 +1463,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let shape: CGPath
         let stroke: CGPath?
         if layout.isFloating {
-            let geometry = ConcentricCapsule.geometry(in: anchor,artworkFraction: ConcentricCapsule.paddedArtworkFraction)
+            let geometry = ConcentricCapsule.geometry(in: anchor)
             shape = geometry.path
             stroke = geometry.padding > 0 ? shape.copy(strokingWithWidth:geometry.padding*2,
                 lineCap:.round,lineJoin:.round,miterLimit:10) : nil
@@ -1798,7 +1779,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let restoreY = listScroll
         defer { projectingView = false }
         canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize,alphabet:alphabetPresented)
-        canvas.configureCategoryEditing(customCategories,available:categoryControlsReady)
+        canvas.configureCategoryEditing(available:categoryControlsReady)
         let tree = browsing(mode:browsePreferences.mode)
         if let folder = intent.folder, tree.folders[folder] == nil ||
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
@@ -1812,10 +1793,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for (index,members) in contentProjection.artworkIDs.enumerated() {
             for id in members { artworkUsers[id,default: []].insert(index) }
         }
-        let scale = panel?.backingScaleFactor ?? 2
         for index in contentProjection.items.indices {
             contentProjection.items[index].artwork = contentProjection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0,scale: scale)) } ?? ShelfTileContent.placeholder
+                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
             }
         }
         canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
@@ -1837,7 +1817,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func deliverArtwork() {
         guard occupied, let canvas, !contentProjection.items.isEmpty, !artworkDeliveryActive else { return }
         artworkDeliveryActive = true; defer { artworkDeliveryActive = false }
-        let started = ProcessInfo.processInfo.systemUptime, scale = panel?.backingScaleFactor ?? 2
+        let started = ProcessInfo.processInfo.systemUptime
         let page = min(canvas.pages-1,max(0,Int(intent.offset.rounded())))
         let order = [page,page+1,page-1].filter { $0 >= 0 && $0 < canvas.pages }
         let indices: [Int]
@@ -1845,10 +1825,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             indices = canvas.pageLayout.indices(in:canvas.scroll.documentVisibleRect).filter { contentProjection.items.indices.contains($0) }
         } else { indices = order.flatMap { Array(canvas.pageLayout.geometry.indices(on: $0)) } }
         var updates: [Int:[CGImage]] = [:]
-        for index in indices { refreshArtwork(at: index,scale: scale,updates: &updates) }
+        for index in indices { refreshArtwork(at: index,updates: &updates) }
         canvas.applyArtwork(updates)
         let requested = indices.flatMap { contentProjection.artworkIDs[$0].compactMap { apps[$0] } }
-        artwork.request(requested,scale: scale)
+        artwork.request(requested)
         metrics.record("preparedImageApplication",since: started)
     }
     private func applyPreparedArtwork(_ keys: Set<ArtworkQueue.Key>) {
@@ -1857,27 +1837,27 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return
         }
         guard occupied, let canvas else { return }
-        let started = ProcessInfo.processInfo.systemUptime, scale = panel?.backingScaleFactor ?? 2
+        let started = ProcessInfo.processInfo.systemUptime
         var affected = Set<Int>(), updates: [Int:[CGImage]] = [:]
         for key in keys {
             guard apps[key.id] != nil else { continue }
             affected.formUnion(artworkUsers[key.id] ?? [])
         }
-        for index in affected { refreshArtwork(at: index,scale: scale,updates: &updates) }
+        for index in affected { refreshArtwork(at: index,updates: &updates) }
         canvas.applyArtwork(updates)
         if let preview = browsePreview {
-            applyArtwork(keys,to:preview,scale:scale)
+            applyArtwork(keys,to:preview)
         }
         for scene in warmBrowseScenes.values {
-            applyArtwork(keys,to:scene,scale:scale)
+            applyArtwork(keys,to:scene)
         }
         metrics.record("preparedImageApplication",since: started)
     }
-    private func applyArtwork(_ keys: Set<ArtworkQueue.Key>, to scene: ShelfBrowseScene, scale: CGFloat) {
+    private func applyArtwork(_ keys: Set<ArtworkQueue.Key>, to scene: ShelfBrowseScene) {
         var prepared: [Int:[CGImage]] = [:]
         for index in scene.projection.items.indices where scene.projection.artworkIDs[index].contains(where:{ id in keys.contains(where:{ $0.id == id }) }) {
             let images = scene.projection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0,scale:scale)) } ?? ShelfTileContent.placeholder
+                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
             }
             scene.projection.items[index].artwork = images
             if scene.items.indices.contains(index) { scene.items[index].artwork = images }
@@ -1896,10 +1876,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.wantsVisible { scheduleAdjacentBrowseWarming() }
         drainPendingFailurePrompts()
     }
-    private func refreshArtwork(at index: Int, scale: CGFloat, updates: inout [Int:[CGImage]]) {
-        guard contentProjection.items.indices.contains(index), contentProjection.artworkIDs.indices.contains(index) else { return }
+    private func refreshArtwork(at index: Int, updates: inout [Int:[CGImage]]) {
+        guard contentProjection.items.indices.contains(index) else { return }
         let images = contentProjection.artworkIDs[index].map { id -> CGImage in
-            guard let app = apps[id] else { return ShelfTileContent.placeholder }; return artwork.image(artwork.key(app,scale: scale)) ?? ShelfTileContent.placeholder
+            guard let app = apps[id] else { return ShelfTileContent.placeholder }; return artwork.image(artwork.key(app)) ?? ShelfTileContent.placeholder
         }
         let old = contentProjection.items[index].artwork
         guard old.count != images.count || !zip(old,images).allSatisfy({ $0 === $1 }) else { return }
@@ -1914,11 +1894,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func query(_ text: String) {
         if canvas?.verticalList == true, intent.query.isEmpty { listScroll = canvas?.listScrollY ?? 0 }
         alphabetPresented = false
-        queryWork?.cancel(); queryRevision &+= 1
+        queryWork?.cancel()
         cancelDrag(restore: true); cancelNavigation(); canvas?.cancelContentMotion()
-        let generation = intent.generation, revision = queryRevision
+        let generation = intent.generation
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.intent.generation == generation, self.queryRevision == revision, self.intent.wantsVisible, self.canvas?.composing != true else { return }
+            guard let self, self.intent.generation == generation, self.intent.wantsVisible, self.canvas?.composing != true else { return }
             let start = ProcessInfo.processInfo.systemUptime
             self.intent.focus = self.canvas?.selected; self.intent.search(text); self.project()
             self.metrics.record("queryProjectionHandler",since: start)
@@ -1945,11 +1925,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         activeDialog == nil && !removingApp && !canvas.contentMotionActive && !presentationAnimating
     }
     private func requestBrowseSceneArtwork(_ scene: ShelfBrowseScene) {
-        let scale = panel?.backingScaleFactor ?? 2
         let visible = scene.mode == .list
             ? scene.pageLayout.indices(in:scene.scroll.documentVisibleRect)
             : Array(scene.pageLayout.geometry.indices(on:scene.page))
-        artwork.request(visible.flatMap { scene.projection.artworkIDs[$0].compactMap { apps[$0] } },scale:scale)
+        artwork.request(visible.flatMap { scene.projection.artworkIDs[$0].compactMap { apps[$0] } })
     }
     private func buildBrowseScene(for mode: ShelfBrowseMode, entryFrom: ShelfBrowseMode?) -> ShelfBrowseScene? {
         guard let canvas else { return nil }
@@ -1971,10 +1950,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
             hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false)
-        let scale = panel?.backingScaleFactor ?? 2
         for index in projection.items.indices {
             projection.items[index].artwork = projection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0,scale:scale)) } ?? ShelfTileContent.placeholder
+                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
             }
         }
         let requestedPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:Int.max) } ?? (bookmark?.page ?? 0)
@@ -2031,13 +2009,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let canvas else { return }
         let currentMode = browsePreferences.mode
         guard let target = buildBrowseScene(for:mode,entryFrom:currentMode) else { return }
-        let source = ShelfBrowseBookmark(page:intent.page,focus:intent.focus,listOffset:Double(canvas.listScrollY))
-        let bookmark = browseBookmarks[mode]
-        let destinationFocus = bookmark?.page == target.page ? bookmark?.focus : nil
-        let destination = ShelfBrowseBookmark(page:target.page,focus:destinationFocus,listOffset:Double(listScroll))
-        browseEdgeEpoch &+= 1
-        browseEdge = ShelfBrowseEdgeTransition(epoch:browseEdgeEpoch,source:currentMode,target:mode,
-                                               sourceBookmark:source,targetBookmark:destination)
+        browseEdge = ShelfBrowseEdgeTransition(source:currentMode,target:mode)
         browsePreview = target
         requestBrowseSceneArtwork(target)
         canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion(),finished:{ [weak self] retired in
@@ -2065,7 +2037,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var input = gestureInput
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
         let committed = cancelled ? canvas?.browseTransition.targetIsCurrent == true :
-            edge.finish(epoch:edge.epoch,velocity:velocity,cancelled:false,allowShortFlick:input?.wasLimited == true) != nil
+            edge.finish(velocity:velocity,allowShortFlick:input?.wasLimited == true) != nil
         // Clear ownership before committing, since normal navigation cleanup is
         // also used by state application. Momentum cannot start another preview.
         browseEdge = nil; browseGestureOwner = nil; gestureInput = nil; pendingListEvents.removeAll()
@@ -2207,18 +2179,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if !ending, delta != 0, gestureInput?.axis == .horizontal, browseEdge == nil, canvas.browseTransition.active {
             if canvas.browseTransition.canTakeOver,
                let pair = canvas.browseTransition.activePair,
-               let preview = browsePreview,
+               browsePreview != nil,
                (pair.targetIsCurrent && delta*pair.direction < 0) || (!pair.targetIsCurrent && delta*pair.direction > 0),
                let taken = canvas.browseTransition.takeOver() {
-                func bookmark(_ mode:ShelfBrowseMode) -> ShelfBrowseBookmark {
-                    if mode == browsePreferences.mode {
-                        return ShelfBrowseBookmark(page:canvas.settledPage,focus:canvas.selected,listOffset:Double(canvas.listScrollY))
-                    }
-                    return ShelfBrowseBookmark(page:preview.page,focus:preview.selected,listOffset:Double(preview.listScrollY))
-                }
-                browseEdgeEpoch &+= 1
-                browseEdge = ShelfBrowseEdgeTransition(epoch:browseEdgeEpoch,source:pair.source,target:pair.target,
-                    sourceBookmark:bookmark(pair.source),targetBookmark:bookmark(pair.target),travel:taken.travel)
+                browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
             } else if !canvas.browseTransition.previewing {
                 canvas.browseTransition.cancel()
                 let origin = isRootBrowseEdgeEligible(canvas) ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
@@ -2297,7 +2261,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.wantsVisible, let canvas, !canvas.composing, !canvas.bodyInputBlocked else { return }
         // Return immediately after a committed edit must not launch a stale, previous result.
         if canvas.search.text != intent.query {
-            queryWork?.cancel(); queryRevision &+= 1; cancelNavigation()
+            queryWork?.cancel(); cancelNavigation()
             intent.focus = canvas.selected; intent.search(canvas.search.text); project()
         }
         if let id = canvas.selected { activate(id) }
@@ -2391,7 +2355,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
         guard browsePreferences.mode == .categories, intent.folder == nil, intent.query.isEmpty else { return false }
         let tree = browsing(mode:browsePreferences.mode)
-        let metrics = canvas?.categoryGridMetrics ?? ShelfCategoryGridMetrics(squareColumns:max(1,columns/2),squareRows:max(1,rows/2))
+        let metrics = canvas!.categoryGridMetrics
         let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
         let positions: [String:ShelfGrid.Position]
         do { positions = try tree.includingHiddenPositions(inputPositions,hiding:hiddenApplications,columns:columns,rows:rows) }
@@ -2530,7 +2494,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Finish the AppKit drag before replacing/recycling its source views.
             if intent.drag == nil { project() }
             return true
-        } catch { return false }
+        } catch {
+            recordEvent("changeRejected",details: ["error":error.localizedDescription])
+            return false
+        }
     }
     private func enqueueSave(_ snapshot: ShelfArrangement, sequence: UInt64) {
         let previous = saveTail, acceptedAt = ProcessInfo.processInfo.systemUptime

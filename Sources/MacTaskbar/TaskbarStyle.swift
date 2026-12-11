@@ -8,8 +8,6 @@ enum TaskbarSize: Int, CaseIterable {
     var scale: CGFloat { [0.7,0.8,0.9,1.25,1.5,1.75][rawValue] }
 }
 
-typealias TaskbarMetrics = TaskbarSpacing
-
 enum TaskbarLayout: Int, CaseIterable {
     case continuous, floating
     var title: String { self == .floating ? "Floating capsules" : "Continuous bar" }
@@ -41,9 +39,9 @@ struct TaskbarStyle: Equatable {
     var selectionStrength: Double = SelectionTint.defaultStrength
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
-    var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
-    var metrics: TaskbarMetrics {
-        TaskbarMetrics(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
+    var usesLiquidGlass: Bool { renderingMode == .liquidGlass }
+    var metrics: TaskbarSpacing {
+        TaskbarSpacing(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
     }
 
     var appearance: NSAppearance? {
@@ -51,18 +49,16 @@ struct TaskbarStyle: Equatable {
         return NSAppearance(named:dark ? .darkAqua : .aqua)
     }
     var tintColor: NSColor { (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
-    var controlTint: NSColor { tintColor }
     var selectionColor: NSColor { SelectionTint.color(hex:selectionCustomColor) ?? .controlAccentColor }
     func controlTint(selected: Bool) -> NSColor {
-        guard selected else { return controlTint }
+        guard selected else { return tintColor }
         // Keep a faint SDR tone visible when an inactive native glass loses tint.
-        let accent = selectionColor.usingColorSpace(.sRGB) ?? .systemBlue
-        let base = controlTint.usingColorSpace(.sRGB) ?? .clear
-        let a = CGFloat(selectionStrength)*0.28, b = base.alphaComponent*(1-a), total = a+b
-        guard total > 0 else { return .clear }
-        return NSColor(srgbRed:(accent.redComponent*a+base.redComponent*b)/total,
-                       green:(accent.greenComponent*a+base.greenComponent*b)/total,
-                       blue:(accent.blueComponent*a+base.blueComponent*b)/total,alpha:total)
+        let accent = selectionColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0.478, blue: 1, alpha: 1)
+        let a = CGFloat(selectionStrength)*0.28, b = CGFloat(tintOpacity)*(1-a), total = a+b
+        let base: CGFloat = dark ? 0 : 1
+        return NSColor(srgbRed:(accent.redComponent*a+base*b)/total,
+                       green:(accent.greenComponent*a+base*b)/total,
+                       blue:(accent.blueComponent*a+base*b)/total,alpha:total)
     }
     var shadowOpacity: Float { dark ? 0.14 : 0.07 }
     func interactionFill(pressed: Bool, hovered: Bool) -> NSColor {

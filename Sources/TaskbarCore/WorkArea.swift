@@ -5,7 +5,7 @@ import CoreGraphics
 public enum WorkArea {
     public static func available(display: CGRect, systemVisible: CGRect, barHeight: CGFloat) -> CGRect {
         let visible = display.intersection(systemVisible)
-        guard valid(visible), barHeight.isFinite, barHeight >= 0 else { return .null }
+        guard valid(visible) else { return .null }
         return CGRect(x: visible.minX, y: visible.minY, width: visible.width,
                       height: max(0, min(visible.maxY, display.maxY - barHeight) - visible.minY))
     }
@@ -13,7 +13,7 @@ public enum WorkArea {
     /// Clip a detected tile at the reserved edge, keeping its top/left/width.
     /// Do not push a bottom tile over its neighbor above it.
     public static func correction(frame: CGRect, display: CGRect, available: CGRect) -> CGRect? {
-        guard valid(frame), valid(display), valid(available), available.height >= 100,
+        guard valid(frame), !available.isNull, available.height >= 100,
               frame.minX >= display.minX - 2, frame.maxX <= display.maxX + 2,
               frame.minY >= available.minY - 2, frame.maxY <= display.maxY + 2,
               frame.maxY > available.maxY + 1 else { return nil }
@@ -56,7 +56,6 @@ public struct WorkAreaAttempts {
 public enum WorkAreaAction {
     public static func resemblesTile(_ frame: CGRect, visible: CGRect) -> Bool {
         guard frame.width >= 100, frame.height >= 100, visible.width > 0, visible.height > 0,
-              !frame.isNull, !visible.isNull,
               frame.minX >= visible.minX-2, frame.maxX <= visible.maxX+2,
               frame.minY >= visible.minY-2, frame.maxY <= visible.maxY+2 else { return false }
         // Allow native tiling's small outer margins. Only bottom-reaching outcomes

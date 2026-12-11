@@ -3,16 +3,7 @@ import SwiftUI
 import ApplicationServices
 
 let arguments = CommandLine.arguments
-func argument(_ key: String) -> String? {
-    guard let i = arguments.firstIndex(of: key), i+1 < arguments.count else { return nil }
-    return arguments[i+1]
-}
 let shelfProof = arguments.contains("--shelf-proof")
-let loginItemProof = arguments.contains("--login-item-proof")
-let isLoginProofBundle = Bundle.main.bundleIdentifier == "app.mactaskbar.login-proof"
-if loginItemProof != isLoginProofBundle || (loginItemProof && !shelfProof) {
-    print("--login-item-proof requires its signed isolated login-proof app and --shelf-proof"); exit(2)
-}
 let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
 let workAreaProofPID: Int32?
 do {
@@ -20,8 +11,8 @@ do {
         NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
     }
 } catch { print(error.localizedDescription); exit(2) }
-let directory = argument("--state-dir").map { URL(fileURLWithPath: $0) } ?? normalDirectory
-if let parent = argument("--watchdog").flatMap(Int32.init) {
+let directory = RuntimeProofArguments.argumentValue("--state-dir", in: arguments).map { URL(fileURLWithPath: $0) } ?? normalDirectory
+if let parent = RuntimeProofArguments.argumentValue("--watchdog", in: arguments).flatMap(Int32.init) {
     ShortcutRecovery.watchdog(parent: parent,directory: directory)
     exit(0)
 }
@@ -39,8 +30,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             writeStatusFile: isE2E || shelfProof || workAreaProofPID != nil || arguments.contains("--status-file"),
             // Ordinary desktops own preloaded, persistent bars on every launch.
             // Auto-hide and fullscreen retain their existing visibility policies.
-            shelfProofAppRoot: shelfProof ? argument("--shelf-proof-app-root").map { URL(fileURLWithPath:$0) } : nil,
-            loginLaunchService: loginItemProof ? LoginLaunchService() : nil)
+            shelfProofAppRoot: shelfProof ? RuntimeProofArguments.argumentValue("--shelf-proof-app-root", in: arguments).map { URL(fileURLWithPath:$0) } : nil)
         if isE2E { controller.service.onlyPID = -1 }
         if shelfProof {
             controller.service.onlyPID = -1
@@ -70,7 +60,6 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
         if terminating { return .terminateLater }
         terminating = true
         controller.stopOpeningInputs()
-        controller.admissionFollowup?.cancel()
         controller.workArea.cancel()
         Task {
             do { try await controller.shelf.stop() }

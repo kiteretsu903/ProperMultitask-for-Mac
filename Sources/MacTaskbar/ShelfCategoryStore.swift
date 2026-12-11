@@ -19,28 +19,26 @@ enum ShelfCategoryCommand: Sendable {
 /// Own both settings and membership in a single atomic transaction. Scans and
 /// user edits always operate on the latest durable state, not a captured copy.
 actor ShelfCategoryStore {
-    typealias Read = @Sendable (URL) throws -> Data?
-    typealias Write = @Sendable (URL, Data) throws -> Void
     private let url: URL
-    private let read: Read
-    private let write: Write
     private var state = ShelfCategoryState()
     private var revision: UInt64 = 0
     private var loaded = false
     private var loadError: String?
-    init(url: URL, read: @escaping Read = { url in
+    init(url: URL) {
+        self.url = url
+    }
+    private func readFile() throws -> Data? {
         do { return try Data(contentsOf:url) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
-    }, write: @escaping Write = { url,data in
+    }
+    private func writeFile(_ data: Data) throws {
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try data.write(to:url,options:.atomic)
-    }) {
-        self.url = url; self.read = read; self.write = write
     }
     func load(retry: Bool = false) -> ShelfCategorySnapshot {
         if !loaded || retry && loadError != nil {
             do {
-                let next = try read(url).map { try JSONDecoder().decode(ShelfCategoryState.self,from:$0) } ?? .init()
+                let next = try readFile().map { try JSONDecoder().decode(ShelfCategoryState.self,from:$0) } ?? .init()
                 try next.validate(); state = next; loadError = nil
             } catch {
                 loadError = "Could not read category groups. The original file was kept. \(error.localizedDescription)"
@@ -55,9 +53,6 @@ actor ShelfCategoryStore {
                 order: [String] = [], placement: ShelfCategoryGridPlacement? = nil) throws -> ShelfCategorySnapshot {
         _ = load()
         if let loadError { throw ShelfDataError.invalid(loadError) }
-        guard Set(apps.map(\.id)).count == apps.count, apps.allSatisfy({ !$0.id.isEmpty }) else {
-            throw ShelfDataError.invalid("The application catalogue is not ready.")
-        }
         var next = state
         // Keep a saved custom scheme current even while Automatic is selected.
         // Returning to Custom resumes it, including newly installed apps.
@@ -93,7 +88,7 @@ actor ShelfCategoryStore {
         try next.validate()
         if next != state {
             let data = try JSONEncoder().encode(next)
-            try write(url,data)
+            try writeFile(data)
             state = next; revision &+= 1
         }
         return snapshot

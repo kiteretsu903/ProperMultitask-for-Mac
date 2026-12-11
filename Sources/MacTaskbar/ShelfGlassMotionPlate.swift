@@ -9,13 +9,8 @@ struct ShelfExteriorShadow<S: Shape>: View {
     let y: CGFloat
 
     static func padding(opacity: Double, radius: CGFloat, y: CGFloat) -> CGFloat? {
-        guard opacity > 0, opacity.isFinite,
-              radius > 0, radius.isFinite,
-              y.isFinite else {
-            return nil
-        }
-        let pad = ceil(radius * 2 + abs(y))
-        return pad.isFinite ? pad : nil
+        guard opacity > 0, radius > 0 else { return nil }
+        return ceil(radius * 2 + abs(y))
     }
 
     var body: some View {
@@ -38,9 +33,7 @@ struct ShelfExteriorShadow<S: Shape>: View {
 
 enum ShelfGlassVerticalSpan {
     static func normalized(shapeBounds: CGRect, containerSize: CGSize) -> (start: UnitPoint, end: UnitPoint)? {
-        guard !shapeBounds.isNull, !shapeBounds.isEmpty,
-              shapeBounds.minY.isFinite, shapeBounds.maxY.isFinite,
-              containerSize.height > 0, containerSize.height.isFinite else {
+        guard !shapeBounds.isNull, !shapeBounds.isEmpty, containerSize.height > 0 else {
             return nil
         }
         return (
@@ -165,25 +158,20 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
                 .overlay(shape.stroke(Color.primary.opacity(0.18), lineWidth: 0.5))
         } else {
             ZStack {
-                if ShelfGlassVerticalSpan.normalized(shapeBounds: shapeBounds, containerSize: containerSize) != nil,
-                   ShelfExteriorShadow<S>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY) != nil {
-                    ShelfExteriorShadow(
-                        shape: shape,
-                        opacity: shadowOpacity,
-                        radius: shadowRadius,
-                        y: shadowY
-                    )
-                }
-                if outerRimTop > 0 || outerRimSide > 0 || outerRimBottom > 0 {
-                    ShelfGlassOuterRim(
-                        shape: shape,
-                        top: outerRimTop,
-                        side: outerRimSide,
-                        bottom: outerRimBottom,
-                        shapeBounds: shapeBounds,
-                        containerSize: containerSize
-                    )
-                }
+                ShelfExteriorShadow(
+                    shape: shape,
+                    opacity: shadowOpacity,
+                    radius: shadowRadius,
+                    y: shadowY
+                )
+                ShelfGlassOuterRim(
+                    shape: shape,
+                    top: outerRimTop,
+                    side: outerRimSide,
+                    bottom: outerRimBottom,
+                    shapeBounds: shapeBounds,
+                    containerSize: containerSize
+                )
                 if fillOpacity > 0 {
                     shape.fill(Color(white: fillWhite).opacity(fillOpacity))
                 }
@@ -283,10 +271,11 @@ struct ShelfFolderGlassSlice {
     private static var entries: [Key: ShelfFolderGlassSlice] = [:]
 
     static func slice(cornerReference: CGFloat, minSize: CGSize = CGSize(width: 80, height: 80), dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
-        let safeScale = scale.isFinite && scale > 0 ? scale : 2
-        let safeRef = cornerReference.isFinite && cornerReference > 0 ? cornerReference : 72
-        let safeW = minSize.width.isFinite && minSize.width > 0 ? minSize.width : max(80, safeRef)
-        let safeH = minSize.height.isFinite && minSize.height > 0 ? minSize.height : max(80, safeRef)
+        guard scale > 0, cornerReference > 0, minSize.width > 0, minSize.height > 0 else { return nil }
+        let safeScale = scale
+        let safeRef = cornerReference
+        let safeW = minSize.width
+        let safeH = minSize.height
         let effectiveRef = min(safeRef, min(safeW, safeH))
         let cornerCap = ceil(effectiveRef * (373.0 / 1024.0)) + 1
         let maxCapX = max(CGFloat(1), floor(safeW / 2) - 1)
@@ -329,7 +318,7 @@ struct ShelfFolderGlassSlice {
         let shadowOpacity = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowOpacity(dark: dark)
         let shadowRadius = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowRadius
         let shadowY = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowY
-        let shadowPad = ShelfExteriorShadow<ShelfFolderSliceShape>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY) ?? 36
+        let shadowPad = ShelfExteriorShadow<ShelfFolderSliceShape>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY)!
         let shadowCanvasW = sideW + 2 * shadowPad
         let shadowCanvasH = sideH + 2 * shadowPad
 

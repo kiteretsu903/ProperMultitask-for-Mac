@@ -1,6 +1,5 @@
 import AppKit
 import XCTest
-import GenieWarpMesh
 import TaskbarCore
 @testable import MacTaskbar
 
@@ -20,16 +19,16 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
-    @MainActor private func withPortal(animation: ShelfAnimation, usesGenie: Bool = true, style: TaskbarStyle = .init(),
+    @MainActor private func withPortal(animation: ShelfAnimation,
         _ body: @MainActor (ShelfPortal,NSScreen,NSRect) async throws -> Void) async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                       "Motion-mode tests require normal motion; stationary reduction has separate coverage")
-        let screen = try XCTUnwrap(NSScreen.screens.first { $0.localizedName == "Built-in Retina Display" } ?? NSScreen.screens.first)
+        let screen = try XCTUnwrap(NSScreen.main)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:directory) }
-        let portal = ShelfPortal(directory:directory,usesGenie:usesGenie,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
-        portal.configure(.init(),alignment:.center,animation:animation,style:style)
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
+        portal.configure(.init(),alignment:.center,animation:animation)
         portal.start()
         let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY+6,width:32,height:32)
         do {

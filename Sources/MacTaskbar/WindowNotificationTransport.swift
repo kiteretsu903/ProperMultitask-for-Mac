@@ -14,31 +14,22 @@ final class WindowNotificationLifetime {
 /// attribute. Keep it off the UI and inventory workers; serialize add/remove so
 /// a retiring window cannot be registered again by an older queued request.
 final class WindowNotificationTransport {
-    typealias Add = (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError
-    typealias Remove = (AXObserver, AXUIElement, CFString) -> AXError
     private let queue = DispatchQueue(label: "app.mactaskbar.ax-notifications",qos: .utility)
-    private let add: Add
-    private let remove: Remove
-
-    init(add: @escaping Add = AXObserverAddNotification,
-         remove: @escaping Remove = AXObserverRemoveNotification) {
-        self.add = add; self.remove = remove
-    }
 
     func register(_ observer: AXObserver, element: AXUIElement, name: String,
-                  context: UnsafeMutableRawPointer, lifetime: WindowNotificationLifetime? = nil,
+                  context: UnsafeMutableRawPointer, lifetime: WindowNotificationLifetime,
                   completion: @escaping (AXError) -> Void) {
-        queue.async { [self] in
+        queue.async {
             // The completion guards also reject stale results, but doing that
             // only after IPC still makes replacements wait for every retired
             // registration's timeout. Skip queued stale work before sending.
-            guard lifetime?.isCancelled != true else { return }
-            let error = add(observer,element,name as CFString,context)
+            guard !lifetime.isCancelled else { return }
+            let error = AXObserverAddNotification(observer,element,name as CFString,context)
             DispatchQueue.main.async { completion(error) }
         }
     }
 
     func unregister(_ observer: AXObserver, element: AXUIElement, name: String) {
-        queue.async { [self] in _ = remove(observer,element,name as CFString) }
+        queue.async { _ = AXObserverRemoveNotification(observer,element,name as CFString) }
     }
 }

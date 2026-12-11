@@ -108,7 +108,6 @@ final class AppDialogScrimHost: NSHostingView<AppDialogScrim> {
         window.setFrameOrigin(NSPoint(x:center.x-window.frame.width/2,y:center.y-window.frame.height/2))
     }
     func present() {
-        guard completion != nil else { return }
         if let parent { window.level = parent.level; parent.addChildWindow(window,ordered:.above) }
         else { window.center() }
         layout(); NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil)

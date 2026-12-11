@@ -28,7 +28,7 @@ enum SelectionTint {
                        green:CGFloat((value >> 8) & 255)/255,blue:CGFloat(value & 255)/255,alpha:1)
     }
     static func hex(_ color: NSColor) -> String {
-        let rgb = color.usingColorSpace(.sRGB) ?? .systemBlue
+        let rgb = color.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0.478, blue: 1, alpha: 1)
         func byte(_ value: CGFloat) -> Int { Int((min(1,max(0,value))*255).rounded()) }
         return String(format:"%02X%02X%02X",byte(rgb.redComponent),byte(rgb.greenComponent),byte(rgb.blueComponent))
     }
@@ -46,12 +46,11 @@ extension Settings {
             return SelectionTint.color(hex:saved) != nil ? saved! : SelectionTint.hex(.controlAccentColor)
         }
         set {
-            guard SelectionTint.color(hex:newValue) != nil else { return }
             defaults.set(newValue.uppercased(),forKey:"selectionCustomColor"); changed?()
         }
     }
     var selectionStrength: Double {
         get { SelectionTint.strength(defaults.object(forKey:"selectionStrength") as? Double ?? SelectionTint.defaultStrength) }
-        set { defaults.set(SelectionTint.strength(newValue),forKey:"selectionStrength"); changed?() }
+        set { defaults.set(newValue,forKey:"selectionStrength"); changed?() }
     }
 }

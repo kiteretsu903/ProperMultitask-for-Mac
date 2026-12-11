@@ -51,7 +51,6 @@ import SwiftUI
     private var gestureOrigin = NSPoint.zero
     private var gestureDragged = false
     private var bubbleHide: DispatchWorkItem?
-    private var feedbackGeneration = 0
     var jump: ((String) -> Void)?
     let markerSurface = MaterialSurface(frame:NSRect(x:0,y:0,width:22,height:19))
     let bubbleSurface = MaterialSurface(frame:NSRect(x:0,y:0,width:48,height:48))
@@ -193,12 +192,11 @@ import SwiftUI
         setBubbleVisible(true); lingerBubble()
     }
     private func cancelBubbleHide() {
-        feedbackGeneration += 1; bubbleHide?.cancel(); bubbleHide = nil
+        bubbleHide?.cancel(); bubbleHide = nil
     }
     private func lingerBubble() {
-        let generation = feedbackGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.feedbackGeneration == generation, !self.scrubbing else { return }
+            guard let self, !self.scrubbing else { return }
             self.bubbleHide = nil; self.setBubbleVisible(false)
         }
         bubbleHide = work
@@ -215,8 +213,7 @@ import SwiftUI
         bubble.add(motion,forKey:"index-bubble")
     }
     private func updateMarker(animated:Bool) {
-        publish()
-        guard let currentLetter, let i = letters.firstIndex(of:currentLetter) else { marker.isHidden = true; return }
+        guard let currentLetter, let i = letters.firstIndex(of:currentLetter) else { marker.isHidden = true; publish(); return }
         let height = bounds.height/CGFloat(letters.count)
         let center = CGPoint(x:bounds.midX,y:(CGFloat(i)+0.5)*height)
         let oldMarker = marker.presentation()?.position ?? marker.position

@@ -147,8 +147,8 @@ enum PanelMotionCurve {
         restore(frame:frame,alpha:alpha)
     }
     private func restore(frame: NSRect, alpha: CGFloat) {
-        guard !finished, let panel else { return }
         finished = true; ending?.cancel(); ending = nil
+        guard let panel else { return }
         panel.disableScreenUpdatesUntilFlush()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if let layer = content.layer {

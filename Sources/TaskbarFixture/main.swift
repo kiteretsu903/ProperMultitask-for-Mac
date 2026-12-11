@@ -23,31 +23,10 @@ final class Canvas: NSView {
     }
 }
 
-final class MaterialPattern: NSView {
-    var solidWhite = false
-    var solidBlack = false
-    var clicks = 0
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        clicks += 1
-        try? String(clicks).write(to: stateURL.appendingPathComponent("material-probe-clicks.txt"),atomically: true,encoding: .utf8)
-    }
-    override func draw(_ dirtyRect: NSRect) {
-        if solidWhite { NSColor.white.setFill(); bounds.fill(); return }
-        if solidBlack { NSColor.black.setFill(); bounds.fill(); return }
-        for x in stride(from: 0, to: Int(bounds.width), by: 4) {
-            let period = x < 900 ? 8 : 64
-            (x % period < period/2 ? NSColor.black : .white).setFill()
-            NSRect(x: CGFloat(x),y: 0,width: 4,height: bounds.height).fill()
-        }
-    }
-}
-
 final class FixtureDelegate: NSObject, NSApplicationDelegate {
     var windows: [NSWindow] = []
     var next = 1
     var timer: Timer?
-    var materialProbe: NSWindow?
     func applicationDidFinishLaunching(_ n: Notification) {
         let menu = NSMenu(); let appItem = NSMenuItem(); let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Quit Taskbar Fixture",action: #selector(NSApplication.terminate(_:)),keyEquivalent: "q")
@@ -71,39 +50,7 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil); windows.append(window)
     }
     @objc func createFromMenu() { create(); tick() }
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        try? "normal quit".write(to: stateURL.appendingPathComponent("quit-observed.txt"),atomically: true,encoding: .utf8)
-        return .terminateNow
-    }
     func tick() {
-        let command = stateURL.appendingPathComponent("fixture-command.json")
-        if let data = try? Data(contentsOf: command), let json = try? JSONSerialization.jsonObject(with: data) as? [String:Any] {
-            try? FileManager.default.removeItem(at: command)
-            if let count = json["add"] as? Int { for _ in 0..<min(40,count) { create() } }
-            if let id = json["close"] as? Int { windows.first { $0.windowNumber == id }?.close() }
-            if let id = json["fullscreen"] as? Int { windows.first { $0.windowNumber == id }?.toggleFullScreen(nil) }
-            if let id = json["move"] as? Int, let origin = json["origin"] as? [Double], origin.count == 2,
-               let window = windows.first(where: { $0.windowNumber == id }) {
-                let height = CGDisplayBounds(CGMainDisplayID()).height
-                window.setFrameOrigin(NSPoint(x:origin[0],y:height-origin[1]-window.frame.height))
-            }
-            if let enabled = json["materialProbe"] as? Bool {
-                materialProbe?.close(); materialProbe = nil
-                if enabled, let screen = NSScreen.screens.first {
-                    let w = NSWindow(contentRect: NSRect(x: screen.frame.minX,y: screen.frame.minY,width: screen.frame.width,height: 160),styleMask: .borderless,backing: .buffered,defer: false)
-                    w.isReleasedWhenClosed = false; w.title = "Taskbar Material Probe"
-                    let pattern = MaterialPattern(); pattern.solidWhite = json["solidWhite"] as? Bool == true
-                    pattern.solidBlack = json["solidBlack"] as? Bool == true
-                    try? "0".write(to: stateURL.appendingPathComponent("material-probe-clicks.txt"),atomically: true,encoding: .utf8)
-                    // Keep the backdrop below floating taskbar panels, including after
-                    // the probe receives a click.
-                    w.contentView = pattern; w.level = .normal
-                    w.orderFrontRegardless(); materialProbe = w
-                }
-            }
-            if json["hide"] as? Bool == true { NSApp.hide(nil) }
-            if json["quit"] as? Bool == true { NSApp.terminate(nil) }
-        }
         let height = CGDisplayBounds(CGMainDisplayID()).height
         let rows: [[String:Any]] = windows.filter { $0.isVisible || $0.isMiniaturized }.map { w in
             ["id":w.windowNumber,"title":w.title,"visible":w.isVisible,"minimized":w.isMiniaturized,"key":w.isKeyWindow,

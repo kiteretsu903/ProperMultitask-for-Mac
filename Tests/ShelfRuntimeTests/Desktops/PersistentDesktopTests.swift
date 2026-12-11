@@ -15,13 +15,12 @@ final class PersistentDesktopTests: XCTestCase {
         return (display,current,other)
     }
 
-    @MainActor func testScreenChangesRetainPublishedDesktopSurfaces() throws {
-        let (display,current,other) = try desktops()
+    @MainActor private func preparedController(display: DisplayState, current: ActiveSpace, other: UInt64) throws -> (TaskbarController, BarPanel, BarPanel, () -> Void) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.screen-change-test."+UUID().uuidString
         let c = TaskbarController(stateDirectory: directory,e2e: false,settingsSuite: suite,
             readActiveSpaces: { [display.uuid:current] })
-        defer {
+        let cleanup: () -> Void = {
             c.debounce?.cancel(); c.fullscreenFollowup?.cancel(); c.fullscreenPointerTimer?.invalidate()
             c.desktopPanelCache.removeAll(); c.panels.values.forEach { $0.stopPresentation() }
             c.workArea.stop(); c.settings.defaults.removePersistentDomain(forName: suite)
@@ -36,6 +35,13 @@ final class PersistentDesktopTests: XCTestCase {
         inactive.presentationSettled = { inactive.presentationSettled = nil; ready.fulfill() }
         wait(for: [ready],timeout: 2)
         let active = try XCTUnwrap(c.panels[display.geometry.id])
+        return (c,active,inactive,cleanup)
+    }
+
+    @MainActor func testScreenChangesRetainPublishedDesktopSurfaces() throws {
+        let (display,current,other) = try desktops()
+        let (c,active,inactive,cleanup) = try preparedController(display: display,current: current,other: other)
+        defer { cleanup() }
         let windows = c.desktopPanelCache.panels.mapValues { $0.windowNumber }
         XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
         // Dock produces duplicate notifications with identical display geometry.
@@ -53,15 +59,6 @@ final class PersistentDesktopTests: XCTestCase {
         XCTAssertTrue(c.screenParametersDidChange([resized]),"Display arrangement changes must be detected")
         XCTAssertEqual(c.desktopPanelCache.panels.mapValues { $0.windowNumber },windows)
         XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
-        if let added = DisplayState.read().first(where: { $0.geometry.id != display.geometry.id }) {
-            XCTAssertTrue(c.screenParametersDidChange([resized,added]))
-            let addedPanel = try XCTUnwrap(c.panels[added.geometry.id])
-            XCTAssertTrue(c.panels[display.geometry.id] === active)
-            XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
-            XCTAssertTrue(c.screenParametersDidChange([resized]))
-            XCTAssertNil(c.panels[added.geometry.id]); XCTAssertFalse(addedPanel.isVisible)
-            XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
-        }
         c.settings.autoHideTaskbar = true; c.render()
         XCTAssertFalse(inactive.isVisible)
         c.rebuildPanels()
@@ -69,6 +66,22 @@ final class PersistentDesktopTests: XCTestCase {
         XCTAssertTrue(c.screenParametersDidChange([]))
         XCTAssertTrue(c.panels.isEmpty); XCTAssertTrue(c.desktopPanelCache.panels.isEmpty)
         XCTAssertFalse(active.isVisible); XCTAssertFalse(inactive.isVisible)
+    }
+
+    @MainActor func testAddingAndRemovingDisplayRetainsPrimaryDesktopSurfaces() throws {
+        let (display,current,other) = try desktops()
+        guard let added = DisplayState.read().first(where: { $0.geometry.id != display.geometry.id }) else {
+            throw XCTSkip("Requires at least two displays")
+        }
+        let (c,active,inactive,cleanup) = try preparedController(display: display,current: current,other: other)
+        defer { cleanup() }
+        XCTAssertTrue(c.screenParametersDidChange([display,added]))
+        let addedPanel = try XCTUnwrap(c.panels[added.geometry.id])
+        XCTAssertTrue(c.panels[display.geometry.id] === active)
+        XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
+        XCTAssertTrue(c.screenParametersDidChange([display]))
+        XCTAssertNil(c.panels[added.geometry.id]); XCTAssertFalse(addedPanel.isVisible)
+        XCTAssertTrue(active.hasPersistentDesktopSurface); XCTAssertTrue(inactive.hasPersistentDesktopSurface)
     }
 
 }

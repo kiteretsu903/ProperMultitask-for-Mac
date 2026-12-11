@@ -99,9 +99,7 @@ private struct ShelfControlOutline: Shape {
     private let role: ShelfControlPlateRole
     private let state = ShelfControlPlateState()
     private let shadowHost: NSHostingView<ShelfControlPlateShadowContent>?
-    var retainedGlassShadowHost: NSView? { shadowHost }
     private let host: NSHostingView<ShelfControlPlateContent>
-    private(set) var outline = CGPath(rect:.zero,transform:nil)
     private(set) var faceFrame = CGRect.zero
     override var isFlipped: Bool { true }
     override func hitTest(_ point:NSPoint) -> NSView? { nil }
@@ -134,7 +132,7 @@ private struct ShelfControlOutline: Shape {
         isHidden = !visible
         shadowHost?.isHidden = !glass
         var offset = CGAffineTransform(translationX:-frame.minX,y:-frame.minY)
-        outline = path.copy(using:&offset)!
+        let outline = path.copy(using:&offset)!
         let value = ShelfControlPlateState.Presentation(outline:Path(outline),glass:glass,calibrated:calibrated,size:bounds.size)
         if state.presentation != value {
             var transaction = Transaction(); transaction.disablesAnimations = true

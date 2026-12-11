@@ -3,7 +3,7 @@ import Foundation
 /// Opt-in diagnostic trace. Returns immediately when disabled; detailed rows
 /// and disk I/O require --refresh-trace PATH (or proof/status flags).
 final class RefreshDiagnostics: @unchecked Sendable {
-    static var shared = RefreshDiagnostics()
+    static let shared = RefreshDiagnostics()
     let enabled: Bool
     private let lock = NSLock()
     private let writer = DispatchQueue(label: "app.mactaskbar.refresh-trace",qos: .utility)
@@ -11,18 +11,14 @@ final class RefreshDiagnostics: @unchecked Sendable {
     private var timings: [String:(count: Int,total: Double,max: Double)] = [:]
     private var rows: [[String:Any]] = []
     private var dropped = 0
-    private var writing = false
     private let url: URL?
-    private let writeRows: ([[String:Any]],URL) -> Void
-    init(url: URL? = nil, enabled: Bool? = nil, writeRows: (([[String:Any]],URL) -> Void)? = nil) {
-        self.writeRows = writeRows ?? Self.appendRows
+    init() {
         let args = ProcessInfo.processInfo.arguments
-        if let url { self.url = url }
-        else if let index = args.firstIndex(of: "--refresh-trace"), index+1 < args.count {
+        if let index = args.firstIndex(of: "--refresh-trace"), index+1 < args.count {
             self.url = URL(fileURLWithPath: args[index+1])
         } else { self.url = nil }
         let optInArgs = ["--refresh-trace","--status-file","--shelf-proof","--work-area-proof","--e2e"]
-        self.enabled = enabled ?? (self.url != nil || optInArgs.contains(where: args.contains))
+        self.enabled = self.url != nil || optInArgs.contains(where: args.contains)
     }
     func record(_ event: String, fields: @autoclosure () -> [String:Any] = [:], elapsed: Double? = nil) {
         guard enabled else { return }
@@ -49,35 +45,36 @@ final class RefreshDiagnostics: @unchecked Sendable {
         },"droppedTraceRows":dropped,"bufferedTraceRows":rows.count]
     }
     func flush(wait: Bool = false) {
-        guard enabled, url != nil else { return }
+        guard enabled, let url else { return }
         lock.lock()
-        if let url, !writing, !rows.isEmpty {
-            let batch = rows; rows.removeAll(keepingCapacity: true); writing = true
-            writer.async {
-                self.writeRows(batch,url)
-                self.lock.lock(); self.writing = false; self.lock.unlock()
-                // Flushes received during disk I/O leave at most one bounded
-                // buffer. Drain it even when no later UI update arrives.
-                self.flush()
+        let batch = rows
+        if !batch.isEmpty { rows.removeAll(keepingCapacity: true) }
+        lock.unlock()
+        if !batch.isEmpty {
+            writer.async { [self] in
+                if !appendRows(batch, to: url) {
+                    lock.lock(); dropped += batch.count; lock.unlock()
+                }
             }
         }
-        lock.unlock()
-        if wait {
-            writer.sync {}
-            // A previous batch may have been writing when this call started.
-            flush()
-            writer.sync {}
-        }
+        if wait { writer.sync {} }
     }
-    private static func appendRows(_ rows: [[String:Any]], to url: URL) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path,contents: nil) }
-        guard let file = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? file.close() }
-        _ = try? file.seekToEnd()
-        for row in rows {
-            guard var data = try? JSONSerialization.data(withJSONObject: row,options: [.sortedKeys]) else { continue }
-            data.append(10); try? file.write(contentsOf: data)
+    private func appendRows(_ rows: [[String:Any]], to url: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path,contents: nil) }
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            for row in rows {
+                var data = try JSONSerialization.data(withJSONObject: row,options: [.sortedKeys])
+                data.append(10)
+                try file.write(contentsOf: data)
+            }
+            return true
+        } catch {
+            NSLog("RefreshDiagnostics write failed for %@: %@", url.path, error.localizedDescription)
+            return false
         }
     }
 }

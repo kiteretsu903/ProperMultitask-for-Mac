@@ -8,11 +8,10 @@ public struct TaskbarSpacing {
     public let scale: Double
     public let gap: Double
     public let spacing: Double
-    public init(scale: Double, gap: Double, spacing: Double? = nil) {
+    public init(scale: Double, gap: Double, spacing: Double) {
         self.scale = scale
-        let outerGap = gap.isFinite ? min(24,max(0,gap)) : Self.defaultGap
-        self.gap = outerGap
-        self.spacing = spacing.map { $0.isFinite ? min(24,max(0,$0)) : outerGap } ?? outerGap
+        self.gap = gap
+        self.spacing = spacing
     }
     public var controlHeight: Double { 32 * scale }
     public var barHeight: Double { controlHeight + 2 * gap }
