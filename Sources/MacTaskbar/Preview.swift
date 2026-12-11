@@ -5,22 +5,6 @@ import TaskbarCore
 enum PreviewAction: CaseIterable, Hashable {
     var index: Int { Self.allCases.firstIndex(of:self)! }
     case quitApp, closeWindow, minimizeWindow, newWindow
-    var symbol: String {
-        switch self {
-        case .quitApp: return "power"
-        case .closeWindow: return "xmark"
-        case .minimizeWindow: return "minus"
-        case .newWindow: return "plus"
-        }
-    }
-    var color: NSColor {
-        switch self {
-        case .quitApp: return NSColor(srgbRed: 0.78,green: 0.18,blue: 0.90,alpha: 1)
-        case .closeWindow: return NSColor(srgbRed: 1,green: 0.36,blue: 0.33,alpha: 1)
-        case .minimizeWindow: return NSColor(srgbRed: 1,green: 0.78,blue: 0.10,alpha: 1)
-        case .newWindow: return NSColor(srgbRed: 0,green: 0.52,blue: 1,alpha: 1)
-        }
-    }
 }
 
 @MainActor final class PreviewController {
@@ -36,11 +20,27 @@ enum PreviewAction: CaseIterable, Hashable {
         target?.hoverChanged?(true)
     }
     func pointerEvent(_ event: NSEvent.EventType?, at point: NSPoint) {
+        let overPanel = panel?.isVisible == true && containsPoint(point)
+        for card in cards {
+            card.setTopBarHovered(overPanel && card.topBarContains(screenPoint: point))
+        }
         if event == .leftMouseDown {
             if let card = cards.first(where:{ $0.identity == fullSize.identity && $0.selectionContains(point) }) {
                 fullSize.holdForSelection(card.identity)
-            } else { fullSize.cancel(animated:false) }
-        } else if event == .rightMouseDown { fullSize.cancel(animated:false) }
+            } else {
+                if let card = cards.first(where:{ $0.actionButtonContains(screenPoint: point) }) {
+                    card.suppressFullSizeAfterActionPress()
+                    if fullHoverCard === card { fullHoverCard = nil }
+                }
+                fullSize.cancel(animated:false)
+            }
+        } else if event == .rightMouseDown {
+            fullSize.cancel(animated:false)
+        } else if (event == .leftMouseUp || event == .mouseMoved || event == nil), NSEvent.pressedMouseButtons == 0 {
+            for card in cards where card.actionPressSuppressed && !card.actionButtonContains(screenPoint: point) {
+                card.clearActionPressSuppression()
+            }
+        }
     }
     private(set) var panel: NSPanel?
     private(set) var cards: [PreviewCard] = []
@@ -302,7 +302,7 @@ enum PreviewAction: CaseIterable, Hashable {
             card.hoverChanged = { [weak self,weak card] entered in
                 guard let self, let card else { return }
                 if entered {
-                    guard card.active, card.actionsScreenRect?.contains(NSEvent.mouseLocation) != true else {
+                    guard card.active, !card.actionPressSuppressed else {
                         if self.fullHoverCard === card { self.fullHoverCard = nil }
                         self.fullSizeHover?(card,window,false)
                         return
@@ -331,6 +331,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let documentSize = CGSize(width:width-2*CGFloat(PreviewLayout.chromeInset),height:layout.size.height-2*CGFloat(PreviewLayout.chromeInset))
         let chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
         chrome.identifier = NSUserInterfaceItemIdentifier("preview-content")
+        chrome.onScrollReconcile = { [weak self] in self?.reconcileFullSizeHover() }
         panel = p; displayID = destinationID
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -377,7 +378,6 @@ enum PreviewAction: CaseIterable, Hashable {
             let available = await query.value
             guard !Task.isCancelled, self?.generation == token, snapshots.protectionRevision == policyRevision, let card else { return }
             card.newWindowAvailable = available
-            card.newWindowHint = available ? "New window in \(window.appName)" : "This app does not expose an available New Window command."
         })
     }
 

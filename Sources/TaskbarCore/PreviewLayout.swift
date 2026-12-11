@@ -10,8 +10,8 @@ public struct PreviewLayout {
     // Optical balance with the outer plate; fixed across preview sizes.
     public static let imageCornerRadius: Double = 12
     public static var imageInset: Double { chromeInset+documentInset+cardInset }
-    // Four hover controls (92 pt), two 12 pt insets, and the card padding.
-    public static let minimumCardWidth: Double = 132
+    // Left 3-dot capsule (70 pt), 8 pt gap, Quit capsule (48 pt), two 12 pt insets, and card padding.
+    public static let minimumCardWidth: Double = 166
     public static let defaultHeight: Double = 180
     public static let heightRange = 120.0...320.0
     public static func normalizedHeight(_ value: Double) -> Double {

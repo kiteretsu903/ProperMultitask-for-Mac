@@ -3,16 +3,33 @@ import SwiftUI
 import TaskbarCore
 
 struct PreviewCardGeometry {
+    static let capsuleHeight: CGFloat = 28
+    static let capsuleInset: CGFloat = 12
+    static let dotSize: CGFloat = 14
+    static let dotPitch: CGFloat = 21
+    static let quitWidth: CGFloat = 48
+    static let topBarHeight: CGFloat = 44
+
     let size: CGSize
     let image: CGRect
     let title: CGRect
-    let actions: CGRect
+    let topBar: CGRect
+    let quitAction: CGRect
+
     init(size: CGSize, imageHeight: CGFloat) {
         self.size = size
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
         title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:32)
-        actions = CGRect(x:image.minX+12,y:image.maxY-40,width:92,height:28)
+        let barHeight = min(Self.topBarHeight,image.height)
+        topBar = CGRect(x:image.minX,y:image.maxY-barHeight,width:image.width,height:barHeight)
+        let capsuleY = image.maxY-Self.capsuleInset-Self.capsuleHeight
+        quitAction = CGRect(x:image.maxX-Self.capsuleInset-Self.quitWidth,y:capsuleY,width:Self.quitWidth,height:Self.capsuleHeight)
+    }
+
+    func leftActions(showsNewWindow: Bool) -> CGRect {
+        let width: CGFloat = showsNewWindow ? 70 : 49
+        return CGRect(x:image.minX+Self.capsuleInset,y:image.maxY-Self.capsuleInset-Self.capsuleHeight,width:width,height:Self.capsuleHeight)
     }
 }
 
@@ -25,9 +42,11 @@ struct PreviewCardGeometry {
     @Published private(set) var windowState: TrackedWindow
     @Published private(set) var style: TaskbarStyle
     @Published private(set) var actionsPresented = false
+    @Published private(set) var showsTrafficLightSymbols = false
     @Published var newWindowAvailable = false
-    @Published var newWindowHint = "Checking whether this app offers New Window…"
     @Published private(set) var active = true
+    private(set) var topBarHovered = false
+    private(set) var actionPressSuppressed = false
     private var pointerHovered = false
     private var focusedActions: Set<PreviewAction> = []
     weak var selectionInput: PreviewSelectionInput?
@@ -44,15 +63,34 @@ struct PreviewCardGeometry {
         guard let view = selectionInput, let window = view.window, window.isVisible else { return nil }
         return window.convertToScreen(view.convert(view.bounds,to:nil))
     }
-    var actionsScreenRect: CGRect? {
+    var leftActionsScreenRect: CGRect? {
+        screenRect(for: geometry.leftActions(showsNewWindow: newWindowAvailable))
+    }
+    var quitActionScreenRect: CGRect? {
+        screenRect(for: geometry.quitAction)
+    }
+    var topBarScreenRect: CGRect? {
+        screenRect(for: geometry.topBar)
+    }
+    private func screenRect(for cardRect: CGRect) -> CGRect? {
         guard let image = imageScreenRect else { return nil }
-        return geometry.actions.offsetBy(dx: image.minX - geometry.image.minX, dy: image.minY - geometry.image.minY)
+        return cardRect.offsetBy(dx: image.minX - geometry.image.minX, dy: image.minY - geometry.image.minY)
+    }
+    func actionButtonContains(screenPoint: CGPoint) -> Bool {
+        guard active, actionsPresented else { return false }
+        return (leftActionsScreenRect?.contains(screenPoint) ?? false) || (quitActionScreenRect?.contains(screenPoint) ?? false)
+    }
+    func topBarContains(screenPoint: CGPoint) -> Bool {
+        guard active, let topBar = topBarScreenRect, let viewport = container?.viewportScreenRect else { return false }
+        return topBar.intersection(viewport).contains(screenPoint)
+    }
+    func screenFrameContains(screenPoint: CGPoint) -> Bool {
+        guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
+        return frame.intersection(viewport).contains(screenPoint)
     }
     func pointerInsideFullSizeZone(at point: CGPoint = NSEvent.mouseLocation) -> Bool {
-        guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
-        guard frame.intersection(viewport).contains(point) else { return false }
-        if let actionsRect = actionsScreenRect, actionsRect.contains(point) { return false }
-        return true
+        guard active, !actionPressSuppressed, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
+        return frame.intersection(viewport).contains(point)
     }
     var pointerInside: Bool { pointerInsideFullSizeZone() }
     private var screenFrame: CGRect? {
@@ -66,7 +104,9 @@ struct PreviewCardGeometry {
         return view.containsSelection(local)
     }
     func excludesSelection(_ imageLocal: CGPoint) -> Bool {
-        actionsPresented && geometry.actions.contains(CGPoint(x:imageLocal.x+geometry.image.minX,y:imageLocal.y+geometry.image.minY))
+        guard actionsPresented else { return false }
+        let cardPoint = CGPoint(x:imageLocal.x+geometry.image.minX,y:imageLocal.y+geometry.image.minY)
+        return geometry.leftActions(showsNewWindow: newWindowAvailable).contains(cardPoint) || geometry.quitAction.contains(cardPoint)
     }
     func actionLabel(_ kind: PreviewAction) -> String {
         switch kind {
@@ -76,14 +116,47 @@ struct PreviewCardGeometry {
         case .newWindow: return "New window in \(windowState.appName)"
         }
     }
-    func setActionsPresented(_ value: Bool) { pointerHovered = value; updateActionsPresented() }
-    func setActionFocus(_ kind: PreviewAction, focused: Bool) {
-        if focused { focusedActions.insert(kind) } else { focusedActions.remove(kind) }
+    @discardableResult
+    func setCardHovered(_ value: Bool) -> Bool {
+        let next = active && value
+        let changed = pointerHovered != next
+        pointerHovered = next
+        if !next {
+            if topBarHovered { topBarHovered = false }
+            if actionPressSuppressed { actionPressSuppressed = false }
+        }
         updateActionsPresented()
+        updateTrafficLightSymbols()
+        return changed
+    }
+    func setActionsPresented(_ value: Bool) { _ = setCardHovered(value) }
+    func setTopBarHovered(_ value: Bool) {
+        let next = active && value
+        if topBarHovered != next {
+            topBarHovered = next
+            updateTrafficLightSymbols()
+        }
+    }
+    func suppressFullSizeAfterActionPress() {
+        guard active, !actionPressSuppressed else { return }
+        actionPressSuppressed = true
+    }
+    func clearActionPressSuppression() {
+        if actionPressSuppressed { actionPressSuppressed = false }
+    }
+    func setActionFocus(_ kind: PreviewAction, focused: Bool) {
+        let changed = focused ? focusedActions.insert(kind).inserted : (focusedActions.remove(kind) != nil)
+        guard changed else { return }
+        updateActionsPresented()
+        updateTrafficLightSymbols()
     }
     private func updateActionsPresented() {
         let value = active && (pointerHovered || !focusedActions.isEmpty)
         if actionsPresented != value { actionsPresented = value }
+    }
+    private func updateTrafficLightSymbols() {
+        let value = active && (topBarHovered || focusedActions.contains(where: { $0 != .quitApp }))
+        if showsTrafficLightSymbols != value { showsTrafficLightSymbols = value }
     }
     func activate() { if active { choose?() } }
     func performAction(_ kind: PreviewAction) {
@@ -91,7 +164,16 @@ struct PreviewCardGeometry {
         retire()
         perform?(kind)
     }
-    func retire() { active = false; pointerHovered = false; focusedActions.removeAll(); actionsPresented = false; selectionInput?.cancelPress() }
+    func retire() {
+        if active { active = false }
+        pointerHovered = false
+        if topBarHovered { topBarHovered = false }
+        if actionPressSuppressed { actionPressSuppressed = false }
+        focusedActions.removeAll()
+        if showsTrafficLightSymbols { showsTrafficLightSymbols = false }
+        if actionsPresented { actionsPresented = false }
+        selectionInput?.cancelPress()
+    }
     func updateWindowState(_ window: TrackedWindow) { windowState = window }
     func applyStyle(_ value: TaskbarStyle) { if style != value { style = value } }
     init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat) {
@@ -135,7 +217,11 @@ struct PreviewCardGeometry {
         else { card?.pressCancelled?() }
     }
     func cancelPress() { if pressing { pressing = false; card?.pressCancelled?() } }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { cancelPress() } }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { cancelPress() }
+        else { card?.container?.observeScrollViewIfNeeded() }
+    }
 }
 
 @MainActor private struct PreviewSelectionBridge: NSViewRepresentable {
@@ -171,105 +257,151 @@ struct PreviewCardGeometry {
 }
 
 private struct PreviewActionStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label.brightness(configuration.isPressed ? -0.08 : 0) }
+    func makeBody(configuration: Configuration) -> some View { configuration.label.brightness(configuration.isPressed ? -0.10 : 0) }
 }
 
 private extension PreviewAction {
-    var liquidGlassFillTop: Color {
+    static let trafficLightActions: [PreviewAction] = [.closeWindow, .minimizeWindow, .newWindow]
+
+    var dotFillTop: Color {
         switch self {
-        case .quitApp: return Color(red: 0.90, green: 0.56, blue: 0.98, opacity: 0.72)
-        case .closeWindow: return Color(red: 1.00, green: 0.54, blue: 0.50, opacity: 0.72)
-        case .minimizeWindow: return Color(red: 1.00, green: 0.87, blue: 0.36, opacity: 0.78)
-        case .newWindow: return Color(red: 0.38, green: 0.73, blue: 1.00, opacity: 0.72)
+        case .closeWindow: return Color(red: 253/255, green: 112/255, blue: 100/255)
+        case .minimizeWindow: return Color(red: 252/255, green: 186/255, blue: 51/255)
+        case .newWindow: return Color(red: 46/255, green: 140/255, blue: 1.0)
+        case .quitApp: return .clear
         }
     }
-    var liquidGlassFillBottom: Color {
+    var dotFillBottom: Color {
         switch self {
-        case .quitApp: return Color(red: 0.78, green: 0.28, blue: 0.90, opacity: 0.60)
-        case .closeWindow: return Color(red: 0.98, green: 0.34, blue: 0.30, opacity: 0.62)
-        case .minimizeWindow: return Color(red: 0.98, green: 0.72, blue: 0.08, opacity: 0.68)
-        case .newWindow: return Color(red: 0.10, green: 0.50, blue: 0.98, opacity: 0.62)
+        case .closeWindow: return Color(red: 247/255, green: 142/255, blue: 136/255)
+        case .minimizeWindow: return Color(red: 255/255, green: 212/255, blue: 74/255)
+        case .newWindow: return Color(red: 108/255, green: 178/255, blue: 1.0)
+        case .quitApp: return .clear
         }
     }
-    var liquidGlassRim: Color {
+    var dotRimTop: Color {
         switch self {
-        case .quitApp: return Color(red: 0.66, green: 0.10, blue: 0.80, opacity: 0.92)
-        case .closeWindow: return Color(red: 0.93, green: 0.16, blue: 0.14, opacity: 0.92)
-        case .minimizeWindow: return Color(red: 0.84, green: 0.52, blue: 0.00, opacity: 0.94)
-        case .newWindow: return Color(red: 0.00, green: 0.36, blue: 0.88, opacity: 0.92)
+        case .closeWindow: return Color(red: 233/255, green: 87/255, blue: 78/255)
+        case .minimizeWindow: return Color(red: 223/255, green: 163/255, blue: 31/255)
+        case .newWindow: return Color(red: 30/255, green: 114/255, blue: 230/255)
+        case .quitApp: return .clear
         }
     }
-    var liquidGlassGlyph: Color {
+    var dotRimBottom: Color {
         switch self {
-        case .quitApp: return Color(red: 0.24, green: 0.01, blue: 0.32)
-        case .closeWindow: return Color(red: 0.52, green: 0.00, blue: 0.02)
-        case .minimizeWindow: return Color(red: 0.50, green: 0.19, blue: 0.00)
-        case .newWindow: return Color(red: 0.00, green: 0.13, blue: 0.45)
+        case .closeWindow: return Color(red: 234/255, green: 114/255, blue: 105/255)
+        case .minimizeWindow: return Color(red: 223/255, green: 163/255, blue: 31/255)
+        case .newWindow: return Color(red: 30/255, green: 114/255, blue: 230/255)
+        case .quitApp: return .clear
+        }
+    }
+    var dotGlyphColor: Color {
+        switch self {
+        case .closeWindow: return Color(red: 175/255, green: 0, blue: 0)
+        case .minimizeWindow: return Color(red: 207/255, green: 65/255, blue: 0)
+        case .newWindow: return Color(red: 0, green: 66/255, blue: 184/255)
+        case .quitApp: return .clear
         }
     }
 }
 
-@MainActor private struct PreviewActionControl: View {
+private struct TrafficLightGlyph: View {
+    let kind: PreviewAction
+    var body: some View {
+        Group {
+            switch kind {
+            case .closeWindow:
+                ZStack {
+                    Capsule().frame(width:9.1,height:1.85).rotationEffect(.degrees(45))
+                    Capsule().frame(width:9.1,height:1.85).rotationEffect(.degrees(-45))
+                }
+            case .minimizeWindow:
+                Capsule().frame(width:7.0,height:1.9)
+            case .newWindow:
+                ZStack {
+                    Capsule().frame(width:7.5,height:1.85)
+                    Capsule().frame(width:1.85,height:7.5)
+                }
+            case .quitApp:
+                EmptyView()
+            }
+        }
+        .foregroundStyle(kind.dotGlyphColor)
+    }
+}
+
+@MainActor private struct TrafficLightActionControl: View {
     @ObservedObject var card: PreviewCard
     let kind: PreviewAction
-    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var keyboardFocused: Bool
     @AccessibilityFocusState private var accessibilityFocused: Bool
-    @ViewBuilder private func dotBackground(enabled: Bool, usesGlass: Bool) -> some View {
-        if usesGlass {
+
+    var body: some View {
+        Button { card.performAction(kind) } label: {
             ZStack {
                 Circle().fill(
                     LinearGradient(
-                        colors: [kind.liquidGlassFillTop,kind.liquidGlassFillBottom],
+                        colors: [kind.dotFillTop,kind.dotFillBottom],
                         startPoint: .top,endPoint: .bottom
-                    )
-                )
-                Circle().fill(
-                    RadialGradient(
-                        colors: [Color.white.opacity(0.24),Color.clear],
-                        center: UnitPoint(x: 0.5,y: 0.32),
-                        startRadius: 0,endRadius: 7
                     )
                 )
                 Circle().strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.42),Color.clear,Color.white.opacity(0.14)],
+                        colors: [kind.dotRimTop,kind.dotRimBottom],
                         startPoint: .top,endPoint: .bottom
                     ),
-                    lineWidth: 0.75
+                    lineWidth: 0.5
                 )
-                .padding(0.5)
+                TrafficLightGlyph(kind: kind)
+                    .opacity(card.showsTrafficLightSymbols ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration:0.10),value:card.showsTrafficLightSymbols)
             }
-            .opacity(enabled ? 1 : 0.42)
-        } else {
-            Circle().fill(Color(nsColor:kind.color).opacity(enabled ? 1 : 0.4))
+            .frame(width:PreviewCardGeometry.dotSize,height:PreviewCardGeometry.dotSize)
+            .frame(width:PreviewCardGeometry.dotPitch,height:PreviewCardGeometry.capsuleHeight)
+            .contentShape(Rectangle())
+            .allowedDynamicRange(.standard)
         }
+        .buttonStyle(PreviewActionStyle())
+        .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
+        .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(kind,focused:focused) }
+        .help(card.actionLabel(kind))
+        .accessibilityLabel(card.actionLabel(kind))
+        .accessibilityIdentifier("preview-\(card.identity.token)-\(kind.index)")
     }
+}
+
+@MainActor private struct QuitActionControl: View {
+    @ObservedObject var card: PreviewCard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    @FocusState private var keyboardFocused: Bool
+    @AccessibilityFocusState private var accessibilityFocused: Bool
+
     var body: some View {
-        let enabled = kind != .newWindow || card.newWindowAvailable
-        let usesGlass = card.style.usesLiquidGlass
-        Button { card.performAction(kind) } label: {
-            Image(systemName:kind.symbol).font(.system(size:8.5,weight:.bold))
-                .foregroundStyle(usesGlass ? kind.liquidGlassGlyph.opacity(enabled ? 0.95 : 0.45) : Color(white:0.10).opacity(enabled ? 0.85 : 0.55))
-                .frame(width:14,height:14)
-                .background { dotBackground(enabled:enabled,usesGlass:usesGlass) }
-                .overlay(
-                    Circle().strokeBorder(
-                        usesGlass ? kind.liquidGlassRim.opacity(enabled ? 1 : 0.38) : Color.black.opacity(enabled ? 0.12 : 0.05),
-                        lineWidth: usesGlass ? 0.75 : 0.5
-                    )
-                )
-                .brightness(hovered && enabled ? 0.06 : 0)
-                .frame(width:20,height:24).contentShape(Rectangle())
+        Button { card.performAction(.quitApp) } label: {
+            Text("Quit")
+                .font(.system(size:11.5,weight:.medium))
+                .lineLimit(1)
+                .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
+                .frame(width:card.geometry.quitAction.width,height:card.geometry.quitAction.height)
+                .background {
+                    PreviewPlate(style:card.style,radius:14,interactive:true)
+                        .overlay(
+                            Capsule().fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0))
+                        )
+                }
+                .contentShape(Capsule())
                 .allowedDynamicRange(.standard)
-        }.buttonStyle(PreviewActionStyle()).disabled(!enabled).onHover { over in
-            hovered = over
+                .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
         }
-            .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
-            .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(kind,focused:focused) }
-            .help(kind == .newWindow ? card.newWindowHint : card.actionLabel(kind))
-            .accessibilityLabel(card.actionLabel(kind))
-            .accessibilityIdentifier("preview-\(card.identity.token)-\(kind.index)")
+        .buttonStyle(PreviewActionStyle())
+        .onHover { hovered = $0 }
+        .focused($keyboardFocused).accessibilityFocused($accessibilityFocused)
+        .onChange(of:keyboardFocused || accessibilityFocused) { _,focused in card.setActionFocus(.quitApp,focused:focused) }
+        .help(card.actionLabel(.quitApp))
+        .accessibilityLabel(card.actionLabel(.quitApp))
+        .accessibilityIdentifier("preview-\(card.identity.token)-\(PreviewAction.quitApp.index)")
     }
 }
 
@@ -307,6 +439,8 @@ private extension PreviewAction {
     private func position(_ rect: CGRect) -> CGPoint { CGPoint(x:rect.midX,y:card.geometry.size.height-rect.midY) }
     var body: some View {
         let geometry = card.geometry
+        let leftRect = geometry.leftActions(showsNewWindow:card.newWindowAvailable)
+        let visibleTrafficLights: [PreviewAction] = card.newWindowAvailable ? PreviewAction.trafficLightActions : [.closeWindow,.minimizeWindow]
         ZStack(alignment:.topLeading) {
             Button { card.activate() } label: {
                 PreviewThumbnail(card:card)
@@ -323,23 +457,25 @@ private extension PreviewAction {
                 .background(PreviewPlate(style:card.style,radius:16)).help(card.displayName)
                 .position(position(geometry.title))
             HStack(spacing:0) {
-                ForEach(PreviewAction.allCases,id:\.self) { PreviewActionControl(card:card,kind:$0) }
-            }.padding(.horizontal,6).frame(width:geometry.actions.width,height:geometry.actions.height)
+                ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
+            }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
                 .background(PreviewPlate(style:card.style,radius:14,interactive:true))
                 .opacity(card.actionsPresented ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
+                .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.newWindowAvailable)
                 .allowsHitTesting(card.actionsPresented)
-                .onHover { inside in
-                    guard card.active else { return }
-                    if inside { card.hoverChanged?(false) }
-                    else if card.pointerInsideFullSizeZone() { card.hoverChanged?(true) }
-                }
-                .position(position(geometry.actions))
+                .position(position(leftRect))
+            QuitActionControl(card:card)
+                .opacity(card.actionsPresented ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
+                .allowsHitTesting(card.actionsPresented)
+                .position(position(geometry.quitAction))
         }.frame(width:geometry.size.width,height:geometry.size.height)
             .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)
             .onHover { inside in
                 guard card.active else { return }
-                card.setActionsPresented(inside); card.hoverChanged?(inside)
+                if card.setCardHovered(inside) { card.hoverChanged?(inside) }
+                if inside { card.setTopBarHovered(card.topBarContains(screenPoint:NSEvent.mouseLocation)) }
             }
     }
 }
@@ -385,6 +521,9 @@ private extension PreviewAction {
     static let shadowInset: CGFloat = 32
     private let state: PreviewSceneState
     private let host: NSHostingView<PreviewScene>
+    private weak var observedClipView: NSClipView?
+    private var scrollObserver: NSObjectProtocol?
+    var onScrollReconcile: (() -> Void)?
     var viewportScreenRect: CGRect? {
         guard let window, window.isVisible else { return nil }
         return window.convertToScreen(convert(bounds.insetBy(dx:Self.shadowInset+CGFloat(PreviewLayout.chromeInset),dy:Self.shadowInset+CGFloat(PreviewLayout.chromeInset)),to:nil))
@@ -397,6 +536,47 @@ private extension PreviewAction {
         cards.forEach { $0.container = self }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit {
+        MainActor.assumeIsolated {
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        }
+    }
+    override func layout() {
+        super.layout()
+        observeScrollViewIfNeeded()
+    }
+    func observeScrollViewIfNeeded() {
+        guard let clipView = findScrollView(in: host)?.contentView, clipView !== observedClipView else { return }
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        observedClipView = clipView
+        clipView.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clipView, queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.reconcileHoverOnScroll() }
+            } else {
+                Task { @MainActor [weak self] in self?.reconcileHoverOnScroll() }
+            }
+        }
+    }
+    private func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scrollView = view as? NSScrollView { return scrollView }
+        for subview in view.subviews {
+            if let found = findScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+    private func reconcileHoverOnScroll() {
+        let point = NSEvent.mouseLocation
+        let overViewport = viewportScreenRect?.contains(point) == true
+        for card in state.cards where card.active {
+            let hovered = overViewport && card.screenFrameContains(screenPoint: point)
+            if card.setCardHovered(hovered) { card.hoverChanged?(hovered) }
+            card.setTopBarHovered(overViewport && card.topBarContains(screenPoint: point))
+        }
+        onScrollReconcile?()
+    }
     func applyStyle(_ style:TaskbarStyle) { if state.style != style { state.style = style }; state.cards.forEach { $0.applyStyle(style) } }
 }
 

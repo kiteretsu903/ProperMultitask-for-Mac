@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import XCTest
 @testable import MacTaskbar
 @testable import TaskbarCore
@@ -49,7 +50,7 @@ import XCTest
         }
     }
 
-    func testActionZoneExcludesFullSizeHoverAndActionClickDismissesAndSuppresses() async throws {
+    func testActionHoverKeepsFullSizeWhileActionClickCancelsAndSuppresses() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let item = window(10)
@@ -58,6 +59,7 @@ import XCTest
         _ = await snapshots.capture(item.identity)
         let preview = PreviewController()
         var performed: [(WindowIdentity,PreviewAction)] = []
+        var allowNewWindow = false
         defer { preview.hide(animated:false) }
 
         preview.fullSizeHover = { [weak preview] card, target, entered in
@@ -69,7 +71,7 @@ import XCTest
         }
         preview.show(windows:[item],anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
                      screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
-                     isStillValid:{ true },canCreateWindow:{ _ in true },choose:{ _ in },
+                     isStillValid:{ true },canCreateWindow:{ _ in allowNewWindow },choose:{ _ in },
                      perform:{ performed.append(($0.identity,$1)) })
         for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
             try await Task.sleep(for:.milliseconds(20))
@@ -78,15 +80,122 @@ import XCTest
         let panel = try XCTUnwrap(preview.panel)
         panel.layoutIfNeeded()
         let card = try XCTUnwrap(preview.cards.first)
+        XCTAssertFalse(card.newWindowAvailable)
+        let twoDotRect = try XCTUnwrap(card.leftActionsScreenRect)
+        let quitRect = try XCTUnwrap(card.quitActionScreenRect)
+        let topBarRect = try XCTUnwrap(card.topBarScreenRect)
+        XCTAssertEqual(twoDotRect.width,49,accuracy:0.5)
+        XCTAssertEqual(quitRect.width,48,accuracy:0.5)
+        XCTAssertTrue(topBarRect.contains(CGPoint(x:twoDotRect.midX,y:twoDotRect.midY)))
+        XCTAssertTrue(topBarRect.contains(CGPoint(x:quitRect.midX,y:quitRect.midY)))
+
+        card.newWindowAvailable = true
+        let threeDotRect = try XCTUnwrap(card.leftActionsScreenRect)
+        XCTAssertEqual(threeDotRect.width,70,accuracy:0.5)
+        let middleGapScreen = CGPoint(x:(threeDotRect.maxX+quitRect.minX)/2,y:threeDotRect.midY)
+        XCTAssertTrue(topBarRect.contains(middleGapScreen))
+
         let imageRect = try XCTUnwrap(card.imageScreenRect)
-        let actionsRect = try XCTUnwrap(card.actionsScreenRect)
         let imagePoint = CGPoint(x:imageRect.midX,y:imageRect.minY+12)
-        let actionsPoint = CGPoint(x:actionsRect.midX,y:actionsRect.midY)
-        XCTAssertFalse(actionsRect.contains(imagePoint))
-        XCTAssertTrue(card.pointerInsideFullSizeZone(at:imagePoint))
-        XCTAssertFalse(card.pointerInsideFullSizeZone(at:actionsPoint))
+        let leftPoint = CGPoint(x:threeDotRect.midX,y:threeDotRect.midY)
+        let quitPoint = CGPoint(x:quitRect.midX,y:quitRect.midY)
+
+        // Top-strip pointer tracking spans left capsule, middle gap, and Quit capsule.
+        XCTAssertTrue(card.topBarContains(screenPoint:leftPoint))
+        XCTAssertTrue(card.topBarContains(screenPoint:middleGapScreen))
+        XCTAssertTrue(card.topBarContains(screenPoint:quitPoint))
+        XCTAssertFalse(card.topBarContains(screenPoint:imagePoint))
+        preview.pointerEvent(.mouseMoved,at:imagePoint)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
+
+        // Focusing a traffic-light action while pointer is on lower body publishes symbol visibility.
+        var publishedSymbolUpdates = 0
+        let symbolWatch = card.$showsTrafficLightSymbols.dropFirst().sink { _ in publishedSymbolUpdates += 1 }
+        card.setActionFocus(.closeWindow,focused:true)
+        XCTAssertTrue(card.showsTrafficLightSymbols)
+        XCTAssertEqual(publishedSymbolUpdates,1)
+        card.setActionFocus(.closeWindow,focused:false)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
+        XCTAssertEqual(publishedSymbolUpdates,2)
+        symbolWatch.cancel()
+        preview.pointerEvent(.mouseMoved,at:quitPoint)
+        XCTAssertTrue(card.showsTrafficLightSymbols,"Jumping directly onto Quit reveals traffic-light symbols")
+        preview.pointerEvent(.mouseMoved,at:middleGapScreen)
+        XCTAssertTrue(card.showsTrafficLightSymbols)
+        preview.pointerEvent(.mouseMoved,at:leftPoint)
+        XCTAssertTrue(card.showsTrafficLightSymbols)
+        preview.pointerEvent(.mouseMoved,at:imagePoint)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
+
+        // Repeatedly calling setCardHovered(false) on an unhovered card publishes no redundant invalidations.
+        _ = card.setCardHovered(false)
+        var changeEvents = 0
+        let changeWatch = card.objectWillChange.sink { _ in changeEvents += 1 }
+        _ = card.setCardHovered(false)
+        XCTAssertEqual(changeEvents,0)
+        changeWatch.cancel()
+
+        // Scrolling under a stationary pointer updates top-strip symbol visibility too.
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            if let sv = view as? NSScrollView { return sv }
+            return view.subviews.lazy.compactMap(findScrollView).first
+        }
+        var scrollItems: [TrackedWindow] = []
+        while PreviewLayout(windowSizes:scrollItems.map(\.frame.size),height:320,
+                            availableWidth:screen.visibleFrame.width-16,
+                            availableHeight:screen.visibleFrame.height-80).size.height < screen.visibleFrame.height + 320 {
+            scrollItems.append(window(UInt32(101+scrollItems.count)))
+        }
+        for item in scrollItems { _ = await snapshots.capture(item.identity) }
+        let scrollPreview = PreviewController()
+        defer { scrollPreview.hide(animated:false) }
+        scrollPreview.show(windows:scrollItems,anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
+                           screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:320,
+                           isStillValid:{ true },canCreateWindow:{ _ in true },choose:{ _ in },perform:{ _,_ in })
+        for _ in 0..<60 where scrollPreview.isPresenting || scrollPreview.isSwitching {
+            try await Task.sleep(for:.milliseconds(20))
+        }
+        await settle()
+        let scrollPanel = try XCTUnwrap(scrollPreview.panel)
+        scrollPanel.layoutIfNeeded()
+        let content = try XCTUnwrap(scrollPanel.contentView)
+        let scrollView = try XCTUnwrap(findScrollView(in:content))
+        let docHeight = scrollView.documentView?.frame.height ?? 0
+        let clipHeight = scrollView.contentView.bounds.height
+        XCTAssertGreaterThan(docHeight,clipHeight + 100,"Multi-row preview should be scrollable")
+        let clip = scrollView.contentView
+        let maxScroll = max(0,docHeight - clipHeight)
+        let initialY: CGFloat = clip.isFlipped ? min(maxScroll,340) : max(0,maxScroll - 340)
+        clip.scroll(to:NSPoint(x:0,y:initialY))
+        scrollView.reflectScrolledClipView(clip)
+        await settle()
+        let secondRowCard = try XCTUnwrap(scrollPreview.cards.first(where:{
+            guard let img = $0.imageScreenRect, let vp = scrollPreview.cards.first?.container?.viewportScreenRect else { return false }
+            return vp.contains(CGPoint(x:img.midX,y:img.minY+20)) && vp.contains(CGPoint(x:img.midX,y:img.maxY-20))
+        }))
+        let scrolledBody = try XCTUnwrap(secondRowCard.imageScreenRect)
+        let stationaryMouse = NSEvent.mouseLocation
+        let bodyPt = CGPoint(x:scrolledBody.midX,y:scrolledBody.minY+16)
+        scrollPanel.setFrameOrigin(NSPoint(x:scrollPanel.frame.origin.x+stationaryMouse.x-bodyPt.x,
+                                           y:scrollPanel.frame.origin.y+stationaryMouse.y-bodyPt.y))
+        scrollPreview.pointerEvent(.mouseMoved,at:stationaryMouse)
+        XCTAssertFalse(secondRowCard.showsTrafficLightSymbols)
+        let scrolledTop = try XCTUnwrap(secondRowCard.topBarScreenRect)
+        let dy = scrolledTop.midY - stationaryMouse.y
+        let targetY = clip.isFlipped ? max(0,clip.bounds.origin.y - dy) : min(maxScroll,clip.bounds.origin.y + dy)
+        clip.scroll(to:NSPoint(x:0,y:targetY))
+        scrollView.reflectScrolledClipView(clip)
+        await settle()
+        XCTAssertTrue(secondRowCard.topBarContains(screenPoint:stationaryMouse))
+        XCTAssertTrue(secondRowCard.showsTrafficLightSymbols,"Scrolling top strip under stationary pointer reveals symbols")
+
         card.setActionsPresented(true)
-        XCTAssertFalse(card.pointerInsideFullSizeZone(at:actionsPoint),"Action buttons remain excluded when presented")
+        XCTAssertFalse(card.selectionContains(leftPoint),"Left capsule excludes thumbnail selection")
+        XCTAssertFalse(card.selectionContains(quitPoint),"Quit capsule excludes thumbnail selection")
+        XCTAssertTrue(card.selectionContains(middleGapScreen),"Middle gap remains click-through for window activation")
+        XCTAssertTrue(card.pointerInsideFullSizeZone(at:imagePoint))
+        XCTAssertTrue(card.pointerInsideFullSizeZone(at:leftPoint),"Hovering buttons must not exclude FullSizePreview")
+        XCTAssertTrue(card.pointerInsideFullSizeZone(at:quitPoint),"Hovering Quit must not exclude FullSizePreview")
 
         card.performAction(.closeWindow)
         XCTAssertEqual(performed.count,1)
@@ -106,6 +215,7 @@ import XCTest
         XCTAssertNil(preview.fullSize.identity)
 
         try XCTSkipIf(NSEvent.pressedMouseButtons != 0,"Requires unpressed mouse buttons for pointer-aligned hover reconciliation")
+        allowNewWindow = true
         preview.show(windows:[item],anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
                      screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
                      isStillValid:{ true },canCreateWindow:{ _ in true },choose:{ _ in },
@@ -117,6 +227,7 @@ import XCTest
         let hoverPanel = try XCTUnwrap(preview.panel)
         hoverPanel.layoutIfNeeded()
         let hoverCard = try XCTUnwrap(preview.cards.first)
+        hoverCard.setActionsPresented(true)
         let hoverImageRect = try XCTUnwrap(hoverCard.imageScreenRect)
         func placePanel(aligning point: CGPoint, to mouse: CGPoint) {
             hoverPanel.setFrameOrigin(NSPoint(x:hoverPanel.frame.origin.x+mouse.x-point.x,
@@ -128,20 +239,39 @@ import XCTest
         XCTAssertEqual(preview.fullSize.identity,item.identity)
         XCTAssertTrue(preview.fullSize.isPreparing)
 
-        // Moving into geometry.actions cancels any pending/active FullSizePreview.
-        let updatedActions = try XCTUnwrap(hoverCard.actionsScreenRect)
-        placePanel(aligning:CGPoint(x:updatedActions.midX,y:updatedActions.midY),to:NSEvent.mouseLocation)
-        XCTAssertFalse(hoverCard.pointerInside)
+        // Hovering over Quit keeps FullSizePreview scheduled.
+        let updatedQuit = try XCTUnwrap(hoverCard.quitActionScreenRect)
+        placePanel(aligning:CGPoint(x:updatedQuit.midX,y:updatedQuit.midY),to:NSEvent.mouseLocation)
+        XCTAssertTrue(hoverCard.pointerInside)
         preview.reconcileFullSizeHover()
+        XCTAssertEqual(preview.fullSize.identity,item.identity)
+
+        // Pressing an action button cancels FullSizePreview and suppresses re-arm through mouseUp.
+        preview.pointerEvent(.leftMouseDown,at:NSEvent.mouseLocation)
+        XCTAssertTrue(hoverCard.actionPressSuppressed)
+        XCTAssertFalse(hoverCard.pointerInside)
         XCTAssertNil(preview.fullSize.identity)
         XCTAssertFalse(preview.fullSize.isPreparing)
         XCTAssertNil(preview.fullSize.panel)
 
-        // Re-entering the thumbnail image re-arms FullSizePreview before clicking an action.
+        preview.pointerEvent(.leftMouseUp,at:NSEvent.mouseLocation)
+        XCTAssertTrue(hoverCard.actionPressSuppressed)
+        preview.reconcileFullSizeHover()
+        XCTAssertNil(preview.fullSize.identity)
+
+        // Drag-off / moving outside buttons onto thumbnail clears suppression and re-arms FullSizePreview.
         let updatedImage = try XCTUnwrap(hoverCard.imageScreenRect)
         placePanel(aligning:CGPoint(x:updatedImage.midX,y:updatedImage.minY+12),to:NSEvent.mouseLocation)
+        preview.pointerEvent(.leftMouseUp,at:NSEvent.mouseLocation)
+        XCTAssertFalse(hoverCard.actionPressSuppressed)
         preview.reconcileFullSizeHover()
         XCTAssertEqual(preview.fullSize.identity,item.identity)
+
+        hoverCard.performAction(.quitApp)
+        XCTAssertEqual(performed.count,2)
+        XCTAssertEqual(performed.last?.1,.quitApp)
+        XCTAssertNil(preview.panel)
+        XCTAssertNil(preview.fullSize.identity)
     }
 
     func testRapidConsecutiveShowsInterruptPanelMotionAndSettleCleanly() async throws {
