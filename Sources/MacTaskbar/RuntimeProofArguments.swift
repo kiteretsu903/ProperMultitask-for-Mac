@@ -5,6 +5,18 @@ enum RuntimeProofArguments {
         let message: String
         var errorDescription: String? { message }
     }
+    static let helpText = """
+    MacTaskbar options:
+      --state-dir PATH             Use a custom state directory (required for proof modes)
+      --shelf-proof                Run isolated App Panel proof mode (requires --state-dir)
+      --shelf-proof-app-root PATH  Custom application root directory for --shelf-proof
+      --show-shelf                 Open App Panel immediately in --shelf-proof mode
+      --work-area-proof PID        Run bounded work-area proof against fixture PID (requires --state-dir)
+      --e2e                        Run integrated E2E mode (requires --state-dir)
+      --status-file                Write status.json telemetry to state directory
+      --watchdog PID               Run shortcut-lease recovery watchdog for parent PID
+      -h, --help                   Print this help and exit
+    """
     static func argumentValue(_ key: String, in arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: key), index+1 < arguments.count,
               !arguments[index+1].isEmpty, !arguments[index+1].hasPrefix("--") else { return nil }

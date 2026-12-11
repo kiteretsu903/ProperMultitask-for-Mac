@@ -3,6 +3,10 @@ import SwiftUI
 import ApplicationServices
 
 let arguments = CommandLine.arguments
+if arguments.contains("--help") || arguments.contains("-h") {
+    print(RuntimeProofArguments.helpText.trimmingCharacters(in: .whitespacesAndNewlines))
+    exit(0)
+}
 let shelfProof = arguments.contains("--shelf-proof")
 let normalDirectory = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("MacTaskbar")
 let workAreaProofPID: Int32?

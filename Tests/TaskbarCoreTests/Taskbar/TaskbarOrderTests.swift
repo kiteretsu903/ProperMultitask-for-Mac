@@ -31,4 +31,9 @@ final class TaskbarOrderTests: XCTestCase {
             }
         }
     }
+
+    func testForeignOrCorruptOrderPayloadFailsWithoutCrash() {
+        XCTAssertThrowsError(try JSONDecoder().decode(TaskbarOrder.self, from: Data("{broken".utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(TaskbarOrder.self, from: Data("[]".utf8)))
+    }
 }

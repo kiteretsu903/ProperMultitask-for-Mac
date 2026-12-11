@@ -272,6 +272,7 @@ import TaskbarCore
         try await Task.sleep(nanoseconds:550_000_000)
         XCTAssertTrue(portal.canvas === canvas); XCTAssertTrue(canvas.material.usesLiquidGlass)
         portal.configure(.init(),alignment:.center,animation:.genie,style:.init())
+        XCTAssertTrue(canvas.settingsButton.subviews.first?.isHidden == true,"Header action shadow host must stay hidden in Normal mode")
         try await portal.stop()
     }
 
@@ -333,6 +334,7 @@ import TaskbarCore
         XCTAssertFalse(canvas.settingsButton.motionSuppressed)
 
         portal.configure(.init(),alignment:.center,animation:.genie,style:.init())
+        XCTAssertTrue(canvas.settingsButton.subviews.first?.isHidden == true,"Header action shadow host must stay hidden in Normal mode")
         try await portal.stop()
     }
 }

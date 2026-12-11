@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
+python3 scripts/repo_lint.py
 taskbar_build_configuration="${MAC_TASKBAR_BUILD_CONFIGURATION:-release}"
 case "$taskbar_build_configuration" in
     debug|release) ;;
@@ -16,8 +17,8 @@ if [ -z "$sign_identity" ]; then
     }
 fi
 source scripts/swift-sdk-options.sh
-swift build "${taskbar_sdk_options[@]}" --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
-build_dir="$(swift build "${taskbar_sdk_options[@]}" --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
+swift build "${taskbar_sdk_options[@]}" "${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}" --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
+build_dir="$(swift build "${taskbar_sdk_options[@]}" "${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}" --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
 mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Mac Taskbar.app/Contents/Helpers' 'dist/Taskbar Fixture.app/Contents/MacOS'
 cp "$build_dir/TaskbarTrash" 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new'
 mv 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new' 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'

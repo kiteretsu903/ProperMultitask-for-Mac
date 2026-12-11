@@ -1,6 +1,6 @@
 # Mac Taskbar
 
-A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+. Details live in the [knowledge wiki](docs/wiki/index.md).
+A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+.
 
 ## Features
 
@@ -10,20 +10,14 @@ A native Swift/AppKit taskbar with window buttons, snapshot previews and an App 
 - Configurable appearance with Normal and native Liquid Glass materials, keyboard shortcuts, paging and four-finger gestures.
 - Optional fill/snap overlap correction and Rectangle bottom-gap compatibility.
 
-See [taskbar and Spaces](docs/wiki/topics/taskbar-and-spaces.md), [previews](docs/wiki/topics/previews.md), [App Panel](docs/wiki/topics/app-panel.md) and [settings](docs/wiki/topics/appearance-and-settings.md) for current behavior, defaults and limits. Private system dependencies are documented in the [interface register](docs/wiki/topics/private-apis.md).
-
 ## Build and use
 
-Read [BUILDING.md](docs/BUILDING.md) for the selected SDK, deployment target, signing, candidate packaging and installation procedure. The normal bundle command is:
+The normal bundle command is:
 
 ```sh
 bash scripts/build.sh
 ```
 
-The app uses Accessibility / Device Control and Data Access for window control. Screen Recording enables captured previews. Retain the installed signing identity when updating an existing daily build. The build guide explains how to prepare a separate candidate when `dist` contains the running app.
+The app uses Accessibility / Device Control and Data Access for window control. Screen Recording enables captured previews. Retain the installed signing identity when updating an existing daily build.
 
-## Project knowledge and verification
-
-[The wiki index](docs/wiki/index.md) is the main navigation entry. [Testing](docs/wiki/testing/README.md) maps changes to current tests and maintained native fixtures. [AGENTS.md](AGENTS.md) and [SCHEMA.md](docs/wiki/SCHEMA.md) explain repository conventions.
-
-Historical investigations, superseded instructions and earlier UI illustrations are preserved in [the archive](docs/archive/README.md). [Third-party attribution](THIRD_PARTY.md) records reused components, source provenance and licenses.
+[Third-party attribution](THIRD_PARTY.md) records reused components, source provenance and licenses.
