@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Smooth launch/collapse timing shared across owned Core Animation folder tracks.
 @MainActor enum ShelfFolderMotion {
-    static func duration(closing: Bool, reduced: Bool) -> Double { reduced ? 0.10 : (closing ? 0.30 : 0.36) }
-    private static let curve = UnitCurve.bezier(startControlPoint:.init(x:0.22,y:0.0),endControlPoint:.init(x:0.16,y:1.0))
+    static func duration(closing: Bool, reduced: Bool) -> Double { reduced ? 0.10 : (closing ? 0.26 : 0.32) }
+    private static let curve = UnitCurve.bezier(startControlPoint:.init(x:0.10,y:0.92),endControlPoint:.init(x:0.20,y:1.0))
     static func progress(_ fraction: Double) -> Double {
         let t = min(1,max(0,fraction))
         if t == 0 || t == 1 { return t }
