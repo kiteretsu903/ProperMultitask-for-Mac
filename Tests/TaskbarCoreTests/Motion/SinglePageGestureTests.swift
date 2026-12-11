@@ -39,4 +39,36 @@ final class SinglePageGestureTests: XCTestCase {
         XCTAssertNil(ShelfBrowseEdgeOrigin(mode:.custom,targetPage:0,pages:5).neighbor(for:-0.05))
         XCTAssertEqual(ShelfBrowseEdgeOrigin(mode:.categories,targetPage:0,pages:3).neighbor(for:-0.05),.custom)
     }
+
+    func testProgrammaticNavigateCancelledEndAndDuplicateEndInvalidateActiveGestureToken() {
+        // Programmatic navigate invalidates an active gesture token.
+        var navState = ShelfIntent(); navState.page = 1; navState.target = 1; navState.offset = 1
+        let navToken = navState.beginGesture(visual: 1)
+        navState.updateGesture(navToken, offset: 1.4, pages: 8)
+        navState.navigate(to: 5, pages: 8, visual: 5)
+        navState.updateGesture(navToken, offset: 0.2, pages: 8)
+        XCTAssertEqual(navState.offset, 5)
+        XCTAssertEqual(navState.target, 5)
+
+        // Duplicate late endGesture is ignored.
+        var dupState = ShelfIntent(); dupState.page = 2; dupState.target = 2; dupState.offset = 2
+        let dupToken = dupState.beginGesture(visual: 2)
+        dupState.updateGesture(dupToken, offset: 2.6, pages: 8)
+        dupState.endGesture(dupToken, velocity: 2.0, cancelled: false, pages: 8)
+        let settledTarget = dupState.target
+        let epochAfterEnd = dupState.navigationEpoch
+        dupState.endGesture(dupToken, velocity: -5.0, cancelled: false, pages: 8)
+        XCTAssertEqual(dupState.target, settledTarget)
+        XCTAssertEqual(dupState.navigationEpoch, epochAfterEnd)
+
+        // Cancelled endGesture blocks trailing updates.
+        var cancelState = ShelfIntent(); cancelState.page = 4; cancelState.target = 4; cancelState.offset = 4
+        let cancelToken = cancelState.beginGesture(visual: 4)
+        cancelState.updateGesture(cancelToken, offset: 4.5, pages: 8)
+        cancelState.endGesture(cancelToken, velocity: 2.0, cancelled: true, pages: 8)
+        let settledOffset = cancelState.offset
+        XCTAssertEqual(cancelState.target, 4)
+        cancelState.updateGesture(cancelToken, offset: 5.0, pages: 8)
+        XCTAssertEqual(cancelState.offset, settledOffset)
+    }
 }

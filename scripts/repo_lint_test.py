@@ -109,6 +109,24 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("[test-catalog-parity]", joined)
         self.assertIn("[doc-links-and-symbols]", joined)
 
+    def test_doc_budget_and_allowed_locations(self):
+        self.write("AGENTS.md", "# Mac Taskbar\nSee [notes](docs/notes/sample.md).\n")
+        self.write("docs/notes/sample.md", "# Sample Note\nNon-derivable OS constraint.\n")
+        res = repo_lint.lint(self.root)
+        self.assertTrue(res["ok"], res["errors"])
+
+        self.write("scripts/demo/README.md", "# Scripts\n")
+        self.write("docs/wiki/note.md", "# Wiki\n")
+        self.write("AGENTS.md", "a" * (repo_lint.MAX_AGENTS_MD_BYTES + 1))
+        self.write("docs/notes/big.md", "b" * (repo_lint.MAX_NOTES_TOTAL_BYTES + 1))
+        res_bad = repo_lint.lint(self.root)
+        self.assertFalse(res_bad["ok"])
+        joined = "\n".join(res_bad["errors"])
+        self.assertIn("Unapproved markdown file `scripts/demo/README.md`", joined)
+        self.assertIn("Retired directory `docs/wiki/`", joined)
+        self.assertIn("AGENTS.md is", joined)
+        self.assertIn("docs/notes/*.md total is", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,75 +1,35 @@
 # Mac Taskbar
 
-## Where to look
+## Build, lint, and test
 
-| Task | Start here |
-|---|---|
-| Find project knowledge | [docs/wiki/index.md](docs/wiki/index.md) |
-| Update project knowledge | [docs/wiki/SCHEMA.md](docs/wiki/SCHEMA.md) |
-| Build, package, make a native fixture or install | [docs/BUILDING.md](docs/BUILDING.md) |
-| Plan or run tests, E2E, animation or performance checks | [docs/wiki/testing/README.md](docs/wiki/testing/README.md) |
-| Use or change a private macOS API | [docs/wiki/topics/private-apis.md](docs/wiki/topics/private-apis.md) |
-
-## Project knowledge
-
-When a change affects what the wiki says, update those pages in the same change,
-following SCHEMA. Source and tests show what the app does; if the wiki disagrees,
-find out which one is wrong and record the answer.
-
-Keep the records in `docs/raw/` and `docs/archive/` as filed.
-
-## Animation
-
-Use Core Animation first for animation work. Follow the
-[animation ownership and selection principles](docs/wiki/topics/architecture.md#product-ui-and-animation-ownership),
-including validation of layer effects and the evidence required for another path.
+- Build bundle (verifies `LC_BUILD_VERSION` minos 14.0 + SDK and runs lints): `bash scripts/build.sh`
+- Run structural and invariant lints: `python3 scripts/repo_lint.py`
+- Run XCTest groups: `python3 scripts/testing/catalog.py unit <group>` (discover groups via `catalog.py list`)
+- For custom SwiftPM invocations, source `scripts/swift-sdk-options.sh` and pass `"${taskbar_sdk_options[@]}"` (plus `"${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}"` when `MTB_SANDBOXED=1`). For standalone `swiftc` fixtures, pass `-sdk "$taskbar_sdk_path" -target "$(uname -m)-apple-macosx14.0" -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$taskbar_sdk_version"`.
 
 ## Compatibility
 
-Mac Taskbar has never been publicly released. Before its first public release, do not
-add or retain compatibility layers: treat old formats, settings, names, flags and
-interfaces as if they never existed. Replace them outright, and update their callers,
-tests and current docs in the same change. Local tags, build numbers and private
-installs are not public releases.
+Mac Taskbar has never been publicly released. Do not add or retain compatibility layers: treat old formats, settings, names, flags, and interfaces as if they never existed. Replace them outright and update all callers, tests, and active docs in the same change. Retain current-version recovery for invalid or corrupt payloads without accepting older formats of our own.
 
-After that, add only the compatibility a named, publicly released and still-supported
-version needs, and name that version beside the code.
+## Simplicity and boundaries
 
-Supported macOS versions, external integrations, input validation, first-run behavior
-and current-version recovery remain real requirements. They do not justify accepting
-older formats of our own.
+- Validate once at trust boundaries (disk/`UserDefaults` decoding, live AppKit/AX/WindowServer/SkyLight/ScreenCapture state, external app bundles/paths, and public `TaskbarCore` APIs); distinguish missing files (`CocoaError.fileReadNoSuchFile`) from corrupt/IO errors instead of swallowing failures with `try?`.
+- Avoid defensive internal theater: use non-optional or `unowned` references when ownership is guaranteed instead of `weak var x: T? = nil` plus `x?.y ?? fallback`, and do not duplicate `Settings` clamps/normalization, redundant `refresh()` calls, impossible-state fallbacks, or unreachable error cases.
+- Avoid speculative seams: do not add injectable clock/pointer/service closures (for example `() -> TimeInterval` or `() -> NSPoint`), optional DI `init` parameters, unused default arguments, single-conformer protocols, or helper abstractions without an active production or existing-test caller.
+- Keep normal runs free of unrequested machinery: no always-on tracing, unconditional `status.json` writes, per-launch backup files, or E2E/proof paths outside `#if TASKBAR_E2E` or explicit opt-in flags.
 
-## Build and install
+## Animation, testing, and review
 
-Read [docs/BUILDING.md](docs/BUILDING.md) first. Use `scripts/build.sh`. For custom
-SwiftPM builds and tests, source `scripts/swift-sdk-options.sh` and pass all of its
-options. For standalone fixtures, use BUILDING's `swiftc` form.
+- Use Core Animation first for animation work; validate layer effects and keep content geometry fixed during playback.
+- Keep tests as lean, broad regressions through the production setup without restating constants/styling or adding test-only accessors to `Sources/`. Compiling, mirroring implementation, or preserving test count is not a reason to keep a test; retire superseded tests when behavior changes.
+- For substantive product-code changes (WindowServer/Spaces/AX, persistence, Shelf gesture/motion, or multi-file refactors), run an independent fresh-context diff review (`codex-reviewer`, model `gpt-6-astra`, reasoning effort `xhigh`) and fix what it finds. Report what you ran and what you skipped.
 
-`scripts/build.sh` fails if the app's or helper's `LC_BUILD_VERSION` is not minos 14.0
-with the selected SDK. Rebuild before comparing measurements across changes.
+## Documentation discipline
 
-## Testing
+Encode new invariants, CLI usage, and recurring bug classes in `scripts/repo_lint.py`, types, `--help`, or tests rather than prose. Keep `AGENTS.md` and `docs/notes` within their `scripts/repo_lint.py` byte budgets and reserve `docs/notes` for non-derivable OS, WindowServer, graphics, or build constraints.
 
-Tests and fixtures verify current supported behavior through the current production
-setup: its selected modes, configuration and live routes. Focus on important behavior,
-meaningful regressions and realistic failures. Keep a test because it would catch a
-distinct problem there; compiling, finding its symbols in source or preserving the
-test count is not a reason.
+## Domain notes
 
-Combine duplicate cases and assertions. Retire tests that only mirror the
-implementation or add little, while keeping meaningful behavior covered. When behavior
-changes, rewrite useful regressions for the current contract and retire superseded
-cases, fixture modes and experiments. Update the
-[coverage map](docs/wiki/testing/coverage.md) when a suite's behavior route changes.
-
-By default, test the important behavior the change affects. Expand when the change's
-scope, a failure or remaining uncertainty calls for it. Shared test tools are in
-`scripts/testing/`.
-
-## Finishing a change
-
-Update the wiki pages the change affects. For non-trivial product-code changes, run a
-fresh-context review of the diff using `codex-reviewer` with model `gpt-6-astra` and
-reasoning effort `xhigh`, and fix what it finds. Then run the tests and E2E that cover
-the changed behavior (docs only: `python3 scripts/wiki_lint.py`). Say what you ran and
-what you skipped.
+- [macOS, Spaces, AX, and WindowServer](docs/notes/macos-and-windowserver.md)
+- [Motion, Liquid Glass, and CAMeshTransform](docs/notes/motion-and-glass.md)
+- [Build identity, TCC, and verification limits](docs/notes/build-and-verification.md)

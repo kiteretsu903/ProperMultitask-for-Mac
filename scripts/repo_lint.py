@@ -60,6 +60,17 @@ BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
 
 KNOWN_MINOS = "14.0"
 
+ALLOWED_DOC_FILES = {
+    "AGENTS.md",
+    "README.md",
+    "THIRD_PARTY.md",
+    "Vendor/GenieWarpMesh/LOCAL_CHANGES.md",
+}
+ALLOWED_DOC_PREFIXES = ("docs/notes/",)
+RETIRED_DOC_DIRS = ("docs/wiki", "docs/raw", "docs/archive", "docs/plans")
+MAX_AGENTS_MD_BYTES = 4000
+MAX_NOTES_TOTAL_BYTES = 12288
+
 
 def _strip_comments(text: str, ext: str) -> str:
     if ext == ".py":
@@ -348,14 +359,41 @@ def _strip_code_fences(text: str) -> str:
 
 
 def check_docs(root: Path, errors: list[str]) -> None:
+    for retired_dir in RETIRED_DOC_DIRS:
+        if (root / retired_dir).exists():
+            errors.append(
+                f"[doc-budget] Retired directory `{retired_dir}/` must not be recreated; "
+                "encode durable rules in code, scripts/repo_lint.py, --help, or tests."
+            )
+
     doc_files: list[Path] = []
+    notes_bytes = 0
     for p in sorted(root.rglob("*.md")):
         rel = p.relative_to(root).as_posix()
-        if rel.startswith((".git/", ".build/", "build/", ".artifacts/", "dist/", "docs/archive/", "docs/raw/", "LICENSES/")):
-            continue
-        if rel == "docs/wiki/log.md":
+        if rel.startswith((".git/", ".build/", "build/", ".artifacts/", "dist/", "LICENSES/")):
             continue
         doc_files.append(p)
+        if rel not in ALLOWED_DOC_FILES and not rel.startswith(ALLOWED_DOC_PREFIXES):
+            errors.append(
+                f"[doc-budget] Unapproved markdown file `{rel}`; encode rules in scripts/repo_lint.py, "
+                "types, --help, or tests instead of adding prose (or update ALLOWED_DOC_FILES if genuinely required)."
+            )
+        if rel.startswith("docs/notes/"):
+            notes_bytes += p.stat().st_size
+
+    agents_md = root / "AGENTS.md"
+    if agents_md.is_file():
+        agents_bytes = agents_md.stat().st_size
+        if agents_bytes > MAX_AGENTS_MD_BYTES:
+            errors.append(
+                f"[doc-budget] AGENTS.md is {agents_bytes} B (limit {MAX_AGENTS_MD_BYTES} B); "
+                "move enforceable rules into scripts/repo_lint.py, types, or tests."
+            )
+    if notes_bytes > MAX_NOTES_TOTAL_BYTES:
+        errors.append(
+            f"[doc-budget] docs/notes/*.md total is {notes_bytes} B (limit {MAX_NOTES_TOTAL_BYTES} B); "
+            "prune prose or convert rules into automated checks."
+        )
 
     re_inline_link = re.compile(r"!?\[[^\]\n]*\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+[\"'][^\n]*?[\"'])?\s*\)")
     re_backtick_path = re.compile(r"`((?:Sources|Tests|scripts|Vendor|docs)/[A-Za-z0-9_./-]+)`")
