@@ -42,6 +42,12 @@ final class ShelfGestureMotionTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(420)); XCTAssertFalse(panel.isVisible)
             pose(5,.inward,0.55); portal.dismiss(.spaceChanged)
             XCTAssertFalse(portal.intent.wantsVisible); XCTAssertFalse(portal.presentationAnimating); XCTAssertFalse(host.isTrackingGesture)
+            pose(6,.inward,0.55); try await Task.sleep(for:.milliseconds(100)); panel=try XCTUnwrap(portal.panel)
+            portal.dismiss(.spaceSwitching); portal.cancelGesture(6); portal.dismiss(.spaceChanged)
+            pose(6,.inward,0.9,.ended,velocity:2.4)
+            XCTAssertTrue(portal.presentationAnimating,"A Space switch settles the live pinch pose hidden"); XCTAssertTrue(panel.isVisible)
+            try await Task.sleep(for:.milliseconds(420))
+            XCTAssertFalse(panel.isVisible); XCTAssertFalse(portal.intent.wantsVisible); XCTAssertFalse(portal.presentationAnimating)
             try await portal.stop()
         }
     }

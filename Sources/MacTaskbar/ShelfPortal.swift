@@ -6,7 +6,7 @@ struct ShelfPresence: Equatable {
     let displayID: CGDirectDisplayID?
     let occupiesTaskbar: Bool
 }
-enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, taskbarRebuild, displayRemoved, spaceChanged, hostShutdown }
+enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, taskbarRebuild, displayRemoved, spaceSwitching, spaceChanged, hostShutdown }
 
 @MainActor final class ShelfPortal {
     var onGestureInterruption: (() -> Void)?
@@ -90,6 +90,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private var keyMonitor: Any?
+    private lazy var spaceSwitchTap = ShelfSpaceSwitchTap { [weak self] in self?.spaceSwitchStarted() }
     private var opener = NSRect.zero
     private var currentStyle = TaskbarStyle()
     private var softFocusPlayback: (motion: ShelfSoftFocusMotion, start: TimeInterval)?
@@ -277,7 +278,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func start() {
         guard intent.lifecycle == .stopped else { return }
         categoryCatalogueReady = false
-        intent.start(); artwork.resume(); onPresenceChange?(presence)
+        intent.start(); artwork.resume(); onPresenceChange?(presence); spaceSwitchTap.prepare()
         let generation = intent.generation
         artwork.shouldDefer = { [weak self] in self?.presentationAnimating == true }
         artwork.delivered = { [weak self] keys in self?.applyPreparedArtwork(keys) }
@@ -993,7 +994,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func cancelGesture(_ token:UInt) {
         if deferredOpeningGesture?.sample.token == token { clearDeferredOpening() }
-        if gestureSession?.token == token { cancelGesturePresentation(notify:false) }
+        // An external input reset cannot cut a session already settling hidden.
+        if gestureSession?.token == token, gestureSession?.playback.releaseTarget != 0 { cancelGesturePresentation(notify:false) }
     }
     private func cancelGesturePresentation(notify:Bool) {
         let deferred = deferredOpeningGesture != nil
@@ -1333,6 +1335,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else { browseBookmarks[browsePreferences.mode] = (intent.rootPage,intent.rootFocus) }
     }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
+        // The settled Space notification trails the switch by ~0.5 s. A close
+        // already in flight keeps its trajectory instead of vanishing.
+        if case .spaceChanged = reason, closingInFlight { return }
+        if case .spaceSwitching = reason, closingInFlight || settleGestureHidden() { return }
         cancelGesturePresentation(notify:true)
         if authorizingRemoval {
             switch reason { case .outsideInteraction,.escape: return; default: break }
@@ -1341,7 +1347,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         recordEvent("dismiss",details: ["reason":String(describing: reason)])
         guard intent.lifecycle == .running else { return }
         let immediate: Bool
-        switch reason { case .outsideInteraction,.escape,.appLaunch: immediate = false; default: immediate = true }
+        switch reason { case .outsideInteraction,.escape,.appLaunch,.spaceSwitching: immediate = false; default: immediate = true }
         // A second activation/click cannot restart the bounded launch departure.
         if launchDepartureActive && !immediate { return }
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
@@ -1726,6 +1732,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let timer = Timer(timeInterval: 4,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.requestScan() } }
         refreshTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode: .common)
+        spaceSwitchTap.setActive(true)
         if metrics.enabled {
             let timer = Timer(timeInterval: 1,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.flushDiagnostics() } }
             diagnosticsTimer = timer; RunLoop.main.add(timer,forMode: .common)
@@ -1776,6 +1783,25 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard activeDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
+    private var closingInFlight: Bool {
+        if let gestureSession { return gestureSession.playback.releaseTarget == 0 }
+        return !intent.wantsVisible && presentationAnimating
+    }
+    private func spaceSwitchStarted() {
+        guard occupied, !closingInFlight else { return }
+        recordEvent("spaceSwitchStarted")
+        dismiss(.spaceSwitching)
+    }
+    /// Retarget a live pinch pose like a hidden release. Later input for this
+    /// token is ignored once its release target is set.
+    private func settleGestureHidden() -> Bool {
+        guard var session = gestureSession else { return false }
+        if session.playback.visibility == 0 { finishGesture(wantsVisible:false,token:session.token); return true }
+        session.playback.settle(to:0,velocity:0,reduced:session.reduced)
+        gestureSession = session
+        if visibilityTimer == nil, let panel { installGesturePulse(session.token,panel:panel) }
+        return true
+    }
     private func endVisibleSession() {
         pendingSaveFailurePrompt = false
         pendingCategoryFailurePrompt = nil
@@ -1785,6 +1811,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         suppressingPromptDrain = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
+        spaceSwitchTap.setActive(false)
         refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
         cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
