@@ -74,7 +74,7 @@ import TaskbarCore
     let onColorChanged: (StickyColor) -> Void
     let onToggleFloating: () -> Void
     let onAdjustFontSize: (Double) -> Void
-    let onDelete: () -> Void
+    let onDelete: (() -> Void)?
 
     var body: some View {
         let palette = StickyColorPalette.palette(for: note.color, dark: dark)
@@ -83,6 +83,7 @@ import TaskbarCore
         let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
         let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
         let isPinned = note.floatingFrame != nil
+        let trashRed = dark ? Color(nsColor: .systemRed) : Color(red: 0.82, green: 0.14, blue: 0.16)
 
         ZStack {
             capsuleShape
@@ -117,22 +118,21 @@ import TaskbarCore
                     Spacer(minLength: 4)
 
                     HStack(spacing: 3) {
-                        Button {
-                            onToggleFloating()
-                        } label: {
-                            Image(systemName: isFloatingWindow
-                                  ? "arrow.down.right.and.arrow.up.left"
-                                  : (isPinned ? "pin.fill" : "pin"))
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: palette.ink).opacity(isPinned && !isFloatingWindow ? 0.95 : 0.82))
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                        if !isFloatingWindow {
+                            Button {
+                                onToggleFloating()
+                            } label: {
+                                Image(systemName: isPinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color(nsColor: palette.ink).opacity(isPinned ? 0.95 : 0.82))
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(isPinned ? "Unpin Floating Window" : "Float Above Windows")
+                            .accessibilityLabel(isPinned ? "Unpin Sticky" : "Float Sticky Window")
+                            .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
                         }
-                        .buttonStyle(.plain)
-                        .help(isFloatingWindow ? "Return to Stickies Strip (Command-W)"
-                              : (isPinned ? "Close Floating Window" : "Float Above Windows"))
-                        .accessibilityLabel(isFloatingWindow || isPinned ? "Return to Strip" : "Float Sticky Window")
-                        .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
 
                         Button {
                             onAdjustFontSize(-1)
@@ -162,19 +162,35 @@ import TaskbarCore
                         .help("Larger Text (Command-+)")
                         .accessibilityLabel("Larger Text")
 
-                        Button {
-                            onDelete()
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: palette.ink).opacity(0.82))
-                                .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                        if isFloatingWindow {
+                            Button {
+                                onToggleFloating()
+                            } label: {
+                                Image(systemName: "pin.slash")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color(nsColor: palette.ink).opacity(0.86))
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Unpin (Command-W)")
+                            .accessibilityLabel("Unpin Sticky")
+                            .accessibilityIdentifier("sticky-unpin-\(note.id.uuidString)")
+                        } else if let onDelete {
+                            Button {
+                                onDelete()
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(trashRed)
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(Color.red.opacity(dark ? 0.22 : 0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete Sticky")
+                            .accessibilityLabel("Delete Sticky")
+                            .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                         }
-                        .buttonStyle(.plain)
-                        .help("Delete Sticky")
-                        .accessibilityLabel("Delete Sticky")
-                        .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                     }
                 }
                 .padding(.horizontal, 8)
@@ -281,7 +297,9 @@ import TaskbarCore
                 onColorChanged(color)
             },
             onToggleFloating: {
-                onRequestEditFocus()
+                if note.floatingFrame != nil {
+                    onRequestEditFocus()
+                }
                 onToggleFloating()
             },
             onAdjustFontSize: { delta in

@@ -271,8 +271,9 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
         XCTAssertNotNil(findView(withIdentifier: "sticky-editor-\(controller.document.notes[2].id.uuidString)", in: stripPanel.contentView))
 
-        // Float Alpha as a sticky window, edit content/color/font, resize frame, disable/re-enable, dock, and delete.
+        // Pinning Alpha opens the floating window and hides the large strip panel.
         controller.toggleFloating(noteID: alphaID)
+        XCTAssertFalse(controller.isVisible)
         let floating = try XCTUnwrap(controller.floatingWindows[alphaID])
         XCTAssertEqual(floating.panel.level, .floating)
         XCTAssertTrue(floating.panel.collectionBehavior.contains(.canJoinAllSpaces))
@@ -290,6 +291,18 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertEqual(controller.noteCount, 4)
         let fourthID = controller.document.notes[3].id
         XCTAssertNotNil(controller.floatingWindows[fourthID])
+
+        // Reopening the strip and unpinning from inside keeps the strip open while closing the floating window.
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        XCTAssertTrue(controller.isVisible)
+        controller.toggleFloating(noteID: alphaID)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertNil(controller.floatingWindows[alphaID])
+        XCTAssertNil(controller.document.notes[0].floatingFrame)
+
+        controller.toggleFloating(noteID: alphaID)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertNotNil(controller.floatingWindows[alphaID])
 
         let movedRect = NSRect(x: screen.visibleFrame.minX + 120, y: screen.visibleFrame.minY + 140, width: 310, height: 290)
         controller.updateFloatingFrame(noteID: alphaID, frame: movedRect)
@@ -310,13 +323,9 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertNil(reloaded.floatingWindows[alphaID])
         XCTAssertNil(reloaded.document.notes[0].floatingFrame)
 
-        // Deleting a non-empty floating note while strip is hidden supports undo restoration.
-        reloaded.floatNote(noteID: alphaID)
-        XCTAssertNotNil(reloaded.floatingWindows[alphaID])
         reloaded.deleteNote(noteID: alphaID)
-        XCTAssertNil(reloaded.floatingWindows[alphaID])
         reloaded.undoDelete()
-        XCTAssertNotNil(reloaded.floatingWindows[alphaID])
+        XCTAssertEqual(reloaded.noteCount, 4)
         reloaded.dockNote(noteID: fourthID)
         reloaded.deleteNote(noteID: fourthID)
         await reloaded.flush()

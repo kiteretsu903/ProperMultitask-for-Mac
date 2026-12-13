@@ -35,7 +35,6 @@ import TaskbarCore
     var onResetFontSize: (() -> Void)?
     var onDockBack: (() -> Void)?
     var onResignFocus: (() -> Void)?
-    var onDelete: (() -> Void)?
     var onCreateNew: (() -> Void)?
     var onFocusConsumed: ((UUID) -> Void)?
 
@@ -85,7 +84,7 @@ import TaskbarCore
                 onColorChanged: { model.onColorChanged?($0) },
                 onToggleFloating: { model.onDockBack?() },
                 onAdjustFontSize: { model.onAdjustFontSize?($0) },
-                onDelete: { model.onDelete?() }
+                onDelete: nil
             )
             .background(StickyFloatingWindowDragHandle())
             .onHover { inside in
@@ -248,81 +247,5 @@ import TaskbarCore
         }
 
         return NSRect(x: originX, y: originY, width: width, height: height)
-    }
-}
-
-@MainActor private struct StickyFloatingUndoToastView: View {
-    let dark: Bool
-    let onUndo: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("Sticky deleted")
-                .font(.system(size: 12, weight: .medium))
-            Button("Undo", action: onUndo)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityIdentifier("sticky-floating-undo")
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss Undo")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule(style: .continuous))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(dark ? 0.18 : 0.14), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
-    }
-}
-
-@MainActor final class StickyFloatingUndoController {
-    private let panel: NSPanel
-
-    init(anchorFrame: NSRect, style: TaskbarStyle, onUndo: @escaping () -> Void, onDismiss: @escaping () -> Void) {
-        let size = NSSize(width: 214, height: 38)
-        let targetScreen = NSScreen.screens.first(where: { $0.frame.intersects(anchorFrame) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        var origin = NSPoint(x: anchorFrame.midX - size.width / 2, y: anchorFrame.midY - size.height / 2)
-        if let visible = targetScreen?.visibleFrame {
-            let minX = visible.minX + 8
-            let maxX = max(minX, visible.maxX - size.width - 8)
-            let minY = visible.minY + 8
-            let maxY = max(minY, visible.maxY - size.height - 8)
-            origin.x = min(max(origin.x, minX), maxX).rounded()
-            origin.y = min(max(origin.y, minY), maxY).rounded()
-        }
-        let rect = NSRect(origin: origin, size: size)
-        let panel = NSPanel(
-            contentRect: rect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
-        panel.appearance = style.appearance
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.setAccessibilityIdentifier("stickies-floating-undo")
-        let host = NSHostingView(rootView: StickyFloatingUndoToastView(dark: style.dark, onUndo: onUndo, onDismiss: onDismiss))
-        host.sizingOptions = []
-        host.frame = NSRect(origin: .zero, size: size)
-        host.autoresizingMask = [.width, .height]
-        panel.contentView = host
-        self.panel = panel
-        panel.orderFrontRegardless()
-    }
-
-    func close() {
-        panel.orderOut(nil)
     }
 }

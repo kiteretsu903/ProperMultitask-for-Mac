@@ -83,7 +83,6 @@ import TaskbarCore
     private var retiring: [StickiesPanel] = []
     private var motions: [Int: PanelMotion] = [:]
     private(set) var floatingWindows: [UUID: StickyFloatingWindowController] = [:]
-    private var floatingUndoController: StickyFloatingUndoController?
     private var enabled = true
     private var generation = UUID()
     private var presentationGeneration: UInt64 = 0
@@ -147,8 +146,6 @@ import TaskbarCore
             workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             floatingWindows.values.forEach { $0.close() }
             floatingWindows.removeAll()
-            floatingUndoController?.close()
-            floatingUndoController = nil
         }
     }
 
@@ -322,8 +319,6 @@ import TaskbarCore
         currentStyle = style
         currentCardSize = cardSize
         currentCustomCardHeight = customCardHeight
-        floatingUndoController?.close()
-        floatingUndoController = nil
         stopHoverDismissTimer()
 
         if createNew && loadError == nil {
@@ -748,6 +743,9 @@ import TaskbarCore
         document.notes[idx].updatedAt = Date()
         sceneModel?.notes = document.notes
         syncFloatingWindows(focusNoteID: noteID)
+        if isVisible {
+            hide(animated: true)
+        }
         scheduleDebouncedSave()
         onDataChanged?()
     }
@@ -827,9 +825,6 @@ import TaskbarCore
                 }
                 controller.model.onDockBack = { [weak self] in
                     self?.dockNote(noteID: noteID)
-                }
-                controller.model.onDelete = { [weak self] in
-                    self?.deleteNote(noteID: noteID)
                 }
                 controller.model.onCreateNew = { [weak self] in
                     self?.createNewFloatingNote(near: noteID)
@@ -944,11 +939,10 @@ import TaskbarCore
 
     func deleteNote(noteID: UUID) {
         guard let idx = document.notes.firstIndex(where: { $0.id == noteID }) else { return }
-        let deletedFloatingFrame = floatingWindows[noteID]?.panel.frame
         let removed = document.notes.remove(at: idx)
         if !removed.isEmpty {
             if mode == .hover { promoteToLockedOpen() }
-            setUndoState(note: removed, index: idx, floatingAnchorFrame: deletedFloatingFrame)
+            setUndoState(note: removed, index: idx)
         } else {
             clearUndoState()
         }
@@ -986,21 +980,11 @@ import TaskbarCore
         onDataChanged?()
     }
 
-    private func setUndoState(note: StickyNote, index: Int, floatingAnchorFrame: NSRect? = nil) {
+    private func setUndoState(note: StickyNote, index: Int) {
         undoExpiryWork?.cancel()
-        floatingUndoController?.close()
-        floatingUndoController = nil
         let state = (note: note, index: index)
         undoState = state
         sceneModel?.undoState = state
-        if let floatingAnchorFrame, !isVisible {
-            floatingUndoController = StickyFloatingUndoController(
-                anchorFrame: floatingAnchorFrame,
-                style: currentStyle,
-                onUndo: { [weak self] in self?.undoDelete() },
-                onDismiss: { [weak self] in self?.clearUndoState() }
-            )
-        }
         let work = DispatchWorkItem { [weak self] in
             self?.clearUndoState()
         }
@@ -1011,8 +995,6 @@ import TaskbarCore
     private func clearUndoState() {
         undoExpiryWork?.cancel()
         undoExpiryWork = nil
-        floatingUndoController?.close()
-        floatingUndoController = nil
         undoState = nil
         sceneModel?.undoState = nil
     }
