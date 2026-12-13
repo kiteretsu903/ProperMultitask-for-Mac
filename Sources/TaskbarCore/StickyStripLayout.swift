@@ -4,51 +4,113 @@ import CoreGraphics
 public struct StickyStripLayout: Equatable, Sendable {
     public static let chromeInset: CGFloat = 12
     public static let cardSpacing: CGFloat = 10
+    public static let rowSpacing: CGFloat = 12
     public static let titleBarHeight: CGFloat = 30
     public static let titleSpacing: CGFloat = 6
+    public static let resizeHandleHeight: CGFloat = 14
     public static let addButtonWidth: CGFloat = 46
     public static let emptyCardWidth: CGFloat = 220
     public static let emptyCardHeight: CGFloat = 148
     public static let screenMargin: CGFloat = 8
     public static let anchorGap: CGFloat = 8
+    public static let cardHeightRange: ClosedRange<CGFloat> = 180...640
 
-    public let plateSize: CGSize
-    public let contentWidth: CGFloat
-    public let totalCardHeight: CGFloat
+    public let columns: Int
+    public let rowCount: Int
     public let cardBodyHeight: CGFloat
-    public let needsHorizontalScroll: Bool
+    public let rowHeight: CGFloat
+    public let documentSize: CGSize
+    public let plateSize: CGSize
+    public let needsVerticalScroll: Bool
+    public let addButtonOnNewRow: Bool
 
-    public init(noteCount: Int, cardSize: StickyCardSize, availableWidth: CGFloat, availableHeight: CGFloat) {
-        let maxPlateWidth = max(Self.emptyCardWidth + Self.chromeInset * 2, availableWidth)
-        let maxPlateHeight = max(Self.emptyCardHeight + Self.chromeInset * 2, availableHeight)
+    public static func clampedCardHeight(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return cardHeightRange.lowerBound }
+        return min(cardHeightRange.upperBound, max(cardHeightRange.lowerBound, value.rounded()))
+    }
+
+    public static func normalizedCustomCardHeight(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0 else { return nil }
+        return Double(clampedCardHeight(CGFloat(value)))
+    }
+
+    public init(noteCount: Int, cardSize: StickyCardSize, customCardHeight: CGFloat? = nil,
+                availableWidth: CGFloat, availableHeight: CGFloat) {
+        let safeWidth = availableWidth.isFinite ? max(Self.emptyCardWidth + Self.chromeInset * 2, availableWidth) : 4096
+        let safeHeight = availableHeight.isFinite ? max(Self.emptyCardHeight + Self.chromeInset * 2, availableHeight) : 2048
+        let maxContentWidth = max(Self.emptyCardWidth, safeWidth - Self.chromeInset * 2)
+        let maxContentHeight = max(Self.emptyCardHeight, safeHeight - Self.chromeInset * 2)
 
         if noteCount <= 0 {
-            totalCardHeight = Self.emptyCardHeight
-            cardBodyHeight = cardSize.cardHeight
-            contentWidth = Self.emptyCardWidth
-            let w = min(maxPlateWidth, contentWidth + Self.chromeInset * 2)
-            let h = min(maxPlateHeight, totalCardHeight + Self.chromeInset * 2)
+            columns = 1
+            rowCount = 1
+            cardBodyHeight = Self.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
+            rowHeight = Self.emptyCardHeight
+            documentSize = CGSize(width: Self.emptyCardWidth, height: Self.emptyCardHeight)
+            let w = min(safeWidth, Self.emptyCardWidth + Self.chromeInset * 2)
+            let h = min(safeHeight, Self.emptyCardHeight + Self.chromeInset * 2)
             plateSize = CGSize(width: w, height: h)
-            needsHorizontalScroll = false
+            needsVerticalScroll = false
+            addButtonOnNewRow = false
         } else {
-            let fullCardHeight = Self.titleBarHeight + Self.titleSpacing + cardSize.cardHeight
-            let cardsWidth = CGFloat(noteCount) * cardSize.cardWidth + CGFloat(noteCount) * Self.cardSpacing + Self.addButtonWidth
-            totalCardHeight = min(fullCardHeight, max(180, maxPlateHeight - Self.chromeInset * 2))
-            cardBodyHeight = max(120, totalCardHeight - Self.titleBarHeight - Self.titleSpacing)
-            contentWidth = cardsWidth
-            let desiredWidth = cardsWidth + Self.chromeInset * 2
-            let w = min(maxPlateWidth, desiredWidth)
-            let h = min(maxPlateHeight, totalCardHeight + Self.chromeInset * 2)
+            let maxBodyForViewport = max(120, maxContentHeight - Self.resizeHandleHeight - Self.titleBarHeight - Self.titleSpacing)
+            let requestedBody = Self.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
+            cardBodyHeight = min(requestedBody, maxBodyForViewport)
+            rowHeight = Self.titleBarHeight + Self.titleSpacing + cardBodyHeight
+
+            let cardW = cardSize.cardWidth
+            let rawCols = min(max(1, floor((maxContentWidth + Self.cardSpacing) / (cardW + Self.cardSpacing))), Double(max(1, noteCount)))
+            let cols = max(1, Int(rawCols))
+            columns = cols
+
+            let fullRows = noteCount / cols
+            let remainder = noteCount % cols
+            let lastRowCardCount = remainder == 0 ? cols : remainder
+            let lastRowCardsWidth = CGFloat(lastRowCardCount) * cardW + CGFloat(max(0, lastRowCardCount - 1)) * Self.cardSpacing
+            let fitsAddOnLastRow = lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth <= maxContentWidth + 0.5
+
+            let totalRows: Int
+            let contentW: CGFloat
+            if remainder == 0 {
+                if fitsAddOnLastRow {
+                    addButtonOnNewRow = false
+                    totalRows = fullRows
+                    contentW = lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth
+                } else {
+                    addButtonOnNewRow = true
+                    totalRows = fullRows + 1
+                    contentW = lastRowCardsWidth
+                }
+            } else if fullRows == 0 {
+                addButtonOnNewRow = !fitsAddOnLastRow
+                totalRows = fitsAddOnLastRow ? 1 : 2
+                contentW = fitsAddOnLastRow ? (lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth) : lastRowCardsWidth
+            } else {
+                addButtonOnNewRow = !fitsAddOnLastRow
+                totalRows = fullRows + 1 + (fitsAddOnLastRow ? 0 : 1)
+                let fullRowWidth = CGFloat(cols) * cardW + CGFloat(max(0, cols - 1)) * Self.cardSpacing
+                let lastRowWithAdd = fitsAddOnLastRow ? (lastRowCardsWidth + Self.cardSpacing + Self.addButtonWidth) : lastRowCardsWidth
+                contentW = max(fullRowWidth, lastRowWithAdd)
+            }
+
+            rowCount = totalRows
+            let gridHeight = CGFloat(totalRows) * rowHeight + CGFloat(max(0, totalRows - 1)) * Self.rowSpacing
+            documentSize = CGSize(width: min(maxContentWidth, contentW), height: gridHeight)
+
+            let desiredHeight = Self.resizeHandleHeight + gridHeight + Self.chromeInset * 2
+            let w = min(safeWidth, documentSize.width + Self.chromeInset * 2)
+            let h = min(safeHeight, desiredHeight)
             plateSize = CGSize(width: w, height: h)
-            needsHorizontalScroll = desiredWidth > maxPlateWidth + 0.5
+            needsVerticalScroll = desiredHeight > safeHeight + 0.5
         }
     }
 
-    public static func plateFrame(noteCount: Int, cardSize: StickyCardSize, anchor: CGRect,
-                                  screenFrame: CGRect, visibleFrame: CGRect) -> (frame: CGRect, layout: StickyStripLayout) {
+    public static func plateFrame(noteCount: Int, cardSize: StickyCardSize, customCardHeight: CGFloat? = nil,
+                                  anchor: CGRect, screenFrame: CGRect, visibleFrame: CGRect) -> (frame: CGRect, layout: StickyStripLayout) {
         let availableWidth = max(260, screenFrame.width - screenMargin * 2)
-        let availableHeight = max(200, visibleFrame.height - 80)
+        let availableHeight = max(220, visibleFrame.height - 80)
         let layout = StickyStripLayout(noteCount: noteCount, cardSize: cardSize,
+                                       customCardHeight: customCardHeight,
                                        availableWidth: availableWidth, availableHeight: availableHeight)
         let width = layout.plateSize.width
         let height = layout.plateSize.height

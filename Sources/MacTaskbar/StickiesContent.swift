@@ -7,6 +7,8 @@ import TaskbarCore
     @Published var style: TaskbarStyle
     @Published var cardSize: StickyCardSize
     @Published var cardBodyHeight: CGFloat
+    @Published var columns: Int
+    @Published var addButtonOnNewRow: Bool
     @Published var isLockedOpen: Bool
     @Published var loadError: String?
     @Published var saveError: String?
@@ -23,13 +25,21 @@ import TaskbarCore
     var onDismiss: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onFocusConsumed: ((UUID) -> Void)?
+    var onAdjustFontSize: ((UUID, Double) -> Void)?
+    var onResetFontSize: ((UUID) -> Void)?
+    var onResizeHeightChanged: ((CGFloat) -> Void)?
+    var onResizeHeightEnded: ((CGFloat) -> Void)?
+    var onResetCardHeight: (() -> Void)?
 
     init(notes: [StickyNote], style: TaskbarStyle, cardSize: StickyCardSize,
-         cardBodyHeight: CGFloat, isLockedOpen: Bool, loadError: String?, saveError: String?) {
+         cardBodyHeight: CGFloat, columns: Int, addButtonOnNewRow: Bool,
+         isLockedOpen: Bool, loadError: String?, saveError: String?) {
         self.notes = notes
         self.style = style
         self.cardSize = cardSize
         self.cardBodyHeight = cardBodyHeight
+        self.columns = max(1, columns)
+        self.addButtonOnNewRow = addButtonOnNewRow
         self.isLockedOpen = isLockedOpen
         self.loadError = loadError
         self.saveError = saveError
@@ -38,23 +48,24 @@ import TaskbarCore
 
 @MainActor private struct StickyCardView: View {
     let note: StickyNote
-    let index: Int
-    let noteCount: Int
     let style: TaskbarStyle
     let cardSize: StickyCardSize
     let bodyHeight: CGFloat
     let isLockedOpen: Bool
     let focusToken: UUID?
     let isDragged: Bool
-    let dragOffset: CGFloat
+    let dragOffset: CGSize
+    let noteCount: Int
     let onContentChanged: (String) -> Void
     let onColorChanged: (StickyColor) -> Void
     let onDelete: () -> Void
+    let onAdjustFontSize: (Double) -> Void
+    let onResetFontSize: () -> Void
     let onRequestEditFocus: () -> Void
     let onCreateNew: () -> Void
     let onDismiss: () -> Void
     let onFocusConsumed: (UUID) -> Void
-    let onDragChanged: (CGFloat) -> Void
+    let onDragChanged: (CGSize) -> Void
     let onDragEnded: () -> Void
 
     @State private var titleHovered = false
@@ -69,7 +80,7 @@ import TaskbarCore
             editorBody(palette: palette, height: editorHeight)
         }
         .frame(width: cardSize.cardWidth)
-        .offset(x: isDragged ? dragOffset : 0)
+        .offset(isDragged ? dragOffset : .zero)
         .zIndex(isDragged ? 10 : 0)
         .scaleEffect(isDragged ? 1.015 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85), value: isDragged)
@@ -77,6 +88,10 @@ import TaskbarCore
 
     private func titleBar(palette: StickyColorPalette) -> some View {
         let capsuleShape = Capsule(style: .continuous)
+        let currentFontSize = note.resolvedFontSize(defaultSize: cardSize.fontSize)
+        let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
+        let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
+
         return ZStack {
             capsuleShape
                 .fill(Color(nsColor: palette.titleCapsule))
@@ -85,7 +100,7 @@ import TaskbarCore
                 }
 
             if titleHovered {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     ForEach(StickyColor.allCases, id: \.self) { color in
                         let swatch = StickyColorPalette.palette(for: color, dark: style.dark).dot
                         Button {
@@ -94,7 +109,7 @@ import TaskbarCore
                         } label: {
                             Circle()
                                 .fill(Color(nsColor: swatch))
-                                .frame(width: 13, height: 13)
+                                .frame(width: 12, height: 12)
                                 .overlay {
                                     if color == note.color {
                                         Circle()
@@ -110,21 +125,53 @@ import TaskbarCore
 
                     Spacer(minLength: 4)
 
-                    Button {
-                        onDelete()
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(nsColor: palette.ink).opacity(0.82))
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                    HStack(spacing: 3) {
+                        Button {
+                            onRequestEditFocus()
+                            onAdjustFontSize(-1)
+                        } label: {
+                            Text("A-")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: palette.ink).opacity(canShrink ? 0.82 : 0.32))
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canShrink)
+                        .help("Smaller Text (Command--)")
+                        .accessibilityLabel("Smaller Text")
+
+                        Button {
+                            onRequestEditFocus()
+                            onAdjustFontSize(1)
+                        } label: {
+                            Text("A+")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: palette.ink).opacity(canGrow ? 0.82 : 0.32))
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canGrow)
+                        .help("Larger Text (Command-+)")
+                        .accessibilityLabel("Larger Text")
+
+                        Button {
+                            onDelete()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: palette.ink).opacity(0.82))
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Delete Sticky")
+                        .accessibilityLabel("Delete Sticky")
+                        .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                     }
-                    .buttonStyle(.plain)
-                    .help("Delete Sticky")
-                    .accessibilityLabel("Delete Sticky")
-                    .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                 }
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .transition(.opacity)
             } else {
                 Text(note.derivedTitle)
@@ -147,11 +194,11 @@ import TaskbarCore
             }
         }
         .gesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .named("stickies-strip"))
+            DragGesture(minimumDistance: 6, coordinateSpace: .named("stickies-grid"))
                 .onChanged { value in
                     guard noteCount > 1 else { return }
                     onRequestEditFocus()
-                    onDragChanged(value.translation.width)
+                    onDragChanged(value.translation)
                 }
                 .onEnded { _ in
                     onDragEnded()
@@ -161,18 +208,21 @@ import TaskbarCore
 
     private func editorBody(palette: StickyColorPalette, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let fontSize = note.resolvedFontSize(defaultSize: cardSize.fontSize)
         return StickyEditorRepresentable(
             noteID: note.id,
             content: note.content,
             color: note.color,
             dark: style.dark,
-            fontSize: cardSize.fontSize,
+            fontSize: fontSize,
             isLockedOpen: isLockedOpen,
             focusToken: focusToken,
             onContentChanged: onContentChanged,
             onRequestEditFocus: onRequestEditFocus,
             onCreateNew: onCreateNew,
             onDismiss: onDismiss,
+            onAdjustFontSize: onAdjustFontSize,
+            onResetFontSize: onResetFontSize,
             onFocusConsumed: onFocusConsumed
         )
         .frame(width: cardSize.cardWidth, height: height)
@@ -187,10 +237,13 @@ import TaskbarCore
 @MainActor struct StickiesStripView: View {
     @ObservedObject var model: StickiesSceneModel
     @State private var draggedNoteID: UUID?
-    @State private var dragBaseOffset: CGFloat = 0
-    @State private var currentDragTranslation: CGFloat = 0
+    @State private var dragBaseOffset: CGSize = .zero
+    @State private var currentDragTranslation: CGSize = .zero
     @State private var emptyHovered = false
     @State private var addHovered = false
+    @State private var resizeHovered = false
+    @State private var resizeStartMouseY: CGFloat?
+    @State private var resizeStartHeight: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -200,18 +253,25 @@ import TaskbarCore
                 .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
                 .padding(inset)
 
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
+                if !model.notes.isEmpty {
+                    resizeGrabber
+                }
+
                 if let bannerError = model.loadError ?? model.saveError {
                     corruptBanner(message: bannerError)
+                        .padding(.bottom, 6)
                 }
 
                 if model.notes.isEmpty {
                     emptyState
                 } else {
-                    notesStrip
+                    notesGrid
                 }
             }
-            .padding(inset + StickyStripLayout.chromeInset)
+            .padding(.horizontal, inset + StickyStripLayout.chromeInset)
+            .padding(.bottom, inset + StickyStripLayout.chromeInset)
+            .padding(.top, inset + (model.notes.isEmpty ? StickyStripLayout.chromeInset : 6))
 
             if model.undoState != nil {
                 undoToast
@@ -221,6 +281,56 @@ import TaskbarCore
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var resizeGrabber: some View {
+        ZStack {
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(resizeHovered || resizeStartMouseY != nil ? 0.34 : 0.16))
+                .frame(width: 38, height: 4)
+        }
+        .frame(height: StickyStripLayout.resizeHandleHeight)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            guard inside != resizeHovered else { return }
+            resizeHovered = inside
+            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+        }
+        .onDisappear {
+            if resizeHovered {
+                resizeHovered = false
+                NSCursor.pop()
+            }
+        }
+        .onTapGesture(count: 2) {
+            model.onRequestEditFocus?()
+            model.onResetCardHeight?()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { _ in
+                    model.onRequestEditFocus?()
+                    let mouseY = NSEvent.mouseLocation.y
+                    if resizeStartMouseY == nil {
+                        resizeStartMouseY = mouseY
+                        resizeStartHeight = model.cardBodyHeight
+                    }
+                    guard let startY = resizeStartMouseY, let startHeight = resizeStartHeight else { return }
+                    let proposed = startHeight + (mouseY - startY)
+                    model.onResizeHeightChanged?(proposed)
+                }
+                .onEnded { _ in
+                    let mouseY = NSEvent.mouseLocation.y
+                    if let startY = resizeStartMouseY, let startHeight = resizeStartHeight {
+                        model.onResizeHeightEnded?(startHeight + (mouseY - startY))
+                    }
+                    resizeStartMouseY = nil
+                    resizeStartHeight = nil
+                }
+        )
+        .help("Drag vertically to resize card height, double-click to reset")
+        .accessibilityLabel("Resize Sticky Cards")
     }
 
     private var emptyState: some View {
@@ -287,39 +397,53 @@ import TaskbarCore
         }
     }
 
-    private var notesStrip: some View {
+    private var notesGrid: some View {
+        let cols = max(1, model.columns)
         let stepWidth = model.cardSize.cardWidth + StickyStripLayout.cardSpacing
+        let stepHeight = StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing + model.cardBodyHeight + StickyStripLayout.rowSpacing
+
         return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: StickyStripLayout.cardSpacing) {
-                    ForEach(Array(model.notes.enumerated()), id: \.element.id) { index, note in
+            ScrollView(.vertical) {
+                StickyGridLayout(
+                    columns: cols,
+                    cardWidth: model.cardSize.cardWidth,
+                    cardSpacing: StickyStripLayout.cardSpacing,
+                    rowSpacing: StickyStripLayout.rowSpacing,
+                    addButtonOnNewRow: model.addButtonOnNewRow
+                ) {
+                    ForEach(model.notes) { note in
                         let isDragged = draggedNoteID == note.id
                         let focusToken = model.pendingFocusRequest?.id == note.id ? model.pendingFocusRequest?.token : nil
                         StickyCardView(
                             note: note,
-                            index: index,
-                            noteCount: model.notes.count,
                             style: model.style,
                             cardSize: model.cardSize,
                             bodyHeight: model.cardBodyHeight,
                             isLockedOpen: model.isLockedOpen,
                             focusToken: focusToken,
                             isDragged: isDragged,
-                            dragOffset: isDragged ? (currentDragTranslation - dragBaseOffset) : 0,
+                            dragOffset: isDragged
+                                ? CGSize(width: currentDragTranslation.width - dragBaseOffset.width,
+                                         height: currentDragTranslation.height - dragBaseOffset.height)
+                                : .zero,
+                            noteCount: model.notes.count,
                             onContentChanged: { text in model.onContentChanged?(note.id, text) },
                             onColorChanged: { color in model.onColorChanged?(note.id, color) },
                             onDelete: { model.onDeleteNote?(note.id) },
+                            onAdjustFontSize: { delta in model.onAdjustFontSize?(note.id, delta) },
+                            onResetFontSize: { model.onResetFontSize?(note.id) },
                             onRequestEditFocus: { model.onRequestEditFocus?() },
                             onCreateNew: { model.onCreateNew?() },
                             onDismiss: { model.onDismiss?() },
                             onFocusConsumed: { token in model.onFocusConsumed?(token) },
                             onDragChanged: { translation in
-                                handleDragChanged(noteID: note.id, translation: translation, stepWidth: stepWidth)
+                                handleDragChanged(noteID: note.id, translation: translation,
+                                                  cols: cols, stepWidth: stepWidth, stepHeight: stepHeight)
                             },
                             onDragEnded: {
                                 draggedNoteID = nil
-                                dragBaseOffset = 0
-                                currentDragTranslation = 0
+                                dragBaseOffset = .zero
+                                currentDragTranslation = .zero
                             }
                         )
                         .id(note.id)
@@ -328,16 +452,17 @@ import TaskbarCore
                     addStickyButton
                         .id("stickies-add-trailing")
                 }
-                .coordinateSpace(name: "stickies-strip")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .coordinateSpace(name: "stickies-grid")
             }
             .scrollIndicators(.automatic)
             .onChange(of: model.pendingFocusRequest?.token) {
                 guard let targetID = model.pendingFocusRequest?.id else { return }
                 if reduceMotion {
-                    proxy.scrollTo(targetID, anchor: .trailing)
+                    proxy.scrollTo(targetID, anchor: .bottom)
                 } else {
                     withAnimation(.easeOut(duration: 0.20)) {
-                        proxy.scrollTo(targetID, anchor: .trailing)
+                        proxy.scrollTo(targetID, anchor: .bottom)
                     }
                 }
             }
@@ -410,6 +535,7 @@ import TaskbarCore
             Button("Settings…") {
                 model.onOpenSettings?()
             }
+            .buttonStyle(.bordered)
             .controlSize(.small)
         }
         .padding(.horizontal, 10)
@@ -417,37 +543,102 @@ import TaskbarCore
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private func handleDragChanged(noteID: UUID, translation: CGFloat, stepWidth: CGFloat) {
+    private func handleDragChanged(noteID: UUID, translation: CGSize, cols: Int,
+                                   stepWidth: CGFloat, stepHeight: CGFloat) {
         if draggedNoteID != noteID {
             draggedNoteID = noteID
-            dragBaseOffset = 0
+            dragBaseOffset = .zero
         }
         currentDragTranslation = translation
-        let delta = translation - dragBaseOffset
+        let deltaX = translation.width - dragBaseOffset.width
+        let deltaY = translation.height - dragBaseOffset.height
         guard let currentIndex = model.notes.firstIndex(where: { $0.id == noteID }) else { return }
 
-        let threshold = stepWidth * 0.52
-        if delta > threshold && currentIndex + 1 < model.notes.count {
-            let nextIndex = currentIndex + 1
-            dragBaseOffset += stepWidth
-            if reduceMotion {
-                model.onReorderNote?(noteID, nextIndex)
-            } else {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    model.onReorderNote?(noteID, nextIndex)
-                }
-            }
-        } else if delta < -threshold && currentIndex > 0 {
-            let prevIndex = currentIndex - 1
-            dragBaseOffset -= stepWidth
-            if reduceMotion {
-                model.onReorderNote?(noteID, prevIndex)
-            } else {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    model.onReorderNote?(noteID, prevIndex)
-                }
+        let currentRow = currentIndex / cols
+        let currentCol = currentIndex % cols
+        let colStep = deltaX > stepWidth * 0.52 ? 1 : (deltaX < -stepWidth * 0.52 ? -1 : 0)
+        let rowStep = deltaY > stepHeight * 0.52 ? 1 : (deltaY < -stepHeight * 0.52 ? -1 : 0)
+        guard colStep != 0 || rowStep != 0 else { return }
+
+        let count = model.notes.count
+        let maxRow = max(0, (count - 1) / cols)
+        let nextRow = min(maxRow, max(0, currentRow + rowStep))
+        let colsInNextRow = (nextRow == maxRow && count % cols != 0) ? (count % cols) : cols
+        let nextCol = min(max(0, colsInNextRow - 1), max(0, currentCol + colStep))
+        let targetIndex = nextRow * cols + nextCol
+        guard targetIndex != currentIndex else { return }
+
+        dragBaseOffset.width += CGFloat(nextCol - currentCol) * stepWidth
+        dragBaseOffset.height += CGFloat(nextRow - currentRow) * stepHeight
+
+        if reduceMotion {
+            model.onReorderNote?(noteID, targetIndex)
+        } else {
+            withAnimation(.easeOut(duration: 0.16)) {
+                model.onReorderNote?(noteID, targetIndex)
             }
         }
+    }
+}
+
+/// Place note cards and the trailing '+' button in one flat identity scope so cross-row reorders preserve editor state.
+private struct StickyGridLayout: Layout {
+    let columns: Int
+    let cardWidth: CGFloat
+    let cardSpacing: CGFloat
+    let rowSpacing: CGFloat
+    let addButtonOnNewRow: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let positions = computePositions(subviews: subviews)
+        let maxX = positions.map(\.maxX).max() ?? 0
+        let maxY = positions.map(\.maxY).max() ?? 0
+        return CGSize(width: max(proposal.width ?? 0, maxX), height: maxY)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let positions = computePositions(subviews: subviews)
+        for (subview, rect) in zip(subviews, positions) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                proposal: ProposedViewSize(rect.size)
+            )
+        }
+    }
+
+    private func computePositions(subviews: Subviews) -> [CGRect] {
+        guard !subviews.isEmpty else { return [] }
+        let noteCount = max(0, subviews.count - 1)
+        let cols = max(1, columns)
+        let measured = subviews.map { $0.sizeThatFits(.unspecified) }
+        let noteHeight = measured.prefix(noteCount).map(\.height).max() ?? 0
+
+        var rects: [CGRect] = []
+        rects.reserveCapacity(subviews.count)
+
+        for idx in 0..<noteCount {
+            let row = idx / cols
+            let col = idx % cols
+            let x = CGFloat(col) * (cardWidth + cardSpacing)
+            let y = CGFloat(row) * (noteHeight + rowSpacing)
+            rects.append(CGRect(x: x, y: y, width: cardWidth, height: noteHeight))
+        }
+
+        if let addSize = measured.last, subviews.count > noteCount {
+            let addRow: Int
+            let addCol: Int
+            if addButtonOnNewRow {
+                addRow = (noteCount + cols - 1) / cols
+                addCol = 0
+            } else {
+                addRow = max(0, (noteCount - 1) / cols)
+                addCol = noteCount % cols
+            }
+            let x = CGFloat(addCol) * (cardWidth + cardSpacing)
+            let y = CGFloat(addRow) * (noteHeight + rowSpacing)
+            rects.append(CGRect(x: x, y: y, width: addSize.width, height: addSize.height))
+        }
+        return rects
     }
 }
 
@@ -477,9 +668,12 @@ import TaskbarCore
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize, cardBodyHeight: CGFloat) {
+    func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize,
+                    cardBodyHeight: CGFloat, columns: Int, addButtonOnNewRow: Bool) {
         if model.style != style { model.style = style }
         if model.cardSize != cardSize { model.cardSize = cardSize }
         if abs(model.cardBodyHeight - cardBodyHeight) > 0.5 { model.cardBodyHeight = cardBodyHeight }
+        if model.columns != columns { model.columns = columns }
+        if model.addButtonOnNewRow != addButtonOnNewRow { model.addButtonOnNewRow = addButtonOnNewRow }
     }
 }

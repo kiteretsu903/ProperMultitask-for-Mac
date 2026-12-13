@@ -53,13 +53,19 @@ final class StickyNotesRuntimeTests: XCTestCase {
         let settings = Settings(suite: suite)
         XCTAssertFalse(settings.stickiesEnabled)
         XCTAssertEqual(settings.stickiesCardSize, .standard)
+        XCTAssertNil(settings.stickiesCardHeight)
 
         settings.stickiesEnabled = true
         settings.stickiesCardSize = .large
+        settings.stickiesCardHeight = 999
 
         let reloaded = Settings(suite: suite)
         XCTAssertTrue(reloaded.stickiesEnabled)
         XCTAssertEqual(reloaded.stickiesCardSize, .large)
+        XCTAssertEqual(reloaded.stickiesCardHeight, Double(StickyStripLayout.cardHeightRange.upperBound))
+
+        reloaded.stickiesCardSize = .compact
+        XCTAssertNil(reloaded.stickiesCardHeight)
     }
 
     @MainActor
@@ -90,6 +96,15 @@ final class StickyNotesRuntimeTests: XCTestCase {
 
         controller.updateContent(noteID: firstID, content: "First note")
         controller.updateContent(noteID: secondID, content: "Second note")
+        controller.adjustFontSize(noteID: firstID, delta: 2)
+        XCTAssertEqual(controller.document.notes[0].fontSize, 15)
+        controller.adjustFontSize(noteID: firstID, delta: 50)
+        XCTAssertEqual(controller.document.notes[0].fontSize, StickyNote.fontSizeRange.upperBound)
+        controller.resetFontSize(noteID: firstID)
+        XCTAssertNil(controller.document.notes[0].fontSize)
+        controller.adjustFontSize(noteID: firstID, delta: -2)
+        XCTAssertEqual(controller.document.notes[0].fontSize, 11)
+
         controller.reorderNote(noteID: secondID, toIndex: 0)
         XCTAssertEqual(controller.document.notes.map(\.id), [secondID, firstID])
 
@@ -136,5 +151,48 @@ final class StickyNotesRuntimeTests: XCTestCase {
         blocked.createNewNote()
         XCTAssertEqual(blocked.noteCount, 0)
         XCTAssertEqual(try Data(contentsOf: url), corruptBytes)
+    }
+
+    @MainActor
+    func testLivePreviewHidesInactiveLineMarkersAndRevealsActiveLine() {
+        _ = NSApplication.shared
+        let panel = StickiesPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.allowKeyFocus = true
+        let textView = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        let otherField = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 264))
+        container.addSubview(textView)
+        container.addSubview(otherField)
+        let delegate = StickyLayoutManagerDelegate()
+        textView.layoutManager?.delegate = delegate
+        panel.contentView = container
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(nil)
+        defer { panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil }
+
+        textView.string = "**bold**\n_italic_\n1. item"
+        textView.applyMarkdownStyling()
+
+        let storage = textView.textStorage!
+        // Unfocused: both line 1 '**' and line 2 '_' are hidden, while list prefix '1. ' stays visible.
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 18, effectiveRange: nil))
+
+        // Focus line 1: line 1 '**' becomes revealed, line 2 '_' remains hidden.
+        XCTAssertTrue(panel.makeFirstResponder(textView))
+        textView.setSelectedRange(NSRange(location: 2, length: 0))
+        XCTAssertNil(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil))
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
+
+        // Move caret to line 2: line 1 '**' hides again and line 2 '_' reveals.
+        textView.setSelectedRange(NSRange(location: 11, length: 0))
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 0, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil))
+
+        // Transferring focus away hides line 2 '_' immediately during resignFirstResponder.
+        XCTAssertTrue(panel.makeFirstResponder(otherField))
+        XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
     }
 }

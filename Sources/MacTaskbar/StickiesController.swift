@@ -57,6 +57,7 @@ import TaskbarCore
     var onPresentationChanged: (() -> Void)?
     var onDataChanged: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onCardHeightChanged: ((Double?) -> Void)?
 
     private var chrome: StickiesChrome?
     private var sceneModel: StickiesSceneModel?
@@ -67,6 +68,7 @@ import TaskbarCore
     private var targetPanelFrame: NSRect?
     private var currentStyle = TaskbarStyle()
     private var currentCardSize: StickyCardSize = .standard
+    private var currentCustomCardHeight: CGFloat?
     private var anchorRect = NSRect.zero
     private var currentScreen: NSScreen?
     private var lastUsedColor: StickyColor = .yellow
@@ -146,7 +148,7 @@ import TaskbarCore
     // MARK: - Presentation
 
     func scheduleHover(anchor: NSRect, screen: NSScreen, style: TaskbarStyle,
-                       cardSize: StickyCardSize, showDelay: TimeInterval) {
+                       cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval) {
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID { return }
         if mode == .hover && displayID == targetDisplayID {
@@ -172,7 +174,8 @@ import TaskbarCore
             guard self.mode != .locked else { return }
             let point = NSEvent.mouseLocation
             guard anchor.contains(point), NSEvent.pressedMouseButtons == 0 else { return }
-            self.open(at: anchor, on: screen, style: style, cardSize: cardSize, mode: .hover)
+            self.open(at: anchor, on: screen, style: style, cardSize: cardSize,
+                      customCardHeight: customCardHeight, mode: .hover)
         }
         hoverSchedule = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -186,7 +189,8 @@ import TaskbarCore
         presentationGeneration &+= 1
     }
 
-    func toggle(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle, cardSize: StickyCardSize) {
+    func toggle(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
+                cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
         cancelHoverSchedule()
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID {
@@ -199,10 +203,12 @@ import TaskbarCore
             promoteToLockedOpen()
             return
         }
-        open(at: anchor, on: screen, style: style, cardSize: cardSize, mode: .locked)
+        open(at: anchor, on: screen, style: style, cardSize: cardSize,
+             customCardHeight: customCardHeight, mode: .locked)
     }
 
-    func openLockedAndCreate(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle, cardSize: StickyCardSize) {
+    func openLockedAndCreate(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
+                             cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
         cancelHoverSchedule()
         let targetDisplayID = Self.screenDisplayID(screen)
         if isVisible && displayID == targetDisplayID {
@@ -210,12 +216,13 @@ import TaskbarCore
             createNewNote()
             return
         }
-        open(at: anchor, on: screen, style: style, cardSize: cardSize, mode: .locked, createAfterLoad: true)
+        open(at: anchor, on: screen, style: style, cardSize: cardSize,
+             customCardHeight: customCardHeight, mode: .locked, createAfterLoad: true)
     }
 
     private func open(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
-                      cardSize: StickyCardSize, mode targetMode: PresentationMode,
-                      createAfterLoad: Bool = false) {
+                      cardSize: StickyCardSize, customCardHeight: CGFloat?,
+                      mode targetMode: PresentationMode, createAfterLoad: Bool = false) {
         presentationGeneration &+= 1
         let openGen = presentationGeneration
         onWillPresent?()
@@ -229,22 +236,23 @@ import TaskbarCore
                     guard anchor.contains(point), NSEvent.pressedMouseButtons == 0 else { return }
                 }
                 self.presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                                mode: targetMode, createNew: createAfterLoad)
+                                customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
             }
             return
         }
         presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                   mode: targetMode, createNew: createAfterLoad)
+                   customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
     }
 
     private func presentNow(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
-                            cardSize: StickyCardSize, mode targetMode: PresentationMode,
-                            createNew: Bool) {
+                            cardSize: StickyCardSize, customCardHeight: CGFloat?,
+                            mode targetMode: PresentationMode, createNew: Bool) {
         let destinationID = Self.screenDisplayID(screen)
         anchorRect = anchor
         currentScreen = screen
         currentStyle = style
         currentCardSize = cardSize
+        currentCustomCardHeight = customCardHeight
         stopHoverDismissTimer()
 
         if createNew && loadError == nil {
@@ -260,7 +268,7 @@ import TaskbarCore
             interruptedPose = nil
         }
 
-        let computed = computePanelLayout(anchor: anchor, screen: screen, cardSize: cardSize)
+        let computed = computePanelLayout(anchor: anchor, screen: screen, cardSize: cardSize, customCardHeight: customCardHeight)
         let targetFrame = computed.frame
         targetPanelFrame = targetFrame
         let p: StickiesPanel
@@ -285,12 +293,13 @@ import TaskbarCore
             p.onEscape = { [weak self] in self?.hide(animated: true) }
         }
 
-        let model = sceneModel ?? makeSceneModel(style: style, cardSize: cardSize,
-                                                 cardBodyHeight: computed.bodyHeight, locked: targetMode == .locked)
+        let model = sceneModel ?? makeSceneModel(style: style, cardSize: cardSize, layout: computed.layout, locked: targetMode == .locked)
         model.notes = document.notes
         model.style = style
         model.cardSize = cardSize
-        model.cardBodyHeight = computed.bodyHeight
+        model.cardBodyHeight = computed.layout.cardBodyHeight
+        model.columns = computed.layout.columns
+        model.addButtonOnNewRow = computed.layout.addButtonOnNewRow
         model.isLockedOpen = (targetMode == .locked)
         model.loadError = loadError
         model.saveError = saveError
@@ -424,17 +433,22 @@ import TaskbarCore
         }
     }
 
-    func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize) {
-        let sizeChanged = currentCardSize != cardSize
+    func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
+        let sizeChanged = currentCardSize != cardSize || currentCustomCardHeight != customCardHeight
         currentStyle = style
         currentCardSize = cardSize
-        let bodyHeight: CGFloat
+        currentCustomCardHeight = customCardHeight
         if let screen = currentScreen {
-            bodyHeight = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: cardSize).bodyHeight
+            let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: cardSize, customCardHeight: customCardHeight)
+            chrome?.applyStyle(style, cardSize: cardSize,
+                               cardBodyHeight: computed.layout.cardBodyHeight,
+                               columns: computed.layout.columns,
+                               addButtonOnNewRow: computed.layout.addButtonOnNewRow)
         } else {
-            bodyHeight = cardSize.cardHeight
+            let fallbackHeight = StickyStripLayout.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
+            chrome?.applyStyle(style, cardSize: cardSize, cardBodyHeight: fallbackHeight,
+                               columns: 1, addButtonOnNewRow: false)
         }
-        chrome?.applyStyle(style, cardSize: cardSize, cardBodyHeight: bodyHeight)
         for window in ([panel].compactMap { $0 } + retiring) {
             window.appearance = style.appearance
         }
@@ -571,6 +585,56 @@ import TaskbarCore
         sceneModel?.notes = document.notes
         scheduleDebouncedSave()
         onDataChanged?()
+    }
+
+    func adjustFontSize(noteID: UUID, delta: Double) {
+        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        let current = Double(document.notes[idx].resolvedFontSize(defaultSize: currentCardSize.fontSize))
+        let next = min(StickyNote.fontSizeRange.upperBound, max(StickyNote.fontSizeRange.lowerBound, (current + delta).rounded()))
+        guard document.notes[idx].fontSize != next else { return }
+        document.notes[idx].fontSize = next
+        document.notes[idx].updatedAt = Date()
+        sceneModel?.notes = document.notes
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
+    func resetFontSize(noteID: UUID) {
+        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
+              document.notes[idx].fontSize != nil else { return }
+        document.notes[idx].fontSize = nil
+        document.notes[idx].updatedAt = Date()
+        sceneModel?.notes = document.notes
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
+    func previewCardHeight(_ proposedHeight: CGFloat) {
+        let clamped = StickyStripLayout.clampedCardHeight(proposedHeight)
+        guard currentCustomCardHeight != clamped else { return }
+        currentCustomCardHeight = clamped
+        guard let panel, let screen = currentScreen else { return }
+        let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: currentCardSize, customCardHeight: clamped)
+        sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
+        sceneModel?.columns = computed.layout.columns
+        sceneModel?.addButtonOnNewRow = computed.layout.addButtonOnNewRow
+        cancelMotion(panel)
+        targetPanelFrame = computed.frame
+        panel.setFrame(computed.frame, display: true)
+        chrome?.frame = NSRect(origin: .zero, size: computed.frame.size)
+        chrome?.needsLayout = true
+    }
+
+    func commitCardHeight(_ proposedHeight: CGFloat?) {
+        if let proposedHeight {
+            let clamped = StickyStripLayout.clampedCardHeight(proposedHeight)
+            previewCardHeight(clamped)
+            onCardHeightChanged?(Double(clamped))
+        } else {
+            currentCustomCardHeight = nil
+            onCardHeightChanged?(nil)
+            repositionPanel(animated: true)
+        }
     }
 
     func deleteNote(noteID: UUID) {
@@ -849,12 +913,14 @@ import TaskbarCore
     // MARK: - Helpers & Motion
 
     private func makeSceneModel(style: TaskbarStyle, cardSize: StickyCardSize,
-                                cardBodyHeight: CGFloat, locked: Bool) -> StickiesSceneModel {
+                                layout: StickyStripLayout, locked: Bool) -> StickiesSceneModel {
         let model = StickiesSceneModel(
             notes: document.notes,
             style: style,
             cardSize: cardSize,
-            cardBodyHeight: cardBodyHeight,
+            cardBodyHeight: layout.cardBodyHeight,
+            columns: layout.columns,
+            addButtonOnNewRow: layout.addButtonOnNewRow,
             isLockedOpen: locked,
             loadError: loadError,
             saveError: saveError
@@ -868,6 +934,11 @@ import TaskbarCore
         model.onRequestEditFocus = { [weak self] in self?.promoteToLockedOpen() }
         model.onDismiss = { [weak self] in self?.hide(animated: true) }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        model.onAdjustFontSize = { [weak self] id, delta in self?.adjustFontSize(noteID: id, delta: delta) }
+        model.onResetFontSize = { [weak self] id in self?.resetFontSize(noteID: id) }
+        model.onResizeHeightChanged = { [weak self] height in self?.previewCardHeight(height) }
+        model.onResizeHeightEnded = { [weak self] height in self?.commitCardHeight(height) }
+        model.onResetCardHeight = { [weak self] in self?.commitCardHeight(nil) }
         model.onFocusConsumed = { [weak self] token in
             guard let self else { return }
             if let panel = self.panel, self.motions[panel.windowNumber] != nil { return }
@@ -878,10 +949,12 @@ import TaskbarCore
         return model
     }
 
-    private func computePanelLayout(anchor: NSRect, screen: NSScreen, cardSize: StickyCardSize) -> (frame: NSRect, bodyHeight: CGFloat) {
+    private func computePanelLayout(anchor: NSRect, screen: NSScreen,
+                                    cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) -> (frame: NSRect, layout: StickyStripLayout) {
         let computed = StickyStripLayout.plateFrame(
             noteCount: document.notes.count,
             cardSize: cardSize,
+            customCardHeight: customCardHeight,
             anchor: anchor,
             screenFrame: screen.frame,
             visibleFrame: screen.visibleFrame
@@ -891,13 +964,16 @@ import TaskbarCore
             plateFrame.size.height += 40
         }
         let windowFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
-        return (windowFrame, computed.layout.cardBodyHeight)
+        return (windowFrame, computed.layout)
     }
 
     private func repositionPanel(animated: Bool) {
         guard let panel, let screen = currentScreen else { return }
-        let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: currentCardSize)
-        sceneModel?.cardBodyHeight = computed.bodyHeight
+        let computed = computePanelLayout(anchor: anchorRect, screen: screen,
+                                          cardSize: currentCardSize, customCardHeight: currentCustomCardHeight)
+        sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
+        sceneModel?.columns = computed.layout.columns
+        sceneModel?.addButtonOnNewRow = computed.layout.addButtonOnNewRow
         let targetFrame = computed.frame
         let currentTarget = targetPanelFrame ?? panel.frame
         guard !targetFrame.equalTo(currentTarget) else { return }

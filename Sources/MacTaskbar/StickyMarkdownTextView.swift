@@ -187,17 +187,80 @@ struct StickyColorPalette: Equatable {
 }
 
 @MainActor final class StickyEditorScrollView: NSScrollView {
+    private enum ScrollTarget { case undecided, inner, outer }
+    private var scrollTarget: ScrollTarget = .undecided
+
     override func scrollWheel(with event: NSEvent) {
-        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.15 {
-            nextResponder?.scrollWheel(with: event)
-            return
+        let isDiscreteMouse = event.phase.isEmpty && event.momentumPhase.isEmpty
+        if isDiscreteMouse || event.phase == .began || event.phase == .mayBegin ||
+            (scrollTarget == .undecided && event.momentumPhase == .began) {
+            scrollTarget = resolveScrollTarget(for: event)
         }
-        super.scrollWheel(with: event)
+
+        let target = scrollTarget
+        if event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled || isDiscreteMouse {
+            scrollTarget = .undecided
+        }
+
+        if target == .outer {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    private func resolveScrollTarget(for event: NSEvent) -> ScrollTarget {
+        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.15 {
+            return .outer
+        }
+        let clipHeight = contentView.bounds.height
+        let docHeight = documentView?.bounds.height ?? 0
+        let maxScrollY = max(0, docHeight - clipHeight)
+        guard maxScrollY > 1 else { return .outer }
+
+        let currentY = contentView.bounds.origin.y
+        if currentY <= 0.5 && event.scrollingDeltaY > 0 { return .outer }
+        if currentY >= maxScrollY - 0.5 && event.scrollingDeltaY < 0 { return .outer }
+        return .inner
+    }
+}
+
+final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+        characterIndexes charIndexes: UnsafePointer<Int>,
+        font aFont: NSFont,
+        forGlyphRange glyphRange: NSRange
+    ) -> Int {
+        guard let storage = layoutManager.textStorage, storage.length > 0 else { return 0 }
+        var mutableProps: UnsafeMutablePointer<NSLayoutManager.GlyphProperty>?
+        for i in 0..<glyphRange.length {
+            let charIndex = charIndexes[i]
+            guard charIndex >= 0, charIndex < storage.length else { continue }
+            if storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: charIndex, effectiveRange: nil) as? Bool == true {
+                if mutableProps == nil {
+                    mutableProps = UnsafeMutablePointer<NSLayoutManager.GlyphProperty>.allocate(capacity: glyphRange.length)
+                    mutableProps?.initialize(from: props, count: glyphRange.length)
+                }
+                mutableProps?[i] = .null
+            }
+        }
+        guard let mutableProps else { return 0 }
+        defer {
+            mutableProps.deinitialize(count: glyphRange.length)
+            mutableProps.deallocate()
+        }
+        layoutManager.setGlyphs(glyphs, properties: mutableProps, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        return glyphRange.length
     }
 }
 
 @MainActor final class StickyMarkdownTextView: NSTextView {
-    static let linkAttributeKey = NSAttributedString.Key("StickyMarkdownLinkURL")
+    nonisolated static let linkAttributeKey = NSAttributedString.Key("StickyMarkdownLinkURL")
+    nonisolated static let hiddenSyntaxAttributeKey = NSAttributedString.Key("StickyMarkdownHiddenSyntax")
+    nonisolated static let blockquoteAttributeKey = NSAttributedString.Key("StickyMarkdownBlockquote")
 
     private(set) var palette = StickyColorPalette.palette(for: .yellow, dark: false)
     private(set) var baseFontSize: CGFloat = 13
@@ -216,8 +279,52 @@ struct StickyColorPalette: Equatable {
     var onRequestEditFocus: (() -> Void)?
     var onCreateNew: (() -> Void)?
     var onDismiss: (() -> Void)?
+    var onAdjustFontSize: ((Double) -> Void)?
+    var onResetFontSize: (() -> Void)?
 
     private var isApplyingStyling = false
+    private var activeLineRange: NSRange?
+    private var previousHiddenRanges: [NSRange] = []
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok && !hasMarkedText() {
+            let next = currentActiveLineRange()
+            if activeLineRange != next {
+                activeLineRange = next
+                applyMarkdownStyling()
+            }
+        }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok && !hasMarkedText() && activeLineRange != nil {
+            activeLineRange = nil
+            applyMarkdownStyling(forceInactive: true)
+        }
+        return ok
+    }
+
+    override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
+        guard !stillSelectingFlag, !isApplyingStyling, !hasMarkedText() else { return }
+        let next = currentActiveLineRange()
+        if activeLineRange != next {
+            activeLineRange = next
+            applyMarkdownStyling()
+        }
+    }
+
+    private func currentActiveLineRange() -> NSRange? {
+        guard let window, window.firstResponder === self else { return nil }
+        let source = string as NSString
+        let sel = selectedRange()
+        let clampedLoc = min(max(0, sel.location), source.length)
+        let clampedLen = min(max(0, sel.length), source.length - clampedLoc)
+        return source.lineRange(for: NSRange(location: clampedLoc, length: clampedLen))
+    }
 
     override func paste(_ sender: Any?) {
         pasteAsPlainText(sender)
@@ -247,7 +354,7 @@ struct StickyColorPalette: Equatable {
         applyMarkdownStyling()
     }
 
-    func applyMarkdownStyling() {
+    func applyMarkdownStyling(forceInactive: Bool = false) {
         guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage else { return }
         isApplyingStyling = true
         defer { isApplyingStyling = false }
@@ -267,6 +374,7 @@ struct StickyColorPalette: Equatable {
         guard totalRange.length > 0 else { return }
 
         let selected = selectedRange()
+        activeLineRange = forceInactive ? nil : currentActiveLineRange()
         storage.beginEditing()
         storage.setAttributes([
             .font: baseFont,
@@ -283,11 +391,12 @@ struct StickyColorPalette: Equatable {
                 storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: run.range)
             case .blockquote:
                 let para = (baseParagraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                para.firstLineHeadIndent = 12
-                para.headIndent = 12
+                para.firstLineHeadIndent = 14
+                para.headIndent = 14
                 storage.addAttributes([
                     .paragraphStyle: para,
                     .foregroundColor: palette.ink.withAlphaComponent(0.78),
+                    Self.blockquoteAttributeKey: true,
                 ], range: run.range)
             case .listItem:
                 let para = (baseParagraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
@@ -340,14 +449,58 @@ struct StickyColorPalette: Equatable {
             }
         }
 
+        var newHiddenRanges: [NSRange] = []
         for run in runs where run.range.location + run.range.length <= totalRange.length {
-            if case .syntaxMarker = run.kind {
+            switch run.kind {
+            case .listMarker:
                 storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
+            case .syntaxMarker:
+                let reveal = activeLineRange.map { NSIntersectionRange($0, run.range).length > 0 } ?? false
+                if reveal {
+                    storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
+                } else {
+                    newHiddenRanges.append(run.range)
+                    storage.addAttributes([
+                        .foregroundColor: NSColor.clear,
+                        Self.hiddenSyntaxAttributeKey: true,
+                    ], range: run.range)
+                }
+            default:
+                break
             }
         }
 
         storage.endEditing()
+        if newHiddenRanges != previousHiddenRanges {
+            previousHiddenRanges = newHiddenRanges
+            layoutManager?.invalidateGlyphs(forCharacterRange: totalRange, changeInLength: 0, actualCharacterRange: nil)
+            layoutManager?.invalidateLayout(forCharacterRange: totalRange, actualCharacterRange: nil)
+            needsDisplay = true
+        }
         setSelectedRange(selected)
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
+        let origin = textContainerOrigin
+        let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+        guard visibleGlyphRange.length > 0 else { return }
+
+        palette.ink.withAlphaComponent(0.28).setFill()
+        var glyphIndex = visibleGlyphRange.location
+        let endGlyph = NSMaxRange(visibleGlyphRange)
+        while glyphIndex < endGlyph {
+            var lineGlyphRange = NSRange()
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineGlyphRange)
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+            if charIndex < storage.length,
+               storage.attribute(Self.blockquoteAttributeKey, at: charIndex, effectiveRange: nil) as? Bool == true {
+                let barRect = NSRect(x: origin.x + 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
+                NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25).fill()
+            }
+            glyphIndex = max(NSMaxRange(lineGlyphRange), glyphIndex + 1)
+        }
     }
 
     private func applyTextEdit(_ edit: StickyTextEdit) {
@@ -376,9 +529,21 @@ struct StickyColorPalette: Equatable {
             case "n":
                 onCreateNew?()
                 return true
+            case "=", "+":
+                onAdjustFontSize?(1)
+                return true
+            case "-":
+                onAdjustFontSize?(-1)
+                return true
+            case "0":
+                onResetFontSize?()
+                return true
             default:
                 break
             }
+        } else if mods == [.command, .shift], key == "+" || key == "=" {
+            onAdjustFontSize?(1)
+            return true
         } else if mods == [.command, .shift], key == "x" {
             applyTextEdit(StickyMarkdown.toggleInlineMarker("~~", in: string, selection: selectedRange()))
             return true
@@ -471,11 +636,14 @@ struct StickyColorPalette: Equatable {
     let onRequestEditFocus: () -> Void
     let onCreateNew: () -> Void
     let onDismiss: () -> Void
+    let onAdjustFontSize: (Double) -> Void
+    let onResetFontSize: () -> Void
     let onFocusConsumed: (UUID) -> Void
 
     final class Coordinator: NSObject {
         var noteID: UUID
         var lastFocusToken: UUID?
+        let layoutDelegate = StickyLayoutManagerDelegate()
 
         init(noteID: UUID) {
             self.noteID = noteID
@@ -515,6 +683,7 @@ struct StickyColorPalette: Equatable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
         textView.setAccessibilityIdentifier("sticky-editor-\(noteID.uuidString)")
+        textView.layoutManager?.delegate = context.coordinator.layoutDelegate
 
         scrollView.documentView = textView
         configure(textView, context: context, isInitial: true)
@@ -533,6 +702,8 @@ struct StickyColorPalette: Equatable {
         textView.onRequestEditFocus = onRequestEditFocus
         textView.onCreateNew = onCreateNew
         textView.onDismiss = onDismiss
+        textView.onAdjustFontSize = onAdjustFontSize
+        textView.onResetFontSize = onResetFontSize
 
         let textReplaced: Bool
         if isInitial || context.coordinator.noteID != noteID {

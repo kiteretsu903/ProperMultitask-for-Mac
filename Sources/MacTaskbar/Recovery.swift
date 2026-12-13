@@ -104,7 +104,24 @@ final class Settings {
     }
     var stickiesCardSize: StickyCardSize {
         get { defaults.string(forKey: "stickiesCardSize").flatMap(StickyCardSize.init(rawValue:)) ?? .standard }
-        set { defaults.set(newValue.rawValue, forKey: "stickiesCardSize"); changed?() }
+        set {
+            if newValue != stickiesCardSize {
+                defaults.removeObject(forKey: "stickiesCardHeight")
+            }
+            defaults.set(newValue.rawValue, forKey: "stickiesCardSize")
+            changed?()
+        }
+    }
+    var stickiesCardHeight: Double? {
+        get { StickyStripLayout.normalizedCustomCardHeight(defaults.object(forKey: "stickiesCardHeight") as? Double) }
+        set {
+            if let normalized = StickyStripLayout.normalizedCustomCardHeight(newValue) {
+                defaults.set(normalized, forKey: "stickiesCardHeight")
+            } else {
+                defaults.removeObject(forKey: "stickiesCardHeight")
+            }
+            changed?()
+        }
     }
     var showAppsLabel: Bool {
         get { defaults.object(forKey:"showAppsLabel") as? Bool ?? true }

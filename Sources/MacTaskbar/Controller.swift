@@ -201,6 +201,9 @@ import TaskbarCore
         stickies.onOpenSettings = { [weak self] in
             self?.showSettings(page: .stickies)
         }
+        stickies.onCardHeightChanged = { [weak self] height in
+            self?.settings.stickiesCardHeight = height
+        }
         stickies.start()
         shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
@@ -231,7 +234,8 @@ import TaskbarCore
             self.refreshSetupAlerts()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
             if !self.settings.stickiesEnabled { self.stickies.hide(animated: false) }
-            self.stickies.applyStyle(self.settings.style, cardSize: self.settings.stickiesCardSize)
+            self.stickies.applyStyle(self.settings.style, cardSize: self.settings.stickiesCardSize,
+                                     customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
             self.updateFullscreenReveal(renderChanges: false)
@@ -990,6 +994,7 @@ import TaskbarCore
             self.preview.hide()
             self.stickies.scheduleHover(anchor: self.screenRect(p.stickiesButton), screen: current.screen,
                                         style: self.settings.style, cardSize: self.settings.stickiesCardSize,
+                                        customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) },
                                         showDelay: self.settings.previewShowDelay / 1000)
         }
         p.stickiesButton.leave = { [weak self] in
@@ -1011,7 +1016,8 @@ import TaskbarCore
             self.cancelPreviewHover()
             self.preview.hide(animated: false)
             self.stickies.toggle(at: self.screenRect(p.stickiesButton), on: current.screen,
-                                 style: self.settings.style, cardSize: self.settings.stickiesCardSize)
+                                 style: self.settings.style, cardSize: self.settings.stickiesCardSize,
+                                 customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
         }
         return p
     }
@@ -2220,7 +2226,9 @@ import TaskbarCore
         var menu = AppMenu()
         menu.command("New Sticky", enabled: stickies.loadError == nil) { [weak self] in
             guard let self else { return }
-            self.stickies.openLockedAndCreate(at: anchor, on: screen, style: self.settings.style, cardSize: self.settings.stickiesCardSize)
+            self.stickies.openLockedAndCreate(at: anchor, on: screen, style: self.settings.style,
+                                              cardSize: self.settings.stickiesCardSize,
+                                              customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
         }
         menu.divider()
         menu.command("Import…") { [weak self] in

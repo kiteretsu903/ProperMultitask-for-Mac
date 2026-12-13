@@ -11,13 +11,18 @@ final class StickyNotesTests: XCTestCase {
         let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
 
         let doc = StickyNotesDocument(notes: [
-            StickyNote(id: id1, content: "# First\nBody", color: .yellow, createdAt: baseDate, updatedAt: baseDate),
+            StickyNote(id: id1, content: "# First\nBody", color: .yellow, fontSize: 15, createdAt: baseDate, updatedAt: baseDate),
             StickyNote(id: id2, content: "Second", color: .cyan, createdAt: baseDate, updatedAt: baseDate),
         ])
 
         let encoded = try doc.encode()
         let decoded = try StickyNotesDocument.decode(encoded)
         XCTAssertEqual(decoded, doc)
+        XCTAssertEqual(decoded.notes[0].resolvedFontSize(defaultSize: 13), 15)
+        XCTAssertEqual(decoded.notes[1].resolvedFontSize(defaultSize: 13), 13)
+
+        let badFontSize = StickyNotesDocument(notes: [StickyNote(content: "Bad", fontSize: 4)])
+        XCTAssertThrowsError(try badFontSize.validate())
 
         let badVersion = Data(#"{"version":99,"notes":[]}"#.utf8)
         XCTAssertThrowsError(try StickyNotesDocument.decode(badVersion))
@@ -46,7 +51,7 @@ final class StickyNotesTests: XCTestCase {
     }
 
     func testDerivedTitleStripsMarkdownAndFallsBackWhenBlank() {
-        XCTAssertEqual(StickyNote(content: "\n  # **Project Plan** [link](https://example.com)\nmore").derivedTitle, "Project Plan link")
+        XCTAssertEqual(StickyNote(content: "\n  # **Project Plan** _draft_ [link](https://example.com)\nmore").derivedTitle, "Project Plan draft link")
         XCTAssertEqual(StickyNote(content: "- [x] Ship stickies").derivedTitle, "Ship stickies")
         XCTAssertEqual(StickyNote(content: "12. Ordered item").derivedTitle, "Ordered item")
         XCTAssertEqual(StickyNote(content: "   \n\t  ").derivedTitle, "New Sticky")
@@ -55,13 +60,17 @@ final class StickyNotesTests: XCTestCase {
     }
 
     func testMarkdownParsingAndUtf16RangesWithCJKAndEmoji() {
-        let text = "# 标题 🚀\n**粗体** *斜体* ~~删除~~ `code`\n- [ ] 待办 [官网](https://example.com) https://swift.org"
+        let text = "# 标题 🚀\n**粗体** *斜体* _下划线斜体_ foo_bar_baz F*** ~~删除~~ `code`\n> 引用\n>\n- [ ] 待办 [官网](https://example.com) https://swift.org"
         let runs = StickyMarkdown.parse(text)
         let ns = text as NSString
 
         XCTAssertTrue(runs.contains { if case .heading(1) = $0.kind { return true }; return false })
         XCTAssertTrue(runs.contains { $0.kind == .bold && ns.substring(with: $0.range) == "粗体" })
         XCTAssertTrue(runs.contains { $0.kind == .italic && ns.substring(with: $0.range) == "斜体" })
+        XCTAssertTrue(runs.contains { $0.kind == .italic && ns.substring(with: $0.range) == "下划线斜体" })
+        XCTAssertFalse(runs.contains { $0.kind == .italic && ns.substring(with: $0.range) == "bar" })
+        XCTAssertFalse(runs.contains { ($0.kind == .bold || $0.kind == .italic) && ns.substring(with: $0.range).contains("F") })
+        XCTAssertEqual(runs.filter { $0.kind == .blockquote }.count, 2)
         XCTAssertTrue(runs.contains { $0.kind == .strikethrough && ns.substring(with: $0.range) == "删除" })
         XCTAssertTrue(runs.contains { $0.kind == .inlineCode && ns.substring(with: $0.range) == "code" })
         XCTAssertTrue(runs.contains {
@@ -78,6 +87,23 @@ final class StickyNotesTests: XCTestCase {
             if case let .link(url) = $0.kind { return url.absoluteString == "https://swift.org" }
             return false
         })
+
+        let twoLine = "**bold**\n_italic_"
+        let twoLineRuns = StickyMarkdown.parse(twoLine)
+        let twoLineNS = twoLine as NSString
+        XCTAssertTrue(twoLineRuns.contains { $0.kind == .italic && twoLineNS.substring(with: $0.range) == "italic" })
+        XCTAssertEqual(twoLineRuns.filter { $0.kind == .syntaxMarker }.count, 4)
+
+        let snakeURLText = "file_name https://example.com/path_"
+        let snakeURLRuns = StickyMarkdown.parse(snakeURLText)
+        XCTAssertTrue(snakeURLRuns.contains {
+            if case let .link(url) = $0.kind { return url.absoluteString == "https://example.com/path_" }
+            return false
+        })
+
+        let listRuns = StickyMarkdown.parse("- Bullet\n1. First")
+        XCTAssertEqual(listRuns.filter { $0.kind == .listMarker }.count, 2)
+        XCTAssertEqual(listRuns.filter { $0.kind == .syntaxMarker }.count, 0)
 
         let wrappedURLText = "**https://example.com/docs** and **see https://example.com/other**"
         let wrappedURLRuns = StickyMarkdown.parse(wrappedURLText)
@@ -108,6 +134,14 @@ final class StickyNotesTests: XCTestCase {
         XCTAssertEqual(unwrappedText, "hello world")
         XCTAssertEqual(unwrapped.selectedRange, NSRange(location: 6, length: 5))
 
+        let underscoreUnwrap = StickyMarkdown.toggleInlineMarker("*", in: "_note_", selection: NSRange(location: 1, length: 4))
+        let underscoreUnwrapped = ("_note_" as NSString).replacingCharacters(in: underscoreUnwrap.replacementRange, with: underscoreUnwrap.replacementText)
+        XCTAssertEqual(underscoreUnwrapped, "note")
+
+        let intrawordItalic = StickyMarkdown.toggleInlineMarker("*", in: "foo_bar_baz", selection: NSRange(location: 4, length: 3))
+        let intrawordResult = ("foo_bar_baz" as NSString).replacingCharacters(in: intrawordItalic.replacementRange, with: intrawordItalic.replacementText)
+        XCTAssertEqual(intrawordResult, "foo_*bar*_baz")
+
         let checkboxText = "- [ ] buy milk"
         let checkedEdit = StickyMarkdown.toggleCheckbox(atUTF16Index: 3, in: checkboxText)
         XCTAssertNotNil(checkedEdit)
@@ -125,21 +159,39 @@ final class StickyNotesTests: XCTestCase {
         XCTAssertNil(overflow)
     }
 
-    func testStripLayoutClampsToScreenAndDetectsScroll() {
+    func testStripLayoutWrapsRowsClampsHeightAndDetectsVerticalScroll() {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let visible = CGRect(x: 0, y: 36, width: 1000, height: 764)
         let anchor = CGRect(x: 10, y: 0, width: 32, height: 32)
 
         let empty = StickyStripLayout.plateFrame(noteCount: 0, cardSize: .standard, anchor: anchor, screenFrame: screen, visibleFrame: visible)
         XCTAssertGreaterThanOrEqual(empty.frame.minX, screen.minX + StickyStripLayout.screenMargin)
-        XCTAssertFalse(empty.layout.needsHorizontalScroll)
+        XCTAssertFalse(empty.layout.needsVerticalScroll)
 
-        let crowded = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: screen, visibleFrame: visible)
-        XCTAssertLessThanOrEqual(crowded.frame.maxX, screen.maxX - StickyStripLayout.screenMargin)
-        XCTAssertTrue(crowded.layout.needsHorizontalScroll)
+        // 1000pt width fits 3 standard cards + trailing '+' on row 2 (820pt <= 960pt).
+        let grid = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: screen, visibleFrame: visible)
+        XCTAssertLessThanOrEqual(grid.frame.maxX, screen.maxX - StickyStripLayout.screenMargin)
+        XCTAssertEqual(grid.layout.columns, 3)
+        XCTAssertEqual(grid.layout.rowCount, 2)
+        XCTAssertFalse(grid.layout.addButtonOnNewRow)
+        XCTAssertTrue(grid.layout.needsVerticalScroll)
+
+        // 810pt width fits 3 standard cards (764pt) but forces '+' onto a 3rd row.
+        let narrowScreen = CGRect(x: 0, y: 0, width: 810, height: 800)
+        let wrappedAdd = StickyStripLayout.plateFrame(noteCount: 6, cardSize: .standard, anchor: anchor, screenFrame: narrowScreen, visibleFrame: visible)
+        XCTAssertEqual(wrappedAdd.layout.columns, 3)
+        XCTAssertEqual(wrappedAdd.layout.rowCount, 3)
+        XCTAssertTrue(wrappedAdd.layout.addButtonOnNewRow)
+
+        let tallVisible = CGRect(x: 0, y: 36, width: 1000, height: 900)
+        let custom = StickyStripLayout.plateFrame(noteCount: 2, cardSize: .standard, customCardHeight: 900, anchor: anchor, screenFrame: screen, visibleFrame: tallVisible)
+        XCTAssertEqual(custom.layout.cardBodyHeight, StickyStripLayout.cardHeightRange.upperBound)
 
         let shortVisible = CGRect(x: 0, y: 36, width: 1000, height: 260)
         let clamped = StickyStripLayout.plateFrame(noteCount: 1, cardSize: .large, anchor: anchor, screenFrame: screen, visibleFrame: shortVisible)
         XCTAssertLessThan(clamped.layout.cardBodyHeight, StickyCardSize.large.cardHeight)
+
+        let infiniteLayout = StickyStripLayout(noteCount: 4, cardSize: .standard, availableWidth: .infinity, availableHeight: .infinity)
+        XCTAssertEqual(infiniteLayout.columns, 4)
     }
 }

@@ -53,19 +53,28 @@ public enum StickyCardSize: String, Codable, CaseIterable, Sendable {
 }
 
 public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
+    public static let fontSizeRange: ClosedRange<Double> = 10...24
+
     public let id: UUID
     public var content: String
     public var color: StickyColor
+    public var fontSize: Double?
     public var createdAt: Date
     public var updatedAt: Date
 
     public init(id: UUID = UUID(), content: String = "", color: StickyColor = .yellow,
-                createdAt: Date = Date(), updatedAt: Date = Date()) {
+                fontSize: Double? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id
         self.content = content
         self.color = color
+        self.fontSize = fontSize
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    public func resolvedFontSize(defaultSize: CGFloat) -> CGFloat {
+        guard let fontSize, fontSize.isFinite else { return defaultSize }
+        return CGFloat(min(Self.fontSizeRange.upperBound, max(Self.fontSizeRange.lowerBound, fontSize)))
     }
 
     public var isEmpty: Bool {
@@ -103,6 +112,10 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
             let range = NSRange(location: 0, length: (text as NSString).length)
             text = linkRegex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
         }
+        if let underscoreRegex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])"#) {
+            let range = NSRange(location: 0, length: (text as NSString).length)
+            text = underscoreRegex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
+        }
         for marker in ["**", "~~", "`", "*"] {
             text = text.replacingOccurrences(of: marker, with: "")
         }
@@ -139,6 +152,9 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
         for note in notes {
             guard seen.insert(note.id).inserted else {
                 throw StickyNotesDataError.invalid("Stickies file contains duplicate note IDs.")
+            }
+            if let fs = note.fontSize, (!fs.isFinite || !StickyNote.fontSizeRange.contains(fs)) {
+                throw StickyNotesDataError.invalid("Stickies file contains an invalid font size.")
             }
         }
     }
