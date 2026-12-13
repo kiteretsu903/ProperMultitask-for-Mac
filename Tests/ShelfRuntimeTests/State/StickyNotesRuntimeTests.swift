@@ -51,16 +51,16 @@ final class StickyNotesRuntimeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = Settings(suite: suite)
-        XCTAssertFalse(settings.stickiesEnabled)
+        XCTAssertTrue(settings.stickiesEnabled)
         XCTAssertEqual(settings.stickiesCardSize, .standard)
         XCTAssertNil(settings.stickiesCardHeight)
 
-        settings.stickiesEnabled = true
+        settings.stickiesEnabled = false
         settings.stickiesCardSize = .large
         settings.stickiesCardHeight = 999
 
         let reloaded = Settings(suite: suite)
-        XCTAssertTrue(reloaded.stickiesEnabled)
+        XCTAssertFalse(reloaded.stickiesEnabled)
         XCTAssertEqual(reloaded.stickiesCardSize, .large)
         XCTAssertEqual(reloaded.stickiesCardHeight, Double(StickyStripLayout.cardHeightRange.upperBound))
 

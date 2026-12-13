@@ -99,7 +99,7 @@ final class Settings {
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
     var stickiesEnabled: Bool {
-        get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? false }
+        get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }
     }
     var stickiesCardSize: StickyCardSize {
