@@ -387,7 +387,7 @@ final class BarPanel: NSPanel {
     }
 
     func contentAppearance() -> [ContentAppearance] {
-        ([shelfButton]+buttons).map {
+        ([shelfButton, stickiesButton] + buttons).map {
             ContentAppearance(id: $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
                 merged: $0.isMergedApp,compact: $0.compactContent,windowInactive: $0.windowInactive,hidden: $0.isHidden)
@@ -414,7 +414,9 @@ final class BarPanel: NSPanel {
     }
 
     private var layoutTrackedViews: [(id: String, view: NSView)] {
-        var tracked: [(id: String, view: NSView)] = ([shelfButton]+buttons).map { ($0.accessibilityIdentifier(),$0) }
+        var tracked: [(id: String, view: NSView)] = ([shelfButton] + (stickiesButton.isHidden ? [] : [stickiesButton]) + buttons).map {
+            ($0.accessibilityIdentifier(), $0)
+        }
         if !pinnedDivider.isHidden { tracked.append(("__pinned-divider",pinnedDivider)) }
         return tracked
     }
@@ -617,6 +619,7 @@ final class BarPanel: NSPanel {
     }
 
     let shelfButton = TaskButton()
+    let stickiesButton = TaskButton()
     let pinnedDivider = TaskbarPinnedDivider()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
@@ -664,6 +667,14 @@ final class BarPanel: NSPanel {
         shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
+        stickiesButton.icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Stickies")
+        stickiesButton.isLaunchpadGrid = true
+        stickiesButton.setAccessibilityLabel("Stickies")
+        stickiesButton.setAccessibilityIdentifier("taskbar-stickies")
+        stickiesButton.toolTip = "Stickies"
+        stickiesButton.roundedSquare = true
+        stickiesButton.isHidden = true
+        background.controls.addSubview(stickiesButton)
         pinnedDivider.isHidden = true
         background.controls.addSubview(pinnedDivider)
     }
@@ -832,21 +843,21 @@ final class BarPanel: NSPanel {
     func resetDesktopInteraction() {
         background.suspendPointerLight(animated: false)
         background.clearReorderMarker()
-        for button in buttons + [shelfButton] {
+        for button in buttons + [shelfButton, stickiesButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false)
         }
     }
     private func cancelLayoutMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
-        ([shelfButton,pinnedDivider]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
+        ([shelfButton, stickiesButton, pinnedDivider]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
     }
     private func stopMotion() {
         cancelLayoutMotion()
         cancelSlide()
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [shelfButton]).contains { b in
+        (buttons + [shelfButton, stickiesButton]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }

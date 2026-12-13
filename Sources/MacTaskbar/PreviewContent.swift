@@ -254,7 +254,7 @@ struct PreviewCardGeometry {
     }
 }
 
-@MainActor private struct PreviewPlate: View {
+@MainActor struct PreviewPlate: View {
     let style: TaskbarStyle
     let radius: CGFloat
     var interactive = false

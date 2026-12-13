@@ -4,7 +4,7 @@ import ApplicationServices
 import TaskbarCore
 
 enum SettingsPage: String, CaseIterable {
-    case general, taskbar, windows, previews, launchpad, exclusions
+    case general, taskbar, windows, previews, launchpad, stickies, exclusions
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return "Windows"
         case .previews: return "Previews"
         case .launchpad: return "App Panel"
+        case .stickies: return "Stickies"
         case .exclusions: return "Exclusions"
         }
     }
@@ -24,6 +25,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return "macwindow.on.rectangle"
         case .previews: return "rectangle.on.rectangle"
         case .launchpad: return "square.grid.3x3"
+        case .stickies: return "note.text"
         case .exclusions: return "eye.slash"
         }
     }
@@ -35,6 +37,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return Color(nsColor: .systemTeal)
         case .previews: return Color(nsColor: .systemOrange)
         case .launchpad: return Color(nsColor: .systemPurple)
+        case .stickies: return Color(nsColor: .systemYellow)
         case .exclusions: return Color(nsColor: .systemRed)
         }
     }

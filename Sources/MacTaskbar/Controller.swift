@@ -9,6 +9,7 @@ import TaskbarCore
     let rectangle: RectangleCompatibility
     let stateDirectory: URL
     let preview = PreviewController()
+    let stickies: StickiesController
     enum FocusFeedback: Equatable {
         case focused(WindowIdentity)
         case minimized(WindowIdentity)
@@ -128,6 +129,7 @@ import TaskbarCore
         self.shelfProof = shelfProof
         shelf = ShelfPortal(directory: stateDirectory,proof: shelfProof,
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
+        stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
         snapshots.stageManagerProtection = settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
@@ -181,9 +183,25 @@ import TaskbarCore
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
-            if presence.occupiesTaskbar { self.cancelPreviewHover(); self.preview.hide() }
+            if presence.occupiesTaskbar { self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false) }
             self.updateFullscreenReveal(renderChanges: false); self.render()
         }
+        stickies.onWillPresent = { [weak self] in
+            self?.cancelPreviewHover()
+            self?.preview.hide()
+            if self?.shelf.occupied == true { self?.shelf.dismiss(.escape) }
+        }
+        stickies.onPresentationChanged = { [weak self] in
+            self?.updateFullscreenReveal(renderChanges: false)
+            self?.render()
+        }
+        stickies.onDataChanged = { [weak self] in
+            self?.settingsWindow?.updateStatus()
+        }
+        stickies.onOpenSettings = { [weak self] in
+            self?.showSettings(page: .stickies)
+        }
+        stickies.start()
         shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
         workArea.configure(enabled: settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
@@ -212,6 +230,8 @@ import TaskbarCore
             self.rectangle.refresh(self)
             self.refreshSetupAlerts()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
+            if !self.settings.stickiesEnabled { self.stickies.hide(animated: false) }
+            self.stickies.applyStyle(self.settings.style, cardSize: self.settings.stickiesCardSize)
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
             self.updateFullscreenReveal(renderChanges: false)
@@ -223,7 +243,7 @@ import TaskbarCore
                     + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
                 for bar in bars {
                     bar.background.configure(self.settings.style)
-                    (bar.buttons + [bar.shelfButton]).forEach { $0.applyStyle(self.settings.style) }
+                    (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.style) }
                 }
             } else { self.preview.hide() }
             self.render(); self.writeStatus()
@@ -297,7 +317,7 @@ import TaskbarCore
                              (NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.sessionDidBecomeActiveNotification)] {
             tokens.append(workspace.addObserver(forName:sleep,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.preview.hide(animated:false); self?.suspendOpeningInputs(sleep)
+                    self?.preview.hide(animated:false); self?.stickies.hide(animated:false); self?.suspendOpeningInputs(sleep)
                 }
             })
             tokens.append(workspace.addObserver(forName:wake,object:nil,queue:.main) { [weak self] _ in
@@ -378,7 +398,7 @@ import TaskbarCore
         let start = ProcessInfo.processInfo.systemUptime
         spaceRevision &+= 1
         workArea.cancel()
-        cancelPreviewHover(); preview.hide()
+        cancelPreviewHover(); preview.hide(); stickies.hide(animated: false)
         let latest = readActiveSpaces()
         let queried = ProcessInfo.processInfo.systemUptime
         // An unavailable display query must not turn a retained inventory into
@@ -505,6 +525,7 @@ import TaskbarCore
         desktopPanelCache.cancelPreparation()
         widthUpdate?.cancel(); widthUpdate = nil
         preview.hide(animated:false)
+        stickies.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
@@ -958,7 +979,39 @@ import TaskbarCore
         p.shelfButton.clicked = { [weak self,weak p] in
             guard let self, let p,
                   let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
+            self.stickies.hide(animated: false)
             self.shelf.toggle(at: self.screenRect(p.shelfButton),on: current.screen,style: self.settings.style)
+        }
+        p.stickiesButton.enter = { [weak self, weak p] in
+            guard let self, let p, self.settings.stickiesEnabled, !self.shelf.occupied,
+                  !self.trackingMenu, self.reorderDisplayID == nil,
+                  let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
+            self.cancelPreviewHover()
+            self.preview.hide()
+            self.stickies.scheduleHover(anchor: self.screenRect(p.stickiesButton), screen: current.screen,
+                                        style: self.settings.style, cardSize: self.settings.stickiesCardSize,
+                                        showDelay: self.settings.previewShowDelay / 1000)
+        }
+        p.stickiesButton.leave = { [weak self] in
+            self?.stickies.cancelHoverSchedule()
+            self?.stickies.pointerEvent(nil, at: NSEvent.mouseLocation, overButton: false,
+                                        trackingMenu: self?.trackingMenu ?? false,
+                                        hideDelay: (self?.settings.previewHideDelay ?? 100) / 1000)
+        }
+        p.stickiesButton.context = { [weak self, weak p] in
+            guard let self, let p,
+                  let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return AppMenu() }
+            self.cancelPreviewHover()
+            self.preview.hide(animated: false)
+            return self.stickiesContextMenu(anchor: self.screenRect(p.stickiesButton), on: current.screen)
+        }
+        p.stickiesButton.clicked = { [weak self, weak p] in
+            guard let self, let p, self.settings.stickiesEnabled,
+                  let current = self.displays.first(where: { $0.geometry.id == p.displayID && $0.uuid == p.displayUUID }) else { return }
+            self.cancelPreviewHover()
+            self.preview.hide(animated: false)
+            self.stickies.toggle(at: self.screenRect(p.stickiesButton), on: current.screen,
+                                 style: self.settings.style, cardSize: self.settings.stickiesCardSize)
         }
         return p
     }
@@ -970,6 +1023,7 @@ import TaskbarCore
         displays = latest // Refresh NSScreen references even when only visibleFrame changed.
         if geometryChanged {
             preview.hide()
+            stickies.hide()
             rebuildPanels()
         }
         if let id = shelf.displayID, let display = latest.first(where: { $0.geometry.id == id }) {
@@ -1101,6 +1155,7 @@ import TaskbarCore
         if !preparing && shouldHideBar(on: display.geometry.id) {
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
             preview.hide(on: display.geometry.id)
+            stickies.hide(on: display.geometry.id)
             panel.setPresented(false,fadeOut: enteringFullscreen); return
         }
         panel.background.configure(style)
@@ -1119,7 +1174,14 @@ import TaskbarCore
         panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: shelfWidth,height: buttonHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
         let shelfSpace = shelfWidth+gap
-        var x = metrics.leadingInset+shelfSpace
+        let stickiesEnabled = settings.stickiesEnabled
+        panel.stickiesButton.isHidden = !stickiesEnabled
+        panel.stickiesButton.text = ""
+        panel.stickiesButton.roundedSquare = true
+        panel.stickiesButton.frame = NSRect(x: metrics.leadingInset + shelfSpace, y: buttonY, width: buttonHeight, height: buttonHeight)
+        panel.stickiesButton.selected = stickiesEnabled && !preparing && stickies.isLockedOpen && stickies.displayID == display.geometry.id
+        let leadingSpace = shelfSpace + (stickiesEnabled ? buttonHeight + gap : 0)
+        var x = metrics.leadingInset + leadingSpace
         let pinnedIDs = settings.pinnedTaskbarApps
         let pinnedSet = Set(pinnedIDs)
         let currentByApp = Dictionary(grouping: allCurrent,by: \.bundleID)
@@ -1304,7 +1366,7 @@ import TaskbarCore
         }
         if !layout.overflow.isEmpty {
             let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
-            let overflowX = min(x, max(metrics.leadingInset + shelfSpace, barRight - overflowWidth))
+            let overflowX = min(x, max(metrics.leadingInset + leadingSpace, barRight - overflowWidth))
             b.frame = NSRect(x: overflowX,y: buttonY,width: overflowWidth,height: buttonHeight)
             b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
             b.text = ""; b.count = 1; b.notificationBadge = nil; b.isMergedApp = false; b.compactContent = true; b.roundedSquare = true
@@ -1328,12 +1390,12 @@ import TaskbarCore
             let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
-            b.frame = NSRect(x: metrics.leadingInset+shelfSpace,y: buttonY,
-                width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.horizontalInsets-shelfSpace)),height: buttonHeight)
+            b.frame = NSRect(x: metrics.leadingInset+leadingSpace,y: buttonY,
+                width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.horizontalInsets-leadingSpace)),height: buttonHeight)
             b.clicked = { [weak self] in self?.showSettings() }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
-        let aligned = [panel.shelfButton] + panel.buttons
+        let aligned = [panel.shelfButton] + (stickiesEnabled ? [panel.stickiesButton] : []) + panel.buttons
         if let first = aligned.first, let last = aligned.last {
             let contentWidth = last.frame.maxX-first.frame.minX
             let trailing = metrics.trailingInset
@@ -1343,9 +1405,14 @@ import TaskbarCore
             for button in aligned { button.frame.origin.x += offset }
             if !panel.pinnedDivider.isHidden { panel.pinnedDivider.frame.origin.x += offset }
         }
-        if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
+        if !preparing {
+            shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id)
+            if stickiesEnabled {
+                stickies.updateAnchor(screenRect(panel.stickiesButton), on: display.geometry.id)
+            }
+        }
         let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
-        (panel.buttons + [panel.shelfButton]).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
+        (panel.buttons + [panel.shelfButton] + (stickiesEnabled ? [panel.stickiesButton] : [])).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
         // Custom fullscreen lives in an ordinary desktop. Its own panel can be
@@ -1379,16 +1446,24 @@ import TaskbarCore
     }
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }
+        if stickies.isVisible && stickies.displayID == display { return false }
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
         let point = NSEvent.mouseLocation
+        let overStickiesButton = settings.stickiesEnabled && panels.values.contains { panel in
+            panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
+                !panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)
+        }
+        stickies.pointerEvent(event, at: point, overButton: overStickiesButton,
+                              trackingMenu: trackingMenu, hideDelay: settings.previewHideDelay / 1000)
         preview.pointerEvent(event,at:point)
         fileDragProbe.observe(event:event,pressed:NSEvent.pressedMouseButtons != 0,internalDrag:reorderDisplayID != nil)
         updatePreviewHoverSuppression(at: point)
         if workArea.pointerChanged(down: NSEvent.pressedMouseButtons != 0) { scheduleRefresh() }
         updateFullscreenReveal()
         preview.updateMousePassthrough(at: point)
+        stickies.updateMousePassthrough(at: point)
         preview.reconcileFullSizeHover()
         updateMousePassthrough()
         reconcilePreviewHover()
@@ -1426,7 +1501,9 @@ import TaskbarCore
             let barFrame = NSRect(x: frame.minX,y: frame.minY,width: frame.width,height: settings.style.metrics.barHeight)
             var state = fullscreenReveal[id] ?? FullscreenReveal()
             let previous = state.revealed
-            let interacting = (shelf.occupied && shelf.displayID == id) || barFrame.contains(point) || preview.containsInteraction(at: point,on: id) ||
+            let interacting = (shelf.occupied && shelf.displayID == id) || (stickies.isVisible && stickies.displayID == id) ||
+                barFrame.contains(point) || preview.containsInteraction(at: point,on: id) ||
+                stickies.containsInteraction(at: point, on: id) ||
                 (state.revealed && (trackingMenu || NSEvent.pressedMouseButtons != 0))
             state.update(autoHide: hidden.contains(id),atEdge: atEdge,interacting: interacting,
                          keepVisibleOnActivation: settings.autoHideTaskbar && !fullscreenHiddenDisplays.contains(id),
@@ -1448,7 +1525,7 @@ import TaskbarCore
             return
         }
         let pressed = NSEvent.pressedMouseButtons != 0
-        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton] }
+        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton, $0.stickiesButton] }
         if !pressed { controls.forEach { $0.endFileDrag() } }
         if pressed {
             guard !controls.contains(where: { $0.isHighlighted }),
@@ -1501,7 +1578,8 @@ import TaskbarCore
         // that lets the pointer travel from a capsule into its preview.
         let overLauncher = panels.values.contains { panel in
             panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
-                !panel.shelfButton.isHidden && screenRect(panel.shelfButton).contains(point)
+                ((!panel.shelfButton.isHidden && screenRect(panel.shelfButton).contains(point)) ||
+                 (!panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)))
         }
         guard overLauncher else { return false }
         if previewHoverButton != nil || hover != nil || previewWarmup != nil || preview.isPreparing || preview.panel != nil {
@@ -1513,8 +1591,16 @@ import TaskbarCore
     }
     func reconcilePreviewHover() {
         let point = NSEvent.mouseLocation
-        guard settings.previews, !shelf.occupied, !trackingMenu, reorderDisplayID == nil,
+        guard !shelf.occupied, !stickies.isLockedOpen, !trackingMenu, reorderDisplayID == nil,
               NSEvent.pressedMouseButtons == 0 else { return }
+        if settings.stickiesEnabled, let stickiesButton = panels.values.lazy
+            .filter({ $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending })
+            .map(\.stickiesButton)
+            .first(where: { $0.window != nil && !$0.isHidden && screenRect($0).contains(point) }) {
+            if !stickies.isVisible { stickiesButton.enter?() }
+            return
+        }
+        guard settings.previews else { return }
         if dismissPreviewOverAppPanel(at: point) { return }
         // When transparent preview padding changes mouse passthrough, an enter
         // may be missed. The existing mouse monitor can recover the actual target.
@@ -1526,9 +1612,10 @@ import TaskbarCore
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = NSEvent.mouseLocation
-        guard !shelf.occupied, !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
+        guard !shelf.occupied, !stickies.isLockedOpen, !trackingMenu, settings.previews, NSEvent.pressedMouseButtons == 0,
               screenRect(button).contains(point),
               !isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
+        if stickies.mode == .hover { stickies.hide() }
         let identities = windows.map(\.identity)
         guard previewHoverButton !== button || hoverDisplayID != display.geometry.id || previewHoverWindows != identities else { return }
         cancelPreviewHover()
@@ -1559,7 +1646,8 @@ import TaskbarCore
             suppressedPreviewCapsule = nil
         }
 
-        guard !shelf.occupied else { return }
+        guard !shelf.occupied, !stickies.isLockedOpen else { return }
+        if stickies.isVisible { stickies.hide(animated: false) }
         guard !shouldHideBar(on: display.geometry.id) else { return }
         let hoverRevision = previewHoverRevision
         preview.fullSizeHover = { [weak self] card,target,entered in
@@ -1820,10 +1908,14 @@ import TaskbarCore
         if let feedbackRevision { completeFocusFeedback(revision: feedbackRevision,succeeded: ok) }
         return ok
     }
+    func flushStickiesForTermination() async -> String? {
+        await stickies.flushForTermination()
+    }
     func flushPendingStateWrites() async {
         // Persist the latest order after any older queued snapshots before exiting.
         orderWriter.submit(windowOrder)
         await orderWriter.flush()
+        await stickies.flush()
         await rectangle.drain()
     }
     func writeStatus() {
@@ -2124,6 +2216,25 @@ import TaskbarCore
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
     }
+    private func stickiesContextMenu(anchor: NSRect, on screen: NSScreen) -> AppMenu {
+        var menu = AppMenu()
+        menu.command("New Sticky", enabled: stickies.loadError == nil) { [weak self] in
+            guard let self else { return }
+            self.stickies.openLockedAndCreate(at: anchor, on: screen, style: self.settings.style, cardSize: self.settings.stickiesCardSize)
+        }
+        menu.divider()
+        menu.command("Import…") { [weak self] in
+            self?.stickies.importStickies(from: self?.settingsWindow?.window)
+        }
+        menu.command("Export…", enabled: stickies.loadError == nil) { [weak self] in
+            self?.stickies.exportStickies(from: self?.settingsWindow?.window)
+        }
+        menu.divider()
+        menu.command("Stickies Settings…") { [weak self] in
+            self?.showSettings(page: .stickies)
+        }
+        return menu
+    }
     func pinnedClosedContextMenu(_ bundleID: String) -> AppMenu {
         var menu = AppMenu()
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
@@ -2292,6 +2403,7 @@ import TaskbarCore
     }
     func showSettings(page: SettingsPage? = nil) {
         cancelPreviewHover(); preview.hide(animated:false)
+        stickies.hide(animated:false)
         shelf.dismiss(.settings)
         if settingsWindow == nil { settingsWindow = SettingsWindow(controller: self) }
         settingsWindow?.show(page:page)

@@ -196,6 +196,10 @@ struct ShelfCategoryManagerData {
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String { controller.notice }
+    var stickiesCount: Int { controller.stickies.noteCount }
+    var stickiesLoadError: String? { controller.stickies.loadError }
+    var stickiesSaveError: String? { controller.stickies.saveError }
+    var stickiesStatusMessage: String { controller.stickies.statusMessage }
 
     func refresh() {
         let s = settings
@@ -232,6 +236,7 @@ struct ShelfCategoryManagerData {
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)",
+            "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
         ]
         let next = values.joined(separator: "\n")
         guard next != fingerprint else { return }
@@ -293,6 +298,7 @@ struct ShelfCategoryManagerData {
             case .windows: windows
             case .previews: previews
             case .launchpad: launchpad
+            case .stickies: stickies
             case .exclusions: ExclusionsTabSections(model: model)
             }
         }
@@ -968,6 +974,71 @@ struct ShelfCategoryManagerData {
                     Button("Reset Size & Grid") { model.resetGrid() }
                         .accessibilityIdentifier("shelf-reset-grid")
                 }
+            }
+        }
+    }
+
+    private var stickies: some View {
+        Group {
+            Section {
+                toggle("Enable Stickies", \Settings.stickiesEnabled, id: "stickies-enabled")
+                note("Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.")
+            } header: {
+                sectionTitle("Stickies")
+            }
+
+            Section {
+                Picker("Card size", selection: model.binding(\Settings.stickiesCardSize)) {
+                    ForEach(StickyCardSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("stickies-card-size")
+            } header: {
+                sectionTitle("Appearance")
+            }
+
+            Section {
+                LabeledContent("Saved stickies", value: "\(model.stickiesCount)")
+                    .accessibilityIdentifier("stickies-count")
+
+                if let loadError = model.stickiesLoadError {
+                    note(loadError)
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("stickies-load-error")
+                    Button("Retry Loading Stickies") {
+                        Task {
+                            await model.controller.stickies.retryLoad()
+                            model.refresh()
+                        }
+                    }
+                    .accessibilityIdentifier("stickies-retry-load")
+                } else if let saveError = model.stickiesSaveError {
+                    note(saveError)
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("stickies-save-error")
+                    Button("Retry Saving Stickies") {
+                        Task {
+                            await model.controller.stickies.retrySave()
+                            model.refresh()
+                        }
+                    }
+                    .accessibilityIdentifier("stickies-retry-save")
+                }
+
+                HStack(spacing: 10) {
+                    Button("Import…") { model.controller.stickies.importStickies(from: model.owner?.window) }
+                        .accessibilityIdentifier("stickies-import")
+                    Button("Export…") { model.controller.stickies.exportStickies(from: model.owner?.window) }
+                        .disabled(model.stickiesLoadError != nil)
+                        .accessibilityIdentifier("stickies-export")
+                }
+
+                if !model.stickiesStatusMessage.isEmpty {
+                    note(model.stickiesStatusMessage)
+                        .accessibilityIdentifier("stickies-status-message")
+                }
+            } header: {
+                sectionTitle("Data")
             }
         }
     }

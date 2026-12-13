@@ -98,6 +98,14 @@ final class Settings {
         set { defaults.set(newValue,forKey: "overlayOpacity"); changed?() }
     }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
+    var stickiesEnabled: Bool {
+        get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }
+    }
+    var stickiesCardSize: StickyCardSize {
+        get { defaults.string(forKey: "stickiesCardSize").flatMap(StickyCardSize.init(rawValue:)) ?? .standard }
+        set { defaults.set(newValue.rawValue, forKey: "stickiesCardSize"); changed?() }
+    }
     var showAppsLabel: Bool {
         get { defaults.object(forKey:"showAppsLabel") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"showAppsLabel"); changed?() }

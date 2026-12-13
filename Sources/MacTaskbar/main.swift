@@ -77,6 +77,16 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
                 controller.resumeOpeningInputs()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
+            if let stickiesError = await controller.flushStickiesForTermination() {
+                let choice = await AppDialogController.run(AppDialog(title: "Stickies could not be saved",
+                    message: stickiesError,
+                    actions: [.init(id: 0, title: "Keep App Open"), .init(id: 1, title: "Quit Without Saving", destructive: true)]))
+                if choice != .action(1) {
+                    terminating = false; controller.shelf.start()
+                    controller.resumeOpeningInputs()
+                    NSApp.reply(toApplicationShouldTerminate: false); return
+                }
+            }
             controller.workArea.stop()
             controller.stopInventoryRefresh()
             await controller.flushPendingStateWrites()

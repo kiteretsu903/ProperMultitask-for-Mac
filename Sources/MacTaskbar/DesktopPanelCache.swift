@@ -15,6 +15,7 @@ struct DesktopPanelContent: Equatable {
     let widthMode: TaskbarWidthMode
     let stableWidths: Bool
     let showAppsLabel: Bool
+    let stickiesEnabled: Bool
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
@@ -163,6 +164,7 @@ extension TaskbarController {
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
                     widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,showAppsLabel:settings.showAppsLabel,
+                    stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,
                     badges: settings.taskbarNotificationBadges ? Dictionary(uniqueKeysWithValues:Set(current.map(\.bundleID) + settings.pinnedTaskbarApps).compactMap { id in badgeReader.badges[id].map { (id,$0) } }) : [:],
