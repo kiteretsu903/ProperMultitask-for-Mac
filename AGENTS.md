@@ -22,7 +22,7 @@ Mac Taskbar has never been publicly released. Do not add or retain compatibility
 
 - Use Core Animation first for animation work; validate layer effects and keep content geometry fixed during playback.
 - Keep tests as lean, broad regressions through the production setup without restating constants/styling or adding test-only accessors to `Sources/`. Compiling, mirroring implementation, or preserving test count is not a reason to keep a test; retire superseded tests when behavior changes.
-- For substantive product-code changes (WindowServer/Spaces/AX, persistence, Shelf gesture/motion, or multi-file refactors), run an independent fresh-context diff review (`codex-reviewer`, model `gpt-6-astra`, reasoning effort `xhigh`) and fix what it finds. Report what you ran and what you skipped.
+- For substantive product-code changes (WindowServer/Spaces/AX, persistence, Shelf gesture/motion, or multi-file refactors), run an independent fresh-context diff review (`codex-reviewer`, model `gpt-6.3-astra`, reasoning effort `xhigh`) and fix what it finds. Report what you ran and what you skipped.
 
 ## Documentation discipline
 
