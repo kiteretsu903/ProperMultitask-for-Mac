@@ -11,10 +11,13 @@ enum PointerLight {
         style.pointerLight && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     }
 
-    static func bakeInnerRim(outlines: [CGPath], lineWidth: CGFloat, scale: CGFloat, alpha: CGFloat) -> BakedEdges? {
-        guard !outlines.isEmpty, lineWidth > 0, scale > 0, alpha > 0 else { return nil }
+    static func bakeInnerRim(outlines: [CGPath], overlayOutlines: [CGPath] = [], lineWidth: CGFloat, scale: CGFloat, alpha: CGFloat) -> BakedEdges? {
+        guard !outlines.isEmpty || !overlayOutlines.isEmpty, lineWidth > 0, scale > 0, alpha > 0 else { return nil }
         var union = CGRect.null
         for outline in outlines where !outline.isEmpty {
+            union = union.union(outline.boundingBoxOfPath)
+        }
+        for outline in overlayOutlines where !outline.isEmpty {
             union = union.union(outline.boundingBoxOfPath)
         }
         guard !union.isNull, !union.isEmpty else { return nil }
@@ -43,6 +46,26 @@ enum PointerLight {
             context.addPath(outline)
             context.strokePath()
             context.restoreGState()
+        }
+        if !overlayOutlines.isEmpty {
+            context.saveGState()
+            context.setBlendMode(.clear)
+            for outline in overlayOutlines where !outline.isEmpty {
+                context.addPath(outline)
+                context.fillPath()
+            }
+            context.restoreGState()
+
+            context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha))
+            context.setLineWidth(lineWidth * 2)
+            for outline in overlayOutlines where !outline.isEmpty {
+                context.saveGState()
+                context.addPath(outline)
+                context.clip()
+                context.addPath(outline)
+                context.strokePath()
+                context.restoreGState()
+            }
         }
         guard let image = context.makeImage() else { return nil }
         return BakedEdges(

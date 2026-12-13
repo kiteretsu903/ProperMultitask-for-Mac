@@ -911,11 +911,12 @@ final class ShelfTile: NSView {
         let verticalList: Bool
         let backingScale: CGFloat
         let darkAppearance: Bool
+        let badgeSignature: Int
     }
     private struct PointerLightCache {
         let key: PointerLightCacheKey
         let edgeRadius: CGFloat
-        let items: [(id: String, rect: CGRect, outline: CGPath, radius: CGFloat?)]
+        let items: [(id: String, rect: CGRect, badgeRect: CGRect?, outline: CGPath, radius: CGFloat?)]
         let edges: PointerLight.BakedEdges?
     }
     private let pointerLightOverlay = PointerLightOverlay()
@@ -987,6 +988,13 @@ final class ShelfTile: NSView {
         let tiles = content.preparedTiles
         let backingScale = window.backingScaleFactor
         let darkAppearance = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var badgeHasher = Hasher()
+        for tile in tiles where !tile.isHidden && tile.alphaValue >= 0.99 && !tile.morphArtworkHidden {
+            if let item = tile.content, item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty {
+                badgeHasher.combine(item.id)
+                badgeHasher.combine(badge)
+            }
+        }
         let key = PointerLightCacheKey(
             contentID:ObjectIdentifier(content),
             layoutRevision:pageLayout.revision,
@@ -995,7 +1003,8 @@ final class ShelfTile: NSView {
             tileCount:tiles.count,
             verticalList:verticalList,
             backingScale:backingScale,
-            darkAppearance:darkAppearance
+            darkAppearance:darkAppearance,
+            badgeSignature:badgeHasher.finalize()
         )
         let cache: PointerLightCache
         if let existing = pointerLightCache, existing.key == key {
@@ -1014,7 +1023,8 @@ final class ShelfTile: NSView {
             }
             let visibleInContent = CGRect(origin:originInContent,size:clipInCanvas.size).insetBy(dx:-edgeRadius,dy:-edgeRadius)
             var outlines: [CGPath] = []
-            var entries: [(id: String, rect: CGRect, outline: CGPath, radius: CGFloat?)] = []
+            var badgeOutlines: [CGPath] = []
+            var entries: [(id: String, rect: CGRect, badgeRect: CGRect?, outline: CGPath, radius: CGFloat?)] = []
             for tile in tiles {
                 guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.morphArtworkHidden,
                       let item = tile.content,
@@ -1049,10 +1059,25 @@ final class ShelfTile: NSView {
                 }
                 let overlayOutline = localOutline.copy(using:&shift)!
                 outlines.append(overlayOutline)
-                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),overlayOutline,surfaceRadius))
+                var surfaceOutline = overlayOutline
+                var badgeRect: CGRect? = nil
+                if item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty {
+                    let localBadgeFrame = NotificationBadgeStyle.shelfGridBadgeFrame(for: badge, tileSize: tile.bounds.size, artworkFrame: tile.visibleArtworkFrame)
+                    let localBadgePath = CGPath(
+                        roundedRect: localBadgeFrame,
+                        cornerWidth: localBadgeFrame.height / 2,
+                        cornerHeight: localBadgeFrame.height / 2,
+                        transform: nil
+                    )
+                    let overlayBadgePath = localBadgePath.copy(using: &shift)!
+                    badgeOutlines.append(overlayBadgePath)
+                    badgeRect = localBadgeFrame.offsetBy(dx: dx, dy: dy)
+                    surfaceOutline = overlayOutline.union(overlayBadgePath)
+                }
+                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),badgeRect,surfaceOutline,surfaceRadius))
             }
             let bakedEdges = PointerLight.bakeInnerRim(
-                outlines: outlines, lineWidth: 1.0, scale: backingScale,
+                outlines: outlines, overlayOutlines: badgeOutlines, lineWidth: 1.0, scale: backingScale,
                 alpha: darkAppearance ? 0.36 : 0.42
             )
             cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,edges:bakedEdges)
@@ -1061,7 +1086,7 @@ final class ShelfTile: NSView {
         guard cache.edgeRadius > 0 else { pointerLightOverlay.clear(animated:true); return }
         let pContent = content.convert(windowPoint,from:nil)
         let pOverlay = CGPoint(x:pContent.x-originInContent.x,y:pContent.y-originInContent.y)
-        let hovered = cache.items.first { $0.rect.contains(pOverlay) }.map { ($0.id,$0.outline,$0.radius) }
+        let hovered = cache.items.first { $0.rect.contains(pOverlay) || $0.badgeRect?.contains(pOverlay) == true }.map { ($0.id,$0.outline,$0.radius) }
         pointerLight.present(pointer:pOverlay,surface:hovered,edges:cache.edges.map(PointerLightView.EdgeContent.bitmap),edgeRadius:cache.edgeRadius)
     }
 

@@ -328,4 +328,55 @@ import TaskbarCore
         canvas.updatePointerLight(at: tileSmall.convert(NSPoint(x: tileSmall.visibleArtworkFrame.midX, y: tileSmall.visibleArtworkFrame.midY), to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:small")
     }
+
+    func testNotificationBadgeOccludesUnderlyingIconRimAndLightsBadgeCoherently() throws {
+        let iconRect = CGRect(x: 10, y: 10, width: 64, height: 64)
+        let badgeRect = NotificationBadgeStyle.shelfGridBadgeFrame(for: "1", tileSize: CGSize(width: 84, height: 84), artworkFrame: iconRect)
+        let iconPath = TemplateCapsule.path(in: iconRect)
+        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: badgeRect.height / 2, cornerHeight: badgeRect.height / 2, transform: nil)
+        let baked = try XCTUnwrap(PointerLight.bakeInnerRim(
+            outlines: [iconPath],
+            overlayOutlines: [badgePath],
+            lineWidth: 1.0,
+            scale: 2.0,
+            alpha: 0.42
+        ))
+
+        let rep = NSBitmapImageRep(cgImage: baked.image)
+        func pixelAlpha(at point: CGPoint) -> Int {
+            let x = Int(((point.x - baked.origin.x) * 2.0).rounded())
+            let y = Int(((point.y - baked.origin.y) * 2.0).rounded())
+            return rep.colorAt(x: x, y: y).map { Int(($0.alphaComponent * 255).rounded()) } ?? -1
+        }
+
+        // Underlying top icon rim inside the badge interior must be cleared.
+        XCTAssertEqual(pixelAlpha(at: CGPoint(x: badgeRect.midX - 2, y: iconRect.minY + 0.5)), 0)
+        // Outer top-right badge inner rim must be illuminated.
+        XCTAssertGreaterThan(pixelAlpha(at: CGPoint(x: badgeRect.midX, y: badgeRect.minY + 0.5)), 20)
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            throw XCTSkip("Pointer light hover check skipped when Reduce Transparency is active")
+        }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = canvas
+        defer {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+
+        let item = ShelfTileContent(id: "app:badged", name: "Calendar", detail: "", folder: false, available: true, notificationBadge: "1")
+        canvas.style(.init())
+        canvas.project([item], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+
+        let tile = try XCTUnwrap(canvas.content.tile(at: 0))
+        let frame = NotificationBadgeStyle.shelfGridBadgeFrame(for: "1", tileSize: tile.bounds.size, artworkFrame: tile.visibleArtworkFrame)
+        let cornerPoint = tile.convert(NSPoint(x: frame.maxX - 2, y: frame.minY + 2), to: nil)
+        canvas.updatePointerLight(at: cornerPoint)
+        XCTAssertEqual(canvas.pointerLight.target, "app:badged")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+    }
 }

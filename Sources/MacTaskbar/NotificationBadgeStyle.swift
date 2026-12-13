@@ -28,4 +28,29 @@ enum NotificationBadgeStyle {
     static func roundedHalfPoint(_ value: CGFloat) -> CGFloat {
         (value * 2).rounded() / 2
     }
+
+    static let shelfBadgeHeight: CGFloat = 20
+    static let shelfBadgeFontSize: CGFloat = 11
+
+    static func shelfBadgeSize(for text: String) -> CGSize {
+        guard text.count > 1 else {
+            return CGSize(width: shelfBadgeHeight, height: shelfBadgeHeight)
+        }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: shelfBadgeFontSize, weight: .medium)
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        let width = roundedHalfPoint(max(shelfBadgeHeight, ceil(textWidth) + 12))
+        return CGSize(width: width, height: shelfBadgeHeight)
+    }
+
+    static func shelfGridBadgeFrame(for text: String, tileSize: CGSize, artworkFrame: CGRect) -> CGRect {
+        let size = shelfBadgeSize(for: text)
+        let centerX = roundedHalfPoint(min(tileSize.width - size.width / 2, artworkFrame.maxX - 4))
+        let centerY = roundedHalfPoint(max(size.height / 2, artworkFrame.minY + 4))
+        return CGRect(
+            x: roundedHalfPoint(centerX - size.width / 2),
+            y: roundedHalfPoint(centerY - size.height / 2),
+            width: size.width,
+            height: size.height
+        )
+    }
 }

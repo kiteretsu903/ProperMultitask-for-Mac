@@ -285,7 +285,8 @@ struct ShelfBadgePaths {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let dark = colorScheme == .dark
-        let fontSize: CGFloat = 11
+        let fontSize = NotificationBadgeStyle.shelfBadgeFontSize
+        let size = NotificationBadgeStyle.shelfBadgeSize(for: text)
         ZStack {
             Capsule()
                 .fill(NotificationBadgeStyle.fill(dark: dark))
@@ -295,12 +296,9 @@ struct ShelfBadgePaths {
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .padding(.horizontal, text.count > 1 ? 6 : 0)
                 .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize))
         }
-        .frame(minWidth: 20, maxHeight: 20)
-        .frame(height: 20)
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: size.width, height: size.height)
         .accessibilityHidden(true)
     }
 }
@@ -321,8 +319,9 @@ struct ShelfBadgePaths {
                         if let badge = face.item.notificationBadge, !badge.isEmpty,
                            !motion.value.editing, motion.artworkVisible(at:time),
                            face.item.presentation == .grid {
+                            let badgeFrame = NotificationBadgeStyle.shelfGridBadgeFrame(for: badge, tileSize: face.size, artworkFrame: art)
                             ShelfNotificationBadgeView(text:badge)
-                                .position(x:min(face.size.width-10,art.maxX-4),y:max(10,art.minY+4))
+                                .position(x: badgeFrame.midX, y: badgeFrame.midY)
                         }
                     }.frame(width:face.size.width,height:face.size.height,alignment:.topLeading))
                     .opacity(motion.value.artworkHidden ? 0 : 1)
