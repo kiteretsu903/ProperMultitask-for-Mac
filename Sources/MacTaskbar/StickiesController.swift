@@ -3,6 +3,7 @@ import QuartzCore
 import TaskbarCore
 
 @MainActor final class StickiesPanel: NSPanel {
+    var prefersActiveGlass = false
     var allowKeyFocus = false
     var onEscape: (() -> Void)?
 
@@ -87,9 +88,43 @@ import TaskbarCore
     private var undoState: (note: StickyNote, index: Int)?
     private var undoExpiryWork: DispatchWorkItem?
     private var presentingModal = false
+    private var pendingKeyFocusToken: UUID?
+    private var focusObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init(url: URL) {
         self.store = StickyNotesStore(url: url)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        focusObservers.append(
+            NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pendingKeyFocusToken = nil }
+            }
+        )
+        focusObservers.append(
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, note.object as AnyObject? === self.panel else { return }
+                    self.pendingKeyFocusToken = nil
+                }
+            }
+        )
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    if app?.processIdentifier != ownPID {
+                        self?.pendingKeyFocusToken = nil
+                    }
+                }
+            }
+        )
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
+            workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        }
     }
 
     func start() {
@@ -275,6 +310,7 @@ import TaskbarCore
         if let existing {
             p = existing
         } else {
+            _ = TaskbarGlassAppearance.isStickiesInstalled
             p = StickiesPanel(
                 contentRect: targetFrame,
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -285,6 +321,7 @@ import TaskbarCore
             p.level = .popUpMenu
             p.isOpaque = false
             p.backgroundColor = .clear
+            p.prefersActiveGlass = style.usesLiquidGlass
             p.appearance = style.appearance
             p.animationBehavior = .none
             p.hasShadow = false
@@ -323,6 +360,7 @@ import TaskbarCore
         displayID = destinationID
         mode = targetMode
         p.allowKeyFocus = (targetMode == .locked)
+        p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance
         let plateRect = targetFrame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
         p.ignoresMouseEvents = !plateRect.contains(NSEvent.mouseLocation)
@@ -338,7 +376,8 @@ import TaskbarCore
             contentChrome.layoutSubtreeIfNeeded()
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
-                p.makeKeyAndOrderFront(nil)
+                p.orderFrontRegardless()
+                p.makeKey()
                 restorePendingFocusIfNeeded(in: p)
             } else {
                 p.orderFrontRegardless()
@@ -349,19 +388,20 @@ import TaskbarCore
 
         let openingFocusID = model.pendingFocusRequest?.id
         if existing != nil {
+            if targetMode == .locked {
+                NSApp.activate(ignoringOtherApps: true)
+                p.orderFrontRegardless()
+                p.makeKey()
+                pendingKeyFocusToken = p.isKeyWindow ? nil : token
+            } else {
+                pendingKeyFocusToken = nil
+                p.orderFrontRegardless()
+            }
             animate(p, to: targetFrame, alpha: 1,
                     curve: .spring(perceptualDuration: 0.19, bounce: 0.04, fadeDuration: 0.18),
                     from: interruptedPose, content: contentChrome) { [weak self] in
                 guard let self, self.generation == token, let panel = self.panel else { return }
-                if self.mode == .locked {
-                    self.restorePendingFocusIfNeeded(in: panel, fallbackNoteID: openingFocusID)
-                }
-            }
-            if targetMode == .locked {
-                NSApp.activate(ignoringOtherApps: true)
-                p.makeKeyAndOrderFront(nil)
-            } else {
-                p.orderFrontRegardless()
+                self.finishLockedPresentationFocus(in: panel, token: token, fallbackNoteID: openingFocusID)
             }
             onPresentationChanged?()
             return
@@ -374,28 +414,45 @@ import TaskbarCore
         p.setFrame(targetFrame.offsetBy(dx: 0, dy: -10), display: false)
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
-            p.makeKeyAndOrderFront(nil)
+            p.orderFrontRegardless()
+            p.makeKey()
+            pendingKeyFocusToken = p.isKeyWindow ? nil : token
         } else {
+            pendingKeyFocusToken = nil
             p.orderFrontRegardless()
         }
         animate(p, to: targetFrame, alpha: 1,
                 curve: .timing(duration: 0.22, function: CAMediaTimingFunction(controlPoints: 1.0/3, 1, 2.0/3, 1))) { [weak self] in
             guard let self, self.generation == token, let panel = self.panel else { return }
-            if self.mode == .locked {
-                self.restorePendingFocusIfNeeded(in: panel, fallbackNoteID: openingFocusID)
-            }
+            self.finishLockedPresentationFocus(in: panel, token: token, fallbackNoteID: openingFocusID)
         }
         onPresentationChanged?()
+    }
+
+    private func finishLockedPresentationFocus(in panel: StickiesPanel, token: UUID, fallbackNoteID: UUID?) {
+        let canRetry = pendingKeyFocusToken == token
+        pendingKeyFocusToken = nil
+        guard mode == .locked else { return }
+        if !panel.isKeyWindow, canRetry, NSApp.isActive {
+            panel.makeKey()
+        }
+        if panel.isKeyWindow {
+            restorePendingFocusIfNeeded(in: panel, fallbackNoteID: fallbackNoteID)
+        } else {
+            sceneModel?.pendingFocusRequest = nil
+        }
     }
 
     func promoteToLockedOpen() {
         guard mode == .hover, let panel else { return }
         mode = .locked
+        pendingKeyFocusToken = nil
         stopHoverDismissTimer()
         panel.allowKeyFocus = true
         sceneModel?.isLockedOpen = true
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        panel.makeKey()
         onPresentationChanged?()
     }
 
@@ -450,6 +507,7 @@ import TaskbarCore
                                columns: 1, addButtonOnNewRow: false)
         }
         for window in ([panel].compactMap { $0 } + retiring) {
+            window.prefersActiveGlass = style.usesLiquidGlass
             window.appearance = style.appearance
         }
         if sizeChanged && isVisible {
@@ -1081,6 +1139,7 @@ import TaskbarCore
 
     private func teardownPanels(animated: Bool) {
         generation = UUID()
+        pendingKeyFocusToken = nil
         targetPanelFrame = nil
         if !animated {
             retiring.forEach { cancelMotion($0); $0.orderOut(nil) }

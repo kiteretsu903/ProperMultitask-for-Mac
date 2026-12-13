@@ -7,6 +7,10 @@ enum PreviewAction: CaseIterable, Hashable {
     case quitApp, closeWindow, minimizeWindow, newWindow
 }
 
+@MainActor final class PreviewPanel: NSPanel {
+    var prefersActiveGlass = false
+}
+
 @MainActor final class PreviewController {
     let fullSize = FullSizePreviewController()
     var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
@@ -44,9 +48,9 @@ enum PreviewAction: CaseIterable, Hashable {
             }
         }
     }
-    private(set) var panel: NSPanel?
+    private(set) var panel: PreviewPanel?
     private(set) var cards: [PreviewCard] = []
-    private var retiring: [NSPanel] = []
+    private var retiring: [PreviewPanel] = []
     private var generation = UUID()
     private var motions: [Int:PanelMotion] = [:]
     private(set) var isPresenting = false
@@ -94,6 +98,7 @@ enum PreviewAction: CaseIterable, Hashable {
             view.subviews.forEach(update)
         }
         for window in ([panel].compactMap { $0 } + retiring) {
+            window.prefersActiveGlass = style.usesLiquidGlass
             window.appearance = style.appearance
             if let content = window.contentView { update(content) }
         }
@@ -294,8 +299,10 @@ enum PreviewAction: CaseIterable, Hashable {
         let plateFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8).rounded(),
                                 y: min(anchor.maxY+8,screen.frame.maxY-height-8).rounded(),width: width,height: height)
         let finalFrame = plateFrame.insetBy(dx:-PreviewChrome.shadowInset,dy:-PreviewChrome.shadowInset)
-        let p = existing ?? NSPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+        _ = TaskbarGlassAppearance.isPreviewInstalled
+        let p = existing ?? PreviewPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = "Window previews"; p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
+        p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance; p.animationBehavior = .none
         p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
         for (i,window) in windows.enumerated() {

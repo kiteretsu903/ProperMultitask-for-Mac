@@ -6,6 +6,8 @@ import ObjectiveC.runtime
 @MainActor enum TaskbarGlassAppearance {
     static let isInstalled = install(on:BarPanel.self) { $0.background.prefersActiveGlass }
     static let isShelfInstalled = install(on:ShelfPanel.self) { $0.prefersActiveGlass }
+    static let isStickiesInstalled = install(on:StickiesPanel.self) { $0.prefersActiveGlass }
+    static let isPreviewInstalled = install(on:PreviewPanel.self) { $0.prefersActiveGlass }
 
     private static func install<Panel: NSPanel>(on panelClass: Panel.Type,
                                                  prefersActive: @escaping (Panel) -> Bool) -> Bool {
