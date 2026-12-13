@@ -1,15 +1,13 @@
 import AppKit
 
-struct ShelfDockGesture {
-    enum Motion: Int64 { case horizontal = 1, vertical = 2, scale = 3 }
-    let motion: Motion
+struct ShelfDockPinch {
     let phase: Int
     let progress: Double
 }
 
 /// macOS 27 stores Dock gestures in an IOHIDEvent payload. Older versions
-/// expose DockSwipe subtype=23, motion and phase in CGEvent fields.
-final class ShelfDockGestureDecoder {
+/// expose DockSwipe subtype=23, Scale motion=3 and phase in CGEvent fields.
+final class ShelfDockPinchDecoder {
     private typealias CopyHID = @convention(c) (CGEvent) -> Unmanaged<CFTypeRef>?
     private typealias GetType = @convention(c) (CFTypeRef) -> UInt32
     private typealias GetFlags = @convention(c) (CFTypeRef) -> UInt32
@@ -37,20 +35,20 @@ final class ShelfDockGestureDecoder {
         if #available(macOS 27, *) { return copy != nil && type != nil && flags != nil && integer != nil && float != nil }
         return true
     }
-    func decode(_ event: CGEvent) -> ShelfDockGesture? {
+    func decode(_ event: CGEvent) -> ShelfDockPinch? {
         guard [29,30].contains(event.type.rawValue) else { return nil }
         if let copy, let type, let flags, let integer, let float, let payload = copy(event)?.takeRetainedValue() {
-            guard type(payload) == 23, let motion = ShelfDockGesture.Motion(rawValue:integer(payload,(23<<16)+1)) else { return nil }
+            guard type(payload) == 23, integer(payload,(23<<16)+1) == 3 else { return nil }
             let value = float(payload,(23<<16)+2)
             guard value.isFinite else { return nil }
-            return .init(motion:motion,phase:Int((flags(payload)>>24)&0xff),progress:value)
+            return .init(phase:Int((flags(payload)>>24)&0xff),progress:value)
         }
         if #available(macOS 27, *) { return nil }
         guard event.getIntegerValueField(CGEventField(rawValue:110)!) == 23,
-              let motion = ShelfDockGesture.Motion(rawValue:event.getIntegerValueField(CGEventField(rawValue:123)!)) else { return nil }
+              event.getIntegerValueField(CGEventField(rawValue:123)!) == 3 else { return nil }
         let progress = event.getDoubleValueField(CGEventField(rawValue:124)!)
         guard progress.isFinite else { return nil }
-        return .init(motion:motion,phase:Int(event.getIntegerValueField(CGEventField(rawValue:132)!)),progress:progress)
+        return .init(phase:Int(event.getIntegerValueField(CGEventField(rawValue:132)!)),progress:progress)
     }
     deinit { for handle in handles { dlclose(handle) } }
 }
@@ -96,7 +94,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
 @MainActor final class ShelfPinchEventTap: ShelfGestureCapture {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private var decoder: ShelfDockGestureDecoder?
+    private var decoder: ShelfDockPinchDecoder?
     private var capture = ShelfPinchCapture()
     private var prefix: [CGEvent] = []
     private var captureToken: UInt?
@@ -116,7 +114,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
     init(source: any ShelfTrackpadInputProviding) { self.source = source }
     func start() -> Bool {
         guard tap == nil else { return active }
-        let decoder = ShelfDockGestureDecoder()
+        let decoder = ShelfDockPinchDecoder()
         guard decoder.available else { return false }
         let mask: CGEventMask = (1<<29)|(1<<30)
         guard let tap = CGEvent.tapCreate(tap:.cgSessionEventTap,place:.headInsertEventTap,options:.defaultTap,eventsOfInterest:mask,
@@ -138,7 +136,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
             replay(proxy); source.invalidateSession(); stop(); failed?()
             return Unmanaged.passUnretained(event)
         }
-        guard let pinch = decoder?.decode(event), pinch.motion == .scale else { return Unmanaged.passUnretained(event) }
+        guard let pinch = decoder?.decode(event) else { return Unmanaged.passUnretained(event) }
         // Ignore an orphan terminal packet: it must not cancel a later raw session.
         if pinch.phase & (4|8) != 0, !capture.active { return Unmanaged.passUnretained(event) }
         let snapshot = source.snapshot()

@@ -19,6 +19,7 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 ## Spaces, Fullscreen, and Stage Manager
 
 - Reusing a single ordinary panel across Spaces caused late/incorrect content flashes on Space arrival; keep one prepared persistent panel per ordinary Space and keep fullscreen overlays separate.
+- Do not set `.canJoinAllSpaces` on `ShelfPanel`: WindowServer composites `.canJoinAllSpaces` windows onto both outgoing and incoming Spaces during a Space slide (duplicating the App Panel) and drops behind-window blur when fading mid-slide. Keep `[.fullScreenAuxiliary, .ignoresCycle]` at rest, apply `.moveToActiveSpace` in `ShelfPanel.orderFrontRegardless()` when hidden or off-Space, and restore on a subsequent main-loop turn (synchronous restoration can defeat the Space move).
 - Space switches must read active Space state on a lightweight transport independent of the AX queue so slow AX scans cannot stall desktop reprojection.
 - AppKit `NSWindow.isVisible` alone does not prove WindowServer on-screen Space membership.
 - Native `AXFullScreen` is authoritative even without full-display geometry; live VLC can report `AXUnknown` and `AXFullScreen == false`, requiring a narrow explicit exception without misclassifying arbitrary maximized/borderless windows.

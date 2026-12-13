@@ -44,6 +44,7 @@ final class ShelfAnimationModeTests: XCTestCase {
         try await withPortal(animation:.scale) { portal,screen,anchor in
             portal.toggle(at:anchor,on:screen,style:.init())
             let panel = try XCTUnwrap(portal.panel)
+            XCTAssertTrue(panel.collectionBehavior.contains(.moveToActiveSpace))
             portal.dismiss(.escape)
             portal.toggle(at:anchor,on:screen,style:.init())
             XCTAssertTrue(portal.panel === panel,"A rapid reversal keeps the current native session")
@@ -54,12 +55,15 @@ final class ShelfAnimationModeTests: XCTestCase {
             try await self.waitUntil("Immediate reversal failed to settle") { portal.revealProgress == 1 && !portal.presentationAnimating }
             XCTAssertTrue(portal.intent.wantsVisible)
             XCTAssertTrue(panel.isVisible)
+            XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+            XCTAssertEqual(panel.collectionBehavior,[.fullScreenAuxiliary,.ignoresCycle])
 
             portal.dismiss(.escape)
-            portal.dismiss(.taskbarRebuild)
+            portal.dismiss(.spaceChanged)
             XCTAssertFalse(portal.presentationAnimating)
             XCTAssertFalse(portal.occupied)
             XCTAssertFalse(panel.isVisible)
+            XCTAssertEqual(panel.alphaValue,0)
             portal.toggle(at:anchor,on:screen,style:.init())
             let next = try XCTUnwrap(portal.panel)
             XCTAssertFalse(next === panel)
@@ -69,31 +73,6 @@ final class ShelfAnimationModeTests: XCTestCase {
             XCTAssertTrue(next.isVisible)
             XCTAssertEqual(portal.revealProgress,1)
         }
-    }
-
-    @MainActor func testSpaceSwitchCloseSurvivesSettledSpaceNotification() async throws {
-        try await withPortal(animation:.scale) { portal,screen,anchor in
-            portal.toggle(at:anchor,on:screen,style:.init())
-            let panel = try XCTUnwrap(portal.panel)
-            try await self.waitUntil("Opening did not settle") { portal.revealProgress == 1 && !portal.presentationAnimating }
-            portal.dismiss(.spaceSwitching)
-            portal.dismiss(.spaceChanged)
-            XCTAssertTrue(portal.presentationAnimating,"The trailing Space notification must not cut the switch close")
-            XCTAssertTrue(panel.isVisible)
-            try await self.waitUntil("Space switch close did not finish") { !portal.occupied && !portal.presentationAnimating }
-            XCTAssertFalse(panel.isVisible)
-            XCTAssertEqual(portal.revealProgress,0)
-        }
-    }
-
-    @MainActor func testSpaceSwitchHotKeysIgnoreArrowDeviceFlags() {
-        // WindowServer stores Ctrl+Left as Control|Fn; the arrow event adds NumericPad.
-        let left = ShelfSystemHotKeyState(keyCode:123,modifiers:0x840000,enabled:true)
-        let desktop = ShelfSystemHotKeyState(keyCode:18,modifiers:0x40000,enabled:false)
-        let arrow: CGEventFlags = [.maskControl,.maskSecondaryFn,.maskNumericPad]
-        XCTAssertTrue(ShelfSpaceSwitchTap.matches(keyCode:123,flags:arrow,bindings:[left]))
-        XCTAssertFalse(ShelfSpaceSwitchTap.matches(keyCode:123,flags:arrow.union(.maskShift),bindings:[left]))
-        XCTAssertFalse(ShelfSpaceSwitchTap.matches(keyCode:18,flags:.maskControl,bindings:[desktop]))
     }
 
 }

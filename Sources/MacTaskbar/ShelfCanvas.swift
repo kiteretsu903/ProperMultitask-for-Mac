@@ -21,6 +21,25 @@ final class ShelfPanel: NSPanel {
     private var productCanvas: ShelfCanvas? {
         ((contentView as? ShelfGenieSurface)?.revealHost ?? contentView as? ShelfRevealHost)?.canvas ?? contentView as? ShelfCanvas
     }
+    private var restingCollectionBehavior: NSWindow.CollectionBehavior?
+    private var spaceMoveToken: UInt64 = 0
+    override func orderFrontRegardless() {
+        let needsSpaceMove = !isVisible || !isOnActiveSpace
+        if needsSpaceMove {
+            if restingCollectionBehavior == nil {
+                restingCollectionBehavior = collectionBehavior.subtracting(.canJoinAllSpaces)
+            }
+            collectionBehavior = restingCollectionBehavior!.union(.moveToActiveSpace)
+            spaceMoveToken &+= 1
+            let token = spaceMoveToken
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.spaceMoveToken == token, let resting = self.restingCollectionBehavior else { return }
+                self.restingCollectionBehavior = nil
+                self.collectionBehavior = resting
+            }
+        }
+        super.orderFrontRegardless()
+    }
     override func sendEvent(_ event: NSEvent) {
         // Keep one complete pointer sequence on the layout-selected native input
         // adapter while the SwiftUI page scenes and CA viewport move beneath it.

@@ -22,12 +22,11 @@ final class ShelfSystemHotKey: ShelfSystemHotKeyControlling {
         guard let handle, let symbol = dlsym(handle,name) else { return nil }
         return unsafeBitCast(symbol,to:type)
     }
-    func read() -> ShelfSystemHotKeyState? { binding(160) }
-    func binding(_ id: UInt32) -> ShelfSystemHotKeyState? {
+    func read() -> ShelfSystemHotKeyState? {
         guard let value = function("CGSGetSymbolicHotKeyValue",Value.self), let enabled = function("CGSIsSymbolicHotKeyEnabled",Enabled.self) else { return nil }
         var character:Int32 = 0, key:Int32 = 0, modifiers:Int32 = 0
-        guard value(id,&character,&key,&modifiers) == 0, key >= 0 else { return nil }
-        return .init(keyCode:UInt32(key),modifiers:UInt64(UInt32(bitPattern:modifiers)),enabled:enabled(id))
+        guard value(160,&character,&key,&modifiers) == 0, key >= 0 else { return nil }
+        return .init(keyCode:UInt32(key),modifiers:UInt64(UInt32(bitPattern:modifiers)),enabled:enabled(160))
     }
     func setEnabled(_ value: Bool) -> Bool { function("CGSSetSymbolicHotKeyEnabled",SetEnabled.self)?(160,value) == 0 }
 }
