@@ -10,6 +10,9 @@ final class TaskButton: NSView, NSDraggingSource {
     var reorderItem: LayoutItem? {
         didSet { if oldValue != reorderItem { cancelPointerPress() } }
     }
+    var targetTokens: [String] = [] {
+        didSet { if oldValue != targetTokens { cancelPointerPress() } }
+    }
     var groupsReorderPreview = true
     private(set) var draggedItem: LayoutItem?
     var reorderStarted: (() -> Void)?
@@ -260,7 +263,7 @@ final class TaskbarBackground: NSView {
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
         guard let source = sender.draggingSource as? TaskButton, source.window === window,
               let dragged = source.draggedItem,
-              source.reorderItem == dragged || (source.pinnedBundleID != nil && source.reorderItem?.app == dragged.app),
+              source.reorderItem == dragged || (source.pinnedBundleID != nil && dragged.windows.isEmpty && source.reorderItem?.app == dragged.app),
               !source.isHiddenOrHasHiddenAncestor,
               sender.draggingSourceOperationMask.contains(.move),
               let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
@@ -410,11 +413,21 @@ final class BarPanel: NSPanel {
         background.controls.layer?.add(fade,forKey: kCATransition)
     }
 
+    private var layoutTrackedViews: [(id: String, view: NSView)] {
+        var tracked: [(id: String, view: NSView)] = ([shelfButton]+buttons).map { ($0.accessibilityIdentifier(),$0) }
+        if !pinnedDivider.isHidden { tracked.append(("__pinned-divider",pinnedDivider)) }
+        return tracked
+    }
+
+    func reorderOrigins() -> [String:NSRect] {
+        Dictionary(uniqueKeysWithValues: layoutTrackedViews.map { ($0.id,$0.view.frame) })
+    }
+
     func layoutPositions() -> [String:LayoutPosition] {
-        Dictionary(uniqueKeysWithValues: ([shelfButton]+buttons).map { button in
-            let transform = button.layer?.presentation()?.transform ?? CATransform3DIdentity
-            return (button.accessibilityIdentifier(),LayoutPosition(target: button.frame,
-                visible: button.frame.offsetBy(dx: transform.m41,dy: transform.m42)))
+        Dictionary(uniqueKeysWithValues: layoutTrackedViews.map { entry in
+            let transform = entry.view.layer?.presentation()?.transform ?? CATransform3DIdentity
+            return (entry.id,LayoutPosition(target: entry.view.frame,
+                visible: entry.view.frame.offsetBy(dx: transform.m41,dy: transform.m42)))
         })
     }
 
@@ -422,17 +435,17 @@ final class BarPanel: NSPanel {
         // An unchanged inventory refresh must not restart an in-flight animation.
         // Retarget changed slots from their on-screen positions, not the old destinations.
         let anchor = positions[shelfButton.accessibilityIdentifier()]
-        let origins = Dictionary(uniqueKeysWithValues: ([shelfButton]+buttons).compactMap { button -> (String,NSRect)? in
-            let key = button.accessibilityIdentifier()
+        let origins = Dictionary(uniqueKeysWithValues: layoutTrackedViews.compactMap { entry -> (String,NSRect)? in
+            let key = entry.id, view = entry.view
             if let old = positions[key] {
-                guard old.target.origin != button.frame.origin else { return nil }
+                guard old.target.origin != view.frame.origin else { return nil }
                 return (key,old.visible)
             }
             // Newly inserted controls inherit the persistent Launchpad anchor's
             // visible displacement, including an interrupted inventory change.
             guard let anchor else { return nil }
-            return (key,button.frame.offsetBy(dx: anchor.visible.minX-shelfButton.frame.minX,
-                                              dy: anchor.visible.minY-shelfButton.frame.minY))
+            return (key,view.frame.offsetBy(dx: anchor.visible.minX-shelfButton.frame.minX,
+                                            dy: anchor.visible.minY-shelfButton.frame.minY))
         })
         // Fluent's fast-out, slow-in curve: responsive departure and a soft stop,
         // without the oscillation of an underdamped spring.
@@ -571,15 +584,15 @@ final class BarPanel: NSPanel {
     private func animateLayout(from frames: [String:NSRect], duration: CFTimeInterval,
                                timing: CAMediaTimingFunction) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let moving = ([shelfButton]+buttons).compactMap { button -> (TaskButton,NSRect)? in
-            guard let old = frames[button.accessibilityIdentifier()] else { return nil }
-            guard abs(old.minX-button.frame.minX) > 0.5 || abs(old.minY-button.frame.minY) > 0.5 else {
+        let moving = layoutTrackedViews.compactMap { entry -> (NSView,NSRect)? in
+            guard let old = frames[entry.id] else { return nil }
+            guard abs(old.minX-entry.view.frame.minX) > 0.5 || abs(old.minY-entry.view.frame.minY) > 0.5 else {
                 // A rapid change can put the destination exactly under the moving
-                // button. Discard the old translation instead of letting it jump away.
-                button.layer?.removeAnimation(forKey: "reorder-settle")
+                // view. Discard the old translation instead of letting it jump away.
+                entry.view.layer?.removeAnimation(forKey: "reorder-settle")
                 return nil
             }
-            return (button,old)
+            return (entry.view,old)
         }
         guard !moving.isEmpty else { return }
         background.controls.layer?.removeAnimation(forKey: kCATransition)
@@ -592,19 +605,19 @@ final class BarPanel: NSPanel {
             guard let self, self.reorderMotionGeneration == generation else { return }
             self.isSettlingLayout = false; self.presentationSettled?()
         }
-        for (button,old) in moving {
+        for (view,old) in moving {
             let motion = CABasicAnimation(keyPath: "transform")
-            motion.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(old.minX-button.frame.minX,old.minY-button.frame.minY,0))
+            motion.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(old.minX-view.frame.minX,old.minY-view.frame.minY,0))
             motion.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             motion.duration = duration
             motion.timingFunction = timing
-            button.layer?.add(motion,forKey: "reorder-settle")
+            view.layer?.add(motion,forKey: "reorder-settle")
         }
         CATransaction.commit()
     }
 
     let shelfButton = TaskButton()
-    let pinnedDivider = NSView()
+    let pinnedDivider = TaskbarPinnedDivider()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
     var displayID: UInt32
@@ -651,7 +664,7 @@ final class BarPanel: NSPanel {
         shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
-        pinnedDivider.wantsLayer = true; pinnedDivider.isHidden = true
+        pinnedDivider.isHidden = true
         background.controls.addSubview(pinnedDivider)
     }
     override func orderFrontRegardless() {
@@ -826,7 +839,7 @@ final class BarPanel: NSPanel {
     private func cancelLayoutMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
-        ([shelfButton]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
+        ([shelfButton,pinnedDivider]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
     }
     private func stopMotion() {
         cancelLayoutMotion()

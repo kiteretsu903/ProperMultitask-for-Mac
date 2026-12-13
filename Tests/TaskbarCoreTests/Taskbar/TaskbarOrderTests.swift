@@ -62,4 +62,33 @@ final class TaskbarOrderTests: XCTestCase {
         )
         XCTAssertEqual(projected.items.map(\.app), ["A", "C", "B"])
     }
+
+    func testPinnedZoneSnapsAcrossPinnedAppsAndAllowsIntraAppWindowReorder() {
+        let slots = [
+            TaskbarOrderSlot(item: LayoutItem(app: "P1", windows: ["p1a"]), minX: 0, maxX: 80),
+            TaskbarOrderSlot(item: LayoutItem(app: "P1", windows: ["p1b"]), minX: 85, maxX: 165),
+            TaskbarOrderSlot(item: LayoutItem(app: "P2", windows: ["p2a"]), minX: 170, maxX: 250),
+            TaskbarOrderSlot(item: LayoutItem(app: "P2", windows: ["p2b"]), minX: 255, maxX: 335),
+        ]
+        // Dragging P1's first window past the midpoint of P2 snaps to the whole P2 group boundary.
+        let crossApp = TaskbarReorder.destination(source: slots[0].item, x: 260, slots: slots, groupByApp: true)
+        XCTAssertEqual(crossApp?.target, TaskbarOrderTarget(app: "P2", window: nil, after: true))
+        XCTAssertEqual(crossApp?.markerX, 335)
+
+        // Dragging P1's first window past P1's second window reorders inside P1.
+        let intraApp = TaskbarReorder.destination(source: slots[0].item, x: 140, slots: slots, groupByApp: true)
+        XCTAssertEqual(intraApp?.target, TaskbarOrderTarget(app: "P1", window: "p1b", after: true))
+        XCTAssertEqual(intraApp?.markerX, 165)
+
+        var order = TaskbarOrder()
+        let mixed = [
+            LayoutItem(app: "P1", windows: ["p1a"]),
+            LayoutItem(app: "U1", windows: ["u1"]),
+            LayoutItem(app: "P1", windows: ["p1b"]),
+        ]
+        order.setGrouping(false, items: mixed)
+        XCTAssertTrue(order.move(slots[0].item, to: intraApp!.target, groupByApp: false))
+        let pinnedOnly = slots.filter { $0.item.app == "P1" }.map(\.item)
+        XCTAssertEqual(order.arranged(pinnedOnly, groupByApp: false).flatMap(\.windows), ["p1b", "p1a"])
+    }
 }

@@ -42,9 +42,10 @@ extension TaskButton {
         else if countWidth > 0 { trailingWidth = 18+countWidth }
         else if notifWidth > 0 { trailingWidth = 18+notifWidth }
         else { trailingWidth = 10 }
-        // Even a filled, compact singleton needs visible material beside the
-        // artwork so its selected tint remains readable.
-        if text.isEmpty { return max(height,icon+trailingWidth) }
+        if text.isEmpty {
+            if countWidth == 0 && notifWidth == 0 { return height }
+            return max(height,icon+trailingWidth)
+        }
         let title = TaskbarControlGeometry.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation*style.size.scale,weight:.medium)).width
         return ceil(title/style.size.scale+4)+icon+6+trailingWidth
     }
@@ -57,7 +58,15 @@ extension TaskbarController {
         if widthConfiguration != configuration {
             widthConfiguration = configuration; itemWidths.reset(); widthUpdate?.cancel(); widthUpdate = nil
         }
-        guard configuration.mode == .adaptive else { return (nil,[:]) }
+        let groups = Dictionary(grouping:current,by:\.bundleID).compactMapValues { members -> CGFloat? in
+            let bundleID = members[0].bundleID
+            let override = configuration.overrides[bundleID]
+            let showName = override == .iconOnly ? false : configuration.showAppNames
+            if configuration.mode == .fixed && showName { return nil }
+            let title = showName ? members[0].appName : ""
+            return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[bundleID],style:settings.style)
+        }
+        guard configuration.mode == .adaptive else { return (nil,groups) }
         let now = ProcessInfo.processInfo.systemUptime
         var widths: [String:CGFloat] = [:]
         for window in current {
@@ -73,13 +82,6 @@ extension TaskbarController {
             } else {
                 widths[window.token] = base
             }
-        }
-        let groups = Dictionary(grouping:current,by:\.bundleID).mapValues { members -> CGFloat in
-            let bundleID = members[0].bundleID
-            let override = configuration.overrides[bundleID]
-            let showName = override == .iconOnly ? false : configuration.showAppNames
-            let title = showName ? members[0].appName : ""
-            return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[bundleID],style:settings.style)
         }
         armWidthUpdate(configuration: configuration)
         return (widths,groups)

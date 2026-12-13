@@ -61,4 +61,145 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
+    @MainActor func testTargetTokensChangeCancelsPendingPress() {
+        withButton { panel,button in
+            var activations = 0
+            button.clicked = { activations += 1 }
+            button.targetTokens = ["1:1:10", "1:1:11"]
+            press(button,panel: panel)
+            XCTAssertTrue(button.isHighlighted)
+            button.targetTokens = ["1:1:10"]
+            XCTAssertFalse(button.isHighlighted)
+            button.mouseUp(with: event(.leftMouseUp,panel: panel))
+            XCTAssertEqual(activations,0)
+        }
+    }
+
+    @MainActor func testRenderPanelPinnedExpansionDividerPlacementAndHitTesting() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.pinned-divider-test." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
+        defer {
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: 1]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.groupItemsByApp = true
+        controller.settings.mergeMode = .never
+        controller.settings.floatingCapsuleGap = 0
+        controller.settings.pinnedTaskbarApps = ["test.pinned.running", "test.pinned.remote"]
+        controller.windows = [
+            TrackedWindow(identity: .init(pid: 101, launched: 1, windowID: 1), appName: "Pinned", bundleID: "test.pinned.running",
+                          title: "One", frame: display.geometry.frame.insetBy(dx: 100, dy: 100), spaces: [1],
+                          minimized: false, appHidden: false, focused: true),
+            TrackedWindow(identity: .init(pid: 101, launched: 1, windowID: 2), appName: "Pinned", bundleID: "test.pinned.running",
+                          title: "Two", frame: display.geometry.frame.insetBy(dx: 120, dy: 120), spaces: [1],
+                          minimized: false, appHidden: false, focused: false),
+            TrackedWindow(identity: .init(pid: 102, launched: 1, windowID: 3), appName: "Remote", bundleID: "test.pinned.remote",
+                          title: "Other Space", frame: display.geometry.frame.insetBy(dx: 140, dy: 140), spaces: [2],
+                          minimized: false, appHidden: false, focused: false),
+            TrackedWindow(identity: .init(pid: 103, launched: 1, windowID: 4), appName: "Unpinned", bundleID: "test.unpinned",
+                          title: "Local", frame: display.geometry.frame.insetBy(dx: 140, dy: 140), spaces: [1],
+                          minimized: false, appHidden: false, focused: false),
+        ]
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+
+        for floating in [false, true] {
+            controller.settings.floatingCapsules = floating
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+
+            let pinnedButtons = panel.buttons.filter { $0.pinnedBundleID != nil }
+            let unpinnedButtons = panel.buttons.filter { $0.pinnedBundleID == nil }
+            XCTAssertEqual(pinnedButtons.count, 3)
+            XCTAssertEqual(pinnedButtons.filter { $0.pinnedBundleID == "test.pinned.running" }.count, 2)
+            let remoteStub = try XCTUnwrap(pinnedButtons.first { $0.pinnedBundleID == "test.pinned.remote" })
+            XCTAssertEqual(remoteStub.count, 1)
+            XCTAssertEqual(remoteStub.targetTokens, ["102:1.0:3"])
+            XCTAssertEqual(unpinnedButtons.count, 1)
+
+            XCTAssertFalse(panel.pinnedDivider.isHidden)
+            XCTAssertNil(panel.pinnedDivider.hitTest(NSPoint(x: 1, y: 1)))
+            let lastPinned = try XCTUnwrap(pinnedButtons.last)
+            let firstUnpinned = try XCTUnwrap(unpinnedButtons.first)
+            let leftGap = panel.pinnedDivider.frame.minX - lastPinned.frame.maxX
+            let rightGap = firstUnpinned.frame.minX - panel.pinnedDivider.frame.maxX
+            XCTAssertGreaterThan(leftGap, 0)
+            XCTAssertEqual(leftGap, rightGap, accuracy: 1.0)
+            XCTAssertEqual(panel.reorderOrigins()["__pinned-divider"], panel.pinnedDivider.frame)
+            XCTAssertEqual(panel.layoutPositions()["__pinned-divider"]?.target, panel.pinnedDivider.frame)
+        }
+
+        // Removing all unpinned windows hides the divider and removes it from tracked layout frames.
+        controller.windows.removeAll { $0.bundleID == "test.unpinned" }
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertTrue(panel.pinnedDivider.isHidden)
+        XCTAssertNil(panel.reorderOrigins()["__pinned-divider"])
+        XCTAssertNil(panel.layoutPositions()["__pinned-divider"])
+    }
+
+    @MainActor func testSingleIconButtonsStayOneToOneAndTightenWithEdgeIcons() {
+        var normalStyle = TaskbarStyle(layout: .floating)
+        normalStyle.edgeToEdgeAppIcons = false
+        let height = normalStyle.metrics.controlHeight
+        let logicalHeight = height / normalStyle.size.scale
+        XCTAssertEqual(TaskButton.naturalCapsuleWidth("", style: normalStyle), logicalHeight, accuracy: 0.001)
+
+        var edgeStyle = normalStyle
+        edgeStyle.edgeToEdgeAppIcons = true
+        XCTAssertEqual(TaskButton.naturalCapsuleWidth("", style: edgeStyle), logicalHeight, accuracy: 0.001)
+
+        let normalGeometry = TaskbarControlGeometry(
+            size: CGSize(width: height, height: height),
+            style: normalStyle,
+            text: "",
+            count: 1,
+            compact: true,
+            launcher: false,
+            roundedSquare: true
+        )
+        XCTAssertFalse(normalGeometry.tightSingletonIcon)
+        XCTAssertFalse(normalGeometry.edgeIcon)
+        XCTAssertEqual(normalGeometry.icon.midX, height / 2, accuracy: 0.001)
+        XCTAssertEqual(normalGeometry.icon.midY, height / 2, accuracy: 0.001)
+
+        let tightGeometry = TaskbarControlGeometry(
+            size: CGSize(width: height, height: height),
+            style: edgeStyle,
+            text: "",
+            count: 1,
+            compact: true,
+            launcher: false,
+            roundedSquare: true
+        )
+        XCTAssertTrue(tightGeometry.tightSingletonIcon)
+        XCTAssertFalse(tightGeometry.edgeIcon)
+        XCTAssertEqual(tightGeometry.icon.midX, height / 2, accuracy: 0.001)
+        XCTAssertGreaterThan(tightGeometry.icon.width, normalGeometry.icon.width)
+        XCTAssertLessThan(tightGeometry.icon.width, height)
+
+        let mergedWidth = TaskButton.naturalCapsuleWidth("", count: 2, style: edgeStyle) * edgeStyle.size.scale
+        let mergedGeometry = TaskbarControlGeometry(
+            size: CGSize(width: mergedWidth, height: height),
+            style: edgeStyle,
+            text: "",
+            count: 2,
+            compact: true,
+            launcher: false,
+            roundedSquare: false
+        )
+        XCTAssertTrue(mergedGeometry.edgeIcon)
+        XCTAssertFalse(mergedGeometry.tightSingletonIcon)
+    }
+
 }

@@ -11,6 +11,8 @@ struct TaskbarControlGeometry: Equatable {
     let badgeFont: CGFloat
     let notificationBadgeFont: CGFloat
     let edgeIcon: Bool
+    let tightSingletonIcon: Bool
+    let artworkFraction: CGFloat
     let square: Bool
     let badgeRadius: CGFloat
     static let notificationBadgeLogicalHeight: CGFloat = 16
@@ -40,10 +42,14 @@ struct TaskbarControlGeometry: Equatable {
         titleFont = 12*style.size.textCompensation*scale
         badgeFont = 11*style.size.textCompensation*scale
         notificationBadgeFont = Self.notificationFontSize(forBadgeHeight: hBadge)
-        edgeIcon = style.edgeToEdgeAppIcons && !text.isEmpty && !launcher
+        let hasBadge = count > 1 || (notificationBadge?.isEmpty == false)
+        let pureSingletonIcon = text.isEmpty && !hasBadge && !launcher
+        edgeIcon = style.edgeToEdgeAppIcons && !launcher && (!text.isEmpty || hasBadge)
+        tightSingletonIcon = style.edgeToEdgeAppIcons && pureSingletonIcon
+        artworkFraction = tightSingletonIcon ? 0.84 : ConcentricCapsule.paddedArtworkFraction
         square = style.layout.isFloating
         let showsTitle = !compact && !text.isEmpty
-        let iconSize = h*(launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
+        let iconSize = h*(launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : (tightSingletonIcon ? 0.84 : 0.8)))
         let inset = edgeIcon ? 0 : h*0.1
         let minTrailingX = inset+iconSize+6*scale
         let farRight = size.width-10*scale
@@ -131,7 +137,7 @@ struct TaskbarControlShape: Shape {
             return Path(TaskbarCapsuleContour.path(in:rect))
         }
         if geometry.square {
-            let value = ConcentricCapsule.geometry(in:rect)
+            let value = ConcentricCapsule.geometry(in:rect,artworkFraction:geometry.artworkFraction)
             guard value.padding > 0 else { return Path(value.path) }
             let stroke = value.path.copy(strokingWithWidth:value.padding*2,lineCap:.round,lineJoin:.round,miterLimit:1)
             // A stroked contour has an opposite-winding inner boundary. Joining
@@ -300,7 +306,7 @@ struct TaskbarControlShape: Shape {
             }
         }
         let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
-            icon:geometry.edgeIcon ? EdgeIconArtwork.image(button.icon) : button.icon,
+            icon:(geometry.edgeIcon || geometry.tightSingletonIcon) ? EdgeIconArtwork.image(button.icon) : button.icon,
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
             notificationBadge:button.notificationBadge,
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
@@ -359,6 +365,91 @@ struct TaskbarControlShape: Shape {
         withTransaction(transaction) { if state.style != style { state.style = style }; if state.size != size { state.size = size } }
     }
     func setMarker(_ x: CGFloat?) { if state.marker != x { state.marker = x } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+@MainActor private final class TaskbarPinnedDividerState: ObservableObject {
+    @Published var size = CGSize.zero
+    @Published var style = TaskbarStyle()
+}
+
+@MainActor private struct TaskbarPinnedDividerView: View {
+    @ObservedObject var state: TaskbarPinnedDividerState
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        Group {
+            if state.style.layout.isFloating {
+                Group {
+                    if state.style.usesLiquidGlass, #available(macOS 26,*) {
+                        Color.clear.glassEffect(.regular,in:Capsule())
+                    } else if reduceTransparency {
+                        Capsule().fill(state.style.dark ? Color.black : .white)
+                    } else {
+                        Capsule().fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay(Capsule().fill(Color(nsColor:state.style.tintColor)))
+                .overlay {
+                    if !state.style.usesLiquidGlass {
+                        Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.28 : 0.14),lineWidth:0.75)
+                    }
+                }
+                .shadow(color:.black.opacity(state.style.usesLiquidGlass ? 0 : Double(state.style.shadowOpacity)),
+                        radius:2*state.style.size.scale,y:0.5*state.style.size.scale)
+            } else {
+                Capsule()
+                    .fill((state.style.dark ? Color.white : .black).opacity(contrast == .increased ? 0.45 : 0.28))
+            }
+        }
+        .frame(width:state.size.width,height:state.size.height)
+        .environment(\.controlActiveState,.active)
+    }
+}
+
+@MainActor final class TaskbarPinnedDivider: NSView {
+    struct Metrics: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let totalSpan: CGFloat
+        let reserve: CGFloat
+    }
+    static func metrics(for style: TaskbarStyle) -> Metrics {
+        let scale = style.size.scale
+        let spacing = style.metrics
+        let buttonHeight = spacing.controlHeight
+        let gap = spacing.spacing
+        let height = (buttonHeight * 0.62).rounded()
+        let width: CGFloat = style.layout.isFloating
+            ? max(3, (3.5 * scale).rounded())
+            : max(1.5, (1.5 * scale * 2).rounded() / 2)
+        let sideGap = max(6 * scale, gap + 2 * scale)
+        let totalSpan = 2 * sideGap + width
+        let reserve = max(0, totalSpan - gap)
+        return Metrics(width:width,height:height,totalSpan:totalSpan,reserve:reserve)
+    }
+    private let state = TaskbarPinnedDividerState()
+    private let host: NSHostingView<TaskbarPinnedDividerView>
+    override init(frame: NSRect) {
+        host = PassiveTaskbarHost(rootView:TaskbarPinnedDividerView(state:state))
+        host.sizingOptions = []
+        super.init(frame:frame)
+        clipsToBounds = false
+        wantsLayer = true
+        setAccessibilityElement(false)
+        setAccessibilityHidden(true)
+        addSubview(host)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func configure(_ style: TaskbarStyle, size: CGSize) {
+        host.frame = bounds
+        appearance = style.appearance
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if state.style != style { state.style = style }
+            if state.size != size { state.size = size }
+        }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
