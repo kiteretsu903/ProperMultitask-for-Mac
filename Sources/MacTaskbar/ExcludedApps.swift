@@ -156,23 +156,12 @@ extension SettingsPanelModel {
     func setUnifyExclusions(_ enabled: Bool) {
         settings.unifyExclusions = enabled
         guard enabled else { refresh(); return }
-        let hidden = controller.shelf.hiddenApplications
-        let union = Array(Set(settings.excludedTaskbarApps).union(hidden)).sorted()
-        settings.excludedTaskbarApps = union
-        settings.pinnedTaskbarApps.removeAll { union.contains($0) }
-        let catalogIDs = Set(controller.shelf.categoryApplications.map(\.id))
-        let toHide = union.filter { !hidden.contains($0) && catalogIDs.contains($0) }
-        if !toHide.isEmpty {
-            changeCategories(.visibility(toHide, hidden: true))
-        } else {
-            refresh()
-        }
+        controller.reconcileUnifiedExclusions()
+        refresh()
     }
 
     func excludeTaskbarAppIDs(_ ids: [String]) {
-        for id in ids {
-            controller.excludeAppFromTaskbar(id)
-        }
+        controller.excludeAppsFromTaskbar(ids)
         excludedAppError = ""
         refresh()
     }
@@ -215,8 +204,7 @@ extension SettingsPanelModel {
     func removeUnifiedExcludedApp(_ id: String) {
         settings.excludedTaskbarApps.removeAll { $0 == id }
         excludedAppError = ""
-        let catalogIDs = Set(controller.shelf.categoryApplications.map(\.id))
-        if controller.shelf.hiddenApplications.contains(id), catalogIDs.contains(id) {
+        if controller.shelf.hiddenApplications.contains(id) {
             changeCategories(.visibility([id], hidden: false))
         } else {
             refresh()
@@ -236,9 +224,7 @@ extension SettingsPanelModel {
     }
 
     func addPinnedApps(_ ids: [String]) {
-        for id in ids {
-            controller.pinApp(id)
-        }
+        controller.pinApps(ids)
         refresh()
     }
 

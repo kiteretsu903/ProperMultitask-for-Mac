@@ -21,15 +21,11 @@ struct TaskbarWidthConfiguration: Equatable {
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
-    let showNotificationBadges: Bool
-    let badges: [String:String]
     let overrides: [String:TaskbarAppDisplayOverride]
-    init(_ s: Settings, badges: [String:String] = [:]) {
+    init(_ s: Settings) {
         mode = s.itemWidthMode; stable = s.keepItemWidthsStable; maximum = s.buttonWidth
         size = s.barSize; edgeIcons = s.edgeToEdgeAppIcons
         groupByApp = s.groupItemsByApp; mergeMode = s.mergeMode; showAppNames = s.showMergedAppName
-        showNotificationBadges = s.taskbarNotificationBadges
-        self.badges = s.taskbarNotificationBadges ? badges : [:]
         overrides = s.taskbarAppDisplayOverrides
     }
 }
@@ -57,7 +53,7 @@ extension TaskButton {
 extension TaskbarController {
     func adaptiveWidths(for current: [TrackedWindow]) -> (windows: [String:CGFloat]?, groups: [String:CGFloat]) {
         let activeBadges = settings.taskbarNotificationBadges ? badgeReader.badges : [:]
-        let configuration = TaskbarWidthConfiguration(settings,badges:activeBadges)
+        let configuration = TaskbarWidthConfiguration(settings)
         if widthConfiguration != configuration {
             widthConfiguration = configuration; itemWidths.reset(); widthUpdate?.cancel(); widthUpdate = nil
         }
@@ -67,13 +63,21 @@ extension TaskbarController {
         for window in current {
             let override = configuration.overrides[window.bundleID]
             let title = override == .iconOnly ? "" : (window.title.isEmpty ? window.appName : window.title)
-            widths[window.token] = itemWidths.width(identity:window.token,title:title,
-                measured:TaskButton.naturalCapsuleWidth(title,notificationBadge:activeBadges[window.bundleID],style:settings.style),stable:configuration.stable,now:now)
+            let base = itemWidths.width(identity:window.token,title:title,
+                measured:TaskButton.naturalCapsuleWidth(title,style:settings.style),stable:configuration.stable,now:now)
+            if let badge = activeBadges[window.bundleID], !badge.isEmpty {
+                let badgeDelta = TaskbarControlGeometry.notificationWidth(badge,fontScale:settings.style.size.textCompensation)+8
+                widths[window.token] = title.isEmpty
+                    ? max(base,TaskButton.naturalCapsuleWidth("",notificationBadge:badge,style:settings.style))
+                    : base+badgeDelta
+            } else {
+                widths[window.token] = base
+            }
         }
         let groups = Dictionary(grouping:current,by:\.bundleID).mapValues { members -> CGFloat in
             let bundleID = members[0].bundleID
             let override = configuration.overrides[bundleID]
-            let showName = override == .alwaysMerge ? true : (override == .iconOnly ? false : configuration.showAppNames)
+            let showName = override == .iconOnly ? false : configuration.showAppNames
             let title = showName ? members[0].appName : ""
             return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[bundleID],style:settings.style)
         }

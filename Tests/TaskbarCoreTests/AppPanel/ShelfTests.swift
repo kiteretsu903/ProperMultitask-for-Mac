@@ -85,6 +85,7 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(AppBadgeAggregation.aggregate(["2", "15", " 3 "]), "20")
         XCTAssertEqual(AppBadgeAggregation.aggregate(["•", "4"]), "4")
         XCTAssertEqual(AppBadgeAggregation.aggregate(["•", " "]), "•")
+        XCTAssertEqual(AppBadgeAggregation.aggregate([String(Int.max), "1"]), "\(Int.max)+")
     }
 
 }

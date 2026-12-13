@@ -75,7 +75,7 @@ actor ShelfCategoryStore {
             _ = try next.custom?.apply(change,installed:apps)
         case let .visibility(ids, hidden):
             let available = Set(apps.map(\.id))
-            guard !ids.isEmpty, ids.allSatisfy({ available.contains($0) }) else {
+            guard !ids.isEmpty, ids.allSatisfy({ hidden ? available.contains($0) : (available.contains($0) || next.hiddenApplications.contains($0)) }) else {
                 throw ShelfDataError.invalid("The selected apps changed. Refresh the application list and try again.")
             }
             if hidden { next.hiddenApplications.formUnion(ids) }

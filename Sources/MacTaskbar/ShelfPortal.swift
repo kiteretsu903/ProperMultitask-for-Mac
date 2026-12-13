@@ -31,6 +31,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var setupAlerts: [SetupAlertItem] = []
     private(set) var notificationBadgesEnabled = true
     private(set) var notificationBadges: [String:String] = [:]
+    private var deferredBadgeProjection = false
     private(set) var intent = ShelfIntent()
     private(set) var panel: ShelfPanel?
     private(set) var canvas: ShelfCanvas?
@@ -1819,6 +1820,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         activeDialogController?.cancel()
         suppressingPromptDrain = false
         alertPopover.dismiss()
+        deferredBadgeProjection = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; badgeTimer?.invalidate(); badgeTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
@@ -1935,6 +1937,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
+        }
+        if deferredBadgeProjection {
+            deferredBadgeProjection = false
+            if occupied { project() }
         }
         let keys = deferredArtwork; deferredArtwork.removeAll(keepingCapacity:true)
         if !keys.isEmpty { applyPreparedArtwork(keys) }
@@ -2816,7 +2822,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
         }
         guard loaded, loadError == nil, saveError == nil else { return menu }
-        if apps[id] != nil {
+        if apps[id] != nil && !id.hasPrefix("path:") {
             menu.divider()
             let pinned = isPinnedToTaskbar?(id) ?? false
             menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
@@ -2885,6 +2891,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }
+    private var canProjectBadgeChanges: Bool {
+        occupied && !presentationAnimating && canvas?.closingFolder != true &&
+            canvas?.contentMotionActive != true && canvas?.browseTransition.active != true &&
+            pagePlayback == nil && intent.drag == nil
+    }
     func configureNotificationBadges(enabled: Bool, badges: [String:String]) {
         let changed = notificationBadgesEnabled != enabled || notificationBadges != badges
         notificationBadgesEnabled = enabled
@@ -2893,14 +2904,24 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if enabled && intent.wantsVisible { requestBadgeRefresh?() }
         guard changed else { return }
         invalidateBrowseSceneCache()
-        if occupied { project() }
+        if canProjectBadgeChanges {
+            deferredBadgeProjection = false
+            project()
+        } else if occupied {
+            deferredBadgeProjection = true
+        }
     }
     func updateNotificationBadges(_ badges: [String:String]) {
         guard notificationBadges != badges else { return }
         notificationBadges = badges
         guard notificationBadgesEnabled else { return }
         invalidateBrowseSceneCache()
-        if occupied { project() }
+        if canProjectBadgeChanges {
+            deferredBadgeProjection = false
+            project()
+        } else if occupied {
+            deferredBadgeProjection = true
+        }
     }
     private func scheduleBadgeTimerIfNeeded() {
         badgeTimer?.invalidate(); badgeTimer = nil

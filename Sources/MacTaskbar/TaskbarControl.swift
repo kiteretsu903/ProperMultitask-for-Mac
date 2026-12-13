@@ -36,22 +36,33 @@ struct TaskbarControlGeometry: Equatable {
         let showsTitle = !compact && !text.isEmpty
         let iconSize = h*(launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
         let inset = edgeIcon ? 0 : h*0.1
-        var rightEdge = size.width-10*scale
+        let minTrailingX = inset+iconSize+6*scale
+        let farRight = size.width-10*scale
+        let badgeSize = count > 1 ? Self.countWidth(count,fontScale:style.size.textCompensation)*scale : 0
+        let badgeReserve = badgeSize > 0 ? badgeSize+4*scale : 0
+        var rightEdge = farRight
         if let notif = notificationBadge, !notif.isEmpty {
-            let w = Self.notificationWidth(notif,fontScale:style.size.textCompensation)*scale
-            let hBadge = 16*scale
-            self.notificationBadge = CGRect(x:rightEdge-w,y:(h-hBadge)/2,width:w,height:hBadge)
-            rightEdge = self.notificationBadge.minX-4*scale
+            let naturalNotifWidth = Self.notificationWidth(notif,fontScale:style.size.textCompensation)*scale
+            let availableNotifWidth = farRight-minTrailingX-badgeReserve
+            if availableNotifWidth >= 14*scale {
+                let w = min(naturalNotifWidth,availableNotifWidth)
+                let hBadge = 16*scale
+                self.notificationBadge = CGRect(x:farRight-w,y:(h-hBadge)/2,width:w,height:hBadge)
+                rightEdge = self.notificationBadge.minX-4*scale
+            } else {
+                self.notificationBadge = .zero
+            }
         } else {
             self.notificationBadge = .zero
         }
-        let badgeSize = count > 1 ? Self.countWidth(count,fontScale:style.size.textCompensation)*scale : 0
-        badge = count > 1 ? CGRect(x:rightEdge-badgeSize,y:(h-badgeSize)/2,width:badgeSize,height:badgeSize) : .zero
-        let end = count > 1 ? badge.minX-8*scale : (!self.notificationBadge.isEmpty ? self.notificationBadge.minX-8*scale : size.width-10*scale)
+        badge = (count > 1 && rightEdge-badgeSize >= minTrailingX)
+            ? CGRect(x:rightEdge-badgeSize,y:(h-badgeSize)/2,width:badgeSize,height:badgeSize)
+            : .zero
+        let end = !badge.isEmpty ? badge.minX-8*scale : (!self.notificationBadge.isEmpty ? self.notificationBadge.minX-8*scale : farRight)
         let gap = (launcher ? 5.0 : 6.0)*scale
         let available = max(0,end-inset-iconSize-gap)
         let titleWidth = showsTitle ? (launcher ? min(available,ceil(Self.textSize(text,font:.systemFont(ofSize:titleFont,weight:.medium)).width)+4*scale) : available) : 0
-        let iconX = showsTitle && launcher ? (size.width-iconSize-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && count <= 1 && self.notificationBadge.isEmpty ? (size.width-iconSize)/2 : inset)
+        let iconX = showsTitle && launcher ? (size.width-iconSize-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-iconSize)/2 : inset)
         icon = CGRect(x:iconX,y:(h-iconSize)/2,width:iconSize,height:iconSize)
         let lineHeight = Self.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation,weight:.medium)).height*scale
         title = CGRect(x:icon.maxX+gap,y:(h-lineHeight)/2,width:titleWidth,height:lineHeight)

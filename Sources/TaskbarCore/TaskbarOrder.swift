@@ -127,7 +127,15 @@ public enum TaskbarReorder {
         }
         let region = regions.first { x <= $0.maxX } ?? regions[regions.count-1]
         let after = x >= (region.minX+region.maxX)/2
-        let token = !groupByApp || region.item.app == source.app ? (after ? region.item.windows.last : region.item.windows.first) : nil
+        let token: String?
+        if !groupByApp {
+            // Forced-merged items anchor at their first window in independent mode.
+            token = region.item.windows.first
+        } else if region.item.app == source.app {
+            token = after ? region.item.windows.last : region.item.windows.first
+        } else {
+            token = nil
+        }
         return (TaskbarOrderTarget(app: region.item.app,window: token,after: after),after ? region.maxX : region.minX)
     }
 }

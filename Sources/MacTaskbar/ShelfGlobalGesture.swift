@@ -17,6 +17,7 @@ import ApplicationServices
     private var paused = false
     private(set) var status = "Off"
     private(set) var registered = false
+    private(set) var captureFailed = false
     var deviceCount: Int { source.deviceCount }
     var progress: ((ShelfPinchSnapshot) -> Void)?
     private var activeProgress: ShelfPinchSnapshot?
@@ -145,20 +146,21 @@ import ApplicationServices
     }
     func configure(enabled: Bool, paused: Bool = false) {
         if requested == enabled, self.paused == paused, (!enabled || paused || registered) { return }
-        stop(); requested = enabled; self.paused = paused
+        stop(); requested = enabled; self.paused = paused; captureFailed = false
         guard enabled else { changed?(); return }
         guard !paused else { status = "Paused"; changed?(); return }
         guard permission() else { status = "\(WindowControlPermission.name) permission required."; changed?(); return }
         systemSettings = readSystemSettings(); lastSettingsRead = ProcessInfo.processInfo.systemUptime
         _ = desktop.start(); refreshEligibility()
-        guard eventTap.start() else { status = "\(WindowControlPermission.name) permission required."; changed?(); return }
+        guard eventTap.start() else { captureFailed = true; status = "\(WindowControlPermission.name) permission required."; changed?(); return }
         eventTap.failed = { [weak self] in
             guard let self else { return }; self.abortProgress(); self.source.stop(); self.desktop.stop(); self.registered = false
+            self.captureFailed = true
             self.status = "Gesture capture stopped."; self.changed?()
         }
         guard source.start() else { eventTap.stop(); status = "No trackpad found."; changed?(); return }
         let monitor = makeMonitor { [weak self] in self?.restartDevices() }
-        guard monitor.start() else { source.stop(); eventTap.stop(); status = "Trackpad monitoring unavailable."; changed?(); return }
+        guard monitor.start() else { source.stop(); eventTap.stop(); captureFailed = true; status = "Trackpad monitoring unavailable."; changed?(); return }
         self.monitor = monitor; registered = true; refreshEligibility()
     }
     private func restartDevices() {
@@ -176,6 +178,7 @@ import ApplicationServices
         desktop.check()
         if ProcessInfo.processInfo.systemUptime-lastSettingsRead >= 1 { refreshSystemSettings() }
         if !permission() || !eventTap.active {
+            captureFailed = true
             abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check \(WindowControlPermission.name) permission."; changed?()
         }
     }
@@ -190,7 +193,7 @@ import ApplicationServices
     }
     func invalidateSession() { abortProgress(); eventTap.invalidateSession() }
     func stop() {
-        latestCaptureDecision = nil
+        latestCaptureDecision = nil; captureFailed = false
         abortProgress(); monitor?.stop(); monitor = nil
         source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Off"
     }

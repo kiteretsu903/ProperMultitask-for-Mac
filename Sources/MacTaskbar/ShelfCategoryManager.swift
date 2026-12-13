@@ -312,7 +312,10 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         }.frame(minWidth:680,minHeight:420)
             .onDisappear { drag.clear(); hoveredGroup = nil }
             .onChange(of:model.customCategories) { _, custom in if !custom { nameEditor = nil } }
-            .onChange(of:selection.group) { _,_ in selectedApps.removeAll(); query = ""; nameEditor = nil }
+            .onChange(of:selection.group) { _, group in
+                selectedApps.removeAll(); query = ""
+                if nameEditor != group { nameEditor = nil }
+            }
             .onChange(of:query) { _,_ in selectedApps.removeAll() }
             .onChange(of:model.revision) { _,_ in
                 selection.reconcile(groups:data.layout.groups)

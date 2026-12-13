@@ -467,7 +467,7 @@ struct ShelfCategoryManagerData {
                     granted: model.accessibilityGranted,
                     okText: "Enabled",
                     missingText: "Not enabled",
-                    description: "Needed for window management, maximized-window work area, fullscreen detection, App Panel global shortcut, and four-finger pinch gesture.",
+                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, App Panel global shortcut, and four-finger pinch gesture.",
                     buttonTitle: "Open \(WindowControlPermission.name) Settings",
                     id: "general-permission-window-control"
                 ) {
@@ -552,7 +552,7 @@ struct ShelfCategoryManagerData {
                             .font(.subheadline.weight(.semibold))
                         note("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
                         note("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
-                        note("\(WindowControlPermission.name) is used solely to manage windows and respond to your configured App Panel shortcuts and gestures.")
+                        note("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured App Panel shortcuts and gestures.")
                         note("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
                     }
                 }

@@ -259,7 +259,9 @@ final class TaskbarBackground: NSView {
     func clearReorderMarker() { backdrop.setMarker(nil) }
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
         guard let source = sender.draggingSource as? TaskButton, source.window === window,
-              source.draggedItem != nil, source.reorderItem == source.draggedItem, !source.isHiddenOrHasHiddenAncestor,
+              let dragged = source.draggedItem,
+              source.reorderItem == dragged || (source.pinnedBundleID != nil && source.reorderItem?.app == dragged.app),
+              !source.isHiddenOrHasHiddenAncestor,
               sender.draggingSourceOperationMask.contains(.move),
               let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
             clearReorderMarker(); return []

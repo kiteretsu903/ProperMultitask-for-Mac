@@ -36,4 +36,30 @@ final class TaskbarOrderTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(TaskbarOrder.self, from: Data("{broken".utf8)))
         XCTAssertThrowsError(try JSONDecoder().decode(TaskbarOrder.self, from: Data("[]".utf8)))
     }
+
+    func testIndependentReorderAfterForcedMergedSlotUsesAnchorWindow() {
+        let windows = [
+            LayoutItem(app: "C", windows: ["c1"]),
+            LayoutItem(app: "A", windows: ["a1"]),
+            LayoutItem(app: "B", windows: ["b1"]),
+            LayoutItem(app: "A", windows: ["a2"]),
+        ]
+        var order = TaskbarOrder()
+        order.setGrouping(false, items: windows)
+        let slots = [
+            TaskbarOrderSlot(item: LayoutItem(app: "C", windows: ["c1"]), minX: 0, maxX: 100),
+            TaskbarOrderSlot(item: LayoutItem(app: "A", windows: ["a1", "a2"]), minX: 103, maxX: 203),
+            TaskbarOrderSlot(item: LayoutItem(app: "B", windows: ["b1"]), minX: 206, maxX: 306),
+        ]
+        let destination = TaskbarReorder.destination(source: slots[0].item, x: 190, slots: slots, groupByApp: false)
+        XCTAssertEqual(destination?.target, TaskbarOrderTarget(app: "A", window: "a1", after: true))
+        XCTAssertTrue(order.move(slots[0].item, to: destination!.target, groupByApp: false))
+        let projected = LayoutEngine.layout(
+            order.arranged(windows, groupByApp: false),
+            available: 600,
+            groupByApp: false,
+            forcedMergedApps: ["A"]
+        )
+        XCTAssertEqual(projected.items.map(\.app), ["A", "C", "B"])
+    }
 }
