@@ -195,4 +195,31 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertTrue(panel.makeFirstResponder(otherField))
         XCTAssertEqual(storage.attribute(StickyMarkdownTextView.hiddenSyntaxAttributeKey, at: 9, effectiveRange: nil) as? Bool, true)
     }
+
+    @MainActor
+    func testBlockquoteDrawsContinuousBarAcrossWrappedAndConsecutiveLines() throws {
+        _ = NSApplication.shared
+        let textView = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 400))
+        let delegate = StickyLayoutManagerDelegate()
+        textView.layoutManager?.delegate = delegate
+
+        textView.string = "> First quote paragraph that wraps across multiple visual lines in narrow sticky width.\n>\n> Second consecutive quote line.\n\n> Separate quote block."
+        textView.applyMarkdownStyling(forceInactive: true)
+
+        let layoutManager = try XCTUnwrap(textView.layoutManager)
+        let textContainer = try XCTUnwrap(textView.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        let bars = textView.blockquoteBarRects(in: textView.bounds)
+        XCTAssertEqual(bars.count, 2)
+
+        let firstLineRect = layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        XCTAssertGreaterThan(bars[0].height, firstLineRect.height * 3)
+
+        // Redrawing only a middle strip of the first block still produces the complete unified bar.
+        let midStrip = NSRect(x: 0, y: bars[0].midY - 2, width: textView.bounds.width, height: 4)
+        let partialBars = textView.blockquoteBarRects(in: midStrip)
+        XCTAssertEqual(partialBars.count, 1)
+        XCTAssertEqual(partialBars[0], bars[0])
+    }
 }

@@ -480,26 +480,72 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         setSelectedRange(selected)
     }
 
-    override func drawBackground(in rect: NSRect) {
-        super.drawBackground(in: rect)
-        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
+    func blockquoteBarRects(in rect: NSRect) -> [NSRect] {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return [] }
+        let totalGlyphs = layoutManager.numberOfGlyphs
+        guard totalGlyphs > 0 else { return [] }
+
         let origin = textContainerOrigin
         let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
-        guard visibleGlyphRange.length > 0 else { return }
+        guard visibleGlyphRange.length > 0 else { return [] }
 
-        palette.ink.withAlphaComponent(0.28).setFill()
-        var glyphIndex = visibleGlyphRange.location
-        let endGlyph = NSMaxRange(visibleGlyphRange)
-        while glyphIndex < endGlyph {
+        let source = storage.string as NSString
+        func isBlockquoteLine(atGlyph glyphIndex: Int) -> Bool {
+            guard glyphIndex >= 0, glyphIndex < totalGlyphs else { return false }
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+            guard charIndex < storage.length else { return false }
+            let lineStart = source.lineRange(for: NSRange(location: charIndex, length: 0)).location
+            guard lineStart < storage.length else { return false }
+            return storage.attribute(Self.blockquoteAttributeKey, at: lineStart, effectiveRange: nil) as? Bool == true
+        }
+
+        var startRange = NSRange()
+        _ = layoutManager.lineFragmentRect(forGlyphAt: visibleGlyphRange.location, effectiveRange: &startRange)
+        var startGlyph = startRange.location
+        while startGlyph > 0 && isBlockquoteLine(atGlyph: startGlyph) {
+            var prevRange = NSRange()
+            _ = layoutManager.lineFragmentRect(forGlyphAt: startGlyph - 1, effectiveRange: &prevRange)
+            guard prevRange.location < startGlyph, isBlockquoteLine(atGlyph: prevRange.location) else { break }
+            startGlyph = prevRange.location
+        }
+
+        let endVisibleGlyph = NSMaxRange(visibleGlyphRange)
+        var bars: [NSRect] = []
+        var blockMinY: CGFloat?
+        var blockMaxY: CGFloat?
+
+        func flushBlock() {
+            guard let minY = blockMinY, let maxY = blockMaxY else { return }
+            bars.append(NSRect(x: origin.x + 5, y: origin.y + minY + 2, width: 2.5, height: max(4, (maxY - minY) - 4)))
+            blockMinY = nil
+            blockMaxY = nil
+        }
+
+        var glyphIndex = startGlyph
+        while glyphIndex < totalGlyphs {
+            if glyphIndex >= endVisibleGlyph && blockMinY == nil { break }
             var lineGlyphRange = NSRange()
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineGlyphRange)
-            let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
-            if charIndex < storage.length,
-               storage.attribute(Self.blockquoteAttributeKey, at: charIndex, effectiveRange: nil) as? Bool == true {
-                let barRect = NSRect(x: origin.x + 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
-                NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25).fill()
+            let checkGlyph = lineGlyphRange.length > 0 ? lineGlyphRange.location : glyphIndex
+            if isBlockquoteLine(atGlyph: checkGlyph) {
+                blockMinY = min(blockMinY ?? lineRect.minY, lineRect.minY)
+                blockMaxY = max(blockMaxY ?? lineRect.maxY, lineRect.maxY)
+            } else {
+                flushBlock()
             }
             glyphIndex = max(NSMaxRange(lineGlyphRange), glyphIndex + 1)
+        }
+        flushBlock()
+        return bars
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        let bars = blockquoteBarRects(in: rect)
+        guard !bars.isEmpty else { return }
+        palette.ink.withAlphaComponent(0.28).setFill()
+        for barRect in bars {
+            NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25).fill()
         }
     }
 
