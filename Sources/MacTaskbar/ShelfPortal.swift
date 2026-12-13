@@ -2438,7 +2438,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
-        canvas?.allCategoriesButton.cancelHover()
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
@@ -2738,7 +2737,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var menu = AppMenu()
         let tree = browsing(mode:browsePreferences.mode)
         if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
-        menu.command(tree.folders[id] == nil ? "Open" : "Open Folder") { [weak self] in self?.activate(id) }
+        menu.command(tree.folders[id] == nil ? "Open" : (browsePreferences.mode == .categories ? "Open Category" : "Open Folder")) { [weak self] in self?.activate(id) }
         guard loaded, loadError == nil, saveError == nil else { return menu }
         menu.command(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
         if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
@@ -2751,7 +2750,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         if browsePreferences.mode == .categories {
             menu.divider()
-            menu.command("Manage Apps…",enabled:categoryControlsReady) { [weak self] in
+            menu.command("Manage Apps & Categories…",enabled:categoryControlsReady) { [weak self] in
                 self?.onManageCategories?(tree.folders[id] != nil ? id : tree.parent(of:id))
             }
             if customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
@@ -2761,7 +2760,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                         Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
                     }
                 }
-                menu.submenu("Move to Group",enabled:categoryControlsReady,destinations)
+                menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
             }
         }
         guard browsePreferences.mode == .custom else { return menu }

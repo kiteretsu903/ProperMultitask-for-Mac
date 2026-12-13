@@ -103,7 +103,7 @@ struct ShelfCategoryManagerData {
     var categoryStatus: String? {
         let shelf = controller.shelf
         if let error = shelf.categoryError { return error }
-        if shelf.categoryBusy { return "Saving groups…" }
+        if shelf.categoryBusy { return "Saving categories…" }
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
     }
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
@@ -436,10 +436,10 @@ struct ShelfCategoryManagerData {
                     Picker("Newly installed apps",selection:model.newApplicationGrouping) {
                         ForEach(ShelfNewApplicationGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
                     }.accessibilityIdentifier("category-new-apps").disabled(!model.categoryControlsReady)
-                    Button("Reset Groups…") { model.owner?.confirmCategoryReset() }
+                    Button("Reset Categories…") { model.owner?.confirmCategoryReset() }
                         .accessibilityIdentifier("category-reset").disabled(!model.categoryControlsReady)
                 }
-                Button("Manage Apps…") { model.owner?.showCategoryManager() }
+                Button("Manage Apps & Categories…") { model.owner?.showCategoryManager() }
                     .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
                 if let status = model.categoryStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)

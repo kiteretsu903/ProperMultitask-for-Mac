@@ -45,7 +45,7 @@ import XCTest
         XCTAssertFalse(canvas.categoryManagerButton.isHidden)
         let automatic = canvas.items.map(\.id)
         XCTAssertEqual(Set(automatic),["category:Music","category:Utilities",ShelfCategoryLayout.otherID])
-        XCTAssertFalse(canvas.contextMenuForItem?("test.category.a").items.contains { $0.title == "Move to Group" } ?? true)
+        XCTAssertFalse(canvas.contextMenuForItem?("test.category.a").items.contains { $0.title == "Move to Category" } ?? true)
         let enabled = await portal.changeCategories(.grouping(.custom))
         XCTAssertTrue(enabled); XCTAssertEqual(canvas.items.map(\.id),automatic)
         XCTAssertFalse(canvas.categoryManagerButton.isHidden)
@@ -56,7 +56,7 @@ import XCTest
         XCTAssertTrue(created); XCTAssertTrue(canvas.items.contains { $0.id == "category:custom:work" })
         let renamed = await portal.changeCategories(.edit(.rename("category:Music","Leisure")))
         XCTAssertTrue(renamed); XCTAssertEqual(canvas.items.first { $0.id == "category:Music" }?.name,"Leisure")
-        let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Group" }?.children)
+        let moveMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.category.a").items.first { $0.title == "Move to Category" }?.children)
         let target = try XCTUnwrap(moveMenu.items.first { $0.title == "Work" })
         XCTAssertTrue(target.enabled); target.perform()
         try await wait { !portal.categoryBusy && portal.categorySnapshot.state.custom?.assignments["test.category.a"] == "category:custom:work" }

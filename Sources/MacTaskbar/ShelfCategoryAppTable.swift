@@ -5,11 +5,14 @@ import SwiftUI
     let applications: [ShelfApplication]
     let data: ShelfCategoryManagerData
     let showsGroups: Bool
+    let customCategories: Bool
     @Binding var selection: Set<String>
     let drag: ShelfCategoryManagerDrag
     let canDrag: Bool
     let enabled: Bool
     let label: String
+    let moveApp: (String, String) -> Void
+    let toggleVisibility: (String, Bool) -> Void
     func makeNSView(context: Context) -> ShelfCategoryDragSource { ShelfCategoryDragSource() }
     func updateNSView(_ view: ShelfCategoryDragSource, context: Context) { view.update(self) }
 }
@@ -59,23 +62,21 @@ import SwiftUI
     let pressed: (String,NSEvent) -> Void
     let dragged: (String,NSEvent) -> Void
     let released: (String,NSEvent) -> Void
+    @State private var hoveredID: String?
     @FocusState private var focused: Bool
     var body: some View {
         List(selection:owner.$selection) {
             ForEach(owner.applications,id:\.id) { app in
-                HStack(spacing:10) {
-                    Image(nsImage:icons.image(app)).resizable().frame(width:28,height:28).accessibilityHidden(true)
-                    Text(app.name).lineLimit(1).help(app.name)
-                    if owner.data.hiddenApplications.contains(app.id) {
-                        Image(systemName:"eye.slash").foregroundStyle(.secondary)
-                            .accessibilityLabel("Hidden from App Panel")
+                let isHidden = owner.data.hiddenApplications.contains(app.id)
+                let isHovered = hoveredID == app.id
+                HStack(spacing:8) {
+                    HStack(spacing:10) {
+                        Image(nsImage:icons.image(app)).resizable().frame(width:28,height:28).accessibilityHidden(true)
+                        Text(app.name).lineLimit(1).help(app.name)
+                        Spacer(minLength:8)
                     }
-                    Spacer(minLength:8)
-                    if owner.showsGroups, let group = owner.data.groupName(for:app.id) {
-                        Text(group).font(.system(size:12)).foregroundStyle(.secondary)
-                            .lineLimit(1).frame(maxWidth:130,alignment:.trailing)
-                    }
-                }.frame(height:40).contentShape(Rectangle())
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .contentShape(Rectangle())
                     .overlay {
                         if owner.canDrag && owner.enabled {
                             ShelfCategoryRowInputView(id:app.id,pressed:pressed,dragged:dragged,released:released)
@@ -83,7 +84,54 @@ import SwiftUI
                         }
                     }
                     .accessibilityElement(children:.combine)
-                    .accessibilityIdentifier("category-app-"+app.id).tag(app.id)
+                    .accessibilityIdentifier("category-app-"+app.id)
+                    if owner.customCategories, let currentGroup = owner.data.groupName(for:app.id) {
+                        let currentID = owner.data.layout.assignments[app.id]
+                        Menu {
+                            ForEach(owner.data.layout.groups.filter { $0.id != currentID }) { target in
+                                Button(target.name) { owner.moveApp(app.id,target.id) }
+                            }
+                        } label: {
+                            HStack(spacing:3) {
+                                Text(currentGroup).lineLimit(1)
+                                Image(systemName:"chevron.up.chevron.down").font(.system(size:9,weight:.semibold))
+                            }
+                            .font(.system(size:12))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal,6).padding(.vertical,3)
+                            .background(RoundedRectangle(cornerRadius:5,style:.continuous).fill(Color.primary.opacity(isHovered ? 0.06 : 0)))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(!owner.enabled)
+                        .accessibilityLabel("Category for \(app.name): \(currentGroup)")
+                    } else if owner.showsGroups, let group = owner.data.groupName(for:app.id) {
+                        Text(group).font(.system(size:12)).foregroundStyle(.secondary)
+                            .lineLimit(1).frame(maxWidth:130,alignment:.trailing)
+                    }
+                    Button {
+                        owner.toggleVisibility(app.id,!isHidden)
+                    } label: {
+                        Image(systemName:isHidden ? "eye.slash" : "eye")
+                            .font(.system(size:12))
+                            .foregroundStyle(isHidden ? .primary : .secondary)
+                            .frame(width:24,height:24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(isHidden || isHovered ? 1 : 0)
+                    .allowsHitTesting(isHidden || isHovered)
+                    .disabled(!owner.enabled)
+                    .help(isHidden ? "Show in App Panel" : "Hide from App Panel")
+                    .accessibilityLabel(isHidden ? "Show \(app.name) in App Panel" : "Hide \(app.name) from App Panel")
+                    .accessibilityIdentifier("category-app-visibility-"+app.id)
+                }
+                .frame(height:40)
+                .onHover { inside in
+                    if inside { hoveredID = app.id }
+                    else if hoveredID == app.id { hoveredID = nil }
+                }
+                .tag(app.id)
             }
         }.listStyle(.inset).scrollContentBackground(.hidden).disabled(!owner.enabled)
             .accessibilityLabel(owner.label).focused($focused)

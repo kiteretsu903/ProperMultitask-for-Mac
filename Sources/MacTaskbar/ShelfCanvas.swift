@@ -749,7 +749,7 @@ final class ShelfTile: NSView {
         var hit = hitTest(parent.convert(windowPoint,from:nil))
         while let view = hit, view !== self {
             if view is ShelfTile || view is NSControl || view is NSTextView ||
-                view is ShelfFolderHeading || view is ShelfCategoryBackControl || view is ShelfSearchControl || view is ShelfHeaderAction || view is ShelfModePicker || view is ShelfPageIndicators { return false }
+                view is ShelfFolderHeading || view is ShelfSearchControl || view is ShelfHeaderAction || view is ShelfModePicker || view is ShelfPageIndicators { return false }
             hit = view.superview
         }
         setEditingApps(false)
@@ -851,7 +851,6 @@ final class ShelfTile: NSView {
     let folderForegroundClip: NSView = ShelfPassThroughView()
     private var activeFolder = (size:ShelfFolderSize.small,category:false)
     let heading = ShelfFolderHeading()
-    let allCategoriesButton = ShelfCategoryBackControl(frame:.zero)
     private(set) var scroll = ShelfScrollView()
     private var retainedRoot: (scroll: ShelfScrollView, content: ShelfContentSurface, layout: ShelfPageLayout, items: [ShelfTileContent])?
     private var retiredDragScrolls: [ShelfScrollView] = []
@@ -1133,7 +1132,6 @@ final class ShelfTile: NSView {
         let source = ShelfNativeDragSource { [weak self] in
             guard let self else { return }
             self.nativeSources[nonce] = nil
-            self.allCategoriesButton.cancelHover()
             guard self.dragValid?(id,nonce) == true else { self.finishLiftImmediately(); return }
             self.finishingFrames = self.displayedFrames()
             self.endDrag?(); self.clearDrop(); self.dragGrabOffset = nil
@@ -1225,7 +1223,6 @@ final class ShelfTile: NSView {
         heading.submit = { [weak self] in self?.finishRename() }
         heading.cancel = { [weak self] in self?.cancelRename() }
         heading.event = { [weak self] in self?.renameEvent?($0) }
-        allCategoriesButton.canvas = self
         rootBackdrop.wantsLayer = true; rootBackdrop.alphaValue = 1
         rootBackdrop.layer?.cornerRadius = 18; rootBackdrop.layer?.cornerCurve = .continuous
         rootBackdrop.layer?.masksToBounds = true
@@ -1257,7 +1254,6 @@ final class ShelfTile: NSView {
             self.keyboardFocusVisible = false; self.navigate?(page)
         }
         folderForegroundClip.addSubview(heading)
-        folderForegroundClip.addSubview(allCategoriesButton)
         rootBackdrop.addSubview(scroll)
         // Keep reusable artwork and native folder hosts in the same appearance
         // hierarchy, hidden and outside accessibility, between settled switches.
@@ -1281,8 +1277,6 @@ final class ShelfTile: NSView {
     private var rootHeaderViews: [NSView] { [search,settingsButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
-        allCategoriesButton.isHidden = !hidden || browseMode != .categories
-        if allCategoriesButton.isHidden { allCategoriesButton.cancelHover() }
         search.isHidden = hidden
         settingsButton.isHidden = hidden
         let searchTransition = searching || searchHeaderAnimating
@@ -1335,7 +1329,6 @@ final class ShelfTile: NSView {
         syncFolderSurfaceGeometry()
         layoutRetainedRoot()
         layoutHeading()
-        allCategoriesButton.frame = NSRect(x:folderFrame.minX+16,y:folderFrame.minY+14,width:140,height:26)
         let oldGrid = (columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
         let gridVerticalBleed = (!folderPresented && !verticalList) ? rootGridVerticalBleed : 0
         scroll.frame = folderPresented
@@ -1802,7 +1795,7 @@ final class ShelfTile: NSView {
         return ShelfTileGeometry.folderCornerReferenceSize(artworkWidth:ShelfTileGeometry.gridArtworkFrame(cell,category:false).width,size:size)
     }
     var folderForegroundViews: [NSView] {
-        [heading,scroll]+(allCategoriesButton.isHidden ? [] : [allCategoriesButton])+(pageIndicators.isHidden ? [] : [pageIndicators])
+        [heading,scroll]+(pageIndicators.isHidden ? [] : [pageIndicators])
     }
     private func makeFolderMorph(index: Int, content: ShelfContentSurface, layout: ShelfPageLayout, items: [ShelfTileContent]) -> ShelfFolderMorph? {
         guard let attributes = layout.frame(at:index) else { return nil }
@@ -2031,7 +2024,7 @@ final class ShelfTile: NSView {
         folderForegroundClip.layer?.mask = nil
         folderSurface.layer?.mask?.removeAllAnimations()
         folderSurface.layer?.mask = nil
-        for view in [heading,scroll,allCategoriesButton,pageIndicators,folderSurface] {
+        for view in [heading,scroll,pageIndicators,folderSurface] {
             view.layer?.removeAnimation(forKey:"shelf-folder-opacity")
             view.layer?.removeAnimation(forKey:"shelf-folder-transform")
             view.layer?.transform = CATransform3DIdentity
@@ -2138,7 +2131,7 @@ final class ShelfTile: NSView {
         let measured = (text as NSString).size(withAttributes:[.font:ShelfFolderHeading.font]).width
         let width = heading.editing
             ? min(max(0,folderFrame.width-48),min(420,max(140,ceil(measured)+28)))
-            : min(max(40,folderFrame.width-(browseMode == .categories ? 340 : 100)),measured+28)
+            : min(max(40,folderFrame.width-100),measured+28)
         heading.frame = NSRect(x:folderFrame.midX-width/2,y:folderFrame.minY+14,width:width,height:26)
     }
     func cancelRename() {

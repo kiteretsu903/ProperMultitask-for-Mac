@@ -70,7 +70,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:520),
                           styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         super.init()
-        window.title = "Manage Apps"; window.identifier = .init("category-groups-manager")
+        window.title = "Manage Apps & Categories"; window.identifier = .init("category-groups-manager")
         window.isReleasedWhenClosed = false; window.delegate = self
         window.contentMinSize = NSSize(width:680,height:420)
         window.contentViewController = NSHostingController(rootView:
@@ -113,7 +113,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         let visible = members.filter { !data.hiddenApplications.contains($0.id) }.count
         let countText = visible == members.count ? "\(visible)" : "\(visible)/\(members.count)"
         let highlighted = hoveredGroup == item.id
-        ShelfCategoryGroupTarget(
+        let row = ShelfCategoryGroupTarget(
             name:item.name,
             count:countText,
             identifier:"category-group-"+item.id,
@@ -135,7 +135,17 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                 .overlay(RoundedRectangle(cornerRadius:9,style:.continuous).strokeBorder(Color.accentColor.opacity(highlighted ? 0.65 : 0),lineWidth:1))
                 .padding(.horizontal,-8).padding(.vertical,-5)
         }
-        .tag(item.id)
+        if model.customCategories && item.id != ShelfCategoryLayout.otherID {
+            row.contextMenu {
+                Button("Rename…") {
+                    selection.group = item.id
+                    nameEditor = item.id; name = item.name; editingName = true
+                }
+                Button("Delete…",role:.destructive) { pendingDeletion = item }
+            }.tag(item.id)
+        } else {
+            row.tag(item.id)
+        }
     }
     var body: some View {
         let data = model.categoryManagerData
@@ -146,125 +156,145 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         let toHide = selected.filter { !data.hiddenApplications.contains($0.id) }.map(\.id)
         let toShow = selected.filter { data.hiddenApplications.contains($0.id) }.map(\.id)
         VStack(spacing:0) {
+            HStack(spacing:12) {
+                Picker("Grouping",selection:model.categoryGrouping) {
+                    ForEach(ShelfCategoryGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .accessibilityLabel("Category grouping")
+                    .accessibilityIdentifier("category-manager-grouping")
+                    .disabled(!model.categoryControlsReady)
+                if !model.customCategories {
+                    Text("Automatic groups apps by their built-in category. Switch to Custom to edit categories.")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength:0)
+            }.padding(.horizontal,16).padding(.vertical,10)
+            Divider()
             HSplitView {
-                VStack(alignment:.leading,spacing:10) {
+                VStack(alignment:.leading,spacing:8) {
                     List(selection:$selection.group) {
-                        HStack {
-                            Text("All Apps")
-                            Spacer()
-                            Text("\(data.applications.count)").foregroundStyle(.secondary).monospacedDigit()
-                        }.tag(ShelfCategoryManagerSelection.allAppsID).accessibilityIdentifier("category-all-apps")
-                        HStack {
-                            Text("Hidden")
-                            Spacer()
-                            Text("\(data.applications.filter { data.hiddenApplications.contains($0.id) }.count)").foregroundStyle(.secondary).monospacedDigit()
-                        }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
-                        Section("Groups") {
+                        Section("App Panel") {
+                            HStack {
+                                Text("All Apps")
+                                Spacer()
+                                Text("\(data.applications.count)").foregroundStyle(.secondary).monospacedDigit()
+                            }.tag(ShelfCategoryManagerSelection.allAppsID).accessibilityIdentifier("category-all-apps")
+                            HStack {
+                                Text("Hidden")
+                                Spacer()
+                                Text("\(data.applications.filter { data.hiddenApplications.contains($0.id) }.count)").foregroundStyle(.secondary).monospacedDigit()
+                            }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
+                        }
+                        Section("Categories") {
                             ForEach(data.layout.groups) { item in
                                 groupRow(item,data:data)
                             }
                         }
                     }.listStyle(.sidebar).accessibilityLabel("Application scopes")
-                    HStack(spacing:8) {
-                        Button("New Group") { nameEditor = "new"; name = ""; editingName = true }
-                            .accessibilityIdentifier("category-group-new")
-                            .disabled(!model.customCategories)
-                        Spacer()
-                        Button { moveGroup(-1) } label: { Image(systemName:"arrow.up") }
-                            .help("Move group up").accessibilityLabel("Move group up")
-                            .disabled(!canMoveGroup(-1))
-                        Button { moveGroup(1) } label: { Image(systemName:"arrow.down") }
-                            .help("Move group down").accessibilityLabel("Move group down")
-                            .disabled(!canMoveGroup(1))
-                    }.padding(.horizontal,12)
-                    HStack {
-                        Button("Rename…") {
-                            guard let group else { return }; nameEditor = group.id; name = group.name; editingName = true
-                        }.accessibilityIdentifier("category-group-rename")
-                        Button("Delete…") { pendingDeletion = group }
-                            .accessibilityIdentifier("category-group-delete")
-                    }.disabled(!model.customCategories || group == nil || group?.id == ShelfCategoryLayout.otherID)
-                        .padding(.horizontal,12)
-                    if nameEditor != nil {
+                    if model.customCategories {
                         VStack(alignment:.leading,spacing:8) {
-                            TextField("Group name",text:$name).textFieldStyle(.roundedBorder)
-                                .focused($editingName).onSubmit(saveName)
-                                .accessibilityIdentifier("category-group-name")
-                            HStack {
-                                Button("Cancel") { nameEditor = nil }
+                            HStack(spacing:6) {
+                                Button { nameEditor = "new"; name = ""; editingName = true } label: { Image(systemName:"plus") }
+                                    .help("New Category").accessibilityLabel("New Category")
+                                    .accessibilityIdentifier("category-group-new")
+                                Button { pendingDeletion = group } label: { Image(systemName:"minus") }
+                                    .help("Delete Category").accessibilityLabel("Delete Category")
+                                    .accessibilityIdentifier("category-group-delete")
+                                    .disabled(group == nil || group?.id == ShelfCategoryLayout.otherID)
                                 Spacer()
-                                Button(nameEditor == "new" ? "Add" : "Save",action:saveName)
-                                    .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                                    .accessibilityIdentifier("category-group-name-save")
-                            }
-                        }.padding(.horizontal,12)
-                    }
-                    Spacer(minLength:0)
-                }.frame(minWidth:220,idealWidth:245,maxWidth:290)
-                VStack(alignment:.leading,spacing:12) {
-                    HStack {
-                        Text(allApps ? "All Apps" : hiddenApps ? "Hidden Apps" : group?.name ?? "Select a group").font(.headline).lineLimit(1)
-                        Spacer()
-                        Text(apps.count == 1 ? "1 app" : "\(apps.count) apps").foregroundStyle(.secondary)
-                    }
-                    if !model.customCategories {
-                        HStack {
-                            Spacer()
-                            Button("Switch to Custom") { model.categoryGrouping.wrappedValue = .custom }
-                                .accessibilityIdentifier("category-manager-enable-custom")
-                        }
-                    }
-                    if let group {
-                        HStack {
-                            Picker("App order",selection:Binding(get:{ group.appSort },set:{ model.changeCategories(.edit(.sortApps(group.id,$0))) })) {
-                                ForEach(ShelfCategoryAppSort.allCases,id:\.self) { Text($0.title).tag($0) }
-                            }.pickerStyle(.segmented).accessibilityIdentifier("category-app-order")
-                                .disabled(!model.customCategories)
-                            Button { moveApps(-1,apps:apps,group:group) } label: { Image(systemName:"arrow.up") }
-                                .help("Move selected apps up").accessibilityLabel("Move selected apps up")
-                                .accessibilityIdentifier("category-app-up")
-                                .disabled(!canMoveApps(-1,apps:apps,group:group))
-                            Button { moveApps(1,apps:apps,group:group) } label: { Image(systemName:"arrow.down") }
-                                .help("Move selected apps down").accessibilityLabel("Move selected apps down")
-                                .accessibilityIdentifier("category-app-down")
-                                .disabled(!canMoveApps(1,apps:apps,group:group))
-                        }
-                    }
-                    TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this group",text:$query).textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("category-app-search")
-                    ShelfCategoryAppTable(applications:filteredApps,data:data,showsGroups:allApps || hiddenApps,
-                                          selection:$selectedApps,drag:drag,canDrag:model.customCategories && model.categoryControlsReady,
-                                          enabled:model.categoryControlsReady,
-                                          label:allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected group")
-                        .frame(minHeight:80,maxHeight:.infinity)
-                        .overlay {
-                            if filteredApps.isEmpty {
-                                Text(query.isEmpty ? "No apps in this group" : "No matching apps")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    VStack(alignment:.leading,spacing:8) {
-                        if !selectedApps.isEmpty {
-                            Text("\(selectedApps.count) selected")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Button("Hide") { changeVisibility(toHide,hidden:true) }
-                                .help("Hide from App Panel").accessibilityLabel("Hide from App Panel")
-                                .accessibilityIdentifier("category-app-hide").disabled(toHide.isEmpty)
-                            Button("Show") { changeVisibility(toShow,hidden:false) }
-                                .help("Show in App Panel").accessibilityLabel("Show in App Panel")
-                                .accessibilityIdentifier("category-app-show").disabled(toShow.isEmpty)
-                            Spacer()
-                        Menu("Move to Group") {
-                            ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
-                                Button(target.name) {
-                                    model.changeCategories(.edit(.moveApps(selected.map(\.id),to:target.id))) { success in
-                                        if success { selectedApps.removeAll() }
+                                Button { moveGroup(-1) } label: { Image(systemName:"arrow.up") }
+                                    .help("Move category up").accessibilityLabel("Move category up")
+                                    .disabled(!canMoveGroup(-1))
+                                Button { moveGroup(1) } label: { Image(systemName:"arrow.down") }
+                                    .help("Move category down").accessibilityLabel("Move category down")
+                                    .disabled(!canMoveGroup(1))
+                            }.buttonStyle(.borderless)
+                            if nameEditor != nil {
+                                VStack(alignment:.leading,spacing:8) {
+                                    TextField("Category name",text:$name).textFieldStyle(.roundedBorder)
+                                        .focused($editingName).onSubmit(saveName)
+                                        .accessibilityIdentifier("category-group-name")
+                                    HStack {
+                                        Button("Cancel") { nameEditor = nil }
+                                        Spacer()
+                                        Button(nameEditor == "new" ? "Add" : "Save",action:saveName)
+                                            .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                                            .accessibilityIdentifier("category-group-name-save")
                                     }
                                 }
                             }
-                        }.disabled(!model.customCategories || selectedApps.isEmpty).accessibilityIdentifier("category-app-move")
+                        }.padding(.horizontal,12).padding(.bottom,10)
+                    }
+                }.frame(minWidth:220,idealWidth:245,maxWidth:290)
+                VStack(alignment:.leading,spacing:12) {
+                    HStack {
+                        Text(allApps ? "All Apps" : hiddenApps ? "Hidden Apps" : group?.name ?? "Select a category").font(.headline).lineLimit(1)
+                        Spacer()
+                        Text(apps.count == 1 ? "1 app" : "\(apps.count) apps").foregroundStyle(.secondary)
+                    }
+                    if model.customCategories, let group {
+                        HStack {
+                            Picker("Sort",selection:Binding(get:{ group.appSort },set:{ model.changeCategories(.edit(.sortApps(group.id,$0))) })) {
+                                ForEach(ShelfCategoryAppSort.allCases,id:\.self) { Text($0.title).tag($0) }
+                            }.pickerStyle(.segmented).accessibilityIdentifier("category-app-order")
+                            if group.appSort == .custom {
+                                Button { moveApps(-1,apps:apps,group:group) } label: { Image(systemName:"arrow.up") }
+                                    .help("Move selected apps up").accessibilityLabel("Move selected apps up")
+                                    .accessibilityIdentifier("category-app-up")
+                                    .disabled(!canMoveApps(-1,apps:apps,group:group))
+                                Button { moveApps(1,apps:apps,group:group) } label: { Image(systemName:"arrow.down") }
+                                    .help("Move selected apps down").accessibilityLabel("Move selected apps down")
+                                    .accessibilityIdentifier("category-app-down")
+                                    .disabled(!canMoveApps(1,apps:apps,group:group))
+                            }
+                        }
+                    }
+                    TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this category",text:$query).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("category-app-search")
+                    ShelfCategoryAppTable(applications:filteredApps,data:data,showsGroups:allApps || hiddenApps,
+                                          customCategories:model.customCategories,selection:$selectedApps,drag:drag,
+                                          canDrag:model.customCategories && model.categoryControlsReady,
+                                          enabled:model.categoryControlsReady,
+                                          label:allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected category",
+                                          moveApp:{ appID, targetID in
+                                              model.changeCategories(.edit(.moveApps([appID],to:targetID))) { success in
+                                                  if success { selectedApps.remove(appID) }
+                                              }
+                                          },
+                                          toggleVisibility:{ appID, hidden in changeVisibility([appID],hidden:hidden) })
+                        .frame(minHeight:80,maxHeight:.infinity)
+                        .overlay {
+                            if filteredApps.isEmpty {
+                                Text(query.isEmpty ? (hiddenApps ? "No hidden apps" : "No apps in this category") : "No matching apps")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    if !selected.isEmpty {
+                        HStack(spacing:10) {
+                            Text("\(selected.count) selected")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if !toHide.isEmpty {
+                                Button("Hide") { changeVisibility(toHide,hidden:true) }
+                                    .help("Hide from App Panel").accessibilityLabel("Hide from App Panel")
+                                    .accessibilityIdentifier("category-app-hide")
+                            }
+                            if !toShow.isEmpty {
+                                Button("Show") { changeVisibility(toShow,hidden:false) }
+                                    .help("Show in App Panel").accessibilityLabel("Show in App Panel")
+                                    .accessibilityIdentifier("category-app-show")
+                            }
+                            Spacer()
+                            if model.customCategories {
+                                Menu("Move to Category") {
+                                    ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
+                                        Button(target.name) {
+                                            model.changeCategories(.edit(.moveApps(selected.map(\.id),to:target.id))) { success in
+                                                if success { selectedApps.removeAll() }
+                                            }
+                                        }
+                                    }
+                                }.accessibilityIdentifier("category-app-move")
+                            }
                         }
                     }
                 }.padding(16).frame(minWidth:380,maxWidth:.infinity,maxHeight:.infinity)
@@ -281,15 +311,16 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
             }.padding(12)
         }.frame(minWidth:680,minHeight:420)
             .onDisappear { drag.clear(); hoveredGroup = nil }
+            .onChange(of:model.customCategories) { _, custom in if !custom { nameEditor = nil } }
             .onChange(of:selection.group) { _,_ in selectedApps.removeAll(); query = ""; nameEditor = nil }
             .onChange(of:query) { _,_ in selectedApps.removeAll() }
             .onChange(of:model.revision) { _,_ in
                 selection.reconcile(groups:data.layout.groups)
                 selectedApps.formIntersection(Set(filteredApps.map(\.id)))
             }
-            .alert("Delete this group?",isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion = nil } })) {
+            .alert("Delete this category?",isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion = nil } })) {
                 Button("Cancel",role:.cancel) { pendingDeletion = nil }
-                Button("Delete Group",role:.destructive) {
+                Button("Delete Category",role:.destructive) {
                     if let item = pendingDeletion { model.changeCategories(.edit(.delete(item.id))) }
                     pendingDeletion = nil
                 }
@@ -299,7 +330,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     }
     private func changeVisibility(_ ids: [String], hidden: Bool) {
         model.changeCategories(.visibility(ids,hidden:hidden)) { success in
-            if success { selectedApps.removeAll() }
+            if success { selectedApps.subtract(ids) }
         }
     }
     private func reordered(_ offset: Int, apps: [ShelfApplication]) -> [String] {

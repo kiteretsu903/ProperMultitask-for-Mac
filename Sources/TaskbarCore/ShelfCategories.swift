@@ -7,7 +7,7 @@ public enum ShelfCategoryGrouping: String, Codable, CaseIterable, Sendable {
 
 public enum ShelfNewApplicationGrouping: String, Codable, CaseIterable, Sendable {
     case metadata, other
-    public var title: String { self == .metadata ? "Use app categories" : "Add to Other" }
+    public var title: String { self == .metadata ? "Auto-categorize" : "Put in Other" }
 }
 
 public struct ShelfCategoryApplication: Equatable, Sendable {
@@ -21,7 +21,7 @@ public struct ShelfCategoryApplication: Equatable, Sendable {
 
 public enum ShelfCategoryAppSort: String, Codable, CaseIterable, Sendable {
     case name, custom
-    public var title: String { self == .name ? "Name" : "Custom" }
+    public var title: String { self == .name ? "Name" : "Manual" }
 }
 
 public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
@@ -137,7 +137,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         for group in groups {
             let name = try Self.checkedName(group.name)
             guard names.insert(Self.nameKey(name)).inserted else {
-                throw ShelfDataError.invalid("A group with that name already exists.")
+                throw ShelfDataError.invalid("A category with that name already exists.")
             }
             guard Set(group.appOrder).count == group.appOrder.count,
                   group.appOrder.allSatisfy({ assignments[$0] == group.id }) else {
@@ -232,7 +232,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
               Set(ids).count == ids.count,
               ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
-            throw ShelfDataError.invalid("The selected apps or destination group changed.")
+            throw ShelfDataError.invalid("The selected apps or destination category changed.")
         }
         for id in ids where assignments[id] != to {
             for index in groups.indices { groups[index].appOrder.removeAll { $0 == id } }
@@ -244,7 +244,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         guard let index = groups.firstIndex(where:{ $0.id == id }), groups[index].appSort == .custom,
               Set(order).count == order.count,
               Set(order) == Set(installed.map(\.id).filter { assignments[$0] == id }) else {
-            throw ShelfDataError.invalid("The group or its applications changed. Nothing was reordered.")
+            throw ShelfDataError.invalid("The category or its applications changed. Nothing was reordered.")
         }
         // Absent identities keep their slots when present apps are rearranged.
         let present = Set(order)
@@ -263,18 +263,18 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case let .create(raw, id):
             let name = try checkedUniqueName(raw)
             guard id.hasPrefix("category:"), !groups.contains(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("This group already exists.")
+                throw ShelfDataError.invalid("This category already exists.")
             }
             next.groups.insert(.init(id:id,name:name),at:groups.firstIndex(where:{ $0.id == Self.otherID }) ?? groups.count)
             next.placement = nil
         case let .rename(id, raw):
             guard id != Self.otherID, let index = groups.firstIndex(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("Other is the catch-all group and cannot be renamed.")
+                throw ShelfDataError.invalid("Other is the catch-all category and cannot be renamed.")
             }
             next.groups[index].name = try checkedUniqueName(raw,excluding:id)
         case let .delete(id):
             guard id != Self.otherID, let group = groups.first(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("Other is the catch-all group and cannot be deleted.")
+                throw ShelfDataError.invalid("Other is the catch-all category and cannot be deleted.")
             }
             next.groups.removeAll { $0.id == id }
             if let source = group.sourceCategoryID { next.deletedSources.insert(source) }
@@ -291,7 +291,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             let displayed = orderedApplications(sourceOrder,in:to)
             guard let target = groups.first(where:{ $0.id == to }),
                   index == nil || target.appSort == .custom else {
-                throw ShelfDataError.invalid("Choose Custom app order before rearranging this group.")
+                throw ShelfDataError.invalid("Choose Manual app order before rearranging this category.")
             }
             try next.moveAppsUnchecked(ids,to:to,installed:installed)
             if let index {
@@ -306,7 +306,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
         case let .sortApps(id, sort):
             guard let index = next.groups.firstIndex(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("The group no longer exists.")
+                throw ShelfDataError.invalid("The category no longer exists.")
             }
             if sort == .custom && next.groups[index].appOrder.isEmpty {
                 next.groups[index].appOrder = installed.map(\.id).filter { assignments[$0] == id }
@@ -352,7 +352,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
     public static func checkedName(_ raw: String) throws -> String {
         let name = raw.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 80, !name.contains(where:{ $0.isNewline }) else {
-            throw ShelfDataError.invalid("Enter a group name of 1–80 characters on one line.")
+            throw ShelfDataError.invalid("Enter a category name of 1 to 80 characters on one line.")
         }
         return name
     }
@@ -362,7 +362,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
     private func checkedUniqueName(_ raw: String, excluding: String? = nil) throws -> String {
         let name = try Self.checkedName(raw)
         guard !groups.contains(where:{ $0.id != excluding && Self.nameKey($0.name) == Self.nameKey(name) }) else {
-            throw ShelfDataError.invalid("A group with that name already exists.")
+            throw ShelfDataError.invalid("A category with that name already exists.")
         }
         return name
     }

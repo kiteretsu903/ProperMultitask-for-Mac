@@ -60,10 +60,10 @@ enum SettingsPrompt: Identifiable {
         .alert(item:$navigation.prompt) { prompt in
             switch prompt {
             case .resetCategories:
-                Alert(title:Text("Reset custom groups?"),
-                    message:Text("Custom groups and app assignments will be replaced with the default categories."),
+                Alert(title:Text("Reset custom categories?"),
+                    message:Text("Custom categories and app assignments will be replaced with the default categories."),
                     primaryButton:.cancel { navigation.answer?(prompt,false) },
-                    secondaryButton:.destructive(Text("Reset Groups")) { navigation.answer?(prompt,true) })
+                    secondaryButton:.destructive(Text("Reset Categories")) { navigation.answer?(prompt,true) })
             case .restartRectangle(let closeAfter):
                 Alert(title:Text("Restart Rectangle to apply the gap?"),
                     message:Text("Your updated gap is saved. Restart Rectangle to use it for new window arrangements."),

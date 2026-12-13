@@ -85,16 +85,12 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertTrue(hit(at:outsidePoint) === canvas,"Empty space outside the folder must close it through the canvas")
             var cancelledCloseCompleted = false
             if category {
-                let backPoint = NSPoint(x:canvas.allCategoriesButton.frame.midX,y:canvas.allCategoriesButton.frame.midY)
-                let backHit = try XCTUnwrap(hit(at:backPoint))
-                XCTAssertTrue(backHit === canvas.allCategoriesButton || backHit.isDescendant(of:canvas.allCategoriesButton))
                 canvas.animateFolderClose { cancelledCloseCompleted = true }
-                XCTAssertTrue(canvas.allCategoriesButton.isHidden)
                 canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
-                let backLayer = try XCTUnwrap(canvas.allCategoriesButton.layer)
-                XCTAssertNil(backLayer.animation(forKey:"shelf-folder-opacity"),"Reprojection must clear animations even from controls hidden by closing")
-                XCTAssertNil(backLayer.animation(forKey:"shelf-folder-transform"))
-                XCTAssertTrue(CATransform3DIsIdentity(backLayer.transform))
+                let headingLayer = try XCTUnwrap(canvas.heading.layer)
+                XCTAssertNil(headingLayer.animation(forKey:"shelf-folder-opacity"),"Reprojection must clear animations even from controls mid-close")
+                XCTAssertNil(headingLayer.animation(forKey:"shelf-folder-transform"))
+                XCTAssertTrue(CATransform3DIsIdentity(headingLayer.transform))
             } else {
                 canvas.setEditingApps(true)
                 XCTAssertTrue(hit(at:emptyPoint) === canvas,"Empty editing space must still exit editing")
