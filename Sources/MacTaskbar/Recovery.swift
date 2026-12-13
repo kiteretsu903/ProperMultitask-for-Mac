@@ -162,6 +162,59 @@ final class Settings {
         get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }
     }
+    var showMenuBarIcon: Bool {
+        get { defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "showMenuBarIcon"); changed?() }
+    }
+    var middleClickClosesWindow: Bool {
+        get { defaults.object(forKey: "middleClickClosesWindow") as? Bool ?? false }
+        set { defaults.set(newValue,forKey: "middleClickClosesWindow"); changed?() }
+    }
+    var showDisplayStyleMenu: Bool {
+        get { defaults.object(forKey: "showDisplayStyleMenu") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "showDisplayStyleMenu"); changed?() }
+    }
+    var taskbarAppDisplayOverrides: [String:TaskbarAppDisplayOverride] {
+        get {
+            guard let raw = defaults.dictionary(forKey: "taskbarAppDisplayOverrides") as? [String:String] else { return [:] }
+            var result: [String:TaskbarAppDisplayOverride] = [:]
+            for (key,value) in raw where !key.isEmpty {
+                if let mode = TaskbarAppDisplayOverride(rawValue: value) { result[key] = mode }
+            }
+            return result
+        }
+        set {
+            let encoded = Dictionary(uniqueKeysWithValues: newValue.compactMap { key,mode -> (String,String)? in
+                key.isEmpty ? nil : (key,mode.rawValue)
+            })
+            guard encoded != (defaults.dictionary(forKey: "taskbarAppDisplayOverrides") as? [String:String] ?? [:]) else { return }
+            defaults.set(encoded,forKey: "taskbarAppDisplayOverrides"); changed?()
+        }
+    }
+    var pinnedTaskbarApps: [String] {
+        get {
+            var seen = Set<String>()
+            return (defaults.stringArray(forKey: "pinnedTaskbarApps") ?? []).filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        set {
+            var seen = Set<String>()
+            let normalized = newValue.filter { !$0.isEmpty && seen.insert($0).inserted }
+            guard normalized != pinnedTaskbarApps else { return }
+            defaults.set(normalized,forKey: "pinnedTaskbarApps"); changed?()
+        }
+    }
+    var unifyExclusions: Bool {
+        get { defaults.object(forKey: "unifyExclusions") as? Bool ?? false }
+        set { defaults.set(newValue,forKey: "unifyExclusions"); changed?() }
+    }
+    var dismissedSetupAlerts: Set<String> {
+        get { Set((defaults.stringArray(forKey: "dismissedSetupAlerts") ?? []).filter { !$0.isEmpty }) }
+        set {
+            let sorted = newValue.filter { !$0.isEmpty }.sorted()
+            guard sorted != dismissedSetupAlerts.sorted() else { return }
+            defaults.set(sorted,forKey: "dismissedSetupAlerts"); changed?()
+        }
+    }
     var dark: Bool {
         theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }

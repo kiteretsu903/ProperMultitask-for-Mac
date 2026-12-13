@@ -19,6 +19,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var onManageCategories: ((String?) -> Void)?
     var onCategoriesChanged: (() -> Void)?
     var requestBadgeRefresh: (() -> Void)?
+    var isPinnedToTaskbar: ((String) -> Bool)?
+    var onTogglePinToTaskbar: ((String) -> Void)?
+    var onVisibilityUpdated: (([String], Bool) -> Void)?
     private(set) var notificationBadgesEnabled = true
     private(set) var notificationBadges: [String:String] = [:]
     private(set) var intent = ShelfIntent()
@@ -533,10 +536,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
                 lastPresentedReconcileError = nil
                 acceptCategorySnapshot(result)
+                if case let .visibility(ids, hidden) = command { onVisibilityUpdated?(ids, hidden) }
                 return true
             } catch {
                 if optimistic != nil { acceptCategorySnapshot(previous) }
-                let message = "Groups were not saved. Your previous grouping was kept. \(error.localizedDescription)"
+                let message = "Categories were not saved. Your previous categories were kept. \(error.localizedDescription)"
                 categoryError = message
                 if (intent.wantsVisible || occupied), (!isReconcile || message != lastPresentedReconcileError) {
                     pendingCategoryFailurePrompt = message
@@ -2746,40 +2750,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var menu = AppMenu()
         let tree = browsing(mode:browsePreferences.mode)
         if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
-        menu.command(tree.folders[id] == nil ? "Open" : (browsePreferences.mode == .categories ? "Open Category" : "Open Folder")) { [weak self] in self?.activate(id) }
-        guard loaded, loadError == nil, saveError == nil else { return menu }
-        menu.command(browsePreferences.mode == .categories && intent.folder == nil ? "Arrange Categories…" : "Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
-        if let app = apps[id], !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
-            menu.command("Move to Trash…") { [weak self] in self?.confirmRemoval(id) }
-        }
-        if apps[id] != nil {
-            menu.command("Hide from App Panel",enabled:categoryControlsReady) { [weak self] in
-                Task { await self?.changeCategories(.visibility([id],hidden:true)) }
-            }
-        }
-        if browsePreferences.mode == .categories {
-            menu.divider()
-            menu.command("Manage Apps & Categories…",enabled:categoryControlsReady) { [weak self] in
-                self?.onManageCategories?(tree.folders[id] != nil ? id : tree.parent(of:id))
-            }
-            if customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
-                var destinations = AppMenu()
-                for group in custom.groups {
-                    destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[id] != group.id,checked:custom.assignments[id] == group.id) { [weak self] in
-                        Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
-                    }
-                }
-                menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
-            }
-        }
-        guard browsePreferences.mode == .custom else { return menu }
         if let folder = tree.folders[id] {
-            menu.divider()
-            var sizes = AppMenu()
-            for size in ShelfFolderSize.homeSizes {
-                sizes.command(size.title,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
+            if browsePreferences.mode == .categories {
+                menu.command("Open Category") { [weak self] in self?.activate(id) }
+                guard loaded, loadError == nil, saveError == nil else { return menu }
+                menu.command("Arrange Categories…") { [weak self] in self?.canvas?.setEditingApps(true) }
+                menu.divider()
+                menu.command("Manage Apps & Categories…",enabled:categoryControlsReady) { [weak self] in
+                    self?.onManageCategories?(id)
+                }
+                return menu
             }
-            menu.submenu("Folder size",sizes)
+            menu.command("Open Folder") { [weak self] in self?.activate(id) }
+            guard loaded, loadError == nil, saveError == nil, browsePreferences.mode == .custom else { return menu }
             menu.command("Rename Folder…") { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch
@@ -2789,10 +2772,49 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     self.activate(id); self.renameID = id; self.canvas?.beginRename(folder.name)
                 }
             }
-            menu.command("Dissolve Folder") { [weak self] in self?.change(.dissolve(id)) }
-        } else if browsingSnapshot?.index.parents[id] != nil {
+            var sizes = AppMenu()
+            for size in ShelfFolderSize.homeSizes {
+                sizes.command(size.title,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
+            }
+            menu.submenu("Folder Size",sizes)
             menu.divider()
-            menu.command("Move to Root") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) }
+            menu.command("Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
+            menu.command("Ungroup Folder") { [weak self] in self?.change(.dissolve(id)) }
+            return menu
+        }
+        menu.command("Open") { [weak self] in self?.activate(id) }
+        if let app = apps[id] {
+            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
+        }
+        guard loaded, loadError == nil, saveError == nil else { return menu }
+        if apps[id] != nil {
+            menu.divider()
+            let pinned = isPinnedToTaskbar?(id) ?? false
+            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+                self?.onTogglePinToTaskbar?(id)
+            }
+        }
+        if browsePreferences.mode == .custom, browsingSnapshot?.index.parents[id] != nil {
+            menu.command("Move Out of Folder") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) }
+        }
+        if browsePreferences.mode == .categories, customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
+            var destinations = AppMenu()
+            for group in custom.groups {
+                destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[id] != group.id,checked:custom.assignments[id] == group.id) { [weak self] in
+                    Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
+                }
+            }
+            menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
+        }
+        menu.command("Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
+        if let app = apps[id] {
+            menu.divider()
+            menu.command("Hide from App Panel",enabled:categoryControlsReady) { [weak self] in
+                Task { await self?.changeCategories(.visibility([id],hidden:true)) }
+            }
+            if !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
+                menu.command("Move to Trash…") { [weak self] in self?.confirmRemoval(id) }
+            }
         }
         return menu
     }

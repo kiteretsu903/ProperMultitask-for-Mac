@@ -52,6 +52,8 @@ struct PreviewCardGeometry {
     weak var selectionInput: PreviewSelectionInput?
     weak var container: PreviewChrome?
     var choose: (() -> Void)?
+    var middleClick: (() -> Void)?
+    var contextMenu: (() -> AppMenu)?
     var perform: ((PreviewAction) -> Void)?
     var pressBegan: (() -> Void)?
     var pressCancelled: (() -> Void)?
@@ -187,6 +189,8 @@ struct PreviewCardGeometry {
 @MainActor final class PreviewSelectionInput: NSView {
     weak var card: PreviewCard?
     private(set) var pressing = false
+    private var middlePressing = false
+    private let contextPresenter = AppContextMenuPresenter()
     override init(frame: NSRect) { super.init(frame:frame); setAccessibilityElement(false) }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { false }
@@ -216,7 +220,21 @@ struct PreviewCardGeometry {
         if !isHidden, containsSelection(local) { card?.activate() }
         else { card?.pressCancelled?() }
     }
-    func cancelPress() { if pressing { pressing = false; card?.pressCancelled?() } }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, card?.active == true else { super.otherMouseDown(with: event); return }
+        middlePressing = true
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard middlePressing, event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        middlePressing = false
+        let local = convert(event.locationInWindow,from:nil)
+        if !isHidden, containsSelection(local) { card?.middleClick?() }
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        guard card?.active == true, let menu = card?.contextMenu?() else { super.rightMouseDown(with: event); return }
+        contextPresenter.popUp(menu,with:event,for:self)
+    }
+    func cancelPress() { middlePressing = false; if pressing { pressing = false; card?.pressCancelled?() } }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { cancelPress() }

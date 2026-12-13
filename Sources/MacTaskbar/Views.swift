@@ -30,11 +30,13 @@ final class TaskButton: NSView, NSDraggingSource {
     var compactContent = false
     var roundedSquare = false
     var isLaunchpadGrid = false
+    var pinnedBundleID: String? = nil
     private struct PointerPress {
         let origin: NSPoint
         let reorderItem: LayoutItem?
     }
     private var pointerPress: PointerPress?
+    private var middlePressActive = false
     private static let titleWidths: NSCache<NSString,NSNumber> = {
         let cache = NSCache<NSString,NSNumber>(); cache.countLimit = 1024; return cache
     }()
@@ -57,6 +59,7 @@ final class TaskButton: NSView, NSDraggingSource {
     private(set) var style = TaskbarStyle()
     private var controlSurface: ControlSurface?
     var clicked: (() -> Void)?
+    var middleClicked: (() -> Void)?
     var enter: (() -> Void)?
     var leave: (() -> Void)?
     var fileDragEntered: (() -> Void)?
@@ -187,7 +190,22 @@ final class TaskButton: NSView, NSDraggingSource {
         highlight(false)
         if inside { activate() }
     }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, isEnabled, (window as? BarPanel)?.isSettlingLayout != true else {
+            super.otherMouseDown(with: event); return
+        }
+        middlePressActive = true
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard middlePressActive, event.buttonNumber == 2 else {
+            super.otherMouseUp(with: event); return
+        }
+        middlePressActive = false
+        let inside = bounds.contains(convert(event.locationInWindow,from:nil))
+        if inside { middleClicked?() }
+    }
     private func cancelPointerPress() {
+        middlePressActive = false
         guard pointerPress != nil else { return }
         pointerPress = nil
         highlight(false)
@@ -584,6 +602,7 @@ final class BarPanel: NSPanel {
     }
 
     let shelfButton = TaskButton()
+    let pinnedDivider = NSView()
     var buttons: [TaskButton] = []
     var groups = Set<String>()
     var displayID: UInt32
@@ -630,6 +649,8 @@ final class BarPanel: NSPanel {
         shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
+        pinnedDivider.wantsLayer = true; pinnedDivider.isHidden = true
+        background.controls.addSubview(pinnedDivider)
     }
     override func orderFrontRegardless() {
         // Desktop attachment recovery must not pull a still-desktop-classified

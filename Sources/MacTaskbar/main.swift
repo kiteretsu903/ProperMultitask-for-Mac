@@ -26,6 +26,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
 
 @MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published var controller: TaskbarController!
+    @Published var menuBarVisible = true
     var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isE2E = arguments.contains("--e2e")
@@ -48,6 +49,8 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.settings.keepTaskbarSpaceClear = true
             controller.settings.autoHideTaskbar = false
         }
+        controller.onMenuBarVisibilityChange = { [weak self] visible in self?.menuBarVisible = visible }
+        menuBarVisible = controller.settings.showMenuBarIcon
         controller.start(launchedAtLogin:LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent))
         if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
            let bar = controller.panels[display.geometry.id] {
@@ -92,7 +95,7 @@ app.setActivationPolicy(.accessory)
 struct TaskbarApplication: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: Binding(get: { delegate.menuBarVisible },set: { delegate.menuBarVisible = $0 })) {
             if let controller = delegate.controller { AppMenuContent(menu:controller.statusMenu()) }
         } label: {
             Label("Mac Taskbar",systemImage:"rectangle.bottomthird.inset.filled")

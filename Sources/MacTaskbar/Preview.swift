@@ -10,6 +10,8 @@ enum PreviewAction: CaseIterable, Hashable {
 @MainActor final class PreviewController {
     let fullSize = FullSizePreviewController()
     var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
+    var middleClick: ((TrackedWindow) -> Bool)?
+    var contextMenu: ((TrackedWindow) -> AppMenu)?
     private weak var fullHoverCard: PreviewCard?
     func reconcileFullSizeHover() {
         guard NSEvent.pressedMouseButtons == 0, !fullSize.selectionHeld else { return }
@@ -318,6 +320,13 @@ enum PreviewAction: CaseIterable, Hashable {
             card.choose = { [weak self] in
                 choose(window)
                 self?.hide(preservingActivation:window.identity)
+            }
+            card.middleClick = { [weak self] in
+                guard let self, let middleClick = self.middleClick, middleClick(window) else { return }
+                self.hide(animated:false)
+            }
+            card.contextMenu = { [weak self] in
+                self?.contextMenu?(window) ?? AppMenu()
             }
             card.perform = { [weak self] action in
                 guard let self else { return }

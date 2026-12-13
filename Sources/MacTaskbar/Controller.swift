@@ -55,6 +55,8 @@ import TaskbarCore
     var displays: [DisplayState] = []
     var windows: [TrackedWindow] = []
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
+    private var pinnedIcons: [String:NSImage] = [:]
+    var onMenuBarVisibilityChange: ((Bool) -> Void)?
     private var handlingSpaceChange = false
     var windowOrder = TaskbarOrder()
     var itemWidths = TaskbarWidthCache()
@@ -156,6 +158,9 @@ import TaskbarCore
             self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
         }
         shelf.onCategoriesChanged = { [weak self] in self?.settingsWindow?.updateStatus() }
+        shelf.isPinnedToTaskbar = { [weak self] id in self?.settings.pinnedTaskbarApps.contains(id) ?? false }
+        shelf.onTogglePinToTaskbar = { [weak self] id in self?.togglePinApp(id) }
+        shelf.onVisibilityUpdated = { [weak self] ids, hidden in self?.syncUnifiedExclusionsFromShelf(ids,hidden:hidden) }
         shelf.requestBadgeRefresh = { [weak self] in self?.badgeReader.refresh() }
         badgeReader.changed = { [weak self] in
             guard let self else { return }
@@ -192,6 +197,7 @@ import TaskbarCore
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
+            self.onMenuBarVisibilityChange?(self.settings.showMenuBarIcon)
             self.scheduleTaskbarBadgeTimerIfNeeded()
             if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
             else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
@@ -822,6 +828,33 @@ import TaskbarCore
     }
     func reorder(_ source: TaskButton, on panel: BarPanel, at x: CGFloat, commit: Bool) -> CGFloat? {
         guard let item = source.draggedItem else { return nil }
+        if let pinnedID = source.pinnedBundleID {
+            guard reorderDisplayID == panel.displayID, panel.targetPresented, !panel.isSliding else { return nil }
+            let slots = panel.buttons.filter { $0.pinnedBundleID != nil }.compactMap { button -> TaskbarOrderSlot? in
+                guard let slotItem = button.reorderItem else { return nil }
+                return TaskbarOrderSlot(item: slotItem,minX: button.frame.minX,maxX: button.frame.maxX)
+            }
+            guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: false),
+                  let fromIndex = settings.pinnedTaskbarApps.firstIndex(of: pinnedID),
+                  let targetID = destination.target.window, targetID != pinnedID else { return nil }
+            var updated = settings.pinnedTaskbarApps
+            updated.remove(at: fromIndex)
+            let insertAt: Int
+            if let targetIndex = updated.firstIndex(of: targetID) {
+                insertAt = destination.target.after ? targetIndex + 1 : targetIndex
+            } else {
+                insertAt = updated.count
+            }
+            updated.insert(pinnedID,at: min(max(0,insertAt),updated.count))
+            if commit {
+                let origins = Dictionary(uniqueKeysWithValues: panels.map { id,bar in
+                    (id,Dictionary(uniqueKeysWithValues: bar.buttons.map { ($0.accessibilityIdentifier(),$0.frame) }))
+                })
+                if updated != settings.pinnedTaskbarApps { settings.pinnedTaskbarApps = updated }
+                DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
+            }
+            return destination.markerX
+        }
         return reorder(item,on:panel,at:x,commit:commit) { group in
             source.showGroupReorderPreview(group)
             return source.reorderPreviewOffset()
@@ -833,7 +866,7 @@ import TaskbarCore
                  updateDragPreview: (Bool) -> NSPoint?) -> CGFloat? {
         guard reorderDisplayID == panel.displayID,
               panel.targetPresented, !panel.isSliding else { return nil }
-        let slots = panel.buttons.compactMap { button -> TaskbarOrderSlot? in
+        let slots = panel.buttons.filter { $0.pinnedBundleID == nil }.compactMap { button -> TaskbarOrderSlot? in
             guard let item = button.reorderItem else { return nil }
             return TaskbarOrderSlot(item: item,minX: button.frame.minX,maxX: button.frame.maxX)
         }
@@ -1016,7 +1049,7 @@ import TaskbarCore
         let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
         panel.configureFrame(display: display,height: metrics.barHeight)
-        let current = taskbarWindows(on: display,space: space)
+        let allCurrent = taskbarWindows(on: display,space: space)
         if !preparing && shouldHideBar(on: display.geometry.id) {
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
             preview.hide(on: display.geometry.id)
@@ -1038,25 +1071,124 @@ import TaskbarCore
         panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: shelfWidth,height: buttonHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
         let shelfSpace = shelfWidth+gap
+        var x = metrics.leadingInset+shelfSpace
+        let pinnedIDs = settings.pinnedTaskbarApps
+        let pinnedSet = Set(pinnedIDs)
+        for bundleID in pinnedIDs {
+            let currentMembers = allCurrent.filter { $0.bundleID == bundleID }
+            let allDesktopMembers = windows.filter { $0.bundleID == bundleID }
+            let previewMembers = !currentMembers.isEmpty ? currentMembers : allDesktopMembers
+            let badge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
+            let count = max(1,previewMembers.count)
+            let width = TaskButton.naturalCapsuleWidth("",count: count,notificationBadge: badge,style: style)*scale
+            let key = "pinned-\(bundleID)"
+            let b = reusable[key] ?? TaskButton()
+            b.frame = NSRect(x: x,y: buttonY,width: width,height: buttonHeight)
+            b.icon = previewMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID)
+            b.text = ""; b.count = count; b.notificationBadge = badge
+            b.isMergedApp = false; b.compactContent = true
+            b.roundedSquare = count <= 1 && (badge?.isEmpty ?? true)
+            b.pinnedBundleID = bundleID
+            b.reorderItem = LayoutItem(app: "pinned:\(bundleID)",windows: [bundleID])
+            b.groupsReorderPreview = false
+            b.reorderStarted = { [weak self] in
+                guard let self else { return }
+                self.reorderDisplayID = display.geometry.id
+                self.cancelPreviewHover(); self.preview.hide()
+                self.updateMousePassthrough()
+            }
+            b.reorderEnded = { [weak self] in
+                guard let self else { return }
+                self.reorderDisplayID = nil
+                self.panels.values.forEach { $0.background.clearReorderMarker() }
+                self.updateMousePassthrough()
+            }
+            b.selected = !previewMembers.isEmpty && selectedForFeedback(previewMembers)
+            b.windowInactive = !previewMembers.isEmpty && inactiveForFeedback(previewMembers)
+            let appName = pinnedTitle(for: bundleID)
+            b.setAccessibilityLabel(previewMembers.count > 1 ? "\(appName), \(previewMembers.count) windows" : appName)
+            b.setAccessibilityIdentifier(key)
+            b.toolTip = previewMembers.count > 1 ? "\(previewMembers.count) \(appName) windows" : appName
+            b.clicked = { [weak self,weak b] in
+                guard let self, let b else { return }
+                if previewMembers.count > 1 { self.showPreview(previewMembers,button: b,display: display) }
+                else if let window = previewMembers.first {
+                    self.suppressPreviewUntilPointerLeaves(button: b,displayID: display.geometry.id)
+                    self.activateFromCapsule(window)
+                } else {
+                    self.launchOrActivatePinnedApp(bundleID)
+                }
+            }
+            b.middleClicked = previewMembers.count == 1 ? { [weak self] in
+                guard let self, self.settings.middleClickClosesWindow, let window = previewMembers.first else { return }
+                Task { await self.performPreviewAction(.closeWindow,on: window) }
+            } : nil
+            b.enter = !previewMembers.isEmpty ? { [weak self,weak b] in
+                guard let self, let b else { return }
+                self.scheduleHoverPreview(previewMembers,button: b,display: display)
+            } : nil
+            b.leave = { [weak self,weak b] in
+                guard let self, let b else { return }
+                self.leaveHoverPreview(button: b)
+            }
+            b.fileDragEntered = { [weak self] in
+                self?.cancelPreviewHover(); self?.preview.hide()
+            }
+            b.fileDragActivate = { [weak self] in
+                guard let self, !self.shouldHideBar(on: display.geometry.id) else { return }
+                self.preview.hide()
+                if let target = previewMembers.first { self.activate(target) }
+                else { self.launchOrActivatePinnedApp(bundleID) }
+            }
+            b.context = { [weak self,weak b] in
+                guard let self, let b else { return AppMenu() }
+                self.suppressPreviewUntilPointerLeaves(button: b,displayID: display.geometry.id,animated: false)
+                if previewMembers.isEmpty { return self.pinnedClosedContextMenu(bundleID) }
+                if previewMembers.count == 1 { return self.contextMenu(previewMembers[0],pinned: true) }
+                return self.mergedContextMenu(previewMembers,pinned: true)
+            }
+            if b.superview == nil { panel.background.controls.addSubview(b) }
+            b.needsDisplay = true; panel.buttons.append(b); x += width+gap
+        }
+        let current = allCurrent.filter { !pinnedSet.contains($0.bundleID) }
         let natural = adaptiveWidths(for:current)
+        let dividerReserve = (!pinnedIDs.isEmpty && !current.isEmpty) ? (style.layout.isFloating ? 8*scale : 9*scale) : 0
         let layout = LayoutEngine.layout(current.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) },
-            available: max(0,panel.frame.width-metrics.horizontalInsets-shelfSpace)/scale,
+            available: max(0,panel.frame.width-metrics.trailingInset-dividerReserve-x)/scale,
             previousGroups: panel.groups,spacing: gap/scale,buttonWidth: settings.buttonWidth,
             groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
-            preferredWidths:natural.windows,groupWidths:natural.groups)
+            preferredWidths:natural.windows,groupWidths:natural.groups,
+            forcedMergedApps: Set(settings.taskbarAppDisplayOverrides.keys))
         panel.groups = layout.collapsedApps
-        var x = metrics.leadingInset+shelfSpace
+        if !pinnedIDs.isEmpty && (!layout.items.isEmpty || !layout.overflow.isEmpty) {
+            if !style.layout.isFloating {
+                let divHeight = (buttonHeight*0.56).rounded()
+                let divX = (x-gap+(gap+dividerReserve-1)/2).rounded()
+                panel.pinnedDivider.frame = NSRect(x: divX,y: (buttonY+(buttonHeight-divHeight)/2).rounded(),width: 1,height: divHeight)
+                panel.pinnedDivider.layer?.backgroundColor = (style.dark ? NSColor.white : .black).withAlphaComponent(0.18).cgColor
+                panel.pinnedDivider.isHidden = false
+            } else {
+                panel.pinnedDivider.isHidden = true
+            }
+            x += dividerReserve
+        } else {
+            panel.pinnedDivider.isHidden = true
+        }
         for (i,item) in layout.items.enumerated() {
             let members = item.windows.compactMap { token in current.first { $0.token == token } }
             guard let window = members.first else { continue }
-            let merged = layout.collapsedApps.contains(window.bundleID)
+            let override = settings.taskbarAppDisplayOverrides[window.bundleID]
+            let merged = layout.collapsedApps.contains(window.bundleID) || override != nil
+            let iconOnly = override == .iconOnly || (merged && !settings.showMergedAppName)
             let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
             let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
             b.icon = appIcons[TaskbarAppIdentity(window.identity)]
-            b.text = merged ? window.appName : (window.title.isEmpty ? window.appName : window.title); b.count = members.count
+            b.text = iconOnly ? "" : (merged ? window.appName : (window.title.isEmpty ? window.appName : window.title)); b.count = members.count
             b.notificationBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
             b.isMergedApp = merged
-            b.compactContent = merged && !settings.showMergedAppName
+            b.compactContent = iconOnly
+            b.roundedSquare = iconOnly && b.count <= 1 && (b.notificationBadge?.isEmpty ?? true)
+            b.pinnedBundleID = nil
             b.reorderItem = item
             b.groupsReorderPreview = settings.groupItemsByApp
             b.reorderStarted = { [weak self] in
@@ -1081,6 +1213,10 @@ import TaskbarCore
                 if members.count > 1 { self.showPreview(members,button: b,display: display) }
                 else { self.suppressPreviewUntilPointerLeaves(button: b,displayID: display.geometry.id); self.activateFromCapsule(window) }
             }
+            b.middleClicked = members.count == 1 ? { [weak self] in
+                guard let self, self.settings.middleClickClosesWindow else { return }
+                Task { await self.performPreviewAction(.closeWindow,on: window) }
+            } : nil
             b.enter = { [weak self,weak b] in
                 guard let self, let b else { return }
                 self.scheduleHoverPreview(members,button: b,display: display)
@@ -1100,7 +1236,7 @@ import TaskbarCore
             b.context = { [weak self,weak b] in
                 guard let self, let b else { return AppMenu() }
                 self.suppressPreviewUntilPointerLeaves(button:b,displayID:display.geometry.id,animated:false)
-                return self.contextMenu(window)
+                return members.count > 1 ? self.mergedContextMenu(members,pinned: false) : self.contextMenu(window,pinned: false)
             }
             if b.superview == nil { panel.background.controls.addSubview(b) }
             b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
@@ -1114,7 +1250,7 @@ import TaskbarCore
             b.clicked = { [weak self,weak b] in guard let self, let b else { return }; self.showPreview(overflowWindows,button: b,display: display) }
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
-        if current.isEmpty && !AXIsProcessTrusted() {
+        if allCurrent.isEmpty && pinnedIDs.isEmpty && !AXIsProcessTrusted() {
             let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
@@ -1131,6 +1267,7 @@ import TaskbarCore
                                                   leading: metrics.leadingInset,trailing: trailing)
             let offset = origin-first.frame.minX
             for button in aligned { button.frame.origin.x += offset }
+            if !panel.pinnedDivider.isHidden { panel.pinnedDivider.frame.origin.x += offset }
         }
         if !preparing { shelf.updateAnchor(screenRect(panel.shelfButton),on: display.geometry.id) }
         let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
@@ -1391,6 +1528,16 @@ import TaskbarCore
                 current.frame = frame
                 return current
             })
+        }
+        preview.middleClick = { [weak self] w in
+            guard let self, self.settings.middleClickClosesWindow else { return false }
+            self.cancelPreviewHover()
+            Task { await self.performPreviewAction(.closeWindow,on: w) }
+            return true
+        }
+        preview.contextMenu = { [weak self] w in
+            guard let self else { return AppMenu() }
+            return self.contextMenu(w,pinned: self.settings.pinnedTaskbarApps.contains(w.bundleID))
         }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,style: settings.style,previewHeight: settings.previewHeight,
                      sessionAlreadyStarted:fromHover,
@@ -1661,8 +1808,117 @@ import TaskbarCore
             "renderingMode":settings.style.renderingMode.rawValue]
         statusWriter.submit(json,to: stateDirectory.appendingPathComponent("status.json"))
     }
+    private func pinnedIcon(for bundleID: String) -> NSImage? {
+        if let cached = pinnedIcons[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let prepared = TaskbarIconCache.prepare(NSWorkspace.shared.icon(forFile: url.path))
+        if let prepared { pinnedIcons[bundleID] = prepared }
+        return prepared
+    }
+    private func pinnedTitle(for bundleID: String) -> String {
+        if let window = windows.first(where: { $0.bundleID == bundleID }) { return window.appName }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = running.localizedName, !name.isEmpty { return name }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
+        }
+        return bundleID
+    }
+    func togglePinApp(_ bundleID: String) {
+        if settings.pinnedTaskbarApps.contains(bundleID) { unpinApp(bundleID) }
+        else { pinApp(bundleID) }
+    }
+    func pinApp(_ bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        var pinned = settings.pinnedTaskbarApps
+        if !pinned.contains(bundleID) {
+            pinned.append(bundleID)
+            settings.pinnedTaskbarApps = pinned
+        }
+        if settings.excludedTaskbarApps.contains(bundleID) {
+            settings.excludedTaskbarApps.removeAll { $0 == bundleID }
+        }
+        if settings.unifyExclusions && shelf.hiddenApplications.contains(bundleID) {
+            Task { await shelf.changeCategories(.visibility([bundleID],hidden: false)) }
+        }
+    }
+    func unpinApp(_ bundleID: String) {
+        settings.pinnedTaskbarApps.removeAll { $0 == bundleID }
+    }
+    func excludeAppFromTaskbar(_ bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        var excluded = settings.excludedTaskbarApps
+        if !excluded.contains(bundleID) {
+            excluded.append(bundleID)
+            settings.excludedTaskbarApps = excluded
+        }
+        settings.pinnedTaskbarApps.removeAll { $0 == bundleID }
+        if settings.unifyExclusions && !shelf.hiddenApplications.contains(bundleID) {
+            Task { await shelf.changeCategories(.visibility([bundleID],hidden: true)) }
+        }
+    }
+    func syncUnifiedExclusionsFromShelf(_ ids: [String], hidden: Bool) {
+        guard settings.unifyExclusions else { return }
+        if hidden {
+            var excluded = settings.excludedTaskbarApps
+            for id in ids where !excluded.contains(id) { excluded.append(id) }
+            settings.excludedTaskbarApps = excluded
+            settings.pinnedTaskbarApps.removeAll { ids.contains($0) }
+        } else {
+            settings.excludedTaskbarApps.removeAll { ids.contains($0) }
+        }
+    }
+    func setAppDisplayOverride(_ override: TaskbarAppDisplayOverride?, for bundleID: String) {
+        var map = settings.taskbarAppDisplayOverrides
+        map[bundleID] = override
+        settings.taskbarAppDisplayOverrides = map
+    }
+    private func quitApplication(pid: Int32) {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
+        app.unhide(); app.activate(options: []); _ = app.terminate()
+    }
+    private func launchOrActivatePinnedApp(_ bundleID: String) {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            running.unhide(); running.activate(options: [])
+            return
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            NSWorkspace.shared.openApplication(at: url,configuration: .init())
+        }
+    }
+    private func taskbarStyleSubmenu() -> AppMenu {
+        var styles = AppMenu()
+        styles.command("Continuous Bar",checked: !settings.floatingCapsules) { [weak self] in
+            self?.settings.floatingCapsules = false
+        }
+        styles.command("Floating Capsules",checked: settings.floatingCapsules) { [weak self] in
+            self?.settings.floatingCapsules = true
+        }
+        return styles
+    }
+    private func displayStyleSubmenu(for bundleID: String) -> AppMenu {
+        let current = settings.taskbarAppDisplayOverrides[bundleID]
+        var styles = AppMenu()
+        styles.command("Follow Global",checked: current == nil) { [weak self] in
+            self?.setAppDisplayOverride(nil,for: bundleID)
+        }
+        for mode in TaskbarAppDisplayOverride.allCases {
+            styles.command(mode.title,checked: current == mode) { [weak self] in
+                self?.setAppDisplayOverride(mode,for: bundleID)
+            }
+        }
+        return styles
+    }
     func statusMenu() -> AppMenu {
         var menu = AppMenu()
+        menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
+            self?.settings.autoHideTaskbar.toggle()
+        }
+        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+            self?.settings.allSpaces.toggle()
+        }
+        menu.divider()
         menu.command("Settings…") { [weak self] in self?.showSettings() }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
@@ -1671,27 +1927,121 @@ import TaskbarCore
     func taskbarContextMenu() -> AppMenu? {
         guard !settings.floatingCapsules else { return nil }
         var menu = AppMenu()
-        menu.command("Auto-hide outside fullscreen",checked:settings.autoHideTaskbar) { [weak self] in
+        menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
         }
+        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+            self?.settings.allSpaces.toggle()
+        }
         menu.divider()
-        menu.command("Settings…") { [weak self] in self?.showSettings() }
+        menu.command("Taskbar Settings…") { [weak self] in self?.showSettings(page: .taskbar) }
+        menu.divider()
+        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
     }
     private func appsContextMenu() -> AppMenu {
         cancelPreviewHover(); preview.hide(animated:false)
         var menu = AppMenu()
-        menu.command("Settings…") { [weak self] in self?.showSettings(page:.launchpad) }
+        menu.command("Manage Apps & Categories…",enabled: shelf.categoryControlsReady) { [weak self] in
+            guard let self else { return }
+            self.showSettings(page: .launchpad); self.settingsWindow?.showCategoryManager()
+        }
+        menu.divider()
+        menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
+            self?.settings.autoHideTaskbar.toggle()
+        }
+        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+            self?.settings.allSpaces.toggle()
+        }
+        menu.divider()
+        menu.command("App Panel Settings…") { [weak self] in self?.showSettings(page: .launchpad) }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
     }
-    func contextMenu(_ window: TrackedWindow) -> AppMenu {
+    func pinnedClosedContextMenu(_ bundleID: String) -> AppMenu {
         var menu = AppMenu()
-        menu.command("Activate") { [weak self] in self?.activate(window) }
-        menu.command("Minimize") { [weak self] in Task { await self?.performPreviewAction(.minimizeWindow,on: window) } }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            menu.divider()
+        }
+        menu.command("Unpin from Taskbar") { [weak self] in self?.unpinApp(bundleID) }
+        return menu
+    }
+    func contextMenu(_ window: TrackedWindow, pinned: Bool = false) -> AppMenu {
+        var menu = AppMenu()
+        menu.command("Minimize",enabled: !window.minimized) { [weak self] in
+            Task { await self?.performPreviewAction(.minimizeWindow,on: window) }
+        }
+        menu.command("Close Window") { [weak self] in
+            Task { await self?.performPreviewAction(.closeWindow,on: window) }
+        }
+        if settings.showDisplayStyleMenu && !pinned {
+            menu.submenu("Display Style",displayStyleSubmenu(for: window.bundleID))
+        }
+        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+            self?.togglePinApp(window.bundleID)
+        }
+        if !pinned {
+            menu.command("Exclude \(window.appName) from Taskbar") { [weak self] in
+                self?.excludeAppFromTaskbar(window.bundleID)
+            }
+        }
         menu.divider()
-        menu.command("Close window") { [weak self] in Task { await self?.performPreviewAction(.closeWindow,on: window) } }
+        menu.command("Quit \(window.appName)") { [weak self] in
+            self?.quitApplication(pid: window.identity.pid)
+        }
+        return menu
+    }
+    func mergedContextMenu(_ members: [TrackedWindow], pinned: Bool = false) -> AppMenu {
+        var menu = AppMenu()
+        guard let first = members.first else { return menu }
+        for window in members {
+            let title = window.title.isEmpty ? window.appName : window.title
+            menu.command(title,checked: window.focused) { [weak self] in self?.activate(window) }
+        }
+        menu.divider()
+        let allMinimized = members.allSatisfy(\.minimized)
+        if allMinimized {
+            menu.command("Restore All") { [weak self] in
+                guard let self else { return }
+                for window in members { self.activate(window) }
+            }
+        } else {
+            menu.command("Minimize All") { [weak self] in
+                guard let self else { return }
+                Task {
+                    for window in members where !window.minimized {
+                        await self.performPreviewAction(.minimizeWindow,on: window)
+                    }
+                }
+            }
+        }
+        menu.command("Close All Windows") { [weak self] in
+            guard let self else { return }
+            Task {
+                for window in members {
+                    await self.performPreviewAction(.closeWindow,on: window)
+                }
+            }
+        }
+        if settings.showDisplayStyleMenu && !pinned {
+            menu.submenu("Display Style",displayStyleSubmenu(for: first.bundleID))
+        }
+        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+            self?.togglePinApp(first.bundleID)
+        }
+        if !pinned {
+            menu.command("Exclude \(first.appName) from Taskbar") { [weak self] in
+                self?.excludeAppFromTaskbar(first.bundleID)
+            }
+        }
+        menu.divider()
+        menu.command("Quit \(first.appName)") { [weak self] in
+            self?.quitApplication(pid: first.identity.pid)
+        }
         return menu
     }
     func showSettings(page: SettingsPage? = nil) {

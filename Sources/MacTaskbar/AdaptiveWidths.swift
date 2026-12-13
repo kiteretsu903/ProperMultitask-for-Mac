@@ -23,12 +23,14 @@ struct TaskbarWidthConfiguration: Equatable {
     let showAppNames: Bool
     let showNotificationBadges: Bool
     let badges: [String:String]
+    let overrides: [String:TaskbarAppDisplayOverride]
     init(_ s: Settings, badges: [String:String] = [:]) {
         mode = s.itemWidthMode; stable = s.keepItemWidthsStable; maximum = s.buttonWidth
         size = s.barSize; edgeIcons = s.edgeToEdgeAppIcons
         groupByApp = s.groupItemsByApp; mergeMode = s.mergeMode; showAppNames = s.showMergedAppName
         showNotificationBadges = s.taskbarNotificationBadges
         self.badges = s.taskbarNotificationBadges ? badges : [:]
+        overrides = s.taskbarAppDisplayOverrides
     }
 }
 
@@ -63,13 +65,17 @@ extension TaskbarController {
         let now = ProcessInfo.processInfo.systemUptime
         var widths: [String:CGFloat] = [:]
         for window in current {
-            let title = window.title.isEmpty ? window.appName : window.title
+            let override = configuration.overrides[window.bundleID]
+            let title = override == .iconOnly ? "" : (window.title.isEmpty ? window.appName : window.title)
             widths[window.token] = itemWidths.width(identity:window.token,title:title,
                 measured:TaskButton.naturalCapsuleWidth(title,notificationBadge:activeBadges[window.bundleID],style:settings.style),stable:configuration.stable,now:now)
         }
         let groups = Dictionary(grouping:current,by:\.bundleID).mapValues { members -> CGFloat in
-            let title = configuration.showAppNames ? members[0].appName : ""
-            return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[members[0].bundleID],style:settings.style)
+            let bundleID = members[0].bundleID
+            let override = configuration.overrides[bundleID]
+            let showName = override == .alwaysMerge ? true : (override == .iconOnly ? false : configuration.showAppNames)
+            let title = showName ? members[0].appName : ""
+            return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[bundleID],style:settings.style)
         }
         armWidthUpdate(configuration: configuration)
         return (widths,groups)

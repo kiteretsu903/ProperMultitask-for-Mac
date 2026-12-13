@@ -50,20 +50,25 @@ public enum AppMergeMode: String, CaseIterable {
     case always, whenFull, never
     public var title: String {
         switch self {
-        case .always: return "Always merge"
-        case .whenFull: return "Merge when full"
-        case .never: return "Never merge"
+        case .always: return "Always"
+        case .whenFull: return "When Full"
+        case .never: return "Never"
         }
     }
 }
+public enum TaskbarAppDisplayOverride: String, Codable, CaseIterable, Sendable {
+    case alwaysMerge, iconOnly
+    public var title: String { self == .alwaysMerge ? "Always Merge" : "Icon Only" }
+}
 public enum LayoutEngine {
     public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull,
-                              preferredWidths: [String:CGFloat]? = nil, groupWidths: [String:CGFloat] = [:]) -> BarLayout {
+                              preferredWidths: [String:CGFloat]? = nil, groupWidths: [String:CGFloat] = [:], forcedMergedApps: Set<String> = []) -> BarLayout {
         let width = max(1, buttonWidth)
         let gap = spacing, room = available
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
-        var groups = mode == .always ? Set(input.map(\.app)) :
-            (mode == .whenFull ? previousGroups.intersection(Set(input.map(\.app))) : [])
+        let forced = forcedMergedApps.intersection(Set(input.map(\.app)))
+        var groups = forced.union(mode == .always ? Set(input.map(\.app)) :
+            (mode == .whenFull ? previousGroups.intersection(Set(input.map(\.app))) : []))
         func make(_ groups: Set<String>) -> [LayoutItem] {
             var result: [LayoutItem] = []
             for item in input {
@@ -83,8 +88,8 @@ public enum LayoutEngine {
             items.reduce(0) { $0+itemWidth($1,grouped:groups.contains($1.app))+gap }
         }
         // Keep a spare slot before expanding existing groups, avoiding churn.
-        if mode == .whenFull && required(input,groups:[])+width+gap <= room { groups.removeAll() }
-        let candidates = Dictionary(grouping: input,by: \.app).filter { $0.value.count > 1 }
+        if mode == .whenFull && required(make(forced),groups:forced)+width+gap <= room { groups = forced }
+        let candidates = Dictionary(grouping: input,by: \.app).filter { $0.value.count > 1 && !forced.contains($0.key) }
             .sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }
         for candidate in candidates where mode == .whenFull && required(make(groups),groups:groups) > room { groups.insert(candidate.key) }
         let items = make(groups)

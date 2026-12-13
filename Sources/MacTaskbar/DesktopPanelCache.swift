@@ -20,6 +20,8 @@ struct DesktopPanelContent: Equatable {
     let showAppNames: Bool
     let notificationBadgesEnabled: Bool
     let badges: [String:String]
+    let pinnedApps: [String]
+    let displayOverrides: [String:TaskbarAppDisplayOverride]
     let autoHide: Bool
     let contrast: Bool
     let accent: CGColor
@@ -163,7 +165,9 @@ extension TaskbarController {
                     widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,showAppsLabel:settings.showAppsLabel,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,
-                    badges: settings.taskbarNotificationBadges ? Dictionary(uniqueKeysWithValues:Set(current.map(\.bundleID)).compactMap { id in badgeReader.badges[id].map { (id,$0) } }) : [:],
+                    badges: settings.taskbarNotificationBadges ? Dictionary(uniqueKeysWithValues:Set(current.map(\.bundleID) + settings.pinnedTaskbarApps).compactMap { id in badgeReader.badges[id].map { (id,$0) } }) : [:],
+                    pinnedApps: settings.pinnedTaskbarApps,
+                    displayOverrides: settings.taskbarAppDisplayOverrides,
                     autoHide: settings.autoHideTaskbar,
                     contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
                     accent: NSColor.controlAccentColor.cgColor)
