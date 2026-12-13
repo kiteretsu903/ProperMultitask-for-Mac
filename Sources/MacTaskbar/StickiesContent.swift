@@ -14,6 +14,10 @@ import TaskbarCore
     @Published var saveError: String?
     @Published var pendingFocusRequest: (id: UUID, token: UUID)?
     @Published var undoState: (note: StickyNote, index: Int)?
+    @Published var isSearchActive = false
+    @Published var searchQuery = ""
+    @Published var searchFocusToken = UUID()
+    @Published var activeSearchEditNoteID: UUID?
 
     var onContentChanged: ((UUID, String) -> Void)?
     var onColorChanged: ((UUID, StickyColor) -> Void)?
@@ -30,6 +34,20 @@ import TaskbarCore
     var onResizeHeightChanged: ((CGFloat) -> Void)?
     var onResizeHeightEnded: ((CGFloat) -> Void)?
     var onResetCardHeight: (() -> Void)?
+    var onToggleFloating: ((UUID) -> Void)?
+    var onOpenSearch: (() -> Void)?
+    var onCloseSearch: (() -> Void)?
+    var onSearchQueryChanged: ((String) -> Void)?
+    var onSearchSubmit: (() -> Void)?
+
+    var isFiltering: Bool {
+        isSearchActive && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var filteredNotes: [StickyNote] {
+        guard isFiltering else { return notes }
+        return notes.filter { $0.id == activeSearchEditNoteID || $0.matchesSearch(searchQuery) }
+    }
 
     init(notes: [StickyNote], style: TaskbarStyle, cardSize: StickyCardSize,
          cardBodyHeight: CGFloat, columns: Int, addButtonOnNewRow: Bool,
@@ -46,65 +64,38 @@ import TaskbarCore
     }
 }
 
-@MainActor private struct StickyCardView: View {
+/// Shared title capsule for both strip cards and torn-off floating sticky windows.
+@MainActor struct StickyNoteHeaderBar: View {
     let note: StickyNote
-    let style: TaskbarStyle
-    let cardSize: StickyCardSize
-    let bodyHeight: CGFloat
-    let isLockedOpen: Bool
-    let focusToken: UUID?
-    let isDragged: Bool
-    let dragOffset: CGSize
-    let noteCount: Int
-    let onContentChanged: (String) -> Void
+    let dark: Bool
+    let defaultFontSize: CGFloat
+    let hovered: Bool
+    let isFloatingWindow: Bool
     let onColorChanged: (StickyColor) -> Void
-    let onDelete: () -> Void
+    let onToggleFloating: () -> Void
     let onAdjustFontSize: (Double) -> Void
-    let onResetFontSize: () -> Void
-    let onRequestEditFocus: () -> Void
-    let onCreateNew: () -> Void
-    let onDismiss: () -> Void
-    let onFocusConsumed: (UUID) -> Void
-    let onDragChanged: (CGSize) -> Void
-    let onDragEnded: () -> Void
-
-    @State private var titleHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let onDelete: () -> Void
 
     var body: some View {
-        let palette = StickyColorPalette.palette(for: note.color, dark: style.dark)
-        let editorHeight = max(120, bodyHeight)
-
-        VStack(alignment: .leading, spacing: StickyStripLayout.titleSpacing) {
-            titleBar(palette: palette)
-            editorBody(palette: palette, height: editorHeight)
-        }
-        .frame(width: cardSize.cardWidth)
-        .offset(isDragged ? dragOffset : .zero)
-        .zIndex(isDragged ? 10 : 0)
-        .scaleEffect(isDragged ? 1.015 : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85), value: isDragged)
-    }
-
-    private func titleBar(palette: StickyColorPalette) -> some View {
+        let palette = StickyColorPalette.palette(for: note.color, dark: dark)
         let capsuleShape = Capsule(style: .continuous)
-        let currentFontSize = note.resolvedFontSize(defaultSize: cardSize.fontSize)
+        let currentFontSize = note.resolvedFontSize(defaultSize: defaultFontSize)
         let canShrink = Double(currentFontSize) > StickyNote.fontSizeRange.lowerBound + 0.05
         let canGrow = Double(currentFontSize) < StickyNote.fontSizeRange.upperBound - 0.05
+        let isPinned = note.floatingFrame != nil
 
-        return ZStack {
+        ZStack {
             capsuleShape
                 .fill(Color(nsColor: palette.titleCapsule))
                 .overlay {
                     capsuleShape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.5)
                 }
 
-            if titleHovered {
-                HStack(spacing: 4) {
+            if hovered {
+                HStack(spacing: 3) {
                     ForEach(StickyColor.allCases, id: \.self) { color in
-                        let swatch = StickyColorPalette.palette(for: color, dark: style.dark).dot
+                        let swatch = StickyColorPalette.palette(for: color, dark: dark).dot
                         Button {
-                            onRequestEditFocus()
                             onColorChanged(color)
                         } label: {
                             Circle()
@@ -127,14 +118,30 @@ import TaskbarCore
 
                     HStack(spacing: 3) {
                         Button {
-                            onRequestEditFocus()
+                            onToggleFloating()
+                        } label: {
+                            Image(systemName: isFloatingWindow
+                                  ? "arrow.down.right.and.arrow.up.left"
+                                  : (isPinned ? "pin.fill" : "pin"))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: palette.ink).opacity(isPinned && !isFloatingWindow ? 0.95 : 0.82))
+                                .frame(width: 20, height: 20)
+                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isFloatingWindow ? "Return to Stickies Strip (Command-W)"
+                              : (isPinned ? "Close Floating Window" : "Float Above Windows"))
+                        .accessibilityLabel(isFloatingWindow || isPinned ? "Return to Strip" : "Float Sticky Window")
+                        .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
+
+                        Button {
                             onAdjustFontSize(-1)
                         } label: {
                             Text("A-")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: palette.ink).opacity(canShrink ? 0.82 : 0.32))
                                 .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                         }
                         .buttonStyle(.plain)
                         .disabled(!canShrink)
@@ -142,14 +149,13 @@ import TaskbarCore
                         .accessibilityLabel("Smaller Text")
 
                         Button {
-                            onRequestEditFocus()
                             onAdjustFontSize(1)
                         } label: {
                             Text("A+")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: palette.ink).opacity(canGrow ? 0.82 : 0.32))
                                 .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                         }
                         .buttonStyle(.plain)
                         .disabled(!canGrow)
@@ -163,7 +169,7 @@ import TaskbarCore
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: palette.ink).opacity(0.82))
                                 .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.primary.opacity(style.dark ? 0.14 : 0.08)))
+                                .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                         }
                         .buttonStyle(.plain)
                         .help("Delete Sticky")
@@ -174,18 +180,116 @@ import TaskbarCore
                 .padding(.horizontal, 8)
                 .transition(.opacity)
             } else {
-                Text(note.derivedTitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(nsColor: palette.ink))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .transition(.opacity)
+                HStack(spacing: 5) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: palette.ink).opacity(0.68))
+                    }
+
+                    Text(note.derivedTitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(nsColor: palette.ink))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: isPinned || note.todoProgress != nil ? .leading : .center)
+
+                    if let progress = note.todoProgress {
+                        HStack(spacing: 2.5) {
+                            if progress.isComplete {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                            Text(progress.badgeText)
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(progress.isComplete
+                                         ? Color(nsColor: palette.checkboxAccent)
+                                         : Color(nsColor: palette.ink).opacity(0.75))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(progress.isComplete
+                                      ? Color(nsColor: palette.checkboxAccent).opacity(dark ? 0.18 : 0.14)
+                                      : Color(nsColor: palette.ink).opacity(dark ? 0.11 : 0.08))
+                        )
+                        .accessibilityIdentifier("sticky-todo-\(note.id.uuidString)")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .transition(.opacity)
             }
         }
         .frame(height: StickyStripLayout.titleBarHeight)
         .contentShape(capsuleShape)
+    }
+}
+
+@MainActor private struct StickyCardView: View {
+    let note: StickyNote
+    let style: TaskbarStyle
+    let cardSize: StickyCardSize
+    let bodyHeight: CGFloat
+    let isLockedOpen: Bool
+    let focusToken: UUID?
+    let isDragged: Bool
+    let dragOffset: CGSize
+    let canReorder: Bool
+    let onContentChanged: (String) -> Void
+    let onColorChanged: (StickyColor) -> Void
+    let onDelete: () -> Void
+    let onAdjustFontSize: (Double) -> Void
+    let onResetFontSize: () -> Void
+    let onToggleFloating: () -> Void
+    let onRequestEditFocus: () -> Void
+    let onCreateNew: () -> Void
+    let onOpenSearch: () -> Void
+    let onEditingChanged: (Bool) -> Void
+    let onDismiss: () -> Void
+    let onFocusConsumed: (UUID) -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var titleHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let palette = StickyColorPalette.palette(for: note.color, dark: style.dark)
+        let editorHeight = max(120, bodyHeight)
+
+        VStack(alignment: .leading, spacing: StickyStripLayout.titleSpacing) {
+            titleBar
+            editorBody(palette: palette, height: editorHeight)
+        }
+        .frame(width: cardSize.cardWidth)
+        .offset(isDragged ? dragOffset : .zero)
+        .zIndex(isDragged ? 10 : 0)
+        .scaleEffect(isDragged ? 1.015 : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85), value: isDragged)
+    }
+
+    private var titleBar: some View {
+        StickyNoteHeaderBar(
+            note: note,
+            dark: style.dark,
+            defaultFontSize: cardSize.fontSize,
+            hovered: titleHovered,
+            isFloatingWindow: false,
+            onColorChanged: { color in
+                onRequestEditFocus()
+                onColorChanged(color)
+            },
+            onToggleFloating: {
+                onRequestEditFocus()
+                onToggleFloating()
+            },
+            onAdjustFontSize: { delta in
+                onRequestEditFocus()
+                onAdjustFontSize(delta)
+            },
+            onDelete: onDelete
+        )
         .onHover { inside in
             if reduceMotion {
                 titleHovered = inside
@@ -196,7 +300,7 @@ import TaskbarCore
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .named("stickies-grid"))
                 .onChanged { value in
-                    guard noteCount > 1 else { return }
+                    guard canReorder else { return }
                     onRequestEditFocus()
                     onDragChanged(value.translation)
                 }
@@ -223,6 +327,8 @@ import TaskbarCore
             onDismiss: onDismiss,
             onAdjustFontSize: onAdjustFontSize,
             onResetFontSize: onResetFontSize,
+            onOpenSearch: onOpenSearch,
+            onEditingChanged: onEditingChanged,
             onFocusConsumed: onFocusConsumed
         )
         .frame(width: cardSize.cardWidth, height: height)
@@ -230,6 +336,103 @@ import TaskbarCore
         .clipShape(shape)
         .overlay {
             shape.strokeBorder(Color(nsColor: palette.border), lineWidth: 0.75)
+        }
+    }
+}
+
+@MainActor private final class StickySearchNSTextField: NSTextField {
+    var onRequestEditFocus: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onRequestEditFocus?()
+        super.mouseDown(with: event)
+    }
+}
+
+@MainActor private struct StickySearchField: NSViewRepresentable {
+    let query: String
+    let focusToken: UUID
+    let dark: Bool
+    let onRequestEditFocus: () -> Void
+    let onQueryChanged: (String) -> Void
+    let onSubmit: () -> Void
+    let onClose: () -> Void
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var lastFocusToken: UUID?
+        var onQueryChanged: (String) -> Void
+        var onSubmit: () -> Void
+        var onClose: () -> Void
+
+        init(onQueryChanged: @escaping (String) -> Void, onSubmit: @escaping () -> Void, onClose: @escaping () -> Void) {
+            self.onQueryChanged = onQueryChanged
+            self.onSubmit = onSubmit
+            self.onClose = onClose
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
+            onQueryChanged(field.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if textView.hasMarkedText() { return false }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if !control.stringValue.isEmpty {
+                    control.stringValue = ""
+                    onQueryChanged("")
+                } else {
+                    onClose()
+                }
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                onSubmit()
+                return true
+            }
+            return false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onQueryChanged: onQueryChanged, onSubmit: onSubmit, onClose: onClose)
+    }
+
+    func makeNSView(context: Context) -> StickySearchNSTextField {
+        let field = StickySearchNSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = NSFont.systemFont(ofSize: 12.5)
+        field.placeholderString = "Filter stickies…"
+        field.lineBreakMode = .byTruncatingTail
+        field.delegate = context.coordinator
+        field.setAccessibilityIdentifier("stickies-search-input")
+        configure(field, context: context)
+        return field
+    }
+
+    func updateNSView(_ nsView: StickySearchNSTextField, context: Context) {
+        context.coordinator.onQueryChanged = onQueryChanged
+        context.coordinator.onSubmit = onSubmit
+        context.coordinator.onClose = onClose
+        configure(nsView, context: context)
+    }
+
+    private func configure(_ field: StickySearchNSTextField, context: Context) {
+        field.onRequestEditFocus = onRequestEditFocus
+        field.textColor = dark ? .white : .labelColor
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true && field.stringValue != query {
+            field.stringValue = query
+        }
+        if context.coordinator.lastFocusToken != focusToken {
+            context.coordinator.lastFocusToken = focusToken
+            DispatchQueue.main.async {
+                guard let window = field.window else { return }
+                onRequestEditFocus()
+                window.makeFirstResponder(field)
+            }
         }
     }
 }
@@ -255,7 +458,13 @@ import TaskbarCore
 
             VStack(spacing: 0) {
                 if !model.notes.isEmpty {
-                    resizeGrabber
+                    topBar
+                }
+
+                if model.isSearchActive && !model.notes.isEmpty {
+                    searchBar
+                        .padding(.top, 4)
+                        .padding(.bottom, 6)
                 }
 
                 if let bannerError = model.loadError ?? model.saveError {
@@ -265,6 +474,8 @@ import TaskbarCore
 
                 if model.notes.isEmpty {
                     emptyState
+                } else if model.isFiltering && model.filteredNotes.isEmpty {
+                    noMatchesState
                 } else {
                     notesGrid
                 }
@@ -281,6 +492,105 @@ import TaskbarCore
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var topBar: some View {
+        ZStack {
+            resizeGrabber
+
+            HStack {
+                Spacer()
+                Button {
+                    if model.isSearchActive {
+                        model.onCloseSearch?()
+                    } else {
+                        model.onOpenSearch?()
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(model.isSearchActive ? Color.accentColor : Color.primary.opacity(0.55))
+                        .frame(width: 22, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Filter Stickies (Command-F)")
+                .accessibilityLabel("Filter Stickies")
+                .accessibilityIdentifier("stickies-search-toggle")
+            }
+        }
+        .frame(height: StickyStripLayout.resizeHandleHeight)
+    }
+
+    private var searchBar: some View {
+        let dark = model.style.dark
+        let visibleNotes = model.filteredNotes
+        return HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            StickySearchField(
+                query: model.searchQuery,
+                focusToken: model.searchFocusToken,
+                dark: dark,
+                onRequestEditFocus: { model.onRequestEditFocus?() },
+                onQueryChanged: { model.onSearchQueryChanged?($0) },
+                onSubmit: { model.onSearchSubmit?() },
+                onClose: { model.onCloseSearch?() }
+            )
+            .frame(height: 18)
+
+            if model.isFiltering {
+                Text("\(visibleNotes.count)/\(model.notes.count)")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                if model.searchQuery.isEmpty {
+                    model.onCloseSearch?()
+                } else {
+                    model.onSearchQueryChanged?("")
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(model.searchQuery.isEmpty ? "Close Filter" : "Clear Filter")
+            .accessibilityLabel(model.searchQuery.isEmpty ? "Close Filter" : "Clear Filter")
+            .accessibilityIdentifier("stickies-search-clear")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(dark ? 0.11 : 0.06))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(dark ? 0.16 : 0.12), lineWidth: 0.5)
+        )
+    }
+
+    private var noMatchesState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("No matching stickies")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+            Button("Clear Filter") {
+                model.onCloseSearch?()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("stickies-clear-filter")
+        }
+        .frame(width: StickyStripLayout.emptyCardWidth, height: StickyStripLayout.emptyCardHeight)
     }
 
     private var resizeGrabber: some View {
@@ -398,6 +708,8 @@ import TaskbarCore
     }
 
     private var notesGrid: some View {
+        let visibleNotes = model.filteredNotes
+        let showAddButton = !model.isFiltering
         let cols = max(1, model.columns)
         let stepWidth = model.cardSize.cardWidth + StickyStripLayout.cardSpacing
         let stepHeight = StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing + model.cardBodyHeight + StickyStripLayout.rowSpacing
@@ -409,9 +721,10 @@ import TaskbarCore
                     cardWidth: model.cardSize.cardWidth,
                     cardSpacing: StickyStripLayout.cardSpacing,
                     rowSpacing: StickyStripLayout.rowSpacing,
-                    addButtonOnNewRow: model.addButtonOnNewRow
+                    addButtonOnNewRow: model.addButtonOnNewRow,
+                    hasTrailingAddButton: showAddButton
                 ) {
-                    ForEach(model.notes) { note in
+                    ForEach(visibleNotes) { note in
                         let isDragged = draggedNoteID == note.id
                         let focusToken = model.pendingFocusRequest?.id == note.id ? model.pendingFocusRequest?.token : nil
                         StickyCardView(
@@ -426,14 +739,23 @@ import TaskbarCore
                                 ? CGSize(width: currentDragTranslation.width - dragBaseOffset.width,
                                          height: currentDragTranslation.height - dragBaseOffset.height)
                                 : .zero,
-                            noteCount: model.notes.count,
+                            canReorder: !model.isFiltering && model.notes.count > 1,
                             onContentChanged: { text in model.onContentChanged?(note.id, text) },
                             onColorChanged: { color in model.onColorChanged?(note.id, color) },
                             onDelete: { model.onDeleteNote?(note.id) },
                             onAdjustFontSize: { delta in model.onAdjustFontSize?(note.id, delta) },
                             onResetFontSize: { model.onResetFontSize?(note.id) },
+                            onToggleFloating: { model.onToggleFloating?(note.id) },
                             onRequestEditFocus: { model.onRequestEditFocus?() },
                             onCreateNew: { model.onCreateNew?() },
+                            onOpenSearch: { model.onOpenSearch?() },
+                            onEditingChanged: { editing in
+                                if editing {
+                                    model.activeSearchEditNoteID = note.id
+                                } else if model.activeSearchEditNoteID == note.id {
+                                    model.activeSearchEditNoteID = nil
+                                }
+                            },
                             onDismiss: { model.onDismiss?() },
                             onFocusConsumed: { token in model.onFocusConsumed?(token) },
                             onDragChanged: { translation in
@@ -449,8 +771,10 @@ import TaskbarCore
                         .id(note.id)
                     }
 
-                    addStickyButton
-                        .id("stickies-add-trailing")
+                    if showAddButton {
+                        addStickyButton
+                            .id("stickies-add-trailing")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .coordinateSpace(name: "stickies-grid")
@@ -588,6 +912,7 @@ private struct StickyGridLayout: Layout {
     let cardSpacing: CGFloat
     let rowSpacing: CGFloat
     let addButtonOnNewRow: Bool
+    let hasTrailingAddButton: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let positions = computePositions(subviews: subviews)
@@ -608,7 +933,7 @@ private struct StickyGridLayout: Layout {
 
     private func computePositions(subviews: Subviews) -> [CGRect] {
         guard !subviews.isEmpty else { return [] }
-        let noteCount = max(0, subviews.count - 1)
+        let noteCount = hasTrailingAddButton ? max(0, subviews.count - 1) : subviews.count
         let cols = max(1, columns)
         let measured = subviews.map { $0.sizeThatFits(.unspecified) }
         let noteHeight = measured.prefix(noteCount).map(\.height).max() ?? 0
@@ -624,7 +949,7 @@ private struct StickyGridLayout: Layout {
             rects.append(CGRect(x: x, y: y, width: cardWidth, height: noteHeight))
         }
 
-        if let addSize = measured.last, subviews.count > noteCount {
+        if hasTrailingAddButton, let addSize = measured.last, subviews.count > noteCount {
             let addRow: Int
             let addCol: Int
             if addButtonOnNewRow {

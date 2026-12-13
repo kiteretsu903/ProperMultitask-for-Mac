@@ -194,4 +194,39 @@ final class StickyNotesTests: XCTestCase {
         let infiniteLayout = StickyStripLayout(noteCount: 4, cardSize: .standard, availableWidth: .infinity, availableHeight: .infinity)
         XCTAssertEqual(infiniteLayout.columns, 4)
     }
+
+    func testTodoProgressSearchMatchingAndFloatingFrameValidation() throws {
+        XCTAssertNil(StickyNote(content: "Plain note\n- bullet").todoProgress)
+
+        let partial = StickyNote(content: "# Sprint\n- [ ] Task A\n- [X] Task B\n- [ ] Task C")
+        XCTAssertEqual(partial.todoProgress, StickyTodoProgress(completed: 1, total: 3))
+        XCTAssertEqual(partial.todoProgress?.isComplete, false)
+        XCTAssertEqual(partial.todoProgress?.badgeText, "1/3")
+
+        let done = StickyNote(content: "- [x] One\n- [x] Two")
+        XCTAssertEqual(done.todoProgress, StickyTodoProgress(completed: 2, total: 2))
+        XCTAssertEqual(done.todoProgress?.isComplete, true)
+
+        let note = StickyNote(content: "# **Launch Checklist**\nCall Alice about budget")
+        XCTAssertTrue(note.matchesSearch("  "))
+        XCTAssertTrue(note.matchesSearch("launch checklist"))
+        XCTAssertTrue(note.matchesSearch("ALICE"))
+        XCTAssertFalse(note.matchesSearch("groceries"))
+
+        let validFrame = StickyWindowFrame(x: 120, y: 200, width: 280, height: 320)
+        let docWithFloat = StickyNotesDocument(notes: [StickyNote(content: "Pinned", floatingFrame: validFrame)])
+        let roundTrip = try StickyNotesDocument.decode(try docWithFloat.encode())
+        XCTAssertEqual(roundTrip.notes[0].floatingFrame, validFrame)
+
+        let badFrame = StickyNotesDocument(notes: [StickyNote(content: "Too small", floatingFrame: StickyWindowFrame(x: 0, y: 0, width: 80, height: 300))])
+        XCTAssertThrowsError(try badFrame.validate())
+
+        let nanFrame = StickyNotesDocument(notes: [StickyNote(content: "NaN", floatingFrame: StickyWindowFrame(x: .nan, y: 0, width: 260, height: 300))])
+        XCTAssertThrowsError(try nanFrame.validate())
+
+        // Importing external stickies strips any floatingFrame so foreign coordinates do not pop open windows.
+        let imported = StickyNotesDocument().importing(docWithFloat, mode: .replace)
+        XCTAssertEqual(imported.document.notes.count, 1)
+        XCTAssertNil(imported.document.notes[0].floatingFrame)
+    }
 }

@@ -6,6 +6,8 @@ import TaskbarCore
     var prefersActiveGlass = false
     var allowKeyFocus = false
     var onEscape: (() -> Void)?
+    var onOpenSearch: (() -> Void)?
+    var onCreateNew: (() -> Void)?
 
     private var restingCollectionBehavior: NSWindow.CollectionBehavior?
     private var spaceMoveToken: UInt64 = 0
@@ -15,6 +17,22 @@ import TaskbarCore
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods == [.command] {
+            if key == "f", let onOpenSearch {
+                onOpenSearch()
+                return true
+            }
+            if key == "n", let onCreateNew {
+                onCreateNew()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func orderFrontRegardless() {
@@ -64,6 +82,9 @@ import TaskbarCore
     private var sceneModel: StickiesSceneModel?
     private var retiring: [StickiesPanel] = []
     private var motions: [Int: PanelMotion] = [:]
+    private(set) var floatingWindows: [UUID: StickyFloatingWindowController] = [:]
+    private var floatingUndoController: StickyFloatingUndoController?
+    private var enabled = true
     private var generation = UUID()
     private var presentationGeneration: UInt64 = 0
     private var targetPanelFrame: NSRect?
@@ -124,6 +145,10 @@ import TaskbarCore
         MainActor.assumeIsolated {
             focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
             workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+            floatingWindows.values.forEach { $0.close() }
+            floatingWindows.removeAll()
+            floatingUndoController?.close()
+            floatingUndoController = nil
         }
     }
 
@@ -174,10 +199,19 @@ import TaskbarCore
         sceneModel?.notes = document.notes
         sceneModel?.loadError = loadError
         sceneModel?.saveError = saveError
+        syncFloatingWindows()
         if isVisible {
             repositionPanel(animated: false)
         }
         onDataChanged?()
+    }
+
+    func setEnabled(_ isEnabled: Bool, style: TaskbarStyle, cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
+        enabled = isEnabled
+        if !isEnabled {
+            hide(animated: false)
+        }
+        applyStyle(style, cardSize: cardSize, customCardHeight: customCardHeight)
     }
 
     // MARK: - Presentation
@@ -288,6 +322,8 @@ import TaskbarCore
         currentStyle = style
         currentCardSize = cardSize
         currentCustomCardHeight = customCardHeight
+        floatingUndoController?.close()
+        floatingUndoController = nil
         stopHoverDismissTimer()
 
         if createNew && loadError == nil {
@@ -327,7 +363,9 @@ import TaskbarCore
             p.hasShadow = false
             p.hidesOnDeactivate = false
             p.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
-            p.onEscape = { [weak self] in self?.hide(animated: true) }
+            p.onEscape = { [weak self] in self?.handleEscape() }
+            p.onOpenSearch = { [weak self] in self?.openSearch() }
+            p.onCreateNew = { [weak self] in self?.createNewNote() }
         }
 
         let model = sceneModel ?? makeSceneModel(style: style, cardSize: cardSize, layout: computed.layout, locked: targetMode == .locked)
@@ -466,6 +504,9 @@ import TaskbarCore
         displayID = nil
         sceneModel?.isLockedOpen = false
         sceneModel?.pendingFocusRequest = nil
+        sceneModel?.isSearchActive = false
+        sceneModel?.searchQuery = ""
+        sceneModel?.activeSearchEditNoteID = nil
         teardownPanels(animated: animated)
         onPresentationChanged?()
     }
@@ -510,9 +551,14 @@ import TaskbarCore
             window.prefersActiveGlass = style.usesLiquidGlass
             window.appearance = style.appearance
         }
+        syncFloatingWindows()
         if sizeChanged && isVisible {
             repositionPanel(animated: true)
         }
+    }
+
+    func reclampFloatingWindows() {
+        floatingWindows.values.forEach { $0.clampToVisibleScreens() }
     }
 
     var presentationFrame: NSRect? {
@@ -617,10 +663,207 @@ import TaskbarCore
         }
     }
 
+    func createNewFloatingNote(near sourceNoteID: UUID? = nil) {
+        guard initialLoadDone, loadError == nil, enabled else { return }
+        appendNewNoteInMemory()
+        guard let lastIdx = document.notes.indices.last else { return }
+        let baseRect: NSRect
+        if let sourceNoteID, let sourcePanel = floatingWindows[sourceNoteID]?.panel {
+            baseRect = sourcePanel.frame.offsetBy(dx: 24, dy: -24)
+        } else {
+            baseRect = defaultFloatingFrame(forIndex: floatingWindows.count)
+        }
+        let clamped = StickyFloatingWindowController.clampedFrame(baseRect, on: NSScreen.screens)
+        document.notes[lastIdx].floatingFrame = StickyWindowFrame(clamped)
+        let createdID = document.notes[lastIdx].id
+        sceneModel?.notes = document.notes
+        syncFloatingWindows(focusNoteID: createdID)
+        if isVisible {
+            repositionPanel(animated: true)
+        }
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
+    func openSearch() {
+        guard !document.notes.isEmpty else { return }
+        if mode == .hover { promoteToLockedOpen() }
+        guard let sceneModel else { return }
+        let wasActive = sceneModel.isSearchActive
+        sceneModel.isSearchActive = true
+        sceneModel.searchFocusToken = UUID()
+        if isVisible && !wasActive {
+            repositionPanel(animated: true, focusSearch: true)
+        }
+    }
+
+    func closeSearch(reposition: Bool = true) {
+        guard let sceneModel else { return }
+        let wasActive = sceneModel.isSearchActive
+        sceneModel.isSearchActive = false
+        sceneModel.searchQuery = ""
+        sceneModel.activeSearchEditNoteID = nil
+        if reposition && isVisible && wasActive {
+            repositionPanel(animated: true)
+        }
+    }
+
+    func updateSearchQuery(_ query: String) {
+        sceneModel?.activeSearchEditNoteID = nil
+        sceneModel?.searchQuery = query
+    }
+
+    func focusFirstMatchingNote() {
+        guard let first = sceneModel?.filteredNotes.first else { return }
+        if mode == .hover { promoteToLockedOpen() }
+        sceneModel?.pendingFocusRequest = (first.id, UUID())
+        if let panel {
+            restorePendingFocusIfNeeded(in: panel, fallbackNoteID: first.id)
+        }
+    }
+
+    private func handleEscape() {
+        if sceneModel?.isSearchActive == true {
+            closeSearch()
+        } else {
+            hide(animated: true)
+        }
+    }
+
+    func toggleFloating(noteID: UUID) {
+        guard let note = document.notes.first(where: { $0.id == noteID }) else { return }
+        if note.floatingFrame != nil {
+            dockNote(noteID: noteID)
+        } else {
+            floatNote(noteID: noteID)
+        }
+    }
+
+    func floatNote(noteID: UUID) {
+        guard loadError == nil,
+              let idx = document.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        let frame = document.notes[idx].floatingFrame?.cgRect ?? defaultFloatingFrame(forIndex: floatingWindows.count)
+        let clamped = StickyFloatingWindowController.clampedFrame(frame, on: NSScreen.screens)
+        document.notes[idx].floatingFrame = StickyWindowFrame(clamped)
+        document.notes[idx].updatedAt = Date()
+        sceneModel?.notes = document.notes
+        syncFloatingWindows(focusNoteID: noteID)
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
+    func dockNote(noteID: UUID) {
+        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
+              document.notes[idx].floatingFrame != nil else { return }
+        document.notes[idx].floatingFrame = nil
+        document.notes[idx].updatedAt = Date()
+        sceneModel?.notes = document.notes
+        syncFloatingWindows()
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
+    func updateFloatingFrame(noteID: UUID, frame: NSRect) {
+        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
+              document.notes[idx].floatingFrame != nil else { return }
+        let clamped = StickyFloatingWindowController.clampedFrame(frame, on: NSScreen.screens)
+        let wrapped = StickyWindowFrame(clamped)
+        guard document.notes[idx].floatingFrame != wrapped else { return }
+        document.notes[idx].floatingFrame = wrapped
+        scheduleDebouncedSave()
+    }
+
+    private func defaultFloatingFrame(forIndex offsetIndex: Int) -> NSRect {
+        let visible = (currentScreen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let width = max(StickyWindowFrame.minWidth, currentCardSize.cardWidth + 16)
+        let height = StickyStripLayout.clampedCardHeight(currentCustomCardHeight ?? currentCardSize.cardHeight) + 52
+        let cascade = CGFloat(offsetIndex % 6) * 26
+        let origin = NSPoint(x: visible.maxX - width - 24 - cascade, y: visible.maxY - height - 24 - cascade)
+        return StickyFloatingWindowController.clampedFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)),
+                                                           on: NSScreen.screens)
+    }
+
+    private func syncFloatingWindows(focusNoteID: UUID? = nil) {
+        let targetNotes = enabled ? document.notes.filter { $0.floatingFrame != nil } : []
+        let targetIDs = Set(targetNotes.map(\.id))
+
+        for id in Array(floatingWindows.keys) where !targetIDs.contains(id) {
+            floatingWindows.removeValue(forKey: id)?.close()
+        }
+
+        for note in targetNotes {
+            guard let storedRect = note.floatingFrame?.cgRect else { continue }
+            if let existing = floatingWindows[note.id] {
+                existing.update(note: note, style: currentStyle, cardSize: currentCardSize)
+                if focusNoteID == note.id {
+                    existing.model.focusToken = UUID()
+                    existing.show(makeKey: true)
+                }
+            } else {
+                let focusToken = (focusNoteID == note.id) ? UUID() : nil
+                let controller = StickyFloatingWindowController(
+                    note: note,
+                    style: currentStyle,
+                    cardSize: currentCardSize,
+                    initialFrame: storedRect,
+                    focusToken: focusToken
+                )
+                let noteID = note.id
+                controller.onFrameChanged = { [weak self] frame in
+                    self?.updateFloatingFrame(noteID: noteID, frame: frame)
+                }
+                controller.model.onContentChanged = { [weak self] text in
+                    self?.updateContent(noteID: noteID, content: text)
+                }
+                controller.model.onColorChanged = { [weak self] color in
+                    self?.updateColor(noteID: noteID, color: color)
+                }
+                controller.model.onAdjustFontSize = { [weak self] delta in
+                    self?.adjustFontSize(noteID: noteID, delta: delta)
+                }
+                controller.model.onResetFontSize = { [weak self] in
+                    self?.resetFontSize(noteID: noteID)
+                }
+                controller.model.onDockBack = { [weak self] in
+                    self?.dockNote(noteID: noteID)
+                }
+                controller.model.onDelete = { [weak self] in
+                    self?.deleteNote(noteID: noteID)
+                }
+                controller.model.onCreateNew = { [weak self] in
+                    self?.createNewFloatingNote(near: noteID)
+                }
+                controller.model.onFocusConsumed = { [weak controller] token in
+                    if controller?.model.focusToken == token {
+                        controller?.model.focusToken = nil
+                    }
+                }
+                floatingWindows[noteID] = controller
+                controller.show(makeKey: focusNoteID == noteID)
+            }
+        }
+    }
+
+    private func syncFloatingWindow(for note: StickyNote) {
+        guard enabled, note.floatingFrame != nil else {
+            floatingWindows.removeValue(forKey: note.id)?.close()
+            return
+        }
+        if let existing = floatingWindows[note.id] {
+            existing.update(note: note, style: currentStyle, cardSize: currentCardSize)
+        } else {
+            syncFloatingWindows()
+        }
+    }
+
     private func appendNewNoteInMemory() {
         let now = Date()
         let note = StickyNote(id: UUID(), content: "", color: lastUsedColor, createdAt: now, updatedAt: now)
         document.notes.append(note)
+        sceneModel?.isSearchActive = false
+        sceneModel?.searchQuery = ""
+        sceneModel?.activeSearchEditNoteID = nil
         clearUndoState()
     }
 
@@ -630,6 +873,7 @@ import TaskbarCore
         document.notes[idx].content = content
         document.notes[idx].updatedAt = Date()
         sceneModel?.notes = document.notes
+        syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
         onDataChanged?()
     }
@@ -641,6 +885,7 @@ import TaskbarCore
         document.notes[idx].color = color
         document.notes[idx].updatedAt = Date()
         sceneModel?.notes = document.notes
+        syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
         onDataChanged?()
     }
@@ -653,6 +898,7 @@ import TaskbarCore
         document.notes[idx].fontSize = next
         document.notes[idx].updatedAt = Date()
         sceneModel?.notes = document.notes
+        syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
         onDataChanged?()
     }
@@ -663,6 +909,7 @@ import TaskbarCore
         document.notes[idx].fontSize = nil
         document.notes[idx].updatedAt = Date()
         sceneModel?.notes = document.notes
+        syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
         onDataChanged?()
     }
@@ -697,14 +944,16 @@ import TaskbarCore
 
     func deleteNote(noteID: UUID) {
         guard let idx = document.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        let deletedFloatingFrame = floatingWindows[noteID]?.panel.frame
         let removed = document.notes.remove(at: idx)
         if !removed.isEmpty {
             if mode == .hover { promoteToLockedOpen() }
-            setUndoState(note: removed, index: idx)
+            setUndoState(note: removed, index: idx, floatingAnchorFrame: deletedFloatingFrame)
         } else {
             clearUndoState()
         }
         sceneModel?.notes = document.notes
+        syncFloatingWindows()
         if isVisible {
             repositionPanel(animated: true)
         }
@@ -718,6 +967,7 @@ import TaskbarCore
         let clamped = min(max(0, state.index), document.notes.count)
         document.notes.insert(state.note, at: clamped)
         sceneModel?.notes = document.notes
+        syncFloatingWindows()
         sceneModel?.pendingFocusRequest = (state.note.id, UUID())
         if isVisible {
             repositionPanel(animated: true)
@@ -736,11 +986,21 @@ import TaskbarCore
         onDataChanged?()
     }
 
-    private func setUndoState(note: StickyNote, index: Int) {
+    private func setUndoState(note: StickyNote, index: Int, floatingAnchorFrame: NSRect? = nil) {
         undoExpiryWork?.cancel()
+        floatingUndoController?.close()
+        floatingUndoController = nil
         let state = (note: note, index: index)
         undoState = state
         sceneModel?.undoState = state
+        if let floatingAnchorFrame, !isVisible {
+            floatingUndoController = StickyFloatingUndoController(
+                anchorFrame: floatingAnchorFrame,
+                style: currentStyle,
+                onUndo: { [weak self] in self?.undoDelete() },
+                onDismiss: { [weak self] in self?.clearUndoState() }
+            )
+        }
         let work = DispatchWorkItem { [weak self] in
             self?.clearUndoState()
         }
@@ -751,6 +1011,8 @@ import TaskbarCore
     private func clearUndoState() {
         undoExpiryWork?.cancel()
         undoExpiryWork = nil
+        floatingUndoController?.close()
+        floatingUndoController = nil
         undoState = nil
         sceneModel?.undoState = nil
     }
@@ -990,13 +1252,18 @@ import TaskbarCore
         model.onReorderNote = { [weak self] id, index in self?.reorderNote(noteID: id, toIndex: index) }
         model.onCreateNew = { [weak self] in self?.createNewNote() }
         model.onRequestEditFocus = { [weak self] in self?.promoteToLockedOpen() }
-        model.onDismiss = { [weak self] in self?.hide(animated: true) }
+        model.onDismiss = { [weak self] in self?.handleEscape() }
         model.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
         model.onAdjustFontSize = { [weak self] id, delta in self?.adjustFontSize(noteID: id, delta: delta) }
         model.onResetFontSize = { [weak self] id in self?.resetFontSize(noteID: id) }
         model.onResizeHeightChanged = { [weak self] height in self?.previewCardHeight(height) }
         model.onResizeHeightEnded = { [weak self] height in self?.commitCardHeight(height) }
         model.onResetCardHeight = { [weak self] in self?.commitCardHeight(nil) }
+        model.onToggleFloating = { [weak self] id in self?.toggleFloating(noteID: id) }
+        model.onOpenSearch = { [weak self] in self?.openSearch() }
+        model.onCloseSearch = { [weak self] in self?.closeSearch() }
+        model.onSearchQueryChanged = { [weak self] query in self?.updateSearchQuery(query) }
+        model.onSearchSubmit = { [weak self] in self?.focusFirstMatchingNote() }
         model.onFocusConsumed = { [weak self] token in
             guard let self else { return }
             if let panel = self.panel, self.motions[panel.windowNumber] != nil { return }
@@ -1018,14 +1285,25 @@ import TaskbarCore
             visibleFrame: screen.visibleFrame
         )
         var plateFrame = computed.frame
+        var extraHeight: CGFloat = 0
+        if sceneModel?.isSearchActive == true && !document.notes.isEmpty {
+            extraHeight += 38
+        }
         if loadError != nil || saveError != nil {
-            plateFrame.size.height += 40
+            extraHeight += 40
+        }
+        if extraHeight > 0 {
+            let maxPlateH = max(220, screen.visibleFrame.height - StickyStripLayout.screenMargin * 2)
+            plateFrame.size.height = min(maxPlateH, plateFrame.size.height + extraHeight)
+            let maxY = max(screen.visibleFrame.minY + StickyStripLayout.screenMargin,
+                           screen.visibleFrame.maxY - plateFrame.size.height - StickyStripLayout.screenMargin)
+            plateFrame.origin.y = min(plateFrame.origin.y, maxY).rounded()
         }
         let windowFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
         return (windowFrame, computed.layout)
     }
 
-    private func repositionPanel(animated: Bool) {
+    private func repositionPanel(animated: Bool, focusSearch: Bool = false) {
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen,
                                           cardSize: currentCardSize, customCardHeight: currentCustomCardHeight)
@@ -1037,7 +1315,8 @@ import TaskbarCore
         guard !targetFrame.equalTo(currentTarget) else { return }
         targetPanelFrame = targetFrame
 
-        let focusedEditor = panel.firstResponder as? StickyMarkdownTextView
+        let searchFocused = focusSearch || isSearchResponder(in: panel)
+        let focusedEditor = searchFocused ? nil : (panel.firstResponder as? StickyMarkdownTextView)
         let focusedRange = focusedEditor?.selectedRange()
         let pendingFocusID = sceneModel?.pendingFocusRequest?.id
         let shouldRestoreFocus = (mode == .locked)
@@ -1049,7 +1328,8 @@ import TaskbarCore
             chrome?.needsLayout = true
             chrome?.layoutSubtreeIfNeeded()
             if shouldRestoreFocus {
-                restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, editor: focusedEditor, range: focusedRange)
+                restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
+                                            editor: focusedEditor, range: focusedRange)
             }
             return
         }
@@ -1062,11 +1342,13 @@ import TaskbarCore
                 from: interrupted, content: chrome) { [weak self] in
             guard let self, self.generation == token, let panel = self.panel else { return }
             if shouldRestoreFocus {
-                self.restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, editor: focusedEditor, range: focusedRange)
+                self.restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
+                                                 editor: focusedEditor, range: focusedRange)
             }
         }
         if shouldRestoreFocus {
-            restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, editor: focusedEditor, range: focusedRange)
+            restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
+                                        editor: focusedEditor, range: focusedRange)
         }
     }
 
@@ -1083,7 +1365,8 @@ import TaskbarCore
         }
     }
 
-    private func restoreEditorOrPendingFocus(in panel: StickiesPanel, pendingID: UUID?, editor: StickyMarkdownTextView?, range: NSRange?) {
+    private func restoreEditorOrPendingFocus(in panel: StickiesPanel, pendingID: UUID?, searchFocused: Bool,
+                                             editor: StickyMarkdownTextView?, range: NSRange?) {
         let targetPendingID = sceneModel?.pendingFocusRequest?.id ?? pendingID
         if let targetPendingID,
            let tv = findEditor(for: targetPendingID, in: panel.contentView) {
@@ -1095,6 +1378,11 @@ import TaskbarCore
             }
             return
         }
+        if searchFocused, sceneModel?.isSearchActive == true,
+           let searchField = findSearchField(in: panel.contentView) {
+            panel.makeFirstResponder(searchField)
+            return
+        }
         if let editor, editor.window === panel {
             panel.makeFirstResponder(editor)
             if let range {
@@ -1103,6 +1391,26 @@ import TaskbarCore
                 editor.setSelectedRange(NSRange(location: loc, length: min(range.length, len - loc)))
             }
         }
+    }
+
+    private func isSearchResponder(in panel: StickiesPanel) -> Bool {
+        guard let searchField = findSearchField(in: panel.contentView) else { return false }
+        if panel.firstResponder === searchField { return true }
+        if let text = panel.firstResponder as? NSText {
+            return searchField.currentEditor() === text
+        }
+        return false
+    }
+
+    private func findSearchField(in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == "stickies-search-input" {
+            return field
+        }
+        for subview in view.subviews {
+            if let found = findSearchField(in: subview) { return found }
+        }
+        return nil
     }
 
     private func findEditor(for noteID: UUID, in view: NSView?) -> StickyMarkdownTextView? {

@@ -281,6 +281,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     var onDismiss: (() -> Void)?
     var onAdjustFontSize: ((Double) -> Void)?
     var onResetFontSize: (() -> Void)?
+    var onOpenSearch: (() -> Void)?
+    var onCloseFloating: (() -> Void)?
+    var onEditingChanged: ((Bool) -> Void)?
 
     private var isApplyingStyling = false
     private var activeLineRange: NSRange?
@@ -288,6 +291,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
+        if ok {
+            onEditingChanged?(true)
+        }
         if ok && !hasMarkedText() {
             let next = currentActiveLineRange()
             if activeLineRange != next {
@@ -300,6 +306,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
+        if ok {
+            onEditingChanged?(false)
+        }
         if ok && !hasMarkedText() && activeLineRange != nil {
             activeLineRange = nil
             applyMarkdownStyling(forceInactive: true)
@@ -575,6 +584,16 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             case "n":
                 onCreateNew?()
                 return true
+            case "f":
+                if let onOpenSearch {
+                    onOpenSearch()
+                    return true
+                }
+            case "w":
+                if let onCloseFloating {
+                    onCloseFloating()
+                    return true
+                }
             case "=", "+":
                 onAdjustFontSize?(1)
                 return true
@@ -684,6 +703,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     let onDismiss: () -> Void
     let onAdjustFontSize: (Double) -> Void
     let onResetFontSize: () -> Void
+    var onOpenSearch: (() -> Void)? = nil
+    var onCloseFloating: (() -> Void)? = nil
+    var onEditingChanged: ((Bool) -> Void)? = nil
     let onFocusConsumed: (UUID) -> Void
 
     final class Coordinator: NSObject {
@@ -750,6 +772,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         textView.onDismiss = onDismiss
         textView.onAdjustFontSize = onAdjustFontSize
         textView.onResetFontSize = onResetFontSize
+        textView.onOpenSearch = onOpenSearch
+        textView.onCloseFloating = onCloseFloating
+        textView.onEditingChanged = onEditingChanged
 
         let textReplaced: Bool
         if isInitial || context.coordinator.noteID != noteID {

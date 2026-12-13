@@ -222,4 +222,104 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertEqual(partialBars.count, 1)
         XCTAssertEqual(partialBars[0], bars[0])
     }
+
+    @MainActor
+    func testControllerSearchFilteringAndFloatingWindowLifecycle() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stickies.json")
+
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
+        let style = TaskbarStyle()
+
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        controller.createNewNote()
+        controller.createNewNote()
+        let alphaID = controller.document.notes[0].id
+        let betaID = controller.document.notes[1].id
+        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [ ] Pending")
+        controller.updateContent(noteID: betaID, content: "# Beta\nGroceries")
+
+        func findView(withIdentifier id: String, in root: NSView?) -> NSView? {
+            guard let root else { return nil }
+            if root.accessibilityIdentifier() == id { return root }
+            for child in root.subviews {
+                if let match = findView(withIdentifier: id, in: child) { return match }
+            }
+            return nil
+        }
+
+        try await Task.sleep(for: .milliseconds(350))
+        let stripPanel = try XCTUnwrap(controller.panel)
+
+        // Open search while editing Alpha: animation must leave search bar visible, avoid snapping focus back to Alpha, and dismiss on create.
+        let alphaEditor = findView(withIdentifier: "sticky-editor-\(alphaID.uuidString)", in: stripPanel.contentView)
+        stripPanel.makeFirstResponder(alphaEditor)
+        controller.openSearch()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertNotNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
+        XCTAssertFalse(stripPanel.firstResponder === alphaEditor)
+
+        controller.updateSearchQuery("alpha")
+        controller.createNewNote()
+        XCTAssertEqual(controller.noteCount, 3)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
+        XCTAssertNotNil(findView(withIdentifier: "sticky-editor-\(controller.document.notes[2].id.uuidString)", in: stripPanel.contentView))
+
+        // Float Alpha as a sticky window, edit content/color/font, resize frame, disable/re-enable, dock, and delete.
+        controller.toggleFloating(noteID: alphaID)
+        let floating = try XCTUnwrap(controller.floatingWindows[alphaID])
+        XCTAssertEqual(floating.panel.level, .floating)
+        XCTAssertTrue(floating.panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertNotNil(controller.document.notes[0].floatingFrame)
+
+        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [x] Pending")
+        XCTAssertEqual(floating.model.note.todoProgress, StickyTodoProgress(completed: 2, total: 2))
+        controller.updateColor(noteID: alphaID, color: .cyan)
+        XCTAssertEqual(floating.model.note.color, .cyan)
+        controller.adjustFontSize(noteID: alphaID, delta: 3)
+        XCTAssertEqual(floating.model.note.fontSize, 16)
+
+        // Command-N inside a floating note creates and focuses a new floating sticky.
+        floating.model.onCreateNew?()
+        XCTAssertEqual(controller.noteCount, 4)
+        let fourthID = controller.document.notes[3].id
+        XCTAssertNotNil(controller.floatingWindows[fourthID])
+
+        let movedRect = NSRect(x: screen.visibleFrame.minX + 120, y: screen.visibleFrame.minY + 140, width: 310, height: 290)
+        controller.updateFloatingFrame(noteID: alphaID, frame: movedRect)
+        XCTAssertEqual(controller.document.notes[0].floatingFrame,
+                       StickyWindowFrame(StickyFloatingWindowController.clampedFrame(movedRect, on: NSScreen.screens)))
+
+        await controller.flush()
+        let reloaded = StickiesController(url: url)
+        reloaded.setEnabled(false, style: style, cardSize: .standard)
+        await reloaded.loadNow()
+        XCTAssertTrue(reloaded.floatingWindows.isEmpty)
+        XCTAssertNotNil(reloaded.document.notes[0].floatingFrame)
+
+        reloaded.setEnabled(true, style: style, cardSize: .standard)
+        XCTAssertNotNil(reloaded.floatingWindows[alphaID])
+
+        reloaded.dockNote(noteID: alphaID)
+        XCTAssertNil(reloaded.floatingWindows[alphaID])
+        XCTAssertNil(reloaded.document.notes[0].floatingFrame)
+
+        // Deleting a non-empty floating note while strip is hidden supports undo restoration.
+        reloaded.floatNote(noteID: alphaID)
+        XCTAssertNotNil(reloaded.floatingWindows[alphaID])
+        reloaded.deleteNote(noteID: alphaID)
+        XCTAssertNil(reloaded.floatingWindows[alphaID])
+        reloaded.undoDelete()
+        XCTAssertNotNil(reloaded.floatingWindows[alphaID])
+        reloaded.dockNote(noteID: fourthID)
+        reloaded.deleteNote(noteID: fourthID)
+        await reloaded.flush()
+        controller.hide(animated: false)
+    }
 }

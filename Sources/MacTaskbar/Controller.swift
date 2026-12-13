@@ -204,6 +204,8 @@ import TaskbarCore
         stickies.onCardHeightChanged = { [weak self] height in
             self?.settings.stickiesCardHeight = height
         }
+        stickies.setEnabled(settings.stickiesEnabled, style: settings.style, cardSize: settings.stickiesCardSize,
+                            customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) })
         stickies.start()
         shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
@@ -233,8 +235,7 @@ import TaskbarCore
             self.rectangle.refresh(self)
             self.refreshSetupAlerts()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
-            if !self.settings.stickiesEnabled { self.stickies.hide(animated: false) }
-            self.stickies.applyStyle(self.settings.style, cardSize: self.settings.stickiesCardSize,
+            self.stickies.setEnabled(self.settings.stickiesEnabled, style: self.settings.style, cardSize: self.settings.stickiesCardSize,
                                      customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
@@ -1027,6 +1028,7 @@ import TaskbarCore
             !latest.contains { $0.uuid == old.uuid && $0.geometry == old.geometry }
         }
         displays = latest // Refresh NSScreen references even when only visibleFrame changed.
+        stickies.reclampFloatingWindows()
         if geometryChanged {
             preview.hide()
             stickies.hide()

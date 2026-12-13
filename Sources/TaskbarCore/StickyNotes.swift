@@ -52,6 +52,53 @@ public enum StickyCardSize: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public struct StickyTodoProgress: Equatable, Sendable {
+    public let completed: Int
+    public let total: Int
+
+    public init(completed: Int, total: Int) {
+        self.completed = completed
+        self.total = total
+    }
+
+    public var isComplete: Bool { total > 0 && completed == total }
+    public var badgeText: String { "\(completed)/\(total)" }
+}
+
+public struct StickyWindowFrame: Equatable, Codable, Sendable {
+    public static let minWidth: CGFloat = 220
+    public static let minHeight: CGFloat = 180
+    public static let maxWidth: CGFloat = 720
+    public static let maxHeight: CGFloat = 760
+
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ rect: CGRect) {
+        self.x = Double(rect.origin.x)
+        self.y = Double(rect.origin.y)
+        self.width = Double(rect.size.width)
+        self.height = Double(rect.size.height)
+    }
+
+    public var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    public var isValid: Bool {
+        x.isFinite && y.isFinite && width.isFinite && height.isFinite
+            && width >= Double(Self.minWidth) && width <= Double(Self.maxWidth)
+            && height >= Double(Self.minHeight) && height <= Double(Self.maxHeight)
+    }
+}
+
 public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
     public static let fontSizeRange: ClosedRange<Double> = 10...24
 
@@ -59,15 +106,18 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
     public var content: String
     public var color: StickyColor
     public var fontSize: Double?
+    public var floatingFrame: StickyWindowFrame?
     public var createdAt: Date
     public var updatedAt: Date
 
     public init(id: UUID = UUID(), content: String = "", color: StickyColor = .yellow,
-                fontSize: Double? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
+                fontSize: Double? = nil, floatingFrame: StickyWindowFrame? = nil,
+                createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id
         self.content = content
         self.color = color
         self.fontSize = fontSize
+        self.floatingFrame = floatingFrame
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -79,6 +129,25 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
 
     public var isEmpty: Bool {
         content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var todoProgress: StickyTodoProgress? {
+        var completed = 0
+        var total = 0
+        for run in StickyMarkdown.parse(content) {
+            if case let .checkbox(checked, _) = run.kind {
+                total += 1
+                if checked { completed += 1 }
+            }
+        }
+        return total > 0 ? StickyTodoProgress(completed: completed, total: total) : nil
+    }
+
+    public func matchesSearch(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return content.localizedCaseInsensitiveContains(trimmed)
+            || derivedTitle.localizedCaseInsensitiveContains(trimmed)
     }
 
     public var derivedTitle: String {
@@ -156,6 +225,9 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
             if let fs = note.fontSize, (!fs.isFinite || !StickyNote.fontSizeRange.contains(fs)) {
                 throw StickyNotesDataError.invalid("Stickies file contains an invalid font size.")
             }
+            if let frame = note.floatingFrame, !frame.isValid {
+                throw StickyNotesDataError.invalid("Stickies file contains an invalid floating window frame.")
+            }
         }
     }
 
@@ -170,11 +242,16 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
     }
 
     public func importing(_ incoming: StickyNotesDocument, mode: ImportMode) -> ImportResult {
+        let normalizedIncoming = incoming.notes.map { note in
+            var copy = note
+            copy.floatingFrame = nil
+            return copy
+        }
         switch mode {
         case .replace:
             return ImportResult(
-                document: StickyNotesDocument(version: Self.currentVersion, notes: incoming.notes),
-                addedCount: incoming.notes.count,
+                document: StickyNotesDocument(version: Self.currentVersion, notes: normalizedIncoming),
+                addedCount: normalizedIncoming.count,
                 skippedDuplicates: 0
             )
         case .merge:
@@ -182,7 +259,7 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
             var merged = notes
             var added = 0
             var skipped = 0
-            for note in incoming.notes {
+            for note in normalizedIncoming {
                 if existingIDs.insert(note.id).inserted {
                     merged.append(note)
                     added += 1
