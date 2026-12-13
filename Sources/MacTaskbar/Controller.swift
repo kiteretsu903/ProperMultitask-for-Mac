@@ -1852,7 +1852,8 @@ import TaskbarCore
         if settings.excludedTaskbarApps.contains(bundleID) {
             settings.excludedTaskbarApps.removeAll { $0 == bundleID }
         }
-        if settings.unifyExclusions && shelf.hiddenApplications.contains(bundleID) {
+        if settings.unifyExclusions && shelf.hiddenApplications.contains(bundleID),
+           shelf.categoryApplications.contains(where: { $0.id == bundleID }) {
             Task { await shelf.changeCategories(.visibility([bundleID],hidden: false)) }
         }
     }
@@ -1867,7 +1868,8 @@ import TaskbarCore
             settings.excludedTaskbarApps = excluded
         }
         settings.pinnedTaskbarApps.removeAll { $0 == bundleID }
-        if settings.unifyExclusions && !shelf.hiddenApplications.contains(bundleID) {
+        if settings.unifyExclusions && !shelf.hiddenApplications.contains(bundleID),
+           shelf.categoryApplications.contains(where: { $0.id == bundleID }) {
             Task { await shelf.changeCategories(.visibility([bundleID],hidden: true)) }
         }
     }

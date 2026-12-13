@@ -148,10 +148,10 @@ import ApplicationServices
         stop(); requested = enabled; self.paused = paused
         guard enabled else { changed?(); return }
         guard !paused else { status = "Paused"; changed?(); return }
-        guard permission() else { status = "Accessibility permission required."; changed?(); return }
+        guard permission() else { status = "\(WindowControlPermission.name) permission required."; changed?(); return }
         systemSettings = readSystemSettings(); lastSettingsRead = ProcessInfo.processInfo.systemUptime
         _ = desktop.start(); refreshEligibility()
-        guard eventTap.start() else { status = "Accessibility permission required."; changed?(); return }
+        guard eventTap.start() else { status = "\(WindowControlPermission.name) permission required."; changed?(); return }
         eventTap.failed = { [weak self] in
             guard let self else { return }; self.abortProgress(); self.source.stop(); self.desktop.stop(); self.registered = false
             self.status = "Gesture capture stopped."; self.changed?()
@@ -176,7 +176,7 @@ import ApplicationServices
         desktop.check()
         if ProcessInfo.processInfo.systemUptime-lastSettingsRead >= 1 { refreshSystemSettings() }
         if !permission() || !eventTap.active {
-            abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check Accessibility permission."; changed?()
+            abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check \(WindowControlPermission.name) permission."; changed?()
         }
     }
     func updateVisible(_ visible: Bool) { source.updateVisible(visible) }

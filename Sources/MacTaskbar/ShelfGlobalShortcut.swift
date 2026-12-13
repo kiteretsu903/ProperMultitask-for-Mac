@@ -80,7 +80,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         if mode == .doubleTapRightCommand {
             guard permission() else {
                 activeMode = .doubleTapRightCommand; shortcut = nil; registered = false; awaitingPermission = true
-                status = "Accessibility permission required."
+                status = "\(WindowControlPermission.name) permission required."
                 changed?(); return
             }
             let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]

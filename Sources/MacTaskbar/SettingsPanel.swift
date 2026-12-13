@@ -6,20 +6,23 @@ import TaskbarCore
 struct ShelfCategoryManagerData {
     let applications: [ShelfApplication]
     let layout: ShelfCategoryLayout
-    let members: [String:[ShelfApplication]]
-    let names: [String:String]
+    let members: [String: [ShelfApplication]]
+    let names: [String: String]
     let hiddenApplications: Set<String>
+
     init(applications: [ShelfApplication], layout: ShelfCategoryLayout, hiddenApplications: Set<String>) {
-        self.applications = applications; self.layout = layout
+        self.applications = applications
+        self.layout = layout
         self.hiddenApplications = hiddenApplications
-        let grouped = Dictionary(grouping:applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
-        let byID = Dictionary(uniqueKeysWithValues:applications.map { ($0.id,$0) })
+        let grouped = Dictionary(grouping: applications) { layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
+        let byID = Dictionary(uniqueKeysWithValues: applications.map { ($0.id, $0) })
         members = grouped.mapValues { values in
             let group = layout.assignments[values[0].id] ?? ShelfCategoryLayout.otherID
-            return layout.orderedApplications(values.map(\.id),in:group).compactMap { byID[$0] }
+            return layout.orderedApplications(values.map(\.id), in: group).compactMap { byID[$0] }
         }
-        names = Dictionary(uniqueKeysWithValues:layout.groups.map { ($0.id,$0.name) })
+        names = Dictionary(uniqueKeysWithValues: layout.groups.map { ($0.id, $0.name) })
     }
+
     func groupName(for app: String) -> String? { layout.assignments[app].flatMap { names[$0] } }
 }
 
@@ -33,61 +36,92 @@ struct ShelfCategoryManagerData {
     @Published var excludedAppError = ""
     let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
+
     init(settings: Settings, controller: TaskbarController) {
-        self.settings = settings; self.controller = controller
+        self.settings = settings
+        self.controller = controller
         excludedAppMetadata.changed = { [weak self] in self?.objectWillChange.send() }
     }
-    func binding<Value>(_ key: ReferenceWritableKeyPath<Settings,Value>) -> Binding<Value> {
-        Binding(get:{ self.settings[keyPath:key] },set:{ self.settings[keyPath:key] = $0 })
+
+    func binding<Value>(_ key: ReferenceWritableKeyPath<Settings, Value>) -> Binding<Value> {
+        Binding(get: { self.settings[keyPath: key] }, set: { self.settings[keyPath: key] = $0 })
     }
+
     var groupItemsByApp: Binding<Bool> {
-        Binding(get:{ self.settings.groupItemsByApp },set:{ self.controller.setGroupItemsByApp($0) })
+        Binding(get: { self.settings.groupItemsByApp }, set: { self.controller.setGroupItemsByApp($0) })
     }
+
     var overlay: Binding<Double> {
-        Binding(get:{ self.settings.backgroundOpacity*100 },set:{ self.settings.backgroundOpacity = $0/100 })
+        Binding(get: { self.settings.backgroundOpacity * 100 }, set: { self.settings.backgroundOpacity = $0 / 100 })
     }
+
     var selectionStrength: Binding<Double> {
-        Binding(get:{ self.settings.selectionStrength*100 },set:{ self.settings.selectionStrength = $0/100 })
+        Binding(get: { self.settings.selectionStrength * 100 }, set: { self.settings.selectionStrength = $0 / 100 })
     }
+
     var selectionColor: Binding<Color> {
-        Binding(get:{ Color(nsColor:SelectionTint.color(hex:self.settings.selectionCustomColor) ?? .controlAccentColor) },set:{
-            self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0))
-        })
+        Binding(
+            get: { Color(nsColor: SelectionTint.color(hex: self.settings.selectionCustomColor) ?? .controlAccentColor) },
+            set: { self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0)) }
+        )
     }
+
     var revealDelay: Binding<Double> {
-        Binding(get:{ self.settings.fullscreenRevealDelay*1000 },set:{ self.settings.fullscreenRevealDelay = $0/1000 })
+        Binding(get: { self.settings.fullscreenRevealDelay * 1000 }, set: { self.settings.fullscreenRevealDelay = $0 / 1000 })
     }
+
     var fullPreviewDelay: Binding<Double> {
-        Binding(get:{ self.settings.previewFullDelay/1000 },set:{ self.settings.previewFullDelay = $0*1000 })
+        Binding(get: { self.settings.previewFullDelay / 1000 }, set: { self.settings.previewFullDelay = $0 * 1000 })
     }
+
     var previewCacheUsage: String {
         guard settings.previewCacheBudget != .off else { return "Off" }
-        return String(format:"%.1f MiB of %d MiB",Double(controller.snapshots.cachedBytes)/1048576,settings.previewCacheBudget.rawValue)
+        return String(format: "%.1f MB of %d MB", Double(controller.snapshots.cachedBytes) / 1048576, settings.previewCacheBudget.rawValue)
     }
-    func clearPreviewCache() { controller.snapshots.clearCachedImages(); refresh() }
-    func grid(_ key: WritableKeyPath<ShelfConfiguration,Int>) -> Binding<Double> {
-        Binding(get:{ Double(self.settings.shelfConfiguration[keyPath:key]) },set:{ value in
-            var config = self.settings.shelfConfiguration; config[keyPath:key] = Int(value.rounded())
-            self.settings.shelfConfiguration = config
-        })
+
+    func clearPreviewCache() {
+        controller.snapshots.clearCachedImages()
+        refresh()
     }
-    func dimension(_ key: WritableKeyPath<ShelfConfiguration,Double>) -> Binding<Double> {
-        Binding(get:{ self.settings.shelfConfiguration[keyPath:key] },set:{ value in
-            var config = self.settings.shelfConfiguration; config[keyPath:key] = value
-            self.settings.shelfConfiguration = config
-        })
+
+    func grid(_ key: WritableKeyPath<ShelfConfiguration, Int>) -> Binding<Double> {
+        Binding(
+            get: { Double(self.settings.shelfConfiguration[keyPath: key]) },
+            set: { value in
+                var config = self.settings.shelfConfiguration
+                config[keyPath: key] = Int(value.rounded())
+                self.settings.shelfConfiguration = config
+            }
+        )
     }
+
+    func dimension(_ key: WritableKeyPath<ShelfConfiguration, Double>) -> Binding<Double> {
+        Binding(
+            get: { self.settings.shelfConfiguration[keyPath: key] },
+            set: { value in
+                var config = self.settings.shelfConfiguration
+                config[keyPath: key] = value
+                self.settings.shelfConfiguration = config
+            }
+        )
+    }
+
     func resetGrid() { settings.shelfConfiguration = .init() }
+
     var categoryGrouping: Binding<ShelfCategoryGrouping> {
-        Binding(get:{ self.controller.shelf.categorySnapshot.state.grouping },set:{
-            self.changeCategories(.grouping($0))
-        })
+        Binding(
+            get: { self.controller.shelf.categorySnapshot.state.grouping },
+            set: { self.changeCategories(.grouping($0)) }
+        )
     }
+
     var newApplicationGrouping: Binding<ShelfNewApplicationGrouping> {
-        Binding(get:{ self.controller.shelf.categorySnapshot.state.newApplications },set:{
-            self.changeCategories(.newApplications($0))
-        })
+        Binding(
+            get: { self.controller.shelf.categorySnapshot.state.newApplications },
+            set: { self.changeCategories(.newApplications($0)) }
+        )
     }
+
     var customCategories: Bool { controller.shelf.customCategories }
     var categoryControlsReady: Bool { controller.shelf.categoryControlsReady }
     var categoryManagerLayout: ShelfCategoryLayout {
@@ -97,8 +131,11 @@ struct ShelfCategoryManagerData {
     var categoryGroups: [ShelfCategoryGroup] { categoryManagerLayout.groups }
     var categoryManagerApplications: [ShelfApplication] { controller.shelf.categoryApplications }
     var categoryManagerData: ShelfCategoryManagerData {
-        .init(applications:categoryManagerApplications,layout:categoryManagerLayout,
-              hiddenApplications:controller.shelf.categorySnapshot.state.hiddenApplications)
+        .init(
+            applications: categoryManagerApplications,
+            layout: categoryManagerLayout,
+            hiddenApplications: controller.shelf.categorySnapshot.state.hiddenApplications
+        )
     }
     var categoryStatus: String? {
         let shelf = controller.shelf
@@ -106,97 +143,140 @@ struct ShelfCategoryManagerData {
         if shelf.categoryBusy { return "Saving categories…" }
         return shelf.categoryControlsReady ? nil : "Scanning installed apps…"
     }
+
     func changeCategories(_ command: ShelfCategoryCommand, completion: ((Bool) -> Void)? = nil) {
         Task { @MainActor in
             let success = await controller.shelf.changeCategories(command)
-            refresh(); completion?(success)
+            refresh()
+            completion?(success)
         }
     }
+
     var rectangleEnabled: Binding<Bool> {
-        Binding(get:{ self.controller.rectangle.enabled },set:{ value in
-            self.controller.rectangle.setEnabled(value,controller:self.controller); self.refresh()
-        })
+        Binding(
+            get: { self.controller.rectangle.enabled },
+            set: { value in
+                self.controller.rectangle.setEnabled(value, controller: self.controller)
+                self.refresh()
+            }
+        )
     }
+
     var rectangleAvailable: Bool {
         let r = controller.rectangle
         return r.canEnable || (r.enabled && !r.restarting)
     }
+
     var rectangleSummary: String { controller.rectangle.summary(controller) }
     var restartAvailable: Bool { controller.rectangle.needsRestart && !controller.rectangle.restarting }
+
     var loginStartup: Binding<Bool> {
-        Binding(get:{ self.controller.loginLaunch.enabled },set:{ self.controller.loginLaunch.setEnabled($0); self.refresh() })
+        Binding(
+            get: { self.controller.loginLaunch.enabled },
+            set: { self.controller.loginLaunch.setEnabled($0); self.refresh() }
+        )
     }
+
     var shortcutNeedsRecovery: Bool {
-        controller.globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !controller.globalShortcut.registered && controller.globalShortcut.status != "Paused")
+        controller.globalShortcut.restorationRequired ||
+            (settings.shelfShortcutEnabled && !controller.globalShortcut.registered && controller.globalShortcut.status != "Paused")
     }
-    var runningSummary: String {
+
+    var hasAttentionIssues: Bool {
         let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
         let inputIssue = shortcutNeedsRecovery ||
             (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused")
         return limited || inputIssue || controller.loginLaunch.needsApproval || controller.loginLaunch.error != nil
-            ? "Attention needed" : "Running"
     }
+
+    var runningSummary: String {
+        hasAttentionIssues ? "Attention needed" : "Running"
+    }
+
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String { controller.notice }
+
     func refresh() {
         let s = settings
-        excludedAppMetadata.request(s.excludedTaskbarApps)
+        let hiddenIDs = Array(controller.shelf.hiddenApplications).sorted()
+        let metadataIDs = Array(
+            Set(s.excludedTaskbarApps)
+                .union(s.pinnedTaskbarApps)
+                .union(s.taskbarAppDisplayOverrides.keys)
+                .union(hiddenIDs)
+        )
+        excludedAppMetadata.request(metadataIDs)
+
+        let overrideDigest = s.taskbarAppDisplayOverrides
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value.rawValue)" }
+            .joined(separator: ",")
         let values: [String] = [
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller.snapshots.cachedBytes)|\(controller.snapshots.protectedPreviewBytes)",
-            "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)",
+            "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)",
             "\(controller.shelf.categoryUIRevision)",
-            "\(s.itemWidthMode)|\(s.keepItemWidthsStable)",
+            "\(s.itemWidthMode)|\(s.keepItemWidthsStable)|\(s.taskbarNotificationBadges)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
-            s.excludedTaskbarApps.joined(separator:"|"),
+            "\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
+            s.excludedTaskbarApps.joined(separator: "|"),
+            s.pinnedTaskbarApps.joined(separator: "|"),
+            overrideDigest,
+            hiddenIDs.joined(separator: "|"),
+            s.dismissedSetupAlerts.sorted().joined(separator: "|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
-            rectangleSummary,status,runningSummary,controller.loginLaunch.status,
+            rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
-            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)"
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)",
         ]
-        let next = values.joined(separator:"\n")
+        let next = values.joined(separator: "\n")
         guard next != fingerprint else { return }
-        fingerprint = next; revision &+= 1
+        fingerprint = next
+        revision &+= 1
     }
 }
 
 @MainActor struct SettingsDisclosure<Content: View>: View {
     let title: String
     let symbol: String
-    var expansionHeight: CGFloat = 0
-    var onExpansion: (Bool) -> Void = { _ in }
     @ViewBuilder let content: () -> Content
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment:.leading,spacing:0) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
-                let isExpanded = !expanded
-                withAnimation(reduceMotion ? nil : .easeInOut(duration:0.18)) { expanded = isExpanded }
-                // Let SwiftUI commit the new form content before AppKit resizes its host.
-                DispatchQueue.main.async { onExpansion(isExpanded) }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
             } label: {
-                HStack(spacing:8) {
-                    Image(systemName:"chevron.right").font(.system(size:10,weight:.semibold))
-                        .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0)).frame(width:12)
-                    Label(title,systemImage:symbol)
-                    Spacer(minLength:0)
-                }.frame(minHeight:20).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(title)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                .accessibilityIdentifier("settings-disclosure-"+symbol)
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 12)
+                    Label(title, systemImage: symbol)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("settings-disclosure-" + symbol)
+
             if expanded {
-                VStack(alignment:.leading,spacing:12) { content() }
-                    .padding(.top,12).padding(.leading,20).transition(.opacity)
+                VStack(alignment: .leading, spacing: 12) { content() }
+                    .padding(.top, 12)
+                    .padding(.leading, 20)
+                    .transition(.opacity)
             }
-        }.frame(maxWidth:.infinity,alignment:.leading)
-            .onChange(of:expansionHeight) { _, _ in
-                if expanded { DispatchQueue.main.async { onExpansion(true) } }
-            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -204,6 +284,7 @@ struct ShelfCategoryManagerData {
     @ObservedObject var model: SettingsPanelModel
     let page: SettingsPage
     private var settings: Settings { model.settings }
+
     var body: some View {
         Form {
             switch page {
@@ -212,318 +293,682 @@ struct ShelfCategoryManagerData {
             case .windows: windows
             case .previews: previews
             case .launchpad: launchpad
-            case .advanced: advanced
+            case .exclusions: ExclusionsTabSections(model: model)
             }
-        }.formStyle(.grouped)
-            .frame(minWidth:520)
-            .accessibilityIdentifier("settings-page-"+page.rawValue)
+        }
+        .formStyle(.grouped)
+        .accessibilityIdentifier("settings-page-" + page.rawValue)
     }
-    private func disclosure<Content: View>(_ title: String, symbol: String, extraHeight: CGFloat,
-                                           @ViewBuilder content: @escaping () -> Content) -> some View {
-        SettingsDisclosure(title:title,symbol:symbol,expansionHeight:extraHeight,onExpansion:{ expanded in
-            model.owner?.setExpansionHeight(page:page,key:symbol,height:expanded ? extraHeight : 0)
-        },content:content)
-    }
+
     private func note(_ value: String) -> some View {
-        Text(value).font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+        Text(value)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func toggle(_ title: String, _ key: ReferenceWritableKeyPath<Settings,Bool>, id: String) -> some View {
-        Toggle(title,isOn:model.binding(key)).toggleStyle(.switch).accessibilityIdentifier(id)
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title).font(.headline)
     }
-    private func slider(_ title: String, _ value: Binding<Double>, range: ClosedRange<Double>, step: Double = 1,
-                        unit: String = "pt", id: String) -> some View {
-        HStack(spacing:12) {
+
+    private func toggle(_ title: String, _ key: ReferenceWritableKeyPath<Settings, Bool>, id: String) -> some View {
+        Toggle(title, isOn: model.binding(key)).toggleStyle(.switch).accessibilityIdentifier(id)
+    }
+
+    private func slider(
+        _ title: String,
+        _ value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double = 1,
+        unit: String = "pt",
+        id: String
+    ) -> some View {
+        HStack(spacing: 12) {
             Text(title)
-            Spacer(minLength:12)
-            Slider(value:Binding(get:{ value.wrappedValue },set:{ value.wrappedValue = min(range.upperBound,max(range.lowerBound,($0/step).rounded()*step)) }),in:range)
-                .labelsHidden().frame(width:160).accessibilityLabel(title).accessibilityIdentifier(id)
-            Text("\(step < 1 ? value.wrappedValue.formatted(.number.precision(.fractionLength(1))) : String(Int(value.wrappedValue.rounded())))\(unit.isEmpty || unit == "%" ? "" : " ")\(unit)")
-                .monospacedDigit().foregroundStyle(.secondary).frame(width:56,alignment:.trailing)
+            Spacer(minLength: 12)
+            Slider(
+                value: Binding(
+                    get: { value.wrappedValue },
+                    set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, ($0 / step).rounded() * step)) }
+                ),
+                in: range
+            )
+            .labelsHidden()
+            .frame(width: 160)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier(id)
+
+            Text(
+                "\(step < 1 ? value.wrappedValue.formatted(.number.precision(.fractionLength(1))) : String(Int(value.wrappedValue.rounded())))\(unit.isEmpty || unit == "%" ? "" : " ")\(unit)"
+            )
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .frame(width: 56, alignment: .trailing)
         }
     }
+
+    private func statusBadge(ok: Bool, okText: String, issueText: String, neutral: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: ok ? "checkmark.circle.fill" : (neutral ? "minus.circle" : "exclamationmark.circle.fill"))
+                .foregroundStyle(ok ? Color.green : (neutral ? Color.secondary : Color.orange))
+            Text(ok ? okText : issueText)
+                .foregroundStyle(ok || neutral ? Color.secondary : Color.orange)
+        }
+        .font(.callout)
+    }
+
+    private func requirementPill(_ title: String, required: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(required ? Color.orange : Color.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill((required ? Color.orange : Color.secondary).opacity(0.14)))
+    }
+
+    private var general: some View {
+        Group {
+            Section {
+                HStack {
+                    Text("Service status")
+                    Spacer()
+                    statusBadge(
+                        ok: !model.hasAttentionIssues,
+                        okText: "Running",
+                        issueText: "Attention needed"
+                    )
+                    .accessibilityIdentifier("runtime-summary")
+                }
+                LabeledContent("Active surfaces", value: "\(model.controller.displays.count) displays, \(model.controller.panels.count) taskbars")
+                HStack {
+                    Text("App Panel shortcut")
+                    Spacer()
+                    Text(model.controller.globalShortcut.status).foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("runtime-shortcut")
+                HStack {
+                    Text("App Panel gesture")
+                    Spacer()
+                    Text(model.controller.globalGesture.status).foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("runtime-gesture")
+                if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
+                    Button("Configure App Panel Inputs…") { model.owner?.navigation.select(.launchpad) }
+                        .accessibilityIdentifier("runtime-configure-inputs")
+                }
+            } header: {
+                sectionTitle("Status")
+            }
+
+            Section {
+                Toggle("Launch at login", isOn: model.loginStartup)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("login-startup-enabled")
+                    .disabled(!model.controller.loginLaunch.allowed)
+                note(model.controller.loginLaunch.status)
+                    .accessibilityIdentifier("login-startup-status")
+                if model.controller.loginLaunch.needsApproval {
+                    Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
+                        .accessibilityIdentifier("login-startup-settings")
+                }
+                if model.controller.loginLaunch.canRetry {
+                    Button("Retry Login Startup") {
+                        model.controller.loginLaunch.retry()
+                        model.refresh()
+                    }
+                    .accessibilityIdentifier("login-startup-retry")
+                }
+                toggle("Show Mac Taskbar in the menu bar", \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
+            } header: {
+                sectionTitle("Startup & Menu Bar")
+            }
+
+            Section {
+                toggle("Liquid Glass", \Settings.liquidGlassEnabled, id: "liquid-glass")
+                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
+                if !SurfaceRenderingMode.supportsLiquidGlass {
+                    note("Requires macOS 26 or later.")
+                }
+                toggle("Pointer light", \Settings.pointerLight, id: "pointer-light")
+            } header: {
+                sectionTitle("Appearance & Effects")
+            }
+
+            Section {
+                HStack(spacing: 10) {
+                    Text("Live status checks update automatically when returning from System Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Refresh Status") {
+                        model.controller.globalGesture.refreshSystemSettings()
+                        model.controller.loginLaunch.refresh()
+                        model.controller.refreshSetupAlerts()
+                        model.refresh()
+                    }
+                    .accessibilityIdentifier("refresh-setup-status")
+                    if !settings.dismissedSetupAlerts.isEmpty {
+                        Button("Restore Ignored Alerts") {
+                            model.controller.restoreIgnoredSetupAlerts()
+                            model.refresh()
+                        }
+                        .accessibilityIdentifier("restore-ignored-alerts")
+                    }
+                }
+            } header: {
+                sectionTitle("Permissions & System Setup")
+            }
+
+            Section {
+                permissionDetailRow(
+                    title: WindowControlPermission.name,
+                    required: true,
+                    granted: model.accessibilityGranted,
+                    okText: "Enabled",
+                    missingText: "Not enabled",
+                    description: "Needed for window management, maximized-window work area, fullscreen detection, App Panel global shortcut, and four-finger pinch gesture.",
+                    buttonTitle: "Open \(WindowControlPermission.name) Settings",
+                    id: "general-permission-window-control"
+                ) {
+                    SettingsWindow.openAX()
+                }
+
+                permissionDetailRow(
+                    title: "Screen Recording",
+                    required: false,
+                    granted: model.screenRecordingGranted,
+                    okText: "Enabled",
+                    missingText: settings.previews ? "Not enabled" : "Off",
+                    neutralWhenMissing: !settings.previews,
+                    description: "Only needed to render live window previews when hovering over taskbar items.",
+                    buttonTitle: "Open Screen Recording Settings",
+                    id: "general-permission-screen-recording"
+                ) {
+                    model.owner?.openSC()
+                }
+            } header: {
+                sectionTitle("System Permissions")
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("Trackpad Gestures").fontWeight(.medium)
+                        requirementPill("Optional", required: false)
+                        Spacer()
+                        let conflict = settings.shelfGestureEnabled && model.controller.globalGesture.systemSettings.openingConflict
+                        let unknown = settings.shelfGestureEnabled && model.controller.globalGesture.systemSettings.openingUnknown
+                        statusBadge(
+                            ok: !conflict && !unknown,
+                            okText: settings.shelfGestureEnabled ? "Ready" : "Off",
+                            issueText: conflict ? "System gesture conflict" : "Check System Settings",
+                            neutral: !settings.shelfGestureEnabled
+                        )
+                    }
+                    note(model.controller.globalGesture.systemSettings.summary)
+                    HStack(spacing: 8) {
+                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
+                            .accessibilityIdentifier("general-open-trackpad-settings")
+                        Button("Check System Gestures") {
+                            model.controller.globalGesture.refreshSystemSettings()
+                            model.controller.refreshSetupAlerts()
+                            model.refresh()
+                        }
+                        .accessibilityIdentifier("general-check-system-gestures")
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("Login Items").fontWeight(.medium)
+                        requirementPill("Optional", required: false)
+                        Spacer()
+                        let login = model.controller.loginLaunch
+                        statusBadge(
+                            ok: login.enabled && !login.needsApproval && login.error == nil,
+                            okText: "Enabled",
+                            issueText: login.needsApproval ? "Approval required" : (login.error != nil ? "Needs attention" : "Disabled"),
+                            neutral: !login.enabled && !login.needsApproval && login.error == nil
+                        )
+                    }
+                    note(model.controller.loginLaunch.status)
+                    if model.controller.loginLaunch.needsApproval {
+                        Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
+                            .accessibilityIdentifier("general-open-login-items")
+                    }
+                }
+            } header: {
+                sectionTitle("System Settings")
+            }
+
+            Section {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Color.green)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Privacy Promise")
+                            .font(.subheadline.weight(.semibold))
+                        note("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
+                        note("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
+                        note("\(WindowControlPermission.name) is used solely to manage windows and respond to your configured App Panel shortcuts and gestures.")
+                        note("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section {
+                Button("Quit Mac Taskbar") { NSApp.terminate(nil) }
+            } header: {
+                sectionTitle("Application")
+            }
+        }
+    }
+
+    private func permissionDetailRow(
+        title: String,
+        required: Bool,
+        granted: Bool,
+        okText: String,
+        missingText: String,
+        neutralWhenMissing: Bool = false,
+        description: String,
+        buttonTitle: String,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(title).fontWeight(.medium)
+                requirementPill(required ? "Required" : "Optional", required: required)
+                Spacer()
+                statusBadge(ok: granted, okText: okText, issueText: missingText, neutral: neutralWhenMissing)
+            }
+            note(description)
+            Button(buttonTitle, action: action)
+                .accessibilityIdentifier(id)
+        }
+        .padding(.vertical, 2)
+    }
+
     private var taskbar: some View {
         Group {
             Section {
-                Picker("Appearance",selection:model.binding(\Settings.theme)) {
-                    Text("Follow System").tag("system"); Text("Dark").tag("black"); Text("Light").tag("white")
-                }.accessibilityIdentifier("taskbar-theme")
-                slider("Overlay opacity",model.overlay,range:0...100,unit:"%",id:"overlay-opacity")
-            }
-            Section {
-                Picker("Style",selection:model.binding(\Settings.layout)) {
-                    ForEach(TaskbarLayout.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("taskbar-layout")
-                Picker("Size",selection:model.binding(\Settings.barSize)) {
-                    ForEach(TaskbarSize.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("bar-size")
-                Picker("Alignment",selection:model.binding(\Settings.alignment)) {
-                    Text("Left").tag(TaskbarAlignment.left); Text("Center").tag(TaskbarAlignment.center)
-                }.accessibilityIdentifier("taskbar-alignment")
-                Picker("Item width",selection:model.binding(\Settings.itemWidthMode)) {
-                    ForEach(TaskbarWidthMode.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("item-width-mode")
-                slider(settings.itemWidthMode == .adaptive ? "Maximum width" : "Capsule width",model.binding(\Settings.buttonWidth),range:Settings.buttonWidthRange,id:"button-width")
-                if settings.itemWidthMode == .adaptive {
-                    toggle("Keep item widths stable",\Settings.keepItemWidthsStable,id:"stable-item-widths")
+                Picker("Appearance", selection: model.binding(\Settings.theme)) {
+                    Text("Follow System").tag("system")
+                    Text("Dark").tag("black")
+                    Text("Light").tag("white")
                 }
+                .accessibilityIdentifier("taskbar-theme")
+
+                slider("Background opacity", model.overlay, range: 0...100, unit: "%", id: "overlay-opacity")
+
+                Picker("Style", selection: model.binding(\Settings.layout)) {
+                    ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("taskbar-layout")
+
+                Picker("Size", selection: model.binding(\Settings.barSize)) {
+                    ForEach(TaskbarSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("bar-size")
+
+                Picker("Alignment", selection: model.binding(\Settings.alignment)) {
+                    Text("Left").tag(TaskbarAlignment.left)
+                    Text("Center").tag(TaskbarAlignment.center)
+                }
+                .accessibilityIdentifier("taskbar-alignment")
+            } header: {
+                sectionTitle("Appearance")
             }
+
             Section {
-                disclosure("Selected item",symbol:"paintpalette",extraHeight:settings.selectionTintMode.settingsHeight) {
-                    Picker("Tint",selection:model.binding(\Settings.selectionTintMode)) {
-                        ForEach(SelectionTintMode.allCases,id:\.self) { Text($0.title).tag($0) }
-                    }.accessibilityIdentifier("selection-tint-source")
+                Picker("Item width", selection: model.binding(\Settings.itemWidthMode)) {
+                    ForEach(TaskbarWidthMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("item-width-mode")
+
+                slider(
+                    settings.itemWidthMode == .adaptive ? "Maximum width" : "Capsule width",
+                    model.binding(\Settings.buttonWidth),
+                    range: Settings.buttonWidthRange,
+                    id: "button-width"
+                )
+
+                if settings.itemWidthMode == .adaptive {
+                    toggle("Keep item widths stable", \Settings.keepItemWidthsStable, id: "stable-item-widths")
+                }
+
+                toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
+
+                toggle("Show notification badges", \Settings.taskbarNotificationBadges, id: "taskbar-notification-badges")
+                note("Only available for apps shown in the Dock (pinned or running).")
+            } header: {
+                sectionTitle("Capsules")
+            }
+
+            Section {
+                PinnedAppsSettings(model: model)
+            } header: {
+                sectionTitle("Pinned Apps")
+            }
+
+            Section {
+                toggle("Auto-hide taskbar", \Settings.autoHideTaskbar, id: "auto-hide")
+                slider("Reveal delay", model.revealDelay, range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
+                toggle("Reserve space for taskbar", \Settings.keepTaskbarSpaceClear, id: "work-area")
+                note("Prevents maximized windows from overlapping the taskbar.")
+                if !model.status.isEmpty { note(model.status) }
+            } header: {
+                sectionTitle("Auto-Hide & Work Area")
+            }
+
+            Section {
+                SettingsDisclosure(title: "Selected item", symbol: "paintpalette") {
+                    Picker("Tint", selection: model.binding(\Settings.selectionTintMode)) {
+                        ForEach(SelectionTintMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("selection-tint-source")
                     if settings.selectionTintMode == .custom {
-                        ColorPicker("Custom color",selection:model.selectionColor,supportsOpacity:false)
+                        ColorPicker("Custom color", selection: model.selectionColor, supportsOpacity: false)
                             .accessibilityIdentifier("selection-tint-color")
                     }
                     if settings.selectionTintMode != .disabled {
-                        slider("Tint strength",model.selectionStrength,range:0...100,unit:"%",id:"selection-tint-strength")
+                        slider("Tint strength", model.selectionStrength, range: 0...100, unit: "%", id: "selection-tint-strength")
                     }
                 }
             }
+
             Section {
-                disclosure("Spacing & icons",symbol:"arrow.left.and.right",extraHeight:115) {
-                    slider("Outer margins",model.binding(\Settings.floatingGap),range:0...24,id:"outer-margins")
-                    slider("Between capsules",model.binding(\Settings.floatingCapsuleGap),range:0...TaskbarSpacing.maximumCapsuleGap,id:"capsule-gap")
-                    toggle("Icons fill capsule height",\Settings.edgeToEdgeAppIcons,id:"edge-icons")
+                SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
+                    slider("Outer margins", model.binding(\Settings.floatingGap), range: 0...24, id: "outer-margins")
+                    slider("Between capsules", model.binding(\Settings.floatingCapsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
+                    toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
                 }
             }
+
             Section {
-                toggle("Show Apps label",\Settings.showAppsLabel,id:"show-apps-label")
-                Toggle("Group windows by app",isOn:model.groupItemsByApp).toggleStyle(.switch).accessibilityIdentifier("group-items")
-                Picker("Merge windows",selection:model.binding(\Settings.mergeMode)) {
-                    ForEach(AppMergeMode.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.disabled(!settings.groupItemsByApp).accessibilityIdentifier("merge-mode")
-                toggle("Show app name on merged items",\Settings.showMergedAppName,id:"merged-name")
-                    .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
-            }
-            Section {
-                disclosure("Excluded apps",symbol:"app.badge",extraHeight:230) {
-                    ExcludedAppsSettings(model:model)
+                SettingsDisclosure(title: "Rectangle compatibility", symbol: "rectangle.split.2x2") {
+                    Toggle("Match Rectangle's bottom gap", isOn: model.rectangleEnabled)
+                        .toggleStyle(.switch)
+                        .disabled(!model.rectangleAvailable)
+                        .accessibilityIdentifier("rectangle-compatibility")
+                    note(model.rectangleSummary)
+                    Button("Restart Rectangle…") { model.owner?.confirmRectangleRestart(closeAfter: false) }
+                        .disabled(!model.restartAvailable)
                 }
             }
-        }
-        .onChange(of:settings.itemWidthMode) { _, mode in
-            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:mode == .adaptive ? 36 : 0)
-        }
-        .onAppear {
-            model.owner?.setExpansionHeight(page:.taskbar,key:"adaptive-widths",height:settings.itemWidthMode == .adaptive ? 36 : 0)
         }
     }
+
     private var windows: some View {
         Group {
             Section {
-                toggle("Auto-hide outside fullscreen",\Settings.autoHideTaskbar,id:"auto-hide")
-                toggle("Show windows from all desktops",\Settings.allSpaces,id:"all-spaces")
-                slider("Reveal delay",model.revealDelay,range:0...3000,step:100,unit:"ms",id:"reveal-delay")
-            }
-            Section {
-                toggle("Keep maximized windows clear",\Settings.keepTaskbarSpaceClear,id:"work-area")
-                if !model.status.isEmpty { note(model.status) }
-            }
-            Section {
-                disclosure("Rectangle compatibility",symbol:"rectangle.split.2x2",extraHeight:90) {
-                    Toggle("Match Rectangle’s bottom gap",isOn:model.rectangleEnabled).toggleStyle(.switch)
-                        .disabled(!model.rectangleAvailable).accessibilityIdentifier("rectangle-compatibility")
-                    note(model.rectangleSummary)
-                    Button("Restart Rectangle…") { model.owner?.confirmRectangleRestart(closeAfter: false) }.disabled(!model.restartAvailable)
+                Picker("Show windows from", selection: model.binding(\Settings.allSpaces)) {
+                    Text("Current Desktop").tag(false)
+                    Text("All Desktops").tag(true)
                 }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("all-spaces")
+            } header: {
+                sectionTitle("Display Scope")
+            }
+
+            Section {
+                Toggle("Group windows by app", isOn: model.groupItemsByApp)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("group-items")
+
+                Picker("Merge windows", selection: model.binding(\Settings.mergeMode)) {
+                    ForEach(AppMergeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!settings.groupItemsByApp)
+                .accessibilityIdentifier("merge-mode")
+
+                toggle("Show app name on merged items", \Settings.showMergedAppName, id: "merged-name")
+                    .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
+            } header: {
+                sectionTitle("Grouping & Merging")
+            }
+
+            Section {
+                PerAppDisplaySettings(model: model)
+                toggle("Show Display Style in right-click menu", \Settings.showDisplayStyleMenu, id: "show-display-style-menu")
+            } header: {
+                sectionTitle("Per-App Display")
+            }
+
+            Section {
+                toggle("Middle-click to close window", \Settings.middleClickClosesWindow, id: "middle-click-closes-window")
+            } header: {
+                sectionTitle("Actions")
             }
         }
     }
+
     private var previews: some View {
         Group {
             Section {
-                toggle("Show previews on hover",\Settings.previews,id:"preview-enabled")
-                slider("Preview height",model.binding(\Settings.previewHeight),range:PreviewLayout.heightRange,step:10,id:"preview-height")
-            }
-            Section {
-                toggle("Protect previews from Stage Manager distortion",\Settings.previewStageManagerProtection,id:"preview-stage-manager-protection")
-                if model.controller.snapshots.protectedPreviewCount > 0 {
-                    LabeledContent("Protected preview images",value:ByteCountFormatter.string(fromByteCount:Int64(model.controller.snapshots.protectedPreviewBytes),countStyle:.memory))
-                        .accessibilityIdentifier("preview-protected-cache-usage")
+                toggle("Show previews on hover", \Settings.previews, id: "preview-enabled")
+                slider("Preview height", model.binding(\Settings.previewHeight), range: PreviewLayout.heightRange, step: 10, id: "preview-height")
+                    .disabled(!settings.previews)
+                if settings.previews && !model.screenRecordingGranted {
+                    VStack(alignment: .leading, spacing: 6) {
+                        note("Window previews need Screen Recording permission.")
+                        Button("Open Screen Recording Settings") { model.owner?.openSC() }
+                            .accessibilityIdentifier("previews-open-screen-recording")
+                    }
                 }
-                Picker("Thumbnail quality",selection:model.binding(\Settings.previewSmallQuality)) {
-                    ForEach(PreviewCaptureQuality.thumbnailOptions,id:\.self) { Text($0.thumbnailTitle).tag($0) }
-                }.accessibilityIdentifier("preview-small-quality")
-                Picker("Full-size quality",selection:model.binding(\Settings.previewFullQuality)) {
-                    ForEach(PreviewCaptureQuality.fullSizeOptions,id:\.self) { Text($0.fullSizeTitle).tag($0) }
-                }.accessibilityIdentifier("preview-full-quality")
-                slider("Full-size hover delay",model.fullPreviewDelay,range:0...2,step:0.1,unit:"s",id:"preview-full-delay")
-                toggle("Smooth preview-to-window transition",\Settings.previewSmoothTransition,id:"preview-smooth-transition")
+            } header: {
+                sectionTitle("Hover Previews")
             }
+
             Section {
-                Picker("Preview memory limit",selection:model.binding(\Settings.previewCacheBudget)) {
-                    ForEach(PreviewCacheBudget.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("preview-cache-budget")
+                Picker("Thumbnail quality", selection: model.binding(\Settings.previewSmallQuality)) {
+                    ForEach(PreviewCaptureQuality.thumbnailOptions, id: \.self) { Text($0.thumbnailTitle).tag($0) }
+                }
+                .accessibilityIdentifier("preview-small-quality")
+
+                Picker("Full-size quality", selection: model.binding(\Settings.previewFullQuality)) {
+                    ForEach(PreviewCaptureQuality.fullSizeOptions, id: \.self) { Text($0.fullSizeTitle).tag($0) }
+                }
+                .accessibilityIdentifier("preview-full-quality")
+
+                slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
+                toggle("Smooth preview-to-window transition", \Settings.previewSmoothTransition, id: "preview-smooth-transition")
+                toggle("Stage Manager compatibility", \Settings.previewStageManagerProtection, id: "preview-stage-manager-protection")
+                note("Prevents distorted previews when Stage Manager is active.")
+                if model.controller.snapshots.protectedPreviewCount > 0 {
+                    LabeledContent(
+                        "Protected preview images",
+                        value: ByteCountFormatter.string(fromByteCount: Int64(model.controller.snapshots.protectedPreviewBytes), countStyle: .memory)
+                    )
+                    .accessibilityIdentifier("preview-protected-cache-usage")
+                }
+            } header: {
+                sectionTitle("Quality & Behavior")
+            }
+            .disabled(!settings.previews)
+
+            Section {
+                Picker("Preview memory limit", selection: model.binding(\Settings.previewCacheBudget)) {
+                    ForEach(PreviewCacheBudget.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("preview-cache-budget")
+
                 if settings.previewCacheBudget != .off {
-                    LabeledContent("Cached images",value:model.previewCacheUsage)
+                    LabeledContent("Cached images", value: model.previewCacheUsage)
                         .accessibilityIdentifier("preview-cache-usage")
                     Button("Clear preview cache") { model.clearPreviewCache() }
                         .disabled(model.controller.snapshots.cachedBytes == 0)
                         .accessibilityIdentifier("preview-cache-clear")
-                    slider("Image cache lifespan",model.binding(\Settings.previewCacheLifespan),range:0...60,step:10,unit:"s",id:"preview-cache-lifespan")
+                    slider("Image cache lifespan", model.binding(\Settings.previewCacheLifespan), range: 0...60, step: 10, unit: "s", id: "preview-cache-lifespan")
                 }
+            } header: {
+                sectionTitle("Memory & Cache")
             }
+            .disabled(!settings.previews)
+
             Section {
-                disclosure("Timing",symbol:"clock",extraHeight:76) {
-                    slider("Show delay",model.binding(\Settings.previewShowDelay),range:0...1500,step:10,unit:"ms",id:"preview-show-delay")
-                    slider("Hide delay",model.binding(\Settings.previewHideDelay),range:0...1500,step:10,unit:"ms",id:"preview-hide-delay")
-                }.disabled(!settings.previews)
+                SettingsDisclosure(title: "Timing", symbol: "clock") {
+                    slider("Show delay", model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
+                    slider("Hide delay", model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
+                }
+                .disabled(!settings.previews)
             }
         }
     }
+
     private var launchpad: some View {
         Group {
-            Section("Open App Panel") {
-                toggle("Global keyboard shortcut",\Settings.shelfShortcutEnabled,id:"shelf-shortcut-enabled")
-                Picker("Mode",selection:model.binding(\Settings.shelfShortcutMode)) {
-                    ForEach(ShelfShortcutMode.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.disabled(!settings.shelfShortcutEnabled).accessibilityIdentifier("shelf-shortcut-mode")
+            Section {
+                toggle("Global keyboard shortcut", \Settings.shelfShortcutEnabled, id: "shelf-shortcut-enabled")
+                Picker("Mode", selection: model.binding(\Settings.shelfShortcutMode)) {
+                    ForEach(ShelfShortcutMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.shelfShortcutEnabled)
+                .accessibilityIdentifier("shelf-shortcut-mode")
+
                 if settings.shelfShortcutMode == .custom {
                     HStack {
-                        Text("Shortcut"); Spacer()
-                        ShelfShortcutRecorder(value:settings.shelfShortcut,changed:{ settings.shelfShortcut = $0 },
-                                              recordingChanged:{ model.controller.recordOpeningShortcut($0) })
-                            .frame(width:170,height:28)
+                        Text("Shortcut")
+                        Spacer()
+                        ShelfShortcutRecorder(
+                            value: settings.shelfShortcut,
+                            changed: { settings.shelfShortcut = $0 },
+                            recordingChanged: { model.controller.recordOpeningShortcut($0) }
+                        )
+                        .frame(width: 170, height: 28)
                         Button("Reset to F4") { settings.shelfShortcut = nil }
                             .accessibilityIdentifier("shelf-shortcut-default")
-                    }.disabled(!settings.shelfShortcutEnabled)
+                    }
+                    .disabled(!settings.shelfShortcutEnabled)
                 }
+
                 note(model.controller.globalShortcut.status)
                     .accessibilityIdentifier("shelf-shortcut-status")
                 if model.controller.canRetryOpeningShortcut {
                     Button("Retry Shortcut") {
                         model.controller.retryOpeningShortcut()
                         model.refresh()
-                    }.accessibilityIdentifier("shelf-shortcut-retry")
+                    }
+                    .accessibilityIdentifier("shelf-shortcut-retry")
                 }
+            } header: {
+                sectionTitle("Keyboard Shortcut")
             }
-            Section("Trackpad gesture") {
-                toggle("Four-finger pinch gesture",\Settings.shelfGestureEnabled,id:"shelf-gesture-enabled")
-                Picker("Open on",selection:model.binding(\Settings.shelfGestureDisplay)) {
-                    ForEach(ShelfGestureDisplay.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("shelf-gesture-display")
-                note(model.controller.globalGesture.status).accessibilityIdentifier("shelf-gesture-status")
+
+            Section {
+                toggle("Four-finger pinch gesture", \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
+                Picker("Open on", selection: model.binding(\Settings.shelfGestureDisplay)) {
+                    ForEach(ShelfGestureDisplay.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("shelf-gesture-display")
+                note(model.controller.globalGesture.status)
+                    .accessibilityIdentifier("shelf-gesture-status")
+
                 if settings.shelfGestureEnabled {
                     note(model.controller.globalGesture.systemSettings.summary)
                     HStack {
-                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }.accessibilityIdentifier("shelf-gesture-system-settings")
-                        Button("Check System Gestures") { model.controller.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
+                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
+                            .accessibilityIdentifier("shelf-gesture-system-settings")
+                        Button("Check System Gestures") {
+                            model.controller.globalGesture.refreshSystemSettings()
+                            model.controller.refreshSetupAlerts()
+                            model.refresh()
+                        }
+                        .accessibilityIdentifier("shelf-gesture-check-system")
                     }
                 }
                 if settings.shelfGestureEnabled, !model.accessibilityGranted {
-                    Button("Open Accessibility Settings") { model.owner?.openAX() }.accessibilityIdentifier("shelf-gesture-permission")
+                    Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
+                        .accessibilityIdentifier("shelf-gesture-permission")
                 }
                 if model.controller.canRetryOpeningGesture {
-                    Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") { model.controller.retryOpeningGesture(); model.refresh() }.accessibilityIdentifier("shelf-gesture-retry")
+                    Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") {
+                        model.controller.retryOpeningGesture()
+                        model.refresh()
+                    }
+                    .accessibilityIdentifier("shelf-gesture-retry")
                 }
+            } header: {
+                sectionTitle("Trackpad Gesture")
             }
+
             Section {
-                Picker("Appearance",selection:model.binding(\Settings.shelfAppearance)) {
-                    ForEach(ShelfAppearance.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("shelf-appearance")
-                Picker("Animation",selection:model.binding(\Settings.shelfAnimation)) {
-                    ForEach(ShelfAnimation.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("shelf-animation")
-            }
-            Section("Categories") {
-                Picker("Grouping",selection:model.categoryGrouping) {
-                    ForEach(ShelfCategoryGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.accessibilityIdentifier("category-grouping").disabled(!model.categoryControlsReady)
-                if model.customCategories {
-                    Picker("Newly installed apps",selection:model.newApplicationGrouping) {
-                        ForEach(ShelfNewApplicationGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
-                    }.accessibilityIdentifier("category-new-apps").disabled(!model.categoryControlsReady)
-                    Button("Reset Categories…") { model.owner?.confirmCategoryReset() }
-                        .accessibilityIdentifier("category-reset").disabled(!model.categoryControlsReady)
+                Picker("Appearance", selection: model.binding(\Settings.shelfAppearance)) {
+                    ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .accessibilityIdentifier("shelf-appearance")
+                Picker("Animation", selection: model.binding(\Settings.shelfAnimation)) {
+                    ForEach(ShelfAnimation.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("shelf-animation")
+                toggle("Show notification badges", \Settings.shelfNotificationBadges, id: "shelf-notification-badges")
+                note("Only available for apps shown in the Dock (pinned or running).")
+            } header: {
+                sectionTitle("Appearance")
+            }
+
+            Section {
+                Picker("Grouping", selection: model.categoryGrouping) {
+                    ForEach(ShelfCategoryGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("category-grouping")
+                .disabled(!model.categoryControlsReady)
+
+                if model.customCategories {
+                    Picker("Newly installed apps", selection: model.newApplicationGrouping) {
+                        ForEach(ShelfNewApplicationGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("category-new-apps")
+                    .disabled(!model.categoryControlsReady)
+
+                    Button("Reset Categories…") { model.owner?.confirmCategoryReset() }
+                        .accessibilityIdentifier("category-reset")
+                        .disabled(!model.categoryControlsReady)
+                }
+
                 Button("Manage Apps & Categories…") { model.owner?.showCategoryManager() }
-                    .accessibilityIdentifier("category-manage").disabled(!model.categoryControlsReady)
+                    .accessibilityIdentifier("category-manage")
+                    .disabled(!model.categoryControlsReady)
+
                 if let status = model.categoryStatus {
-                    Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                        .accessibilityIdentifier("category-status")
+                    note(status).accessibilityIdentifier("category-status")
                     if model.controller.shelf.categorySnapshot.loadError != nil {
-                        Button("Retry Loading Groups") {
-                            Task { await model.controller.shelf.retryCategoryLoad(); model.refresh() }
-                        }.disabled(model.controller.shelf.categoryBusy)
+                        Button("Retry Loading Categories") {
+                            Task {
+                                await model.controller.shelf.retryCategoryLoad()
+                                model.refresh()
+                            }
+                        }
+                        .disabled(model.controller.shelf.categoryBusy)
                     }
                 }
+            } header: {
+                sectionTitle("Categories")
             }
+
             Section {
-                slider("Columns",model.grid(\ShelfConfiguration.columns),range:6...12,unit:"",id:"shelf-setting-0")
-                slider("Rows",model.grid(\ShelfConfiguration.rows),range:4...7,unit:"",id:"shelf-setting-1")
+                slider("Columns", model.grid(\ShelfConfiguration.columns), range: 6...12, unit: "", id: "shelf-setting-0")
+                slider("Rows", model.grid(\ShelfConfiguration.rows), range: 4...7, unit: "", id: "shelf-setting-1")
+            } header: {
+                sectionTitle("Grid")
             }
+
             Section {
-                disclosure("Panel size",symbol:"arrow.up.left.and.arrow.down.right",extraHeight:115) {
-                    slider("Width",model.dimension(\ShelfConfiguration.width),range:760...1440,step:10,id:"shelf-setting-2")
-                    slider("Height",model.dimension(\ShelfConfiguration.height),range:570...1000,step:10,id:"shelf-setting-3")
-                    Button("Reset Size & Grid") { model.resetGrid() }.accessibilityIdentifier("shelf-reset-grid")
+                SettingsDisclosure(title: "Panel size", symbol: "arrow.up.left.and.arrow.down.right") {
+                    slider("Width", model.dimension(\ShelfConfiguration.width), range: 760...1440, step: 10, id: "shelf-setting-2")
+                    slider("Height", model.dimension(\ShelfConfiguration.height), range: 570...1000, step: 10, id: "shelf-setting-3")
+                    Button("Reset Size & Grid") { model.resetGrid() }
+                        .accessibilityIdentifier("shelf-reset-grid")
                 }
             }
-        }
-    }
-    private var general: some View {
-        Group {
-            Section("Startup") {
-                Toggle("Launch at login",isOn:model.loginStartup).accessibilityIdentifier("login-startup-enabled")
-                    .disabled(!model.controller.loginLaunch.allowed)
-                note(model.controller.loginLaunch.status).accessibilityIdentifier("login-startup-status")
-                if model.controller.loginLaunch.needsApproval {
-                    Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
-                        .accessibilityIdentifier("login-startup-settings")
-                }
-                if model.controller.loginLaunch.canRetry {
-                    Button("Retry Login Startup") { model.controller.loginLaunch.retry(); model.refresh() }
-                        .accessibilityIdentifier("login-startup-retry")
-                }
-            }
-            Section("Running status") {
-                Label(model.runningSummary,systemImage:"circle.fill").accessibilityIdentifier("runtime-summary")
-                note("\(model.controller.displays.count) displays · \(model.controller.panels.count) taskbars")
-                permissionRow("Window control",granted:model.accessibilityGranted,id:"general-permission-window-control") { model.owner?.openAX() }
-                permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"general-permission-screen-recording") { model.owner?.openSC() }
-                if settings.previews && !model.screenRecordingGranted {
-                    note("Window previews need Screen Recording permission.")
-                }
-                HStack { Text("App Panel shortcut"); Spacer(); Text(model.controller.globalShortcut.status).foregroundStyle(.secondary) }
-                    .accessibilityIdentifier("runtime-shortcut")
-                HStack { Text("App Panel gesture"); Spacer(); Text(model.controller.globalGesture.status).foregroundStyle(.secondary) }
-                    .accessibilityIdentifier("runtime-gesture")
-                if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
-                    Button("Configure App Panel Inputs…") { model.owner?.show(page:.launchpad) }
-                        .accessibilityIdentifier("runtime-configure-inputs")
-                }
-            }
-        }
-    }
-    private var advanced: some View {
-        Group {
-            Section {
-                toggle("Liquid Glass",\Settings.liquidGlassEnabled,id:"liquid-glass")
-                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
-                if !SurfaceRenderingMode.supportsLiquidGlass {
-                    note("Requires macOS 26 or later.")
-                }
-                toggle("Pointer light",\Settings.pointerLight,id:"pointer-light")
-            }
-            Section {
-                permissionRow("Window control",granted:model.accessibilityGranted,id:"permission-window-control") { model.owner?.openAX() }
-                    .help(WindowControlPermission.name)
-                permissionRow("Screen Recording",granted:model.screenRecordingGranted,id:"permission-screen-recording") { model.owner?.openSC() }
-            }
-            Section {
-                Button("Quit Mac Taskbar") { NSApp.terminate(nil) }
-            }
-        }
-    }
-    private func permissionRow(_ title: String, granted: Bool, id: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing:12) {
-            Text(title); Spacer()
-            Label(granted ? "Enabled" : "Not enabled",systemImage:granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                .foregroundStyle(granted ? Color.secondary : Color.orange).font(.caption)
-            Button("Open Settings…",action:action).accessibilityIdentifier(id)
         }
     }
 }

@@ -40,9 +40,9 @@ enum PreviewCacheBudget: Int, CaseIterable {
     var title: String {
         switch self {
         case .off: return "Off"
-        case .economical: return "128 MiB"
-        case .balanced: return "256 MiB"
-        case .generous: return "512 MiB"
+        case .economical: return "128 MB"
+        case .balanced: return "256 MB"
+        case .generous: return "512 MB"
         }
     }
 }
