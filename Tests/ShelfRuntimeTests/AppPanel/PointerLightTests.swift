@@ -242,4 +242,30 @@ import TaskbarCore
         XCTAssertEqual(pixel(30, 21).a, 0)
         XCTAssertEqual(pixel(30, 66).a, 0)
     }
+
+    func testLargeFolderSpotlightStaysLocalizedComparedToCardSize() throws {
+        let light = PointerLightView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        func activeGlowDiameter() throws -> CGFloat {
+            let slots = try XCTUnwrap(light.layer?.sublayers?.prefix(2))
+            let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+            return try XCTUnwrap(active.sublayers?.first?.bounds.width)
+        }
+
+        let icon = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 70, height: 70), cornerWidth: 16, cornerHeight: 16, transform: nil)
+        light.present(pointer: CGPoint(x: 55, y: 55), surface: ("icon", icon), edges: nil, edgeRadius: 100)
+        let iconDiameter = try activeGlowDiameter()
+
+        let squareFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 180, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
+        light.present(pointer: CGPoint(x: 110, y: 110), surface: ("folder-9", squareFolder), edges: nil, edgeRadius: 120)
+        let squareDiameter = try activeGlowDiameter()
+
+        let wideFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 400, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
+        light.present(pointer: CGPoint(x: 220, y: 110), surface: ("folder-18", wideFolder), edges: nil, edgeRadius: 120)
+        let wideDiameter = try activeGlowDiameter()
+
+        XCTAssertGreaterThan(iconDiameter, 70)
+        XCTAssertLessThan(iconDiameter, squareDiameter)
+        XCTAssertLessThan(squareDiameter, 180)
+        XCTAssertEqual(wideDiameter, squareDiameter, accuracy: 0.01)
+    }
 }

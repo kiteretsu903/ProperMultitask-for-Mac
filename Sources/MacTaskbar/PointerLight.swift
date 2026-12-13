@@ -306,7 +306,7 @@ enum PointerLight {
             slot.mask.path = outline.copy(using: &translation)
             let short = min(rawBox.width, rawBox.height)
             let long = max(rawBox.width, rawBox.height)
-            let radius = max(0.95 * short, min(1.70 * short, 0.45 * long))
+            let radius = min(85, max(0.95 * short, min(1.70 * short, 0.45 * long)))
             let diameter = max(1, radius * 2)
             let glowBounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             if slot.glow.bounds != glowBounds { slot.glow.bounds = glowBounds }
