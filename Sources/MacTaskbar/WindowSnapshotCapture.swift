@@ -68,19 +68,8 @@ enum WindowSnapshotCapture {
 /// and keep the synchronous WindowServer call off the UI thread.
 final class WindowSnapshotProvider: @unchecked Sendable {
     static let shared = WindowSnapshotProvider()
-    private typealias Connection = @convention(c) () -> UInt32
-    private typealias Capture = @convention(c) (UInt32,UnsafeMutablePointer<CGWindowID>,UInt32,UInt32) -> Unmanaged<CFArray>?
     private let queue = DispatchQueue(label:"app.mactaskbar.private-snapshots",qos:.userInitiated)
-    // PrivateWindowAPI lazily resolves symbols; keep this instance confined to
-    // the capture queue rather than sharing lazy storage with inventory scans.
-    private let spaceAPI = PrivateWindowAPI()
-    private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",RTLD_LAZY)
-    private let connection: Connection?
-    private let captureWindows: Capture?
-    private init() {
-        connection = handle.flatMap { dlsym($0,"CGSMainConnectionID") }.map { unsafeBitCast($0,to:Connection.self) }
-        captureWindows = handle.flatMap { dlsym($0,"WindowSnapshotCaptureList") }.map { unsafeBitCast($0,to:Capture.self) }
-    }
+    private init() {}
     func ownsWindow(_ id: WindowIdentity) -> Bool {
         guard let app = NSRunningApplication(processIdentifier:id.pid), ProcessLaunch.matches(id,app:app),
               let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] else { return false }
@@ -94,20 +83,16 @@ final class WindowSnapshotProvider: @unchecked Sendable {
         let size=(row?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation:$0)?.size }
         // Query Spaces only for an anomalous aspect, not on every screenshot.
         guard TransitionImageGuard.hasAbnormalAspect(imageWidth:image.width,imageHeight:image.height,serverSize:size) else { return false }
-        return TransitionImageGuard.rejects(windowSpaces:spaceAPI.spaces(id.windowID),activeSpaces:Set(spaceAPI.activeSpaces().values))
+        return TransitionImageGuard.rejects(windowSpaces:PrivateWindowAPI.shared.spaces(id.windowID),activeSpaces:Set(PrivateWindowAPI.shared.activeSpaces().values))
     }
     func capture(_ id: WindowIdentity, quality: PreviewCaptureQuality) async -> CGImage? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
-                guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let connection, let captureWindows else {
+                guard CGPreflightScreenCaptureAccess(), ownsWindow(id) else {
                     continuation.resume(returning:nil); return
                 }
-                var windowID = id.windowID
-                // Flags and ABI for window snapshot capture.
-                // fullSize prevents Stage Manager from returning a scaled surface.
-                let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
-                let images = captureWindows(connection(),&windowID,1,options)?.takeRetainedValue() as? [CGImage]
-                guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let image = images?.first,
+                let captured = PrivateWindowAPI.shared.captureWindowImage(id.windowID)
+                guard CGPreflightScreenCaptureAccess(), ownsWindow(id), let image = captured,
                       PreviewImageValidation.hasUsableImage(image), !isClippedByTransition(image,id:id) else {
                     continuation.resume(returning:nil); return
                 }

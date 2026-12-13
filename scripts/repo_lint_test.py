@@ -25,7 +25,7 @@ class RepoLintTests(unittest.TestCase):
 
     def _seed_valid_repo(self):
         self.write("Package.swift", "// swift-tools-version: 5.9\nlet platforms = [.macOS(.v14)]\n")
-        self.write("THIRD_PARTY.md", "# Third Party\n- GenieWarpMesh (MIT)\n")
+        self.write("THIRD_PARTY.md", "# Third Party\n- GenieWarpMesh (MIT)\n- ExampleLib (GPL-3.0-or-later)\n")
         self.write("Vendor/GenieWarpMesh/LICENSE", "MIT\n")
         self.write("scripts/swift-sdk-options.sh", "macos 14.0\n")
         self.write("scripts/proof_support.py", 'return {"minimum": "14.0"}\n')
@@ -43,6 +43,22 @@ class RepoLintTests(unittest.TestCase):
                 "owner": ["Sources/MacTaskbar/Platform.swift"],
                 "failure_behavior": "returns 0",
                 "last_verified_macos": "27.2",
+            }],
+        }))
+        self.write("scripts/watch_registry.json", json.dumps({
+            "upstreams": {
+                "ExampleLib": {
+                    "url": "https://github.com/exampleorg/ExampleLib.git",
+                    "license": "GPL-3.0-or-later",
+                    "reviewed_commit": "f1bcd988c04ef8a8756a49530425deb8b923e158",
+                }
+            },
+            "topics": [{
+                "id": "skylight-spaces",
+                "description": "Spaces",
+                "local_owners": ["Sources/MacTaskbar/Platform.swift"],
+                "invariants": ["Keep dynamic lookup."],
+                "watches": [{"upstream": "ExampleLib", "paths": ["ExampleLib/Utilities/PrivateApis.swift"]}],
             }],
         }))
 
@@ -140,6 +156,46 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("[no-em-dash] Em dash in Sources/MacTaskbar/Sample.swift:1", joined)
         self.assertIn("[no-em-dash] Em dash in scripts/sample.py:1", joined)
         self.assertIn("[no-em-dash] Em dash in docs/notes/sample.md:2", joined)
+
+    def test_lazy_private_api_and_watch_registry_rules(self):
+        self.write(
+            "Sources/MacTaskbar/Lazy.swift",
+            "final class C {\n"
+            '    private lazy var single = dlsym(nil, "CGSMainConnectionID")\n'
+            "    private lazy var split =\n"
+            '        dlsym(nil, "CGSMainConnectionID")\n'
+            "    private lazy var closure: Int? = {\n"
+            '        _ = symbol("CGSMainConnectionID", Int.self)\n'
+            "        return nil\n"
+            "    }()\n"
+            "}\n",
+        )
+        self.write("scripts/watch_registry.json", json.dumps({
+            "upstreams": {
+                "UnknownUpstream": {
+                    "url": "",
+                    "reviewed_commit": "short",
+                }
+            },
+            "topics": [{
+                "local_owners": ["Sources/MacTaskbar/Missing.swift"],
+                "invariants": [],
+                "watches": [{"upstream": "ExampleLib", "paths": "ExampleLib/PrivateApis.swift"}],
+            }],
+        }))
+        res = repo_lint.lint(self.root)
+        self.assertFalse(res["ok"])
+        joined = "\n".join(res["errors"])
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:2", joined)
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:3", joined)
+        self.assertIn("Unsynchronized lazy private symbol lookup in Sources/MacTaskbar/Lazy.swift:5", joined)
+        self.assertIn("[upstream-watch] Upstream `UnknownUpstream` must have a 40-char lowercase hex reviewed_commit", joined)
+        self.assertIn("[upstream-watch] Watched upstream `UnknownUpstream` is not attributed in THIRD_PARTY.md", joined)
+        self.assertIn("[upstream-watch] Topic is missing a non-empty string `id`", joined)
+        self.assertIn("[upstream-watch] Topic `<missing>` must define a non-empty string `description`", joined)
+        self.assertIn("[upstream-watch] Topic `<missing>` references missing or non-Sources local_owner", joined)
+        self.assertIn("[upstream-watch] Topic `<missing>` references undeclared upstream `ExampleLib`", joined)
+        self.assertIn("[upstream-watch] Topic `<missing>` watch for `ExampleLib` must list non-empty string `paths`", joined)
 
 
 if __name__ == "__main__":

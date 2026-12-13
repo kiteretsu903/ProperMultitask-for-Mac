@@ -124,10 +124,7 @@ import TaskbarCore
         self.stateDirectory = stateDirectory
         self.separateSpaces = separateSpaces
         self.writeStatusFile = writeStatusFile
-        // Own the lightweight query on the main thread independently of the AX
-        // service, including its lazily resolved private symbols.
-        let spaceAPI = PrivateWindowAPI()
-        self.readActiveSpaces = readActiveSpaces ?? { spaceAPI.activeSpaceStates() }
+        self.readActiveSpaces = readActiveSpaces ?? { PrivateWindowAPI.shared.activeSpaceStates() }
         self.shelfProof = shelfProof
         shelf = ShelfPortal(directory: stateDirectory,proof: shelfProof,
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)

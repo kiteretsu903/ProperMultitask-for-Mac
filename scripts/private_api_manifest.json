@@ -9,7 +9,7 @@
     {
       "symbol": "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
       "kind": "private-framework",
-      "owner": ["Sources/MacTaskbar/Platform.swift", "Sources/MacTaskbar/WindowSnapshotCapture.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Sources/MacTaskbar/ShelfSystemHotKey.swift", "Sources/MacTaskbar/ShelfPinchEventTap.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Sources/MacTaskbar/ShelfSystemHotKey.swift", "Sources/MacTaskbar/ShelfPinchEventTap.swift"],
       "failure_behavior": "dlopen returns nil; all dependent private calls degrade cleanly to nil/false.",
       "last_verified_macos": "27.2"
     },
@@ -23,49 +23,49 @@
     {
       "symbol": "CGSMainConnectionID",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/Platform.swift", "Sources/MacTaskbar/WindowSnapshotCapture.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Vendor/GenieWarpMesh/Sources/CGSPrivate/CGSPrivate.c"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift", "Sources/MacTaskbar/ShelfDesktopMode.swift", "Vendor/GenieWarpMesh/Sources/CGSPrivate/CGSPrivate.c"],
       "failure_behavior": "Missing symbol returns nil/0; Space, capture, transform, or CGS warp operations fail closed.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "_AXUIElementGetWindow",
       "kind": "ax",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol or non-zero AXError returns nil; window identity falls back or skips entry.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSCopySpacesForWindows",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol returns nil; window Space membership stays unknown.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSCopyManagedDisplaySpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol returns empty active-space dictionary; Desktop switching degrades gracefully.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSAddWindowsToSpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol no-ops panel Space attachment.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "CGSRemoveWindowsFromSpaces",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/Platform.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol no-ops panel Space removal.",
       "last_verified_macos": "27.2"
     },
     {
       "symbol": "WindowSnapshotCaptureList",
       "kind": "cgs",
-      "owner": ["Sources/MacTaskbar/WindowSnapshotCapture.swift"],
+      "owner": ["Sources/MacTaskbar/PrivateWindowAPI.swift"],
       "failure_behavior": "Missing symbol returns nil on macOS <26 SkyLight capture path.",
       "last_verified_macos": "27.2"
     },

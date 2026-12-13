@@ -34,9 +34,9 @@ import ApplicationServices
         return requiresSwitch(active:active,memberships:memberships,preferred:focused)
     }
     // Match taskbar admission: macOS 27 also reports menu-bar backing surfaces
-    // at layer zero. Their 29–30pt strips must not count as application windows.
+    // at layer zero. Their 29-30pt strips must not count as application windows.
     static func isApplicationWindow(frame: CGRect, layer: Int) -> Bool {
-        layer == 0 && frame.width >= 80 && frame.height >= 50
+        layer == Int(CGWindowLevelForKey(.normalWindow)) && WindowEligibility.hasMinimumSize(frame.size)
     }
     static func requiresSwitch(active: Set<UInt64>, memberships: [CGWindowID:[UInt64]], preferred: CGWindowID?) -> Bool {
         guard !active.isEmpty, !memberships.isEmpty else { return false }

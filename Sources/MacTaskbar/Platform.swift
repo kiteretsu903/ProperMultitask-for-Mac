@@ -10,120 +10,6 @@ enum WindowControlPermission {
     }
 }
 
-struct ActiveSpace: Equatable {
-    enum Kind { case desktop, fullscreen, unknown }
-    let id: UInt64
-    let kind: Kind
-}
-
-enum DisplaySpaceLookup {
-    /// A shared desktop is reported as "Main" for every physical display.
-    /// With separate Spaces, a missing secondary row remains unknown.
-    static func resolve<Value>(displayUUID: String, mainDisplay: Bool,
-                               separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces,
-                               valueForKey: (String) -> Value?) -> Value? {
-        valueForKey(displayUUID) ?? ((mainDisplay || !separateSpaces) ? valueForKey("Main") : nil)
-    }
-}
-
-// Signatures and Space membership parsing for WindowServer Space membership and AX window IDs.
-// Dynamic lookup and optional results are deliberate: a changed private API disables filtering,
-// rather than crashing the bar or treating a failed query as an empty desktop.
-final class PrivateWindowAPI {
-    static let shared = PrivateWindowAPI()
-    typealias Connection = @convention(c) () -> UInt32
-    typealias WindowID = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
-    typealias Spaces = @convention(c) (UInt32, UInt64, CFArray) -> Unmanaged<CFArray>?
-    typealias Displays = @convention(c) (UInt32) -> Unmanaged<CFArray>?
-    typealias WindowSpaces = @convention(c) (UInt32, CFArray, CFArray) -> Void
-    private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-    private func symbol<T>(_ name: String, _ type: T.Type) -> T? {
-        guard let p = dlsym(handle, name) ?? dlsym(dlopen(nil, RTLD_LAZY), name) else { return nil }
-        return unsafeBitCast(p, to: type)
-    }
-    private lazy var connection = symbol("CGSMainConnectionID", Connection.self)
-    private lazy var getID = symbol("_AXUIElementGetWindow", WindowID.self)
-    private lazy var getSpaces = symbol("CGSCopySpacesForWindows", Spaces.self)
-    private lazy var getDisplays = symbol("CGSCopyManagedDisplaySpaces", Displays.self)
-    private lazy var addWindowSpaces = symbol("CGSAddWindowsToSpaces", WindowSpaces.self)
-    private lazy var removeWindowSpaces = symbol("CGSRemoveWindowsFromSpaces", WindowSpaces.self)
-    func attachToFullscreenSpace(windowNumber: Int, space: UInt64) {
-        guard windowNumber > 0, let connection, let addWindowSpaces else { return }
-        addWindowSpaces(connection(),[NSNumber(value: windowNumber)] as CFArray,[NSNumber(value: space)] as CFArray)
-    }
-    // Only our own taskbar panels: one prepared desktop at a time prevents the
-    // compositor from exposing the previous desktop's contents on arrival.
-    func attachToDesktopSpace(windowNumber: Int, space: UInt64?, display: String, main: Bool,
-                              separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces) {
-        guard windowNumber > 0, let connection, let getDisplays, let addWindowSpaces, let removeWindowSpaces,
-              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String:Any]],
-              let row = DisplaySpaceLookup.resolve(displayUUID: display,mainDisplay: main,separateSpaces: separateSpaces,
-                valueForKey: { key in rows.first { ($0["Display Identifier"] as? String) == key } }),
-              let entries = row["Spaces"] as? [[String:Any]] else { return }
-        let desktops = Set(entries.compactMap { entry -> UInt64? in
-            guard (entry["type"] as? NSNumber)?.intValue == 0 else { return nil }
-            return (entry["id64"] as? NSNumber)?.uint64Value
-        })
-        // A hidden panel leaving fullscreen may not have rendered a desktop yet.
-        // Park it on one ordinary desktop until the controller prepares a destination.
-        guard let destination = space ?? desktops.min(), desktops.contains(destination),
-              let membership = spaces(UInt32(windowNumber)) else { return }
-        let current = Set(membership), windows = [NSNumber(value: windowNumber)] as CFArray
-        let desired: Set<UInt64> = [destination]
-        let missing = desired.subtracting(current), obsolete = current.subtracting(desired)
-        if !missing.isEmpty { addWindowSpaces(connection(),windows,missing.map { NSNumber(value: $0) } as CFArray) }
-        if !obsolete.isEmpty { removeWindowSpaces(connection(),windows,obsolete.map { NSNumber(value: $0) } as CFArray) }
-    }
-    func id(_ element: AXUIElement) -> UInt32? {
-        var id: UInt32 = 0
-        guard getID?(element, &id) == .success, id != 0 else { return nil }
-        return id
-    }
-    func spaces(_ id: UInt32) -> [UInt64]? {
-        guard let connection, let getSpaces,
-              let result = getSpaces(connection(), 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return nil }
-        return result.map(\.uint64Value)
-    }
-    func activeSpaces() -> [String: UInt64] {
-        activeSpaceStates().mapValues(\.id)
-    }
-    func activeSpaceStates() -> [String: ActiveSpace] {
-        guard let connection, let getDisplays,
-              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String: Any]] else { return [:] }
-        return Self.decodeActiveSpaces(rows)
-    }
-    func desktopSpaceIDs() -> [String:Set<UInt64>]? {
-        guard let connection, let getDisplays,
-              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String:Any]] else { return nil }
-        return Self.decodeDesktopSpaces(rows)
-    }
-    static func decodeDesktopSpaces(_ rows: [[String:Any]]) -> [String:Set<UInt64>] {
-        var result: [String:Set<UInt64>] = [:]
-        for row in rows {
-            guard let display = row["Display Identifier"] as? String,
-                  let entries = row["Spaces"] as? [[String:Any]] else { continue }
-            result[display] = Set(entries.compactMap { entry in
-                guard (entry["type"] as? NSNumber)?.intValue == 0 else { return nil }
-                return (entry["id64"] as? NSNumber)?.uint64Value
-            })
-        }
-        return result
-    }
-    static func decodeActiveSpaces(_ rows: [[String:Any]]) -> [String:ActiveSpace] {
-        var result: [String: ActiveSpace] = [:]
-        for row in rows {
-            if let display = row["Display Identifier"] as? String,
-               let current = row["Current Space"] as? [String: Any], let id = current["id64"] as? NSNumber {
-                // WindowServer uses 0 for desktop and 4 for native fullscreen /
-                // Split View. Unknown values must not be treated as an empty desktop.
-                let type = (current["type"] as? NSNumber)?.intValue
-                result[display] = ActiveSpace(id: id.uint64Value,kind: type == 0 ? .desktop : type == 4 ? .fullscreen : .unknown)
-            }
-        }
-        return result
-    }
-}
-
 enum AX {
     static let messagingTimeout: Float = 0.18
     static func value(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -241,11 +127,6 @@ struct DisplayState {
         }
     }
     static var primaryHeight: CGFloat { CGDisplayBounds(CGMainDisplayID()).height }
-}
-
-enum FullscreenCompatibility {
-    // VLC creates an AXUnknown fullscreen surface. Keep this exception app-specific.
-    static let customApps: Set<String> = ["org.videolan.vlc"]
 }
 
 /// Main-thread scan publication yields to short visual transitions. The controller
@@ -396,14 +277,11 @@ final class WindowService {
                             onScreen:(row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
                     }
                     let layer = (serverRow?[kCGWindowLayer as String] as? NSNumber)?.intValue
-                    guard frame.width >= 80, frame.height >= 50 else { continue }
+                    guard WindowEligibility.hasMinimumSize(frame.size) else { continue }
                     let readSubrole = AX.value(w, kAXSubroleAttribute) as? String
                     let subrole = readSubrole ?? ""
-                    let customApp = FullscreenCompatibility.customApps.contains(app.bundleIdentifier ?? "")
-                    guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole || subrole.isEmpty || (customApp && subrole == "AXUnknown") else { continue }
-                    let customStructure: Bool? = customApp ? readSubrole.flatMap {
-                        $0 == "AXUnknown" ? AX.absent(w,kAXCloseButtonAttribute) : false
-                    } : false
+                    guard WindowEligibility.admitsSubrole(readSubrole, bundleID: app.bundleIdentifier) else { continue }
+                    let customStructure = WindowEligibility.customFullscreenStructure(window: w, readSubrole: readSubrole, bundleID: app.bundleIdentifier)
                     if customStructure == nil { successful.remove(pid) }
                     let native = (AX.value(w, "AXFullScreen") as? NSNumber)?.boolValue
                     let facts = WindowEligibilityFacts.read(w,layer: layer,fullscreen: native,identity: identity,

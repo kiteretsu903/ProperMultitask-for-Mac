@@ -614,7 +614,7 @@ final class BarPanel: NSPanel {
         _ = TaskbarGlassAppearance.isInstalled
         displayID = display.geometry.id
         displayUUID = display.uuid
-        let spaceAPI = PrivateWindowAPI()
+        let spaceAPI = PrivateWindowAPI.shared
         self.readPresentationSpace = {
             let states = spaceAPI.activeSpaceStates()
             return display.spaceValue(in: states,separateSpaces: separateSpaces)

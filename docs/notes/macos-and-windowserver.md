@@ -13,7 +13,6 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 ## Concurrency and Resource Ownership
 
 - System AX notification calls and ScreenCaptureKit/SkyLight captures can block indefinitely inside OS RPCs; keep notification registration off the serial AX scan queue and keep logical request timeouts/cancellations separate from physical concurrency slots (wait for slots to drain rather than reusing them early).
-- `Private` SkyLight lazy symbol lookups can be reached from both the serial AX worker and the main actor; avoid introducing additional unsynchronized lazy lookups across threads.
 - Keep unknown evidence distinct from empty evidence: incomplete AX scans cannot retire windows, unknown Space membership is not a confirmed move, and stale scan generations must never overwrite newer ones.
 
 ## Spaces, Fullscreen, and Stage Manager

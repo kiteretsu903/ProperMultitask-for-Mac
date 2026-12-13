@@ -36,7 +36,25 @@ enum WindowEligibilityDecision: Equatable {
     }
 }
 
+enum FullscreenCompatibility {
+    // VLC creates an AXUnknown fullscreen surface. Keep this exception app-specific.
+    static let customApps: Set<String> = ["org.videolan.vlc"]
+}
+
 enum WindowEligibility {
+    static let minimumSize = CGSize(width: 80, height: 50)
+    static func hasMinimumSize(_ size: CGSize) -> Bool {
+        size.width >= minimumSize.width && size.height >= minimumSize.height
+    }
+    static func admitsSubrole(_ readSubrole: String?, bundleID: String?) -> Bool {
+        let subrole = readSubrole ?? ""
+        let customApp = FullscreenCompatibility.customApps.contains(bundleID ?? "")
+        return subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole || subrole.isEmpty || (customApp && subrole == "AXUnknown")
+    }
+    static func customFullscreenStructure(window: AXUIElement, readSubrole: String?, bundleID: String?) -> Bool? {
+        guard FullscreenCompatibility.customApps.contains(bundleID ?? "") else { return false }
+        return readSubrole.flatMap { $0 == "AXUnknown" ? AX.absent(window, kAXCloseButtonAttribute) : false }
+    }
     static func resolve(_ f: WindowEligibilityFacts, identity: WindowIdentity) -> WindowEligibilityDecision {
         if let parent = f.parent { return .attached(parent) }
         if f.fullscreen == true || f.main == true || f.modal == true { return .independent }

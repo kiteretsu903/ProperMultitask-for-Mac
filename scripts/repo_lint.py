@@ -147,6 +147,35 @@ def check_private_apis(root: Path, errors: list[str]) -> None:
                 for m in re_apple_domain.finditer(line):
                     record(m.group(1), rel)
 
+        if f.suffix == ".swift":
+            swift_lines = code.splitlines()
+            for idx, line in enumerate(swift_lines):
+                if not re.search(r"\blazy\s+var\b", line):
+                    continue
+                brace_depth = line.count("{") - line.count("}")
+                paren_depth = line.count("(") - line.count(")")
+                saw_brace = brace_depth > 0
+                end = idx
+                while end + 1 < len(swift_lines):
+                    cur = swift_lines[end].strip()
+                    if end > idx and brace_depth <= 0 and paren_depth <= 0:
+                        if saw_brace or (cur and not cur.endswith(("=", ",", ".", "("))):
+                            break
+                    nxt = swift_lines[end + 1]
+                    if end >= idx and brace_depth <= 0 and paren_depth <= 0 and not cur.endswith(("=", ",", ".", "(")):
+                        if re.match(r"^\s*(?:@|\b(?:private|fileprivate|internal|public|static|class|func|let|var|lazy|init|deinit)\b|\})", nxt):
+                            break
+                    end += 1
+                    brace_depth += nxt.count("{") - nxt.count("}")
+                    paren_depth += nxt.count("(") - nxt.count(")")
+                    if brace_depth > 0:
+                        saw_brace = True
+                    if end - idx >= 24:
+                        break
+                initializer = "\n".join(swift_lines[idx:end + 1])
+                if re.search(r"\b(?:dlsym|symbol|function)\(", initializer):
+                    errors.append(f"[private-api-manifest] Unsynchronized lazy private symbol lookup in {rel}:{idx + 1}; resolve eagerly in init().")
+
     for sym, locs in sorted(discovered.items()):
         if sym not in registered:
             errors.append(f"[private-api-manifest] Unlisted private API `{sym}` in {', '.join(sorted(locs))}; register it in scripts/private_api_manifest.json with owner, failure_behavior, and macOS version.")
@@ -462,10 +491,83 @@ def check_no_em_dash(root: Path, errors: list[str]) -> None:
                 errors.append(f"[no-em-dash] Em dash in {rel}:{lineno}; rewrite using commas, colons, or separate sentences.")
 
 
+def check_watch_registry(root: Path, errors: list[str]) -> None:
+    watch_path = root / "scripts/watch_registry.json"
+    if not watch_path.is_file():
+        errors.append("[upstream-watch] Missing scripts/watch_registry.json; restore the upstream diff registry.")
+        return
+    try:
+        data = json.loads(watch_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        errors.append(f"[upstream-watch] Invalid JSON in scripts/watch_registry.json: {exc}.")
+        return
+
+    third_party = root / "THIRD_PARTY.md"
+    tp_text = third_party.read_text(encoding="utf-8", errors="replace") if third_party.is_file() else ""
+    if not isinstance(data, dict):
+        errors.append("[upstream-watch] scripts/watch_registry.json must be a JSON object.")
+        return
+    upstreams = data.get("upstreams")
+    if not isinstance(upstreams, dict) or not upstreams:
+        errors.append("[upstream-watch] scripts/watch_registry.json must define at least one upstream.")
+        return
+    for name, info in sorted(upstreams.items()):
+        commit = info.get("reviewed_commit") if isinstance(info, dict) else None
+        url = info.get("url") if isinstance(info, dict) else None
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            errors.append(f"[upstream-watch] Upstream `{name}` must have a 40-char lowercase hex reviewed_commit.")
+        if not isinstance(url, str) or not url.strip():
+            errors.append(f"[upstream-watch] Upstream `{name}` is missing a repository url.")
+        if name not in tp_text:
+            errors.append(f"[upstream-watch] Watched upstream `{name}` is not attributed in THIRD_PARTY.md.")
+
+    topics = data.get("topics")
+    if not isinstance(topics, list) or not topics:
+        errors.append("[upstream-watch] scripts/watch_registry.json must define at least one topic.")
+        return
+    for topic in topics:
+        if not isinstance(topic, dict):
+            errors.append("[upstream-watch] Topic entry must be a JSON object.")
+            continue
+        raw_id = topic.get("id")
+        tid = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else None
+        label = tid or "<missing>"
+        description = topic.get("description")
+        owners = topic.get("local_owners")
+        invariants = topic.get("invariants")
+        watches = topic.get("watches")
+        if tid is None:
+            errors.append("[upstream-watch] Topic is missing a non-empty string `id`.")
+        if not isinstance(description, str) or not description.strip():
+            errors.append(f"[upstream-watch] Topic `{label}` must define a non-empty string `description`.")
+        if not isinstance(invariants, list) or not invariants or not all(isinstance(i, str) and i.strip() for i in invariants):
+            errors.append(f"[upstream-watch] Topic `{label}` must define a non-empty list of string `invariants`.")
+        if not isinstance(owners, list) or not owners:
+            errors.append(f"[upstream-watch] Topic `{label}` must define non-empty local_owners.")
+        else:
+            for owner in owners:
+                if not isinstance(owner, str) or not owner.startswith("Sources/") or not (root / owner).is_file():
+                    errors.append(f"[upstream-watch] Topic `{label}` references missing or non-Sources local_owner `{owner}`.")
+        if not isinstance(watches, list) or not watches:
+            errors.append(f"[upstream-watch] Topic `{label}` must define at least one upstream watch.")
+        else:
+            for watch in watches:
+                if not isinstance(watch, dict):
+                    errors.append(f"[upstream-watch] Topic `{label}` watch entry must be a JSON object.")
+                    continue
+                uname = watch.get("upstream", "")
+                paths = watch.get("paths")
+                if not isinstance(uname, str) or uname not in upstreams:
+                    errors.append(f"[upstream-watch] Topic `{label}` references undeclared upstream `{uname}`.")
+                if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+                    errors.append(f"[upstream-watch] Topic `{label}` watch for `{uname}` must list non-empty string `paths`.")
+
+
 def lint(root: Path) -> dict:
     root = root.resolve()
     errors: list[str] = []
     check_private_apis(root, errors)
+    check_watch_registry(root, errors)
     check_prerelease_compat(root, errors)
     check_animation_and_appkit(root, errors)
     check_scripts_sdk_options(root, errors)
