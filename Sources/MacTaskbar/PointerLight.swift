@@ -63,6 +63,7 @@ enum PointerLight {
         let mask = CAShapeLayer()
         let glow = CALayer()
         var outline: CGPath?
+        var radius: CGFloat?
 
         init() {
             container.opacity = 0
@@ -178,7 +179,7 @@ enum PointerLight {
         applyAppearance()
     }
 
-    func present(pointer: CGPoint, surface: (id: String, outline: CGPath)?, edges: EdgeContent?, edgeRadius: CGFloat) {
+    func present(pointer: CGPoint, surface: (id: String, outline: CGPath, radius: CGFloat?)?, edges: EdgeContent?, edgeRadius: CGFloat) {
         let clampedRadius = max(0, edgeRadius)
         let hasEdges: Bool
         switch edges {
@@ -241,7 +242,7 @@ enum PointerLight {
             }
         }
         if let surface, surface.id == target {
-            configureSurfaceSlot(slots[activeSlotIndex], outline: surface.outline, pointer: pointer)
+            configureSurfaceSlot(slots[activeSlotIndex], outline: surface.outline, radius: surface.radius, pointer: pointer)
         }
         CATransaction.commit()
 
@@ -254,7 +255,7 @@ enum PointerLight {
                 let next = slots[activeSlotIndex]
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                configureSurfaceSlot(next, outline: surface.outline, pointer: pointer)
+                configureSurfaceSlot(next, outline: surface.outline, radius: surface.radius, pointer: pointer)
                 CATransaction.commit()
                 fade(next.container, to: 1, duration: 0.12, animated: true)
             }
@@ -294,9 +295,10 @@ enum PointerLight {
         }
     }
 
-    private func configureSurfaceSlot(_ slot: SurfaceSlot, outline: CGPath, pointer: CGPoint) {
-        if !(slot.outline === outline || slot.outline == outline) {
+    private func configureSurfaceSlot(_ slot: SurfaceSlot, outline: CGPath, radius explicitRadius: CGFloat?, pointer: CGPoint) {
+        if !(slot.outline === outline || slot.outline == outline) || slot.radius != explicitRadius {
             slot.outline = outline
+            slot.radius = explicitRadius
             let rawBox = outline.boundingBoxOfPath
             let box = rawBox.insetBy(dx: -1, dy: -1).integral
             if slot.container.frame != box { slot.container.frame = box }
@@ -306,7 +308,7 @@ enum PointerLight {
             slot.mask.path = outline.copy(using: &translation)
             let short = min(rawBox.width, rawBox.height)
             let long = max(rawBox.width, rawBox.height)
-            let radius = min(85, max(0.95 * short, min(1.70 * short, 0.45 * long)))
+            let radius = explicitRadius ?? min(85, max(0.95 * short, min(1.70 * short, 0.45 * long)))
             let diameter = max(1, radius * 2)
             let glowBounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             if slot.glow.bounds != glowBounds { slot.glow.bounds = glowBounds }

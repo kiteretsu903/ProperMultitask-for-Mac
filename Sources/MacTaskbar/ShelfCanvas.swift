@@ -901,7 +901,7 @@ final class ShelfTile: NSView {
     private struct PointerLightCache {
         let key: PointerLightCacheKey
         let edgeRadius: CGFloat
-        let items: [(id: String, rect: CGRect, outline: CGPath)]
+        let items: [(id: String, rect: CGRect, outline: CGPath, radius: CGFloat?)]
         let edges: PointerLight.BakedEdges?
     }
     private let pointerLightOverlay = PointerLightOverlay()
@@ -1000,7 +1000,7 @@ final class ShelfTile: NSView {
             }
             let visibleInContent = CGRect(origin:originInContent,size:clipInCanvas.size).insetBy(dx:-edgeRadius,dy:-edgeRadius)
             var outlines: [CGPath] = []
-            var entries: [(id: String, rect: CGRect, outline: CGPath)] = []
+            var entries: [(id: String, rect: CGRect, outline: CGPath, radius: CGFloat?)] = []
             for tile in tiles {
                 guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.morphArtworkHidden,
                       let item = tile.content,
@@ -1021,9 +1021,21 @@ final class ShelfTile: NSView {
                 let dx = tile.frame.minX-originInContent.x
                 let dy = tile.frame.minY-originInContent.y
                 var shift = CGAffineTransform(translationX:dx,y:dy)
+                var surfaceRadius: CGFloat? = nil
+                if item.presentation == .grid, item.folder, item.size != .small {
+                    let directCount = min(item.previewIDs.count, item.directPreviewCount)
+                    for index in 0..<directCount {
+                        let localPreview = tile.previewFrame(index)
+                        let previewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
+                        outlines.append(previewOutline)
+                    }
+                    let preview = tile.previewFrame(0)
+                    let previewSide = min(preview.width, preview.height)
+                    if previewSide > 0 { surfaceRadius = min(85, 0.95 * previewSide) }
+                }
                 let overlayOutline = localOutline.copy(using:&shift)!
                 outlines.append(overlayOutline)
-                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),overlayOutline))
+                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),overlayOutline,surfaceRadius))
             }
             let bakedEdges = PointerLight.bakeInnerRim(
                 outlines: outlines, lineWidth: 1.0, scale: backingScale,
@@ -1035,7 +1047,7 @@ final class ShelfTile: NSView {
         guard cache.edgeRadius > 0 else { pointerLightOverlay.clear(animated:true); return }
         let pContent = content.convert(windowPoint,from:nil)
         let pOverlay = CGPoint(x:pContent.x-originInContent.x,y:pContent.y-originInContent.y)
-        let hovered = cache.items.first { $0.rect.contains(pOverlay) }.map { ($0.id,$0.outline) }
+        let hovered = cache.items.first { $0.rect.contains(pOverlay) }.map { ($0.id,$0.outline,$0.radius) }
         pointerLight.present(pointer:pOverlay,surface:hovered,edges:cache.edges.map(PointerLightView.EdgeContent.bitmap),edgeRadius:cache.edgeRadius)
     }
 

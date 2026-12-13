@@ -252,20 +252,80 @@ import TaskbarCore
         }
 
         let icon = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 70, height: 70), cornerWidth: 16, cornerHeight: 16, transform: nil)
-        light.present(pointer: CGPoint(x: 55, y: 55), surface: ("icon", icon), edges: nil, edgeRadius: 100)
+        light.present(pointer: CGPoint(x: 55, y: 55), surface: ("icon", icon, nil), edges: nil, edgeRadius: 100)
         let iconDiameter = try activeGlowDiameter()
 
         let squareFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 180, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
-        light.present(pointer: CGPoint(x: 110, y: 110), surface: ("folder-9", squareFolder), edges: nil, edgeRadius: 120)
+        light.present(pointer: CGPoint(x: 110, y: 110), surface: ("folder-9", squareFolder, nil), edges: nil, edgeRadius: 120)
         let squareDiameter = try activeGlowDiameter()
 
         let wideFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 400, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
-        light.present(pointer: CGPoint(x: 220, y: 110), surface: ("folder-18", wideFolder), edges: nil, edgeRadius: 120)
+        light.present(pointer: CGPoint(x: 220, y: 110), surface: ("folder-18", wideFolder, nil), edges: nil, edgeRadius: 120)
         let wideDiameter = try activeGlowDiameter()
 
         XCTAssertGreaterThan(iconDiameter, 70)
         XCTAssertLessThan(iconDiameter, squareDiameter)
         XCTAssertLessThan(squareDiameter, 180)
         XCTAssertEqual(wideDiameter, squareDiameter, accuracy: 0.01)
+    }
+
+    func testLargeFolderUsesConstantSubIconSizedSpotlightAcrossIconsAndGaps() throws {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            throw XCTSkip("Pointer light is disabled when Reduce Transparency is active")
+        }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = canvas
+        defer {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+
+        let nineFolder = ShelfTileContent(
+            id: "folder:nine", name: "Nine", detail: "", folder: true, available: true,
+            artwork: [ShelfTileContent.placeholder, ShelfTileContent.placeholder],
+            size: .nine, previewIDs: ["app:a", "app:b"]
+        )
+        let smallFolder = ShelfTileContent(
+            id: "folder:small", name: "Small", detail: "", folder: true, available: true,
+            artwork: [ShelfTileContent.placeholder],
+            size: .small, previewIDs: ["app:c"]
+        )
+        canvas.style(.init())
+        canvas.project([nineFolder, smallFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+
+        let tileNine = try XCTUnwrap(canvas.content.tile(at: 0))
+        let tileSmall = try XCTUnwrap(canvas.content.tile(at: 1))
+        func activeGlowDiameter() throws -> CGFloat {
+            let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.prefix(2))
+            let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+            return try XCTUnwrap(active.sublayers?.first?.bounds.width)
+        }
+
+        let preview0 = tileNine.previewFrame(0)
+        canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        let diameterOnIcon = try activeGlowDiameter()
+        XCTAssertLessThan(diameterOnIcon, tileNine.visibleArtworkFrame.width * 0.6)
+        XCTAssertEqual(diameterOnIcon, 2 * 0.95 * min(preview0.width, preview0.height), accuracy: 0.5)
+
+        let preview1 = tileNine.previewFrame(1)
+        let gapMidpoint = NSPoint(x: (preview0.maxX + preview1.minX) / 2, y: preview0.midY)
+        canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertEqual(try activeGlowDiameter(), diameterOnIcon, accuracy: 0.01)
+
+        let entranceSlot = tileNine.previewFrame(8)
+        canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: entranceSlot.midX, y: entranceSlot.midY), to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertEqual(try activeGlowDiameter(), diameterOnIcon, accuracy: 0.01)
+
+        canvas.updatePointerLight(at: tileSmall.convert(NSPoint(x: tileSmall.visibleArtworkFrame.midX, y: tileSmall.visibleArtworkFrame.midY), to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:small")
     }
 }

@@ -92,7 +92,7 @@ final class TaskButton: NSView, NSDraggingSource {
         let dy = max(0, max(bounds.minY - local.y, local.y - bounds.maxY))
         let edges = hypot(dx, dy) <= edgeRadius ? surface.outline : nil
         if !over && edges == nil && surface.light.target == nil && !surface.light.edgesVisible { return }
-        surface.light.present(pointer: local, surface: over ? (accessibilityIdentifier(), surface.outline) : nil, edges: edges.map(PointerLightView.EdgeContent.stroke), edgeRadius: edgeRadius)
+        surface.light.present(pointer: local, surface: over ? (accessibilityIdentifier(), surface.outline, nil) : nil, edges: edges.map(PointerLightView.EdgeContent.stroke), edgeRadius: edgeRadius)
     }
     func clearPointerLight(animated: Bool = true) { controlSurface?.light.clear(animated: animated) }
     func highlight(_ flag: Bool) { isHighlighted = flag; controlSurface?.update(button:self) }
