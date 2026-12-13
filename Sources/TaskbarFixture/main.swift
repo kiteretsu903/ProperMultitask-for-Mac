@@ -45,7 +45,7 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
         let screen = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0,y: 0,width: 1200,height: 800)
         let window = NSWindow(contentRect: NSRect(x: screen.minX+70+CGFloat((i-1)%5)*80,y: screen.minY+100+CGFloat((i-1)%3)*45,width: 480,height: 350),
                               styleMask: [.titled,.closable,.miniaturizable,.resizable],backing: .buffered,defer: false)
-        window.title = "Taskbar Test — Window \(i)"; window.isReleasedWhenClosed = false; window.tabbingMode = .disallowed
+        window.title = "Taskbar Test Window \(i)"; window.isReleasedWhenClosed = false; window.tabbingMode = .disallowed
         let canvas = Canvas(index: i); window.contentView = canvas
         window.makeKeyAndOrderFront(nil); windows.append(window)
     }

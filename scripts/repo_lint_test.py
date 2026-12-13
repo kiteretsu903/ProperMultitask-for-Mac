@@ -81,8 +81,8 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("[shelf-motion-rate]", joined)
 
         # Inline allow comments with reason pass for flush and blur.
-        self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush() // repo-lint: allow no-catransaction-flush — verified fence\n")
-        self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = [] // repo-lint: allow no-live-blur-filter — bounded backdrop\n")
+        self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush() // repo-lint: allow no-catransaction-flush: verified fence\n")
+        self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = [] // repo-lint: allow no-live-blur-filter: bounded backdrop\n")
         self.write("Sources/MacTaskbar/ShelfPagePlayback.swift", "let anim = CABasicAnimation(); ShelfMotionRate.configure(anim)\n")
         res2 = repo_lint.lint(self.root)
         self.assertTrue(res2["ok"], res2["errors"])
@@ -128,6 +128,18 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("AGENTS.md is", joined)
         self.assertIn("docs/notes/*.md total is", joined)
         self.assertIn("[doc-english]", joined)
+
+    def test_no_em_dash_rule(self):
+        em_dash = "\u2014"
+        self.write("Sources/MacTaskbar/Sample.swift", f"// Comment {em_dash} detail\n")
+        self.write("scripts/sample.py", f"# Note {em_dash} detail\n")
+        self.write("docs/notes/sample.md", f"# Note\nText {em_dash} detail.\n")
+        res = repo_lint.lint(self.root)
+        self.assertFalse(res["ok"])
+        joined = "\n".join(res["errors"])
+        self.assertIn("[no-em-dash] Em dash in Sources/MacTaskbar/Sample.swift:1", joined)
+        self.assertIn("[no-em-dash] Em dash in scripts/sample.py:1", joined)
+        self.assertIn("[no-em-dash] Em dash in docs/notes/sample.md:2", joined)
 
 
 if __name__ == "__main__":

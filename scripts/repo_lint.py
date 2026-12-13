@@ -81,7 +81,7 @@ def _strip_comments(text: str, ext: str) -> str:
 
 
 def _has_allow_comment(line: str, rule: str) -> bool:
-    m = re.search(r"//\s*repo-lint:\s*allow\s+([a-z0-9-]+)\s*(?:—|--|-)\s*(.+)$", line)
+    m = re.search(r"//\s*repo-lint:\s*allow\s+([a-z0-9-]+)\s*(?::|--|-)\s*(.+)$", line)
     return bool(m and m.group(1) == rule and len(m.group(2).strip()) >= 4)
 
 
@@ -200,7 +200,7 @@ def check_animation_and_appkit(root: Path, errors: list[str]) -> None:
 
             if "CATransaction.flush()" in code_part and Path(rel).name.startswith("Preview"):
                 if not _has_allow_comment(line, "no-catransaction-flush"):
-                    errors.append(f"[no-catransaction-flush] CATransaction.flush() in {rel}:{lineno}; causes layout artifacts during preview retargeting (add `// repo-lint: allow no-catransaction-flush — <reason>` only if proven essential).")
+                    errors.append(f"[no-catransaction-flush] CATransaction.flush() in {rel}:{lineno}; causes layout artifacts during preview retargeting (add `// repo-lint: allow no-catransaction-flush: <reason>` only if proven essential).")
 
             if rel not in LIVE_BLUR_ALLOWLIST and not _has_allow_comment(line, "no-live-blur-filter"):
                 for pat in blur_pats:
@@ -435,6 +435,33 @@ def check_docs(root: Path, errors: list[str]) -> None:
                 errors.append(f"[doc-links-and-symbols] Missing backticked path `{bpath}` referenced in {rel}.")
 
 
+def check_no_em_dash(root: Path, errors: list[str]) -> None:
+    em_dash = "\u2014"
+    allowed_suffixes = {".swift", ".py", ".sh", ".md", ".c", ".m", ".h"}
+    skip_parts = {".git", ".build", "build", ".artifacts", "dist", "Vendor", "LICENSES"}
+    candidates: list[Path] = []
+    for name in ("AGENTS.md", "README.md"):
+        p = root / name
+        if p.is_file():
+            candidates.append(p)
+    for base in ("Sources", "Tests", "scripts", "docs"):
+        d = root / base
+        if not d.is_dir():
+            continue
+        for f in sorted(d.rglob("*")):
+            if not f.is_file() or f.suffix not in allowed_suffixes:
+                continue
+            rel_parts = f.relative_to(root).parts
+            if any(part in skip_parts for part in rel_parts):
+                continue
+            candidates.append(f)
+    for f in candidates:
+        rel = f.relative_to(root).as_posix()
+        for lineno, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if em_dash in line:
+                errors.append(f"[no-em-dash] Em dash in {rel}:{lineno}; rewrite using commas, colons, or separate sentences.")
+
+
 def lint(root: Path) -> dict:
     root = root.resolve()
     errors: list[str] = []
@@ -448,6 +475,7 @@ def lint(root: Path) -> dict:
     check_atomic_writes(root, errors)
     check_test_catalog_parity(root, errors)
     check_docs(root, errors)
+    check_no_em_dash(root, errors)
     return {"ok": not errors, "error_count": len(errors), "errors": errors}
 
 
