@@ -686,6 +686,26 @@ final class WindowService {
         queue.asyncAfter(deadline: .now()+0.1) { self.confirmMinimized(identity,attempts: attempts-1,completion: completion) }
     }
 
+    enum NewWindowMenuMatch: Equatable {
+        case none, fallback, exact
+    }
+
+    static func matchNewWindowMenuItem(title rawTitle: String, cmdChar: String?, cmdModifiers: Int?) -> NewWindowMenuMatch {
+        let title = rawTitle.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".… "))
+        let exactTitles: Set<String> = ["new window","新建窗口","新建视窗","新增視窗","新規ウインドウ","新規ウィンドウ","새 윈도우","새 창"]
+        if exactTitles.contains(title) { return .exact }
+        guard cmdChar?.lowercased() == "n", cmdModifiers == 0 else { return .none }
+        let plainNewTitles: Set<String> = ["new","新建","新增","新規","새로 만들기"]
+        if plainNewTitles.contains(title) { return .fallback }
+        let privateTokens = ["private","incognito","inprivate","无痕","無痕","隐私","隱私","プライベート","시크릿","개인정보"]
+        if privateTokens.contains(where: { title.contains($0) }) { return .none }
+        let hasNew = title.hasPrefix("new ") || ["新建","新增","新規","새"].contains(where: { title.contains($0) })
+        let hasWindow = title.hasSuffix(" window") || title.contains(" window ")
+            || ["窗口","视窗","視窗","ウインドウ","ウィンドウ","윈도우"].contains(where: { title.contains($0) })
+            || title.hasSuffix("창") || title.contains(" 창")
+        return (hasNew && hasWindow) ? .fallback : .none
+    }
+
     private func newWindowCommand(_ identity: WindowIdentity, request: WindowCommandRequest? = nil) -> AXUIElement? {
         guard resolve(identity) != nil, request?.isCancelled != true else { return nil }
         let app = AXUIElementCreateApplication(identity.pid)
@@ -694,7 +714,6 @@ final class WindowService {
         var pending = [(menu,0)], visited = 0
         var shortcut: AXUIElement?
         let deadline = ProcessInfo.processInfo.systemUptime+1.5
-        let titles: Set<String> = ["new window","新建窗口","新建视窗","新增視窗","新規ウインドウ","新規ウィンドウ","새 윈도우","새 창"]
         while !pending.isEmpty && visited < 400 && ProcessInfo.processInfo.systemUptime < deadline {
             guard request?.isCancelled != true else { return nil }
             let (item,depth) = pending.removeFirst(); visited += 1
@@ -702,13 +721,17 @@ final class WindowService {
             let children = AX.value(item,kAXChildrenAttribute) as? [AXUIElement] ?? []
             if depth < 4 { pending.append(contentsOf: children.map { ($0,depth+1) }) }
             guard children.isEmpty, AX.bool(item,kAXEnabledAttribute) else { continue }
-            let title = (AX.value(item,kAXTitleAttribute) as? String ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".… "))
-            if titles.contains(title) { return item }
-            // Use the app's own ordinary New command when no explicit New Window
-            // item exists. Invoke its AX action; never inject a global shortcut.
-            if ["new","新建","新增","新規","새로 만들기"].contains(title),
-               (AX.value(item,"AXMenuItemCmdChar") as? String)?.lowercased() == "n",
-               (AX.value(item,"AXMenuItemCmdModifiers") as? NSNumber)?.intValue == 0 { shortcut = item }
+            let rawTitle = AX.value(item,kAXTitleAttribute) as? String ?? ""
+            let cmdChar = AX.value(item,"AXMenuItemCmdChar") as? String
+            let cmdModifiers = (AX.value(item,"AXMenuItemCmdModifiers") as? NSNumber)?.intValue
+            switch Self.matchNewWindowMenuItem(title: rawTitle, cmdChar: cmdChar, cmdModifiers: cmdModifiers) {
+            case .exact:
+                return item
+            case .fallback:
+                if shortcut == nil { shortcut = item }
+            case .none:
+                break
+            }
         }
         return shortcut
     }

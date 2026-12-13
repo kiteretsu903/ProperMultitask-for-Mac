@@ -4,16 +4,15 @@ import TaskbarCore
 
 struct PreviewCardGeometry {
     static let capsuleHeight: CGFloat = 28
+    static let capsuleRadius: CGFloat = capsuleHeight / 2
     static let capsuleInset: CGFloat = 12
     static let dotSize: CGFloat = 14
     static let dotPitch: CGFloat = 21
     static let quitWidth: CGFloat = 48
-    static let topBarHeight: CGFloat = 44
 
     let size: CGSize
     let image: CGRect
     let title: CGRect
-    let topBar: CGRect
     let quitAction: CGRect
 
     init(size: CGSize, imageHeight: CGFloat) {
@@ -21,8 +20,6 @@ struct PreviewCardGeometry {
         let inset = CGFloat(PreviewLayout.cardInset)
         image = CGRect(x:inset,y:inset,width:size.width-2*inset,height:imageHeight)
         title = CGRect(x:inset,y:image.maxY+inset,width:image.width,height:32)
-        let barHeight = min(Self.topBarHeight,image.height)
-        topBar = CGRect(x:image.minX,y:image.maxY-barHeight,width:image.width,height:barHeight)
         let capsuleY = image.maxY-Self.capsuleInset-Self.capsuleHeight
         quitAction = CGRect(x:image.maxX-Self.capsuleInset-Self.quitWidth,y:capsuleY,width:Self.quitWidth,height:Self.capsuleHeight)
     }
@@ -30,6 +27,16 @@ struct PreviewCardGeometry {
     func leftActions(showsNewWindow: Bool) -> CGRect {
         let width: CGFloat = showsNewWindow ? 70 : 49
         return CGRect(x:image.minX+Self.capsuleInset,y:image.maxY-Self.capsuleInset-Self.capsuleHeight,width:width,height:Self.capsuleHeight)
+    }
+
+    static func capsuleContains(_ point: CGPoint, in rect: CGRect) -> Bool {
+        guard rect.contains(point), !rect.isEmpty else { return false }
+        let radius = min(rect.width, rect.height) / 2
+        let clampedX = min(max(point.x, rect.minX + radius), rect.maxX - radius)
+        let clampedY = min(max(point.y, rect.minY + radius), rect.maxY - radius)
+        let dx = point.x - clampedX
+        let dy = point.y - clampedY
+        return dx * dx + dy * dy <= radius * radius
     }
 }
 
@@ -43,9 +50,14 @@ struct PreviewCardGeometry {
     @Published private(set) var style: TaskbarStyle
     @Published private(set) var actionsPresented = false
     @Published private(set) var showsTrafficLightSymbols = false
-    @Published var newWindowAvailable = false
+    @Published var newWindowAvailable = false {
+        didSet {
+            guard newWindowAvailable != oldValue, active, pointerHovered else { return }
+            setTrafficLightCapsuleHovered(trafficLightCapsuleContains(screenPoint: NSEvent.mouseLocation))
+        }
+    }
     @Published private(set) var active = true
-    private(set) var topBarHovered = false
+    private(set) var trafficLightCapsuleHovered = false
     private(set) var actionPressSuppressed = false
     private var pointerHovered = false
     private var focusedActions: Set<PreviewAction> = []
@@ -71,9 +83,6 @@ struct PreviewCardGeometry {
     var quitActionScreenRect: CGRect? {
         screenRect(for: geometry.quitAction)
     }
-    var topBarScreenRect: CGRect? {
-        screenRect(for: geometry.topBar)
-    }
     private func screenRect(for cardRect: CGRect) -> CGRect? {
         guard let image = imageScreenRect else { return nil }
         return cardRect.offsetBy(dx: image.minX - geometry.image.minX, dy: image.minY - geometry.image.minY)
@@ -82,9 +91,12 @@ struct PreviewCardGeometry {
         guard active, actionsPresented else { return false }
         return (leftActionsScreenRect?.contains(screenPoint) ?? false) || (quitActionScreenRect?.contains(screenPoint) ?? false)
     }
-    func topBarContains(screenPoint: CGPoint) -> Bool {
-        guard active, let topBar = topBarScreenRect, let viewport = container?.viewportScreenRect else { return false }
-        return topBar.intersection(viewport).contains(screenPoint)
+    func trafficLightCapsuleContains(screenPoint: CGPoint) -> Bool {
+        guard active,
+              let capsule = leftActionsScreenRect,
+              let viewport = container?.viewportScreenRect,
+              viewport.contains(screenPoint) else { return false }
+        return PreviewCardGeometry.capsuleContains(screenPoint, in: capsule)
     }
     func screenFrameContains(screenPoint: CGPoint) -> Bool {
         guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
@@ -124,7 +136,7 @@ struct PreviewCardGeometry {
         let changed = pointerHovered != next
         pointerHovered = next
         if !next {
-            if topBarHovered { topBarHovered = false }
+            if trafficLightCapsuleHovered { trafficLightCapsuleHovered = false }
             if actionPressSuppressed { actionPressSuppressed = false }
         }
         updateActionsPresented()
@@ -132,10 +144,10 @@ struct PreviewCardGeometry {
         return changed
     }
     func setActionsPresented(_ value: Bool) { _ = setCardHovered(value) }
-    func setTopBarHovered(_ value: Bool) {
+    func setTrafficLightCapsuleHovered(_ value: Bool) {
         let next = active && value
-        if topBarHovered != next {
-            topBarHovered = next
+        if trafficLightCapsuleHovered != next {
+            trafficLightCapsuleHovered = next
             updateTrafficLightSymbols()
         }
     }
@@ -157,7 +169,7 @@ struct PreviewCardGeometry {
         if actionsPresented != value { actionsPresented = value }
     }
     private func updateTrafficLightSymbols() {
-        let value = active && (topBarHovered || focusedActions.contains(where: { $0 != .quitApp }))
+        let value = active && (trafficLightCapsuleHovered || focusedActions.contains(where: { $0 != .quitApp }))
         if showsTrafficLightSymbols != value { showsTrafficLightSymbols = value }
     }
     func activate() { if active { choose?() } }
@@ -169,7 +181,7 @@ struct PreviewCardGeometry {
     func retire() {
         if active { active = false }
         pointerHovered = false
-        if topBarHovered { topBarHovered = false }
+        if trafficLightCapsuleHovered { trafficLightCapsuleHovered = false }
         if actionPressSuppressed { actionPressSuppressed = false }
         focusedActions.removeAll()
         if showsTrafficLightSymbols { showsTrafficLightSymbols = false }
@@ -258,6 +270,7 @@ struct PreviewCardGeometry {
     let style: TaskbarStyle
     let radius: CGFloat
     var interactive = false
+    var brightenedLightSurface = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
@@ -265,7 +278,10 @@ struct PreviewCardGeometry {
             if style.usesLiquidGlass, #available(macOS 26,*) {
                 Color.clear.glassEffect(interactive ? .regular.interactive() : .regular,in:shape)
             } else if reduceTransparency { shape.fill(style.dark ? Color.black : .white) }
-            else { shape.fill(.ultraThinMaterial) }
+            else if !style.dark && brightenedLightSurface {
+                shape.fill(.regularMaterial)
+                    .overlay(shape.fill(Color.white.opacity(NormalLightSurface.baseWhiteOpacity)).allowedDynamicRange(.standard))
+            } else { shape.fill(.ultraThinMaterial) }
         }
         .overlay(shape.fill(Color(nsColor:style.tintColor)).allowedDynamicRange(.standard))
         .overlay {
@@ -404,7 +420,7 @@ private struct TrafficLightGlyph: View {
                 .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
                 .frame(width:card.geometry.quitAction.width,height:card.geometry.quitAction.height)
                 .background {
-                    PreviewPlate(style:card.style,radius:14,interactive:true)
+                    PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true)
                         .overlay(
                             Capsule().fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0))
                         )
@@ -477,7 +493,7 @@ private struct TrafficLightGlyph: View {
             HStack(spacing:0) {
                 ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
             }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
-                .background(PreviewPlate(style:card.style,radius:14,interactive:true))
+                .background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
                 .opacity(card.actionsPresented ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.newWindowAvailable)
@@ -493,7 +509,7 @@ private struct TrafficLightGlyph: View {
             .onHover { inside in
                 guard card.active else { return }
                 if card.setCardHovered(inside) { card.hoverChanged?(inside) }
-                if inside { card.setTopBarHovered(card.topBarContains(screenPoint:NSEvent.mouseLocation)) }
+                if inside { card.setTrafficLightCapsuleHovered(card.trafficLightCapsuleContains(screenPoint:NSEvent.mouseLocation)) }
             }
     }
 }
@@ -591,7 +607,7 @@ private struct TrafficLightGlyph: View {
         for card in state.cards where card.active {
             let hovered = overViewport && card.screenFrameContains(screenPoint: point)
             if card.setCardHovered(hovered) { card.hoverChanged?(hovered) }
-            card.setTopBarHovered(overViewport && card.topBarContains(screenPoint: point))
+            card.setTrafficLightCapsuleHovered(overViewport && card.trafficLightCapsuleContains(screenPoint: point))
         }
         onScrollReconcile?()
     }

@@ -83,32 +83,33 @@ import XCTest
         XCTAssertFalse(card.newWindowAvailable)
         let twoDotRect = try XCTUnwrap(card.leftActionsScreenRect)
         let quitRect = try XCTUnwrap(card.quitActionScreenRect)
-        let topBarRect = try XCTUnwrap(card.topBarScreenRect)
         XCTAssertEqual(twoDotRect.width,49,accuracy:0.5)
         XCTAssertEqual(quitRect.width,48,accuracy:0.5)
-        XCTAssertTrue(topBarRect.contains(CGPoint(x:twoDotRect.midX,y:twoDotRect.midY)))
-        XCTAssertTrue(topBarRect.contains(CGPoint(x:quitRect.midX,y:quitRect.midY)))
 
         card.newWindowAvailable = true
         let threeDotRect = try XCTUnwrap(card.leftActionsScreenRect)
         XCTAssertEqual(threeDotRect.width,70,accuracy:0.5)
         let middleGapScreen = CGPoint(x:(threeDotRect.maxX+quitRect.minX)/2,y:threeDotRect.midY)
-        XCTAssertTrue(topBarRect.contains(middleGapScreen))
 
         let imageRect = try XCTUnwrap(card.imageScreenRect)
         let imagePoint = CGPoint(x:imageRect.midX,y:imageRect.minY+12)
         let leftPoint = CGPoint(x:threeDotRect.midX,y:threeDotRect.midY)
+        let leftEndcapPoint = CGPoint(x:threeDotRect.minX+5,y:threeDotRect.midY)
+        let leftBoundingCorner = CGPoint(x:threeDotRect.minX+1,y:threeDotRect.minY+1)
         let quitPoint = CGPoint(x:quitRect.midX,y:quitRect.midY)
 
-        // Top-strip pointer tracking spans left capsule, middle gap, and Quit capsule.
-        XCTAssertTrue(card.topBarContains(screenPoint:leftPoint))
-        XCTAssertTrue(card.topBarContains(screenPoint:middleGapScreen))
-        XCTAssertTrue(card.topBarContains(screenPoint:quitPoint))
-        XCTAssertFalse(card.topBarContains(screenPoint:imagePoint))
+        // Symbol reveal is restricted to the rounded traffic-light capsule contour.
+        XCTAssertTrue(card.trafficLightCapsuleContains(screenPoint:leftPoint))
+        XCTAssertTrue(card.trafficLightCapsuleContains(screenPoint:leftEndcapPoint))
+        XCTAssertFalse(card.trafficLightCapsuleContains(screenPoint:leftBoundingCorner))
+        XCTAssertFalse(card.trafficLightCapsuleContains(screenPoint:middleGapScreen))
+        XCTAssertFalse(card.trafficLightCapsuleContains(screenPoint:quitPoint))
+        XCTAssertFalse(card.trafficLightCapsuleContains(screenPoint:imagePoint))
         preview.pointerEvent(.mouseMoved,at:imagePoint)
         XCTAssertFalse(card.showsTrafficLightSymbols)
 
-        // Focusing a traffic-light action while pointer is on lower body publishes symbol visibility.
+        // Focusing a traffic-light action while pointer is on lower body publishes symbol visibility;
+        // focusing Quit does not reveal traffic-light symbols.
         var publishedSymbolUpdates = 0
         let symbolWatch = card.$showsTrafficLightSymbols.dropFirst().sink { _ in publishedSymbolUpdates += 1 }
         card.setActionFocus(.closeWindow,focused:true)
@@ -117,12 +118,19 @@ import XCTest
         card.setActionFocus(.closeWindow,focused:false)
         XCTAssertFalse(card.showsTrafficLightSymbols)
         XCTAssertEqual(publishedSymbolUpdates,2)
+        card.setActionFocus(.quitApp,focused:true)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
+        card.setActionFocus(.quitApp,focused:false)
         symbolWatch.cancel()
         preview.pointerEvent(.mouseMoved,at:quitPoint)
-        XCTAssertTrue(card.showsTrafficLightSymbols,"Jumping directly onto Quit reveals traffic-light symbols")
+        XCTAssertFalse(card.showsTrafficLightSymbols)
         preview.pointerEvent(.mouseMoved,at:middleGapScreen)
-        XCTAssertTrue(card.showsTrafficLightSymbols)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
+        preview.pointerEvent(.mouseMoved,at:leftBoundingCorner)
+        XCTAssertFalse(card.showsTrafficLightSymbols)
         preview.pointerEvent(.mouseMoved,at:leftPoint)
+        XCTAssertTrue(card.showsTrafficLightSymbols)
+        preview.pointerEvent(.mouseMoved,at:leftEndcapPoint)
         XCTAssertTrue(card.showsTrafficLightSymbols)
         preview.pointerEvent(.mouseMoved,at:imagePoint)
         XCTAssertFalse(card.showsTrafficLightSymbols)
@@ -174,20 +182,21 @@ import XCTest
             return vp.contains(CGPoint(x:img.midX,y:img.minY+20)) && vp.contains(CGPoint(x:img.midX,y:img.maxY-20))
         }))
         let scrolledBody = try XCTUnwrap(secondRowCard.imageScreenRect)
+        let scrolledCapsule = try XCTUnwrap(secondRowCard.leftActionsScreenRect)
         let stationaryMouse = NSEvent.mouseLocation
-        let bodyPt = CGPoint(x:scrolledBody.midX,y:scrolledBody.minY+16)
+        let bodyPt = CGPoint(x:scrolledCapsule.midX,y:scrolledBody.minY+16)
         scrollPanel.setFrameOrigin(NSPoint(x:scrollPanel.frame.origin.x+stationaryMouse.x-bodyPt.x,
                                            y:scrollPanel.frame.origin.y+stationaryMouse.y-bodyPt.y))
         scrollPreview.pointerEvent(.mouseMoved,at:stationaryMouse)
         XCTAssertFalse(secondRowCard.showsTrafficLightSymbols)
-        let scrolledTop = try XCTUnwrap(secondRowCard.topBarScreenRect)
-        let dy = scrolledTop.midY - stationaryMouse.y
+        let updatedCapsule = try XCTUnwrap(secondRowCard.leftActionsScreenRect)
+        let dy = updatedCapsule.midY - stationaryMouse.y
         let targetY = clip.isFlipped ? max(0,clip.bounds.origin.y - dy) : min(maxScroll,clip.bounds.origin.y + dy)
         clip.scroll(to:NSPoint(x:0,y:targetY))
         scrollView.reflectScrolledClipView(clip)
         await settle()
-        XCTAssertTrue(secondRowCard.topBarContains(screenPoint:stationaryMouse))
-        XCTAssertTrue(secondRowCard.showsTrafficLightSymbols,"Scrolling top strip under stationary pointer reveals symbols")
+        XCTAssertTrue(secondRowCard.trafficLightCapsuleContains(screenPoint:stationaryMouse))
+        XCTAssertTrue(secondRowCard.showsTrafficLightSymbols,"Scrolling traffic-light capsule under stationary pointer reveals symbols")
 
         card.setActionsPresented(true)
         XCTAssertFalse(card.selectionContains(leftPoint),"Left capsule excludes thumbnail selection")
@@ -310,6 +319,28 @@ import XCTest
         XCTAssertTrue(panel.contentView is PreviewChrome,"Interrupted PanelMotion must restore PreviewChrome on completion")
         XCTAssertEqual(preview.cards.map(\.identity),third.map(\.identity))
         XCTAssertEqual(preview.presentationFrame,panel.frame)
+    }
+
+    func testNewWindowMenuMatchingCoversFinderAndRejectsNonWindowCommands() {
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Window", cmdChar: nil, cmdModifiers: nil), .exact)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "新建窗口", cmdChar: nil, cmdModifiers: nil), .exact)
+
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Finder Window", cmdChar: "N", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Finder Window…", cmdChar: "n", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "新建“访达”窗口", cmdChar: "N", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "新增 Finder 視窗", cmdChar: "N", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "新規Finderウインドウ", cmdChar: "N", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "새로운 Finder 윈도우", cmdChar: "N", cmdModifiers: 0), .fallback)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New", cmdChar: "N", cmdModifiers: 0), .fallback)
+
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Finder Window", cmdChar: "N", cmdModifiers: 1), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Finder Window", cmdChar: "T", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Note", cmdChar: "N", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Message", cmdChar: "N", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Folder", cmdChar: "N", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "New Private Window", cmdChar: "N", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "新建无痕窗口", cmdChar: "N", cmdModifiers: 0), .none)
+        XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "Renew Window", cmdChar: "N", cmdModifiers: 0), .none)
     }
 
 }

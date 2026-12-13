@@ -28,7 +28,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func pointerEvent(_ event: NSEvent.EventType?, at point: NSPoint) {
         let overPanel = panel?.isVisible == true && containsPoint(point)
         for card in cards {
-            card.setTopBarHovered(overPanel && card.topBarContains(screenPoint: point))
+            card.setTrafficLightCapsuleHovered(overPanel && card.trafficLightCapsuleContains(screenPoint: point))
         }
         if event == .leftMouseDown {
             if let card = cards.first(where:{ $0.identity == fullSize.identity && $0.selectionContains(point) }) {

@@ -7,6 +7,10 @@ private final class SurfaceContentView: NSView {
     }
 }
 
+enum NormalLightSurface {
+    static let baseWhiteOpacity: Double = 0.24
+}
+
 @MainActor private final class MaterialSurfaceState: ObservableObject {
     struct Value: Equatable {
         var size = CGSize.zero
@@ -76,7 +80,11 @@ private struct MaterialSurfaceOutline: Shape {
             } else {
                 ZStack {
                     if opaque { scheme == .dark ? Color.black : Color.white }
-                    else { Rectangle().fill(.ultraThinMaterial) }
+                    else if scheme == .dark { Rectangle().fill(.ultraThinMaterial) }
+                    else {
+                        Rectangle().fill(.regularMaterial)
+                        Color.white.opacity(NormalLightSurface.baseWhiteOpacity).allowedDynamicRange(.standard)
+                    }
                 }.frame(width:size.width+2*value.samplingOutset,height:size.height+2*value.samplingOutset)
                     .frame(width:size.width,height:size.height).clipShape(shape)
             }

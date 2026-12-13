@@ -470,7 +470,7 @@ import TaskbarCore
     var body: some View {
         let inset = PreviewChrome.shadowInset
         ZStack {
-            PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius))
+            PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius), brightenedLightSurface: false)
                 .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
                 .padding(inset)
 
