@@ -189,6 +189,8 @@ import TaskbarCore
     @State private var draggedNoteID: UUID?
     @State private var dragBaseOffset: CGFloat = 0
     @State private var currentDragTranslation: CGFloat = 0
+    @State private var emptyHovered = false
+    @State private var addHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -223,38 +225,66 @@ import TaskbarCore
 
     private var emptyState: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let blocked = model.loadError != nil
-        return VStack(spacing: 10) {
-            Image(systemName: blocked ? "exclamationmark.triangle" : "note.text.badge.plus")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(blocked ? .orange : .secondary)
-            Text(blocked ? "Stickies Unavailable" : "No Stickies Yet")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-            if blocked {
-                Button("Open Settings…") {
-                    model.onOpenSettings?()
+        let dark = model.style.dark
+        return Group {
+            if model.loadError != nil {
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(.orange)
+                    Text("Stickies Unavailable")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Button("Open Settings…") {
+                        model.onOpenSettings?()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("stickies-open-settings")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .accessibilityIdentifier("stickies-open-settings")
+                .frame(width: StickyStripLayout.emptyCardWidth, height: StickyStripLayout.emptyCardHeight)
+                .background(shape.fill(Color.primary.opacity(dark ? 0.06 : 0.04)))
+                .overlay(shape.strokeBorder(Color.primary.opacity(dark ? 0.14 : 0.10), lineWidth: 0.75))
             } else {
                 Button {
                     model.onCreateNew?()
                 } label: {
-                    Label("New Sticky", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                    VStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.primary.opacity(emptyHovered ? (dark ? 0.16 : 0.11) : (dark ? 0.10 : 0.07)))
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(emptyHovered ? Color.primary : Color.secondary)
+                        }
+                        .frame(width: 32, height: 32)
+                        Text("New Sticky")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(emptyHovered ? Color.primary : Color.secondary)
+                    }
+                    .frame(width: StickyStripLayout.emptyCardWidth, height: StickyStripLayout.emptyCardHeight)
+                    .background(shape.fill(Color.primary.opacity(emptyHovered ? (dark ? 0.10 : 0.07) : (dark ? 0.05 : 0.03))))
+                    .overlay(
+                        shape.strokeBorder(
+                            Color.primary.opacity(emptyHovered ? (dark ? 0.24 : 0.20) : (dark ? 0.14 : 0.12)),
+                            style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                        )
+                    )
+                    .contentShape(shape)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if reduceMotion {
+                        emptyHovered = inside
+                    } else {
+                        withAnimation(.easeOut(duration: 0.14)) { emptyHovered = inside }
+                    }
+                }
+                .help("New Sticky")
+                .accessibilityLabel("New Sticky")
                 .accessibilityIdentifier("stickies-empty-new")
             }
         }
-        .frame(width: StickyStripLayout.emptyCardWidth, height: StickyStripLayout.emptyCardHeight)
-        .background(shape.fill(Color.primary.opacity(model.style.dark ? 0.06 : 0.04)))
-        .overlay(shape.strokeBorder(Color.primary.opacity(model.style.dark ? 0.12 : 0.10), lineWidth: 0.75))
     }
 
     private var notesStrip: some View {
@@ -316,6 +346,7 @@ import TaskbarCore
 
     private var addStickyButton: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let dark = model.style.dark
         return Button {
             model.onCreateNew?()
         } label: {
@@ -323,13 +354,25 @@ import TaskbarCore
                 Image(systemName: "plus")
                     .font(.system(size: 16, weight: .semibold))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(addHovered ? Color.primary : Color.secondary)
             .frame(width: StickyStripLayout.addButtonWidth, height: max(120, model.cardBodyHeight))
-            .background(shape.fill(Color.primary.opacity(model.style.dark ? 0.08 : 0.05)))
-            .overlay(shape.strokeBorder(Color.primary.opacity(model.style.dark ? 0.14 : 0.10), lineWidth: 0.75))
+            .background(shape.fill(Color.primary.opacity(addHovered ? (dark ? 0.13 : 0.09) : (dark ? 0.07 : 0.04))))
+            .overlay(
+                shape.strokeBorder(
+                    Color.primary.opacity(addHovered ? (dark ? 0.24 : 0.20) : (dark ? 0.14 : 0.12)),
+                    style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                )
+            )
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if reduceMotion {
+                addHovered = inside
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) { addHovered = inside }
+            }
+        }
         .disabled(model.loadError != nil)
         .opacity(model.loadError != nil ? 0.45 : 1)
         .padding(.top, StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing)
@@ -345,7 +388,7 @@ import TaskbarCore
             Button("Undo") {
                 model.onUndoDelete?()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .controlSize(.small)
             .accessibilityIdentifier("stickies-undo-delete")
         }
