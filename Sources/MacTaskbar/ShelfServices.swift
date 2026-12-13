@@ -37,6 +37,8 @@ actor ApplicationIndex {
         let fm = FileManager.default
         let roots = scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
                      URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let ownBundleURL = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
         var candidates: [String:[(String,URL,String,[String],String?)]] = [:]
         var failed = false
         for root in roots where fm.fileExists(atPath: root.path) {
@@ -71,6 +73,7 @@ actor ApplicationIndex {
                     guard !executableName.isEmpty, locations.contains(where:{ fm.isExecutableFile(atPath:$0.appendingPathComponent(executableName).path) }) else { if known { failed = true }; continue }
                     // New ID-less bundles use an absolute canonical file URL, prefixed to avoid bundle-ID collisions.
                     let id = (info["CFBundleIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "path:"+canonical.absoluteString
+                    if id == ownBundleID || canonical == ownBundleURL { continue }
                     let localized = Self.localizedInfo(resources:structured ? contents.appendingPathComponent("Resources") : payload,info:info)
                     let name = Self.nameValue("CFBundleDisplayName",localized:localized,info:info) ?? Self.nameValue("CFBundleName",localized:localized,info:info) ?? url.deletingPathExtension().lastPathComponent
                     let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0

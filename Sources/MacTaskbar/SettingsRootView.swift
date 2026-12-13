@@ -41,7 +41,6 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
 @MainActor struct SettingsRootView: View {
     @ObservedObject var model: SettingsPanelModel
     @ObservedObject var navigation: SettingsNavigation
-    @FocusState private var focusedPage: SettingsPage?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -50,7 +49,6 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
             detailPane
         }
         .ignoresSafeArea()
-        .onChange(of: navigation.page) { _, page in focusedPage = page }
         .alert(item: $navigation.prompt) { prompt in
             switch prompt {
             case .resetCategories:
@@ -74,6 +72,11 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(SettingsPage.allCases, id: \.self) { page in
+                if page == .exclusions {
+                    Divider()
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 6)
+                }
                 let selected = navigation.page == page
                 Button { navigation.select(page) } label: {
                     HStack(spacing: 10) {
@@ -103,7 +106,7 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
                     }
                 }
                 .buttonStyle(.plain)
-                .focused($focusedPage, equals: page)
+                .focusEffectDisabled()
                 .accessibilityIdentifier("settings-tab-" + page.rawValue)
                 .accessibilityLabel(page.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])

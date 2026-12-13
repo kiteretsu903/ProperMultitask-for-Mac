@@ -9,9 +9,14 @@ struct TaskbarControlGeometry: Equatable {
     let notificationBadge: CGRect
     let titleFont: CGFloat
     let badgeFont: CGFloat
+    let notificationBadgeFont: CGFloat
     let edgeIcon: Bool
     let square: Bool
     let badgeRadius: CGFloat
+    static let notificationBadgeLogicalHeight: CGFloat = 16
+    static func notificationFontSize(forBadgeHeight height: CGFloat) -> CGFloat {
+        NotificationBadgeStyle.roundedHalfPoint(max(8, height * 0.64))
+    }
     static func textSize(_ text: String, font: NSFont) -> CGSize {
         (text as NSString).size(withAttributes:[.font:font])
     }
@@ -23,14 +28,18 @@ struct TaskbarControlGeometry: Equatable {
     static func countWidth(_ count: Int, fontScale: CGFloat = 1) -> CGFloat {
         max(16,ceil(textSize(String(count),font:.monospacedDigitSystemFont(ofSize:11*fontScale,weight:.semibold)).width)+6)
     }
-    static func notificationWidth(_ text: String, fontScale: CGFloat = 1) -> CGFloat {
-        max(16,ceil(textSize(text,font:.monospacedDigitSystemFont(ofSize:11*fontScale,weight:.semibold)).width)+8)
+    static func notificationWidth(_ text: String) -> CGFloat {
+        guard text.count > 1 else { return notificationBadgeLogicalHeight }
+        let fontSize = notificationFontSize(forBadgeHeight: notificationBadgeLogicalHeight)
+        return max(notificationBadgeLogicalHeight, ceil(textSize(text, font: .monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)).width) + 8)
     }
     init(size: CGSize, style: TaskbarStyle, text: String, count: Int, notificationBadge: String? = nil, compact: Bool, launcher: Bool, roundedSquare: Bool) {
         self.size = size
         let scale = style.size.scale, h = size.height
+        let hBadge = NotificationBadgeStyle.roundedHalfPoint(Self.notificationBadgeLogicalHeight * scale)
         titleFont = 12*style.size.textCompensation*scale
         badgeFont = 11*style.size.textCompensation*scale
+        notificationBadgeFont = Self.notificationFontSize(forBadgeHeight: hBadge)
         edgeIcon = style.edgeToEdgeAppIcons && !text.isEmpty && !launcher
         square = style.layout.isFloating
         let showsTitle = !compact && !text.isEmpty
@@ -42,12 +51,18 @@ struct TaskbarControlGeometry: Equatable {
         let badgeReserve = badgeSize > 0 ? badgeSize+4*scale : 0
         var rightEdge = farRight
         if let notif = notificationBadge, !notif.isEmpty {
-            let naturalNotifWidth = Self.notificationWidth(notif,fontScale:style.size.textCompensation)*scale
+            let naturalNotifWidth: CGFloat
+            if notif.count <= 1 {
+                naturalNotifWidth = hBadge
+            } else {
+                let measured = ceil(Self.textSize(notif, font: .monospacedDigitSystemFont(ofSize: notificationBadgeFont, weight: .medium)).width) + 8 * scale
+                naturalNotifWidth = NotificationBadgeStyle.roundedHalfPoint(max(hBadge, measured))
+            }
             let availableNotifWidth = farRight-minTrailingX-badgeReserve
             if availableNotifWidth >= 14*scale {
-                let w = min(naturalNotifWidth,availableNotifWidth)
-                let hBadge = 16*scale
-                self.notificationBadge = CGRect(x:farRight-w,y:(h-hBadge)/2,width:w,height:hBadge)
+                let w = NotificationBadgeStyle.roundedHalfPoint(min(naturalNotifWidth, availableNotifWidth))
+                let badgeY = NotificationBadgeStyle.roundedHalfPoint((h - hBadge) / 2)
+                self.notificationBadge = CGRect(x:farRight-w,y:badgeY,width:w,height:hBadge)
                 rightEdge = self.notificationBadge.minX-4*scale
             } else {
                 self.notificationBadge = .zero
@@ -191,12 +206,21 @@ struct TaskbarControlShape: Shape {
                     .position(x:geometry.badge.midX,y:geometry.badge.midY)
             }
             if let notif = value.notificationBadge, !notif.isEmpty, !geometry.notificationBadge.isEmpty {
-                Text(notif).font(.system(size:geometry.badgeFont,weight:.semibold)).monospacedDigit()
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .frame(width:geometry.notificationBadge.width,height:geometry.notificationBadge.height)
-                    .background(Capsule().fill(Color(nsColor:.systemRed)))
-                    .position(x:geometry.notificationBadge.midX,y:geometry.notificationBadge.midY)
+                ZStack {
+                    Capsule()
+                        .fill(NotificationBadgeStyle.fill(dark: value.style.dark))
+                        .shadow(color: NotificationBadgeStyle.inlineShadowColor, radius: NotificationBadgeStyle.inlineShadowRadius, y: NotificationBadgeStyle.inlineShadowY)
+                    Text(notif)
+                        .font(.system(size: geometry.notificationBadgeFont, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, notif.count > 1 ? 3 : 0)
+                        .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: geometry.notificationBadgeFont))
+                }
+                .frame(width: geometry.notificationBadge.width, height: geometry.notificationBadge.height)
+                .position(x: geometry.notificationBadge.midX, y: geometry.notificationBadge.midY)
             }
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .allowedDynamicRange(.standard).environment(\.controlActiveState,.active)

@@ -36,7 +36,7 @@ extension TaskButton {
         let height = style.metrics.controlHeight/style.size.scale
         let icon = style.edgeToEdgeAppIcons ? height : height*0.9
         let countWidth = count > 1 ? TaskbarControlGeometry.countWidth(count,fontScale:style.size.textCompensation) : 0
-        let notifWidth = (notificationBadge?.isEmpty == false) ? TaskbarControlGeometry.notificationWidth(notificationBadge!,fontScale:style.size.textCompensation) : 0
+        let notifWidth = (notificationBadge?.isEmpty == false) ? TaskbarControlGeometry.notificationWidth(notificationBadge!) : 0
         let trailingWidth: CGFloat
         if countWidth > 0 && notifWidth > 0 { trailingWidth = 18+countWidth+4+notifWidth }
         else if countWidth > 0 { trailingWidth = 18+countWidth }
@@ -66,7 +66,7 @@ extension TaskbarController {
             let base = itemWidths.width(identity:window.token,title:title,
                 measured:TaskButton.naturalCapsuleWidth(title,style:settings.style),stable:configuration.stable,now:now)
             if let badge = activeBadges[window.bundleID], !badge.isEmpty {
-                let badgeDelta = TaskbarControlGeometry.notificationWidth(badge,fontScale:settings.style.size.textCompensation)+8
+                let badgeDelta = TaskbarControlGeometry.notificationWidth(badge)+8
                 widths[window.token] = title.isEmpty
                     ? max(base,TaskButton.naturalCapsuleWidth("",notificationBadge:badge,style:settings.style))
                     : base+badgeDelta

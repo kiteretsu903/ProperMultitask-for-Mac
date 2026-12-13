@@ -282,17 +282,26 @@ struct ShelfBadgePaths {
 
 @MainActor private struct ShelfNotificationBadgeView: View {
     let text: String
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        Text(text)
-            .font(.system(size:12,weight:.semibold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .padding(.horizontal,text.count > 1 ? 6 : 0)
-            .frame(minWidth:20).frame(height:20)
-            .background(Capsule().fill(Color(nsColor:.systemRed)))
-            .shadow(color:.black.opacity(0.24),radius:2,y:1)
-            .accessibilityHidden(true)
+        let dark = colorScheme == .dark
+        let fontSize: CGFloat = 11
+        ZStack {
+            Capsule()
+                .fill(NotificationBadgeStyle.fill(dark: dark))
+                .shadow(color: NotificationBadgeStyle.cornerShadowColor, radius: NotificationBadgeStyle.cornerShadowRadius, y: NotificationBadgeStyle.cornerShadowY)
+            Text(text)
+                .font(.system(size: fontSize, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, text.count > 1 ? 6 : 0)
+                .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize))
+        }
+        .frame(minWidth: 20, maxHeight: 20)
+        .frame(height: 20)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityHidden(true)
     }
 }
 

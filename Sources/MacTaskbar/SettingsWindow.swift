@@ -53,24 +53,45 @@ enum SettingsPage: String, CaseIterable {
     init(controller: TaskbarController) {
         self.controller = controller
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
+        let defaultSize = NSSize(width: 820, height: 640)
+        let minContentSize = NSSize(width: 720, height: 520)
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
+            contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         super.init()
         model.owner = self
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+        let initialSize: NSSize = if let visible {
+            NSSize(
+                width: min(defaultSize.width, max(minContentSize.width, visible.width - 24)),
+                height: min(defaultSize.height, max(minContentSize.height, visible.height - 24))
+            )
+        } else {
+            defaultSize
+        }
         let host = NSHostingController(rootView: SettingsRootView(model: model, navigation: navigation))
         host.sizingOptions = []
+        host.preferredContentSize = initialSize
         window.contentViewController = host
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.contentMinSize = NSSize(width: 680, height: 480)
+        window.contentMinSize = minContentSize
         window.title = navigation.page.title
+        window.setContentSize(initialSize)
         window.center()
+        window.setFrameAutosaveName("MacTaskbarSettingsWindow")
+        let restored = window.contentRect(forFrameRect: window.frame).size
+        if restored.width < minContentSize.width || restored.height < minContentSize.height {
+            window.setContentSize(NSSize(
+                width: max(minContentSize.width, restored.width),
+                height: max(minContentSize.height, restored.height)
+            ))
+        }
         navigation.changed = { [weak self] in
             guard let self else { return }
             if self.window.firstResponder is ShelfShortcutRecordingControl { self.window.makeFirstResponder(nil) }

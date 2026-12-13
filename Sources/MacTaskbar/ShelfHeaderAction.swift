@@ -132,15 +132,24 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         }
         .overlay(alignment:.topTrailing) {
             if value.badgeCount > 0 {
-                Text("\(value.badgeCount)")
-                    .font(.system(size:10,weight:.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal,value.badgeCount > 9 ? 4 : 0)
-                    .frame(minWidth:16,minHeight:16)
-                    .background(Capsule().fill(Color(nsColor:.systemRed)))
-                    .offset(x:3,y:-3)
-                    .allowsHitTesting(false)
+                let badgeText = "\(value.badgeCount)"
+                let fontSize: CGFloat = 10
+                ZStack {
+                    Capsule()
+                        .fill(NotificationBadgeStyle.fill(dark: dark))
+                        .shadow(color: NotificationBadgeStyle.cornerShadowColor, radius: NotificationBadgeStyle.cornerShadowRadius, y: NotificationBadgeStyle.cornerShadowY)
+                    Text(badgeText)
+                        .font(.system(size: fontSize, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, value.badgeCount > 9 ? 4 : 0)
+                        .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize))
+                }
+                .frame(minWidth: 16, minHeight: 16)
+                .frame(height: 16)
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: 3, y: -3)
+                .allowsHitTesting(false)
             }
         }
         .help(value.help).accessibilityIdentifier(state.identifier).accessibilityLabel(value.label)
