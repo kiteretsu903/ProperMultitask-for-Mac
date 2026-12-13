@@ -4,12 +4,13 @@ import Foundation
 struct ShelfHeaderGeometry {
     let search: CGRect
     let settings: CGRect
+    let alertBell: CGRect
     let modes: CGRect
     let density: CGRect
     let categories: CGRect
     let alphabet: CGRect
 
-    init(width: CGFloat, contentInset: CGFloat, glass: Bool, searching: Bool) {
+    init(width: CGFloat, contentInset: CGFloat, glass: Bool, searching: Bool, alertBellVisible: Bool = false) {
         let y: CGFloat = 28, height: CGFloat = 36
         let right = width-contentInset
         let minModeWidth: CGFloat = glass ? 236 : 210
@@ -22,9 +23,11 @@ struct ShelfHeaderGeometry {
         alphabet = CGRect(x:modes.minX-66,y:auxiliaryY,width:54,height:auxiliarySize)
         // Reserve auxiliary space even when its controls are hidden.
         let controlsLeft = min(alphabet.minX,categories.minX)
-        let searchWidth = searching ? max(80,right-contentInset-auxiliarySize-10) : min(320,max(80,controlsLeft-contentInset-auxiliarySize-22))
+        let bellReserve: CGFloat = alertBellVisible ? auxiliarySize + 8 : 0
+        let searchWidth = searching ? max(80,right-contentInset-auxiliarySize-10) : min(320,max(80,controlsLeft-contentInset-auxiliarySize-22-bellReserve))
         search = CGRect(x:contentInset,y:y,width:searchWidth,height:height)
         settings = CGRect(x:search.maxX+10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
+        alertBell = CGRect(x:settings.maxX+8,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
     }
 
     static let modeSegmentSpacing: CGFloat = 4

@@ -409,7 +409,7 @@ struct ShelfCategoryManagerData {
                 if settings.shelfGestureEnabled {
                     note(model.controller.globalGesture.systemSettings.summary)
                     HStack {
-                        Button("Open Trackpad Settings") { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Trackpad-Settings.extension")!) }.accessibilityIdentifier("shelf-gesture-system-settings")
+                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }.accessibilityIdentifier("shelf-gesture-system-settings")
                         Button("Check System Gestures") { model.controller.globalGesture.refreshSystemSettings(); model.refresh() }.accessibilityIdentifier("shelf-gesture-check-system")
                     }
                 }

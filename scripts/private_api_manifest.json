@@ -275,7 +275,7 @@
     {
       "symbol": "x-apple.systempreferences:com.apple.Trackpad-Settings.extension",
       "kind": "settings-url",
-      "owner": ["Sources/MacTaskbar/SettingsPanel.swift"],
+      "owner": ["Sources/MacTaskbar/SettingsWindow.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
     },

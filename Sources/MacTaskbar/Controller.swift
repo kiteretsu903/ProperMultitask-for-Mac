@@ -78,6 +78,7 @@ import TaskbarCore
     private(set) var lastSpaceTransition: [String: Any] = [:]
     var notice = ""
     var settingsWindow: SettingsWindow?
+    private var lastAccessibilityGranted = AXIsProcessTrusted()
     var scanInFlight = false
     var refreshSchedule = RefreshSchedule()
     private(set) var inventoryRevision: UInt64 = 0
@@ -161,6 +162,11 @@ import TaskbarCore
         shelf.isPinnedToTaskbar = { [weak self] id in self?.settings.pinnedTaskbarApps.contains(id) ?? false }
         shelf.onTogglePinToTaskbar = { [weak self] id in self?.togglePinApp(id) }
         shelf.onVisibilityUpdated = { [weak self] ids, hidden in self?.syncUnifiedExclusionsFromShelf(ids,hidden:hidden) }
+        shelf.onAlertAction = { [weak self] id in self?.performSetupAlertAction(id) }
+        shelf.onIgnoreAlert = { [weak self] id in self?.ignoreSetupAlert(id) }
+        shelf.onIgnoreAllAlerts = { [weak self] in self?.ignoreAllSetupAlerts() }
+        shelf.onOpenSetupSettings = { [weak self] in self?.showSettings(page:.general) }
+        shelf.onRefreshSetupAlerts = { [weak self] in self?.refreshSetupAlerts() }
         shelf.requestBadgeRefresh = { [weak self] in self?.badgeReader.refresh() }
         badgeReader.changed = { [weak self] in
             guard let self else { return }
@@ -202,7 +208,7 @@ import TaskbarCore
             if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
             else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
             self.rectangle.refresh(self)
-            self.settingsWindow?.updateStatus()
+            self.refreshSetupAlerts()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
             self.scheduleRefresh()
             for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
@@ -220,7 +226,7 @@ import TaskbarCore
             } else { self.preview.hide() }
             self.render(); self.writeStatus()
         }
-        loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
+        loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
         rebuildPanels()
         shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
@@ -235,10 +241,11 @@ import TaskbarCore
         if shelf.gestureDiagnosticsEnabled {
             globalGesture.diagnostic = { [weak self] name, details in self?.shelf.recordGestureDiagnostic(name,details:details) }
         }
-        globalGesture.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
+        globalGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
-        globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
+        globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         configureOpeningShortcut()
+        refreshSetupAlerts()
         let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
             MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
@@ -268,7 +275,9 @@ import TaskbarCore
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.settingsWindow?.updateStatus()
+                self.globalGesture.refreshSystemSettings()
+                self.loginLaunch.refresh()
+                self.refreshSetupAlerts()
                 if self.settings.taskbarNotificationBadges || self.settings.shelfNotificationBadges {
                     self.badgeReader.refresh()
                 }
@@ -471,13 +480,18 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
+                let axTrusted = AXIsProcessTrusted()
+                if axTrusted != self.lastAccessibilityGranted {
+                    self.lastAccessibilityGranted = axTrusted
+                    self.refreshSetupAlerts()
+                }
                 if self.settings.shelfShortcutEnabled && self.settings.shelfShortcutMode == .doubleTapRightCommand &&
                     !self.globalShortcut.registered && self.globalShortcut.awaitingPermission &&
                     !self.openingInputsStopped && !self.openingInputSuspended &&
-                    !self.shortcutRecording && AXIsProcessTrusted() {
+                    !self.shortcutRecording && axTrusted {
                     self.configureOpeningShortcut()
                 }
-                guard !self.shelf.presentationAnimating, AXIsProcessTrusted() else { return }
+                guard !self.shelf.presentationAnimating, axTrusted else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
                 self.service.checkValidity(Array(Set(visible.map(\.identity))))
@@ -1918,6 +1932,12 @@ import TaskbarCore
         menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
         }
+        let alerts = setupHealthSummary.visible
+        if !alerts.isEmpty {
+            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+                self?.showSettings(page: .general)
+            }
+        }
         menu.divider()
         menu.command("Settings…") { [weak self] in self?.showSettings() }
         menu.divider()
@@ -1933,6 +1953,12 @@ import TaskbarCore
         }
         menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
+        }
+        let alerts = setupHealthSummary.visible
+        if !alerts.isEmpty {
+            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+                self?.showSettings(page: .general)
+            }
         }
         menu.divider()
         menu.command("Taskbar Settings…") { [weak self] in self?.showSettings(page: .taskbar) }
@@ -1954,6 +1980,12 @@ import TaskbarCore
         }
         menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
+        }
+        let alerts = setupHealthSummary.visible
+        if !alerts.isEmpty {
+            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+                self?.showSettings(page: .general)
+            }
         }
         menu.divider()
         menu.command("App Panel Settings…") { [weak self] in self?.showSettings(page: .launchpad) }
@@ -2043,6 +2075,75 @@ import TaskbarCore
             self?.quitApplication(pid: first.identity.pid)
         }
         return menu
+    }
+    var setupHealthSummary: SetupAlertSummary {
+        let shortcutNeedsRecovery = globalShortcut.restorationRequired ||
+            (settings.shelfShortcutEnabled && !globalShortcut.registered && globalShortcut.status != "Paused")
+        let gestureNeedsRecovery = settings.shelfGestureEnabled && !globalGesture.registered &&
+            globalGesture.deviceCount > 0 && !openingInputsStopped && !openingInputSuspended &&
+            !shortcutRecording && globalGesture.status != "Paused"
+        return SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: AXIsProcessTrusted(),
+            previewsEnabled: settings.previews,
+            screenRecordingGranted: snapshots.permitted,
+            gestureEnabled: settings.shelfGestureEnabled,
+            gestureConflict: globalGesture.systemSettings.openingConflict,
+            loginAtLoginEnabled: loginLaunch.enabled,
+            loginNeedsApproval: loginLaunch.needsApproval,
+            shortcutNeedsRecovery: shortcutNeedsRecovery,
+            gestureNeedsRecovery: gestureNeedsRecovery,
+            dismissed: settings.dismissedSetupAlerts
+        ))
+    }
+    func setupAlertItems() -> [SetupAlertItem] {
+        SetupAlertItem.build(from:setupHealthSummary.visible,systemOpeningName:globalGesture.systemSettings.openingName)
+    }
+    func refreshSetupAlerts() {
+        shelf.setSetupAlerts(setupAlertItems())
+        settingsWindow?.updateStatus()
+    }
+    func ignoreSetupAlert(_ id: SetupAlertID) {
+        var dismissed = settings.dismissedSetupAlerts
+        dismissed.insert(id.rawValue)
+        settings.dismissedSetupAlerts = dismissed
+    }
+    func ignoreAllSetupAlerts() {
+        var dismissed = settings.dismissedSetupAlerts
+        for id in setupHealthSummary.visible { dismissed.insert(id.rawValue) }
+        settings.dismissedSetupAlerts = dismissed
+    }
+    func restoreIgnoredSetupAlerts() {
+        settings.dismissedSetupAlerts = []
+    }
+    func performSetupAlertAction(_ id: SetupAlertID) {
+        switch id {
+        case .accessibility:
+            shelf.dismiss(.settings)
+            SettingsWindow.openAX()
+        case .screenRecording:
+            shelf.dismiss(.settings)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.snapshots.requestPermission()
+                SettingsWindow.openScreenCaptureSettings()
+                self.refreshSetupAlerts()
+            }
+        case .trackpadGestureConflict:
+            shelf.dismiss(.settings)
+            SettingsWindow.openTrackpadSettings()
+        case .loginItemsApproval:
+            shelf.dismiss(.settings)
+            loginLaunch.openSettings()
+        case .inputRecovery:
+            let retriedShortcut = canRetryOpeningShortcut
+            let retriedGesture = settings.shelfGestureEnabled && !globalGesture.registered && canRetryOpeningGesture
+            if retriedShortcut { retryOpeningShortcut() }
+            if retriedGesture { retryOpeningGesture() }
+            refreshSetupAlerts()
+            if !retriedShortcut && !retriedGesture {
+                showSettings(page: .launchpad)
+            }
+        }
     }
     func showSettings(page: SettingsPage? = nil) {
         cancelPreviewHover(); preview.hide(animated:false)

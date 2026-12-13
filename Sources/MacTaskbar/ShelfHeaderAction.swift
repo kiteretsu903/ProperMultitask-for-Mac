@@ -12,6 +12,7 @@ enum ShelfHeaderActionContent: Equatable { case symbol(String), text(String) }
         var calibrated = false
         var size = CGSize.zero
         var menuRevision: UInt64 = 0
+        var badgeCount: Int = 0
     }
     let identifier: String
     @Published private(set) var presentation: Presentation
@@ -129,6 +130,19 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                     .padding(3).allowsHitTesting(false)
             }
         }
+        .overlay(alignment:.topTrailing) {
+            if value.badgeCount > 0 {
+                Text("\(value.badgeCount)")
+                    .font(.system(size:10,weight:.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal,value.badgeCount > 9 ? 4 : 0)
+                    .frame(minWidth:16,minHeight:16)
+                    .background(Capsule().fill(Color(nsColor:.systemRed)))
+                    .offset(x:3,y:-3)
+                    .allowsHitTesting(false)
+            }
+        }
         .help(value.help).accessibilityIdentifier(state.identifier).accessibilityLabel(value.label)
     }
 }
@@ -192,6 +206,11 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         state.menu = menu
         var value = state.presentation; value.content = content; value.label = label; value.help = help
         if menu != nil || hadMenu { value.menuRevision &+= 1 }
+        state.update(value)
+    }
+    func setBadgeCount(_ count: Int) {
+        var value = state.presentation
+        value.badgeCount = max(0,count)
         state.update(value)
     }
     func activate() { guard enabled else { return }; action?() }

@@ -22,6 +22,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var isPinnedToTaskbar: ((String) -> Bool)?
     var onTogglePinToTaskbar: ((String) -> Void)?
     var onVisibilityUpdated: (([String], Bool) -> Void)?
+    var onAlertAction: ((SetupAlertID) -> Void)?
+    var onIgnoreAlert: ((SetupAlertID) -> Void)?
+    var onIgnoreAllAlerts: (() -> Void)?
+    var onOpenSetupSettings: (() -> Void)?
+    var onRefreshSetupAlerts: (() -> Void)?
+    private let alertPopover = ShelfAlertPopover()
+    private var setupAlerts: [SetupAlertItem] = []
     private(set) var notificationBadgesEnabled = true
     private(set) var notificationBadges: [String:String] = [:]
     private(set) var intent = ShelfIntent()
@@ -232,6 +239,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else { finishClose(epoch:intent.presentationEpoch) }
         }
         canvas?.style(currentStyle,appearance: shelfAppearance,calibratedControls:animation.usesGenie); genieSurface?.refreshBackdrop()
+        if alertPopover.isShown {
+            alertPopover.update(alerts:setupAlerts,usesLiquidGlass:canvas?.usesLiquidGlass ?? false,appearance:canvas?.effectiveAppearance)
+        }
         if gestureWarmupEnabled { prepareGesturePresentation() }
     }
     private var gestureToken: UInt64?
@@ -1243,6 +1253,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.removeApp = { [weak self] in self?.confirmRemoval($0) }
         c.activate = { [weak self] in self?.activate($0) }
         c.openSettings = { [weak self] in self?.onSettings?() }
+        c.onAlertBell = { [weak self] in self?.toggleAlertPopover() }
+        c.setSetupAlertCount(setupAlerts.count)
         c.activateFocused = { [weak self] in self?.activateFocused() }
         c.queryChanged = { [weak self] in self?.query($0) }
         c.navigate = { [weak self] in self?.navigate($0) }
@@ -1359,6 +1371,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         suppressingPromptDrain = true
         activeDialogController?.cancel()
         suppressingPromptDrain = false
+        alertPopover.dismiss()
         canvas?.cancelRename(); renameID = nil
         intent.dismiss(immediate: immediate)
         onVisibilityChange?(intent.wantsVisible)
@@ -1700,6 +1713,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 guard let self else { return false }
                 if self.handleCoveredOpener(event) { return true }
                 if event.window === self.panel {
+                    if self.alertPopover.isShown {
+                        if let canvas = self.canvas {
+                            let localPoint = canvas.convert(event.locationInWindow,from:nil)
+                            if !canvas.alertBellButton.frame.contains(localPoint) {
+                                self.alertPopover.dismiss()
+                                return true
+                            }
+                        } else {
+                            self.alertPopover.dismiss()
+                        }
+                    }
                     let point = self.panel?.convertPoint(toScreen:event.locationInWindow) ?? NSEvent.mouseLocation
                     if !self.visibleInteractionFrame.contains(point) { self.outsideClick(event,source:"shadow-padding") }
                     return false
@@ -1736,6 +1760,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         refreshTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode: .common)
         scheduleBadgeTimerIfNeeded()
         if notificationBadgesEnabled { requestBadgeRefresh?() }
+        onRefreshSetupAlerts?()
         if metrics.enabled {
             let timer = Timer(timeInterval: 1,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.flushDiagnostics() } }
             diagnosticsTimer = timer; RunLoop.main.add(timer,forMode: .common)
@@ -1793,6 +1818,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         suppressingPromptDrain = true
         activeDialogController?.cancel()
         suppressingPromptDrain = false
+        alertPopover.dismiss()
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         refreshTimer?.invalidate(); refreshTimer = nil; badgeTimer?.invalidate(); badgeTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
@@ -1931,6 +1957,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.navigate(to: page,pages: canvas.pages,visual: Double(page)); intent.settle(epoch: intent.navigationEpoch); syncNavigation()
     }
     private func query(_ text: String) {
+        if !text.isEmpty || canvas?.search.text.isEmpty == false { alertPopover.dismiss() }
         if canvas?.verticalList == true, intent.query.isEmpty { listScroll = canvas?.listScrollY ?? 0 }
         alphabetPresented = false
         queryWork?.cancel()
@@ -2323,6 +2350,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let tree = browsing(mode:browsePreferences.mode)
         if tree.folders[id] != nil {
+            alertPopover.dismiss()
             // Expanded-folder menus may ask to open their own folder before
             // renaming. Keep its original Home bookmark and current page.
             guard intent.folder != id else { return }
@@ -2357,6 +2385,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
 
     private func escape() {
         guard canvas?.composing != true else { return }
+        if alertPopover.isShown { alertPopover.dismiss(); return }
         if canvas?.browseTransition.previewing == true { cancelBrowseGesture(); return }
         if dragID != nil { cancelDrag(restore: true); return }
         if canvas?.editingApps == true { canvas?.setEditingApps(false); intent.armed = nil; return }
@@ -2817,6 +2846,27 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         return menu
+    }
+    func setSetupAlerts(_ alerts: [SetupAlertItem]) {
+        setupAlerts = alerts
+        canvas?.setSetupAlertCount(alerts.count)
+        if alertPopover.isShown {
+            alertPopover.update(alerts:alerts,usesLiquidGlass:canvas?.usesLiquidGlass ?? false,appearance:canvas?.effectiveAppearance)
+        }
+    }
+    private func toggleAlertPopover() {
+        if alertPopover.isShown {
+            alertPopover.dismiss()
+            return
+        }
+        guard let panel, let canvas, !setupAlerts.isEmpty else { return }
+        alertPopover.onAction = { [weak self] id in self?.onAlertAction?(id) }
+        alertPopover.onIgnore = { [weak self] id in self?.onIgnoreAlert?(id) }
+        alertPopover.onIgnoreAll = { [weak self] in self?.onIgnoreAllAlerts?() }
+        alertPopover.onOpenSettings = { [weak self] in self?.onOpenSetupSettings?() }
+        let anchorInPanel = canvas.alertBellButton.convert(canvas.alertBellButton.bounds,to:nil)
+        let anchorScreen = panel.convertToScreen(anchorInPanel)
+        alertPopover.show(anchoredTo:anchorScreen,in:panel,alerts:setupAlerts,usesLiquidGlass:canvas.usesLiquidGlass,appearance:canvas.effectiveAppearance)
     }
     var persistenceState: (loaded: Bool, layout: ShelfArrangement, accepted: UInt64, durable: UInt64, error: String?) {
         (loaded,layout,sequence,durable,saveError)
