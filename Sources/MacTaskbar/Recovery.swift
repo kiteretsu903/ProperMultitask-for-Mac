@@ -154,6 +154,14 @@ final class Settings {
         get { defaults.object(forKey: "showMergedAppName") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "showMergedAppName"); changed?() }
     }
+    var shelfNotificationBadges: Bool {
+        get { defaults.object(forKey: "shelfNotificationBadges") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "shelfNotificationBadges"); changed?() }
+    }
+    var taskbarNotificationBadges: Bool {
+        get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }
+    }
     var dark: Bool {
         theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }

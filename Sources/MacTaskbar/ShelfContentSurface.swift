@@ -280,6 +280,22 @@ struct ShelfBadgePaths {
     }
 }
 
+@MainActor private struct ShelfNotificationBadgeView: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size:12,weight:.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal,text.count > 1 ? 6 : 0)
+            .frame(minWidth:20).frame(height:20)
+            .background(Capsule().fill(Color(nsColor:.systemRed)))
+            .shadow(color:.black.opacity(0.24),radius:2,y:1)
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor private struct ShelfSceneTile: View {
     @ObservedObject var state: ShelfTileFaceState
     @ObservedObject var motion: ShelfTileMotionState
@@ -293,9 +309,25 @@ struct ShelfBadgePaths {
                     content:ZStack(alignment:.topLeading) {
                         if motion.artworkVisible(at:time) { ShelfTileShadowContent(face:face) }
                         ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time))
+                        if let badge = face.item.notificationBadge, !badge.isEmpty,
+                           !motion.value.editing, motion.artworkVisible(at:time),
+                           face.item.presentation == .grid {
+                            ShelfNotificationBadgeView(text:badge)
+                                .position(x:min(face.size.width-10,art.maxX-4),y:max(10,art.minY+4))
+                        }
                     }.frame(width:face.size.width,height:face.size.height,alignment:.topLeading))
                     .opacity(motion.value.artworkHidden ? 0 : 1)
                 ShelfTileLabelContent(face:face)
+                if let badge = face.item.notificationBadge, !badge.isEmpty,
+                   !motion.value.editing, motion.artworkVisible(at:time),
+                   face.item.presentation == .list {
+                    HStack {
+                        Spacer(minLength:0)
+                        ShelfNotificationBadgeView(text:badge)
+                    }
+                    .padding(.trailing,14)
+                    .frame(width:face.size.width,height:face.size.height)
+                }
             }
             .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
             .offset(motion.offset(at:time)).opacity(motion.opacity(at:time))

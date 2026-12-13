@@ -18,6 +18,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var onSettings: (() -> Void)?
     var onManageCategories: ((String?) -> Void)?
     var onCategoriesChanged: (() -> Void)?
+    var requestBadgeRefresh: (() -> Void)?
+    private(set) var notificationBadgesEnabled = true
+    private(set) var notificationBadges: [String:String] = [:]
     private(set) var intent = ShelfIntent()
     private(set) var panel: ShelfPanel?
     private(set) var canvas: ShelfCanvas?
@@ -85,6 +88,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var queryWork: DispatchWorkItem?
     private var rescanWork: DispatchWorkItem?
     private var refreshTimer: Timer?
+    private var badgeTimer: Timer?
     private var diagnosticsTimer: Timer?
     private var tokens: [(NotificationCenter,NSObjectProtocol)] = []
     private var localMonitor: Any?
@@ -1726,6 +1730,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let timer = Timer(timeInterval: 4,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.requestScan() } }
         refreshTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode: .common)
+        scheduleBadgeTimerIfNeeded()
+        if notificationBadgesEnabled { requestBadgeRefresh?() }
         if metrics.enabled {
             let timer = Timer(timeInterval: 1,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.flushDiagnostics() } }
             diagnosticsTimer = timer; RunLoop.main.add(timer,forMode: .common)
@@ -1785,7 +1791,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         suppressingPromptDrain = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
-        refreshTimer?.invalidate(); refreshTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
+        refreshTimer?.invalidate(); refreshTimer = nil; badgeTimer?.invalidate(); badgeTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
         cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
     }
@@ -1810,10 +1816,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let tree = browsing(mode:browsePreferences.mode)
         if let folder = intent.folder, tree.folders[folder] == nil ||
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
+        let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
-                                                   sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented)
+                                                   sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented,
+                                                   badges:activeBadges)
         intent.focus = contentProjection.selection
         canvas.rootPositions = contentProjection.positions
         artworkUsers.removeAll(keepingCapacity: true)
@@ -1974,9 +1982,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return cached
         }
         let tree = browsing(mode:mode)
+        let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
-            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false)
+            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false,badges:activeBadges)
         for index in projection.items.indices {
             projection.items[index].artwork = projection.artworkIDs[index].map { id in
                 apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
@@ -2800,9 +2809,37 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
+        artwork.stop(); badgeTimer?.invalidate(); badgeTimer = nil; await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
+    }
+    func configureNotificationBadges(enabled: Bool, badges: [String:String]) {
+        let changed = notificationBadgesEnabled != enabled || notificationBadges != badges
+        notificationBadgesEnabled = enabled
+        notificationBadges = badges
+        if intent.wantsVisible { scheduleBadgeTimerIfNeeded() }
+        if enabled && intent.wantsVisible { requestBadgeRefresh?() }
+        guard changed else { return }
+        invalidateBrowseSceneCache()
+        if occupied { project() }
+    }
+    func updateNotificationBadges(_ badges: [String:String]) {
+        guard notificationBadges != badges else { return }
+        notificationBadges = badges
+        guard notificationBadgesEnabled else { return }
+        invalidateBrowseSceneCache()
+        if occupied { project() }
+    }
+    private func scheduleBadgeTimerIfNeeded() {
+        badgeTimer?.invalidate(); badgeTimer = nil
+        guard intent.wantsVisible, notificationBadgesEnabled else { return }
+        let timer = Timer(timeInterval:2,repeats:true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.intent.wantsVisible, self.notificationBadgesEnabled else { return }
+                self.requestBadgeRefresh?()
+            }
+        }
+        badgeTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode:.common)
     }
     var gestureDiagnosticsEnabled: Bool { metrics.enabled || callbackTrace.enabled }
     func recordGestureDiagnostic(_ name: String, details: @autoclosure () -> [String:Any]) { recordEvent(name,details:details()) }

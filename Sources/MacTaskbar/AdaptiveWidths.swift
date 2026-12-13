@@ -21,30 +21,41 @@ struct TaskbarWidthConfiguration: Equatable {
     let groupByApp: Bool
     let mergeMode: AppMergeMode
     let showAppNames: Bool
-    init(_ s: Settings) {
+    let showNotificationBadges: Bool
+    let badges: [String:String]
+    init(_ s: Settings, badges: [String:String] = [:]) {
         mode = s.itemWidthMode; stable = s.keepItemWidthsStable; maximum = s.buttonWidth
         size = s.barSize; edgeIcons = s.edgeToEdgeAppIcons
         groupByApp = s.groupItemsByApp; mergeMode = s.mergeMode; showAppNames = s.showMergedAppName
+        showNotificationBadges = s.taskbarNotificationBadges
+        self.badges = s.taskbarNotificationBadges ? badges : [:]
     }
 }
 
 extension TaskButton {
     /// Match the SwiftUI control's measured title, icon inset and count allocation.
-    static func naturalCapsuleWidth(_ text: String, count: Int = 1, style: TaskbarStyle) -> CGFloat {
+    static func naturalCapsuleWidth(_ text: String, count: Int = 1, notificationBadge: String? = nil, style: TaskbarStyle) -> CGFloat {
         let height = style.metrics.controlHeight/style.size.scale
         let icon = style.edgeToEdgeAppIcons ? height : height*0.9
         let countWidth = count > 1 ? TaskbarControlGeometry.countWidth(count,fontScale:style.size.textCompensation) : 0
+        let notifWidth = (notificationBadge?.isEmpty == false) ? TaskbarControlGeometry.notificationWidth(notificationBadge!,fontScale:style.size.textCompensation) : 0
+        let trailingWidth: CGFloat
+        if countWidth > 0 && notifWidth > 0 { trailingWidth = 18+countWidth+4+notifWidth }
+        else if countWidth > 0 { trailingWidth = 18+countWidth }
+        else if notifWidth > 0 { trailingWidth = 18+notifWidth }
+        else { trailingWidth = 10 }
         // Even a filled, compact singleton needs visible material beside the
         // artwork so its selected tint remains readable.
-        if text.isEmpty { return max(height,icon+(count > 1 ? 18+countWidth : 10)) }
+        if text.isEmpty { return max(height,icon+trailingWidth) }
         let title = TaskbarControlGeometry.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation*style.size.scale,weight:.medium)).width
-        return ceil(title/style.size.scale+4)+icon+6+(count > 1 ? 18+countWidth : 10)
+        return ceil(title/style.size.scale+4)+icon+6+trailingWidth
     }
 }
 
 extension TaskbarController {
     func adaptiveWidths(for current: [TrackedWindow]) -> (windows: [String:CGFloat]?, groups: [String:CGFloat]) {
-        let configuration = TaskbarWidthConfiguration(settings)
+        let activeBadges = settings.taskbarNotificationBadges ? badgeReader.badges : [:]
+        let configuration = TaskbarWidthConfiguration(settings,badges:activeBadges)
         if widthConfiguration != configuration {
             widthConfiguration = configuration; itemWidths.reset(); widthUpdate?.cancel(); widthUpdate = nil
         }
@@ -54,11 +65,11 @@ extension TaskbarController {
         for window in current {
             let title = window.title.isEmpty ? window.appName : window.title
             widths[window.token] = itemWidths.width(identity:window.token,title:title,
-                measured:TaskButton.naturalCapsuleWidth(title,style:settings.style),stable:configuration.stable,now:now)
+                measured:TaskButton.naturalCapsuleWidth(title,notificationBadge:activeBadges[window.bundleID],style:settings.style),stable:configuration.stable,now:now)
         }
         let groups = Dictionary(grouping:current,by:\.bundleID).mapValues { members -> CGFloat in
             let title = configuration.showAppNames ? members[0].appName : ""
-            return TaskButton.naturalCapsuleWidth(title,count:members.count,style:settings.style)
+            return TaskButton.naturalCapsuleWidth(title,count:members.count,notificationBadge:activeBadges[members[0].bundleID],style:settings.style)
         }
         armWidthUpdate(configuration: configuration)
         return (widths,groups)

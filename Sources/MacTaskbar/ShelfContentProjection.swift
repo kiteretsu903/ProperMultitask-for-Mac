@@ -12,9 +12,11 @@ struct ShelfTileContent: Equatable {
     var previewIDs: [String] = []
     var presentation: ShelfTilePresentation = .grid
     var category = false
+    var notificationBadge: String? = nil
     static func == (a:Self,b:Self) -> Bool {
         a.id == b.id && a.name == b.name && a.detail == b.detail && a.folder == b.folder && a.available == b.available &&
         a.size == b.size && a.previewIDs == b.previewIDs && a.presentation == b.presentation && a.category == b.category &&
+        a.notificationBadge == b.notificationBadge &&
         a.artwork.count == b.artwork.count && zip(a.artwork,b.artwork).allSatisfy { $0 === $1 }
     }
     // Categories use the last full-size slot too, until there are more apps
@@ -46,7 +48,8 @@ struct ShelfContentProjection {
 
     init(tree: ShelfArrangement, applications: [String:ShelfApplication], visibleCatalogue: [ShelfApplication],
          parents: [String:String], mode: ShelfBrowseMode, folder: String?, query: String,
-         selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])], alphabet: Bool) {
+         selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])], alphabet: Bool,
+         badges: [String:String] = [:]) {
         scope = folder; title = folder.flatMap { tree.folders[$0]?.name } ?? ""
         self.query = query; self.mode = mode; self.alphabet = alphabet; positions = tree.positions ?? [:]
         let list = mode == .list && query.isEmpty
@@ -72,13 +75,14 @@ struct ShelfContentProjection {
             } else if let folder = tree.folders[id] {
                 let members = tree.visibleItems(in:id,hiding:hidden)
                 let previews = Array(members.prefix(folder.size == .small ? 9 : folder.size.previewCapacity+3))
+                let badge = AppBadgeAggregation.aggregate(members.compactMap { badges[$0] })
                 items.append(ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,
-                                              size:folder.size,previewIDs:previews,category:mode == .categories))
+                                              size:folder.size,previewIDs:previews,category:mode == .categories,notificationBadge:badge))
                 artworkIDs.append(previews)
             } else {
                 let app = applications[id], parent = parents[id].flatMap { tree.folders[$0]?.name }
                 items.append(ShelfTileContent(id:id,name:app?.name ?? id,detail:app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",
-                                              folder:false,available:app != nil,presentation:list ? .list : .grid))
+                                              folder:false,available:app != nil,presentation:list ? .list : .grid,notificationBadge:badges[id]))
                 artworkIDs.append([id])
             }
         }

@@ -50,6 +50,8 @@ import TaskbarCore
     }()
     let workArea = WorkAreaController()
     let fileDragProbe = TaskbarFileDragProbe()
+    let badgeReader = AppBadgeReader()
+    var badgeTimer: Timer?
     var displays: [DisplayState] = []
     var windows: [TrackedWindow] = []
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
@@ -154,6 +156,14 @@ import TaskbarCore
             self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
         }
         shelf.onCategoriesChanged = { [weak self] in self?.settingsWindow?.updateStatus() }
+        shelf.requestBadgeRefresh = { [weak self] in self?.badgeReader.refresh() }
+        badgeReader.changed = { [weak self] in
+            guard let self else { return }
+            self.shelf.updateNotificationBadges(self.badgeReader.badges)
+            if self.settings.taskbarNotificationBadges { self.render() }
+        }
+        shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
+        scheduleTaskbarBadgeTimerIfNeeded()
         shelf.onVisibilityChange = { [weak self] in self?.globalGesture.updateVisible($0) }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
@@ -181,6 +191,10 @@ import TaskbarCore
             self.appliedTheme = self.settings.theme
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
+            self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
+            self.scheduleTaskbarBadgeTimerIfNeeded()
+            if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
+            else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
             self.rectangle.refresh(self)
             self.settingsWindow?.updateStatus()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
@@ -244,6 +258,15 @@ import TaskbarCore
         }
         tokens.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.activeSpaceDidChange() }
+        })
+        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.settingsWindow?.updateStatus()
+                if self.settings.taskbarNotificationBadges || self.settings.shelfNotificationBadges {
+                    self.badgeReader.refresh()
+                }
+            }
         })
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -463,7 +486,7 @@ import TaskbarCore
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
-        timer?.invalidate(); validityTimer?.invalidate()
+        timer?.invalidate(); validityTimer?.invalidate(); badgeTimer?.invalidate(); badgeTimer = nil
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
         workArea.reset()
@@ -730,7 +753,20 @@ import TaskbarCore
             admissionFollowup = work
             DispatchQueue.main.asyncAfter(deadline: .now()+0.15,execute: work)
         }
+        if settings.taskbarNotificationBadges { badgeReader.refresh() }
         return true
+    }
+    private func scheduleTaskbarBadgeTimerIfNeeded() {
+        badgeTimer?.invalidate(); badgeTimer = nil
+        guard !inventoryStopped, settings.taskbarNotificationBadges else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.inventoryStopped, self.settings.taskbarNotificationBadges else { return }
+                self.badgeReader.refresh()
+            }
+        }
+        timer.tolerance = 0.5
+        badgeTimer = timer
     }
     func updateFullscreen(_ result: WindowScan) {
         let retainedSpaces = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0.spaces) })
@@ -1018,6 +1054,7 @@ import TaskbarCore
             let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
             b.icon = appIcons[TaskbarAppIdentity(window.identity)]
             b.text = merged ? window.appName : (window.title.isEmpty ? window.appName : window.title); b.count = members.count
+            b.notificationBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
             b.isMergedApp = merged
             b.compactContent = merged && !settings.showMergedAppName
             b.reorderItem = item

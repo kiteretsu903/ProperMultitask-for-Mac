@@ -78,6 +78,13 @@ final class ShelfTests: XCTestCase {
         XCTAssertNil(custom.placement)
         XCTAssertThrowsError(try custom.apply(.reorderGroups(["category:Alpha"]),installed:apps))
         XCTAssertThrowsError(try custom.apply(.reorderGroups(["category:Alpha","category:Alpha"]),installed:apps))
+
+        XCTAssertNil(AppBadgeAggregation.aggregate([]))
+        XCTAssertNil(AppBadgeAggregation.aggregate(["  ", ""]))
+        XCTAssertEqual(AppBadgeAggregation.aggregate(["3"]), "3")
+        XCTAssertEqual(AppBadgeAggregation.aggregate(["2", "15", " 3 "]), "20")
+        XCTAssertEqual(AppBadgeAggregation.aggregate(["•", "4"]), "4")
+        XCTAssertEqual(AppBadgeAggregation.aggregate(["•", " "]), "•")
     }
 
 }

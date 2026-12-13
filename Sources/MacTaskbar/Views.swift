@@ -25,6 +25,7 @@ final class TaskButton: NSView, NSDraggingSource {
     var icon: NSImage?
     var text = ""
     var count = 1
+    var notificationBadge: String? = nil
     var isMergedApp = false
     var compactContent = false
     var roundedSquare = false
