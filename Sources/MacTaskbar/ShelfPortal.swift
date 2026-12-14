@@ -2809,7 +2809,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             var sizes = AppMenu()
             for size in ShelfFolderSize.homeSizes {
-                sizes.command(size.title,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
+                let icon: String
+                switch size {
+                case .small: icon = "folder"
+                case .four: icon = "square.grid.2x2"
+                case .nine: icon = "square.grid.3x3"
+                case .eighteen, .twentySeven: icon = "rectangle.grid.3x2"
+                }
+                sizes.command(size.title,symbol:icon,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
             }
             menu.submenu("Folder Size",sizes)
             menu.divider()
@@ -2819,13 +2826,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         menu.command("Open") { [weak self] in self?.activate(id) }
         if let app = apps[id] {
-            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
+            menu.command("Show in Finder",symbol:"folder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
         }
         guard loaded, loadError == nil, saveError == nil else { return menu }
         if apps[id] != nil && !id.hasPrefix("path:") {
             menu.divider()
             let pinned = isPinnedToTaskbar?(id) ?? false
-            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol:pinned ? "pin.slash" : "pin") { [weak self] in
                 self?.onTogglePinToTaskbar?(id)
             }
         }
@@ -2848,7 +2855,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 Task { await self?.changeCategories(.visibility([id],hidden:true)) }
             }
             if !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
-                menu.command("Move to Trash…") { [weak self] in self?.confirmRemoval(id) }
+                menu.command("Move to Trash…",symbol:"trash") { [weak self] in self?.confirmRemoval(id) }
             }
         }
         return menu

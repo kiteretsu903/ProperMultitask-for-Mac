@@ -2133,10 +2133,10 @@ import TaskbarCore
     }
     private func taskbarStyleSubmenu() -> AppMenu {
         var styles = AppMenu()
-        styles.command("Continuous Bar",checked: !settings.floatingCapsules) { [weak self] in
+        styles.command("Continuous Bar",symbol:"dock.rectangle",checked: !settings.floatingCapsules) { [weak self] in
             self?.settings.floatingCapsules = false
         }
-        styles.command("Floating Capsules",checked: settings.floatingCapsules) { [weak self] in
+        styles.command("Floating Capsules",symbol:"rectangle.split.3x1",checked: settings.floatingCapsules) { [weak self] in
             self?.settings.floatingCapsules = true
         }
         return styles
@@ -2160,17 +2160,17 @@ import TaskbarCore
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
         }
-        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
-            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+            menu.command("Setup & Permissions (\(alerts.count))…",symbol:"exclamationmark.triangle") { [weak self] in
                 self?.showSettings(page: .general)
             }
         }
         menu.divider()
-        menu.command("Settings…") { [weak self] in self?.showSettings() }
+        menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
@@ -2182,17 +2182,17 @@ import TaskbarCore
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
         }
-        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
-            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+            menu.command("Setup & Permissions (\(alerts.count))…",symbol:"exclamationmark.triangle") { [weak self] in
                 self?.showSettings(page: .general)
             }
         }
         menu.divider()
-        menu.command("Taskbar Settings…") { [weak self] in self?.showSettings(page: .taskbar) }
+        menu.command("Taskbar Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
@@ -2209,24 +2209,24 @@ import TaskbarCore
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
         }
-        menu.command("Show Windows from All Desktops",checked: settings.allSpaces) { [weak self] in
+        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
-            menu.command("Setup & Permissions (\(alerts.count))…") { [weak self] in
+            menu.command("Setup & Permissions (\(alerts.count))…",symbol:"exclamationmark.triangle") { [weak self] in
                 self?.showSettings(page: .general)
             }
         }
         menu.divider()
-        menu.command("App Panel Settings…") { [weak self] in self?.showSettings(page: .launchpad) }
+        menu.command("App Panel Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .launchpad) }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu
     }
     private func stickiesContextMenu(anchor: NSRect, on screen: NSScreen) -> AppMenu {
         var menu = AppMenu()
-        menu.command("New Sticky", enabled: stickies.loadError == nil) { [weak self] in
+        menu.command("New Sticky", symbol:"square.and.pencil", enabled: stickies.loadError == nil) { [weak self] in
             guard let self else { return }
             self.stickies.openLockedAndCreate(at: anchor, on: screen, style: self.settings.style,
                                               cardSize: self.settings.stickiesCardSize,
@@ -2240,7 +2240,7 @@ import TaskbarCore
             self?.stickies.exportStickies(from: self?.settingsWindow?.window)
         }
         menu.divider()
-        menu.command("Stickies Settings…") { [weak self] in
+        menu.command("Stickies Settings…", symbol:"gearshape") { [weak self] in
             self?.showSettings(page: .stickies)
         }
         return menu
@@ -2248,13 +2248,13 @@ import TaskbarCore
     func pinnedClosedContextMenu(_ bundleID: String) -> AppMenu {
         var menu = AppMenu()
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            menu.command("Show in Finder",symbol:"folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             menu.divider()
         }
         if settings.showDisplayStyleMenu {
             menu.submenu("Display Style",displayStyleSubmenu(for: bundleID))
         }
-        menu.command("Unpin from Taskbar") { [weak self] in self?.unpinApp(bundleID) }
+        menu.command("Unpin from Taskbar",symbol:"pin.slash") { [weak self] in self?.unpinApp(bundleID) }
         return menu
     }
     func contextMenu(_ window: TrackedWindow, pinned: Bool = false) -> AppMenu {
@@ -2262,17 +2262,18 @@ import TaskbarCore
         menu.command("Minimize",enabled: !window.minimized) { [weak self] in
             Task { await self?.performPreviewAction(.minimizeWindow,on: window) }
         }
-        menu.command("Close Window") { [weak self] in
+        menu.command("Close Window",symbol:"xmark") { [weak self] in
             Task { await self?.performPreviewAction(.closeWindow,on: window) }
         }
+        menu.divider()
         if settings.showDisplayStyleMenu {
             menu.submenu("Display Style",displayStyleSubmenu(for: window.bundleID))
         }
-        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
             self?.togglePinApp(window.bundleID)
         }
         if !pinned {
-            menu.command("Exclude \(window.appName) from Taskbar") { [weak self] in
+            menu.command("Exclude from Taskbar") { [weak self] in
                 self?.excludeAppFromTaskbar(window.bundleID)
             }
         }
@@ -2317,7 +2318,7 @@ import TaskbarCore
                 }
             }
         }
-        menu.command("Close All Windows") { [weak self] in
+        menu.command("Close All",symbol:"xmark") { [weak self] in
             guard let self else { return }
             Task {
                 for window in members {
@@ -2325,14 +2326,15 @@ import TaskbarCore
                 }
             }
         }
+        menu.divider()
         if settings.showDisplayStyleMenu {
             menu.submenu("Display Style",displayStyleSubmenu(for: first.bundleID))
         }
-        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar") { [weak self] in
+        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
             self?.togglePinApp(first.bundleID)
         }
         if !pinned {
-            menu.command("Exclude \(first.appName) from Taskbar") { [weak self] in
+            menu.command("Exclude from Taskbar") { [weak self] in
                 self?.excludeAppFromTaskbar(first.bundleID)
             }
         }
