@@ -178,8 +178,7 @@ struct ShelfCategoryManagerData {
     }
 
     var shortcutNeedsRecovery: Bool {
-        controller.globalShortcut.restorationRequired ||
-            (settings.shelfShortcutEnabled && !controller.globalShortcut.registered && controller.globalShortcut.status != "Paused")
+        controller.shortcutNeedsRecovery
     }
 
     var hasAttentionIssues: Bool {

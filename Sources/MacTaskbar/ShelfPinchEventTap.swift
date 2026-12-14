@@ -88,6 +88,7 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
     func owns(_ token: UInt) -> Bool
     func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool
     func start() -> Bool
+    func recover() -> Bool
     func stop()
     func invalidateSession()
 }
@@ -125,15 +126,48 @@ private let shelfPinchTapCallback: CGEventTapCallBack = { proxy,type,event,conte
         CGEvent.tapEnable(tap:tap,enable:true)
         return active
     }
-    func stop() {
+    private func teardownTap() {
         if let tap { CGEvent.tapEnable(tap:tap,enable:false); CFMachPortInvalidate(tap) }
         if let runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(),runLoopSource,.commonModes) }
-        tap = nil; runLoopSource = nil; decoder = nil; capture.abandon(); prefix = []; captureToken = nil; ownedToken = nil; fallbackSettings=nil
+        tap = nil; runLoopSource = nil; decoder = nil
+    }
+    private func resetInterruptedSession() {
+        let snap = source.snapshot()
+        let activeCaptureToken = capture.active ? (ownedToken ?? captureToken) : nil
+        let rawToken = snap.direction != nil ? snap.token : nil
+        capture.abandon(); prefix = []; captureToken = nil; ownedToken = nil; fallbackSettings = nil
+        source.invalidateSession()
+        if let activeCaptureToken { decisionChanged?(.pass,activeCaptureToken) }
+        if let rawToken, rawToken != activeCaptureToken { decisionChanged?(.pass,rawToken) }
+    }
+    @discardableResult private func reenableOrRecreateTap() -> Bool {
+        if let tap {
+            if !active { CGEvent.tapEnable(tap:tap,enable:true) }
+            if active { return true }
+        }
+        teardownTap()
+        return start()
+    }
+    func recover() -> Bool {
+        if active { return true }
+        resetInterruptedSession()
+        return reenableOrRecreateTap()
+    }
+    func stop() {
+        teardownTap()
+        capture.abandon(); prefix = []; captureToken = nil; ownedToken = nil; fallbackSettings = nil
     }
     func invalidateSession() { source.invalidateSession() }
     func receive(proxy: CGEventTapProxy,type: CGEventType,event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            replay(proxy); source.invalidateSession(); stop(); failed?()
+        if type == .tapDisabledByTimeout {
+            if capture.decision == .pending { replay(proxy) }
+            resetInterruptedSession()
+            if !reenableOrRecreateTap() { stop(); failed?() }
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .tapDisabledByUserInput {
+            if capture.decision == .pending { replay(proxy) }
+            resetInterruptedSession(); stop(); failed?()
             return Unmanaged.passUnretained(event)
         }
         guard let pinch = decoder?.decode(event) else { return Unmanaged.passUnretained(event) }

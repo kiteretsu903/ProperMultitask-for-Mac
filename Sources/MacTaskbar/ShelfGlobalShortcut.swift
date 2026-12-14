@@ -40,8 +40,9 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
     private(set) var registered = false
     private var pressed = false
     private var recording = false
+    private var paused = false
     private var doubleTapState: DoubleTapState = .idle
-    var restorationRequired: Bool { lease.pending && !registered && !recording }
+    var restorationRequired: Bool { !registered && !recording && !paused && lease.pending }
     var trigger: (() -> Void)?
     var changed: (() -> Void)?
     init(directory: URL, allowSystemOverride: Bool,
@@ -74,9 +75,15 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
     }
     func configure(enabled: Bool, mode: ShelfShortcutMode = .custom, shortcut value: ShelfShortcut? = nil) {
         if enabled, registered, activeMode == mode, (mode == .doubleTapRightCommand || shortcut == value) { return }
-        stop()
+        let keepOwnedLease = enabled && allowSystemOverride && mode == .custom && value.map { lease.reusable(for:$0,owner:getpid()) } == true
+        paused = false
+        recording = false
+        unregister()
+        if !keepOwnedLease {
+            status = lease.release() ? "Off" : "Launchpad shortcut needs restoration."
+        }
         guard enabled else { changed?(); return }
-        guard !lease.pending else { changed?(); return }
+        guard !lease.pending || keepOwnedLease else { changed?(); return }
         if mode == .doubleTapRightCommand {
             guard permission() else {
                 activeMode = .doubleTapRightCommand; shortcut = nil; registered = false; awaitingPermission = true
@@ -175,6 +182,7 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         }
     }
     func stop() {
+        paused = false
         recording = false
         unregister()
         status = lease.release() ? "Off" : "Launchpad shortcut needs restoration."
@@ -185,6 +193,16 @@ private let shelfHotKeyHandler: EventHandlerUPP = { _, event, context in
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }; localMonitor = nil
         shortcut = nil; activeMode = .custom; awaitingPermission = false; registered = false; pressed = false; doubleTapState = .idle
     }
-    func pause() { stop(); if !lease.pending { status = "Paused" }; changed?() }
-    func pauseForRecording() { recording = true; unregister(); status = "Recording shortcut…"; changed?() }
+    func pause() {
+        if paused { return }
+        recording = false
+        unregister()
+        if !lease.pending || lease.owned(by:getpid()) {
+            paused = true; status = "Paused"
+        } else {
+            paused = false; status = "Launchpad shortcut needs restoration."
+        }
+        changed?()
+    }
+    func pauseForRecording() { paused = false; recording = true; unregister(); status = "Recording shortcut…"; changed?() }
 }

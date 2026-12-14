@@ -18,6 +18,7 @@ import ApplicationServices
     private(set) var status = "Off"
     private(set) var registered = false
     private(set) var captureFailed = false
+    private(set) var awaitingPermission = false
     var deviceCount: Int { source.deviceCount }
     var progress: ((ShelfPinchSnapshot) -> Void)?
     private var activeProgress: ShelfPinchSnapshot?
@@ -146,30 +147,46 @@ import ApplicationServices
     }
     func configure(enabled: Bool, paused: Bool = false) {
         if requested == enabled, self.paused == paused, (!enabled || paused || registered) { return }
-        stop(); requested = enabled; self.paused = paused; captureFailed = false
+        stop(); requested = enabled; self.paused = paused
         guard enabled else { changed?(); return }
         guard !paused else { status = "Paused"; changed?(); return }
-        guard permission() else { status = "\(WindowControlPermission.name) permission required."; changed?(); return }
+        guard permission() else { awaitingPermission = true; status = "\(WindowControlPermission.name) permission required."; changed?(); return }
         systemSettings = readSystemSettings(); lastSettingsRead = ProcessInfo.processInfo.systemUptime
         _ = desktop.start(); refreshEligibility()
-        guard eventTap.start() else { captureFailed = true; status = "\(WindowControlPermission.name) permission required."; changed?(); return }
+        guard eventTap.start() else { desktop.stop(); captureFailed = true; status = "Gesture capture unavailable."; changed?(); return }
         eventTap.failed = { [weak self] in
-            guard let self else { return }; self.abortProgress(); self.source.stop(); self.desktop.stop(); self.registered = false
-            self.captureFailed = true
-            self.status = "Gesture capture stopped."; self.changed?()
+            guard let self else { return }
+            self.teardownRuntime()
+            if !self.permission() {
+                self.awaitingPermission = true
+                self.status = "\(WindowControlPermission.name) permission required."
+            } else {
+                self.captureFailed = true
+                self.status = "Gesture capture stopped."
+            }
+            self.changed?()
         }
-        guard source.start() else { eventTap.stop(); status = "No trackpad found."; changed?(); return }
+        guard source.start() else { eventTap.stop(); desktop.stop(); status = "No trackpad found."; changed?(); return }
         let monitor = makeMonitor { [weak self] in self?.restartDevices() }
-        guard monitor.start() else { source.stop(); eventTap.stop(); captureFailed = true; status = "Trackpad monitoring unavailable."; changed?(); return }
+        guard monitor.start() else { source.stop(); eventTap.stop(); desktop.stop(); captureFailed = true; status = "Trackpad monitoring unavailable."; changed?(); return }
         self.monitor = monitor; registered = true; refreshEligibility()
+    }
+    func refreshDevicesIfMissing() {
+        guard requested, !paused, registered, deviceCount == 0 else { return }
+        restartDevices()
     }
     private func restartDevices() {
         guard requested, !paused, registered else { return }
         abortProgress(); source.stop()
+        guard permission() else {
+            teardownRuntime(); awaitingPermission = true
+            status = "\(WindowControlPermission.name) permission required."; changed?(); return
+        }
         // Keep the active tap across device enumeration so the tail of an
         // already-owned native pinch cannot leak to Dock during hotplug.
-        guard permission(), eventTap.active, source.start() else {
-            eventTap.stop(); registered = false; status = "Trackpad disconnected."; changed?(); return
+        guard eventTap.recover(), source.start() else {
+            teardownRuntime(); captureFailed = true
+            status = "Trackpad disconnected."; changed?(); return
         }
         refreshEligibility()
     }
@@ -177,9 +194,13 @@ import ApplicationServices
         guard requested, !paused, registered else { return }
         desktop.check()
         if ProcessInfo.processInfo.systemUptime-lastSettingsRead >= 1 { refreshSystemSettings() }
-        if !permission() || !eventTap.active {
-            captureFailed = true
-            abortProgress(); source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Gesture capture stopped. Check \(WindowControlPermission.name) permission."; changed?()
+        guard permission() else {
+            teardownRuntime(); awaitingPermission = true
+            status = "\(WindowControlPermission.name) permission required."; changed?(); return
+        }
+        if !eventTap.recover() {
+            teardownRuntime(); captureFailed = true
+            status = "Gesture capture stopped."; changed?()
         }
     }
     func updateVisible(_ visible: Bool) { source.updateVisible(visible) }
@@ -192,10 +213,13 @@ import ApplicationServices
         if settlingProgress?.token == token { settlingProgress = nil }
     }
     func invalidateSession() { abortProgress(); eventTap.invalidateSession() }
-    func stop() {
-        latestCaptureDecision = nil; captureFailed = false
+    private func teardownRuntime() {
         abortProgress(); monitor?.stop(); monitor = nil
-        source.stop(); eventTap.stop(); desktop.stop(); registered = false; status = "Off"
+        source.stop(); eventTap.stop(); desktop.stop(); registered = false
+    }
+    func stop() {
+        latestCaptureDecision = nil; captureFailed = false; awaitingPermission = false; requested = false; paused = false
+        teardownRuntime(); status = "Off"
     }
     func refreshSystemSettings() {
         lastSettingsRead = ProcessInfo.processInfo.systemUptime

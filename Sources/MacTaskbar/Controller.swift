@@ -33,6 +33,14 @@ import TaskbarCore
     private var openingInputSuspended: Bool { !openingInputSuspensions.isEmpty }
     private var shortcutRecording = false
     private var openingInputsStopped = false
+    private struct WakeInputRetry: OptionSet {
+        let rawValue: Int
+        static let shortcut = Self(rawValue: 1 << 0)
+        static let gestureRegistration = Self(rawValue: 1 << 1)
+        static let gestureDevices = Self(rawValue: 1 << 2)
+    }
+    private var pendingWakeInputRetries: WakeInputRetry = []
+    private var wakeInputRetryWork: DispatchWorkItem?
     private let statusWriter = StatusSnapshotWriter()
     private lazy var orderWriter: StateFileWriter<TaskbarOrder> = {
         let url = orderURL
@@ -302,6 +310,7 @@ import TaskbarCore
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.retryWakeOpeningInputsIfNeeded()
                 self.globalGesture.refreshSystemSettings()
                 self.loginLaunch.refresh()
                 self.refreshSetupAlerts()
@@ -346,16 +355,84 @@ import TaskbarCore
         shortcutRecording = recording; configureOpeningShortcut()
     }
     var canRetryOpeningShortcut: Bool {
-        settings.shelfShortcutEnabled && !globalShortcut.registered && !openingInputsStopped && !openingInputSuspended && !shortcutRecording
+        !openingInputsStopped && !openingInputSuspended && !shortcutRecording &&
+            (globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !globalShortcut.registered))
     }
     func retryOpeningShortcut() { configureOpeningShortcut() }
-    func suspendOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.insert(reason); configureOpeningShortcut() }
-    func resumeOpeningInputs(_ reason: Notification.Name) { openingInputSuspensions.remove(reason); configureOpeningShortcut() }
-    func stopOpeningInputs() { openingInputsStopped = true; shortcutRecording = false; globalShortcut.stop(); globalGesture.stop() }
+    func suspendOpeningInputs(_ reason: Notification.Name) {
+        openingInputSuspensions.insert(reason)
+        wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
+        configureOpeningShortcut()
+    }
+    func resumeOpeningInputs(_ reason: Notification.Name) {
+        openingInputSuspensions.remove(reason)
+        configureOpeningShortcut()
+        guard !openingInputSuspended else { return }
+        scheduleWakeInputRetry()
+    }
+    private func scheduleWakeInputRetry() {
+        wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil
+        pendingWakeInputRetries = desiredWakeInputRetries()
+        guard !pendingWakeInputRetries.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.wakeInputRetryWork = nil
+            guard !self.openingInputsStopped, !self.openingInputSuspended, !self.shortcutRecording else { return }
+            self.performWakeInputRetries(clearOnReturn: false)
+        }
+        wakeInputRetryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: work)
+    }
+    func stopOpeningInputs() {
+        openingInputsStopped = true; shortcutRecording = false
+        wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
+        globalShortcut.stop(); globalGesture.stop()
+    }
     func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
+    private func desiredWakeInputRetries() -> WakeInputRetry {
+        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return [] }
+        var needed: WakeInputRetry = []
+        if settings.shelfGestureEnabled, !globalGesture.awaitingPermission {
+            if !globalGesture.registered { needed.insert(.gestureRegistration) }
+            else if globalGesture.deviceCount == 0 { needed.insert(.gestureDevices) }
+        }
+        if globalShortcut.restorationRequired ||
+            (settings.shelfShortcutEnabled && !globalShortcut.registered && !globalShortcut.awaitingPermission &&
+                (settings.shelfShortcutMode == .doubleTapRightCommand || settings.shelfShortcut != nil)) {
+            needed.insert(.shortcut)
+        }
+        return needed
+    }
+    private func performWakeInputRetries(clearOnReturn: Bool) {
+        guard !pendingWakeInputRetries.isEmpty else { return }
+        let desired = desiredWakeInputRetries()
+        if pendingWakeInputRetries.contains(.gestureRegistration), desired.contains(.gestureRegistration) {
+            configureOpeningGestureInput()
+            if globalGesture.registered, globalGesture.deviceCount == 0 {
+                pendingWakeInputRetries.insert(.gestureDevices)
+            }
+        }
+        if pendingWakeInputRetries.contains(.gestureDevices), desiredWakeInputRetries().contains(.gestureDevices) {
+            globalGesture.refreshDevicesIfMissing()
+        }
+        if pendingWakeInputRetries.contains(.shortcut), desired.contains(.shortcut) {
+            configureOpeningShortcutInput()
+        }
+        if clearOnReturn {
+            pendingWakeInputRetries = []
+        } else {
+            pendingWakeInputRetries.formIntersection(desiredWakeInputRetries())
+        }
+        if pendingWakeInputRetries.isEmpty {
+            wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil
+        }
+    }
+    func retryWakeOpeningInputsIfNeeded() {
+        performWakeInputRetries(clearOnReturn: wakeInputRetryWork == nil)
+    }
     var canRetryOpeningGesture: Bool { settings.shelfGestureEnabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
     func retryOpeningGesture() { guard canRetryOpeningGesture else { return }; globalGesture.stop(); configureOpeningShortcut() }
-    private func configureOpeningShortcut() {
+    private func configureOpeningGestureInput() {
         if settings.shelfGestureEnabled {
             shelf.prepareGesturePresentation(target:{ [weak self] in
                 guard let self, let target = self.shelfOpeningTarget(self.settings.shelfGestureDisplay) else { return nil }
@@ -363,10 +440,16 @@ import TaskbarCore
             })
         } else { shelf.cancelGesturePreparation() }
         globalGesture.configure(enabled:settings.shelfGestureEnabled && !openingInputsStopped,paused:openingInputSuspended || shortcutRecording)
+    }
+    private func configureOpeningShortcutInput() {
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
         else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,mode:settings.shelfShortcutMode,shortcut:settings.shelfShortcut) }
+    }
+    private func configureOpeningShortcut() {
+        configureOpeningGestureInput()
+        configureOpeningShortcutInput()
     }
     private func toggleShelfFromShortcut() {
         toggleShelfFromOpeningInput(displayMode:.pointer)
@@ -475,6 +558,9 @@ import TaskbarCore
     }
     func workspaceInventoryEvent(_ note: Notification) {
         guard !inventoryStopped else { return }
+        if note.name == NSWorkspace.didActivateApplicationNotification {
+            retryWakeOpeningInputsIfNeeded()
+        }
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
         let pid = app?.processIdentifier
@@ -508,16 +594,14 @@ import TaskbarCore
                 guard let self else { return }
                 self.globalGesture.checkPermission()
                 let axTrusted = AXIsProcessTrusted()
-                if axTrusted != self.lastAccessibilityGranted {
-                    self.lastAccessibilityGranted = axTrusted
-                    self.refreshSetupAlerts()
-                }
-                if self.settings.shelfShortcutEnabled && self.settings.shelfShortcutMode == .doubleTapRightCommand &&
-                    !self.globalShortcut.registered && self.globalShortcut.awaitingPermission &&
-                    !self.openingInputsStopped && !self.openingInputSuspended &&
-                    !self.shortcutRecording && axTrusted {
+                let axChanged = axTrusted != self.lastAccessibilityGranted
+                if axChanged { self.lastAccessibilityGranted = axTrusted }
+                if axTrusted, !self.openingInputsStopped, !self.openingInputSuspended, !self.shortcutRecording,
+                   (self.settings.shelfShortcutEnabled && !self.globalShortcut.registered && self.globalShortcut.awaitingPermission) ||
+                   (self.settings.shelfGestureEnabled && !self.globalGesture.registered && self.globalGesture.awaitingPermission) {
                     self.configureOpeningShortcut()
                 }
+                if axChanged { self.refreshSetupAlerts() }
                 guard !self.shelf.presentationAnimating, axTrusted else { return }
                 let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
                     self.displays.flatMap { self.windows(on: $0) }
@@ -535,6 +619,7 @@ import TaskbarCore
         inventoryStopped = true; inventoryRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
         timer?.invalidate(); validityTimer?.invalidate(); badgeTimer?.invalidate(); badgeTimer = nil
+        wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
         workArea.reset()
@@ -2344,12 +2429,17 @@ import TaskbarCore
         }
         return menu
     }
-    var setupHealthSummary: SetupAlertSummary {
-        let shortcutNeedsRecovery = globalShortcut.restorationRequired ||
-            (settings.shelfShortcutEnabled && !globalShortcut.registered && globalShortcut.status != "Paused")
-        let gestureNeedsRecovery = settings.shelfGestureEnabled && !globalGesture.registered &&
+    var shortcutNeedsRecovery: Bool {
+        !openingInputsStopped && !openingInputSuspended && !shortcutRecording &&
+            (globalShortcut.restorationRequired ||
+                (settings.shelfShortcutEnabled && !globalShortcut.registered && globalShortcut.status != "Paused"))
+    }
+    var gestureNeedsRecovery: Bool {
+        settings.shelfGestureEnabled && !globalGesture.registered &&
             (globalGesture.captureFailed || globalGesture.deviceCount > 0) && !openingInputsStopped &&
             !openingInputSuspended && !shortcutRecording && globalGesture.status != "Paused"
+    }
+    var setupHealthSummary: SetupAlertSummary {
         return SetupHealth.evaluate(SetupHealthInput(
             accessibilityGranted: AXIsProcessTrusted(),
             previewsEnabled: settings.previews,
