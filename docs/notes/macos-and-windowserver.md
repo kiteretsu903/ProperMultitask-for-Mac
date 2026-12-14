@@ -34,3 +34,4 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 - Login startup must treat `ServiceManagement` as authority (never re-register over a user's System Settings disablement, and keep App Panel/Settings closed on login-origin launch).
 - AppKit shutdown must be asynchronous (`terminateLater`) so the main run loop keeps servicing async saves, failure dialogs, and worker drains without deadlocking.
 - App Store receipt detection is only an explanatory text hint; never infer which macOS permission caused a trash failure.
+- On macOS 27+, AppKit hides NSMenuItem images by default unless preferredImageVisibility == .visible (set by SwiftUI .labelStyle(.titleAndIcon) on menu Labels); SwiftUI MenuBarExtra also ignores @Published properties on an @NSApplicationDelegateAdaptor delegate unless observed via @StateObject/@ObservedObject.

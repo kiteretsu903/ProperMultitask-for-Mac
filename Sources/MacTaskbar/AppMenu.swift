@@ -33,17 +33,36 @@ import SwiftUI
                 Menu(item.title) { AppMenuContent(menu:children) }.disabled(!item.enabled)
             } else if let checked = item.checked {
                 Toggle(isOn:Binding(get:{ checked },set:{ _ in item.perform() })) {
-                    if let symbol = item.symbol { Label(item.title,systemImage:symbol) }
+                    if let symbol = item.symbol { Label(item.title,systemImage:symbol).labelStyle(.titleAndIcon) }
                     else { Text(item.title) }
                 }.disabled(!item.enabled)
             } else {
                 Button { item.perform() } label: {
-                    if let symbol = item.symbol { Label(item.title,systemImage:symbol) }
+                    if let symbol = item.symbol { Label(item.title,systemImage:symbol).labelStyle(.titleAndIcon) }
                     else { Text(item.title) }
                 }.disabled(!item.enabled)
             }
         }
     }
+}
+
+@MainActor final class StatusMenuBarVisibility: ObservableObject {
+    @Published private(set) var isInserted = true
+    func setInserted(_ value: Bool) {
+        if isInserted != value { isInserted = value }
+    }
+}
+
+@MainActor final class StatusMenuBarModel: ObservableObject {
+    @Published private(set) var menu = AppMenu()
+    func update(_ next: AppMenu) {
+        menu = next
+    }
+}
+
+@MainActor struct StatusMenuBarContent: View {
+    @ObservedObject var model: StatusMenuBarModel
+    var body: some View { AppMenuContent(menu: model.menu) }
 }
 
 @MainActor private struct AppContextMenuContent: View {

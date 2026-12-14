@@ -24,9 +24,10 @@ let instanceLock: TaskbarInstanceLock
 do { instanceLock = try TaskbarInstanceLock(directory: directory) }
 catch { print("Mac Taskbar could not take ownership of this state directory: \(error.localizedDescription)"); exit(1) }
 
-@MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate, ObservableObject {
-    @Published var controller: TaskbarController!
-    @Published var menuBarVisible = true
+@MainActor final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+    static let statusBarVisibility = StatusMenuBarVisibility()
+    static let statusBarModel = StatusMenuBarModel()
+    var controller: TaskbarController!
     var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isE2E = arguments.contains("--e2e")
@@ -49,8 +50,13 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.settings.keepTaskbarSpaceClear = true
             controller.settings.autoHideTaskbar = false
         }
-        controller.onMenuBarVisibilityChange = { [weak self] visible in self?.menuBarVisible = visible }
-        menuBarVisible = controller.settings.showMenuBarIcon
+        let syncStatusBar = { [weak controller] in
+            guard let controller else { return }
+            Self.statusBarVisibility.setInserted(controller.settings.showMenuBarIcon)
+            Self.statusBarModel.update(controller.statusMenu())
+        }
+        controller.onStatusMenuChange = syncStatusBar
+        syncStatusBar()
         controller.start(launchedAtLogin:LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent))
         if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
            let bar = controller.panels[display.geometry.id] {
@@ -104,9 +110,10 @@ app.setActivationPolicy(.accessory)
 // continues to own all existing windows, services and asynchronous shutdown.
 struct TaskbarApplication: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var delegate
+    @StateObject private var statusBar = ApplicationDelegate.statusBarVisibility
     var body: some Scene {
-        MenuBarExtra(isInserted: Binding(get: { delegate.menuBarVisible },set: { delegate.menuBarVisible = $0 })) {
-            if let controller = delegate.controller { AppMenuContent(menu:controller.statusMenu()) }
+        MenuBarExtra(isInserted: Binding(get: { statusBar.isInserted }, set: { statusBar.setInserted($0) })) {
+            StatusMenuBarContent(model: ApplicationDelegate.statusBarModel)
         } label: {
             Label("Mac Taskbar",systemImage:"rectangle.bottomthird.inset.filled")
                 .accessibilityIdentifier("taskbar-status-menu")

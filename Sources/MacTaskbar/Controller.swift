@@ -65,7 +65,7 @@ import TaskbarCore
     var windows: [TrackedWindow] = []
     private(set) var appIcons: [TaskbarAppIdentity:NSImage] = [:]
     private var pinnedIcons: [String:NSImage] = [:]
-    var onMenuBarVisibilityChange: ((Bool) -> Void)?
+    var onStatusMenuChange: (() -> Void)?
     private var handlingSpaceChange = false
     var windowOrder = TaskbarOrder()
     var itemWidths = TaskbarWidthCache()
@@ -236,7 +236,6 @@ import TaskbarCore
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
-            self.onMenuBarVisibilityChange?(self.settings.showMenuBarIcon)
             self.scheduleTaskbarBadgeTimerIfNeeded()
             if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
             else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
@@ -2459,6 +2458,7 @@ import TaskbarCore
     func refreshSetupAlerts() {
         shelf.setSetupAlerts(setupAlertItems())
         settingsWindow?.updateStatus()
+        onStatusMenuChange?()
     }
     func ignoreSetupAlert(_ id: SetupAlertID) {
         var dismissed = settings.dismissedSetupAlerts
