@@ -66,7 +66,7 @@ import XCTest
         if #available(macOS 27.0, *) {
             XCTAssertEqual(settingsItem.preferredImageVisibility, .visible)
         }
-        for title in ["Auto-hide Taskbar", "Show All Desktops", "Quit Mac Taskbar"] {
+        for title in ["Show Windows From", "Auto-hide Taskbar", "Quit Mac Taskbar"] {
             let item = try XCTUnwrap(statusMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
@@ -81,6 +81,16 @@ import XCTest
                 XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
             }
         }
+
+        let scopeSubmenu = try XCTUnwrap(statusMenu.items.first { $0.title == "Show Windows From" }?.submenu)
+        scopeSubmenu.delegate?.menuNeedsUpdate?(scopeSubmenu)
+        scopeSubmenu.update()
+        let currentDesktopItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == "Current Desktop" })
+        let allDesktopsItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == "All Desktops" })
+        XCTAssertEqual(currentDesktopItem.state, .on)
+        XCTAssertEqual(allDesktopsItem.state, .off)
+        XCTAssertNil(currentDesktopItem.image)
+        XCTAssertNil(allDesktopsItem.image)
     }
 
     func testStatusMenuBarPopulatesAndTracksControllerMutations() throws {
@@ -106,11 +116,12 @@ import XCTest
 
         hosted.delegate?.menuNeedsUpdate?(hosted)
         hosted.update()
-        for title in ["Taskbar Style", "Auto-hide Taskbar", "Show All Desktops", "Settings…", "Quit Mac Taskbar"] {
+        for title in ["Taskbar Style", "Show Windows From", "Auto-hide Taskbar", "Settings…", "Quit Mac Taskbar"] {
             XCTAssertTrue(hosted.items.contains { $0.title == title }, "Missing status menu item \(title)")
         }
 
         controller.settings.autoHideTaskbar = true
+        controller.settings.allSpaces = true
         controller.settings.showMenuBarIcon = false
         controller.refreshSetupAlerts()
         XCTAssertFalse(visibility.isInserted)
@@ -119,5 +130,10 @@ import XCTest
         hosted.update()
         let autoHideItem = try XCTUnwrap(hosted.items.first { $0.title == "Auto-hide Taskbar" })
         XCTAssertEqual(autoHideItem.state, .on)
+        let scopeSubmenu = try XCTUnwrap(hosted.items.first { $0.title == "Show Windows From" }?.submenu)
+        scopeSubmenu.delegate?.menuNeedsUpdate?(scopeSubmenu)
+        scopeSubmenu.update()
+        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == "Current Desktop" }).state, .off)
+        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == "All Desktops" }).state, .on)
     }
 }

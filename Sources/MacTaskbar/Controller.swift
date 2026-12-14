@@ -2225,6 +2225,16 @@ import TaskbarCore
         }
         return styles
     }
+    private func windowsScopeSubmenu() -> AppMenu {
+        var scopes = AppMenu()
+        scopes.command("Current Desktop",checked: !settings.allSpaces) { [weak self] in
+            self?.settings.allSpaces = false
+        }
+        scopes.command("All Desktops",checked: settings.allSpaces) { [weak self] in
+            self?.settings.allSpaces = true
+        }
+        return scopes
+    }
     private func displayStyleSubmenu(for bundleID: String) -> AppMenu {
         let current = settings.taskbarAppDisplayOverrides[bundleID]
         var styles = AppMenu()
@@ -2241,11 +2251,9 @@ import TaskbarCore
     func statusMenu() -> AppMenu {
         var menu = AppMenu()
         menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.submenu("Show Windows From",windowsScopeSubmenu())
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
-        }
-        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
-            self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
@@ -2263,11 +2271,9 @@ import TaskbarCore
         guard !settings.floatingCapsules else { return nil }
         var menu = AppMenu()
         menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.submenu("Show Windows From",windowsScopeSubmenu())
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
-        }
-        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
-            self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
@@ -2290,11 +2296,9 @@ import TaskbarCore
         }
         menu.divider()
         menu.submenu("Taskbar Style",taskbarStyleSubmenu())
+        menu.submenu("Show Windows From",windowsScopeSubmenu())
         menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
-        }
-        menu.command("Show All Desktops",checked: settings.allSpaces) { [weak self] in
-            self?.settings.allSpaces.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
