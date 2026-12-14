@@ -200,11 +200,12 @@ import TaskbarCore
             if self?.shelf.occupied == true { self?.shelf.dismiss(.escape) }
         }
         stickies.onPresentationChanged = { [weak self] in
-            self?.updateFullscreenReveal(renderChanges: false)
-            self?.render()
+            self?.updateFullscreenReveal()
+            self?.updateStickiesButtonSelection()
         }
         stickies.onDataChanged = { [weak self] in
-            self?.settingsWindow?.updateStatus()
+            guard let settingsWindow = self?.settingsWindow, settingsWindow.window.isVisible else { return }
+            settingsWindow.updateStatus()
         }
         stickies.onOpenSettings = { [weak self] in
             self?.showSettings(page: .stickies)
@@ -1564,6 +1565,15 @@ import TaskbarCore
             shelf.suspendPointerLight()
         } else {
             shelf.updatePointerLight(at: point)
+        }
+    }
+    private func updateStickiesButtonSelection() {
+        for (displayID, bar) in panels where !bar.stickiesButton.isHidden {
+            let selected = settings.stickiesEnabled && stickies.isLockedOpen && stickies.displayID == displayID
+            if bar.stickiesButton.selected != selected {
+                bar.stickiesButton.selected = selected
+                bar.stickiesButton.applyStyle(settings.style)
+            }
         }
     }
     private func updateTaskbarPointerLight(at screenPoint: NSPoint) {

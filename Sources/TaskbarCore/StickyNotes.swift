@@ -101,6 +101,8 @@ public struct StickyWindowFrame: Equatable, Codable, Sendable {
 
 public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
     public static let fontSizeRange: ClosedRange<Double> = 10...24
+    private static let linkTitleRegex = try! NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^\s)]+)\)"#)
+    private static let underscoreTitleRegex = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])"#)
 
     public let id: UUID
     public var content: String
@@ -132,13 +134,24 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
     }
 
     public var todoProgress: StickyTodoProgress? {
+        let source = content as NSString
+        let totalLength = source.length
+        guard totalLength > 0 else { return nil }
         var completed = 0
         var total = 0
-        for run in StickyMarkdown.parse(content) {
-            if case let .checkbox(checked, _) = run.kind {
+        var offset = 0
+        while offset < totalLength {
+            var lineStart = 0
+            var lineEnd = 0
+            var contentEnd = 0
+            source.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentEnd, for: NSRange(location: offset, length: 0))
+            if let checked = StickyMarkdown.checkboxChecked(in: source, lineStart: lineStart, contentEnd: contentEnd) {
                 total += 1
-                if checked { completed += 1 }
+                if checked {
+                    completed += 1
+                }
             }
+            offset = max(lineEnd, offset + 1)
         }
         return total > 0 ? StickyTodoProgress(completed: completed, total: total) : nil
     }
@@ -177,14 +190,10 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
 
     private func stripInlineMarkdown(_ raw: String) -> String {
         var text = raw
-        if let linkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^\s)]+)\)"#) {
-            let range = NSRange(location: 0, length: (text as NSString).length)
-            text = linkRegex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
-        }
-        if let underscoreRegex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])"#) {
-            let range = NSRange(location: 0, length: (text as NSString).length)
-            text = underscoreRegex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
-        }
+        let linkRange = NSRange(location: 0, length: (text as NSString).length)
+        text = Self.linkTitleRegex.stringByReplacingMatches(in: text, range: linkRange, withTemplate: "$1")
+        let underscoreRange = NSRange(location: 0, length: (text as NSString).length)
+        text = Self.underscoreTitleRegex.stringByReplacingMatches(in: text, range: underscoreRange, withTemplate: "$1")
         for marker in ["**", "~~", "`", "*"] {
             text = text.replacingOccurrences(of: marker, with: "")
         }

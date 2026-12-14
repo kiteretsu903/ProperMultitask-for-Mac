@@ -191,17 +191,36 @@ struct StickyColorPalette: Equatable {
     private var scrollTarget: ScrollTarget = .undecided
 
     override func scrollWheel(with event: NSEvent) {
+        if event.phase == .mayBegin {
+            scrollTarget = .undecided
+            return
+        }
+
         let isDiscreteMouse = event.phase.isEmpty && event.momentumPhase.isEmpty
-        if isDiscreteMouse || event.phase == .began || event.phase == .mayBegin ||
-            (scrollTarget == .undecided && event.momentumPhase == .began) {
+        if isDiscreteMouse {
+            let target = resolveScrollTarget(for: event)
+            scrollTarget = .undecided
+            if target == .outer {
+                nextResponder?.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
+            return
+        }
+
+        if event.phase == .began ||
+            (scrollTarget == .undecided &&
+                ((!event.phase.isEmpty && event.phase != .cancelled && event.phase != .ended) ||
+                    event.momentumPhase == .began)) {
             scrollTarget = resolveScrollTarget(for: event)
         }
 
         let target = scrollTarget
-        if event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled || isDiscreteMouse {
+        if event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
             scrollTarget = .undecided
         }
 
+        guard target != .undecided else { return }
         if target == .outer {
             nextResponder?.scrollWheel(with: event)
         } else {
@@ -261,6 +280,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     nonisolated static let linkAttributeKey = NSAttributedString.Key("StickyMarkdownLinkURL")
     nonisolated static let hiddenSyntaxAttributeKey = NSAttributedString.Key("StickyMarkdownHiddenSyntax")
     nonisolated static let blockquoteAttributeKey = NSAttributedString.Key("StickyMarkdownBlockquote")
+    nonisolated static let checkboxAttributeKey = NSAttributedString.Key("StickyMarkdownCheckbox")
 
     private(set) var palette = StickyColorPalette.palette(for: .yellow, dark: false)
     private(set) var baseFontSize: CGFloat = 13
@@ -285,9 +305,164 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     var onCloseFloating: (() -> Void)?
     var onEditingChanged: ((Bool) -> Void)?
 
+    private struct HiddenSpan: Hashable {
+        let location: Int
+        let length: Int
+
+        init(_ range: NSRange) {
+            location = range.location
+            length = range.length
+        }
+
+        var nsRange: NSRange { NSRange(location: location, length: length) }
+    }
+
+    private struct CachedTypography {
+        let fontSize: CGFloat
+        let baseFont: NSFont
+        let h1Font: NSFont
+        let h2Font: NSFont
+        let codeFont: NSFont
+        let checkboxFont: NSFont
+        let baseParagraph: NSParagraphStyle
+        let quoteParagraph: NSParagraphStyle
+        let listParagraph: NSParagraphStyle
+
+        init(fontSize: CGFloat) {
+            self.fontSize = fontSize
+            self.baseFont = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+            self.h1Font = NSFont.systemFont(ofSize: fontSize * 1.28, weight: .bold)
+            self.h2Font = NSFont.systemFont(ofSize: fontSize * 1.14, weight: .bold)
+            self.codeFont = NSFont.monospacedSystemFont(ofSize: max(10, fontSize - 1), weight: .regular)
+            self.checkboxFont = NSFont.monospacedSystemFont(ofSize: max(10, fontSize - 0.5), weight: .semibold)
+
+            let base = NSMutableParagraphStyle()
+            base.lineSpacing = 2.5
+            base.paragraphSpacing = 3
+            self.baseParagraph = base
+
+            let quote = (base.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            quote.firstLineHeadIndent = 14
+            quote.headIndent = 14
+            self.quoteParagraph = quote
+
+            let list = (base.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            list.headIndent = 14
+            self.listParagraph = list
+        }
+    }
+
     private var isApplyingStyling = false
     private var activeLineRange: NSRange?
-    private var previousHiddenRanges: [NSRange] = []
+    private var lastStyledText = ""
+    private var previousHiddenSpans: Set<HiddenSpan> = []
+    private var cachedTypography: CachedTypography?
+    private var pointerTrackingArea: NSTrackingArea?
+    private var cursorTrackingArea: NSTrackingArea?
+    private var pointerInside = false
+    private let noteUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? {
+        allowsUndo ? noteUndoManager : nil
+    }
+
+    private func typography() -> CachedTypography {
+        if let cachedTypography, abs(cachedTypography.fontSize - baseFontSize) <= 0.05 {
+            return cachedTypography
+        }
+        let created = CachedTypography(fontSize: baseFontSize)
+        cachedTypography = created
+        return created
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerTrackingArea { removeTrackingArea(pointerTrackingArea) }
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+        let cursorArea = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea)
+        addTrackingArea(cursorArea)
+        pointerTrackingArea = pointerArea
+        cursorTrackingArea = cursorArea
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard visibleRect.width > 0, visibleRect.height > 0 else { return }
+        addCursorRect(visibleRect, cursor: .iBeam)
+    }
+
+    func desiredCursor(at localPoint: NSPoint, modifierFlags: NSEvent.ModifierFlags) -> NSCursor {
+        guard visibleRect.contains(localPoint) else { return .arrow }
+        guard let layoutManager, let textContainer else { return .iBeam }
+        let containerPoint = NSPoint(x: localPoint.x - textContainerOrigin.x, y: localPoint.y - textContainerOrigin.y)
+        var fraction: CGFloat = 0
+        let index = layoutManager.characterIndex(for: containerPoint, in: textContainer, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        let len = (string as NSString).length
+        guard index < len else { return .iBeam }
+        let glyphIndex = layoutManager.glyphIndexForCharacter(at: index)
+        let glyphRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        guard glyphRect.insetBy(dx: -4, dy: -3).contains(containerPoint) else { return .iBeam }
+        if let storage = textStorage,
+           storage.attribute(Self.checkboxAttributeKey, at: index, effectiveRange: nil) as? Bool == true {
+            return .pointingHand
+        }
+        if let storage = textStorage,
+           storage.attribute(Self.linkAttributeKey, at: index, effectiveRange: nil) is URL,
+           (!isLockedOpen || modifierFlags.contains(.command)) {
+            return .pointingHand
+        }
+        return .iBeam
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        pointerInside = visibleRect.contains(local)
+        desiredCursor(at: local, modifierFlags: event.modifierFlags).set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        let local = convert(event.locationInWindow, from: nil)
+        pointerInside = visibleRect.contains(local)
+        if pointerInside {
+            desiredCursor(at: local, modifierFlags: event.modifierFlags).set()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let local = convert(event.locationInWindow, from: nil)
+        pointerInside = visibleRect.contains(local)
+        if pointerInside {
+            desiredCursor(at: local, modifierFlags: event.modifierFlags).set()
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard pointerInside, let window else { return }
+        let screenPoint = NSEvent.mouseLocation
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let local = convert(windowPoint, from: nil)
+        pointerInside = visibleRect.contains(local)
+        desiredCursor(at: local, modifierFlags: event.modifierFlags).set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        pointerInside = false
+        NSCursor.arrow.set()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil && pointerInside {
+            pointerInside = false
+            NSCursor.arrow.set()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -355,7 +530,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     func updateExternalText(_ text: String) {
         guard string != text, !hasMarkedText() else { return }
         let selected = selectedRange()
+        breakUndoCoalescing()
         string = text
+        noteUndoManager.removeAllActions()
         let maxLen = (text as NSString).length
         let clampedLoc = min(selected.location, maxLen)
         let clampedLen = min(selected.length, maxLen - clampedLoc)
@@ -369,10 +546,9 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         defer { isApplyingStyling = false }
 
         let totalRange = NSRange(location: 0, length: storage.length)
-        let baseFont = NSFont.systemFont(ofSize: baseFontSize, weight: .regular)
-        let baseParagraph = NSMutableParagraphStyle()
-        baseParagraph.lineSpacing = 2.5
-        baseParagraph.paragraphSpacing = 3
+        let typo = typography()
+        let baseFont = typo.baseFont
+        let baseParagraph = typo.baseParagraph
 
         typingAttributes = [
             .font: baseFont,
@@ -380,7 +556,13 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             .paragraphStyle: baseParagraph,
         ]
 
-        guard totalRange.length > 0 else { return }
+        let textChanged = lastStyledText != string
+        lastStyledText = string
+
+        guard totalRange.length > 0 else {
+            previousHiddenSpans = []
+            return
+        }
 
         let selected = selectedRange()
         activeLineRange = forceInactive ? nil : currentActiveLineRange()
@@ -396,26 +578,22 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         for run in runs where run.range.location + run.range.length <= totalRange.length {
             switch run.kind {
             case .heading(let level):
-                let size = level == 1 ? baseFontSize * 1.28 : baseFontSize * 1.14
-                storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: run.range)
+                let headingFont = level == 1 ? typo.h1Font : typo.h2Font
+                storage.addAttribute(.font, value: headingFont, range: run.range)
             case .blockquote:
-                let para = (baseParagraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                para.firstLineHeadIndent = 14
-                para.headIndent = 14
                 storage.addAttributes([
-                    .paragraphStyle: para,
+                    .paragraphStyle: typo.quoteParagraph,
                     .foregroundColor: palette.ink.withAlphaComponent(0.78),
                     Self.blockquoteAttributeKey: true,
                 ], range: run.range)
             case .listItem:
-                let para = (baseParagraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                para.headIndent = 14
-                storage.addAttribute(.paragraphStyle, value: para, range: run.range)
+                storage.addAttribute(.paragraphStyle, value: typo.listParagraph, range: run.range)
             case .checkbox(let checked, let boxRange):
                 if boxRange.location + boxRange.length <= totalRange.length {
                     storage.addAttributes([
-                        .font: NSFont.monospacedSystemFont(ofSize: max(10, baseFontSize - 0.5), weight: .semibold),
+                        .font: typo.checkboxFont,
                         .foregroundColor: checked ? palette.checkboxAccent : palette.ink.withAlphaComponent(0.75),
+                        Self.checkboxAttributeKey: true,
                     ], range: boxRange)
                 }
             default:
@@ -444,7 +622,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
                 ], range: run.range)
             case .inlineCode:
                 storage.addAttributes([
-                    .font: NSFont.monospacedSystemFont(ofSize: max(10, baseFontSize - 1), weight: .regular),
+                    .font: typo.codeFont,
                     .backgroundColor: palette.codeBackground,
                 ], range: run.range)
             case .link(let url):
@@ -458,7 +636,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             }
         }
 
-        var newHiddenRanges: [NSRange] = []
+        var newHiddenSpans: Set<HiddenSpan> = []
         for run in runs where run.range.location + run.range.length <= totalRange.length {
             switch run.kind {
             case .listMarker:
@@ -468,7 +646,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
                 if reveal {
                     storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
                 } else {
-                    newHiddenRanges.append(run.range)
+                    newHiddenSpans.insert(HiddenSpan(run.range))
                     storage.addAttributes([
                         .foregroundColor: NSColor.clear,
                         Self.hiddenSyntaxAttributeKey: true,
@@ -480,13 +658,22 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         }
 
         storage.endEditing()
-        if newHiddenRanges != previousHiddenRanges {
-            previousHiddenRanges = newHiddenRanges
-            layoutManager?.invalidateGlyphs(forCharacterRange: totalRange, changeInLength: 0, actualCharacterRange: nil)
-            layoutManager?.invalidateLayout(forCharacterRange: totalRange, actualCharacterRange: nil)
+        if textChanged || newHiddenSpans != previousHiddenSpans {
+            let changedSpans = textChanged
+                ? previousHiddenSpans.union(newHiddenSpans)
+                : previousHiddenSpans.symmetricDifference(newHiddenSpans)
+            previousHiddenSpans = newHiddenSpans
+            for span in changedSpans {
+                let intersected = NSIntersectionRange(span.nsRange, totalRange)
+                guard intersected.length > 0 else { continue }
+                layoutManager?.invalidateGlyphs(forCharacterRange: intersected, changeInLength: 0, actualCharacterRange: nil)
+                layoutManager?.invalidateLayout(forCharacterRange: intersected, actualCharacterRange: nil)
+            }
             needsDisplay = true
         }
-        setSelectedRange(selected)
+        if selectedRange() != selected {
+            setSelectedRange(selected)
+        }
     }
 
     func blockquoteBarRects(in rect: NSRect) -> [NSRect] {
@@ -686,6 +873,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         }
 
         super.mouseDown(with: event)
+        desiredCursor(at: convert(event.locationInWindow, from: nil), modifierFlags: event.modifierFlags).set()
     }
 }
 

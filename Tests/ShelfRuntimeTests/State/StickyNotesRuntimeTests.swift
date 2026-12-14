@@ -302,19 +302,25 @@ final class StickyNotesRuntimeTests: XCTestCase {
 
         controller.toggleFloating(noteID: alphaID)
         XCTAssertFalse(controller.isVisible)
-        XCTAssertNotNil(controller.floatingWindows[alphaID])
+        let activeFloating = try XCTUnwrap(controller.floatingWindows[alphaID])
 
         let movedRect = NSRect(x: screen.visibleFrame.minX + 120, y: screen.visibleFrame.minY + 140, width: 310, height: 290)
-        controller.updateFloatingFrame(noteID: alphaID, frame: movedRect)
-        XCTAssertEqual(controller.document.notes[0].floatingFrame,
-                       StickyWindowFrame(StickyFloatingWindowController.clampedFrame(movedRect, on: NSScreen.screens)))
-
+        activeFloating.panel.setFrame(movedRect, display: true)
         await controller.flush()
+        let expectedMovedFrame = StickyWindowFrame(StickyFloatingWindowController.clampedFrame(movedRect, on: NSScreen.screens))
+        XCTAssertEqual(controller.document.notes[0].floatingFrame, expectedMovedFrame)
+
+        let secondMovedRect = NSRect(x: screen.visibleFrame.minX + 160, y: screen.visibleFrame.minY + 180, width: 324, height: 304)
+        activeFloating.panel.setFrame(secondMovedRect, display: true)
+        controller.setEnabled(false, style: style, cardSize: .standard)
+        await controller.flush()
+
         let reloaded = StickiesController(url: url)
         reloaded.setEnabled(false, style: style, cardSize: .standard)
         await reloaded.loadNow()
         XCTAssertTrue(reloaded.floatingWindows.isEmpty)
-        XCTAssertNotNil(reloaded.document.notes[0].floatingFrame)
+        XCTAssertEqual(reloaded.document.notes[0].floatingFrame,
+                       StickyWindowFrame(StickyFloatingWindowController.clampedFrame(secondMovedRect, on: NSScreen.screens)))
 
         reloaded.setEnabled(true, style: style, cardSize: .standard)
         XCTAssertNotNil(reloaded.floatingWindows[alphaID])
@@ -330,5 +336,131 @@ final class StickyNotesRuntimeTests: XCTestCase {
         reloaded.deleteNote(noteID: fourthID)
         await reloaded.flush()
         controller.hide(animated: false)
+    }
+
+    @MainActor
+    func testMarkdownTextViewDesiredCursorStates() throws {
+        let textView = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 140))
+        textView.updateStyle(palette: StickyColorPalette.palette(for: .yellow, dark: false), fontSize: 13)
+        textView.string = "- [ ] Check item\nPlain text line\nhttps://example.com"
+        textView.applyMarkdownStyling(forceInactive: true)
+
+        let layoutManager = try XCTUnwrap(textView.layoutManager)
+        let textContainer = try XCTUnwrap(textView.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        func centerPoint(ofUTF16Offset offset: Int) -> NSPoint {
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: offset)
+            let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+            return NSPoint(
+                x: textView.textContainerOrigin.x + rect.midX,
+                y: textView.textContainerOrigin.y + rect.midY
+            )
+        }
+
+        let ns = textView.string as NSString
+        let checkboxPoint = centerPoint(ofUTF16Offset: 2)
+        let plainOffset = ns.range(of: "Plain").location
+        let plainPoint = centerPoint(ofUTF16Offset: plainOffset)
+        let linkOffset = ns.range(of: "https://example.com").location + 2
+        let linkPoint = centerPoint(ofUTF16Offset: linkOffset)
+
+        textView.isLockedOpen = false
+        XCTAssertEqual(textView.desiredCursor(at: plainPoint, modifierFlags: []), .iBeam)
+        XCTAssertEqual(textView.desiredCursor(at: checkboxPoint, modifierFlags: []), .pointingHand)
+        XCTAssertEqual(textView.desiredCursor(at: linkPoint, modifierFlags: []), .pointingHand)
+
+        textView.isLockedOpen = true
+        XCTAssertEqual(textView.desiredCursor(at: plainPoint, modifierFlags: []), .iBeam)
+        XCTAssertEqual(textView.desiredCursor(at: checkboxPoint, modifierFlags: []), .pointingHand)
+        XCTAssertEqual(textView.desiredCursor(at: linkPoint, modifierFlags: []), .iBeam)
+        XCTAssertEqual(textView.desiredCursor(at: linkPoint, modifierFlags: [.command]), .pointingHand)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 160),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        textView.allowsUndo = true
+        window.contentView = textView
+        window.makeFirstResponder(textView)
+
+        let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+        let longerText = "# Longer heading text with extra words"
+        XCTAssertTrue(textView.shouldChangeText(in: fullRange, replacementString: longerText))
+        textView.textStorage?.replaceCharacters(in: fullRange, with: longerText)
+        textView.didChangeText()
+        XCTAssertEqual(textView.undoManager?.canUndo, true)
+
+        textView.updateExternalText("# Short")
+        XCTAssertEqual(textView.string, "# Short")
+        XCTAssertEqual(textView.undoManager?.canUndo, false)
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.string, "# Short")
+    }
+
+    @MainActor
+    func testWarmPanelReuseAndSingleNoteModelIsolation() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stickies.json")
+
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
+        let style = TaskbarStyle()
+
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        controller.createNewNote()
+        controller.createNewNote()
+        let alphaID = controller.document.notes[0].id
+        let betaID = controller.document.notes[1].id
+
+        let panel = try XCTUnwrap(controller.panel)
+        XCTAssertTrue(panel.acceptsMouseMovedEvents)
+
+        let chrome = try XCTUnwrap(panel.contentView as? StickiesChrome)
+        let betaCardModel = try XCTUnwrap(chrome.model.cardModelsByID[betaID])
+        var dataChangedCount = 0
+        controller.onDataChanged = { dataChangedCount += 1 }
+
+        controller.updateContent(noteID: alphaID, content: "Updated Alpha")
+        XCTAssertEqual(chrome.model.cardModelsByID[alphaID]?.note.content, "Updated Alpha")
+        XCTAssertTrue(chrome.model.cardModelsByID[betaID] === betaCardModel)
+        XCTAssertEqual(dataChangedCount, 0)
+
+        controller.toggleFloating(noteID: alphaID)
+        let floating = try XCTUnwrap(controller.floatingWindows[alphaID])
+        XCTAssertTrue(floating.panel.acceptsMouseMovedEvents)
+        controller.dockNote(noteID: alphaID)
+
+        controller.hide(animated: false)
+        XCTAssertFalse(controller.isVisible)
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.panel === panel)
+
+        controller.setEnabled(false, style: style, cardSize: .standard)
+        XCTAssertNil(controller.panel)
+        controller.setEnabled(true, style: style, cardSize: .standard)
+
+        // Superseding the opening note with Cmd-N during the presentation fade must keep focus on the newer note.
+        controller.openLockedAndCreate(at: anchor, on: screen, style: style, cardSize: .standard)
+        let firstCreatedID = try XCTUnwrap(controller.document.notes.last?.id)
+        controller.createNewNote()
+        let newestID = try XCTUnwrap(controller.document.notes.last?.id)
+        XCTAssertNotEqual(firstCreatedID, newestID)
+        try await Task.sleep(for: .milliseconds(250))
+        if let currentPanel = controller.panel, currentPanel.isKeyWindow {
+            XCTAssertEqual((currentPanel.firstResponder as? NSView)?.accessibilityIdentifier(),
+                           "sticky-editor-\(newestID.uuidString)")
+        } else if let currentChrome = controller.panel?.contentView as? StickiesChrome {
+            XCTAssertNotEqual(currentChrome.model.focusedNoteID, firstCreatedID)
+        }
+        controller.hide(animated: false)
+        await controller.flush()
     }
 }

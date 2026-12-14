@@ -197,6 +197,7 @@ final class StickyNotesTests: XCTestCase {
 
     func testTodoProgressSearchMatchingAndFloatingFrameValidation() throws {
         XCTAssertNil(StickyNote(content: "Plain note\n- bullet").todoProgress)
+        XCTAssertNil(StickyNote(content: "Intro\u{000C}- [x] Done").todoProgress)
 
         let partial = StickyNote(content: "# Sprint\n- [ ] Task A\n- [X] Task B\n- [ ] Task C")
         XCTAssertEqual(partial.todoProgress, StickyTodoProgress(completed: 1, total: 3))

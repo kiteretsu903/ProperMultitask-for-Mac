@@ -120,7 +120,6 @@ final class Settings {
             } else {
                 defaults.removeObject(forKey: "stickiesCardHeight")
             }
-            changed?()
         }
     }
     var showAppsLabel: Bool {

@@ -24,7 +24,9 @@ import TaskbarCore
 }
 
 @MainActor final class StickyFloatingNoteModel: ObservableObject {
-    @Published var note: StickyNote
+    @Published private(set) var note: StickyNote
+    @Published private(set) var derivedTitle: String
+    @Published private(set) var todoProgress: StickyTodoProgress?
     @Published var style: TaskbarStyle
     @Published var cardSize: StickyCardSize
     @Published var focusToken: UUID?
@@ -40,9 +42,20 @@ import TaskbarCore
 
     init(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize, focusToken: UUID? = nil) {
         self.note = note
+        self.derivedTitle = note.derivedTitle
+        self.todoProgress = note.todoProgress
         self.style = style
         self.cardSize = cardSize
         self.focusToken = focusToken
+    }
+
+    func update(note next: StickyNote) {
+        guard note != next else { return }
+        if note.content != next.content {
+            derivedTitle = next.derivedTitle
+            todoProgress = next.todoProgress
+        }
+        note = next
     }
 }
 
@@ -77,6 +90,8 @@ import TaskbarCore
         VStack(spacing: 6) {
             StickyNoteHeaderBar(
                 note: model.note,
+                derivedTitle: model.derivedTitle,
+                todoProgress: model.todoProgress,
                 dark: model.style.dark,
                 defaultFontSize: model.cardSize.fontSize,
                 hovered: titleHovered,
@@ -136,6 +151,7 @@ import TaskbarCore
     var onFrameChanged: ((NSRect) -> Void)?
 
     private var suppressFrameNotifications = false
+    private var frameReportWork: DispatchWorkItem?
 
     init(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize, initialFrame: NSRect, focusToken: UUID? = nil) {
         self.noteID = note.id
@@ -154,6 +170,7 @@ import TaskbarCore
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        panel.acceptsMouseMovedEvents = true
         panel.appearance = style.appearance
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.minSize = NSSize(width: StickyWindowFrame.minWidth, height: StickyWindowFrame.minHeight)
@@ -182,10 +199,12 @@ import TaskbarCore
     }
 
     func update(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize) {
-        model.note = note
-        model.style = style
-        model.cardSize = cardSize
-        panel.title = note.derivedTitle
+        model.update(note: note)
+        if model.style != style { model.style = style }
+        if model.cardSize != cardSize { model.cardSize = cardSize }
+        if panel.title != model.derivedTitle {
+            panel.title = model.derivedTitle
+        }
         panel.appearance = style.appearance
     }
 
@@ -195,22 +214,42 @@ import TaskbarCore
         suppressFrameNotifications = true
         panel.setFrame(clamped, display: true)
         suppressFrameNotifications = false
+        frameReportWork?.cancel()
+        frameReportWork = nil
         onFrameChanged?(clamped)
     }
 
+    func flushPendingFrameReport() {
+        guard frameReportWork != nil else { return }
+        frameReportWork?.cancel()
+        frameReportWork = nil
+        onFrameChanged?(panel.frame)
+    }
+
     func close() {
+        flushPendingFrameReport()
         panel.delegate = nil
         panel.orderOut(nil)
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard !suppressFrameNotifications else { return }
-        onFrameChanged?(panel.frame)
+        scheduleFrameReport()
     }
 
     func windowDidResize(_ notification: Notification) {
+        scheduleFrameReport()
+    }
+
+    private func scheduleFrameReport() {
         guard !suppressFrameNotifications else { return }
-        onFrameChanged?(panel.frame)
+        frameReportWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.frameReportWork = nil
+            self.onFrameChanged?(self.panel.frame)
+        }
+        frameReportWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     static func clampedFrame(_ rect: NSRect, on screens: [NSScreen]) -> NSRect {

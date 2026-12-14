@@ -80,8 +80,6 @@ import TaskbarCore
 
     private var chrome: StickiesChrome?
     private var sceneModel: StickiesSceneModel?
-    private var retiring: [StickiesPanel] = []
-    private var motions: [Int: PanelMotion] = [:]
     private(set) var floatingWindows: [UUID: StickyFloatingWindowController] = [:]
     private var enabled = true
     private var generation = UUID()
@@ -97,8 +95,7 @@ import TaskbarCore
     private var hoverSchedule: DispatchWorkItem?
     private var hoverTargetDisplayID: UInt32?
     private var hoverRevision = 0
-    private var hoverDismissTimer: Timer?
-    private var hoverOutsideSince: TimeInterval?
+    private var hoverDismissWork: DispatchWorkItem?
 
     private var saveDebounce: DispatchWorkItem?
     private var inFlightSave: Task<Void, Never>?
@@ -142,10 +139,16 @@ import TaskbarCore
 
     deinit {
         MainActor.assumeIsolated {
+            hoverSchedule?.cancel()
+            hoverDismissWork?.cancel()
             focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
             workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             floatingWindows.values.forEach { $0.close() }
             floatingWindows.removeAll()
+            panel?.orderOut(nil)
+            panel = nil
+            chrome = nil
+            sceneModel = nil
         }
     }
 
@@ -193,12 +196,12 @@ import TaskbarCore
         if let lastColor = document.notes.last?.color {
             lastUsedColor = lastColor
         }
-        sceneModel?.notes = document.notes
+        sceneModel?.setNotes(document.notes)
         sceneModel?.loadError = loadError
         sceneModel?.saveError = saveError
         syncFloatingWindows()
         if isVisible {
-            repositionPanel(animated: false)
+            repositionPanel()
         }
         onDataChanged?()
     }
@@ -206,9 +209,22 @@ import TaskbarCore
     func setEnabled(_ isEnabled: Bool, style: TaskbarStyle, cardSize: StickyCardSize, customCardHeight: CGFloat? = nil) {
         enabled = isEnabled
         if !isEnabled {
+            flushPendingFloatingFrames()
+            flushDebouncedSaveAsync()
             hide(animated: false)
+            releasePanel()
         }
         applyStyle(style, cardSize: cardSize, customCardHeight: customCardHeight)
+    }
+
+    private func releasePanel() {
+        generation = UUID()
+        pendingKeyFocusToken = nil
+        targetPanelFrame = nil
+        panel?.orderOut(nil)
+        panel = nil
+        chrome = nil
+        sceneModel = nil
     }
 
     // MARK: - Presentation
@@ -220,7 +236,7 @@ import TaskbarCore
         if mode == .hover && displayID == targetDisplayID {
             anchorRect = anchor
             currentScreen = screen
-            stopHoverDismissTimer()
+            stopHoverDismiss()
             return
         }
         if hoverSchedule != nil && hoverTargetDisplayID == targetDisplayID {
@@ -232,7 +248,7 @@ import TaskbarCore
         hoverRevision &+= 1
         hoverTargetDisplayID = targetDisplayID
         let revision = hoverRevision
-        let delay = panel == nil ? max(0, showDelay) : 0
+        let delay = isVisible ? 0 : max(0, showDelay)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.hoverRevision == revision else { return }
             self.hoverSchedule = nil
@@ -314,31 +330,25 @@ import TaskbarCore
                             cardSize: StickyCardSize, customCardHeight: CGFloat?,
                             mode targetMode: PresentationMode, createNew: Bool) {
         let destinationID = Self.screenDisplayID(screen)
+        let previousDisplayID = displayID
+        let wasVisible = isVisible
         anchorRect = anchor
         currentScreen = screen
         currentStyle = style
         currentCardSize = cardSize
         currentCustomCardHeight = customCardHeight
-        stopHoverDismissTimer()
+        stopHoverDismiss()
 
         if createNew && loadError == nil {
             appendNewNoteInMemory()
         }
 
-        let existing = (displayID == destinationID) ? panel : nil
-        let interruptedPose: (frame: NSRect, alpha: CGFloat)?
-        if let existing {
-            interruptedPose = interruptMotion(existing) ?? (existing.frame, existing.alphaValue)
-        } else {
-            teardownPanels(animated: false)
-            interruptedPose = nil
-        }
-
         let computed = computePanelLayout(anchor: anchor, screen: screen, cardSize: cardSize, customCardHeight: customCardHeight)
         let targetFrame = computed.frame
         targetPanelFrame = targetFrame
+
         let p: StickiesPanel
-        if let existing {
+        if let existing = panel {
             p = existing
         } else {
             _ = TaskbarGlassAppearance.isStickiesInstalled
@@ -356,6 +366,8 @@ import TaskbarCore
             p.appearance = style.appearance
             p.animationBehavior = .none
             p.hasShadow = false
+            p.isReleasedWhenClosed = false
+            p.acceptsMouseMovedEvents = true
             p.hidesOnDeactivate = false
             p.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
             p.onEscape = { [weak self] in self?.handleEscape() }
@@ -364,29 +376,40 @@ import TaskbarCore
         }
 
         let model = sceneModel ?? makeSceneModel(style: style, cardSize: cardSize, layout: computed.layout, locked: targetMode == .locked)
-        model.notes = document.notes
-        model.style = style
-        model.cardSize = cardSize
-        model.cardBodyHeight = computed.layout.cardBodyHeight
-        model.columns = computed.layout.columns
-        model.addButtonOnNewRow = computed.layout.addButtonOnNewRow
-        model.isLockedOpen = (targetMode == .locked)
-        model.loadError = loadError
-        model.saveError = saveError
-        model.undoState = undoState
+        model.setNotes(document.notes)
+        if model.style != style { model.style = style }
+        if model.cardSize != cardSize { model.cardSize = cardSize }
+        if abs(model.cardBodyHeight - computed.layout.cardBodyHeight) > 0.5 {
+            model.cardBodyHeight = computed.layout.cardBodyHeight
+        }
+        if model.columns != computed.layout.columns { model.columns = computed.layout.columns }
+        if model.addButtonOnNewRow != computed.layout.addButtonOnNewRow {
+            model.addButtonOnNewRow = computed.layout.addButtonOnNewRow
+        }
+        if model.needsVerticalScroll != computed.layout.needsVerticalScroll {
+            model.needsVerticalScroll = computed.layout.needsVerticalScroll
+        }
+        if model.isLockedOpen != (targetMode == .locked) { model.isLockedOpen = (targetMode == .locked) }
+        if model.loadError != loadError { model.loadError = loadError }
+        if model.saveError != saveError { model.saveError = saveError }
+        if model.undoState?.note != undoState?.note { model.undoState = undoState }
         if createNew && loadError == nil, let created = document.notes.last {
-            model.pendingFocusRequest = (created.id, UUID())
+            model.requestFocus(noteID: created.id)
         }
         sceneModel = model
 
         let contentChrome: StickiesChrome
-        if let existingChrome = chrome, existing != nil {
+        if let existingChrome = chrome {
             contentChrome = existingChrome
         } else {
             let createdChrome = StickiesChrome(frame: NSRect(origin: .zero, size: targetFrame.size), model: model)
             createdChrome.identifier = NSUserInterfaceItemIdentifier("stickies-content")
             chrome = createdChrome
             contentChrome = createdChrome
+        }
+
+        if p.contentView !== contentChrome {
+            p.contentView = contentChrome
         }
 
         panel = p
@@ -400,18 +423,24 @@ import TaskbarCore
 
         let token = UUID()
         generation = token
+        let openingFocusID = model.focusedNoteID
+        let openingFocusRevision = model.focusRequestRevision
+        let alreadyOnDisplay = wasVisible && previousDisplayID == destinationID && p.isVisible
 
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            if p.contentView !== contentChrome { p.contentView = contentChrome }
-            p.setFrame(targetFrame, display: true)
-            p.alphaValue = 1
+        if !alreadyOnDisplay || !p.frame.equalTo(targetFrame) {
+            p.setFrame(targetFrame, display: alreadyOnDisplay)
+            contentChrome.frame = NSRect(origin: .zero, size: targetFrame.size)
             contentChrome.needsLayout = true
             contentChrome.layoutSubtreeIfNeeded()
+        }
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || alreadyOnDisplay {
+            p.alphaValue = 1
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
                 p.makeKey()
-                restorePendingFocusIfNeeded(in: p)
+                restorePendingFocusIfNeeded(in: p, fallbackNoteID: openingFocusID)
             } else {
                 p.orderFrontRegardless()
             }
@@ -419,32 +448,9 @@ import TaskbarCore
             return
         }
 
-        let openingFocusID = model.pendingFocusRequest?.id
-        if existing != nil {
-            if targetMode == .locked {
-                NSApp.activate(ignoringOtherApps: true)
-                p.orderFrontRegardless()
-                p.makeKey()
-                pendingKeyFocusToken = p.isKeyWindow ? nil : token
-            } else {
-                pendingKeyFocusToken = nil
-                p.orderFrontRegardless()
-            }
-            animate(p, to: targetFrame, alpha: 1,
-                    curve: .spring(perceptualDuration: 0.19, bounce: 0.04, fadeDuration: 0.18),
-                    from: interruptedPose, content: contentChrome) { [weak self] in
-                guard let self, self.generation == token, let panel = self.panel else { return }
-                self.finishLockedPresentationFocus(in: panel, token: token, fallbackNoteID: openingFocusID)
-            }
-            onPresentationChanged?()
-            return
+        if !p.isVisible || p.alphaValue <= 0.02 {
+            p.alphaValue = 0
         }
-
-        p.contentView = contentChrome
-        contentChrome.needsLayout = true
-        contentChrome.layoutSubtreeIfNeeded()
-        p.alphaValue = 0
-        p.setFrame(targetFrame.offsetBy(dx: 0, dy: -10), display: false)
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
             p.orderFrontRegardless()
@@ -454,15 +460,24 @@ import TaskbarCore
             pendingKeyFocusToken = nil
             p.orderFrontRegardless()
         }
-        animate(p, to: targetFrame, alpha: 1,
-                curve: .timing(duration: 0.22, function: CAMediaTimingFunction(controlPoints: 1.0/3, 1, 2.0/3, 1))) { [weak self] in
-            guard let self, self.generation == token, let panel = self.panel else { return }
-            self.finishLockedPresentationFocus(in: panel, token: token, fallbackNoteID: openingFocusID)
-        }
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            p.animator().alphaValue = 1
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == token, let panel = self.panel else { return }
+                self.finishLockedPresentationFocus(in: panel, token: token,
+                                                   fallbackNoteID: openingFocusID,
+                                                   openingFocusRevision: openingFocusRevision)
+            }
+        })
         onPresentationChanged?()
     }
 
-    private func finishLockedPresentationFocus(in panel: StickiesPanel, token: UUID, fallbackNoteID: UUID?) {
+    private func finishLockedPresentationFocus(in panel: StickiesPanel, token: UUID,
+                                               fallbackNoteID: UUID?, openingFocusRevision: UInt64) {
         let canRetry = pendingKeyFocusToken == token
         pendingKeyFocusToken = nil
         guard mode == .locked else { return }
@@ -470,9 +485,12 @@ import TaskbarCore
             panel.makeKey()
         }
         if panel.isKeyWindow {
-            restorePendingFocusIfNeeded(in: panel, fallbackNoteID: fallbackNoteID)
+            let unconsumed = sceneModel?.focusRequestRevision == openingFocusRevision &&
+                !isSearchResponder(in: panel) &&
+                !(panel.firstResponder is StickyMarkdownTextView)
+            restorePendingFocusIfNeeded(in: panel, fallbackNoteID: unconsumed ? fallbackNoteID : nil)
         } else {
-            sceneModel?.pendingFocusRequest = nil
+            sceneModel?.requestFocus(noteID: nil)
         }
     }
 
@@ -480,7 +498,7 @@ import TaskbarCore
         guard mode == .hover, let panel else { return }
         mode = .locked
         pendingKeyFocusToken = nil
-        stopHoverDismissTimer()
+        stopHoverDismiss()
         panel.allowKeyFocus = true
         sceneModel?.isLockedOpen = true
         NSApp.activate(ignoringOtherApps: true)
@@ -491,38 +509,63 @@ import TaskbarCore
 
     func hide(animated: Bool = true) {
         cancelHoverSchedule()
-        stopHoverDismissTimer()
-        guard isVisible || panel != nil || !retiring.isEmpty else { return }
+        stopHoverDismiss()
+        guard isVisible || panel?.isVisible == true else { return }
         flushDebouncedSaveAsync()
         clearUndoState()
         mode = .hidden
         displayID = nil
+        pendingKeyFocusToken = nil
+        targetPanelFrame = nil
         sceneModel?.isLockedOpen = false
-        sceneModel?.pendingFocusRequest = nil
+        sceneModel?.requestFocus(noteID: nil)
         sceneModel?.isSearchActive = false
         sceneModel?.searchQuery = ""
         sceneModel?.activeSearchEditNoteID = nil
-        teardownPanels(animated: animated)
+
+        let hideToken = UUID()
+        generation = hideToken
+        if let panel {
+            panel.allowKeyFocus = false
+            panel.ignoresMouseEvents = true
+            if panel.firstResponder != nil {
+                panel.makeFirstResponder(nil)
+            }
+            if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                panel.alphaValue = 0
+                panel.orderOut(nil)
+            } else {
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.14
+                    context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    panel.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.mode == .hidden, self.generation == hideToken else { return }
+                        self.panel?.orderOut(nil)
+                    }
+                })
+            }
+        }
         onPresentationChanged?()
     }
 
     func hide(on display: UInt32) {
         if displayID == display {
             hide(animated: false)
+        } else if let panel, Self.screenDisplayID(panel.screen) == display {
+            generation = UUID()
+            panel.alphaValue = 0
+            panel.orderOut(nil)
         }
-        for old in retiring where Self.screenDisplayID(old.screen) == display {
-            cancelMotion(old)
-            old.orderOut(nil)
-        }
-        retiring.removeAll { !$0.isVisible }
     }
 
     func updateAnchor(_ anchor: NSRect, on display: UInt32) {
-        guard displayID == display else { return }
+        guard displayID == display, isVisible else { return }
         anchorRect = anchor
         if let screen = currentScreen ?? NSScreen.screens.first(where: { Self.screenDisplayID($0) == display }) {
             currentScreen = screen
-            repositionPanel(animated: false)
+            repositionPanel()
         }
     }
 
@@ -536,19 +579,20 @@ import TaskbarCore
             chrome?.applyStyle(style, cardSize: cardSize,
                                cardBodyHeight: computed.layout.cardBodyHeight,
                                columns: computed.layout.columns,
-                               addButtonOnNewRow: computed.layout.addButtonOnNewRow)
+                               addButtonOnNewRow: computed.layout.addButtonOnNewRow,
+                               needsVerticalScroll: computed.layout.needsVerticalScroll)
         } else {
             let fallbackHeight = StickyStripLayout.clampedCardHeight(customCardHeight ?? cardSize.cardHeight)
             chrome?.applyStyle(style, cardSize: cardSize, cardBodyHeight: fallbackHeight,
-                               columns: 1, addButtonOnNewRow: false)
+                               columns: 1, addButtonOnNewRow: false, needsVerticalScroll: false)
         }
-        for window in ([panel].compactMap { $0 } + retiring) {
-            window.prefersActiveGlass = style.usesLiquidGlass
-            window.appearance = style.appearance
+        if let panel {
+            panel.prefersActiveGlass = style.usesLiquidGlass
+            panel.appearance = style.appearance
         }
         syncFloatingWindows()
         if sizeChanged && isVisible {
-            repositionPanel(animated: true)
+            repositionPanel()
         }
     }
 
@@ -557,8 +601,7 @@ import TaskbarCore
     }
 
     var presentationFrame: NSRect? {
-        guard let panel else { return nil }
-        return motions[panel.windowNumber]?.visibleFrame ?? panel.frame
+        panel?.frame
     }
 
     private var visibleFrame: NSRect? {
@@ -570,12 +613,12 @@ import TaskbarCore
     }
 
     func containsInteraction(at point: NSPoint, on display: UInt32) -> Bool {
-        displayID == display && panel?.isVisible == true &&
+        isVisible && displayID == display && panel?.isVisible == true &&
             visibleFrame?.insetBy(dx: -8, dy: -12).contains(point) == true
     }
 
     func updateMousePassthrough(at point: NSPoint) {
-        guard let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
+        guard isVisible, let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
         panel.ignoresMouseEvents = !(visibleFrame?.contains(point) ?? false)
     }
 
@@ -591,47 +634,31 @@ import TaskbarCore
         }
 
         if overButton || containsPoint(point) || trackingMenu {
-            hoverOutsideSince = nil
-            stopHoverDismissTimer()
+            stopHoverDismiss()
         } else {
-            startHoverDismissTimer(hideDelay: hideDelay)
+            scheduleHoverDismiss(hideDelay: hideDelay)
         }
     }
 
-    private func startHoverDismissTimer(hideDelay: TimeInterval) {
-        guard hoverDismissTimer == nil else { return }
-        hoverOutsideSince = nil
-        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, self.mode == .hover else {
-                    timer.invalidate()
-                    self?.hoverDismissTimer = nil
-                    self?.hoverOutsideSince = nil
-                    return
-                }
-                let point = NSEvent.mouseLocation
-                if self.containsPoint(point) || self.anchorRect.contains(point) {
-                    self.hoverOutsideSince = nil
-                    return
-                }
-                let now = ProcessInfo.processInfo.systemUptime
-                if self.hoverOutsideSince == nil { self.hoverOutsideSince = now }
-                if now - (self.hoverOutsideSince ?? now) >= hideDelay {
-                    timer.invalidate()
-                    self.hoverDismissTimer = nil
-                    self.hoverOutsideSince = nil
-                    self.hide(animated: true)
-                }
+    private func scheduleHoverDismiss(hideDelay: TimeInterval) {
+        guard hoverDismissWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverDismissWork = nil
+            guard self.mode == .hover else { return }
+            let point = NSEvent.mouseLocation
+            if self.containsPoint(point) || self.anchorRect.contains(point) {
+                return
             }
+            self.hide(animated: true)
         }
-        hoverDismissTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        hoverDismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, hideDelay), execute: work)
     }
 
-    private func stopHoverDismissTimer() {
-        hoverDismissTimer?.invalidate()
-        hoverDismissTimer = nil
-        hoverOutsideSince = nil
+    private func stopHoverDismiss() {
+        hoverDismissWork?.cancel()
+        hoverDismissWork = nil
     }
 
     // MARK: - Note Mutations
@@ -648,10 +675,10 @@ import TaskbarCore
         if mode == .hover { promoteToLockedOpen() }
         appendNewNoteInMemory()
         if let created = document.notes.last {
-            sceneModel?.notes = document.notes
-            sceneModel?.pendingFocusRequest = (created.id, UUID())
+            sceneModel?.setNotes(document.notes)
+            sceneModel?.requestFocus(noteID: created.id)
             if isVisible {
-                repositionPanel(animated: true)
+                repositionPanel()
             }
             scheduleDebouncedSave()
             onDataChanged?()
@@ -671,10 +698,10 @@ import TaskbarCore
         let clamped = StickyFloatingWindowController.clampedFrame(baseRect, on: NSScreen.screens)
         document.notes[lastIdx].floatingFrame = StickyWindowFrame(clamped)
         let createdID = document.notes[lastIdx].id
-        sceneModel?.notes = document.notes
+        sceneModel?.setNotes(document.notes)
         syncFloatingWindows(focusNoteID: createdID)
         if isVisible {
-            repositionPanel(animated: true)
+            repositionPanel()
         }
         scheduleDebouncedSave()
         onDataChanged?()
@@ -685,10 +712,12 @@ import TaskbarCore
         if mode == .hover { promoteToLockedOpen() }
         guard let sceneModel else { return }
         let wasActive = sceneModel.isSearchActive
+        sceneModel.requestFocus(noteID: nil)
+        sceneModel.bumpFocusRequestRevision()
         sceneModel.isSearchActive = true
         sceneModel.searchFocusToken = UUID()
         if isVisible && !wasActive {
-            repositionPanel(animated: true, focusSearch: true)
+            repositionPanel(focusSearch: true)
         }
     }
 
@@ -699,7 +728,7 @@ import TaskbarCore
         sceneModel.searchQuery = ""
         sceneModel.activeSearchEditNoteID = nil
         if reposition && isVisible && wasActive {
-            repositionPanel(animated: true)
+            repositionPanel()
         }
     }
 
@@ -709,9 +738,9 @@ import TaskbarCore
     }
 
     func focusFirstMatchingNote() {
-        guard let first = sceneModel?.filteredNotes.first else { return }
+        guard let first = sceneModel?.visibleCards.first else { return }
         if mode == .hover { promoteToLockedOpen() }
-        sceneModel?.pendingFocusRequest = (first.id, UUID())
+        sceneModel?.requestFocus(noteID: first.id)
         if let panel {
             restorePendingFocusIfNeeded(in: panel, fallbackNoteID: first.id)
         }
@@ -741,13 +770,12 @@ import TaskbarCore
         let clamped = StickyFloatingWindowController.clampedFrame(frame, on: NSScreen.screens)
         document.notes[idx].floatingFrame = StickyWindowFrame(clamped)
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindows(focusNoteID: noteID)
         if isVisible {
             hide(animated: true)
         }
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func dockNote(noteID: UUID) {
@@ -755,10 +783,9 @@ import TaskbarCore
               document.notes[idx].floatingFrame != nil else { return }
         document.notes[idx].floatingFrame = nil
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindows()
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func updateFloatingFrame(noteID: UUID, frame: NSRect) {
@@ -867,10 +894,9 @@ import TaskbarCore
               document.notes[idx].content != content else { return }
         document.notes[idx].content = content
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func updateColor(noteID: UUID, color: StickyColor) {
@@ -879,10 +905,9 @@ import TaskbarCore
         lastUsedColor = color
         document.notes[idx].color = color
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func adjustFontSize(noteID: UUID, delta: Double) {
@@ -892,10 +917,9 @@ import TaskbarCore
         guard document.notes[idx].fontSize != next else { return }
         document.notes[idx].fontSize = next
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func resetFontSize(noteID: UUID) {
@@ -903,10 +927,9 @@ import TaskbarCore
               document.notes[idx].fontSize != nil else { return }
         document.notes[idx].fontSize = nil
         document.notes[idx].updatedAt = Date()
-        sceneModel?.notes = document.notes
+        sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     func previewCardHeight(_ proposedHeight: CGFloat) {
@@ -918,7 +941,7 @@ import TaskbarCore
         sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
         sceneModel?.columns = computed.layout.columns
         sceneModel?.addButtonOnNewRow = computed.layout.addButtonOnNewRow
-        cancelMotion(panel)
+        sceneModel?.needsVerticalScroll = computed.layout.needsVerticalScroll
         targetPanelFrame = computed.frame
         panel.setFrame(computed.frame, display: true)
         chrome?.frame = NSRect(origin: .zero, size: computed.frame.size)
@@ -933,7 +956,7 @@ import TaskbarCore
         } else {
             currentCustomCardHeight = nil
             onCardHeightChanged?(nil)
-            repositionPanel(animated: true)
+            repositionPanel()
         }
     }
 
@@ -946,10 +969,10 @@ import TaskbarCore
         } else {
             clearUndoState()
         }
-        sceneModel?.notes = document.notes
+        sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
         if isVisible {
-            repositionPanel(animated: true)
+            repositionPanel()
         }
         scheduleDebouncedSave()
         onDataChanged?()
@@ -960,11 +983,11 @@ import TaskbarCore
         clearUndoState()
         let clamped = min(max(0, state.index), document.notes.count)
         document.notes.insert(state.note, at: clamped)
-        sceneModel?.notes = document.notes
+        sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
-        sceneModel?.pendingFocusRequest = (state.note.id, UUID())
+        sceneModel?.requestFocus(noteID: state.note.id)
         if isVisible {
-            repositionPanel(animated: true)
+            repositionPanel()
         }
         scheduleDebouncedSave()
         onDataChanged?()
@@ -975,9 +998,8 @@ import TaskbarCore
               toIndex >= 0, toIndex < document.notes.count, from != toIndex else { return }
         let moved = document.notes.remove(at: from)
         document.notes.insert(moved, at: toIndex)
-        sceneModel?.notes = document.notes
+        sceneModel?.setNotes(document.notes)
         scheduleDebouncedSave()
-        onDataChanged?()
     }
 
     private func setUndoState(note: StickyNote, index: Int) {
@@ -1011,7 +1033,12 @@ import TaskbarCore
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: work)
     }
 
+    private func flushPendingFloatingFrames() {
+        floatingWindows.values.forEach { $0.flushPendingFrameReport() }
+    }
+
     private func flushDebouncedSaveAsync() {
+        flushPendingFloatingFrames()
         saveDebounce?.cancel()
         saveDebounce = nil
         guard initialLoadDone, loadError == nil else { return }
@@ -1025,6 +1052,7 @@ import TaskbarCore
 
     func flush() async {
         await ensureLoaded()
+        flushPendingFloatingFrames()
         saveDebounce?.cancel()
         saveDebounce = nil
         _ = await inFlightSave?.value
@@ -1223,6 +1251,7 @@ import TaskbarCore
             cardBodyHeight: layout.cardBodyHeight,
             columns: layout.columns,
             addButtonOnNewRow: layout.addButtonOnNewRow,
+            needsVerticalScroll: layout.needsVerticalScroll,
             isLockedOpen: locked,
             loadError: loadError,
             saveError: saveError
@@ -1246,12 +1275,8 @@ import TaskbarCore
         model.onCloseSearch = { [weak self] in self?.closeSearch() }
         model.onSearchQueryChanged = { [weak self] query in self?.updateSearchQuery(query) }
         model.onSearchSubmit = { [weak self] in self?.focusFirstMatchingNote() }
-        model.onFocusConsumed = { [weak self] token in
-            guard let self else { return }
-            if let panel = self.panel, self.motions[panel.windowNumber] != nil { return }
-            if self.sceneModel?.pendingFocusRequest?.token == token {
-                self.sceneModel?.pendingFocusRequest = nil
-            }
+        model.onFocusConsumed = { [weak self] noteID, token in
+            self?.sceneModel?.consumeFocus(noteID: noteID, token: token)
         }
         return model
     }
@@ -1285,49 +1310,44 @@ import TaskbarCore
         return (windowFrame, computed.layout)
     }
 
-    private func repositionPanel(animated: Bool, focusSearch: Bool = false) {
+    private func repositionPanel(focusSearch: Bool = false) {
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen,
                                           cardSize: currentCardSize, customCardHeight: currentCustomCardHeight)
-        sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
-        sceneModel?.columns = computed.layout.columns
-        sceneModel?.addButtonOnNewRow = computed.layout.addButtonOnNewRow
+        if let sceneModel {
+            if abs(sceneModel.cardBodyHeight - computed.layout.cardBodyHeight) > 0.5 {
+                sceneModel.cardBodyHeight = computed.layout.cardBodyHeight
+            }
+            if sceneModel.columns != computed.layout.columns {
+                sceneModel.columns = computed.layout.columns
+            }
+            if sceneModel.addButtonOnNewRow != computed.layout.addButtonOnNewRow {
+                sceneModel.addButtonOnNewRow = computed.layout.addButtonOnNewRow
+            }
+            if sceneModel.needsVerticalScroll != computed.layout.needsVerticalScroll {
+                sceneModel.needsVerticalScroll = computed.layout.needsVerticalScroll
+            }
+        }
         let targetFrame = computed.frame
         let currentTarget = targetPanelFrame ?? panel.frame
-        guard !targetFrame.equalTo(currentTarget) else { return }
+        guard !targetFrame.equalTo(currentTarget) else {
+            if focusSearch, mode == .locked, let searchField = findSearchField(in: panel.contentView) {
+                panel.makeFirstResponder(searchField)
+            }
+            return
+        }
         targetPanelFrame = targetFrame
 
         let searchFocused = focusSearch || isSearchResponder(in: panel)
         let focusedEditor = searchFocused ? nil : (panel.firstResponder as? StickyMarkdownTextView)
         let focusedRange = focusedEditor?.selectedRange()
-        let pendingFocusID = sceneModel?.pendingFocusRequest?.id
+        let pendingFocusID = sceneModel?.focusedNoteID
         let shouldRestoreFocus = (mode == .locked)
 
-        guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            cancelMotion(panel)
-            panel.setFrame(targetFrame, display: true)
-            chrome?.frame = NSRect(origin: .zero, size: targetFrame.size)
-            chrome?.needsLayout = true
-            chrome?.layoutSubtreeIfNeeded()
-            if shouldRestoreFocus {
-                restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
-                                            editor: focusedEditor, range: focusedRange)
-            }
-            return
-        }
-
-        let interrupted = interruptMotion(panel) ?? (panel.frame, panel.alphaValue)
-        let token = UUID()
-        generation = token
-        animate(panel, to: targetFrame, alpha: 1,
-                curve: .spring(perceptualDuration: 0.19, bounce: 0.04, fadeDuration: 0.18),
-                from: interrupted, content: chrome) { [weak self] in
-            guard let self, self.generation == token, let panel = self.panel else { return }
-            if shouldRestoreFocus {
-                self.restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
-                                                 editor: focusedEditor, range: focusedRange)
-            }
-        }
+        panel.setFrame(targetFrame, display: true)
+        chrome?.frame = NSRect(origin: .zero, size: targetFrame.size)
+        chrome?.needsLayout = true
+        chrome?.layoutSubtreeIfNeeded()
         if shouldRestoreFocus {
             restoreEditorOrPendingFocus(in: panel, pendingID: pendingFocusID, searchFocused: searchFocused,
                                         editor: focusedEditor, range: focusedRange)
@@ -1335,29 +1355,27 @@ import TaskbarCore
     }
 
     private func restorePendingFocusIfNeeded(in panel: StickiesPanel, fallbackNoteID: UUID? = nil) {
-        guard let targetID = sceneModel?.pendingFocusRequest?.id ?? fallbackNoteID,
+        guard let targetID = sceneModel?.focusedNoteID ?? fallbackNoteID,
               let tv = findEditor(for: targetID, in: panel.contentView) else { return }
         if panel.firstResponder !== tv {
             panel.makeFirstResponder(tv)
             let end = (tv.string as NSString).length
             tv.setSelectedRange(NSRange(location: end, length: 0))
         }
-        if sceneModel?.pendingFocusRequest?.id == targetID {
-            sceneModel?.pendingFocusRequest = nil
+        if sceneModel?.focusedNoteID == targetID {
+            sceneModel?.requestFocus(noteID: nil)
         }
     }
 
     private func restoreEditorOrPendingFocus(in panel: StickiesPanel, pendingID: UUID?, searchFocused: Bool,
                                              editor: StickyMarkdownTextView?, range: NSRange?) {
-        let targetPendingID = sceneModel?.pendingFocusRequest?.id ?? pendingID
+        let targetPendingID = sceneModel?.focusedNoteID ?? pendingID
         if let targetPendingID,
            let tv = findEditor(for: targetPendingID, in: panel.contentView) {
             panel.makeFirstResponder(tv)
             let end = (tv.string as NSString).length
             tv.setSelectedRange(NSRange(location: end, length: 0))
-            if motions[panel.windowNumber] == nil, sceneModel?.pendingFocusRequest?.id == targetPendingID {
-                sceneModel?.pendingFocusRequest = nil
-            }
+            sceneModel?.requestFocus(noteID: nil)
             return
         }
         if searchFocused, sceneModel?.isSearchActive == true,
@@ -1405,52 +1423,6 @@ import TaskbarCore
             if let found = findEditor(for: noteID, in: subview) { return found }
         }
         return nil
-    }
-
-    private func cancelMotion(_ panel: StickiesPanel) {
-        motions.removeValue(forKey: panel.windowNumber)?.cancel()
-    }
-
-    private func interruptMotion(_ panel: StickiesPanel) -> (frame: NSRect, alpha: CGFloat)? {
-        motions.removeValue(forKey: panel.windowNumber)?.interrupt()
-    }
-
-    private func animate(_ panel: StickiesPanel, to frame: NSRect, alpha: CGFloat, curve: PanelMotionCurve,
-                         from: (frame: NSRect, alpha: CGFloat)? = nil, content: NSView? = nil,
-                         completion: @escaping () -> Void) {
-        cancelMotion(panel)
-        let number = panel.windowNumber
-        motions[number] = PanelMotion(panel: panel, to: frame, alpha: alpha, curve: curve,
-                                      from: from, content: content) { [weak self] in
-            self?.motions[number] = nil
-            completion()
-        }
-    }
-
-    private func teardownPanels(animated: Bool) {
-        generation = UUID()
-        pendingKeyFocusToken = nil
-        targetPanelFrame = nil
-        if !animated {
-            retiring.forEach { cancelMotion($0); $0.orderOut(nil) }
-            retiring.removeAll()
-        }
-        guard let old = panel else { return }
-        panel = nil
-        chrome = nil
-        cancelMotion(old)
-        old.allowKeyFocus = false
-        old.ignoresMouseEvents = true
-        guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            old.orderOut(nil)
-            return
-        }
-        retiring.append(old)
-        animate(old, to: old.frame.offsetBy(dx: 0, dy: -8), alpha: 0,
-                curve: .timing(duration: 0.16, function: CAMediaTimingFunction(controlPoints: 1.0/3, 0, 2.0/3, 1.0/3))) { [weak self] in
-            old.orderOut(nil)
-            self?.retiring.removeAll { $0 === old }
-        }
     }
 
     private static func screenDisplayID(_ screen: NSScreen?) -> UInt32? {

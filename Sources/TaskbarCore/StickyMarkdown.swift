@@ -46,6 +46,24 @@ public enum StickyMarkdown {
     private static let underscoreItalicPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])"#)
     private static let orderedListPattern = try! NSRegularExpression(pattern: #"^(\d+)\.\s+(.*)$"#)
 
+    public static func checkboxChecked(in source: NSString, lineStart: Int, contentEnd: Int) -> Bool? {
+        guard contentEnd - lineStart >= 6,
+              source.character(at: lineStart) == 0x2D,
+              source.character(at: lineStart + 1) == 0x20,
+              source.character(at: lineStart + 2) == 0x5B,
+              source.character(at: lineStart + 4) == 0x5D,
+              source.character(at: lineStart + 5) == 0x20
+        else { return nil }
+        switch source.character(at: lineStart + 3) {
+        case 0x20:
+            return false
+        case 0x78, 0x58:
+            return true
+        default:
+            return nil
+        }
+    }
+
     public static func parse(_ text: String) -> [StickyMarkdownRun] {
         let source = text as NSString
         let totalLength = source.length
@@ -79,8 +97,7 @@ public enum StickyMarkdown {
                 runs.append(StickyMarkdownRun(range: NSRange(location: lineStart, length: 1), kind: .syntaxMarker))
                 runs.append(StickyMarkdownRun(range: lineRange, kind: .blockquote))
                 inlineStartOffset = lineStart + 1
-            } else if lineText.hasPrefix("- [ ] ") || lineText.hasPrefix("- [x] ") || lineText.hasPrefix("- [X] ") {
-                let checked = lineText.dropFirst(3).first != " "
+            } else if let checked = checkboxChecked(in: source, lineStart: lineStart, contentEnd: contentEnd) {
                 let boxRange = NSRange(location: lineStart + 2, length: 3)
                 runs.append(StickyMarkdownRun(range: NSRange(location: lineStart, length: 2), kind: .syntaxMarker))
                 runs.append(StickyMarkdownRun(range: lineRange, kind: .listItem))
@@ -369,7 +386,7 @@ public enum StickyMarkdown {
             )
         }
 
-        if lineText.hasPrefix("- [ ] ") || lineText.hasPrefix("- [x] ") || lineText.hasPrefix("- [X] ") {
+        if checkboxChecked(in: source, lineStart: lineStart, contentEnd: contentEnd) != nil {
             return continueOrClear(prefixLength: 6, nextPrefix: "- [ ] ")
         }
         if lineText.hasPrefix("- ") {
