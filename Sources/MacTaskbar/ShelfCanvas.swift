@@ -924,12 +924,12 @@ final class ShelfTile: NSView {
         let badgePath: CGPath?
         let outline: CGPath
         let radius: CGFloat?
-        let ambient: Bool
     }
     private struct PointerLightCache {
         let key: PointerLightCacheKey
         let edgeRadius: CGFloat
         let items: [PointerLightItem]
+        let ambientItems: [PointerLightItem]
         let edges: PointerLight.BakedEdges?
     }
     private let pointerLightOverlay = PointerLightOverlay()
@@ -1046,6 +1046,7 @@ final class ShelfTile: NSView {
             var outlines: [CGPath] = []
             var badgeOutlines: [CGPath] = []
             var entries: [PointerLightItem] = []
+            var ambientEntries: [PointerLightItem] = []
             for tile in tiles {
                 guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.morphArtworkHidden,
                       let item = tile.content,
@@ -1081,41 +1082,64 @@ final class ShelfTile: NSView {
                     badgeRect = localBadgeFrame.offsetBy(dx: dx, dy: dy)
                     surfaceOutline = overlayOutline.union(shiftedBadgePath)
                 }
-                var surfaceRadius: CGFloat? = nil
-                var ambient = false
                 if item.presentation == .grid, item.folder, item.size != .small {
                     let directCount = min(item.previewIDs.count, item.directPreviewCount)
                     let previewSide = min(tile.previewFrame(0).width, tile.previewFrame(0).height)
                     let subIconRadius = previewSide > 0 ? min(85, 0.95 * previewSide) : nil
+                    let previewHoles = darkAppearance ? CGMutablePath() : nil
                     for index in 0..<directCount {
                         let localPreview = tile.previewFrame(index)
-                        var previewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
-                        outlines.append(previewOutline)
-                        if let overlayBadgePath, localPreview.intersects(localBadgeFrame) {
-                            previewOutline = previewOutline.subtracting(overlayBadgePath)
+                        let rawPreviewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
+                        outlines.append(rawPreviewOutline)
+                        if darkAppearance {
+                            previewHoles?.addPath(rawPreviewOutline)
+                            var previewOutline = rawPreviewOutline
+                            if let overlayBadgePath, localPreview.intersects(localBadgeFrame) {
+                                previewOutline = rawPreviewOutline.subtracting(overlayBadgePath)
+                            }
+                            entries.append(PointerLightItem(
+                                id: "\(item.id):preview:\(index)",
+                                rect: localPreview.offsetBy(dx: dx, dy: dy),
+                                badgeRect: nil,
+                                badgePath: nil,
+                                outline: previewOutline,
+                                radius: subIconRadius
+                            ))
                         }
+                    }
+                    if darkAppearance {
+                        var backdropOutline = (directCount > 0 ? previewHoles.map { overlayOutline.subtracting($0) } : nil) ?? overlayOutline
+                        if let overlayBadgePath {
+                            backdropOutline = backdropOutline.union(overlayBadgePath)
+                        }
+                        ambientEntries.append(PointerLightItem(
+                            id: item.id,
+                            rect: localRect.offsetBy(dx: dx, dy: dy),
+                            badgeRect: badgeRect,
+                            badgePath: overlayBadgePath,
+                            outline: backdropOutline,
+                            radius: max(localRect.width, localRect.height) * 0.90
+                        ))
+                    } else {
                         entries.append(PointerLightItem(
-                            id: "\(item.id):preview:\(index)",
-                            rect: localPreview.offsetBy(dx: dx, dy: dy),
-                            badgeRect: nil,
-                            badgePath: nil,
-                            outline: previewOutline,
-                            radius: subIconRadius,
-                            ambient: false
+                            id: item.id,
+                            rect: localRect.offsetBy(dx: dx, dy: dy),
+                            badgeRect: badgeRect,
+                            badgePath: overlayBadgePath,
+                            outline: surfaceOutline,
+                            radius: subIconRadius
                         ))
                     }
-                    surfaceRadius = max(localRect.width, localRect.height) * 0.90
-                    ambient = true
+                } else {
+                    entries.append(PointerLightItem(
+                        id: item.id,
+                        rect: localRect.offsetBy(dx: dx, dy: dy),
+                        badgeRect: badgeRect,
+                        badgePath: overlayBadgePath,
+                        outline: surfaceOutline,
+                        radius: nil
+                    ))
                 }
-                entries.append(PointerLightItem(
-                    id: item.id,
-                    rect: localRect.offsetBy(dx: dx, dy: dy),
-                    badgeRect: badgeRect,
-                    badgePath: overlayBadgePath,
-                    outline: surfaceOutline,
-                    radius: surfaceRadius,
-                    ambient: ambient
-                ))
             }
             let bakedEdges = PointerLight.bakeInnerRim(
                 outlines: outlines,
@@ -1123,20 +1147,45 @@ final class ShelfTile: NSView {
                 scale: backingScale,
                 style: darkAppearance ? .darkSoftBevel : .crisp(lineWidth: 1.0, alpha: 0.42)
             )
-            cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,edges:bakedEdges)
+            cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,ambientItems:ambientEntries,edges:bakedEdges)
             pointerLightCache = cache
-            pointerLight.reconcileSlotOutlines(Dictionary(entries.map { ($0.id, $0.outline) }, uniquingKeysWith: { first, _ in first }))
+            pointerLight.reconcileSlotOutlines(
+                foreground: Dictionary(entries.map { ($0.id, $0.outline) }, uniquingKeysWith: { first, _ in first }),
+                ambient: Dictionary(ambientEntries.map { ($0.id, $0.outline) }, uniquingKeysWith: { first, _ in first })
+            )
         }
         guard cache.edgeRadius > 0 else { pointerLightOverlay.clear(animated:true); return }
         let pContent = content.convert(windowPoint,from:nil)
         let pOverlay = CGPoint(x:pContent.x-originInContent.x,y:pContent.y-originInContent.y)
-        let hoveredItem = cache.items.first { $0.badgePath?.contains(pOverlay) == true }
-            ?? cache.items.first { $0.rect.contains(pOverlay) }
-            ?? cache.items.first { $0.badgeRect?.contains(pOverlay) == true }
-        let hovered = hoveredItem.map {
-            PointerLightView.SurfaceTarget(id: $0.id, outline: $0.outline, radius: $0.radius, ambient: $0.ambient)
+        let hoveredSurface: PointerLightItem?
+        let hoveredAmbient: PointerLightItem?
+        if let fgBadge = cache.items.first(where: { $0.badgePath?.contains(pOverlay) == true }) {
+            hoveredSurface = fgBadge
+            hoveredAmbient = nil
+        } else if let ambBadge = cache.ambientItems.first(where: { $0.badgePath?.contains(pOverlay) == true }) {
+            hoveredSurface = nil
+            hoveredAmbient = ambBadge
+        } else {
+            let fgRect = cache.items.first { $0.rect.contains(pOverlay) }
+            let ambRect = cache.ambientItems.first { $0.rect.contains(pOverlay) }
+            if fgRect != nil || ambRect != nil {
+                hoveredSurface = fgRect
+                hoveredAmbient = ambRect
+            } else if let fgBadgeRect = cache.items.first(where: { $0.badgeRect?.contains(pOverlay) == true }) {
+                hoveredSurface = fgBadgeRect
+                hoveredAmbient = nil
+            } else {
+                hoveredSurface = nil
+                hoveredAmbient = cache.ambientItems.first { $0.badgeRect?.contains(pOverlay) == true }
+            }
         }
-        pointerLight.present(pointer:pOverlay,surface:hovered,edges:cache.edges.map(PointerLightView.EdgeContent.bitmap),edgeRadius:cache.edgeRadius)
+        pointerLight.present(
+            pointer: pOverlay,
+            surface: hoveredSurface.map { PointerLightView.SurfaceTarget(id: $0.id, outline: $0.outline, radius: $0.radius) },
+            ambient: hoveredAmbient.map { PointerLightView.SurfaceTarget(id: $0.id, outline: $0.outline, radius: $0.radius) },
+            edges: cache.edges.map(PointerLightView.EdgeContent.bitmap),
+            edgeRadius: cache.edgeRadius
+        )
     }
 
     private var modalDimmer: NSView?

@@ -201,13 +201,11 @@ enum PointerLight {
         let id: String
         let outline: CGPath
         let radius: CGFloat?
-        let ambient: Bool
 
-        init(id: String, outline: CGPath, radius: CGFloat? = nil, ambient: Bool = false) {
+        init(id: String, outline: CGPath, radius: CGFloat? = nil) {
             self.id = id
             self.outline = outline
             self.radius = radius
-            self.ambient = ambient
         }
     }
     enum EdgeContent {
@@ -221,8 +219,8 @@ enum PointerLight {
         var targetID: String?
         var outline: CGPath?
         var radius: CGFloat?
-        var ambient = false
         var generation = 0
+        var fadeToken: UInt64 = 0
 
         init() {
             container.opacity = 0
@@ -232,6 +230,21 @@ enum PointerLight {
             glow.contentsFormat = .RGBA8Uint
             if #available(macOS 26.0, *) { glow.preferredDynamicRange = .standard }
             container.addSublayer(glow)
+        }
+    }
+    @MainActor private final class SlotPool {
+        var slots: [SurfaceSlot] = []
+        let capacity: Int
+        var activeSlot: SurfaceSlot?
+        var targetID: String?
+        let fadeInDuration: CFTimeInterval
+        let fadeInTiming: CAMediaTimingFunctionName
+        let fadeOutDuration: CFTimeInterval = 0.30
+
+        init(capacity: Int, fadeInDuration: CFTimeInterval, fadeInTiming: CAMediaTimingFunctionName) {
+            self.capacity = capacity
+            self.fadeInDuration = fadeInDuration
+            self.fadeInTiming = fadeInTiming
         }
     }
 
@@ -245,8 +258,7 @@ enum PointerLight {
         (0.50, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16)),
         (1.0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.0)),
     ])
-    private static let ambientGlowDark = makeAmbientRadialImage(peakAlpha: 0.08)
-    private static let ambientGlowLight = makeAmbientRadialImage(peakAlpha: 0.16)
+    private static let ambientGlow = makeAmbientRadialImage(peakAlpha: 0.08)
     private static let edgeMaskLight = makeRadialImage(stops: [
         (0.0, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1.0)),
         (0.50, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.48)),
@@ -313,9 +325,18 @@ enum PointerLight {
         return context.makeImage()
     }
 
-    private let slots = [SurfaceSlot(), SurfaceSlot(), SurfaceSlot()]
-    private var activeSlotIndex = 0
+    private let ambientPool = SlotPool(
+        capacity: 3,
+        fadeInDuration: 0.22,
+        fadeInTiming: .easeInEaseOut
+    )
+    private let foregroundPool = SlotPool(
+        capacity: 8,
+        fadeInDuration: 0.12,
+        fadeInTiming: .easeOut
+    )
     private var slotGeneration = 0
+    private var edgeFadeToken: UInt64 = 0
     private let edgeContainer = CALayer()
     private let edgeStroke = CAShapeLayer()
     private let edgeImage = CALayer()
@@ -331,7 +352,7 @@ enum PointerLight {
     private var edgeStrokeBox = CGRect.null
     private var edgeStrokeBaked: (scale: CGFloat, edges: PointerLight.BakedEdges)?
 
-    private(set) var target: String?
+    var target: String? { foregroundPool.targetID ?? ambientPool.targetID }
     private(set) var edgesVisible = false
 
     override var isFlipped: Bool { true }
@@ -348,9 +369,6 @@ enum PointerLight {
         if let backing = layer {
             backing.contentsFormat = .RGBA8Uint
             if #available(macOS 26.0, *) { backing.preferredDynamicRange = .standard }
-            for slot in slots {
-                backing.addSublayer(slot.container)
-            }
             edgeContainer.opacity = 0
             edgeContainer.isHidden = true
             edgeStroke.anchorPoint = .zero
@@ -391,7 +409,7 @@ enum PointerLight {
         applyAppearance()
     }
 
-    func present(pointer: CGPoint, surface: SurfaceTarget?, edges: EdgeContent?, edgeRadius: CGFloat) {
+    func present(pointer: CGPoint, surface: SurfaceTarget?, ambient: SurfaceTarget? = nil, edges: EdgeContent?, edgeRadius: CGFloat) {
         let clampedRadius = max(0, edgeRadius)
         let hasEdges: Bool
         switch edges {
@@ -399,7 +417,7 @@ enum PointerLight {
         case .bitmap: hasEdges = true
         case nil: hasEdges = false
         }
-        if surface == nil && target == nil && !hasEdges && !edgesVisible { return }
+        if surface == nil && ambient == nil && target == nil && !hasEdges && !edgesVisible { return }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -446,74 +464,123 @@ enum PointerLight {
                 )
             }
         }
-        if let surface, surface.id == target {
-            slotGeneration += 1
-            slots[activeSlotIndex].generation = slotGeneration
-            configureSurfaceSlot(slots[activeSlotIndex], target: surface, pointer: pointer)
+        for (pool, targetSpec) in [(ambientPool, ambient), (foregroundPool, surface)] {
+            if let targetSpec, targetSpec.id == pool.targetID, let active = pool.activeSlot {
+                slotGeneration += 1
+                active.generation = slotGeneration
+                configureSurfaceSlot(active, target: targetSpec, pointer: pointer)
+            }
+            for slot in pool.slots where !slot.container.isHidden {
+                slot.glow.position = CGPoint(
+                    x: pointer.x - slot.container.frame.minX,
+                    y: pointer.y - slot.container.frame.minY
+                )
+            }
         }
         CATransaction.commit()
 
-        if surface?.id != target {
-            if target != nil {
-                fade(slots[activeSlotIndex].container, to: 0, duration: 0.30, animated: true)
+        updatePool(ambientPool, to: ambient, pointer: pointer)
+        updatePool(foregroundPool, to: surface, pointer: pointer)
+
+        if hasEdges != edgesVisible {
+            edgesVisible = hasEdges
+            fadeEdge(to: hasEdges ? 1 : 0, duration: hasEdges ? 0.12 : 0.30, timing: .easeOut, animated: true)
+        }
+    }
+
+    private func allocateSlot(in pool: SlotPool) -> SurfaceSlot {
+        let slot = SurfaceSlot()
+        slot.container.contentsScale = backingScale
+        slot.mask.contentsScale = backingScale
+        slot.glow.contentsScale = backingScale
+        slot.glow.contents = (pool === ambientPool)
+            ? Self.ambientGlow
+            : (isDarkAppearance ? Self.surfaceGlowDark : Self.surfaceGlowLight)
+        if pool === ambientPool, let firstForeground = foregroundPool.slots.first?.container {
+            layer?.insertSublayer(slot.container, below: firstForeground)
+        } else {
+            layer?.insertSublayer(slot.container, below: edgeContainer)
+        }
+        pool.slots.append(slot)
+        return slot
+    }
+
+    private func updatePool(_ pool: SlotPool, to surface: SurfaceTarget?, pointer: CGPoint) {
+        if surface?.id != pool.targetID {
+            if pool.targetID != nil, let prev = pool.activeSlot {
+                fadeSlot(prev, to: 0, duration: pool.fadeOutDuration, timing: .easeOut, animated: true)
             }
             if let surface {
+                let next: SurfaceSlot
                 let reusedSameTarget: Bool
-                if let returningIndex = slots.firstIndex(where: { $0.targetID == surface.id }) {
-                    activeSlotIndex = returningIndex
+                if let returning = pool.slots.first(where: { !$0.container.isHidden && $0.targetID == surface.id }) {
+                    next = returning
                     reusedSameTarget = true
-                } else if let inactiveIndex = slots.firstIndex(where: { $0.container.isHidden }) {
-                    activeSlotIndex = inactiveIndex
+                } else if let inactive = pool.slots.first(where: { $0.container.isHidden }) {
+                    next = inactive
+                    reusedSameTarget = false
+                } else if pool.slots.count < pool.capacity {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    next = allocateSlot(in: pool)
+                    CATransaction.commit()
                     reusedSameTarget = false
                 } else {
-                    activeSlotIndex = slots.indices.filter { $0 != activeSlotIndex }.min { slots[$0].generation < slots[$1].generation }!
+                    next = pool.slots.filter { $0 !== pool.activeSlot }.min { $0.generation < $1.generation }!
                     reusedSameTarget = false
                 }
-                let next = slots[activeSlotIndex]
+                pool.activeSlot = next
                 slotGeneration += 1
                 next.generation = slotGeneration
                 next.targetID = surface.id
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 if !reusedSameTarget {
+                    next.fadeToken &+= 1
                     next.container.removeAnimation(forKey: "opacity")
                     next.container.opacity = 0
+                    next.container.isHidden = true
                 }
                 configureSurfaceSlot(next, target: surface, pointer: pointer)
                 CATransaction.commit()
-                fade(next.container, to: 1, duration: 0.12, animated: true)
+                fadeSlot(next, to: 1, duration: pool.fadeInDuration, timing: pool.fadeInTiming, animated: true)
+            } else {
+                pool.activeSlot = nil
             }
-            target = surface?.id
-        } else if surface != nil, slots[activeSlotIndex].container.opacity != 1 {
+            pool.targetID = surface?.id
+        } else if surface != nil, let active = pool.activeSlot, active.container.opacity != 1 {
             slotGeneration += 1
-            slots[activeSlotIndex].generation = slotGeneration
-            fade(slots[activeSlotIndex].container, to: 1, duration: 0.12, animated: true)
-        }
-
-        if hasEdges != edgesVisible {
-            edgesVisible = hasEdges
-            fade(edgeContainer, to: hasEdges ? 1 : 0, duration: hasEdges ? 0.12 : 0.30, animated: true)
+            active.generation = slotGeneration
+            fadeSlot(active, to: 1, duration: pool.fadeInDuration, timing: pool.fadeInTiming, animated: true)
         }
     }
 
     func clear(animated: Bool = true) {
+        let pools = [ambientPool, foregroundPool]
         if target == nil && !edgesVisible &&
-           slots.allSatisfy({ $0.container.isHidden && $0.container.opacity == 0 }) &&
+           pools.allSatisfy({ $0.slots.allSatisfy { $0.container.isHidden && $0.container.opacity == 0 } }) &&
            edgeContainer.isHidden && edgeContainer.opacity == 0 &&
            (animated || (edgePath == nil && edgeBitmapImage == nil && edgeStrokeBaked == nil)) {
             return
         }
-        target = nil
+        ambientPool.targetID = nil
+        ambientPool.activeSlot = nil
+        foregroundPool.targetID = nil
+        foregroundPool.activeSlot = nil
         edgesVisible = false
-        for slot in slots {
-            fade(slot.container, to: 0, duration: 0.30, animated: animated)
+        for pool in pools {
+            for slot in pool.slots {
+                fadeSlot(slot, to: 0, duration: pool.fadeOutDuration, timing: .easeOut, animated: animated)
+            }
         }
-        fade(edgeContainer, to: 0, duration: 0.30, animated: animated)
+        fadeEdge(to: 0, duration: 0.30, timing: .easeOut, animated: animated)
         if !animated {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for slot in slots {
-                slot.targetID = nil
+            for pool in pools {
+                for slot in pool.slots {
+                    slot.targetID = nil
+                }
             }
             edgePath = nil
             edgeStrokeVectorPath = nil
@@ -574,37 +641,38 @@ enum PointerLight {
         }
     }
 
-    private func surfaceGlowImage(ambient: Bool) -> CGImage? {
-        if ambient {
-            return isDarkAppearance ? Self.ambientGlowDark : Self.ambientGlowLight
-        }
-        return isDarkAppearance ? Self.surfaceGlowDark : Self.surfaceGlowLight
-    }
-
-    func reconcileSlotOutlines(_ outlines: [String: CGPath]) {
-        guard slots.contains(where: { !$0.container.isHidden }) else { return }
+    func reconcileSlotOutlines(foreground: [String: CGPath], ambient: [String: CGPath]) {
+        let pairs: [(SlotPool, [String: CGPath])] = [(foregroundPool, foreground), (ambientPool, ambient)]
+        guard pairs.contains(where: { pool, _ in pool.slots.contains(where: { !$0.container.isHidden }) }) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for slot in slots where !slot.container.isHidden {
-            guard let id = slot.targetID else { continue }
-            if let updated = outlines[id] {
-                if !(slot.outline === updated || slot.outline == updated) {
-                    let oldOrigin = slot.container.frame.origin
-                    configureSlotGeometry(slot, outline: updated, radius: slot.radius)
-                    let newOrigin = slot.container.frame.origin
-                    if oldOrigin != newOrigin {
-                        slot.glow.position = CGPoint(
-                            x: slot.glow.position.x + oldOrigin.x - newOrigin.x,
-                            y: slot.glow.position.y + oldOrigin.y - newOrigin.y
-                        )
+        for (pool, outlines) in pairs {
+            for slot in pool.slots where !slot.container.isHidden {
+                guard let id = slot.targetID else { continue }
+                if let updated = outlines[id] {
+                    if !(slot.outline === updated || slot.outline == updated) {
+                        let oldOrigin = slot.container.frame.origin
+                        configureSlotGeometry(slot, outline: updated, radius: slot.radius)
+                        let newOrigin = slot.container.frame.origin
+                        if oldOrigin != newOrigin {
+                            slot.glow.position = CGPoint(
+                                x: slot.glow.position.x + oldOrigin.x - newOrigin.x,
+                                y: slot.glow.position.y + oldOrigin.y - newOrigin.y
+                            )
+                        }
+                    }
+                } else {
+                    slot.fadeToken &+= 1
+                    slot.container.removeAnimation(forKey: "opacity")
+                    slot.container.opacity = 0
+                    slot.container.isHidden = true
+                    slot.targetID = nil
+                    slot.outline = nil
+                    if id == pool.targetID {
+                        pool.targetID = nil
+                        pool.activeSlot = nil
                     }
                 }
-            } else {
-                slot.container.opacity = 0
-                slot.container.isHidden = true
-                slot.targetID = nil
-                slot.outline = nil
-                if id == target { target = nil }
             }
         }
         CATransaction.commit()
@@ -629,10 +697,6 @@ enum PointerLight {
     }
 
     private func configureSurfaceSlot(_ slot: SurfaceSlot, target surface: SurfaceTarget, pointer: CGPoint) {
-        if slot.ambient != surface.ambient || slot.glow.contents == nil {
-            slot.ambient = surface.ambient
-            slot.glow.contents = surfaceGlowImage(ambient: surface.ambient)
-        }
         if !(slot.outline === surface.outline || slot.outline == surface.outline) || slot.radius != surface.radius {
             configureSlotGeometry(slot, outline: surface.outline, radius: surface.radius)
         }
@@ -642,41 +706,112 @@ enum PointerLight {
         )
     }
 
-    private func fade(_ targetLayer: CALayer, to opacity: Float, duration: CFTimeInterval, animated: Bool) {
+    private func fadeSlot(_ slot: SurfaceSlot, to opacity: Float, duration: CFTimeInterval, timing: CAMediaTimingFunctionName, animated: Bool) {
+        animateFade(
+            layer: slot.container,
+            token: &slot.fadeToken,
+            isCurrent: { slot.fadeToken == $0 },
+            onHide: { slot.targetID = nil },
+            to: opacity,
+            duration: duration,
+            timing: timing,
+            animated: animated
+        )
+    }
+
+    private func fadeEdge(to opacity: Float, duration: CFTimeInterval, timing: CAMediaTimingFunctionName, animated: Bool) {
+        animateFade(
+            layer: edgeContainer,
+            token: &edgeFadeToken,
+            isCurrent: { [weak self] in self?.edgeFadeToken == $0 },
+            onHide: nil,
+            to: opacity,
+            duration: duration,
+            timing: timing,
+            animated: animated
+        )
+    }
+
+    private func animateFade(
+        layer targetLayer: CALayer,
+        token: inout UInt64,
+        isCurrent: @escaping (UInt64) -> Bool,
+        onHide: (() -> Void)?,
+        to opacity: Float,
+        duration: CFTimeInterval,
+        timing: CAMediaTimingFunctionName,
+        animated: Bool
+    ) {
         let actual = (!animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) ? 0 : duration
-        if opacity > 0 && targetLayer.isHidden {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            targetLayer.isHidden = false
-            CATransaction.commit()
-        }
         guard targetLayer.opacity != opacity else {
-            if opacity == 0 && !targetLayer.isHidden && actual == 0 {
+            if opacity > 0 && targetLayer.isHidden {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
+                targetLayer.isHidden = false
+                CATransaction.commit()
+            } else if opacity == 0 && !targetLayer.isHidden && actual == 0 {
+                token &+= 1
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                targetLayer.removeAnimation(forKey: "opacity")
                 targetLayer.isHidden = true
+                onHide?()
                 CATransaction.commit()
             }
             return
         }
-        CATransaction.begin()
+
+        token &+= 1
+        let expected = token
         if actual == 0 {
+            CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if opacity == 0 { targetLayer.isHidden = true }
-        } else {
-            CATransaction.setAnimationDuration(actual)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            targetLayer.removeAnimation(forKey: "opacity")
+            targetLayer.opacity = opacity
             if opacity == 0 {
-                CATransaction.setCompletionBlock {
-                    guard targetLayer.opacity == 0 else { return }
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    targetLayer.isHidden = true
-                    CATransaction.commit()
-                }
+                targetLayer.isHidden = true
+                onHide?()
+            } else {
+                targetLayer.isHidden = false
             }
+            CATransaction.commit()
+            return
+        }
+
+        let fromOpacity: Float
+        if targetLayer.isHidden {
+            fromOpacity = 0
+        } else if let pres = targetLayer.presentation() {
+            fromOpacity = pres.opacity
+        } else if let pending = (targetLayer.animation(forKey: "opacity") as? CABasicAnimation)?.fromValue as? Float {
+            fromOpacity = pending
+        } else {
+            fromOpacity = targetLayer.opacity
+        }
+        let scaledDuration = max(0.04, Double(abs(opacity - fromOpacity)) * actual)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if opacity > 0 && targetLayer.isHidden {
+            targetLayer.isHidden = false
         }
         targetLayer.opacity = opacity
+        if opacity == 0 {
+            CATransaction.setCompletionBlock {
+                guard isCurrent(expected), targetLayer.opacity == 0 else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                targetLayer.isHidden = true
+                onHide?()
+                CATransaction.commit()
+            }
+        }
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = fromOpacity
+        animation.toValue = opacity
+        animation.duration = scaledDuration
+        animation.timingFunction = CAMediaTimingFunction(name: timing)
+        targetLayer.add(animation, forKey: "opacity")
         CATransaction.commit()
     }
 
@@ -686,10 +821,12 @@ enum PointerLight {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.contentsScale = scale
-        for slot in slots {
-            slot.container.contentsScale = scale
-            slot.mask.contentsScale = scale
-            slot.glow.contentsScale = scale
+        for pool in [ambientPool, foregroundPool] {
+            for slot in pool.slots {
+                slot.container.contentsScale = scale
+                slot.mask.contentsScale = scale
+                slot.glow.contentsScale = scale
+            }
         }
         edgeContainer.contentsScale = scale
         edgeStroke.contentsScale = scale
@@ -704,11 +841,12 @@ enum PointerLight {
     private func applyAppearance() {
         isDarkAppearance = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let maskImage = isDarkAppearance ? Self.edgeMaskDark : Self.edgeMaskLight
+        let foregroundGlow = isDarkAppearance ? Self.surfaceGlowDark : Self.surfaceGlowLight
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for slot in slots {
-            slot.glow.contents = surfaceGlowImage(ambient: slot.ambient)
+        for slot in foregroundPool.slots {
+            slot.glow.contents = foregroundGlow
         }
         edgeMask.contents = maskImage
         syncStrokeEdgeLayer()

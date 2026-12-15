@@ -17,7 +17,7 @@ import TaskbarCore
         }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
-        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.contentView = canvas
         defer {
@@ -135,7 +135,7 @@ import TaskbarCore
         }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
-        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.contentView = canvas
         defer {
@@ -191,7 +191,7 @@ import TaskbarCore
         }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
-        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.contentView = canvas
         defer {
@@ -256,7 +256,7 @@ import TaskbarCore
         }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
-        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.contentView = canvas
         defer {
@@ -286,9 +286,15 @@ import TaskbarCore
         let tileNine = try XCTUnwrap(canvas.content.tile(at: 0))
         let tileWide = try XCTUnwrap(canvas.content.tile(at: 1))
         let tileSmall = try XCTUnwrap(canvas.content.tile(at: 2))
-        func activeGlow() throws -> (diameter: CGFloat, centerAlpha: UInt8) {
-            let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
-            let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+        func slotGlowWidth(_ slot: CALayer) -> CGFloat {
+            slot.sublayers?.first?.bounds.width ?? 0
+        }
+        func activeGlow(foreground: Bool, cardWidth: CGFloat) throws -> (slot: CALayer, diameter: CGFloat, centerAlpha: UInt8) {
+            let allSlots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
+            let matching = allSlots.filter {
+                !$0.isHidden && $0.opacity > 0 && (foreground ? slotGlowWidth($0) < cardWidth : slotGlowWidth($0) > cardWidth)
+            }
+            let active = try XCTUnwrap(matching.first)
             let glow = try XCTUnwrap(active.sublayers?.first)
             let rawContents = try XCTUnwrap(glow.contents)
             XCTAssertEqual(CFGetTypeID(rawContents as CFTypeRef), CGImage.typeID)
@@ -296,7 +302,7 @@ import TaskbarCore
             let cfData = try XCTUnwrap(image.dataProvider?.data)
             let bytes = CFDataGetBytePtr(cfData)!
             let mid = image.width / 2
-            return (glow.bounds.width, bytes[mid * image.bytesPerRow + mid * 4 + 3])
+            return (active, glow.bounds.width, bytes[mid * image.bytesPerRow + mid * 4 + 3])
         }
 
         let preview0 = tileNine.previewFrame(0)
@@ -305,32 +311,43 @@ import TaskbarCore
         XCTAssertTrue(canvas.pointerLight.edgesVisible)
 
         let card = tileNine.visibleArtworkFrame
-        let onIcon = try activeGlow()
+        let onIcon = try activeGlow(foreground: true, cardWidth: card.width)
         XCTAssertLessThan(onIcon.diameter, card.width * 0.6)
+
+        // Dark mode Option 1A: ambient folder backdrop is lit simultaneously over preview0,
+        // with preview0 punched out of the ambient mask while keeping the gap illuminated.
+        let ambientOnIcon = try activeGlow(foreground: false, cardWidth: card.width)
+        XCTAssertGreaterThan(ambientOnIcon.diameter, card.width)
+        XCTAssertGreaterThan(ambientOnIcon.centerAlpha, 0)
+        XCTAssertLessThan(ambientOnIcon.centerAlpha, onIcon.centerAlpha)
+        let ambientMask = try XCTUnwrap((ambientOnIcon.slot.mask as? CAShapeLayer)?.path)
+        let initialAmbientFade = ambientOnIcon.slot.animation(forKey: "opacity")
+        let overlayWindow = try XCTUnwrap(canvas.pointerLight.window)
+        func toAmbientSlot(_ tilePoint: NSPoint, in tile: ShelfTile) -> CGPoint {
+            let panelPt = tile.convert(tilePoint, to: nil)
+            let screenPt = panel.convertPoint(toScreen: panelPt)
+            let overlayPt = canvas.pointerLight.convert(overlayWindow.convertPoint(fromScreen: screenPt), from: nil)
+            return CGPoint(x: overlayPt.x - ambientOnIcon.slot.frame.minX, y: overlayPt.y - ambientOnIcon.slot.frame.minY)
+        }
+        XCTAssertFalse(ambientMask.contains(toAmbientSlot(NSPoint(x: preview0.midX, y: preview0.midY), in: tileNine)))
 
         let preview1 = tileNine.previewFrame(1)
         let gapMidpoint = NSPoint(x: (preview0.maxX + preview1.minX) / 2, y: preview0.midY)
+        XCTAssertTrue(ambientMask.contains(toAmbientSlot(gapMidpoint, in: tileNine)))
         canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
-        let onGap = try activeGlow()
-        XCTAssertGreaterThan(onGap.diameter, card.width)
-        XCTAssertGreaterThan(onGap.centerAlpha, 0)
-        XCTAssertLessThan(onGap.centerAlpha, onIcon.centerAlpha)
+        let onGap = try activeGlow(foreground: false, cardWidth: card.width)
+        XCTAssertTrue(onGap.slot === ambientOnIcon.slot)
+        XCTAssertTrue(onGap.slot.animation(forKey: "opacity") === initialAmbientFade)
+        XCTAssertEqual(onGap.slot.opacity, 1)
 
-        // Returning to the ambient folder card within the fade window reuses its fading slot.
-        canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil))
-        canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
-        let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
-        let visibleAmbientSlots = slots.filter { !$0.isHidden && ($0.sublayers?.first?.bounds.width ?? 0) == onGap.diameter }
-        XCTAssertEqual(visibleAmbientSlots.count, 1)
-
-        // Rapid traversal preview0 -> gap -> preview1 -> gap -> preview2 through ShelfCanvas
-        // recycles the oldest fading preview slot (preview0) while retaining preview1's fade.
+        // Traversing preview0 -> gap -> preview1 -> gap -> preview2 keeps the exact same
+        // ambient backdrop continuously active and never evicts fading foreground slots.
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let preview2 = tileNine.previewFrame(2)
             canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview1.midX, y: preview1.midY), to: nil))
             XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:1")
-            let p1Slot = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+            let p1Slot = try activeGlow(foreground: true, cardWidth: card.width).slot
             let p1Frame = p1Slot.frame
 
             canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
@@ -338,6 +355,9 @@ import TaskbarCore
             canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview2.midX, y: preview2.midY), to: nil))
             XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:2")
 
+            XCTAssertTrue(onGap.slot === ambientOnIcon.slot)
+            XCTAssertTrue(onGap.slot.animation(forKey: "opacity") === initialAmbientFade)
+            XCTAssertEqual(onGap.slot.opacity, 1)
             XCTAssertFalse(p1Slot.isHidden)
             XCTAssertEqual(p1Slot.opacity, 0)
             XCTAssertEqual(p1Slot.frame, p1Frame)
@@ -346,22 +366,54 @@ import TaskbarCore
         let entranceSlot = tileNine.previewFrame(8)
         canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: entranceSlot.midX, y: entranceSlot.midY), to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
-        let onEmpty = try activeGlow()
+        let onEmpty = try activeGlow(foreground: false, cardWidth: card.width)
+        XCTAssertTrue(onEmpty.slot === ambientOnIcon.slot)
         XCTAssertEqual(onEmpty.diameter, onGap.diameter, accuracy: 0.01)
         XCTAssertEqual(onEmpty.centerAlpha, onGap.centerAlpha)
+
+        // Light mode restores a single unified folder spotlight with no ambient backdrop layer.
+        func visibleAmbientSlots() -> [CALayer] {
+            (canvas.pointerLight.layer?.sublayers?.dropLast() ?? []).filter {
+                !$0.isHidden && slotGlowWidth($0) > card.width
+            }
+        }
+        let folderHoverPanel = tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil)
+        panel.mockedMouse = folderHoverPanel
+        panel.orderFront(nil)
+        canvas.updatePointerLight(at: panel.mouseLocationOutsideOfEventStream)
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:0")
+
+        canvas.style(.init(), appearance: .light)
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertTrue(visibleAmbientSlots().isEmpty)
+        let onLight = try activeGlow(foreground: true, cardWidth: card.width)
+        XCTAssertLessThan(onLight.diameter, card.width * 0.6)
+
+        canvas.style(.init(), appearance: .dark)
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:0")
+        XCTAssertFalse(visibleAmbientSlots().isEmpty)
+
+        canvas.style(.init(), appearance: .light)
+        canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertTrue(visibleAmbientSlots().isEmpty)
+        canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertTrue(visibleAmbientSlots().isEmpty)
+        canvas.style(.init(), appearance: .dark)
 
         let wideCard = tileWide.visibleArtworkFrame
         let widePreview0 = tileWide.previewFrame(0)
         let widePreview1 = tileWide.previewFrame(1)
         canvas.updatePointerLight(at: tileWide.convert(NSPoint(x: widePreview0.midX, y: widePreview0.midY), to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:eighteen:preview:0")
-        let onWideIcon = try activeGlow()
+        let onWideIcon = try activeGlow(foreground: true, cardWidth: wideCard.width)
         XCTAssertLessThan(onWideIcon.diameter, wideCard.width * 0.4)
 
         let wideGap = NSPoint(x: (widePreview0.maxX + widePreview1.minX) / 2, y: widePreview0.midY)
         canvas.updatePointerLight(at: tileWide.convert(wideGap, to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:eighteen")
-        let onWideGap = try activeGlow()
+        let onWideGap = try activeGlow(foreground: false, cardWidth: wideCard.width)
         XCTAssertGreaterThan(onWideGap.diameter, wideCard.width)
         XCTAssertGreaterThan(onWideGap.diameter, onGap.diameter)
         XCTAssertLessThan(onWideGap.centerAlpha, onWideIcon.centerAlpha)
@@ -403,16 +455,24 @@ import TaskbarCore
         growthPanel.orderFront(nil)
         growthCanvas.updatePointerLight(at: slot8InPanel)
         XCTAssertEqual(growthCanvas.pointerLight.target, "folder:grow:preview:8")
-        let growthSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
-        let removedPreviewSlot = try XCTUnwrap(growthSlots.first { !$0.isHidden && $0.opacity > 0 })
-        let removedGlowWidth = try XCTUnwrap(removedPreviewSlot.sublayers?.first?.bounds.width)
+        let growCardWidth = tileGrow.visibleArtworkFrame.width
+        func activeGrowthSlot(foreground: Bool) throws -> CALayer {
+            let slots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
+            return try XCTUnwrap(slots.first {
+                !$0.isHidden && $0.opacity > 0 && (foreground ? slotGlowWidth($0) < growCardWidth : slotGlowWidth($0) > growCardWidth)
+            })
+        }
+        let removedPreviewSlot = try activeGrowthSlot(foreground: true)
+        let removedGlowWidth = slotGlowWidth(removedPreviewSlot)
 
         growthCanvas.project([growableAfter], scope: nil, title: "", searching: false, selection: nil)
         growthCanvas.layoutSubtreeIfNeeded()
         XCTAssertEqual(growthCanvas.pointerLight.target, "folder:grow")
-        let remainingVisibleGlows = growthSlots.filter { !$0.isHidden }
-        XCTAssertFalse(remainingVisibleGlows.isEmpty)
-        XCTAssertTrue(remainingVisibleGlows.allSatisfy { ($0.sublayers?.first?.bounds.width ?? 0) > removedGlowWidth })
+        XCTAssertTrue(removedPreviewSlot.isHidden)
+        let remainingAmbient = (growthCanvas.pointerLight.layer?.sublayers?.dropLast() ?? []).filter {
+            !$0.isHidden && slotGlowWidth($0) > removedGlowWidth
+        }
+        XCTAssertFalse(remainingAmbient.isEmpty)
 
         // Switching category density from .four to .nine with <=4 apps suspends lighting during
         // the SwiftUI preview animation, then reconciles to the smaller preview geometry at settlement.
@@ -436,9 +496,8 @@ import TaskbarCore
         growthPanel.mockedMouse = sharedPreviewPoint
         growthCanvas.updatePointerLight(at: sharedPreviewPoint)
         XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
-        let fourSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
-        let fourActive = try XCTUnwrap(fourSlots.first { !$0.isHidden && $0.opacity > 0 })
-        let fourGlowWidth = try XCTUnwrap(fourActive.sublayers?.first?.bounds.width)
+        let fourActive = try activeGrowthSlot(foreground: true)
+        let fourGlowWidth = slotGlowWidth(fourActive)
 
         growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
         growthCanvas.project([densityNine], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
@@ -451,9 +510,8 @@ import TaskbarCore
         let nineTile = try XCTUnwrap(growthCanvas.content.tile(at: 0))
         XCTAssertTrue(nineTile.previewFrame(0).contains(nineTile.convert(sharedPreviewPoint, from: nil)))
         XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
-        let nineSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
-        let nineActive = try XCTUnwrap(nineSlots.first { !$0.isHidden && $0.opacity > 0 })
-        let nineGlowWidth = try XCTUnwrap(nineActive.sublayers?.first?.bounds.width)
+        let nineActive = try activeGrowthSlot(foreground: true)
+        let nineGlowWidth = slotGlowWidth(nineActive)
         XCTAssertLessThan(nineGlowWidth, fourGlowWidth)
 
         // Entry from the density picker (lighting initially off) plus an in-place catalogue change
@@ -584,7 +642,13 @@ import TaskbarCore
         XCTAssertEqual(folderTile.target(at: uncovered), "app:p2")
 
         let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
-        let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+        let badgedCardWidth = folderTile.visibleArtworkFrame.width
+        func activeBadgedForegroundSlot() throws -> CALayer {
+            try XCTUnwrap(slots.first {
+                !$0.isHidden && $0.opacity > 0 && ($0.sublayers?.first?.bounds.width ?? 0) < badgedCardWidth
+            })
+        }
+        let active = try activeBadgedForegroundSlot()
         let maskPath = try XCTUnwrap((active.mask as? CAShapeLayer)?.path)
         let overlapInPanel = folderTile.convert(NSPoint(x: overlap.midX, y: overlap.midY), to: nil)
         let overlapInScreen = panel.convertPoint(toScreen: overlapInPanel)
@@ -607,7 +671,7 @@ import TaskbarCore
         panel.mockedMouse = overlapInPanel
         canvas.updatePointerLight(at: overlapInPanel)
         XCTAssertEqual(canvas.pointerLight.target, "folder:badged:preview:2")
-        let fadingPreviewSlot = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+        let fadingPreviewSlot = try activeBadgedForegroundSlot()
 
         canvas.project([badgedFolder], scope: nil, title: "", searching: false, selection: nil)
         canvas.layoutSubtreeIfNeeded()
@@ -693,5 +757,54 @@ import TaskbarCore
         panel.appearance = NSAppearance(named: .aqua)
         XCTAssertFalse(edgeStroke.isHidden)
         XCTAssertTrue(edgeImage.isHidden)
+    }
+
+    func testFadeInterruptionPreservesLiveOpacityAndIgnoresStaleCompletion() throws {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            throw XCTSkip("Fade continuity requires Reduce Motion disabled")
+        }
+        _ = NSApplication.shared
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 140),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        let light = PointerLightView(frame: NSRect(x: 0, y: 0, width: 220, height: 140))
+        panel.contentView = light
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.orderFront(nil)
+        defer {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+
+        let cardOutline = TemplateCapsule.path(in: CGRect(x: 20, y: 20, width: 180, height: 100))
+        let ambient = PointerLightView.SurfaceTarget(id: "ambient:card", outline: cardOutline, radius: 160)
+        panel.displayIfNeeded()
+        light.present(pointer: CGPoint(x: 100, y: 70), surface: nil, ambient: ambient, edges: nil, edgeRadius: 0)
+        let slots = try XCTUnwrap(light.layer?.sublayers?.dropLast())
+        let activeAmbient = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+        guard let midOpacity = activeAmbient.presentation()?.opacity else {
+            throw XCTSkip("Core Animation presentation layer is unavailable in this environment")
+        }
+        XCTAssertGreaterThan(midOpacity, 0.02)
+        XCTAssertLessThan(midOpacity, 0.98)
+
+        light.clear(animated: true)
+        let fadeOutAnim = try XCTUnwrap(activeAmbient.animation(forKey: "opacity") as? CABasicAnimation)
+        let fadeOutFrom = try XCTUnwrap((fadeOutAnim.fromValue as? NSNumber)?.floatValue)
+        XCTAssertEqual(fadeOutFrom, midOpacity, accuracy: 0.15)
+        XCTAssertLessThan(fadeOutFrom, 0.98)
+
+        light.present(pointer: CGPoint(x: 110, y: 75), surface: nil, ambient: ambient, edges: nil, edgeRadius: 0)
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.38))
+        XCTAssertFalse(activeAmbient.isHidden)
+        XCTAssertEqual(activeAmbient.opacity, 1)
     }
 }
