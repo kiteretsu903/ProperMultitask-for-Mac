@@ -38,6 +38,148 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
+private struct SettingsSidebarIcon: View {
+    let style: SettingsIconStyle
+    let selected: Bool
+
+    private let tileShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+
+    var body: some View {
+        tile
+            .frame(width: 24, height: 24)
+    }
+
+    @ViewBuilder
+    private var tile: some View {
+        switch style {
+        case .silverGray(let symbol, let weight, let size):
+            tintedTile(
+                top: Color(red: 0.67, green: 0.67, blue: 0.70),
+                bottom: Color(red: 0.51, green: 0.51, blue: 0.54),
+                symbol: symbol,
+                weight: weight,
+                size: size
+            )
+        case .graphite(let symbol, let weight, let size):
+            tintedTile(
+                top: Color(red: 0.24, green: 0.24, blue: 0.27),
+                bottom: Color(red: 0.08, green: 0.08, blue: 0.10),
+                symbol: symbol,
+                weight: weight,
+                size: size
+            )
+        case .systemBlue(let symbol, let weight, let size):
+            tintedTile(
+                top: Color(red: 0.18, green: 0.62, blue: 1.00),
+                bottom: Color(red: 0.00, green: 0.45, blue: 0.96),
+                symbol: symbol,
+                weight: weight,
+                size: size
+            )
+        case .softIndigo(let symbol, let weight, let size):
+            tintedTile(
+                top: Color(red: 0.44, green: 0.43, blue: 0.99),
+                bottom: Color(red: 0.31, green: 0.29, blue: 0.88),
+                symbol: symbol,
+                weight: weight,
+                size: size
+            )
+        case .whiteGlass(let symbol, let foregroundTop, let foregroundBottom, let weight, let size):
+            ZStack {
+                tileShape
+                    .fill(
+                        LinearGradient(
+                            colors: [.white, Color(red: 0.93, green: 0.94, blue: 0.96)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                Image(systemName: symbol)
+                    .font(.system(size: size, weight: weight))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [foregroundTop, foregroundBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+            .overlay(
+                tileShape.strokeBorder(Color.black.opacity(selected ? 0.18 : 0.11), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(selected ? 0.20 : 0.11), radius: selected ? 1.5 : 1.0, x: 0, y: 0.5)
+        case .stickiesNote:
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.99, green: 0.81, blue: 0.24),
+                        Color(red: 0.95, green: 0.67, blue: 0.08),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 7.5)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(height: 0.5)
+                }
+
+                Rectangle()
+                    .fill(Color(red: 0.80, green: 0.56, blue: 0.06).opacity(0.32))
+                    .frame(height: 0.75)
+
+                VStack(spacing: 3.5) {
+                    ForEach(0..<2, id: \.self) { _ in
+                        Capsule()
+                            .fill(Color(red: 0.52, green: 0.50, blue: 0.47).opacity(0.32))
+                            .frame(height: 0.85)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    LinearGradient(
+                        colors: [.white, Color(red: 0.96, green: 0.95, blue: 0.92)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .clipShape(tileShape)
+            .overlay(
+                tileShape.strokeBorder(Color.black.opacity(selected ? 0.18 : 0.11), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(selected ? 0.20 : 0.11), radius: selected ? 1.5 : 1.0, x: 0, y: 0.5)
+        }
+    }
+
+    private func tintedTile(top: Color, bottom: Color, symbol: String, weight: Font.Weight, size: CGFloat) -> some View {
+        ZStack {
+            tileShape
+                .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(.white)
+                .shadow(color: Color.black.opacity(0.16), radius: 0.5, x: 0, y: 0.5)
+        }
+        .overlay(
+            tileShape.strokeBorder(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(selected ? 0.42 : 0.28),
+                        Color.white.opacity(selected ? 0.16 : 0.06),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.5
+            )
+        )
+        .shadow(color: Color.black.opacity(selected ? 0.22 : 0.14), radius: selected ? 1.5 : 1.0, x: 0, y: 0.5)
+    }
+}
+
 @MainActor struct SettingsRootView: View {
     @ObservedObject var model: SettingsPanelModel
     @ObservedObject var navigation: SettingsNavigation
@@ -45,7 +187,9 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Divider()
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 1)
             detailPane
         }
         .ignoresSafeArea()
@@ -70,53 +214,53 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(SettingsPage.allCases, id: \.self) { page in
-                if page == .exclusions {
-                    Divider()
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 6)
-                }
-                let selected = navigation.page == page
-                Button { navigation.select(page) } label: {
-                    HStack(spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(selected ? Color.white.opacity(0.22) : page.tint)
-                            Image(systemName: page.symbol)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(SettingsSidebarSection.allCases, id: \.self) { section in
+                    Text(section.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 10)
+                        .padding(.top, section == .basics ? 0 : 12)
+                        .padding(.bottom, 4)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(section.pages, id: \.self) { page in
+                            let selected = navigation.page == page
+                            Button { navigation.select(page) } label: {
+                                HStack(spacing: 10) {
+                                    SettingsSidebarIcon(style: page.iconStyle, selected: selected)
+
+                                    Text(page.title)
+                                        .font(.system(size: 13, weight: selected ? .medium : .regular))
+                                        .foregroundStyle(selected ? .white : .primary)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                                .background {
+                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                        .fill(selected ? Color.accentColor : Color.clear)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
+                            .accessibilityIdentifier("settings-tab-" + page.rawValue)
+                            .accessibilityLabel(page.title)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        .frame(width: 22, height: 22)
-
-                        Text(page.title)
-                            .font(.system(size: 13, weight: selected ? .medium : .regular))
-                            .foregroundStyle(selected ? .white : .primary)
-                            .lineLimit(1)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .background {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(selected ? Color.accentColor : Color.clear)
                     }
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .accessibilityIdentifier("settings-tab-" + page.rawValue)
-                .accessibilityLabel(page.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            .padding(.top, 44)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 12)
         }
-        .padding(.top, 46)
-        .padding(.horizontal, 10)
-        .padding(.bottom, 12)
-        .frame(width: 190)
+        .frame(width: 204)
         .frame(maxHeight: .infinity)
         .background(SettingsSidebarBackdrop())
         .accessibilityElement(children: .contain)
@@ -134,7 +278,9 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
             .frame(height: 46)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            Divider()
+            Rectangle()
+                .fill(Color.primary.opacity(0.07))
+                .frame(height: 1)
 
             SettingsPageView(model: model, page: navigation.page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

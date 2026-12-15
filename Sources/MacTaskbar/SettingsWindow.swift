@@ -3,8 +3,39 @@ import SwiftUI
 import ApplicationServices
 import TaskbarCore
 
+enum SettingsSidebarSection: String, CaseIterable {
+    case basics, barAndWindows, features, controls
+
+    var title: String {
+        switch self {
+        case .basics: return "Basics"
+        case .barAndWindows: return "Bar & Windows"
+        case .features: return "Features"
+        case .controls: return "Controls"
+        }
+    }
+
+    var pages: [SettingsPage] {
+        switch self {
+        case .basics: return [.general, .exclusions]
+        case .barAndWindows: return [.taskbar, .windows, .previews]
+        case .features: return [.launchpad, .stickies]
+        case .controls: return [.shortcuts, .gestures]
+        }
+    }
+}
+
+enum SettingsIconStyle {
+    case silverGray(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 13)
+    case graphite(symbol: String, weight: Font.Weight = .semibold, size: CGFloat = 13.5)
+    case systemBlue(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 13)
+    case softIndigo(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 12.5)
+    case whiteGlass(symbol: String, foregroundTop: Color, foregroundBottom: Color, weight: Font.Weight = .medium, size: CGFloat = 12.5)
+    case stickiesNote
+}
+
 enum SettingsPage: String, CaseIterable {
-    case general, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures, exclusions
+    case general, exclusions, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures
 
     var title: String {
         switch self {
@@ -20,31 +51,31 @@ enum SettingsPage: String, CaseIterable {
         }
     }
 
-    var symbol: String {
+    var iconStyle: SettingsIconStyle {
         switch self {
-        case .general: return "gearshape"
-        case .taskbar: return "dock.rectangle"
-        case .windows: return "macwindow.on.rectangle"
-        case .previews: return "rectangle.on.rectangle"
-        case .launchpad: return "square.grid.3x3"
-        case .stickies: return "note.text"
-        case .shortcuts: return "keyboard"
-        case .gestures: return "hand.draw"
-        case .exclusions: return "eye.slash"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .general: return Color(nsColor: .systemGray)
-        case .taskbar: return Color(nsColor: .systemBlue)
-        case .windows: return Color(nsColor: .systemTeal)
-        case .previews: return Color(nsColor: .systemOrange)
-        case .launchpad: return Color(nsColor: .systemPurple)
-        case .stickies: return Color(nsColor: .systemYellow)
-        case .shortcuts: return Color(nsColor: .systemGreen)
-        case .gestures: return Color(nsColor: .systemIndigo)
-        case .exclusions: return Color(nsColor: .systemRed)
+        case .general:
+            return .silverGray(symbol: "gearshape.fill", size: 13.5)
+        case .exclusions:
+            return .whiteGlass(
+                symbol: "eye.slash.fill",
+                foregroundTop: Color(red: 1.00, green: 0.36, blue: 0.33),
+                foregroundBottom: Color(red: 0.90, green: 0.21, blue: 0.22),
+                size: 12.5
+            )
+        case .taskbar:
+            return .graphite(symbol: "dock.rectangle", weight: .semibold, size: 13.5)
+        case .windows:
+            return .systemBlue(symbol: "macwindow.on.rectangle", weight: .semibold, size: 12.5)
+        case .previews:
+            return .systemBlue(symbol: "rectangle.stack.fill", size: 12.5)
+        case .launchpad:
+            return .softIndigo(symbol: "square.grid.2x2.fill", size: 12.5)
+        case .stickies:
+            return .stickiesNote
+        case .shortcuts:
+            return .silverGray(symbol: "keyboard.fill", size: 12.5)
+        case .gestures:
+            return .silverGray(symbol: "hand.draw.fill", size: 13)
         }
     }
 }
