@@ -10,9 +10,14 @@ public struct RectangleGapContext: Equatable, Sendable {
         self.barHeight = barHeight; self.bottomInsets = bottomInsets
         self.mainScreenBottomInsets = mainScreenBottomInsets; self.processToken = processToken
     }
-    fileprivate func requiredGap(mainScreenOnly: Bool) -> Double? {
-        barHeight.map { RectangleGapCoordinator.requiredGap(barHeight: $0,
-            bottomInsets: mainScreenOnly ? mainScreenBottomInsets : bottomInsets) }
+    fileprivate func validatedRequiredGap(mainScreenOnly: Bool) throws -> Double? {
+        guard let barHeight else { return nil }
+        guard barHeight.isFinite, barHeight >= 0, barHeight <= Double(Int.max / 2) else { throw RectangleGapError.invalidGap }
+        let insets = mainScreenOnly ? mainScreenBottomInsets : bottomInsets
+        for inset in insets {
+            guard inset.isFinite, inset >= 0, inset <= Double(Int.max / 2) else { throw RectangleGapError.invalidGap }
+        }
+        return RectangleGapCoordinator.requiredGap(barHeight: barHeight, bottomInsets: insets)
     }
 }
 
@@ -22,15 +27,22 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
     public var currentGap: RectangleGapValue?
     public var mainScreenOnly = false
     public var preservedEdit = false
+    public var externalChange = false
     public var error = ""
     public init() {}
+    public func restartSettlement(isRunning: Bool, autoRestart: Bool, deferred: RectangleGapDeferredRestart?) -> RectangleRestartSettlement {
+        guard error.isEmpty, let state, state.restartToken != nil, isRunning else { return .none }
+        if autoRestart { return .restartAutomatically }
+        if deferred?.matches(state) == true { return .none }
+        return .prompt
+    }
 }
 
 /// Owns all preference/journal access on one serial queue, including initial journal recovery.
 /// Explicit commands are FIFO barriers. Only adjacent periodic refreshes may replace one another.
 @MainActor public final class RectangleGapWorker {
     private enum Command {
-        case load, refresh(RectangleGapContext), setEnabled(Bool, RectangleGapContext)
+        case load, refresh(RectangleGapContext), setEnabled(Bool, RectangleGapContext), reapply(RectangleGapContext)
         case observeProcess(String?), drain
     }
     private struct Request {
@@ -75,13 +87,17 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
                 switch command {
                 case .load: break
                 case .refresh(let context):
-                    try coordinator.reconcile(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                    try coordinator.reconcile(requiredGap: try context.validatedRequiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
                     wrote = true
                 case .setEnabled(let enabled, let context):
                     if enabled {
-                        try coordinator.enable(requiredGap: context.requiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                        try coordinator.enable(requiredGap: try context.validatedRequiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
                         snapshot.preservedEdit = false
                     } else { snapshot.preservedEdit = try coordinator.disable(processToken: context.processToken) }
+                    wrote = true
+                case .reapply(let context):
+                    try coordinator.reapply(requiredGap: try context.validatedRequiredGap(mainScreenOnly: snapshot.mainScreenOnly),processToken: context.processToken)
+                    snapshot.preservedEdit = false
                     wrote = true
                 case .observeProcess(let token): try coordinator.observeProcess(token)
                 case .drain: break
@@ -89,8 +105,10 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
                 // Confirmation gets the actual external preference after the transaction, not lastApplied.
                 if wrote { snapshot.currentGap = try preferences.read() }
                 snapshot.error = ""
+                snapshot.externalChange = false
             } catch {
                 snapshot.currentGap = nil
+                snapshot.externalChange = (error as? RectangleGapError) == .externalChange
                 snapshot.error = error.localizedDescription
             }
             snapshot.state = coordinator.state
@@ -114,6 +132,9 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
     public func refresh(_ context: RectangleGapContext) { enqueue(.refresh(context),periodic: true) }
     public func setEnabled(_ enabled: Bool, context: RectangleGapContext, completion: ((RectangleGapSnapshot) -> Void)? = nil) {
         enqueue(.setEnabled(enabled,context),completion: completion)
+    }
+    public func reapply(_ context: RectangleGapContext, completion: ((RectangleGapSnapshot) -> Void)? = nil) {
+        enqueue(.reapply(context),completion: completion)
     }
     /// Enqueue synchronously so a settings-opening snapshot precedes the first user edit.
     public func flush(_ context: RectangleGapContext, completion: @escaping (RectangleGapSnapshot) -> Void) {

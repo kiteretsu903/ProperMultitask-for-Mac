@@ -163,6 +163,10 @@ final class Settings {
         get { defaults.bool(forKey: "keepTaskbarSpaceClear") }
         set { defaults.set(newValue,forKey: "keepTaskbarSpaceClear"); changed?() }
     }
+    var autoRestartRectangle: Bool {
+        get { defaults.bool(forKey: "autoRestartRectangle") }
+        set { defaults.set(newValue, forKey: "autoRestartRectangle"); changed?() }
+    }
     var fullscreenRevealDelay: Double {
         get { FullscreenReveal.boundedDelay(defaults.object(forKey: "fullscreenRevealDelay") as? Double ?? FullscreenReveal.defaultDelay) }
         set { defaults.set(newValue,forKey: "fullscreenRevealDelay"); changed?() }

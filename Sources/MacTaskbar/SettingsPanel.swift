@@ -168,7 +168,25 @@ struct ShelfCategoryManagerData {
     }
 
     var rectangleSummary: String { controller.rectangle.summary(controller) }
-    var restartAvailable: Bool { controller.rectangle.needsRestart && !controller.rectangle.restarting }
+    var restartAvailable: Bool {
+        let r = controller.rectangle
+        return r.needsRestart && !r.isSettling && !r.externalChange && !r.hasPreferenceError
+    }
+    var rectangleExternalChange: Bool { controller.rectangle.externalChange }
+    var rectangleCanReapply: Bool { controller.rectangle.canEnable }
+    var rectangleAutoExpand: Bool { controller.rectangle.shouldAutoExpand }
+
+    func reapplyRectangleGap() {
+        controller.rectangle.reapply(controller)
+        refresh()
+    }
+
+    func restartRectangleNow() {
+        Task { @MainActor in
+            _ = await controller.rectangle.restart(controller, abortIfSettingsOpen: false)
+            refresh()
+        }
+    }
 
     var loginStartup: Binding<Bool> {
         Binding(
@@ -230,7 +248,7 @@ struct ShelfCategoryManagerData {
             overrideDigest,
             hiddenIDs.joined(separator: "|"),
             s.dismissedSetupAlerts.sorted().joined(separator: "|"),
-            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)",
+            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)",
             rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
@@ -247,9 +265,18 @@ struct ShelfCategoryManagerData {
 @MainActor struct SettingsDisclosure<Content: View>: View {
     let title: String
     let symbol: String
-    @ViewBuilder let content: () -> Content
-    @State private var expanded = false
+    let autoExpand: Bool
+    let content: () -> Content
+    @State private var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(title: String, symbol: String, autoExpand: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.symbol = symbol
+        self.autoExpand = autoExpand
+        self.content = content
+        _expanded = State(initialValue: autoExpand)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -281,6 +308,11 @@ struct ShelfCategoryManagerData {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: autoExpand) { _, shouldExpand in
+            if shouldExpand && !expanded {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded = true }
+            }
+        }
     }
 }
 
@@ -697,14 +729,30 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                SettingsDisclosure(title: "Rectangle compatibility", symbol: "rectangle.split.2x2") {
+                SettingsDisclosure(
+                    title: "Rectangle compatibility",
+                    symbol: "rectangle.split.2x2",
+                    autoExpand: model.rectangleAutoExpand
+                ) {
                     Toggle("Match Rectangle's bottom gap", isOn: model.rectangleEnabled)
                         .toggleStyle(.switch)
                         .disabled(!model.rectangleAvailable)
                         .accessibilityIdentifier("rectangle-compatibility")
+                    Toggle("Restart Rectangle automatically", isOn: model.binding(\Settings.autoRestartRectangle))
+                        .toggleStyle(.switch)
+                        .disabled(!model.rectangleAvailable && !model.restartAvailable)
+                        .accessibilityIdentifier("rectangle-auto-restart")
                     note(model.rectangleSummary)
-                    Button("Restart Rectangle…") { model.owner?.confirmRectangleRestart(closeAfter: false) }
-                        .disabled(!model.restartAvailable)
+                    HStack(spacing: 8) {
+                        if model.rectangleExternalChange {
+                            Button("Use Taskbar Gap") { model.reapplyRectangleGap() }
+                                .disabled(!model.rectangleCanReapply)
+                                .accessibilityIdentifier("rectangle-reapply-gap")
+                        }
+                        Button("Restart Rectangle") { model.restartRectangleNow() }
+                            .disabled(!model.restartAvailable)
+                            .accessibilityIdentifier("rectangle-restart-now")
+                    }
                 }
             }
         }

@@ -43,14 +43,23 @@ enum SettingsPage: String, CaseIterable {
     }
 }
 
+@MainActor final class SettingsNSWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        if attachedSheet == nil, mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "w" {
+            performClose(nil)
+            return true
+        }
+        return false
+    }
+}
+
 @MainActor final class SettingsWindow: NSObject, NSWindowDelegate {
     unowned let controller: TaskbarController
     let window: NSWindow
     let navigation = SettingsNavigation()
     let model: SettingsPanelModel
-    private var presentingRectangleRestart = false
-    private var openingRectangleGap: RectangleGapValue?
-    private var rectangleOpeningSession = 0
     private(set) var categoryManager: ShelfCategoryManagerWindow?
 
     init(controller: TaskbarController) {
@@ -58,7 +67,7 @@ enum SettingsPage: String, CaseIterable {
         model = SettingsPanelModel(settings: controller.settings, controller: controller)
         let defaultSize = NSSize(width: 820, height: 640)
         let minContentSize = NSSize(width: 720, height: 520)
-        window = NSWindow(
+        window = SettingsNSWindow(
             contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -105,19 +114,17 @@ enum SettingsPage: String, CaseIterable {
     }
 
     func show(page: SettingsPage? = nil) {
-        if !window.isVisible {
-            rectangleOpeningSession += 1
-            let session = rectangleOpeningSession
-            openingRectangleGap = nil
-            controller.rectangle.flush(controller) { [weak self] snapshot in
-                guard let self, self.rectangleOpeningSession == session else { return }
-                self.openingRectangleGap = snapshot.currentGap
+        controller.rectangle.cancelDelayedSettlement()
+        if !window.isVisible && !window.isMiniaturized {
+            controller.rectangle.flush(controller) { [weak self] _ in
+                self?.updateStatus()
             }
         }
         if let page { navigation.select(page) }
         updateStatus()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if controller.rectangle.isSettling { controller.rectangle.focusActiveDialog() }
     }
 
     func updateStatus() {
@@ -126,7 +133,7 @@ enum SettingsPage: String, CaseIterable {
 
     func showCategoryManager(selecting group: String? = nil) {
         guard model.categoryControlsReady, window.attachedSheet == nil,
-              navigation.prompt == nil, !presentingRectangleRestart else { return }
+              navigation.prompt == nil, !controller.rectangle.isSettling else { return }
         controller.shelf.refreshCategoryCatalogue()
         if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model: model) }
         categoryManager?.show(parent: window, selecting: group)
@@ -134,7 +141,7 @@ enum SettingsPage: String, CaseIterable {
 
     func confirmCategoryReset() {
         guard model.customCategories, model.categoryControlsReady, window.attachedSheet == nil,
-              navigation.prompt == nil, !presentingRectangleRestart else { return }
+              navigation.prompt == nil, !controller.rectangle.isSettling else { return }
         navigation.prompt = .resetCategories
     }
 
@@ -143,15 +150,6 @@ enum SettingsPage: String, CaseIterable {
         switch prompt {
         case .resetCategories:
             if accepted { model.changeCategories(.reset) }
-        case .restartRectangle(let closeAfter):
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer { self.presentingRectangleRestart = false; self.updateStatus() }
-                if accepted {
-                    guard await self.controller.rectangle.restart(self.controller) else { return }
-                }
-                if closeAfter { self.window.orderOut(nil) }
-            }
         }
     }
 
@@ -180,36 +178,22 @@ enum SettingsPage: String, CaseIterable {
         }
     }
 
-    func confirmRectangleRestart(closeAfter: Bool) {
-        guard !presentingRectangleRestart, window.attachedSheet == nil, navigation.prompt == nil,
-              !controller.rectangle.restarting else { return }
-        presentingRectangleRestart = true
-        Task { [weak self] in
-            guard let self else { return }
-            let snapshot = await self.controller.rectangle.flush(self.controller)
-            self.updateStatus()
-            guard snapshot.error.isEmpty else {
-                self.presentingRectangleRestart = false
-                if closeAfter { self.window.orderOut(nil) }
-                return
-            }
-            guard self.controller.rectangle.needsRestart,
-                  !closeAfter || Self.shouldPromptForRectangleRestart(opening: self.openingRectangleGap, current: snapshot.currentGap) else {
-                self.presentingRectangleRestart = false
-                if closeAfter { self.window.orderOut(nil) }
-                return
-            }
-            navigation.prompt = .restartRectangle(closeAfter: closeAfter)
-        }
-    }
-
-    static func shouldPromptForRectangleRestart(opening: RectangleGapValue?, current: RectangleGapValue?) -> Bool {
-        guard let opening, let current else { return false }
-        return opening != current
-    }
-
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        confirmRectangleRestart(closeAfter: true)
+        guard window.attachedSheet == nil, navigation.prompt == nil else { return false }
+        if controller.rectangle.isSettling {
+            controller.rectangle.focusActiveDialog()
+            return false
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let shouldClose = await self.controller.rectangle.settle(self.controller, parentWindow: self.window)
+            self.updateStatus()
+            if shouldClose {
+                self.window.orderOut(nil)
+            } else {
+                self.navigation.select(.taskbar)
+            }
+        }
         return false
     }
 }

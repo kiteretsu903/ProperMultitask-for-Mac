@@ -62,6 +62,9 @@ public final class RectangleGapCoordinator {
     public init(preferences: RectangleGapPreferences, journal: RectangleGapJournal) throws {
         self.preferences = preferences; self.journal = journal; state = try journal.load()
     }
+    private static func isValidGap(_ value: Double) -> Bool {
+        value.isFinite && value >= 0 && value <= Double(Int.max / 2)
+    }
     private func save(_ next: RectangleGapState) throws { try journal.save(next); state = next }
     private func recover() throws {
         guard var s = state, let pending = s.pending else { return }
@@ -75,7 +78,7 @@ public final class RectangleGapCoordinator {
     private func apply(_ value: RectangleGapValue, processToken: String?) throws {
         var s = state!
         guard value != s.lastApplied else { return }
-        if s.restartToken != processToken || s.restartToken == nil {
+        if s.restartToken != processToken || s.restartToken == nil || s.restartBaseline == nil {
             s.restartBaseline = processToken == nil ? nil : s.lastApplied
         }
         s.pending = value; s.restartToken = processToken
@@ -91,11 +94,12 @@ public final class RectangleGapCoordinator {
         s.restartToken = nil; s.restartBaseline = nil; try save(s)
     }
     public func enable(requiredGap: Double?, processToken: String?) throws {
+        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
         try recover()
         if state?.enabled != true {
             let original = try preferences.read()
             if original.data != nil {
-                guard let value = original.number, value.isFinite, value >= 0 else { throw RectangleGapError.invalidGap }
+                guard let value = original.number, Self.isValidGap(value) else { throw RectangleGapError.invalidGap }
             }
             let pendingRestart = state?.restartToken
             let restartBaseline = state?.restartBaseline
@@ -105,14 +109,48 @@ public final class RectangleGapCoordinator {
     }
     /// nil restores the baseline temporarily (auto-hide); enabled spacing matches the bar exactly.
     public func reconcile(requiredGap: Double?, processToken: String?) throws {
+        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
         try recover(); try observeProcess(processToken)
-        guard let s = state, s.enabled else { return }
+        guard var s = state else { return }
+        if !s.enabled {
+            if s.restartToken != nil, try preferences.read() != s.lastApplied {
+                s.restartToken = nil; s.restartBaseline = nil; try save(s)
+            }
+            return
+        }
         guard try preferences.read() == s.lastApplied else { throw RectangleGapError.externalChange }
         let target: RectangleGapValue
         if let gap = requiredGap {
             target = s.original.number == gap ? s.original : try RectangleGapValue(number: gap)
         } else { target = s.original }
         try apply(target,processToken: processToken)
+        s = state!
+        if s.restartToken != nil, s.restartBaseline == nil || s.lastApplied == s.restartBaseline {
+            s.restartToken = nil; s.restartBaseline = nil; try save(s)
+        }
+    }
+    /// Adopt a user's external Rectangle gap edit as the new backup baseline and re-apply taskbar spacing.
+    public func reapply(requiredGap: Double?, processToken: String?) throws {
+        if let gap = requiredGap { guard Self.isValidGap(gap) else { throw RectangleGapError.invalidGap } }
+        try observeProcess(processToken)
+        var recovered = false
+        do {
+            try recover()
+            recovered = true
+        } catch RectangleGapError.externalChange { /* adopting current external value */ }
+        let current = try preferences.read()
+        if recovered, let s = state, s.enabled, current == s.lastApplied {
+            try reconcile(requiredGap: requiredGap,processToken: processToken)
+            return
+        }
+        if current.data != nil {
+            guard let value = current.number, Self.isValidGap(value) else { throw RectangleGapError.invalidGap }
+        }
+        let previous = state
+        let preservedToken = (processToken != nil && previous?.restartToken == processToken && previous?.restartBaseline != nil) ? processToken : nil
+        let preservedBaseline = preservedToken == nil ? nil : previous?.restartBaseline
+        try save(RectangleGapState(enabled: true,original: current,lastApplied: current,pending: nil,restartToken: preservedToken,restartBaseline: preservedBaseline))
+        try reconcile(requiredGap: requiredGap,processToken: processToken)
     }
     /// A conflicting user edit is retained, including when turning compatibility off.
     @discardableResult public func disable(processToken: String?) throws -> Bool {
@@ -124,6 +162,8 @@ public final class RectangleGapCoordinator {
         if owned {
             try apply(s.original,processToken: processToken)
             s = state!
+        } else {
+            s.restartToken = nil; s.restartBaseline = nil
         }
         s.enabled = false; s.pending = nil
         try save(s)
@@ -133,4 +173,25 @@ public final class RectangleGapCoordinator {
     public static func requiredGap(barHeight: Double, bottomInsets: [Double]) -> Double {
         bottomInsets.map { ceil(max(0, barHeight - $0)) }.max() ?? ceil(barHeight)
     }
+}
+
+public struct RectangleGapDeferredRestart: Equatable, Sendable {
+    public let restartToken: String
+    public let targetGap: RectangleGapValue
+    public init(restartToken: String, targetGap: RectangleGapValue) {
+        self.restartToken = restartToken
+        self.targetGap = targetGap
+    }
+    public func matches(_ state: RectangleGapState?) -> Bool {
+        guard let state, state.restartToken == restartToken, state.lastApplied == targetGap else { return false }
+        return true
+    }
+}
+
+public enum RectangleRestartSettlement: Equatable, Sendable {
+    case none, restartAutomatically, prompt
+}
+
+public enum RectangleRestartChoice: Int, Equatable, Sendable {
+    case alwaysRestart = 0, restartOnce = 1, later = 2
 }

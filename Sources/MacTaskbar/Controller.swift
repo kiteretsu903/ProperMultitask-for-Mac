@@ -124,6 +124,7 @@ import TaskbarCore
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
     private var appliedTheme = ""
     private var appliedOverlayOpacity: Double = 0
+    private var appliedRectangleBarHeight: Double?
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false, writeStatusFile: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
@@ -159,6 +160,7 @@ import TaskbarCore
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
+        appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.style.metrics.barHeight
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
@@ -240,7 +242,14 @@ import TaskbarCore
             self.scheduleTaskbarBadgeTimerIfNeeded()
             if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
             else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
-            self.rectangle.refresh(self)
+            let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.style.metrics.barHeight
+            let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
+            self.appliedRectangleBarHeight = nextRectangleBarHeight
+            if rectangleHeightChanged {
+                self.rectangle.handleExplicitHeightChange(self)
+            } else {
+                self.rectangle.refresh(self)
+            }
             self.refreshSetupAlerts()
             self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
             self.stickies.setEnabled(self.settings.stickiesEnabled, style: self.settings.style, cardSize: self.settings.stickiesCardSize,
@@ -259,6 +268,7 @@ import TaskbarCore
                     (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.style) }
                 }
             } else { self.preview.hide() }
+            self.settingsWindow?.updateStatus()
             self.render(); self.writeStatus()
         }
         loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
@@ -2018,7 +2028,7 @@ import TaskbarCore
         orderWriter.submit(windowOrder)
         await orderWriter.flush()
         await stickies.flush()
-        await rectangle.drain()
+        await rectangle.stopAndDrain(self)
     }
     func writeStatus() {
         guard writeStatusFile else { return }

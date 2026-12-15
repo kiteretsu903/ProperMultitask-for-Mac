@@ -16,12 +16,10 @@ import SwiftUI
 
 enum SettingsPrompt: Identifiable {
     case resetCategories
-    case restartRectangle(closeAfter: Bool)
 
     var id: String {
         switch self {
         case .resetCategories: return "reset-categories"
-        case .restartRectangle: return "restart-rectangle"
         }
     }
 }
@@ -57,13 +55,6 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
                     message: Text("Custom categories and app assignments will be replaced with the default categories."),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
                     secondaryButton: .destructive(Text("Reset Categories")) { navigation.answer?(prompt, true) }
-                )
-            case .restartRectangle(let closeAfter):
-                Alert(
-                    title: Text("Restart Rectangle to apply the gap?"),
-                    message: Text("Your updated gap is saved. Restart Rectangle to use it for new window arrangements."),
-                    primaryButton: .default(Text("Restart Rectangle")) { navigation.answer?(prompt, true) },
-                    secondaryButton: .cancel(Text(closeAfter ? "Later" : "Cancel")) { navigation.answer?(prompt, false) }
                 )
             }
         }
