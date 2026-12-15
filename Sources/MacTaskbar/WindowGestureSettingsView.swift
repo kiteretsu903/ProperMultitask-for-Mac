@@ -4,6 +4,7 @@ import TaskbarCore
 
 @MainActor struct WindowGestureSettingsSection: View {
     @ObservedObject var model: SettingsPanelModel
+    @State private var hoveredDirection: WindowGestureDirection?
 
     private var wg: WindowGlobalGesture { model.controller.windowGesture }
     private var config: WindowGestureSettings { model.settings.windowGestureSettings }
@@ -82,10 +83,6 @@ import TaskbarCore
 
     var body: some View {
         Section {
-            WindowGestureExampleView()
-                .opacity(config.enabled ? 1 : 0.72)
-                .accessibilityIdentifier("window-gesture-example")
-
             Toggle("Window swipe gestures", isOn: enabledBinding)
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("window-gesture-enabled")
@@ -94,7 +91,15 @@ import TaskbarCore
                 warningBanner
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            WindowGestureStageView(
+                settings: config,
+                resolvedEngine: wg.resolvedEngine,
+                hoveredDirection: hoveredDirection
+            )
+            .opacity(config.enabled ? 1 : 0.78)
+            .accessibilityIdentifier("window-gesture-example")
+
+            Group {
                 Picker("Snap with", selection: snapModeBinding) {
                     ForEach(WindowGestureSnapMode.availableModes(supportsMacOSTiling: supportsMacOSTiling), id: \.self) { mode in
                         Text(mode.title).tag(mode)
@@ -102,21 +107,23 @@ import TaskbarCore
                 }
                 .accessibilityIdentifier("window-gesture-snap-mode")
 
-                Text(wg.engineSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(wg.engineSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                if wg.resolvedEngine == .rectangle,
-                   model.settings.keepTaskbarSpaceClear,
-                   !model.settings.autoHideTaskbar,
-                   model.controller.rectangle.installed,
-                   !model.controller.rectangle.enabled {
-                    Button("Match Taskbar Bottom Gap…") {
-                        model.owner?.navigation.select(.taskbar)
+                    if wg.resolvedEngine == .rectangle,
+                       model.settings.keepTaskbarSpaceClear,
+                       !model.settings.autoHideTaskbar,
+                       model.controller.rectangle.installed,
+                       !model.controller.rectangle.enabled {
+                        Button("Match Taskbar Bottom Gap…") {
+                            model.owner?.navigation.select(.taskbar)
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("window-gesture-rectangle-gap-shortcut")
                     }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("window-gesture-rectangle-gap-shortcut")
                 }
 
                 Picker("Fingers", selection: fingersBinding) {
@@ -132,12 +139,9 @@ import TaskbarCore
                 }
                 .accessibilityIdentifier("window-gesture-sensitivity")
 
-                VStack(spacing: 6) {
-                    ForEach(WindowGestureDirection.allCases, id: \.self) { direction in
-                        directionRow(direction)
-                    }
+                ForEach(WindowGestureDirection.allCases, id: \.self) { direction in
+                    directionRow(direction)
                 }
-                .padding(.top, 2)
             }
             .disabled(!config.enabled)
 
@@ -171,7 +175,7 @@ import TaskbarCore
         )
         return HStack(spacing: 8) {
             Image(systemName: direction.symbol)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(hoveredDirection == direction ? Color.accentColor : .secondary)
                 .frame(width: 18, height: 18)
                 .accessibilityHidden(true)
             Text(direction.title)
@@ -181,6 +185,14 @@ import TaskbarCore
                 .accessibilityIdentifier("window-gesture-action-" + direction.rawValue)
         }
         .frame(minHeight: 26)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredDirection = direction
+            } else if hoveredDirection == direction {
+                hoveredDirection = nil
+            }
+        }
     }
 
     private var warningBanner: some View {
@@ -365,160 +377,518 @@ private final class WindowGestureChoiceMenuItem: NSMenuItem {
     }
 }
 
-private struct WindowGestureExampleView: View {
+private struct WindowGestureStageKey: Equatable {
+    let enabled: Bool
+    let fingers: Int
+    let engine: WindowSnapResolvedEngine
+    let up: WindowGestureAction
+    let down: WindowGestureAction
+    let left: WindowGestureAction
+    let right: WindowGestureAction
+    let hovered: WindowGestureDirection?
+    let reduceMotion: Bool
+}
+
+private struct WindowGestureStageView: View {
+    let settings: WindowGestureSettings
+    let resolvedEngine: WindowSnapResolvedEngine
+    let hoveredDirection: WindowGestureDirection?
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var windowFrame = CGRect(x: 0.23, y: 0.22, width: 0.54, height: 0.60)
+
+    private static let restingFrame = CGRect(x: 0.24, y: 0.19, width: 0.52, height: 0.58)
+    @State private var windowFrame = restingFrame
     @State private var windowOpacity = 1.0
     @State private var contactOffset = CGSize.zero
-    @State private var contactOpacity = 0.65
+    @State private var contactOpacity = 0.0
+    @State private var activeStep: (direction: WindowGestureDirection, action: WindowGestureAction)?
 
-    private let contacts: [(CGFloat, CGFloat, CGFloat)] = [
-        (0, 13, 11), (20, 1, 12), (41, 5, 12), (61, 23, 10)
-    ]
+    private var animationKey: WindowGestureStageKey {
+        WindowGestureStageKey(
+            enabled: settings.enabled,
+            fingers: settings.fingers,
+            engine: resolvedEngine,
+            up: settings.up,
+            down: settings.down,
+            left: settings.left,
+            right: settings.right,
+            hovered: hoveredDirection,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private var fingerContacts: [(CGFloat, CGFloat, CGFloat)] {
+        if settings.fingers == 3 {
+            return [(0, 8, 9.5), (18, 0, 10), (36, 5, 9.5)]
+        }
+        return [(0, 10, 9), (16, 1, 9.5), (33, 4, 9.5), (49, 17, 8.5)]
+    }
 
     var body: some View {
-        HStack(spacing: 16) {
+        VStack(spacing: 8) {
             desktop
-            VStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.primary.opacity(0.10), lineWidth: 1)
-                    ZStack(alignment: .topLeading) {
-                        ForEach(contacts.indices, id: \.self) { index in
-                            let contact = contacts[index]
-                            Circle()
-                                .fill(.secondary)
-                                .frame(width: contact.2 * 0.85, height: contact.2 * 0.85)
-                                .offset(x: contact.0 * 0.85, y: contact.1 * 0.85)
-                        }
-                    }
-                    .frame(width: 65, height: 32, alignment: .topLeading)
-                    .offset(x: contactOffset.width * 0.85, y: contactOffset.height * 0.85)
-                    .opacity(contactOpacity)
-                }
-                .frame(width: 128, height: 80)
-                .accessibilityHidden(true)
+                .frame(width: 304, height: 190)
 
-                Text("Swipe over any window to arrange it")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(width: 148)
+            stageCaption
+                .frame(height: 18)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .task(id: reduceMotion) { await demonstrate() }
+        .task(id: animationKey) { await demonstrate() }
     }
 
     private var desktop: some View {
         GeometryReader { geometry in
+            let dark = colorScheme == .dark
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(LinearGradient(
-                        colors: colorScheme == .dark
-                            ? [Color(red: 0.20, green: 0.24, blue: 0.33), Color(red: 0.20, green: 0.29, blue: 0.27)]
-                            : [Color(red: 0.88, green: 0.90, blue: 0.95), Color(red: 0.82, green: 0.89, blue: 0.87)],
+                        colors: dark
+                            ? [Color(red: 0.17, green: 0.21, blue: 0.30), Color(red: 0.16, green: 0.25, blue: 0.25)]
+                            : [Color(red: 0.85, green: 0.89, blue: 0.96), Color(red: 0.79, green: 0.88, blue: 0.86)],
                         startPoint: .topTrailing, endPoint: .bottomLeading
                     ))
-                HStack(spacing: 3) {
-                    ForEach(0..<4, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(index == 3 ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.18))
-                            .frame(width: 11, height: 6)
-                    }
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.regularMaterial, in: Capsule())
-                .position(x: geometry.size.width / 2, y: geometry.size.height - 10)
+
+                menuBar
 
                 exampleWindow
-                    .frame(width: geometry.size.width * windowFrame.width,
-                           height: geometry.size.height * windowFrame.height)
+                    .frame(
+                        width: max(0, geometry.size.width * windowFrame.width),
+                        height: max(0, geometry.size.height * windowFrame.height)
+                    )
                     .background(Color(nsColor: .windowBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(.primary.opacity(dark ? 0.22 : 0.12), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(dark ? 0.35 : 0.14), radius: 6, y: 2)
+                    .overlay(alignment: .center) {
+                        pointerCursor
+                            .opacity(windowOpacity > 0.2 ? 0.92 : 0)
+                    }
                     .opacity(windowOpacity)
-                    .offset(x: geometry.size.width * windowFrame.minX,
-                            y: geometry.size.height * windowFrame.minY)
+                    .offset(
+                        x: geometry.size.width * windowFrame.minX,
+                        y: geometry.size.height * windowFrame.minY
+                    )
+
+                touchOverlay
+                    .position(
+                        x: geometry.size.width * 0.50 + contactOffset.width,
+                        y: geometry.size.height * 0.48 + contactOffset.height
+                    )
+                    .opacity(contactOpacity)
+
+                miniTaskbar(dark: dark)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height - 13)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(.primary.opacity(dark ? 0.18 : 0.12), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 5, y: 2)
         }
-        .frame(height: 138)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Window swipe gestures: swipe left or right to snap a window, up to maximize, and down to minimize.")
+        .accessibilityLabel(accessibilitySummary)
+    }
+
+    private var menuBar: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(.primary.opacity(0.45))
+                .frame(width: 4, height: 4)
+            Capsule()
+                .fill(.primary.opacity(0.32))
+                .frame(width: 14, height: 3)
+            Capsule()
+                .fill(.primary.opacity(0.18))
+                .frame(width: 11, height: 3)
+            Capsule()
+                .fill(.primary.opacity(0.18))
+                .frame(width: 13, height: 3)
+            Spacer()
+            Capsule()
+                .fill(.primary.opacity(0.25))
+                .frame(width: 22, height: 3)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 12)
+        .background(.ultraThinMaterial)
+    }
+
+    private func miniTaskbar(dark: Bool) -> some View {
+        let activeWindowHighlight = windowOpacity > 0.2
+        return HStack(spacing: 4) {
+            HStack(spacing: 3) {
+                Image(systemName: "square.grid.3x3.fill")
+                    .font(.system(size: 6, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Capsule()
+                    .fill(.secondary.opacity(0.45))
+                    .frame(width: 9, height: 3)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(.primary.opacity(0.06), in: Capsule())
+
+            Rectangle()
+                .fill(.primary.opacity(0.14))
+                .frame(width: 0.75, height: 8)
+
+            taskbarCapsule(width: 26, tint: .blue, active: false)
+            taskbarCapsule(width: 30, tint: .accentColor, active: activeWindowHighlight)
+            taskbarCapsule(width: 24, tint: .green, active: false)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 15)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(.primary.opacity(dark ? 0.18 : 0.10), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
+    }
+
+    private func taskbarCapsule(width: CGFloat, tint: Color, active: Bool) -> some View {
+        HStack(spacing: 3) {
+            Circle()
+                .fill(tint.opacity(active ? 0.90 : 0.45))
+                .frame(width: 5, height: 5)
+            Capsule()
+                .fill(.primary.opacity(active ? 0.55 : 0.22))
+                .frame(width: width - 13, height: 2.5)
+        }
+        .padding(.horizontal, 3.5)
+        .frame(height: 10)
+        .background(
+            Capsule().fill(active ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.05))
+        )
+        .overlay(
+            Capsule().strokeBorder(active ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 0.5)
+        )
+    }
+
+    private var pointerCursor: some View {
+        Image(systemName: "cursorarrow")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.primary)
+            .background(
+                Image(systemName: "cursorarrow")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+            )
+            .offset(x: 4, y: 6)
+    }
+
+    private var touchOverlay: some View {
+        let contacts = fingerContacts
+        let width: CGFloat = settings.fingers == 3 ? 46 : 58
+        let height: CGFloat = settings.fingers == 3 ? 20 : 27
+        return ZStack(alignment: .topLeading) {
+            ForEach(contacts.indices, id: \.self) { index in
+                let contact = contacts[index]
+                Circle()
+                    .fill(.primary.opacity(colorScheme == .dark ? 0.72 : 0.58))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color(nsColor: .windowBackgroundColor).opacity(0.85), lineWidth: 0.8)
+                    )
+                    .frame(width: contact.2, height: contact.2)
+                    .offset(x: contact.0, y: contact.1)
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+        .accessibilityHidden(true)
     }
 
     private var exampleWindow: some View {
         VStack(spacing: 0) {
             HStack(spacing: 3) {
-                ForEach(0..<3, id: \.self) { _ in
-                    Circle().fill(.secondary.opacity(0.45)).frame(width: 4, height: 4)
-                }
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 4.5, height: 4.5)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 4.5, height: 4.5)
+                Circle().fill(Color(red: 0.15, green: 0.79, blue: 0.25)).frame(width: 4.5, height: 4.5)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 7)
-            .frame(height: 17)
-            .background(.primary.opacity(0.025))
+            .padding(.leading, 6)
+            .frame(height: 13)
+            .background(.primary.opacity(0.03))
             GeometryReader { geometry in
-                HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(.primary.opacity(0.035))
-                        .frame(width: max(0, geometry.size.width * 0.23))
-                    VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(.primary.opacity(0.04))
+                        .frame(width: max(0, geometry.size.width * 0.24))
+                    VStack(alignment: .leading, spacing: 6) {
                         ForEach(0..<4, id: \.self) { index in
                             Capsule()
-                                .fill(index == 0 ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.12))
-                                .frame(width: max(0, geometry.size.width * (index == 0 ? 0.32 : 0.52)), height: 4)
+                                .fill(index == 0 ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16))
+                                .frame(width: max(0, geometry.size.width * (index == 0 ? 0.36 : 0.54)), height: 3.5)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 3)
                 }
             }
-            .padding(9)
+            .padding(7)
         }
         .clipped()
     }
 
-    @MainActor private func demonstrate() async {
-        windowFrame = CGRect(x: 0.23, y: 0.22, width: 0.54, height: 0.60)
-        windowOpacity = 1
-        contactOffset = .zero
-        contactOpacity = 0.65
-        guard !reduceMotion else { return }
-        let steps: [(CGRect, CGSize)] = [
-            (CGRect(x: 0.02, y: 0.08, width: 0.47, height: 0.80), CGSize(width: -22, height: 0)),
-            (CGRect(x: 0.51, y: 0.08, width: 0.47, height: 0.80), CGSize(width: 22, height: 0)),
-            (CGRect(x: 0.02, y: 0.08, width: 0.96, height: 0.80), CGSize(width: 0, height: -17)),
-            (CGRect(x: 0.56, y: 0.92, width: 0.02, height: 0.02), CGSize(width: 0, height: 17)),
-        ]
-        do {
-            try await Task.sleep(for: .milliseconds(250))
-            for (index, step) in steps.enumerated() {
-                contactOffset = .zero
-                contactOpacity = 0
-                withAnimation(.easeOut(duration: 0.25)) { contactOpacity = 0.9 }
-                try await Task.sleep(for: .milliseconds(250))
-                withAnimation(.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.70)) {
-                    contactOffset = step.1
-                }
-                try await Task.sleep(for: .milliseconds(187))
-                withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.725)) {
-                    windowFrame = step.0
-                    windowOpacity = index == 3 ? 0 : 1
-                }
-                try await Task.sleep(for: .milliseconds(513))
-                withAnimation(.easeOut(duration: 0.30)) { contactOpacity = 0 }
-                try await Task.sleep(for: .milliseconds(1050))
+    private var stageCaption: some View {
+        HStack(spacing: 6) {
+            if let activeStep {
+                Image(systemName: activeStep.direction.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                let suffix = activeStep.action.isExecutable(with: resolvedEngine) || activeStep.action == .none
+                    ? activeStep.action.title
+                    : "\(activeStep.action.title) (Requires Rectangle)"
+                Text("Swipe \(activeStep.direction.title) · \(suffix)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                let fingerLabel = settings.fingers == 3 ? "Three-finger" : "Four-finger"
+                Text("\(fingerLabel) swipe over any window to arrange it")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            contactOffset = .zero
-            withAnimation(.easeOut(duration: 0.20)) { contactOpacity = 0.65 }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
+        .background(.primary.opacity(0.04), in: Capsule())
+    }
+
+    private var accessibilitySummary: String {
+        let fingerLabel = settings.fingers == 3 ? "Three-finger" : "Four-finger"
+        let mapped = WindowGestureDirection.allCases
+            .map { "\($0.title): \(settings[$0].title)" }
+            .joined(separator: ", ")
+        return "\(fingerLabel) window swipe preview. \(mapped)"
+    }
+
+    private func stepOrder() -> [(direction: WindowGestureDirection, action: WindowGestureAction)] {
+        if let hovered = hoveredDirection {
+            return [(hovered, settings[hovered])]
+        }
+        let candidates: [WindowGestureDirection] = [.left, .right, .up, .down]
+        let executable = candidates.compactMap { dir -> (WindowGestureDirection, WindowGestureAction)? in
+            let action = settings[dir]
+            return action.isExecutable(with: resolvedEngine) ? (dir, action) : nil
+        }
+        if !executable.isEmpty { return executable }
+        return candidates.compactMap { dir in
+            let action = settings[dir]
+            return action == .none ? nil : (dir, action)
+        }
+    }
+
+    private func swipeOffset(for direction: WindowGestureDirection) -> CGSize {
+        switch direction {
+        case .left: return CGSize(width: -26, height: 0)
+        case .right: return CGSize(width: 26, height: 0)
+        case .up: return CGSize(width: 0, height: -20)
+        case .down: return CGSize(width: 0, height: 20)
+        }
+    }
+
+    private func placement(for action: WindowGestureAction) -> (frame: CGRect, opacity: Double) {
+        let workX = 0.025, workY = 0.09, workW = 0.95, workH = 0.77
+        let gap = 0.014
+        func tile(_ rx: Double, _ ry: Double, _ rw: Double, _ rh: Double) -> (CGRect, Double) {
+            (
+                CGRect(
+                    x: workX + workW * rx + (rx > 0 ? gap * 0.5 : 0),
+                    y: workY + workH * ry + (ry > 0 ? gap * 0.5 : 0),
+                    width: workW * rw - (rw < 1 ? gap * 0.5 : 0),
+                    height: workH * rh - (rh < 1 ? gap * 0.5 : 0)
+                ),
+                1.0
+            )
+        }
+
+        switch action {
+        case .none, .restore, .cycleStackedWindows, .cycleStackedWindowsBackward:
+            return (Self.restingFrame, 1.0)
+        case .minimize:
+            return (CGRect(x: 0.48, y: 0.89, width: 0.04, height: 0.04), 0.0)
+        case .nextDisplay, .displayTwo, .displayFour, .displaySix, .displayEight:
+            return (CGRect(x: 1.04, y: 0.16, width: 0.48, height: 0.62), 0.0)
+        case .previousDisplay, .displayOne, .displayThree, .displayFive, .displaySeven, .displayNine:
+            return (CGRect(x: -0.52, y: 0.16, width: 0.48, height: 0.62), 0.0)
+        case .maximize:
+            return tile(0, 0, 1, 1)
+        case .almostMaximize:
+            return (CGRect(x: 0.06, y: 0.11, width: 0.88, height: 0.73), 1.0)
+        case .maximizeHeight:
+            return (CGRect(x: 0.24, y: workY, width: 0.52, height: workH), 1.0)
+        case .leftHalf:
+            return tile(0, 0, 0.5, 1)
+        case .rightHalf:
+            return tile(0.5, 0, 0.5, 1)
+        case .topHalf:
+            return tile(0, 0, 1, 0.5)
+        case .bottomHalf:
+            return tile(0, 0.5, 1, 0.5)
+        case .centerHalf:
+            return tile(0.25, 0, 0.5, 1)
+        case .center, .centerProminently:
+            return (CGRect(x: 0.21, y: 0.16, width: 0.58, height: 0.64), 1.0)
+        case .topLeft:
+            return tile(0, 0, 0.5, 0.5)
+        case .topRight:
+            return tile(0.5, 0, 0.5, 0.5)
+        case .bottomLeft:
+            return tile(0, 0.5, 0.5, 0.5)
+        case .bottomRight:
+            return tile(0.5, 0.5, 0.5, 0.5)
+        case .firstThird, .firstVerticalSixth:
+            return tile(0, 0, 1.0 / 3.0, 1)
+        case .centerThird:
+            return tile(1.0 / 3.0, 0, 1.0 / 3.0, 1)
+        case .lastThird:
+            return tile(2.0 / 3.0, 0, 1.0 / 3.0, 1)
+        case .firstTwoThirds:
+            return tile(0, 0, 2.0 / 3.0, 1)
+        case .centerTwoThirds:
+            return tile(1.0 / 6.0, 0, 2.0 / 3.0, 1)
+        case .lastTwoThirds:
+            return tile(1.0 / 3.0, 0, 2.0 / 3.0, 1)
+        case .topVerticalThird:
+            return tile(0, 0, 1, 1.0 / 3.0)
+        case .middleVerticalThird:
+            return tile(0, 1.0 / 3.0, 1, 1.0 / 3.0)
+        case .bottomVerticalThird:
+            return tile(0, 2.0 / 3.0, 1, 1.0 / 3.0)
+        case .topVerticalTwoThirds:
+            return tile(0, 0, 1, 2.0 / 3.0)
+        case .bottomVerticalTwoThirds:
+            return tile(0, 1.0 / 3.0, 1, 2.0 / 3.0)
+        case .topLeftThird, .topLeftSixth, .topLeftNinth, .topLeftTwelfth, .topLeftSixteenth, .topLeftEighth:
+            return tile(0, 0, 1.0 / 3.0, 0.5)
+        case .topRightThird, .topRightSixth, .topRightNinth, .topRightTwelfth, .topRightSixteenth, .topRightEighth:
+            return tile(2.0 / 3.0, 0, 1.0 / 3.0, 0.5)
+        case .bottomLeftThird, .bottomLeftSixth, .bottomLeftNinth, .bottomLeftTwelfth, .bottomLeftSixteenth, .bottomLeftEighth:
+            return tile(0, 0.5, 1.0 / 3.0, 0.5)
+        case .bottomRightThird, .bottomRightSixth, .bottomRightNinth, .bottomRightTwelfth, .bottomRightSixteenth, .bottomRightEighth:
+            return tile(2.0 / 3.0, 0.5, 1.0 / 3.0, 0.5)
+        case .firstFourth, .firstVerticalEighth:
+            return tile(0, 0, 0.25, 1)
+        case .secondFourth, .secondVerticalSixth, .secondVerticalEighth:
+            return tile(0.25, 0, 0.25, 1)
+        case .thirdFourth, .thirdVerticalSixth, .thirdVerticalEighth, .fourthVerticalSixth, .fourthVerticalEighth, .fifthVerticalSixth, .fifthVerticalEighth, .sixthVerticalEighth, .seventhVerticalEighth:
+            return tile(0.5, 0, 0.25, 1)
+        case .lastFourth, .lastVerticalSixth, .lastVerticalEighth:
+            return tile(0.75, 0, 0.25, 1)
+        case .firstThreeFourths:
+            return tile(0, 0, 0.75, 1)
+        case .centerThreeFourths:
+            return tile(0.125, 0, 0.75, 1)
+        case .lastThreeFourths:
+            return tile(0.25, 0, 0.75, 1)
+        case .topCenterSixth, .topCenterNinth, .topCenterLeftTwelfth, .topCenterRightTwelfth,
+             .topCenterLeftSixteenth, .topCenterRightSixteenth, .topCenterLeftEighth, .topCenterRightEighth:
+            return tile(1.0 / 3.0, 0, 1.0 / 3.0, 0.5)
+        case .bottomCenterSixth, .bottomCenterNinth, .bottomCenterLeftTwelfth, .bottomCenterRightTwelfth,
+             .bottomCenterLeftSixteenth, .bottomCenterRightSixteenth, .bottomCenterLeftEighth, .bottomCenterRightEighth:
+            return tile(1.0 / 3.0, 0.5, 1.0 / 3.0, 0.5)
+        case .middleLeftNinth, .middleLeftTwelfth, .upperMiddleLeftSixteenth, .lowerMiddleLeftSixteenth:
+            return tile(0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+        case .middleCenterNinth, .middleCenterLeftTwelfth, .middleCenterRightTwelfth,
+             .upperMiddleCenterLeftSixteenth, .upperMiddleCenterRightSixteenth,
+             .lowerMiddleCenterLeftSixteenth, .lowerMiddleCenterRightSixteenth:
+            return tile(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+        case .middleRightNinth, .middleRightTwelfth, .upperMiddleRightSixteenth, .lowerMiddleRightSixteenth:
+            return tile(2.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+        case .larger, .largerWidth, .largerHeight, .doubleWidthLeft, .doubleWidthRight, .doubleHeightUp, .doubleHeightDown:
+            return (CGRect(x: 0.14, y: 0.12, width: 0.72, height: 0.71), 1.0)
+        case .smaller, .smallerWidth, .smallerHeight, .halveWidthLeft, .halveWidthRight, .halveHeightUp, .halveHeightDown, .specified:
+            return (CGRect(x: 0.30, y: 0.24, width: 0.40, height: 0.48), 1.0)
+        case .moveLeft:
+            return (CGRect(x: 0.04, y: 0.19, width: 0.52, height: 0.58), 1.0)
+        case .moveRight:
+            return (CGRect(x: 0.44, y: 0.19, width: 0.52, height: 0.58), 1.0)
+        case .moveUp:
+            return (CGRect(x: 0.24, y: 0.09, width: 0.52, height: 0.58), 1.0)
+        case .moveDown:
+            return (CGRect(x: 0.24, y: 0.28, width: 0.52, height: 0.58), 1.0)
+        }
+    }
+
+    @MainActor private func demonstrate() async {
+        windowFrame = Self.restingFrame
+        windowOpacity = 1.0
+        contactOffset = .zero
+        contactOpacity = 0.0
+        activeStep = nil
+
+        let steps = stepOrder()
+        guard settings.enabled, !steps.isEmpty else { return }
+
+        if reduceMotion {
+            if let hovered = hoveredDirection {
+                let target = placement(for: settings[hovered])
+                windowFrame = target.frame
+                windowOpacity = max(0.35, target.opacity)
+                activeStep = (hovered, settings[hovered])
+            }
+            return
+        }
+
+        do {
+            try await Task.sleep(for: .milliseconds(hoveredDirection == nil ? 280 : 100))
+            while !Task.isCancelled {
+                for step in steps {
+                    if windowOpacity < 0.5 || !settings[step.direction].isExecutable(with: resolvedEngine) {
+                        withAnimation(.easeOut(duration: 0.28)) {
+                            windowFrame = Self.restingFrame
+                            windowOpacity = 1.0
+                        }
+                        try await Task.sleep(for: .milliseconds(320))
+                    } else if hoveredDirection != nil || step.action == .restore {
+                        // Start hover demos and Restore previews from an unambiguous non-resting offset.
+                        let preFrame = step.action == .restore ? placement(for: .maximize).frame : Self.restingFrame
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            windowFrame = preFrame
+                            windowOpacity = 1.0
+                        }
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+
+                    activeStep = step
+                    contactOffset = .zero
+                    contactOpacity = 0.0
+                    withAnimation(.easeOut(duration: 0.20)) {
+                        contactOpacity = 0.95
+                    }
+                    try await Task.sleep(for: .milliseconds(220))
+
+                    withAnimation(.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.56)) {
+                        contactOffset = swipeOffset(for: step.direction)
+                    }
+                    try await Task.sleep(for: .milliseconds(140))
+
+                    let target = placement(for: step.action)
+                    withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.56)) {
+                        windowFrame = target.frame
+                        windowOpacity = target.opacity
+                    }
+                    try await Task.sleep(for: .milliseconds(420))
+
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        contactOpacity = 0.0
+                    }
+                    try await Task.sleep(for: .milliseconds(hoveredDirection == nil ? 880 : 620))
+                }
+            }
         } catch {}
     }
 }
