@@ -119,7 +119,7 @@ struct ShelfGestureSystemSettings: Equatable {
     }
     var summary: String {
         func title(_ value: Bool?) -> String { value.map { $0 ? "On" : "Off" } ?? "Unknown" }
-        let opening=openingName.map { "System \($0): \(title(launchpad)) · " } ?? ""
+        let opening=openingName.map { "System \($0): \(title(launchpad)), " } ?? ""
         return opening+"Show Desktop: \(title(showDesktop))"
     }
 }

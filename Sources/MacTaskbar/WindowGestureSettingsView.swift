@@ -650,7 +650,7 @@ private struct WindowGestureStageView: View {
                 let suffix = activeStep.action.isExecutable(with: resolvedEngine) || activeStep.action == .none
                     ? activeStep.action.title
                     : "\(activeStep.action.title) (Requires Rectangle)"
-                Text("Swipe \(activeStep.direction.title) · \(suffix)")
+                Text("\(activeStep.direction.title): \(suffix)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

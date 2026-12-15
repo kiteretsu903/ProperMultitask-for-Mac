@@ -568,7 +568,7 @@ struct ShelfCategoryManagerData {
                     let swipeSummary = occupiedFingers.isEmpty
                         ? "No 3/4-finger system swipes"
                         : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                    note(windowActive ? "\(model.controller.globalGesture.systemSettings.summary) · \(swipeSummary)" : model.controller.globalGesture.systemSettings.summary)
+                    note(windowActive ? "\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)" : model.controller.globalGesture.systemSettings.summary)
                     HStack(spacing: 8) {
                         Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
                             .accessibilityIdentifier("general-open-trackpad-settings")
@@ -1065,7 +1065,7 @@ struct ShelfCategoryManagerData {
                 let swipeSummary = occupiedFingers.isEmpty
                     ? "No 3/4-finger system swipes"
                     : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                note("\(model.controller.globalGesture.systemSettings.summary) · \(swipeSummary)")
+                note("\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)")
                 HStack(spacing: 8) {
                     Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
                         .accessibilityIdentifier("gestures-system-settings")
