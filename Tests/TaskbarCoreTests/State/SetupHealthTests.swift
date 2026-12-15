@@ -71,4 +71,40 @@ final class SetupHealthTests: XCTestCase {
         XCTAssertEqual(summary.visible, [.accessibility])
         XCTAssertTrue(summary.hasIgnored)
     }
+
+    func testWindowGestureEngineAndConflictAlerts() {
+        let missingEngine = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: true,
+            previewsEnabled: false,
+            screenRecordingGranted: false,
+            gestureEnabled: false,
+            gestureConflict: false,
+            windowGestureEnabled: true,
+            windowGestureConflict: true,
+            loginAtLoginEnabled: false,
+            loginNeedsApproval: false,
+            shortcutNeedsRecovery: false,
+            gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: true,
+            windowGestureNeedsEngine: true
+        ))
+        XCTAssertEqual(missingEngine.active, [.trackpadGestureConflict, .windowGestureEngine, .inputRecovery])
+
+        let automaticMacOSUniversalOnly = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: true,
+            previewsEnabled: false,
+            screenRecordingGranted: false,
+            gestureEnabled: false,
+            gestureConflict: false,
+            windowGestureEnabled: true,
+            windowGestureConflict: false,
+            loginAtLoginEnabled: false,
+            loginNeedsApproval: false,
+            shortcutNeedsRecovery: false,
+            gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: false,
+            windowGestureNeedsEngine: false
+        ))
+        XCTAssertTrue(automaticMacOSUniversalOnly.active.isEmpty)
+    }
 }

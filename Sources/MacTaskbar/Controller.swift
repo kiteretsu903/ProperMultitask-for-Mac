@@ -26,6 +26,7 @@ import TaskbarCore
     let shelfProof: Bool
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
+    let windowGesture = WindowGlobalGesture()
     let globalShortcut: ShelfGlobalShortcut
     let loginLaunch: LoginLaunchService
     private(set) var launchedAtLogin = false
@@ -38,6 +39,8 @@ import TaskbarCore
         static let shortcut = Self(rawValue: 1 << 0)
         static let gestureRegistration = Self(rawValue: 1 << 1)
         static let gestureDevices = Self(rawValue: 1 << 2)
+        static let windowGestureRegistration = Self(rawValue: 1 << 3)
+        static let windowGestureDevices = Self(rawValue: 1 << 4)
     }
     private var pendingWakeInputRetries: WakeInputRetry = []
     private var wakeInputRetryWork: DispatchWorkItem?
@@ -119,6 +122,7 @@ import TaskbarCore
     var e2e: E2ERunner?
     #endif
     var tokens: [NSObjectProtocol] = []
+    var runningAppsObserver: NSKeyValueObservation?
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
@@ -189,7 +193,10 @@ import TaskbarCore
         }
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
         scheduleTaskbarBadgeTimerIfNeeded()
-        shelf.onVisibilityChange = { [weak self] in self?.globalGesture.updateVisible($0) }
+        shelf.onVisibilityChange = { [weak self] visible in
+            self?.globalGesture.updateVisible(visible)
+            self?.windowGesture.updateVisibleShelf(visible)
+        }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
@@ -272,7 +279,11 @@ import TaskbarCore
             self.render(); self.writeStatus()
         }
         loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
-        rectangle.changed = { [weak self] in self?.writeStatus(); self?.settingsWindow?.updateStatus() }
+        rectangle.changed = { [weak self] in
+            self?.windowGesture.refreshEngineState()
+            self?.writeStatus()
+            self?.settingsWindow?.updateStatus()
+        }
         rebuildPanels()
         shelf.onGestureInterruption = { [weak self] in self?.globalGesture.invalidateSession() }
         shelf.onGestureSettled = { [weak self] token in self?.globalGesture.completePresentation(token) }
@@ -287,6 +298,7 @@ import TaskbarCore
             globalGesture.diagnostic = { [weak self] name, details in self?.shelf.recordGestureDiagnostic(name,details:details) }
         }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
+        windowGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
         globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         configureOpeningShortcut()
@@ -314,14 +326,32 @@ import TaskbarCore
                 MainActor.assumeIsolated { self?.workspaceInventoryEvent(note) }
             })
         }
+        tokens.append(workspace.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification,object: nil,queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self,
+                      (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "com.apple.systempreferences" else { return }
+                self.globalGesture.refreshSystemSettings()
+                self.windowGesture.refreshSystemSettings()
+                self.windowGesture.refreshEngineState()
+                self.refreshSetupAlerts()
+            }
+        })
         tokens.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.activeSpaceDidChange() }
         })
+        runningAppsObserver = NSWorkspace.shared.observe(\.runningApplications, options: []) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.inventoryStopped else { return }
+                self.windowGesture.refreshEngineStateIfChanged()
+            }
+        }
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.retryWakeOpeningInputsIfNeeded()
                 self.globalGesture.refreshSystemSettings()
+                self.windowGesture.refreshSystemSettings()
+                self.windowGesture.refreshEngineState()
                 self.loginLaunch.refresh()
                 self.refreshSetupAlerts()
                 if self.settings.taskbarNotificationBadges || self.settings.shelfNotificationBadges {
@@ -333,6 +363,7 @@ import TaskbarCore
             MainActor.assumeIsolated {
             guard let self else { return }
             self.globalGesture.invalidateSession()
+            self.windowGesture.invalidateSession()
             self.screenParametersDidChange(DisplayState.read())
             }
         })
@@ -396,7 +427,7 @@ import TaskbarCore
     func stopOpeningInputs() {
         openingInputsStopped = true; shortcutRecording = false
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
-        globalShortcut.stop(); globalGesture.stop()
+        globalShortcut.stop(); globalGesture.stop(); windowGesture.stop()
     }
     func resumeOpeningInputs() { openingInputsStopped = false; configureOpeningShortcut() }
     private func desiredWakeInputRetries() -> WakeInputRetry {
@@ -405,6 +436,10 @@ import TaskbarCore
         if settings.shelfGestureEnabled, !globalGesture.awaitingPermission {
             if !globalGesture.registered { needed.insert(.gestureRegistration) }
             else if globalGesture.deviceCount == 0 { needed.insert(.gestureDevices) }
+        }
+        if settings.windowGestureSettings.enabled, !windowGesture.awaitingPermission {
+            if !windowGesture.registered { needed.insert(.windowGestureRegistration) }
+            else if windowGesture.deviceCount == 0 { needed.insert(.windowGestureDevices) }
         }
         if globalShortcut.restorationRequired ||
             (settings.shelfShortcutEnabled && !globalShortcut.registered && !globalShortcut.awaitingPermission &&
@@ -425,6 +460,15 @@ import TaskbarCore
         if pendingWakeInputRetries.contains(.gestureDevices), desiredWakeInputRetries().contains(.gestureDevices) {
             globalGesture.refreshDevicesIfMissing()
         }
+        if pendingWakeInputRetries.contains(.windowGestureRegistration), desired.contains(.windowGestureRegistration) {
+            configureWindowGestureInput()
+            if windowGesture.registered, windowGesture.deviceCount == 0 {
+                pendingWakeInputRetries.insert(.windowGestureDevices)
+            }
+        }
+        if pendingWakeInputRetries.contains(.windowGestureDevices), desiredWakeInputRetries().contains(.windowGestureDevices) {
+            windowGesture.refreshDevicesIfMissing()
+        }
         if pendingWakeInputRetries.contains(.shortcut), desired.contains(.shortcut) {
             configureOpeningShortcutInput()
         }
@@ -442,6 +486,15 @@ import TaskbarCore
     }
     var canRetryOpeningGesture: Bool { settings.shelfGestureEnabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
     func retryOpeningGesture() { guard canRetryOpeningGesture else { return }; globalGesture.stop(); configureOpeningShortcut() }
+    var canRetryWindowGesture: Bool { settings.windowGestureSettings.enabled && !openingInputsStopped && !openingInputSuspended && !shortcutRecording }
+    func retryWindowGesture() { guard canRetryWindowGesture else { return }; windowGesture.stop(); configureWindowGestureInput() }
+    private func configureWindowGestureInput() {
+        windowGesture.configure(
+            settings: settings.windowGestureSettings,
+            excludedApps: Set(settings.excludedWindowGestureApps),
+            paused: openingInputsStopped || openingInputSuspended || shortcutRecording
+        )
+    }
     private func configureOpeningGestureInput() {
         if settings.shelfGestureEnabled {
             shelf.prepareGesturePresentation(target:{ [weak self] in
@@ -459,6 +512,7 @@ import TaskbarCore
     }
     private func configureOpeningShortcut() {
         configureOpeningGestureInput()
+        configureWindowGestureInput()
         configureOpeningShortcutInput()
     }
     private func toggleShelfFromShortcut() {
@@ -489,6 +543,7 @@ import TaskbarCore
     }
     func activeSpaceDidChange() {
         globalGesture.invalidateSession()
+        windowGesture.invalidateSession()
         preview.fullSize.cancel(animated:false)
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
@@ -572,6 +627,15 @@ import TaskbarCore
             retryWakeOpeningInputsIfNeeded()
         }
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if app?.bundleIdentifier == RectanglePreferences.domain,
+           note.name == NSWorkspace.didLaunchApplicationNotification || note.name == NSWorkspace.didTerminateApplicationNotification {
+            windowGesture.refreshEngineState()
+        }
+        if app?.bundleIdentifier == "com.apple.systempreferences",
+           note.name == NSWorkspace.didActivateApplicationNotification {
+            globalGesture.refreshSystemSettings()
+            windowGesture.refreshSystemSettings()
+        }
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
         let pid = app?.processIdentifier
         if let target = preview.fullSize.identity {
@@ -603,12 +667,14 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.globalGesture.checkPermission()
+                self.windowGesture.checkPermission()
                 let axTrusted = AXIsProcessTrusted()
                 let axChanged = axTrusted != self.lastAccessibilityGranted
                 if axChanged { self.lastAccessibilityGranted = axTrusted }
                 if axTrusted, !self.openingInputsStopped, !self.openingInputSuspended, !self.shortcutRecording,
                    (self.settings.shelfShortcutEnabled && !self.globalShortcut.registered && self.globalShortcut.awaitingPermission) ||
-                   (self.settings.shelfGestureEnabled && !self.globalGesture.registered && self.globalGesture.awaitingPermission) {
+                   (self.settings.shelfGestureEnabled && !self.globalGesture.registered && self.globalGesture.awaitingPermission) ||
+                   (self.settings.windowGestureSettings.enabled && !self.windowGesture.registered && self.windowGesture.awaitingPermission) {
                     self.configureOpeningShortcut()
                 }
                 if axChanged { self.refreshSetupAlerts() }
@@ -631,6 +697,7 @@ import TaskbarCore
         timer?.invalidate(); validityTimer?.invalidate(); badgeTimer?.invalidate(); badgeTimer = nil
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
+        runningAppsObserver?.invalidate(); runningAppsObserver = nil
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
         workArea.reset()
     }
@@ -674,6 +741,7 @@ import TaskbarCore
         deferredFullscreenCheck = false
         loginLaunch.refresh()
         rectangle.refresh(self)
+        windowGesture.refreshEngineStateIfChanged()
         settingsWindow?.updateStatus()
         guard AXIsProcessTrusted() else {
             service.resetObservers()
@@ -2465,6 +2533,9 @@ import TaskbarCore
             (globalGesture.captureFailed || globalGesture.deviceCount > 0) && !openingInputsStopped &&
             !openingInputSuspended && !shortcutRecording && globalGesture.status != "Paused"
     }
+    var windowGestureNeedsRecovery: Bool {
+        windowGesture.needsRecovery && !openingInputsStopped && !openingInputSuspended && !shortcutRecording
+    }
     var setupHealthSummary: SetupAlertSummary {
         return SetupHealth.evaluate(SetupHealthInput(
             accessibilityGranted: AXIsProcessTrusted(),
@@ -2472,15 +2543,40 @@ import TaskbarCore
             screenRecordingGranted: snapshots.permitted,
             gestureEnabled: settings.shelfGestureEnabled,
             gestureConflict: globalGesture.systemSettings.openingConflict,
+            windowGestureEnabled: settings.windowGestureSettings.enabled,
+            windowGestureConflict: windowGesture.systemConflict,
             loginAtLoginEnabled: loginLaunch.enabled,
             loginNeedsApproval: loginLaunch.needsApproval,
             shortcutNeedsRecovery: shortcutNeedsRecovery,
             gestureNeedsRecovery: gestureNeedsRecovery,
+            windowGestureNeedsRecovery: windowGestureNeedsRecovery,
+            windowGestureNeedsEngine: windowGesture.needsEngineAlert,
             dismissed: settings.dismissedSetupAlerts
         ))
     }
     func setupAlertItems() -> [SetupAlertItem] {
-        SetupAlertItem.build(from:setupHealthSummary.visible,systemOpeningName:globalGesture.systemSettings.openingName)
+        SetupAlertItem.build(
+            from: setupHealthSummary.visible,
+            systemOpeningName: globalGesture.systemSettings.openingName,
+            appPanelConflict: settings.shelfGestureEnabled && globalGesture.systemSettings.openingConflict,
+            windowGestureConflict: settings.windowGestureSettings.enabled && windowGesture.systemConflict,
+            windowGestureFingers: settings.windowGestureSettings.fingers,
+            canLaunchRectangle: windowGesture.needsRectangleLaunch,
+            rectangleOnlyInMacOSMode: settings.windowGestureSettings.snapMode == .macOS && settings.windowGestureSettings.hasRectangleOnlyAction,
+            windowGestureNeedsRecovery: windowGestureNeedsRecovery,
+            appPanelNeedsRecovery: shortcutNeedsRecovery || gestureNeedsRecovery
+        )
+    }
+    func launchRectangleInBackground() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RectanglePreferences.domain) else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.windowGesture.refreshEngineState()
+                self?.refreshSetupAlerts()
+            }
+        }
     }
     func refreshSetupAlerts() {
         shelf.setSetupAlerts(setupAlertItems())
@@ -2516,17 +2612,26 @@ import TaskbarCore
         case .trackpadGestureConflict:
             shelf.dismiss(.settings)
             SettingsWindow.openTrackpadSettings()
+        case .windowGestureEngine:
+            shelf.dismiss(.settings)
+            if windowGesture.needsRectangleLaunch {
+                launchRectangleInBackground()
+            } else {
+                showSettings(page: .windows)
+            }
         case .loginItemsApproval:
             shelf.dismiss(.settings)
             loginLaunch.openSettings()
         case .inputRecovery:
             let retriedShortcut = canRetryOpeningShortcut
             let retriedGesture = settings.shelfGestureEnabled && !globalGesture.registered && canRetryOpeningGesture
+            let retriedWindowGesture = canRetryWindowGesture && !windowGesture.registered
             if retriedShortcut { retryOpeningShortcut() }
             if retriedGesture { retryOpeningGesture() }
+            if retriedWindowGesture { retryWindowGesture() }
             refreshSetupAlerts()
-            if !retriedShortcut && !retriedGesture {
-                showSettings(page: .launchpad)
+            if !retriedShortcut && !retriedGesture && !retriedWindowGesture {
+                showSettings(page: windowGestureNeedsRecovery ? .windows : .launchpad)
             }
         }
     }

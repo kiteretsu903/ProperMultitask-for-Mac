@@ -4,6 +4,7 @@ public enum SetupAlertID: String, CaseIterable, Sendable, Codable, Identifiable 
     case accessibility
     case screenRecording
     case trackpadGestureConflict
+    case windowGestureEngine
     case loginItemsApproval
     case inputRecovery
 
@@ -28,10 +29,14 @@ public struct SetupHealthInput: Equatable, Sendable {
     public var screenRecordingGranted: Bool
     public var gestureEnabled: Bool
     public var gestureConflict: Bool
+    public var windowGestureEnabled: Bool
+    public var windowGestureConflict: Bool
     public var loginAtLoginEnabled: Bool
     public var loginNeedsApproval: Bool
     public var shortcutNeedsRecovery: Bool
     public var gestureNeedsRecovery: Bool
+    public var windowGestureNeedsRecovery: Bool
+    public var windowGestureNeedsEngine: Bool
     public var dismissed: Set<String>
 
     public init(
@@ -40,10 +45,14 @@ public struct SetupHealthInput: Equatable, Sendable {
         screenRecordingGranted: Bool,
         gestureEnabled: Bool,
         gestureConflict: Bool,
+        windowGestureEnabled: Bool = false,
+        windowGestureConflict: Bool = false,
         loginAtLoginEnabled: Bool,
         loginNeedsApproval: Bool,
         shortcutNeedsRecovery: Bool,
         gestureNeedsRecovery: Bool,
+        windowGestureNeedsRecovery: Bool = false,
+        windowGestureNeedsEngine: Bool = false,
         dismissed: Set<String> = []
     ) {
         self.accessibilityGranted = accessibilityGranted
@@ -51,10 +60,14 @@ public struct SetupHealthInput: Equatable, Sendable {
         self.screenRecordingGranted = screenRecordingGranted
         self.gestureEnabled = gestureEnabled
         self.gestureConflict = gestureConflict
+        self.windowGestureEnabled = windowGestureEnabled
+        self.windowGestureConflict = windowGestureConflict
         self.loginAtLoginEnabled = loginAtLoginEnabled
         self.loginNeedsApproval = loginNeedsApproval
         self.shortcutNeedsRecovery = shortcutNeedsRecovery
         self.gestureNeedsRecovery = gestureNeedsRecovery
+        self.windowGestureNeedsRecovery = windowGestureNeedsRecovery
+        self.windowGestureNeedsEngine = windowGestureNeedsEngine
         self.dismissed = dismissed
     }
 }
@@ -81,13 +94,16 @@ public enum SetupHealth {
         if input.previewsEnabled && !input.screenRecordingGranted {
             active.append(.screenRecording)
         }
-        if input.gestureEnabled && input.gestureConflict {
+        if (input.gestureEnabled && input.gestureConflict) || (input.windowGestureEnabled && input.windowGestureConflict) {
             active.append(.trackpadGestureConflict)
+        }
+        if input.windowGestureEnabled && input.windowGestureNeedsEngine {
+            active.append(.windowGestureEngine)
         }
         if input.loginAtLoginEnabled && input.loginNeedsApproval {
             active.append(.loginItemsApproval)
         }
-        if input.accessibilityGranted && (input.shortcutNeedsRecovery || input.gestureNeedsRecovery) {
+        if input.accessibilityGranted && (input.shortcutNeedsRecovery || input.gestureNeedsRecovery || input.windowGestureNeedsRecovery) {
             active.append(.inputRecovery)
         }
         let visible = active.filter { !input.dismissed.contains($0.rawValue) }

@@ -32,6 +32,7 @@ enum AX {
         return error == .success ? value == nil : nil
     }
     static func bool(_ e: AXUIElement, _ attr: String) -> Bool { (value(e, attr) as? NSNumber)?.boolValue ?? false }
+    static func isNativeFullscreen(_ e: AXUIElement) -> Bool? { (value(e, "AXFullScreen") as? NSNumber)?.boolValue }
     static func frame(_ e: AXUIElement) -> CGRect? {
         guard let p = value(e, kAXPositionAttribute), let s = value(e, kAXSizeAttribute),
               CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }

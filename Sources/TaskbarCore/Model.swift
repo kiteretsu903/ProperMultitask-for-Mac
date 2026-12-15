@@ -11,7 +11,7 @@ public struct WindowIdentity: Hashable, Codable {
     public var token: String { "\(pid):\(launched):\(windowID)" }
 }
 
-public struct DisplayGeometry: Equatable, Codable {
+public struct DisplayGeometry: Equatable, Codable, Sendable {
     public var id: UInt32
     public var frame: CGRect // Global top-left coordinates, in points.
     public var scale: CGFloat

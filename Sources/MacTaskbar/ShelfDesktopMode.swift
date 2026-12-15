@@ -8,6 +8,7 @@ struct ShelfGestureSystemSettings: Equatable {
     var launchpad: Bool?
     var showDesktop: Bool?
     var majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    var occupiedSwipeFingers: Set<Int> = []
     var openingName: String? { majorVersion >= 27 ? "Apps" : majorVersion <= 15 ? "Launchpad" : nil }
     var openingConflict: Bool { openingName != nil && launchpad == true }
     var openingUnknown: Bool { openingName != nil && launchpad == nil }
@@ -22,8 +23,10 @@ struct ShelfGestureSystemSettings: Equatable {
         let version=ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         // macOS 27's Apps switch updates the trackpad's effective preferences;
         // the old Dock Launchpad flag can remain true after Apps is turned off.
-        return resolve(majorVersion:version,legacyDock:version <= 15 ? flag("showLaunchpadGestureEnabled") : nil,
+        var result = resolve(majorVersion:version,legacyDock:version <= 15 ? flag("showLaunchpadGestureEnabled") : nil,
                        deviceStates:version >= 27 ? trackpadOpeningStates() : [],showDesktop:flag("showDesktopGestureEnabled"))
+        result.occupiedSwipeFingers = readOccupiedSwipeFingers()
+        return result
     }
     static func resolve(majorVersion: Int, legacyDock: Bool?, deviceStates: [Bool?], showDesktop: Bool?) -> Self {
         let opening=majorVersion >= 27 ? combine(deviceStates) : majorVersion <= 15 ? legacyDock : nil
@@ -38,6 +41,56 @@ struct ShelfGestureSystemSettings: Equatable {
     static func combine(_ states: [Bool?]) -> Bool? {
         if states.contains(where:{ $0 == true }) { return true }
         return !states.isEmpty && states.allSatisfy { $0 == false } ? false : nil
+    }
+    private static func readOccupiedSwipeFingers() -> Set<Int> {
+        let keys = [
+            ("TrackpadThreeFingerHorizSwipeGesture", 3),
+            ("TrackpadThreeFingerVertSwipeGesture", 3),
+            ("TrackpadThreeFingerDrag", 3),
+            ("TrackpadFourFingerHorizSwipeGesture", 4),
+            ("TrackpadFourFingerVertSwipeGesture", 4),
+        ]
+        var result = Set<Int>()
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleMultitouchDevice"), &iterator) == KERN_SUCCESS else {
+            return result
+        }
+        defer { IOObjectRelease(iterator) }
+        var synchronizedDomains = Set<String>()
+        while case let device = IOIteratorNext(iterator), device != 0 {
+            defer { IOObjectRelease(device) }
+            let fourFinger = (IORegistryEntryCreateCFProperty(device, "TrackpadFourFingerGestures" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue == true
+            let threeFingerDrag = (IORegistryEntryCreateCFProperty(device, "TrackpadThreeFingerDrag" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue != nil
+            let multitouchPrefs = IORegistryEntryCreateCFProperty(device, "MultitouchPreferences" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+            guard fourFinger || threeFingerDrag || multitouchPrefs != nil else {
+                continue
+            }
+            let effective = multitouchPrefs as? [String: Any]
+            var fallbackDomain: CFString?
+            if let builtIn = (IORegistryEntryCreateCFProperty(device, "MT Built-In" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue {
+                let name = builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad"
+                let domain = name as CFString
+                if synchronizedDomains.insert(name).inserted {
+                    CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+                    CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                }
+                fallbackDomain = domain
+            }
+            for (key, fingers) in keys {
+                if let effectiveValue = effective?[key] as? NSNumber {
+                    if effectiveValue.intValue > 0 { result.insert(fingers) }
+                    continue
+                }
+                if let fallbackDomain {
+                    let value = CFPreferencesCopyValue(key as CFString, fallbackDomain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+                        ?? CFPreferencesCopyValue(key as CFString, fallbackDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                    if ((value as? NSNumber)?.intValue ?? 0) > 0 {
+                        result.insert(fingers)
+                    }
+                }
+            }
+        }
+        return result
     }
     private static func trackpadOpeningStates() -> [Bool?] {
         var iterator: io_iterator_t=0

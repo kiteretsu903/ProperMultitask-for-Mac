@@ -29,6 +29,36 @@ public struct RectanglePreferences: RectangleGapPreferences {
     public var mainScreenOnly: Bool {
         (CFPreferencesCopyValue("screenEdgeGapsOnMainScreenOnly" as CFString,domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) as? NSNumber)?.boolValue == true
     }
+
+    public func ignoredApps() -> (disabled: Set<String>, fullIgnorePrefixes: [String]?) {
+        _ = CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        let disabled: Set<String> = decodeStringList(forKey: "disabledApps").map(Set.init) ?? []
+        let prefixes = decodeStringList(forKey: "fullIgnoreBundleIds")
+        return (disabled, prefixes)
+    }
+
+    private func decodeStringList(forKey key: String) -> [String]? {
+        guard let raw = CFPreferencesCopyValue(key as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) else {
+            return nil
+        }
+        if let strings = raw as? [String] {
+            return strings
+        }
+        let data: Data?
+        if let str = raw as? String {
+            data = str.data(using: .utf8)
+        } else if let rawData = raw as? Data {
+            data = rawData
+        } else {
+            return nil
+        }
+        guard let data else { return nil }
+        do {
+            return try JSONDecoder().decode([String].self, from: data)
+        } catch {
+            return nil
+        }
+    }
 }
 
 public struct RectangleJournal: RectangleGapJournal {

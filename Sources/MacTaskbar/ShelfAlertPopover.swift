@@ -13,7 +13,14 @@ struct SetupAlertItem: Identifiable, Equatable {
     static func build(
         from ids: [SetupAlertID],
         accessibilityName: String = WindowControlPermission.name,
-        systemOpeningName: String? = ShelfGestureSystemSettings.read().openingName
+        systemOpeningName: String? = ShelfGestureSystemSettings.read().openingName,
+        appPanelConflict: Bool = false,
+        windowGestureConflict: Bool = false,
+        windowGestureFingers: Int = 4,
+        canLaunchRectangle: Bool = false,
+        rectangleOnlyInMacOSMode: Bool = false,
+        windowGestureNeedsRecovery: Bool = false,
+        appPanelNeedsRecovery: Bool = false
     ) -> [SetupAlertItem] {
         ids.map { id in
             switch id {
@@ -37,13 +44,38 @@ struct SetupAlertItem: Identifiable, Equatable {
                 )
             case .trackpadGestureConflict:
                 let systemName = systemOpeningName ?? "Launchpad"
+                let summary: String
+                if appPanelConflict && windowGestureConflict {
+                    summary = "System gestures override App Panel pinch and \(windowGestureFingers)-finger window swipe."
+                } else if windowGestureConflict {
+                    summary = "macOS is using \(windowGestureFingers)-finger gestures configured for window swipes."
+                } else {
+                    summary = "System \"\(systemName)\" pinch gesture overrides App Panel."
+                }
                 return SetupAlertItem(
                     id: id,
                     symbol: "hand.draw",
                     title: "Trackpad Gesture",
                     severity: .optional,
-                    summary: "System \"\(systemName)\" pinch gesture overrides App Panel.",
+                    summary: summary,
                     actionTitle: "Trackpad Settings"
+                )
+            case .windowGestureEngine:
+                let summary: String
+                if canLaunchRectangle {
+                    summary = "Open Rectangle to use your configured window swipe actions."
+                } else if rectangleOnlyInMacOSMode {
+                    summary = "Switch Snap with to Automatic or Rectangle, or change Rectangle-only directions."
+                } else {
+                    summary = "Install Rectangle or select macOS Window Tiling actions in Windows settings."
+                }
+                return SetupAlertItem(
+                    id: id,
+                    symbol: "rectangle.split.2x2",
+                    title: "Window Gestures",
+                    severity: .optional,
+                    summary: summary,
+                    actionTitle: canLaunchRectangle ? "Open Rectangle" : "Window Settings"
                 )
             case .loginItemsApproval:
                 return SetupAlertItem(
@@ -55,12 +87,24 @@ struct SetupAlertItem: Identifiable, Equatable {
                     actionTitle: "Login Items"
                 )
             case .inputRecovery:
+                let title: String
+                let summary: String
+                if windowGestureNeedsRecovery && !appPanelNeedsRecovery {
+                    title = "Window Gestures"
+                    summary = "Window swipe gesture capture needs reconnection."
+                } else if windowGestureNeedsRecovery && appPanelNeedsRecovery {
+                    title = "Shortcuts & Gestures"
+                    summary = "App Panel inputs and window swipe gestures need reconnection."
+                } else {
+                    title = "App Panel Inputs"
+                    summary = "Global shortcut or pinch gesture needs reconnection."
+                }
                 return SetupAlertItem(
                     id: id,
                     symbol: "arrow.clockwise.circle",
-                    title: "App Panel Inputs",
+                    title: title,
                     severity: .optional,
-                    summary: "Global shortcut or pinch gesture needs reconnection.",
+                    summary: summary,
                     actionTitle: "Reconnect"
                 )
             }

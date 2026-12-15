@@ -202,7 +202,8 @@ struct ShelfCategoryManagerData {
     var hasAttentionIssues: Bool {
         let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
         let inputIssue = shortcutNeedsRecovery ||
-            (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused")
+            (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused") ||
+            (settings.windowGestureSettings.enabled && controller.windowGesture.needsAttention && controller.windowGesture.status != "Paused")
         return limited || inputIssue || controller.loginLaunch.needsApproval || controller.loginLaunch.error != nil
     }
 
@@ -223,6 +224,7 @@ struct ShelfCategoryManagerData {
         let hiddenIDs = Array(controller.shelf.hiddenApplications).sorted()
         let metadataIDs = Array(
             Set(s.excludedTaskbarApps)
+                .union(s.excludedWindowGestureApps)
                 .union(s.pinnedTaskbarApps)
                 .union(s.taskbarAppDisplayOverrides.keys)
                 .union(hiddenIDs)
@@ -244,6 +246,7 @@ struct ShelfCategoryManagerData {
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             "\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
             s.excludedTaskbarApps.joined(separator: "|"),
+            s.excludedWindowGestureApps.joined(separator: "|"),
             s.pinnedTaskbarApps.joined(separator: "|"),
             overrideDigest,
             hiddenIDs.joined(separator: "|"),
@@ -253,6 +256,7 @@ struct ShelfCategoryManagerData {
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)",
+            "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
         ]
         let next = values.joined(separator: "\n")
@@ -430,9 +434,19 @@ struct ShelfCategoryManagerData {
                     Text(model.controller.globalGesture.status).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-gesture")
+                HStack {
+                    Text("Window gestures")
+                    Spacer()
+                    Text(model.controller.windowGesture.status).foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("runtime-window-gesture")
                 if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
                     Button("Configure App Panel Inputs…") { model.owner?.navigation.select(.launchpad) }
                         .accessibilityIdentifier("runtime-configure-inputs")
+                }
+                if settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention {
+                    Button("Configure Window Gestures…") { model.owner?.navigation.select(.windows) }
+                        .accessibilityIdentifier("runtime-configure-window-gestures")
                 }
             } header: {
                 sectionTitle("Status")
@@ -480,6 +494,7 @@ struct ShelfCategoryManagerData {
                     Spacer()
                     Button("Refresh Status") {
                         model.controller.globalGesture.refreshSystemSettings()
+                        model.controller.windowGesture.refreshSystemSettings()
                         model.controller.loginLaunch.refresh()
                         model.controller.refreshSetupAlerts()
                         model.refresh()
@@ -504,7 +519,7 @@ struct ShelfCategoryManagerData {
                     granted: model.accessibilityGranted,
                     okText: "Enabled",
                     missingText: "Not enabled",
-                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, App Panel global shortcut, and four-finger pinch gesture.",
+                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, App Panel global shortcut, four-finger pinch gesture, and window swipe gestures.",
                     buttonTitle: "Open \(WindowControlPermission.name) Settings",
                     id: "general-permission-window-control"
                 ) {
@@ -530,25 +545,34 @@ struct ShelfCategoryManagerData {
 
             Section {
                 VStack(alignment: .leading, spacing: 8) {
+                    let pinchActive = settings.shelfGestureEnabled
+                    let windowActive = settings.windowGestureSettings.enabled
+                    let anyActive = pinchActive || windowActive
                     HStack(spacing: 8) {
                         Text("Trackpad Gestures").fontWeight(.medium)
                         requirementPill("Optional", required: false)
                         Spacer()
-                        let conflict = settings.shelfGestureEnabled && model.controller.globalGesture.systemSettings.openingConflict
-                        let unknown = settings.shelfGestureEnabled && model.controller.globalGesture.systemSettings.openingUnknown
+                        let conflict = (pinchActive && model.controller.globalGesture.systemSettings.openingConflict) ||
+                            (windowActive && model.controller.windowGesture.systemConflict)
+                        let unknown = pinchActive && model.controller.globalGesture.systemSettings.openingUnknown
                         statusBadge(
                             ok: !conflict && !unknown,
-                            okText: settings.shelfGestureEnabled ? "Ready" : "Off",
+                            okText: anyActive ? "Ready" : "Off",
                             issueText: conflict ? "System gesture conflict" : "Check System Settings",
-                            neutral: !settings.shelfGestureEnabled
+                            neutral: !anyActive
                         )
                     }
-                    note(model.controller.globalGesture.systemSettings.summary)
+                    let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
+                    let swipeSummary = occupiedFingers.isEmpty
+                        ? "No 3/4-finger system swipes"
+                        : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
+                    note(windowActive ? "\(model.controller.globalGesture.systemSettings.summary) · \(swipeSummary)" : model.controller.globalGesture.systemSettings.summary)
                     HStack(spacing: 8) {
                         Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
                             .accessibilityIdentifier("general-open-trackpad-settings")
                         Button("Check System Gestures") {
                             model.controller.globalGesture.refreshSystemSettings()
+                            model.controller.windowGesture.refreshSystemSettings()
                             model.controller.refreshSetupAlerts()
                             model.refresh()
                         }
@@ -801,6 +825,8 @@ struct ShelfCategoryManagerData {
             } header: {
                 sectionTitle("Actions")
             }
+
+            WindowGestureSettingsSection(model: model)
         }
     }
 

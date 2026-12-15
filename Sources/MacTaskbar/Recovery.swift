@@ -243,6 +243,34 @@ final class Settings {
             defaults.set(sorted,forKey: "dismissedSetupAlerts"); changed?()
         }
     }
+    var windowGestureSettings: WindowGestureSettings {
+        get {
+            guard let data = defaults.data(forKey: "windowGestureSettings") else { return WindowGestureSettings() }
+            do {
+                return try JSONDecoder().decode(WindowGestureSettings.self, from: data).normalized
+            } catch {
+                return WindowGestureSettings()
+            }
+        }
+        set {
+            let normalized = newValue.normalized
+            if let existingData = defaults.data(forKey: "windowGestureSettings") {
+                do {
+                    let existing = try JSONDecoder().decode(WindowGestureSettings.self, from: existingData).normalized
+                    if existing == normalized { return }
+                } catch {
+                    // Replace invalid persisted data with the new valid configuration.
+                }
+            }
+            do {
+                let data = try JSONEncoder().encode(normalized)
+                defaults.set(data, forKey: "windowGestureSettings")
+                changed?()
+            } catch {
+                assertionFailure("Failed to encode WindowGestureSettings: \(error)")
+            }
+        }
+    }
     var dark: Bool {
         theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }
