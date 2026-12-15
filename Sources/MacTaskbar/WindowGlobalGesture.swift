@@ -274,6 +274,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
     }
 
     var changed: (() -> Void)?
+    var onMacOSTileDispatched: (@MainActor (WindowGestureTargeter.Target, CGRect?, @escaping @Sendable () -> Bool) -> Void)?
 
     init(
         bus: TrackpadMultitouchBus = .shared,
@@ -303,6 +304,11 @@ final class WindowGestureRuntime: @unchecked Sendable {
         self.supportsMacOSTiling = supportsMacOSTiling
 
         self.desktop.changed = { [weak self] in self?.refreshEligibility() }
+        self.executor.onMacOSTileDispatched = { [weak self] target, initialFrame, isCurrent in
+            DispatchQueue.main.async { [weak self] in
+                self?.onMacOSTileDispatched?(target, initialFrame, isCurrent)
+            }
+        }
         self.runtime.onAction = { [weak self] action, target, generation in
             self?.handleAction(action, target: target, generation: generation)
         }

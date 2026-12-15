@@ -338,6 +338,15 @@ public enum WindowGestureAction: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    public var mayOverlapTaskbarWhenTiled: Bool {
+        switch self {
+        case .maximize, .leftHalf, .rightHalf, .bottomHalf, .bottomLeft, .bottomRight, .nextDisplay, .previousDisplay:
+            return true
+        default:
+            return false
+        }
+    }
+
     public func isExecutable(with engine: WindowSnapResolvedEngine) -> Bool {
         switch engine {
         case .unavailable:

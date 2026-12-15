@@ -244,5 +244,14 @@ final class WindowGestureTests: XCTestCase {
             usingRectangle: true,
             rectangleDisabled: ["com.example.App"]
         ))
+
+        for overlapping: WindowGestureAction in [
+            .maximize, .leftHalf, .rightHalf, .bottomHalf, .bottomLeft, .bottomRight, .nextDisplay, .previousDisplay,
+        ] {
+            XCTAssertTrue(overlapping.mayOverlapTaskbarWhenTiled)
+        }
+        for safe: WindowGestureAction in [.topHalf, .topLeft, .topRight, .center, .restore, .minimize, .none] {
+            XCTAssertFalse(safe.mayOverlapTaskbarWhenTiled)
+        }
     }
 }

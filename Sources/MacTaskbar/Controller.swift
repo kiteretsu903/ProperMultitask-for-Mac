@@ -299,6 +299,10 @@ import TaskbarCore
         }
         globalGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         windowGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
+        windowGesture.onMacOSTileDispatched = { [weak self] target, initialFrame, isCurrent in
+            guard let self else { return }
+            self.workArea.expediteNativeTile(target: target, initialFrame: initialFrame, controller: self, isCurrent: isCurrent)
+        }
         globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
         globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         configureOpeningShortcut()

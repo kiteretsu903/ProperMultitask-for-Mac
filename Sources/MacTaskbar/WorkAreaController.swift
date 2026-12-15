@@ -14,6 +14,8 @@ final class WorkAreaPermit: @unchecked Sendable {
     private var attempts = WorkAreaAttempts()
     private var actions = WorkAreaActions()
     private var inFlight = Set<WindowIdentity>()
+    private var expediteTokens: [WindowIdentity: UInt] = [:]
+    private let expediteQueue = DispatchQueue(label: "app.mactaskbar.work-area-expedite", qos: .userInteractive)
     private var lastEnabled = false
     private var generation = 0
     private(set) var adjustmentCount = 0
@@ -22,6 +24,7 @@ final class WorkAreaPermit: @unchecked Sendable {
 
     func cancel() {
         pending?.cancel(); pending = nil
+        expediteTokens.removeAll()
         permit.cancel()
         permit = WorkAreaPermit()
     }
@@ -43,11 +46,134 @@ final class WorkAreaPermit: @unchecked Sendable {
         return actions.pointerChanged(down: down)
     }
 
+    func expediteNativeTile(
+        target: WindowGestureTargeter.Target,
+        initialFrame: CGRect?,
+        controller c: TaskbarController,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) {
+        guard lastEnabled, isCurrent() else { return }
+        guard let identity = c.windows.first(where: { $0.identity.pid == target.pid && $0.identity.windowID == target.windowID })?.identity
+                ?? ProcessLaunch.kernelTime(target.pid).map({ WindowIdentity(pid: target.pid, launched: $0, windowID: target.windowID) }) else {
+            return
+        }
+        let nextToken = (expediteTokens[identity] ?? 0) &+ 1
+        expediteTokens[identity] = nextToken
+        let currentGeneration = generation
+        let ticket = permit
+        let startTime = ProcessInfo.processInfo.systemUptime
+        let deadline = startTime + 0.65
+        probeNativeTileSettlement(
+            queue: expediteQueue,
+            ticket: ticket,
+            target: target,
+            initialFrame: initialFrame,
+            previousSample: nil,
+            startedAt: startTime,
+            deadline: deadline,
+            delay: 0.035,
+            isCurrent: isCurrent
+        ) { [weak self, weak c] settledFrame in
+            guard let self, let c,
+                  self.lastEnabled,
+                  self.generation == currentGeneration,
+                  self.expediteTokens[identity] == nextToken,
+                  !ticket.cancelled,
+                  isCurrent(),
+                  !c.trackingMenu,
+                  NSEvent.pressedMouseButtons == 0 else { return }
+            self.expediteTokens.removeValue(forKey: identity)
+            self.applyExpeditedCorrection(identity: identity, frame: settledFrame, ticket: ticket, controller: c)
+        }
+    }
+
+    nonisolated private func probeNativeTileSettlement(
+        queue: DispatchQueue,
+        ticket: WorkAreaPermit,
+        target: WindowGestureTargeter.Target,
+        initialFrame: CGRect?,
+        previousSample: CGRect?,
+        startedAt: TimeInterval,
+        deadline: TimeInterval,
+        delay: TimeInterval,
+        isCurrent: @escaping @Sendable () -> Bool,
+        onSettled: @escaping @MainActor (CGRect) -> Void
+    ) {
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !ticket.cancelled, isCurrent() else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now <= deadline,
+                  !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                  !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return }
+
+            AXUIElementSetMessagingTimeout(target.window, 0.08)
+            guard let frame = AX.frame(target.window) else { return }
+            let movedFromInitial = initialFrame.map { !Geometry.approximatelyEqual(frame, $0, tolerance: 1) } ?? true
+            let stabilized = previousSample.map { Geometry.approximatelyEqual(frame, $0, tolerance: 0.5) } ?? false
+
+            if stabilized && (movedFromInitial || now - startedAt >= 0.22) {
+                DispatchQueue.main.async {
+                    onSettled(frame)
+                }
+                return
+            }
+
+            self.probeNativeTileSettlement(
+                queue: queue,
+                ticket: ticket,
+                target: target,
+                initialFrame: initialFrame,
+                previousSample: frame,
+                startedAt: startedAt,
+                deadline: deadline,
+                delay: 0.035,
+                isCurrent: isCurrent,
+                onSettled: onSettled
+            )
+        }
+    }
+
+    private func applyExpeditedCorrection(
+        identity: WindowIdentity,
+        frame: CGRect,
+        ticket: WorkAreaPermit,
+        controller c: TaskbarController
+    ) {
+        guard !inFlight.contains(identity),
+              let owner = Geometry.owner(of: frame, displays: c.displays.map(\.geometry)),
+              let display = c.displays.first(where: { $0.geometry.id == owner.id }),
+              !c.fullscreenHiddenDisplays.contains(owner.id),
+              let space = c.activeSpace(for: display) else { return }
+        if let tracked = c.windows.first(where: { $0.identity == identity }) {
+            guard tracked.standardWindow, tracked.nativeFullscreen == false,
+                  tracked.customFullscreenStructure == false, !tracked.minimized, !tracked.appHidden,
+                  tracked.spaces.contains(space) else { return }
+        }
+        let visible = Geometry.appKitRect(display.screen.visibleFrame, primaryHeight: DisplayState.primaryHeight)
+        guard WorkAreaAction.resemblesTile(frame, visible: visible) else { return }
+        let area = WorkArea.available(display: owner.frame, systemVisible: visible, barHeight: c.settings.style.metrics.barHeight)
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let targetRect = WorkArea.correction(frame: frame, display: owner.frame, available: area),
+              attempts.begin(identity, expected: frame, target: targetRect, now: now) else { return }
+        actions.consume(identity)
+        dispatchClearWorkArea(
+            identity: identity,
+            expected: frame,
+            target: targetRect,
+            displayUUID: display.uuid,
+            displayID: owner.id,
+            space: space,
+            ticket: ticket,
+            controller: c
+        )
+    }
+
     func schedule(_ controller: TaskbarController, freshWindows: [TrackedWindow]) {
         guard lastEnabled else { cancel(); return }
         let now = ProcessInfo.processInfo.systemUptime
         let ids = Set(controller.windows.map(\.identity))
         attempts.retain(ids); actions.retain(ids); inFlight.formIntersection(ids)
+        expediteTokens = expediteTokens.filter { ids.contains($0.key) }
         actions.pointerChanged(down: NSEvent.pressedMouseButtons != 0)
         for w in freshWindows {
             attempts.observeFrame(w.identity, frame: w.frame)
@@ -75,7 +201,6 @@ final class WorkAreaPermit: @unchecked Sendable {
         guard lastEnabled, !c.trackingMenu, NSEvent.pressedMouseButtons == 0 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let ticket = permit
-        let currentGeneration = generation
         for w in c.windows {
             guard !inFlight.contains(w.identity),
                   actions.shouldCorrect(w.identity,frame: w.frame,now: now),
@@ -90,27 +215,50 @@ final class WorkAreaPermit: @unchecked Sendable {
                                           barHeight: c.settings.style.metrics.barHeight)
             guard let target = WorkArea.correction(frame: w.frame,display: owner.frame,available: area),
                   attempts.begin(w.identity, expected: w.frame, target: target, now: now) else { continue }
-            inFlight.insert(w.identity)
-            c.service.clearWorkArea(w.identity,expected: w.frame,target: target,displayUUID: display.uuid,
-                                    mainDisplay: owner.id == CGMainDisplayID(),activeSpace: space,permit: ticket) { [weak self, weak c] result in
-                guard let self, let c, currentGeneration == self.generation else { return }
-                self.inFlight.remove(w.identity)
-                if result == true {
-                    self.actions.recordApplied(w.identity, frame: target)
-                    self.adjustmentCount += 1
-                } else {
-                    self.actions.completeCorrection(w.identity, expected: w.frame, result: result)
-                }
-                self.lastAdjustment = ["windowID":w.identity.windowID,"expected":NSStringFromRect(w.frame),
-                    "target":NSStringFromRect(target),"result":result.map { $0 ? "applied" : "refused" } ?? "stale"]
-                if result == false { self.attempts.rejected(w.identity) }
-                if result == nil { self.attempts.abandoned(w.identity) }
-                c.writeStatus(); c.settingsWindow?.updateStatus()
-                if result != nil || !ticket.cancelled { c.scheduleRefresh() }
-                self.armPending(c, now: ProcessInfo.processInfo.systemUptime)
-            }
+            dispatchClearWorkArea(
+                identity: w.identity,
+                expected: w.frame,
+                target: target,
+                displayUUID: display.uuid,
+                displayID: owner.id,
+                space: space,
+                ticket: ticket,
+                controller: c
+            )
         }
         armPending(c, now: ProcessInfo.processInfo.systemUptime)
         c.writeStatus(); c.settingsWindow?.updateStatus()
+    }
+
+    private func dispatchClearWorkArea(
+        identity: WindowIdentity,
+        expected: CGRect,
+        target: CGRect,
+        displayUUID: String,
+        displayID: UInt32,
+        space: UInt64,
+        ticket: WorkAreaPermit,
+        controller c: TaskbarController
+    ) {
+        let currentGeneration = generation
+        inFlight.insert(identity)
+        c.service.clearWorkArea(identity, expected: expected, target: target, displayUUID: displayUUID,
+                                mainDisplay: displayID == CGMainDisplayID(), activeSpace: space, permit: ticket) { [weak self, weak c] result in
+            guard let self, let c, currentGeneration == self.generation else { return }
+            self.inFlight.remove(identity)
+            if result == true {
+                self.actions.recordApplied(identity, frame: target)
+                self.adjustmentCount += 1
+            } else {
+                self.actions.completeCorrection(identity, expected: expected, result: result)
+            }
+            self.lastAdjustment = ["windowID":identity.windowID,"expected":NSStringFromRect(expected),
+                "target":NSStringFromRect(target),"result":result.map { $0 ? "applied" : "refused" } ?? "stale"]
+            if result == false { self.attempts.rejected(identity) }
+            if result == nil { self.attempts.abandoned(identity) }
+            c.writeStatus(); c.settingsWindow?.updateStatus()
+            if result != nil || !ticket.cancelled { c.scheduleRefresh() }
+            self.armPending(c, now: ProcessInfo.processInfo.systemUptime)
+        }
     }
 }

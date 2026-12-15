@@ -5,6 +5,7 @@ import TaskbarCore
 @MainActor final class WindowSnapExecutor {
     private let axQueue = DispatchQueue(label: "app.mactaskbar.window-snap-executor", qos: .userInteractive)
     private lazy var menuCatalog: MacOSWindowMenuCatalog? = Self.loadMenuCatalog()
+    var onMacOSTileDispatched: (@Sendable (WindowGestureTargeter.Target, CGRect?, @escaping @Sendable () -> Bool) -> Void)?
 
     func execute(
         _ action: WindowGestureAction,
@@ -150,6 +151,7 @@ import TaskbarCore
             ? DisplayState.read().map { ($0.geometry, $0.screen.localizedName) }
             : []
         let catalog = engine == .macOS ? menuCatalog : nil
+        let onMacOSTileDispatched = self.onMacOSTileDispatched
 
         axQueue.async {
             guard isCurrent() else { return }
@@ -183,7 +185,15 @@ import TaskbarCore
                 }
             case .macOS:
                 guard #available(macOS 15.0, *), let catalog else { return }
-                Self.dispatchMacOSMenuAction(action, appElement: appElement, target: target, displays: displays, catalog: catalog, isCurrent: isCurrent)
+                Self.dispatchMacOSMenuAction(
+                    action,
+                    appElement: appElement,
+                    target: target,
+                    displays: displays,
+                    catalog: catalog,
+                    isCurrent: isCurrent,
+                    onDispatched: onMacOSTileDispatched
+                )
             case .unavailable:
                 return
             }
@@ -216,7 +226,8 @@ import TaskbarCore
         target: WindowGestureTargeter.Target,
         displays: [(geometry: DisplayGeometry, name: String)],
         catalog: MacOSWindowMenuCatalog,
-        isCurrent: @Sendable () -> Bool
+        isCurrent: @escaping @Sendable () -> Bool,
+        onDispatched: (@Sendable (WindowGestureTargeter.Target, CGRect?, @escaping @Sendable () -> Bool) -> Void)?
     ) {
         guard isCurrent(),
               let menuBar = AX.element(appElement, kAXMenuBarAttribute, timeout: 0.15),
@@ -236,7 +247,10 @@ import TaskbarCore
                isCurrent(),
                confirmTargetFocused(appElement: appElement, target: target),
                isCurrent() {
-                _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+                if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success,
+                   action.mayOverlapTaskbarWhenTiled {
+                    onDispatched?(target, frame, isCurrent)
+                }
             }
             return
         }
@@ -247,7 +261,11 @@ import TaskbarCore
            isCurrent(),
            confirmTargetFocused(appElement: appElement, target: target),
            isCurrent() {
-            _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+            let initialFrame = action.mayOverlapTaskbarWhenTiled ? AX.frame(target.window) : nil
+            if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success,
+               action.mayOverlapTaskbarWhenTiled {
+                onDispatched?(target, initialFrame, isCurrent)
+            }
         }
     }
 
