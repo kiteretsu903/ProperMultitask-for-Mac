@@ -522,6 +522,7 @@ import TaskbarCore
         sceneModel?.isSearchActive = false
         sceneModel?.searchQuery = ""
         sceneModel?.activeSearchEditNoteID = nil
+        chrome?.resetTransientPresentationState()
 
         let hideToken = UUID()
         generation = hideToken
@@ -886,6 +887,7 @@ import TaskbarCore
         sceneModel?.isSearchActive = false
         sceneModel?.searchQuery = ""
         sceneModel?.activeSearchEditNoteID = nil
+        chrome?.resetTransientPresentationState()
         clearUndoState()
     }
 

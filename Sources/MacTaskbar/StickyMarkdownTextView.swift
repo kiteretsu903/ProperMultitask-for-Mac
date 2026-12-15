@@ -188,7 +188,67 @@ struct StickyColorPalette: Equatable {
 
 @MainActor final class StickyEditorScrollView: NSScrollView {
     private enum ScrollTarget { case undecided, inner, outer }
+    var onOuterVerticalScroll: (() -> Void)?
+    private(set) var isScrollerRevealedForSession = false
     private var scrollTarget: ScrollTarget = .undecided
+
+    private var canScrollVertically: Bool {
+        (documentView?.bounds.height ?? 0) - contentView.bounds.height > 1
+    }
+
+    override func tile() {
+        super.tile()
+        let targetAlpha: CGFloat = isScrollerRevealedForSession ? 1 : 0
+        if verticalScroller?.alphaValue != targetAlpha {
+            verticalScroller?.alphaValue = targetAlpha
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if !isScrollerRevealedForSession,
+           let scroller = verticalScroller,
+           let hit,
+           (hit === scroller || hit.isDescendant(of: scroller)) {
+            let localPoint = convert(point, from: superview)
+            return contentView.hitTest(contentView.convert(localPoint, from: self))
+        }
+        return hit
+    }
+
+    override func flashScrollers() {
+        // Suppress unprompted AppKit order-in and relayout flashes; active scrolls reveal explicitly.
+    }
+
+    func resetVerticalScroller() {
+        isScrollerRevealedForSession = false
+        if verticalScroller?.alphaValue != 0 {
+            verticalScroller?.alphaValue = 0
+        }
+    }
+
+    private func revealVerticalScrollerForActiveScroll(shouldFlash: Bool) {
+        guard canScrollVertically else { return }
+        if scrollerStyle != .overlay {
+            scrollerStyle = .overlay
+        }
+        let firstReveal = !isScrollerRevealedForSession
+        isScrollerRevealedForSession = true
+        if verticalScroller?.alphaValue != 1 {
+            verticalScroller?.alphaValue = 1
+        }
+        if firstReveal || shouldFlash {
+            reflectScrolledClipView(contentView)
+            super.flashScrollers()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            resetVerticalScroller()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if event.phase == .mayBegin {
@@ -201,8 +261,12 @@ struct StickyColorPalette: Equatable {
             let target = resolveScrollTarget(for: event)
             scrollTarget = .undecided
             if target == .outer {
+                if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
+                    onOuterVerticalScroll?()
+                }
                 nextResponder?.scrollWheel(with: event)
             } else {
+                revealVerticalScrollerForActiveScroll(shouldFlash: true)
                 super.scrollWheel(with: event)
             }
             return
@@ -222,8 +286,12 @@ struct StickyColorPalette: Equatable {
 
         guard target != .undecided else { return }
         if target == .outer {
+            if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) {
+                onOuterVerticalScroll?()
+            }
             nextResponder?.scrollWheel(with: event)
         } else {
+            revealVerticalScrollerForActiveScroll(shouldFlash: event.phase == .began || event.momentumPhase == .began)
             super.scrollWheel(with: event)
         }
     }
@@ -416,7 +484,12 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         return .iBeam
     }
 
+    private var shouldIgnoreHoverCursor: Bool {
+        NSEvent.pressedMouseButtons != 0 && window?.firstResponder !== self
+    }
+
     override func cursorUpdate(with event: NSEvent) {
+        guard !shouldIgnoreHoverCursor else { return }
         let local = convert(event.locationInWindow, from: nil)
         pointerInside = visibleRect.contains(local)
         desiredCursor(at: local, modifierFlags: event.modifierFlags).set()
@@ -424,6 +497,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
+        guard !shouldIgnoreHoverCursor else { return }
         let local = convert(event.locationInWindow, from: nil)
         pointerInside = visibleRect.contains(local)
         if pointerInside {
@@ -433,6 +507,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
+        guard !shouldIgnoreHoverCursor else { return }
         let local = convert(event.locationInWindow, from: nil)
         pointerInside = visibleRect.contains(local)
         if pointerInside {
@@ -453,6 +528,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         pointerInside = false
+        guard !shouldIgnoreHoverCursor else { return }
         NSCursor.arrow.set()
     }
 
@@ -894,6 +970,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     var onOpenSearch: (() -> Void)? = nil
     var onCloseFloating: (() -> Void)? = nil
     var onEditingChanged: ((Bool) -> Void)? = nil
+    var onOuterVerticalScroll: (() -> Void)? = nil
     let onFocusConsumed: (UUID) -> Void
 
     final class Coordinator: NSObject {
@@ -918,6 +995,8 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
+        scrollView.onOuterVerticalScroll = onOuterVerticalScroll
+        scrollView.resetVerticalScroller()
 
         let textView = StickyMarkdownTextView()
         textView.minSize = NSSize(width: 0, height: 0)
@@ -947,6 +1026,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     }
 
     func updateNSView(_ scrollView: StickyEditorScrollView, context: Context) {
+        scrollView.onOuterVerticalScroll = onOuterVerticalScroll
         guard let textView = scrollView.documentView as? StickyMarkdownTextView else { return }
         configure(textView, context: context, isInitial: false)
     }

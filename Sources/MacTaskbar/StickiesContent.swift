@@ -42,9 +42,12 @@ import TaskbarCore
     @Published var searchQuery = ""
     @Published var searchFocusToken = UUID()
     @Published var activeSearchEditNoteID: UUID?
+    @Published private(set) var outerScrollerVisible = false
+    @Published private(set) var interactionResetToken = UUID()
 
     private(set) var cardModelsByID: [UUID: StickyCardItemModel] = [:]
     private(set) var focusRequestRevision: UInt64 = 0
+    private var outerScrollerHideWork: DispatchWorkItem?
 
     var onContentChanged: ((UUID, String) -> Void)?
     var onColorChanged: ((UUID, StickyColor) -> Void)?
@@ -146,6 +149,132 @@ import TaskbarCore
         if cardModelsByID[noteID]?.focusToken == token {
             cardModelsByID[noteID]?.focusToken = nil
         }
+    }
+
+    func revealOuterScroller() {
+        guard needsVerticalScroll || isFiltering else { return }
+        if !outerScrollerVisible {
+            outerScrollerVisible = true
+        }
+        outerScrollerHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.outerScrollerHideWork = nil
+            if self?.outerScrollerVisible == true {
+                self?.outerScrollerVisible = false
+            }
+        }
+        outerScrollerHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+
+    func resetTransientPresentationState() {
+        outerScrollerHideWork?.cancel()
+        outerScrollerHideWork = nil
+        if outerScrollerVisible {
+            outerScrollerVisible = false
+        }
+        interactionResetToken = UUID()
+    }
+}
+
+struct StickyGridReorderMath {
+    static let hysteresisFraction: CGFloat = 0.56
+
+    static func slotOrigin(index: Int, columns: Int, stepWidth: CGFloat, stepHeight: CGFloat) -> CGPoint {
+        let cols = max(1, columns)
+        let row = index / cols
+        let col = index % cols
+        return CGPoint(x: CGFloat(col) * stepWidth, y: CGFloat(row) * stepHeight)
+    }
+
+    static func visualSlot(for subviewIndex: Int, sourceIndex: Int, targetIndex: Int, isSettling: Bool = false) -> Int {
+        if isSettling {
+            return subviewIndex == targetIndex ? sourceIndex : subviewIndex
+        }
+        if subviewIndex == sourceIndex {
+            return sourceIndex
+        }
+        if sourceIndex < targetIndex && subviewIndex > sourceIndex && subviewIndex <= targetIndex {
+            return subviewIndex - 1
+        }
+        if sourceIndex > targetIndex && subviewIndex >= targetIndex && subviewIndex < sourceIndex {
+            return subviewIndex + 1
+        }
+        return subviewIndex
+    }
+
+    static func updatedTargetIndex(
+        currentTarget: Int,
+        sourceIndex: Int,
+        translation: CGSize,
+        noteCount: Int,
+        columns: Int,
+        cardWidth: CGFloat,
+        cardHeight: CGFloat,
+        stepWidth: CGFloat,
+        stepHeight: CGFloat
+    ) -> Int {
+        guard noteCount > 1 else { return 0 }
+        let cols = max(1, columns)
+        let maxRow = max(0, (noteCount - 1) / cols)
+        let srcOrigin = slotOrigin(index: sourceIndex, columns: cols, stepWidth: stepWidth, stepHeight: stepHeight)
+        let dragCenter = CGPoint(
+            x: srcOrigin.x + cardWidth * 0.5 + translation.width,
+            y: srcOrigin.y + cardHeight * 0.5 + translation.height
+        )
+        var target = min(max(0, currentTarget), noteCount - 1)
+
+        for _ in 0..<noteCount {
+            let row = target / cols
+            let col = target % cols
+            let targetOrigin = slotOrigin(index: target, columns: cols, stepWidth: stepWidth, stepHeight: stepHeight)
+            let dx = dragCenter.x - (targetOrigin.x + cardWidth * 0.5)
+            let dy = dragCenter.y - (targetOrigin.y + cardHeight * 0.5)
+
+            var nextRow = row
+            if dy > stepHeight * hysteresisFraction && row < maxRow {
+                nextRow += 1
+            } else if dy < -stepHeight * hysteresisFraction && row > 0 {
+                nextRow -= 1
+            }
+
+            let colsInNextRow = (nextRow == maxRow && noteCount % cols != 0) ? (noteCount % cols) : cols
+            var nextCol = min(max(0, colsInNextRow - 1), col)
+            if dx > stepWidth * hysteresisFraction && nextCol < colsInNextRow - 1 {
+                nextCol += 1
+            } else if dx < -stepWidth * hysteresisFraction && nextCol > 0 {
+                nextCol -= 1
+            }
+
+            let candidate = min(noteCount - 1, nextRow * cols + nextCol)
+            if candidate == target {
+                break
+            }
+            target = candidate
+        }
+        return target
+    }
+}
+
+private struct CardReorderSession: Equatable {
+    let noteID: UUID
+    let sourceIndex: Int
+    var targetIndex: Int
+    var isSettling: Bool
+    let token: UUID
+}
+
+private struct CardReorderDropPlan {
+    let settleOffset: CGSize
+    let token: UUID
+    let stillHoveringHeader: Bool
+    let immediate: Bool
+}
+
+private struct OuterGridScrollMinYKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
@@ -336,6 +465,8 @@ import TaskbarCore
     let bodyHeight: CGFloat
     let isLockedOpen: Bool
     let canReorder: Bool
+    let isAnyCardReordering: Bool
+    let isReorderingThisCard: Bool
     let onContentChanged: (String) -> Void
     let onColorChanged: (StickyColor) -> Void
     let onDelete: () -> Void
@@ -347,13 +478,19 @@ import TaskbarCore
     let onOpenSearch: () -> Void
     let onEditingChanged: (Bool) -> Void
     let onDismiss: () -> Void
+    let onOuterVerticalScroll: () -> Void
     let onFocusConsumed: (UUID) -> Void
-    let onReorderStep: (CGSize, inout CGSize) -> Void
+    let onReorderChanged: (CGSize) -> Void
+    let onReorderEnded: (CGSize, CGPoint) -> CardReorderDropPlan
+    let onReorderSettleCompleted: (UUID) -> Void
 
-    @State private var titleHovered = false
-    @State private var isDragging = false
+    @State private var rawTitleHovered = false
+    @State private var displayedTitleHovered = false
+    @State private var isLifted = false
     @State private var dragOffset: CGSize = .zero
-    @State private var dragBaseOffset: CGSize = .zero
+    @State private var activeSettleToken: UUID?
+    @State private var postSettleHoverOverride: Bool?
+    @State private var hoverChangedDuringSettle = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -363,12 +500,51 @@ import TaskbarCore
         VStack(alignment: .leading, spacing: StickyStripLayout.titleSpacing) {
             titleBar
             editorBody(palette: palette, height: editorHeight)
+                .allowsHitTesting(!isAnyCardReordering)
         }
         .frame(width: cardSize.cardWidth)
-        .offset(isDragging ? dragOffset : .zero)
-        .zIndex(isDragging ? 10 : 0)
-        .scaleEffect(isDragging ? 1.015 : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85), value: isDragging)
+        .shadow(
+            color: .black.opacity(isLifted ? (style.dark ? 0.32 : 0.16) : 0),
+            radius: isLifted ? 14 : 0,
+            x: 0,
+            y: isLifted ? 6 : 0
+        )
+        .offset(dragOffset)
+        .zIndex(isReorderingThisCard ? 10 : 0)
+        .onChange(of: isAnyCardReordering) { _, reordering in
+            guard !reordering else { return }
+            let overrideHover = hoverChangedDuringSettle ? nil : postSettleHoverOverride
+            postSettleHoverOverride = nil
+            hoverChangedDuringSettle = false
+            if let overrideHover {
+                rawTitleHovered = overrideHover
+                setDisplayedHover(overrideHover)
+            } else {
+                setDisplayedHover(rawTitleHovered)
+            }
+        }
+        .onChange(of: isReorderingThisCard) { _, active in
+            if !active && (dragOffset != .zero || isLifted || activeSettleToken != nil) {
+                activeSettleToken = nil
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    dragOffset = .zero
+                    isLifted = false
+                }
+            }
+        }
+    }
+
+    private func setDisplayedHover(_ next: Bool) {
+        guard displayedTitleHovered != next else { return }
+        if reduceMotion {
+            displayedTitleHovered = next
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) {
+                displayedTitleHovered = next
+            }
+        }
     }
 
     private var titleBar: some View {
@@ -378,7 +554,7 @@ import TaskbarCore
             todoProgress: item.todoProgress,
             dark: style.dark,
             defaultFontSize: cardSize.fontSize,
-            hovered: titleHovered,
+            hovered: displayedTitleHovered,
             isFloatingWindow: false,
             onColorChanged: { color in
                 onRequestEditFocus()
@@ -397,33 +573,66 @@ import TaskbarCore
             onDelete: onDelete
         )
         .onHover { inside in
-            if reduceMotion {
-                titleHovered = inside
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) { titleHovered = inside }
+            rawTitleHovered = inside
+            if isAnyCardReordering {
+                hoverChangedDuringSettle = true
+                return
             }
+            setDisplayedHover(inside)
         }
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .named("stickies-grid"))
                 .onChanged { value in
                     guard canReorder else { return }
-                    if !isDragging {
-                        isDragging = true
-                        dragBaseOffset = .zero
+                    if activeSettleToken != nil || !isLifted {
+                        activeSettleToken = nil
+                        postSettleHoverOverride = nil
+                        hoverChangedDuringSettle = false
                         onRequestEditFocus()
+                        if reduceMotion {
+                            isLifted = true
+                        } else {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                isLifted = true
+                            }
+                        }
                     }
-                    var base = dragBaseOffset
-                    onReorderStep(value.translation, &base)
-                    dragBaseOffset = base
-                    dragOffset = CGSize(
-                        width: value.translation.width - base.width,
-                        height: value.translation.height - base.height
-                    )
+                    dragOffset = value.translation
+                    onReorderChanged(value.translation)
                 }
-                .onEnded { _ in
-                    isDragging = false
-                    dragOffset = .zero
-                    dragBaseOffset = .zero
+                .onEnded { value in
+                    guard canReorder else { return }
+                    let plan = onReorderEnded(value.translation, value.location)
+                    if plan.immediate {
+                        activeSettleToken = nil
+                        postSettleHoverOverride = nil
+                        hoverChangedDuringSettle = false
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            dragOffset = .zero
+                            isLifted = false
+                        }
+                        rawTitleHovered = plan.stillHoveringHeader
+                        setDisplayedHover(plan.stillHoveringHeader)
+                        return
+                    }
+                    activeSettleToken = plan.token
+                    hoverChangedDuringSettle = false
+                    postSettleHoverOverride = plan.stillHoveringHeader
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.88), completionCriteria: .removed) {
+                        dragOffset = plan.settleOffset
+                        isLifted = false
+                    } completion: {
+                        guard activeSettleToken == plan.token else { return }
+                        activeSettleToken = nil
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            dragOffset = .zero
+                            onReorderSettleCompleted(plan.token)
+                        }
+                    }
                 }
         )
     }
@@ -447,6 +656,7 @@ import TaskbarCore
             onResetFontSize: onResetFontSize,
             onOpenSearch: onOpenSearch,
             onEditingChanged: onEditingChanged,
+            onOuterVerticalScroll: onOuterVerticalScroll,
             onFocusConsumed: onFocusConsumed
         )
         .frame(width: cardSize.cardWidth, height: height)
@@ -620,11 +830,15 @@ import TaskbarCore
     @State private var resizeHovered = false
     @State private var resizeStartMouseY: CGFloat?
     @State private var resizeStartHeight: CGFloat?
+    @State private var reorderSession: CardReorderSession?
+    @State private var expectedCommitOrder: [UUID]?
+    @State private var lastOuterScrollMinY: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
         let cardsEmpty = model.orderedCards.isEmpty
+        let orderedIDs = model.orderedCards.map(\.id)
         ZStack {
             PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius), brightenedLightSurface: false)
                 .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
@@ -666,6 +880,24 @@ import TaskbarCore
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: model.interactionResetToken) { _, _ in
+            resetReorderSessionImmediately()
+        }
+        .onChange(of: model.isFiltering) { _, filtering in
+            if filtering {
+                resetReorderSessionImmediately()
+            }
+        }
+        .onChange(of: orderedIDs) { _, nextIDs in
+            if expectedCommitOrder == nextIDs {
+                expectedCommitOrder = nil
+                return
+            }
+            expectedCommitOrder = nil
+            if reorderSession != nil {
+                resetReorderSessionImmediately()
+            }
+        }
     }
 
     private var topBar: some View {
@@ -892,8 +1124,9 @@ import TaskbarCore
         let visibleCards = model.visibleCards
         let showAddButton = !model.isFiltering
         let cols = max(1, model.columns)
+        let cardHeight = StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing + max(120, model.cardBodyHeight)
         let stepWidth = model.cardSize.cardWidth + StickyStripLayout.cardSpacing
-        let stepHeight = StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing + max(120, model.cardBodyHeight) + StickyStripLayout.rowSpacing
+        let stepHeight = cardHeight + StickyStripLayout.rowSpacing
 
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -904,7 +1137,10 @@ import TaskbarCore
                     cardSpacing: StickyStripLayout.cardSpacing,
                     rowSpacing: StickyStripLayout.rowSpacing,
                     addButtonOnNewRow: model.addButtonOnNewRow,
-                    hasTrailingAddButton: showAddButton
+                    hasTrailingAddButton: showAddButton,
+                    reorderSourceIndex: reorderSession?.sourceIndex,
+                    reorderTargetIndex: reorderSession?.targetIndex,
+                    reorderIsSettling: reorderSession?.isSettling == true
                 ) {
                     ForEach(visibleCards) { item in
                         let noteID = item.id
@@ -915,6 +1151,8 @@ import TaskbarCore
                             bodyHeight: model.cardBodyHeight,
                             isLockedOpen: model.isLockedOpen,
                             canReorder: !model.isFiltering && model.orderedCards.count > 1,
+                            isAnyCardReordering: reorderSession != nil,
+                            isReorderingThisCard: reorderSession?.noteID == noteID,
                             onContentChanged: { text in model.onContentChanged?(noteID, text) },
                             onColorChanged: { color in model.onColorChanged?(noteID, color) },
                             onDelete: { model.onDeleteNote?(noteID) },
@@ -932,10 +1170,32 @@ import TaskbarCore
                                 }
                             },
                             onDismiss: { model.onDismiss?() },
+                            onOuterVerticalScroll: { model.revealOuterScroller() },
                             onFocusConsumed: { token in model.onFocusConsumed?(noteID, token) },
-                            onReorderStep: { translation, dragBase in
-                                handleDragStep(noteID: noteID, translation: translation, dragBase: &dragBase,
-                                               cols: cols, stepWidth: stepWidth, stepHeight: stepHeight)
+                            onReorderChanged: { translation in
+                                handleReorderChanged(
+                                    noteID: noteID,
+                                    translation: translation,
+                                    cols: cols,
+                                    cardHeight: cardHeight,
+                                    stepWidth: stepWidth,
+                                    stepHeight: stepHeight
+                                )
+                            },
+                            onReorderEnded: { translation, endLocation in
+                                handleReorderEnded(
+                                    noteID: noteID,
+                                    translation: translation,
+                                    endLocation: endLocation,
+                                    cols: cols,
+                                    cardHeight: cardHeight,
+                                    stepWidth: stepWidth,
+                                    stepHeight: stepHeight
+                                )
+                            },
+                            onReorderSettleCompleted: { token in
+                                guard reorderSession?.token == token else { return }
+                                resetReorderSessionImmediately()
                             }
                         )
                         .id(noteID)
@@ -948,9 +1208,31 @@ import TaskbarCore
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .coordinateSpace(name: "stickies-grid")
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: OuterGridScrollMinYKey.self,
+                            value: geo.frame(in: .named("stickies-outer-scroll")).minY
+                        )
+                    }
+                )
+            }
+            .coordinateSpace(name: "stickies-outer-scroll")
+            .onPreferenceChange(OuterGridScrollMinYKey.self) { minY in
+                if abs(minY - lastOuterScrollMinY) > 0.5 {
+                    lastOuterScrollMinY = minY
+                    if abs(minY) > 0.5 {
+                        model.revealOuterScroller()
+                    }
+                }
             }
             .scrollDisabled(!model.needsVerticalScroll && !model.isFiltering)
-            .scrollIndicators(.automatic)
+            .scrollIndicators(model.outerScrollerVisible && (model.needsVerticalScroll || model.isFiltering) ? .visible : .hidden)
+            .onDisappear {
+                if reorderSession != nil {
+                    resetReorderSessionImmediately()
+                }
+            }
             .onChange(of: model.focusedNoteID) { _, targetID in
                 guard let targetID else { return }
                 if reduceMotion {
@@ -1038,36 +1320,125 @@ import TaskbarCore
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private func handleDragStep(noteID: UUID, translation: CGSize, dragBase: inout CGSize,
-                                cols: Int, stepWidth: CGFloat, stepHeight: CGFloat) {
-        let deltaX = translation.width - dragBase.width
-        let deltaY = translation.height - dragBase.height
-        guard let currentIndex = model.orderedCards.firstIndex(where: { $0.id == noteID }) else { return }
+    private func resetReorderSessionImmediately() {
+        expectedCommitOrder = nil
+        guard reorderSession != nil else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            reorderSession = nil
+        }
+    }
 
-        let currentRow = currentIndex / cols
-        let currentCol = currentIndex % cols
-        let colStep = deltaX > stepWidth * 0.52 ? 1 : (deltaX < -stepWidth * 0.52 ? -1 : 0)
-        let rowStep = deltaY > stepHeight * 0.52 ? 1 : (deltaY < -stepHeight * 0.52 ? -1 : 0)
-        guard colStep != 0 || rowStep != 0 else { return }
-
-        let count = model.orderedCards.count
-        let maxRow = max(0, (count - 1) / cols)
-        let nextRow = min(maxRow, max(0, currentRow + rowStep))
-        let colsInNextRow = (nextRow == maxRow && count % cols != 0) ? (count % cols) : cols
-        let nextCol = min(max(0, colsInNextRow - 1), max(0, currentCol + colStep))
-        let targetIndex = nextRow * cols + nextCol
-        guard targetIndex != currentIndex else { return }
-
-        dragBase.width += CGFloat(nextCol - currentCol) * stepWidth
-        dragBase.height += CGFloat(nextRow - currentRow) * stepHeight
-
+    private func handleReorderChanged(
+        noteID: UUID,
+        translation: CGSize,
+        cols: Int,
+        cardHeight: CGFloat,
+        stepWidth: CGFloat,
+        stepHeight: CGFloat
+    ) {
+        if reorderSession == nil || reorderSession?.noteID != noteID || reorderSession?.isSettling == true {
+            if reorderSession?.isSettling == true {
+                resetReorderSessionImmediately()
+            }
+            guard let sourceIndex = model.orderedCards.firstIndex(where: { $0.id == noteID }) else { return }
+            reorderSession = CardReorderSession(
+                noteID: noteID,
+                sourceIndex: sourceIndex,
+                targetIndex: sourceIndex,
+                isSettling: false,
+                token: UUID()
+            )
+        }
+        guard let session = reorderSession else { return }
+        let nextTarget = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: session.targetIndex,
+            sourceIndex: session.sourceIndex,
+            translation: translation,
+            noteCount: model.orderedCards.count,
+            columns: cols,
+            cardWidth: model.cardSize.cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        guard nextTarget != session.targetIndex else { return }
         if reduceMotion {
-            model.onReorderNote?(noteID, targetIndex)
+            reorderSession?.targetIndex = nextTarget
         } else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                model.onReorderNote?(noteID, targetIndex)
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                reorderSession?.targetIndex = nextTarget
             }
         }
+    }
+
+    private func handleReorderEnded(
+        noteID: UUID,
+        translation: CGSize,
+        endLocation: CGPoint,
+        cols: Int,
+        cardHeight: CGFloat,
+        stepWidth: CGFloat,
+        stepHeight: CGFloat
+    ) -> CardReorderDropPlan {
+        guard var session = reorderSession, session.noteID == noteID else {
+            return CardReorderDropPlan(settleOffset: .zero, token: UUID(), stillHoveringHeader: false, immediate: true)
+        }
+        session.targetIndex = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: session.targetIndex,
+            sourceIndex: session.sourceIndex,
+            translation: translation,
+            noteCount: model.orderedCards.count,
+            columns: cols,
+            cardWidth: model.cardSize.cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        let sourceOrigin = StickyGridReorderMath.slotOrigin(
+            index: session.sourceIndex, columns: cols, stepWidth: stepWidth, stepHeight: stepHeight
+        )
+        let targetOrigin = StickyGridReorderMath.slotOrigin(
+            index: session.targetIndex, columns: cols, stepWidth: stepWidth, stepHeight: stepHeight
+        )
+        let settleOffset = CGSize(width: targetOrigin.x - sourceOrigin.x, height: targetOrigin.y - sourceOrigin.y)
+        let settledHeaderRect = CGRect(
+            x: targetOrigin.x, y: targetOrigin.y, width: model.cardSize.cardWidth, height: StickyStripLayout.titleBarHeight
+        )
+        let stillHovering = settledHeaderRect.contains(endLocation)
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+
+        if reduceMotion || (session.sourceIndex == session.targetIndex &&
+            abs(translation.width) < 0.5 && abs(translation.height) < 0.5) {
+            withTransaction(tx) {
+                reorderSession = nil
+                expectedCommitOrder = nil
+                if session.targetIndex != session.sourceIndex {
+                    model.onReorderNote?(noteID, session.targetIndex)
+                }
+            }
+            return CardReorderDropPlan(
+                settleOffset: .zero, token: session.token, stillHoveringHeader: stillHovering, immediate: true
+            )
+        }
+
+        session.isSettling = true
+        withTransaction(tx) {
+            if session.targetIndex != session.sourceIndex {
+                var reorderedIDs = model.orderedCards.map(\.id)
+                let moved = reorderedIDs.remove(at: session.sourceIndex)
+                reorderedIDs.insert(moved, at: session.targetIndex)
+                expectedCommitOrder = reorderedIDs
+                model.onReorderNote?(noteID, session.targetIndex)
+            }
+            reorderSession = session
+        }
+        return CardReorderDropPlan(
+            settleOffset: settleOffset, token: session.token, stillHoveringHeader: stillHovering, immediate: false
+        )
     }
 }
 
@@ -1080,6 +1451,9 @@ private struct StickyGridLayout: Layout {
     let rowSpacing: CGFloat
     let addButtonOnNewRow: Bool
     let hasTrailingAddButton: Bool
+    let reorderSourceIndex: Int?
+    let reorderTargetIndex: Int?
+    let reorderIsSettling: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let positions = computePositions(count: subviews.count)
@@ -1107,9 +1481,20 @@ private struct StickyGridLayout: Layout {
         var rects: [CGRect] = []
         rects.reserveCapacity(subviewCount)
 
+        let activeReorder: (Int, Int, Bool)?
+        if let src = reorderSourceIndex, let dst = reorderTargetIndex,
+           src >= 0, src < noteCount, dst >= 0, dst < noteCount {
+            activeReorder = (src, dst, reorderIsSettling)
+        } else {
+            activeReorder = nil
+        }
+
         for idx in 0..<noteCount {
-            let row = idx / cols
-            let col = idx % cols
+            let slot = activeReorder.map {
+                StickyGridReorderMath.visualSlot(for: idx, sourceIndex: $0.0, targetIndex: $0.1, isSettling: $0.2)
+            } ?? idx
+            let row = slot / cols
+            let col = slot % cols
             let x = CGFloat(col) * (cardWidth + cardSpacing)
             let y = CGFloat(row) * (cardHeight + rowSpacing)
             rects.append(CGRect(x: x, y: y, width: cardWidth, height: cardHeight))
@@ -1168,5 +1553,20 @@ private struct StickyGridLayout: Layout {
         if model.columns != columns { model.columns = columns }
         if model.addButtonOnNewRow != addButtonOnNewRow { model.addButtonOnNewRow = addButtonOnNewRow }
         if model.needsVerticalScroll != needsVerticalScroll { model.needsVerticalScroll = needsVerticalScroll }
+    }
+
+    func resetTransientPresentationState() {
+        model.resetTransientPresentationState()
+        resetVerticalScrollers(in: self)
+    }
+
+    private func resetVerticalScrollers(in view: NSView) {
+        if let scrollView = view as? StickyEditorScrollView {
+            scrollView.resetVerticalScroller()
+            return
+        }
+        for subview in view.subviews {
+            resetVerticalScrollers(in: subview)
+        }
     }
 }

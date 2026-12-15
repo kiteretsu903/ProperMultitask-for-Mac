@@ -463,4 +463,183 @@ final class StickyNotesRuntimeTests: XCTestCase {
         controller.hide(animated: false)
         await controller.flush()
     }
+
+    @MainActor
+    func testOnDemandEditorScrollersStaySilentUntilScrollAndResetOnHide() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stickies.json")
+
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
+        let style = TaskbarStyle()
+
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        controller.createNewNote()
+        let noteID = try XCTUnwrap(controller.document.notes.first?.id)
+        let longText = (1...45).map { "Overflow line \($0)" }.joined(separator: "\n")
+        controller.updateContent(noteID: noteID, content: longText)
+
+        try await Task.sleep(for: .milliseconds(250))
+        let panel = try XCTUnwrap(controller.panel)
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        func findScrollView(forNoteID id: UUID, in root: NSView?) -> StickyEditorScrollView? {
+            guard let root else { return nil }
+            let targetID = "sticky-editor-\(id.uuidString)"
+            if let sv = root as? StickyEditorScrollView,
+               let doc = sv.documentView,
+               doc.accessibilityIdentifier() == targetID {
+                return sv
+            }
+            for child in root.subviews {
+                if let match = findScrollView(forNoteID: id, in: child) {
+                    return match
+                }
+            }
+            return nil
+        }
+
+        let scrollView = try XCTUnwrap(findScrollView(forNoteID: noteID, in: panel.contentView))
+        panel.contentView?.displayIfNeeded()
+        XCTAssertGreaterThan(
+            try XCTUnwrap(scrollView.documentView).bounds.height,
+            scrollView.contentView.bounds.height + 200
+        )
+        XCTAssertTrue(scrollView.hasVerticalScroller)
+        XCTAssertEqual(scrollView.scrollerStyle, .overlay)
+        XCTAssertFalse(scrollView.isScrollerRevealedForSession)
+        XCTAssertEqual(scrollView.verticalScroller?.alphaValue, 0)
+        scrollView.flashScrollers()
+        XCTAssertEqual(scrollView.verticalScroller?.alphaValue, 0)
+
+        let cgDown = try XCTUnwrap(
+            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -5, wheel2: 0, wheel3: 0)
+        )
+        scrollView.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cgDown)))
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertTrue(scrollView.isScrollerRevealedForSession)
+        XCTAssertEqual(scrollView.verticalScroller?.alphaValue, 1)
+        let knobLayer = try XCTUnwrap(scrollView.verticalScroller?.layer?.sublayers?.last)
+        XCTAssertGreaterThan(knobLayer.presentation()?.opacity ?? knobLayer.opacity, 0.5)
+
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        controller.openSearch()
+        controller.updateSearchQuery("Overflow")
+        let cgUp = try XCTUnwrap(
+            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 5, wheel2: 0, wheel3: 0)
+        )
+        scrollView.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cgUp)))
+        let chrome = try XCTUnwrap(panel.contentView as? StickiesChrome)
+        XCTAssertTrue(chrome.model.outerScrollerVisible)
+
+        controller.hide(animated: false)
+        XCTAssertFalse(scrollView.isScrollerRevealedForSession)
+        XCTAssertEqual(scrollView.verticalScroller?.alphaValue, 0)
+        XCTAssertFalse(chrome.model.outerScrollerVisible)
+        await controller.flush()
+    }
+
+    func testReorderMathDecouplesSourceSlotAndPreventsHysteresisPingPong() {
+        // Dragged source card stays anchored at its source slot while bystanders shift around preview target.
+        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2) },
+                       [0, 0, 1, 3])
+        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1) },
+                       [0, 2, 3, 3])
+        // During post-drop settle after immediate logical reorder, only the dropped card stays at sourceIndex.
+        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2, isSettling: true) },
+                       [0, 1, 0, 3])
+        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1, isSettling: true) },
+                       [0, 3, 2, 3])
+
+        let cols = 4
+        let cardWidth: CGFloat = 244
+        let cardHeight: CGFloat = 290
+        let stepWidth: CGFloat = 254
+        let stepHeight: CGFloat = 302
+
+        var target = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: 0,
+            sourceIndex: 0,
+            translation: CGSize(width: stepWidth * 0.51, height: 0),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(target, 0)
+
+        target = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: target,
+            sourceIndex: 0,
+            translation: CGSize(width: stepWidth * 0.60, height: 0),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(target, 1)
+
+        // Small backward tremor must not ping-pong back to 0 until crossing 1 - 0.56 = 0.44.
+        target = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: target,
+            sourceIndex: 0,
+            translation: CGSize(width: stepWidth * 0.48, height: 0),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(target, 1)
+
+        target = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: target,
+            sourceIndex: 0,
+            translation: CGSize(width: stepWidth * 0.38, height: 0),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(target, 0)
+
+        // Short bottom-row round-trip: row 0 col 3 -> row 1 clamped col 1 (index 5) -> row 0 col 1..3.
+        let downTarget = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: 3,
+            sourceIndex: 3,
+            translation: CGSize(width: 0, height: stepHeight * 0.65),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(downTarget, 5)
+
+        let backUpTarget = StickyGridReorderMath.updatedTargetIndex(
+            currentTarget: downTarget,
+            sourceIndex: 3,
+            translation: CGSize(width: 0, height: 0),
+            noteCount: 6,
+            columns: cols,
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            stepWidth: stepWidth,
+            stepHeight: stepHeight
+        )
+        XCTAssertEqual(backUpTarget, 3)
+    }
 }
