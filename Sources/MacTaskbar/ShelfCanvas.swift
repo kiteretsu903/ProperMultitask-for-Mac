@@ -848,16 +848,16 @@ final class ShelfTile: NSView {
     private func manageCategoryGroups() { manageCategories?() }
     private func chooseLetter() { showAlphabet?() }
     let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:"Taskbar settings",help:"Taskbar settings")
-    let alertBellButton = ShelfHeaderAction(.symbol("bell"),identifier:"shelf-alert-bell",label:"Setup and permissions",help:"Setup and permissions")
+    let actionCenterButton = ShelfHeaderAction(.symbol("checklist"),identifier:"shelf-action-center",label:"Action Center",help:"Action Center")
     private(set) var alertCount = 0
-    var onAlertBell: (() -> Void)?
+    var onActionCenter: (() -> Void)?
     func setSetupAlertCount(_ count: Int) {
         let clamped = max(0,count)
         let visibilityChanged = (alertCount == 0) != (clamped == 0)
         alertCount = clamped
-        alertBellButton.setBadgeCount(clamped)
-        let title = clamped > 0 ? "Setup and permissions (\(clamped))" : "Setup and permissions"
-        alertBellButton.configure(.symbol("bell"),label:title,help:title)
+        actionCenterButton.setBadgeCount(clamped)
+        let title = clamped > 0 ? "Action Center (\(clamped))" : "Action Center"
+        actionCenterButton.configure(.symbol("checklist"),label:title,help:title)
         if visibilityChanged { laidOutSize = .zero; needsLayout = true }
         updateRootHeaderVisibility()
     }
@@ -1258,8 +1258,8 @@ final class ShelfTile: NSView {
             if self.selected == nil, let first = self.items.first { self.select(first.id) }
         }
         settingsButton.action = { [weak self] in self?.showSettings() }
-        alertBellButton.action = { [weak self] in self?.onAlertBell?() }
-        alertBellButton.isHidden = true
+        actionCenterButton.action = { [weak self] in self?.onActionCenter?() }
+        actionCenterButton.isHidden = true
         heading.renameRequested = { [weak self] in self?.renameFolder?() }
         heading.changed = { [weak self] in self?.layoutHeading() }
         heading.submit = { [weak self] in self?.finishRename() }
@@ -1290,7 +1290,7 @@ final class ShelfTile: NSView {
             }
         })
         folderForegroundClip.wantsLayer = true
-        [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,alertBellButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -1316,13 +1316,13 @@ final class ShelfTile: NSView {
         else { dimensions = (rootGridColumns,rootGridRows) }
         pageLayout.geometry.columns = dimensions.columns; pageLayout.geometry.rows = dimensions.rows
     }
-    private var rootHeaderViews: [NSView] { [search,settingsButton,alertBellButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
+    private var rootHeaderViews: [NSView] { [search,settingsButton,actionCenterButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
         search.isHidden = hidden
         settingsButton.isHidden = hidden
         let searchTransition = searching || searchHeaderAnimating
-        alertBellButton.isHidden = hidden || searchTransition || editingApps || alertCount == 0
+        actionCenterButton.isHidden = hidden || searchTransition || editingApps || alertCount == 0
         modePicker.isHidden = searchTransition || hidden
         let transitionActive = browseTransition.active && !hidden && !searchTransition
         let showDensity = browseMode == .categories || (transitionActive && browseTransition.participatesInTransition(densityPicker))
@@ -1345,14 +1345,14 @@ final class ShelfTile: NSView {
         beforePageLayoutChange?()
         laidOutSize = bounds.size; laidOutScope = scope; laidOutSearching = searching; laidOutCount = items.count
         material.frame = bounds; material.setShape(radius: 18)
-        let bellVisible = alertCount > 0 && !editingApps
-        let header = ShelfHeaderGeometry(width:bounds.width,contentInset:headerContentInset,glass:usesLiquidGlass,searching:searching,alertBellVisible:bellVisible)
+        let actionCenterVisible = alertCount > 0 && !editingApps
+        let header = ShelfHeaderGeometry(width:bounds.width,contentInset:headerContentInset,glass:usesLiquidGlass,searching:searching,actionCenterVisible:actionCenterVisible)
         modePicker.frame = header.modes
         densityPicker.frame = header.density
         updateDensityPickerMenu()
         categoryManagerButton.frame = header.categories
         letterButton.frame = header.alphabet
-        alertBellButton.frame = header.alertBell
+        actionCenterButton.frame = header.actionCenter
         resizeSearchHeader(to:header.search,settingsFrame:header.settings,animated:!folderPresented && !ShelfInteractionMotion.reduced)
         updateRootHeaderVisibility(forFolderClose:closingFolder)
         let letterLabel = alphabetPresented ? "Back to application list" : "Choose letter"
@@ -1416,7 +1416,7 @@ final class ShelfTile: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         search.frame = frame
         settingsButton.frame = settingsFrame
-        alertBellButton.frame = CGRect(x:settingsFrame.maxX+8,y:settingsFrame.minY,width:settingsFrame.width,height:settingsFrame.height)
+        actionCenterButton.frame = CGRect(x:settingsFrame.maxX+8,y:settingsFrame.minY,width:settingsFrame.width,height:settingsFrame.height)
         CATransaction.commit()
     }
     private func resizeSearchHeader(to target:NSRect, settingsFrame:NSRect, animated:Bool) {
@@ -1469,7 +1469,7 @@ final class ShelfTile: NSView {
         }
         search.setMotionSuppressed(active)
         modePicker.setMotionSuppressed(active)
-        for button in [settingsButton,alertBellButton,densityPicker,categoryManagerButton,letterButton] {
+        for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton] {
             button.setMotionSuppressed(active)
         }
     }
@@ -1510,7 +1510,7 @@ final class ShelfTile: NSView {
             modePicker.calibratedGlass = calibratedGlassControls
             letterIndex.renderingMode = resolved.renderingMode
             letterIndex.calibratedGlass = calibratedGlassControls
-            for button in [settingsButton,alertBellButton,densityPicker,categoryManagerButton,letterButton] {
+            for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton] {
                 button.style(resolved.renderingMode,calibratedGlass:calibratedGlassControls)
             }
             search.style(resolved.renderingMode,calibratedGlass:calibratedGlassControls)
@@ -1865,9 +1865,10 @@ final class ShelfTile: NSView {
     func animateScopeChange() {
         animateFolderTransition(closing:false)
     }
-    func animateFolderClose(completion: @escaping () -> Void) {
+    func animateFolderClose(badgeText: String?, completion: @escaping () -> Void) {
         guard folderPresented else { completion(); return }
         guard !closingFolder else { return }
+        folderMorph?.closingBadge = badgeText
         animateFolderTransition(closing:true,completion:completion)
     }
     private func syncFolderSurfaceGeometry() {
@@ -1999,10 +2000,24 @@ final class ShelfTile: NSView {
                 let captionRenderer = ImageRenderer(content:ShelfTileCaption(item:item,size:tile.captionFrame.size)
                     .environment(\.colorScheme,dark ? .dark : .light))
                 captionRenderer.scale = scale
+                let badgeText: String?
+                let badgeRect: NSRect?
+                let badgeImage: CGImage?
+                if !editingApps, item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty,
+                   let renderedBadge = NotificationBadgeStyle.renderShelfBadgeImage(text:badge,dark:dark,scale:scale) {
+                    badgeText = badge
+                    badgeRect = convert(NotificationBadgeStyle.shelfGridBadgeFrame(for:badge,tileSize:tile.bounds.size,artworkFrame:tile.visibleArtworkFrame),from:tile)
+                    badgeImage = renderedBadge
+                } else {
+                    badgeText = nil
+                    badgeRect = nil
+                    badgeImage = nil
+                }
                 cards.append(.init(id:item.id,size:item.size,tileFrame:tileFrame,artworkRect:artworkRect,captionRect:captionRect,
                                    cornerReference:tile.folderCornerReferenceSize,previewImage:tile.folderPreviewImage(),
                                    captionImage:captionRenderer.cgImage,plateFillColor:tile.visual.plateFillColor,plateStrokeColor:tile.visual.plateStrokeColor,
                                    previewCrossfading:false,captionCrossfading:false,
+                                   badgeText:badgeText,badgeRect:badgeRect,badgeImage:badgeImage,badgeCrossfading:false,
                                    initialOpacity:1,initialScale:1))
             }
         }

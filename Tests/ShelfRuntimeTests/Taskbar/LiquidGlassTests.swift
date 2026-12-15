@@ -24,7 +24,7 @@ import TaskbarCore
             return frame
         }
         func close() {
-            canvas.animateFolderClose { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
+            canvas.animateFolderClose(badgeText: nil) { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
         }
         canvas.escape = { close() }
         // Includes the stationary Reduce Motion route when the system enables it.

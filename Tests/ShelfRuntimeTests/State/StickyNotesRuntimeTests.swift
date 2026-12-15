@@ -642,4 +642,117 @@ final class StickyNotesRuntimeTests: XCTestCase {
         )
         XCTAssertEqual(backUpTarget, 3)
     }
+
+    @MainActor
+    func testStripAndFloatingCoreAnimationLifecycle() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                      "Motion-mode assertions require normal motion")
+        _ = NSApplication.shared
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stickies.json")
+
+        let controller = StickiesController(url: url)
+        await controller.loadNow()
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
+        let style = TaskbarStyle()
+
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        controller.createNewNote()
+        let noteID = try XCTUnwrap(controller.document.notes.first?.id)
+        let panel = try XCTUnwrap(controller.panel)
+        let chrome = try XCTUnwrap(panel.contentView as? StickiesChrome)
+        let motionLayer = try XCTUnwrap(chrome.subviews.first?.layer)
+
+        XCTAssertEqual(panel.alphaValue, 1)
+        XCTAssertNotNil(motionLayer.animation(forKey: "stickies-opacity"))
+        XCTAssertNotNil(motionLayer.animation(forKey: "stickies-translation-y"))
+
+        try await Task.sleep(for: .milliseconds(250))
+        controller.openSearch()
+        XCTAssertTrue(chrome.model.isSearchActive)
+
+        // Clicking outside while locked open runs CA fade-out while freezing transient UI until settlement.
+        controller.pointerEvent(.leftMouseDown, at: NSPoint(x: screen.frame.maxX - 5, y: screen.frame.maxY - 5),
+                                overButton: false, trackingMenu: false, hideDelay: 0.1)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(panel.allowKeyFocus)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 1)
+        XCTAssertTrue(chrome.model.isSearchActive, "Transient search state stays frozen during CA close")
+        XCTAssertNotNil(motionLayer.animation(forKey: "stickies-opacity"))
+        XCTAssertNotNil(motionLayer.animation(forKey: "stickies-translation-y"))
+
+        // Key events and key equivalents sent to the closing panel are ignored before first responder resigns.
+        if let keyEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: "a",
+            charactersIgnoringModifiers: "a",
+            isARepeat: false,
+            keyCode: 0
+        ) {
+            panel.sendEvent(keyEvent)
+        }
+        if let cutEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: "x",
+            charactersIgnoringModifiers: "x",
+            isARepeat: false,
+            keyCode: 7
+        ) {
+            XCTAssertFalse(panel.performKeyEquivalent(with: cutEvent))
+        }
+        XCTAssertEqual(controller.document.notes.first?.content, "")
+
+        // Reopening mid-close cancels the pending close order-out, clears stale focus, and reverses into an open animation.
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertFalse(chrome.model.isSearchActive)
+        XCTAssertNil(panel.firstResponder as? StickyMarkdownTextView)
+        XCTAssertNotNil(motionLayer.animation(forKey: "stickies-opacity"))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(panel.isVisible)
+
+        // Full close (including duplicate hide calls mid-close) settles by ordering out the panel and resetting transient state.
+        controller.hide(animated: true)
+        controller.hide(animated: true)
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.firstResponder as? StickyMarkdownTextView)
+
+        // Interactive pin/unpin animates the floating window via its permanent host layer.
+        controller.floatNote(noteID: noteID)
+        let floating = try XCTUnwrap(controller.floatingWindows[noteID])
+        let floatingLayer = try XCTUnwrap(floating.panel.contentView?.subviews.first?.layer)
+        XCTAssertTrue(floating.panel.isVisible)
+        XCTAssertNotNil(floatingLayer.animation(forKey: "floating-opacity"))
+        XCTAssertNotNil(floatingLayer.animation(forKey: "floating-transform"))
+        try await Task.sleep(for: .milliseconds(220))
+
+        controller.dockNote(noteID: noteID)
+        XCTAssertNil(controller.floatingWindows[noteID])
+        XCTAssertTrue(floating.panel.isVisible)
+        XCTAssertNotNil(floatingLayer.animation(forKey: "floating-opacity"))
+        XCTAssertNotNil(floatingLayer.animation(forKey: "floating-transform"))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(floating.panel.isVisible)
+
+        controller.floatNote(noteID: noteID)
+        let nextFloating = try XCTUnwrap(controller.floatingWindows[noteID])
+        controller.dockNote(noteID: noteID)
+        controller.setEnabled(false, style: style, cardSize: .standard)
+        XCTAssertFalse(nextFloating.panel.isVisible)
+        await controller.flush()
+    }
 }

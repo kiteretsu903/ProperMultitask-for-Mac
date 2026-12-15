@@ -29,6 +29,7 @@ import AppKit
     let artwork = CALayer()
     let artworkMask = CALayer()
     let sourcePreviewLayer = CALayer()
+    let sourceBadgeLayer = CALayer()
     let sourcePlate = CAShapeLayer()
     let normalBorder = CAShapeLayer()
     let glassPlate = CALayer()
@@ -41,6 +42,8 @@ import AppKit
     private var toProgress: Double = 1
     private var expanded = NSRect.zero
     private var cornerReference: CGFloat = 0
+    private var badgeAnchorOffset = CGPoint.zero
+    var closingBadge: String?
     private var glass = false
     private var glassDark = false
     private var glassSmallOnlyShadow = false
@@ -52,12 +55,17 @@ import AppKit
         sourceTile = mounted ? tile : nil; fallbackTile = mounted ? nil : tile
         self.anchor = anchor ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
         sourcePreviewLayer.contentsGravity = .resizeAspect
+        sourceBadgeLayer.contentsGravity = .resizeAspect
         sourcePlate.lineWidth = ShelfFolderPlateStyle.lineWidth
         normalBorder.fillColor = nil
         overlay.wantsLayer = true
         overlay.setAccessibilityElement(false); overlay.setAccessibilityHidden(true)
         sourcePreviewLayer.contentsFormat = .RGBA8Uint
-        if #available(macOS 26.0, *) { sourcePreviewLayer.preferredDynamicRange = .standard }
+        sourceBadgeLayer.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0, *) {
+            sourcePreviewLayer.preferredDynamicRange = .standard
+            sourceBadgeLayer.preferredDynamicRange = .standard
+        }
     }
     func outline(_ p: Double) -> NSRect {
         NSRect(x:anchor.minX+(expanded.minX-anchor.minX)*p,y:anchor.minY+(expanded.minY-anchor.minY)*p,
@@ -89,6 +97,7 @@ import AppKit
         animateMask(clip)
         animateMask(artworkMask)
         animatePreview()
+        animateBadge()
         if glass { animateGlassPlate() } else { animateNormalPlate(in:canvas) }
         animateForeground(in:canvas,closing:closing,displayedOpacities:displayedOpacities)
         CATransaction.commit()
@@ -102,8 +111,10 @@ import AppKit
             fallback.visual.feedback(tile:fallback,animated:false)
         }
         let preview = sourceTile ?? fallbackTile
+        let scale = canvas.window?.backingScaleFactor ?? 2
+        let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         sourcePreviewLayer.contents = preview?.folderPreviewImage()
-        sourcePreviewLayer.contentsScale = canvas.window?.backingScaleFactor ?? 2
+        sourcePreviewLayer.contentsScale = scale
         sourceTile?.setFolderMorphConcealed(true)
         canvas.flushRetainedRootPresentation()
         overlay.frame = canvas.bounds
@@ -111,6 +122,24 @@ import AppKit
         artwork.frame = overlay.bounds; artwork.mask = artworkMask
         overlay.layer?.addSublayer(artwork)
         artwork.addSublayer(sourcePreviewLayer)
+        let resolvedBadge = toProgress == 0 ? closingBadge : preview?.content?.notificationBadge
+        if !canvas.editingApps,
+           let badgeText = resolvedBadge, !badgeText.isEmpty,
+           let preview, preview.content?.presentation == .grid,
+           let badgeImage = NotificationBadgeStyle.renderShelfBadgeImage(text:badgeText,dark:dark,scale:scale) {
+            let localBadge = NotificationBadgeStyle.shelfGridBadgeFrame(for:badgeText,tileSize:preview.bounds.size,artworkFrame:preview.visibleArtworkFrame)
+            let art = preview.visibleArtworkFrame
+            let pad = NotificationBadgeStyle.snapshotShadowPad
+            let center = CGPoint(x:anchor.minX+(localBadge.midX-art.minX),y:anchor.minY+(localBadge.midY-art.minY))
+            badgeAnchorOffset = CGPoint(x:center.x-anchor.maxX,y:center.y-anchor.minY)
+            sourceBadgeLayer.contents = badgeImage
+            sourceBadgeLayer.contentsScale = scale
+            sourceBadgeLayer.bounds = CGRect(origin:.zero,size:CGSize(width:localBadge.width+2*pad,height:localBadge.height+2*pad))
+            sourceBadgeLayer.position = center
+            overlay.layer?.insertSublayer(sourceBadgeLayer,above:artwork)
+        } else {
+            sourceBadgeLayer.contents = nil
+        }
         if glass {
             canvas.folderSurface.masksOutlineExternally = false
             canvas.folderSurface.frame = canvas.folderFrame
@@ -179,6 +208,19 @@ import AppKit
         }
         animate(sourcePreviewLayer,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
         animate(sourcePreviewLayer,"opacity") { 1-Self.fade($0,from:0.08,to:0.56) }
+    }
+    private func animateBadge() {
+        guard sourceBadgeLayer.superlayer != nil else { return }
+        func visibility(_ p: Double) -> Double { 1 - Self.fade(p,from:0.0,to:0.35) }
+        animate(sourceBadgeLayer,"position") {
+            let r = self.outline($0)
+            return NSValue(point:NSPoint(x:r.maxX+self.badgeAnchorOffset.x,y:r.minY+self.badgeAnchorOffset.y))
+        }
+        animate(sourceBadgeLayer,"opacity") { visibility($0) }
+        animate(sourceBadgeLayer,"transform") {
+            let s = 0.72 + 0.28 * visibility($0)
+            return NSValue(caTransform3D:CATransform3DMakeScale(s,s,1))
+        }
     }
     private func animateGlassPlate() {
         let pad = cornerReference*ShelfIconGeometry.outsetFraction
@@ -251,8 +293,9 @@ import AppKit
         surface?.layer?.mask = nil
         surface?.masksOutlineExternally = false
         glass = false; surface = nil
-        for layer in [artworkMask,sourcePreviewLayer,sourcePlate,normalBorder,sourceShadow,glassPlate,glassShadow] { layer.removeAllAnimations() }
-        for layer in [sourcePlate,normalBorder,sourceShadow,glassShadow,glassPlate,sourcePreviewLayer,artwork] { layer.removeFromSuperlayer() }
+        for layer in [artworkMask,sourcePreviewLayer,sourceBadgeLayer,sourcePlate,normalBorder,sourceShadow,glassPlate,glassShadow] { layer.removeAllAnimations() }
+        for layer in [sourcePlate,normalBorder,sourceShadow,glassShadow,glassPlate,sourcePreviewLayer,sourceBadgeLayer,artwork] { layer.removeFromSuperlayer() }
+        sourceBadgeLayer.contents = nil
         overlay.removeFromSuperview()
     }
     func restoreSource() { endMotion(); sourceTile?.setFolderMorphConcealed(false) }

@@ -9,6 +9,13 @@ enum NotificationBadgeStyle {
             : Color(red: 249.0 / 255.0, green: 71.0 / 255.0, blue: 61.0 / 255.0)
     }
 
+    /// Calibrated warm orange for the Action Center header badge.
+    static func actionFill(dark: Bool) -> Color {
+        dark
+            ? Color(red: 245.0 / 255.0, green: 134.0 / 255.0, blue: 24.0 / 255.0)
+            : Color(red: 226.0 / 255.0, green: 108.0 / 255.0, blue: 12.0 / 255.0)
+    }
+
     /// Subtle diffuse shadow for corner badges overlapping icons or toolbar buttons.
     static let cornerShadowColor = Color.black.opacity(0.16)
     static let cornerShadowRadius: CGFloat = 3
@@ -52,5 +59,19 @@ enum NotificationBadgeStyle {
             width: size.width,
             height: size.height
         )
+    }
+
+    static let snapshotShadowPad: CGFloat = 6
+
+    @MainActor
+    static func renderShelfBadgeImage(text: String, dark: Bool, scale: CGFloat) -> CGImage? {
+        guard !text.isEmpty else { return nil }
+        let renderer = ImageRenderer(
+            content: ShelfNotificationBadgeView(text: text)
+                .padding(snapshotShadowPad)
+                .environment(\.colorScheme, dark ? .dark : .light)
+        )
+        renderer.scale = scale
+        return renderer.cgImage
     }
 }

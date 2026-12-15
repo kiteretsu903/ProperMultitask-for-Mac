@@ -183,7 +183,6 @@ import TaskbarCore
         shelf.onAlertAction = { [weak self] id in self?.performSetupAlertAction(id) }
         shelf.onIgnoreAlert = { [weak self] id in self?.ignoreSetupAlert(id) }
         shelf.onIgnoreAllAlerts = { [weak self] in self?.ignoreAllSetupAlerts() }
-        shelf.onOpenSetupSettings = { [weak self] in self?.showSettings(page:.general) }
         shelf.onRefreshSetupAlerts = { [weak self] in self?.refreshSetupAlerts() }
         shelf.requestBadgeRefresh = { [weak self] in self?.badgeReader.refresh() }
         badgeReader.changed = { [weak self] in

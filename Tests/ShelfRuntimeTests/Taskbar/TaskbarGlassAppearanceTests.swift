@@ -83,4 +83,86 @@ import XCTest
         preview.applyStyle(TaskbarStyle(renderingMode: .liquidGlass))
         XCTAssertTrue(previewActual(previewPanel,selector).boolValue)
     }
+
+    func testActionCenterPopoverRedesignAndCoreAnimation() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let parent = NSPanel(
+            contentRect: NSRect(x: screen.visibleFrame.minX + 100, y: screen.visibleFrame.minY + 120, width: 640, height: 420),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        parent.orderFrontRegardless()
+        defer { parent.orderOut(nil) }
+
+        let popover = ShelfAlertPopover()
+        let anchor = NSRect(x: parent.frame.minX + 140, y: parent.frame.maxY - 64, width: 36, height: 36)
+        let oneAlert = SetupAlertItem.build(from: [.trackpadGestureConflict])
+        popover.show(anchoredTo: anchor, in: parent, alerts: oneAlert, usesLiquidGlass: true, appearance: NSAppearance(named: .aqua))
+
+        let popPanel = try XCTUnwrap(popover.window as? ShelfAlertPopoverPanel)
+        XCTAssertTrue(popover.isShown)
+        XCTAssertTrue(popPanel.isVisible)
+        XCTAssertFalse(popPanel.hasShadow)
+
+        if #available(macOS 26.0, *) {
+            let selector = NSSelectorFromString("_hasActiveAppearance")
+            typealias Appearance = @convention(c) (AnyObject, Selector) -> ObjCBool
+            let actual = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(ShelfAlertPopoverPanel.self, selector)), to: Appearance.self)
+            XCTAssertTrue(TaskbarGlassAppearance.isAlertPopoverInstalled)
+            XCTAssertTrue(actual(popPanel, selector).boolValue)
+        }
+
+        let motionLayer = try XCTUnwrap(popPanel.contentView?.subviews.first?.layer)
+        XCTAssertNotNil(motionLayer.animation(forKey: "action-center-opacity"))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertNotNil(motionLayer.animation(forKey: "action-center-transform"))
+        }
+
+        XCTAssertTrue(popover.containsScreenPoint(NSPoint(x: popPanel.frame.midX, y: popPanel.frame.midY)))
+        XCTAssertFalse(popover.containsScreenPoint(NSPoint(x: popPanel.frame.minX + 4, y: popPanel.frame.maxY - 4)))
+
+        let singleHeight = popPanel.frame.height
+        let twoAlerts = SetupAlertItem.build(from: [.accessibility, .trackpadGestureConflict])
+        popover.update(alerts: twoAlerts, usesLiquidGlass: false, appearance: NSAppearance(named: .darkAqua))
+        XCTAssertGreaterThan(popPanel.frame.height, singleHeight)
+        XCTAssertEqual(popPanel.frame.width, ShelfAlertPopover.cardWidth + ShelfAlertPopover.shadowInset * 2, accuracy: 0.5)
+
+        XCTAssertNotEqual(NotificationBadgeStyle.actionFill(dark: false), NotificationBadgeStyle.fill(dark: false))
+        XCTAssertNotEqual(NotificationBadgeStyle.actionFill(dark: true), NotificationBadgeStyle.fill(dark: true))
+
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        canvas.setSetupAlertCount(0)
+        XCTAssertEqual(canvas.alertCount, 0)
+        XCTAssertTrue(canvas.actionCenterButton.isHidden)
+        canvas.setSetupAlertCount(2)
+        XCTAssertEqual(canvas.alertCount, 2)
+        XCTAssertFalse(canvas.actionCenterButton.isHidden)
+
+        popover.dismiss(animated: true)
+        popover.dismiss(animated: true)
+        XCTAssertFalse(popover.isShown)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertNotNil(motionLayer.animation(forKey: "action-center-opacity"))
+            XCTAssertNotNil(motionLayer.animation(forKey: "action-center-transform"))
+            try await Task.sleep(for: .milliseconds(180))
+        }
+        XCTAssertFalse(popPanel.isVisible)
+
+        // Reopening mid-close cancels pending dismiss order-out cleanly.
+        popover.show(anchoredTo: anchor, in: parent, alerts: oneAlert, usesLiquidGlass: false, appearance: nil)
+        XCTAssertTrue(popover.isShown)
+        popover.dismiss(animated: true)
+        popover.show(anchoredTo: anchor, in: parent, alerts: oneAlert, usesLiquidGlass: false, appearance: nil)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            try await Task.sleep(for: .milliseconds(180))
+        }
+        XCTAssertTrue(popover.isShown)
+        XCTAssertTrue(popPanel.isVisible)
+
+        popover.dismiss(animated: false)
+        XCTAssertFalse(popover.isShown)
+        XCTAssertFalse(popPanel.isVisible)
+    }
 }

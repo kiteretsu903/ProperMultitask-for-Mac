@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import TaskbarCore
 
@@ -150,8 +151,12 @@ import TaskbarCore
     let panel: StickyFloatingPanel
     var onFrameChanged: ((NSRect) -> Void)?
 
+    private let motionContainer: NSView
+    private let host: NSHostingView<StickyFloatingNoteView>
     private var suppressFrameNotifications = false
     private var frameReportWork: DispatchWorkItem?
+    private var motionCompletionWork: DispatchWorkItem?
+    private var isClosing = false
 
     init(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize, initialFrame: NSRect, focusToken: UUID? = nil) {
         self.noteID = note.id
@@ -169,6 +174,7 @@ import TaskbarCore
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.animationBehavior = .none
         panel.hidesOnDeactivate = false
         panel.acceptsMouseMovedEvents = true
         panel.appearance = style.appearance
@@ -178,24 +184,97 @@ import TaskbarCore
         panel.setAccessibilityIdentifier("sticky-floating-\(note.id.uuidString)")
         self.panel = panel
 
+        let container = NSView(frame: NSRect(origin: .zero, size: clamped.size))
+        container.wantsLayer = true
+        container.clipsToBounds = false
+        container.autoresizingMask = [.width, .height]
+        self.motionContainer = container
+
+        let host = NSHostingView(rootView: StickyFloatingNoteView(model: model))
+        host.sizingOptions = []
+        host.wantsLayer = true
+        host.clipsToBounds = false
+        host.frame = NSRect(origin: .zero, size: clamped.size)
+        host.autoresizingMask = [.width, .height]
+        self.host = host
+        container.addSubview(host)
+
         super.init()
         panel.delegate = self
         panel.onCloseFloating = { [weak self] in self?.model.onDockBack?() }
         model.onResignFocus = { [weak panel] in panel?.makeFirstResponder(nil) }
-
-        let host = NSHostingView(rootView: StickyFloatingNoteView(model: model))
-        host.sizingOptions = []
-        host.frame = NSRect(origin: .zero, size: clamped.size)
-        host.autoresizingMask = [.width, .height]
-        panel.contentView = host
+        panel.contentView = container
     }
 
-    func show(makeKey: Bool) {
+    func show(makeKey: Bool, animated: Bool = true) {
+        motionCompletionWork?.cancel()
+        motionCompletionWork = nil
+        isClosing = false
+        panel.ignoresMouseEvents = false
+
+        let freshlyAppearing = !panel.isVisible
+        if !animated || !freshlyAppearing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if let layer = host.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "floating-opacity")
+                layer.removeAnimation(forKey: "floating-transform")
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+            }
+            panel.orderFrontRegardless()
+            if makeKey {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKey()
+            }
+            return
+        }
+
+        let startScale = Self.centeredScaleTransform(0.94, in: host.bounds.size)
+        if let layer = host.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "floating-opacity")
+            layer.removeAnimation(forKey: "floating-transform")
+            layer.opacity = 0
+            layer.transform = startScale
+            CATransaction.commit()
+        }
+
         panel.orderFrontRegardless()
         if makeKey {
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKey()
         }
+
+        guard let layer = host.layer else { return }
+        let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 1
+        layer.transform = CATransform3DIdentity
+        CATransaction.commit()
+
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = Float(0)
+        opacityAnim.toValue = Float(1)
+        opacityAnim.duration = 0.18
+        opacityAnim.timingFunction = timing
+        opacityAnim.fillMode = .both
+        opacityAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(opacityAnim)
+        layer.add(opacityAnim, forKey: "floating-opacity")
+
+        let scaleAnim = CABasicAnimation(keyPath: "transform")
+        scaleAnim.fromValue = NSValue(caTransform3D: startScale)
+        scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        scaleAnim.duration = 0.18
+        scaleAnim.timingFunction = timing
+        scaleAnim.fillMode = .both
+        scaleAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(scaleAnim)
+        layer.add(scaleAnim, forKey: "floating-transform")
     }
 
     func update(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize) {
@@ -226,18 +305,105 @@ import TaskbarCore
         onFrameChanged?(panel.frame)
     }
 
-    func close() {
+    func close(animated: Bool = false, completion: (() -> Void)? = nil) {
         flushPendingFrameReport()
+        motionCompletionWork?.cancel()
+        motionCompletionWork = nil
+        isClosing = true
         panel.delegate = nil
-        panel.orderOut(nil)
+
+        if !animated || !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if let layer = host.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "floating-opacity")
+                layer.removeAnimation(forKey: "floating-transform")
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+            }
+            panel.orderOut(nil)
+            completion?()
+            return
+        }
+
+        panel.ignoresMouseEvents = true
+        if panel.firstResponder != nil {
+            panel.makeFirstResponder(nil)
+        }
+
+        let targetTransform = Self.centeredScaleTransform(0.94, in: host.bounds.size)
+        if let layer = host.layer {
+            let presentation = layer.presentation() ?? layer
+            let fromOpacity = presentation.opacity
+            let fromTransform = presentation.transform
+            let timing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.8, 0.4)
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "floating-opacity")
+            layer.removeAnimation(forKey: "floating-transform")
+            layer.opacity = 0
+            layer.transform = targetTransform
+            CATransaction.commit()
+
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = fromOpacity
+            opacityAnim.toValue = Float(0)
+            opacityAnim.duration = 0.14
+            opacityAnim.timingFunction = timing
+            opacityAnim.fillMode = .both
+            opacityAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(opacityAnim)
+            layer.add(opacityAnim, forKey: "floating-opacity")
+
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
+            scaleAnim.toValue = NSValue(caTransform3D: targetTransform)
+            scaleAnim.duration = 0.14
+            scaleAnim.timingFunction = timing
+            scaleAnim.fillMode = .both
+            scaleAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(scaleAnim)
+            layer.add(scaleAnim, forKey: "floating-transform")
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.motionCompletionWork = nil
+            self.panel.orderOut(nil)
+            if let layer = self.host.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "floating-opacity")
+                layer.removeAnimation(forKey: "floating-transform")
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+            }
+            completion?()
+        }
+        motionCompletionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
     }
 
     func windowDidMove(_ notification: Notification) {
+        guard !isClosing else { return }
         scheduleFrameReport()
     }
 
     func windowDidResize(_ notification: Notification) {
+        guard !isClosing else { return }
         scheduleFrameReport()
+    }
+
+    private static func centeredScaleTransform(_ scale: CGFloat, in size: CGSize) -> CATransform3D {
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+        let toCenter = CATransform3DMakeTranslation(-cx, -cy, 0)
+        let scaled = CATransform3DMakeScale(scale, scale, 1)
+        let back = CATransform3DMakeTranslation(cx, cy, 0)
+        return CATransform3DConcat(CATransform3DConcat(toCenter, scaled), back)
     }
 
     private func scheduleFrameReport() {

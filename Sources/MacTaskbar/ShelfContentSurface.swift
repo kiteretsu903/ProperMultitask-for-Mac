@@ -280,7 +280,7 @@ struct ShelfBadgePaths {
     }
 }
 
-@MainActor private struct ShelfNotificationBadgeView: View {
+@MainActor struct ShelfNotificationBadgeView: View {
     let text: String
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {

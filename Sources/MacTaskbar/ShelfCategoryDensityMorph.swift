@@ -16,6 +16,10 @@ struct ShelfCategoryDensitySnapshot {
         let plateStrokeColor: CGColor
         let previewCrossfading: Bool
         let captionCrossfading: Bool
+        let badgeText: String?
+        let badgeRect: NSRect?
+        let badgeImage: CGImage?
+        let badgeCrossfading: Bool
         let initialOpacity: Float
         let initialScale: CGFloat
     }
@@ -49,6 +53,12 @@ struct ShelfCategoryDensitySnapshot {
         let toArtworkRect: NSRect
         let fromCaptionRect: NSRect
         let toCaptionRect: NSRect
+        let fromBadgeText: String?
+        let toBadgeText: String?
+        let fromBadgeRect: NSRect?
+        let toBadgeRect: NSRect?
+        let fromBadgeImage: CGImage?
+        let toBadgeImage: CGImage?
         let initialOpacity: Float
         let initialScale: CGFloat
         let artworkMask: CALayer?
@@ -56,6 +66,8 @@ struct ShelfCategoryDensitySnapshot {
         let newPreviewLayer: CALayer?
         let oldCaptionLayer: CALayer?
         let newCaptionLayer: CALayer
+        let oldBadgeLayer: CALayer?
+        let newBadgeLayer: CALayer?
         let groupLayer: CALayer?
         let exiting: Bool
         let directional: Bool
@@ -203,10 +215,57 @@ struct ShelfCategoryDensitySnapshot {
                                      width:captionSize.width,height:captionSize.height)
             let displayedCaption = Self.composite(captionLayers,into:captionSize,scale:scale,centered:true) ?? card.toCaptionImage ?? card.fromCaptionImage
 
+            let badgePad = NotificationBadgeStyle.snapshotShadowPad
+            let oldBadgeAlpha = Double(card.oldBadgeLayer?.presentation()?.opacity ?? (card.oldBadgeLayer == nil ? 0 : Float(1-ShelfFolderMorph.fade(p,from:0.0,to:0.55))))
+            let newBadgeAlpha = Double(card.newBadgeLayer?.presentation()?.opacity ?? (card.newBadgeLayer == nil ? 0 : Float(card.oldBadgeLayer == nil ? 1 : ShelfFolderMorph.fade(p,from:0.20,to:1.0))))
+            let badgeCrossfading = reduced || (card.oldBadgeLayer != nil && (oldBadgeAlpha > 0.001 || newBadgeAlpha < 0.999))
+            let resolvedBadgeText: String?
+            let resolvedBadgeRect: NSRect?
+            let resolvedBadgeImage: CGImage?
+            if let activeSize = (newBadgeAlpha >= oldBadgeAlpha ? (card.toBadgeRect?.size ?? card.fromBadgeRect?.size) : (card.fromBadgeRect?.size ?? card.toBadgeRect?.size)),
+               card.fromBadgeImage != nil || card.toBadgeImage != nil {
+                let badgeCenter: CGPoint
+                let liveBadgeLayer = (newBadgeAlpha >= oldBadgeAlpha ? card.newBadgeLayer : card.oldBadgeLayer) ?? card.newBadgeLayer ?? card.oldBadgeLayer
+                if let pres = liveBadgeLayer?.presentation() {
+                    if let group = card.groupLayer, let gPres = group.presentation() {
+                        badgeCenter = CGPoint(x:pres.position.x+gPres.transform.m41,y:pres.position.y+gPres.transform.m42)
+                    } else {
+                        badgeCenter = pres.position
+                    }
+                } else {
+                    let fallbackFrom = card.fromBadgeRect ?? card.toBadgeRect!
+                    let fallbackTo = card.toBadgeRect ?? card.fromBadgeRect!
+                    let lerped = Self.lerp(fallbackFrom,fallbackTo,p)
+                    badgeCenter = CGPoint(x:lerped.midX,y:lerped.midY)
+                }
+                let badgeRect = NSRect(x:badgeCenter.x-activeSize.width/2,y:badgeCenter.y-activeSize.height/2,
+                                       width:activeSize.width,height:activeSize.height)
+                let paddedCanvasSize = NSSize(width:activeSize.width+2*badgePad,height:activeSize.height+2*badgePad)
+                let badgeLayers: [(image: CGImage?, size: NSSize, opacity: Double)] = [
+                    (card.fromBadgeImage, card.fromBadgeRect.map { NSSize(width:$0.width+2*badgePad,height:$0.height+2*badgePad) } ?? paddedCanvasSize, oldBadgeAlpha),
+                    (card.toBadgeImage, card.toBadgeRect.map { NSSize(width:$0.width+2*badgePad,height:$0.height+2*badgePad) } ?? paddedCanvasSize, newBadgeAlpha)
+                ]
+                if let composited = Self.composite(badgeLayers,into:paddedCanvasSize,scale:scale,centered:true) {
+                    resolvedBadgeImage = composited
+                    resolvedBadgeRect = badgeRect
+                    resolvedBadgeText = newBadgeAlpha >= oldBadgeAlpha ? (card.toBadgeText ?? card.fromBadgeText) : (card.fromBadgeText ?? card.toBadgeText)
+                } else {
+                    resolvedBadgeText = nil
+                    resolvedBadgeRect = nil
+                    resolvedBadgeImage = nil
+                }
+            } else {
+                resolvedBadgeText = nil
+                resolvedBadgeRect = nil
+                resolvedBadgeImage = nil
+            }
+
             cards.append(.init(id:card.id,size:card.size,tileFrame:tileRect,artworkRect:artworkRect,captionRect:captionRect,
                                cornerReference:card.cornerReference,previewImage:displayedPreview,captionImage:displayedCaption,
                                plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,
                                previewCrossfading:previewCrossfading,captionCrossfading:captionCrossfading,
+                               badgeText:resolvedBadgeText,badgeRect:resolvedBadgeRect,
+                               badgeImage:resolvedBadgeImage,badgeCrossfading:badgeCrossfading,
                                initialOpacity:groupOpacity,initialScale:groupScale))
         }
         return ShelfCategoryDensitySnapshot(page:page,cards:cards,pageByID:pageByID,fromInterruptedMorph:true)
@@ -272,6 +331,19 @@ struct ShelfCategoryDensitySnapshot {
             layer.contentsFormat = .RGBA8Uint
             if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
             layer.bounds = CGRect(origin:.zero,size:rect.size)
+            layer.position = CGPoint(x:rect.midX,y:rect.midY)
+            return layer
+        }
+
+        func configuredBadgeLayer(image: CGImage?, rect: NSRect) -> CALayer {
+            let pad = NotificationBadgeStyle.snapshotShadowPad
+            let layer = CALayer()
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.contentsGravity = .resizeAspect
+            layer.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
+            layer.bounds = CGRect(origin:.zero,size:CGSize(width:rect.width+2*pad,height:rect.height+2*pad))
             layer.position = CGPoint(x:rect.midX,y:rect.midY)
             return layer
         }
@@ -372,6 +444,8 @@ struct ShelfCategoryDensitySnapshot {
                 oldPreview.position = NSPoint(x:old.artworkRect.midX,y:old.artworkRect.midY)
                 let oldCaption = configuredCaptionLayer(image:old.captionImage,rect:old.captionRect)
                 oldGroup.addSublayer(oldPreview); oldGroup.addSublayer(oldCaption)
+                let oldBadgeLayer = old.badgeImage.flatMap { img in old.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
+                if let oldBadgeLayer { oldGroup.addSublayer(oldBadgeLayer) }
 
                 installCardBackings(in:newGroup,from:new.artworkRect,to:new.artworkRect,cornerRef:new.cornerReference,
                                     fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:false)
@@ -379,6 +453,8 @@ struct ShelfCategoryDensitySnapshot {
                 newPreview.position = NSPoint(x:new.artworkRect.midX,y:new.artworkRect.midY)
                 let newCaption = configuredCaptionLayer(image:new.captionImage,rect:new.captionRect)
                 newGroup.addSublayer(newPreview); newGroup.addSublayer(newCaption)
+                let newBadgeLayer = new.badgeImage.flatMap { img in new.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
+                if let newBadgeLayer { newGroup.addSublayer(newBadgeLayer) }
 
                 queue(oldGroup,"opacity") { Double(old.initialOpacity)*(1-$0) }
                 queue(newGroup,"opacity") { $0 }
@@ -389,8 +465,13 @@ struct ShelfCategoryDensitySnapshot {
                     fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
                     plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
                     fromTileFrame:old.tileFrame,toTileFrame:new.tileFrame,fromArtworkRect:old.artworkRect,toArtworkRect:new.artworkRect,
-                    fromCaptionRect:old.captionRect,toCaptionRect:new.captionRect,initialOpacity:1,initialScale:1,
+                    fromCaptionRect:old.captionRect,toCaptionRect:new.captionRect,
+                    fromBadgeText:old.badgeText,toBadgeText:new.badgeText,
+                    fromBadgeRect:old.badgeRect,toBadgeRect:new.badgeRect,
+                    fromBadgeImage:old.badgeImage,toBadgeImage:new.badgeImage,
+                    initialOpacity:1,initialScale:1,
                     artworkMask:nil,oldPreviewLayer:nil,newPreviewLayer:newPreview,oldCaptionLayer:nil,newCaptionLayer:newCaption,
+                    oldBadgeLayer:oldBadgeLayer,newBadgeLayer:newBadgeLayer,
                     groupLayer:newGroup,exiting:false,directional:false))
                 continue
             }
@@ -499,15 +580,78 @@ struct ShelfCategoryDensitySnapshot {
                 oldCaptionLayer = oldCaption; activeCaption = newCaption
             }
 
+            let oldBadgeLayer: CALayer?
+            let newBadgeLayer: CALayer?
+            let sameBadgeWithoutCrossfade = !old.badgeCrossfading &&
+                old.badgeText == new.badgeText &&
+                old.badgeImage != nil && new.badgeImage != nil &&
+                old.badgeRect != nil && new.badgeRect != nil
+            if sameBadgeWithoutCrossfade, let oldRect = old.badgeRect, let newRect = new.badgeRect {
+                let badgeLayer = configuredBadgeLayer(image:new.badgeImage ?? old.badgeImage,rect:newRect)
+                queue(badgeLayer,"position") {
+                    let r = Self.lerp(oldRect,newRect,$0)
+                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
+                }
+                hostLayer.addSublayer(badgeLayer)
+                if cardGroup == nil { ownedLayers.append(badgeLayer) }
+                oldBadgeLayer = nil; newBadgeLayer = badgeLayer
+            } else if old.badgeImage != nil || new.badgeImage != nil {
+                func badgeCenter(at progress: Double, fallbackFrom: NSRect?, fallbackTo: NSRect?) -> NSPoint {
+                    if let fromR = old.badgeRect, let toR = new.badgeRect {
+                        let r = Self.lerp(fromR,toR,progress)
+                        return NSPoint(x:r.midX,y:r.midY)
+                    }
+                    let art = Self.lerp(old.artworkRect,new.artworkRect,progress)
+                    if let ref = fallbackTo {
+                        let dx = ref.midX - new.artworkRect.maxX
+                        let dy = ref.midY - new.artworkRect.minY
+                        return NSPoint(x:art.maxX+dx,y:art.minY+dy)
+                    }
+                    if let ref = fallbackFrom {
+                        let dx = ref.midX - old.artworkRect.maxX
+                        let dy = ref.midY - old.artworkRect.minY
+                        return NSPoint(x:art.maxX+dx,y:art.minY+dy)
+                    }
+                    return NSPoint(x:art.maxX,y:art.minY)
+                }
+                if let oldImg = old.badgeImage, let oldRect = old.badgeRect {
+                    let layer = configuredBadgeLayer(image:oldImg,rect:oldRect)
+                    queue(layer,"position") { NSValue(point:badgeCenter(at:$0,fallbackFrom:oldRect,fallbackTo:new.badgeRect)) }
+                    queue(layer,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.55) }
+                    hostLayer.addSublayer(layer)
+                    if cardGroup == nil { ownedLayers.append(layer) }
+                    oldBadgeLayer = layer
+                } else {
+                    oldBadgeLayer = nil
+                }
+                if let newImg = new.badgeImage, let newRect = new.badgeRect {
+                    let layer = configuredBadgeLayer(image:newImg,rect:newRect)
+                    queue(layer,"position") { NSValue(point:badgeCenter(at:$0,fallbackFrom:old.badgeRect,fallbackTo:newRect)) }
+                    queue(layer,"opacity") { ShelfFolderMorph.fade($0,from:0.20,to:1.0) }
+                    hostLayer.addSublayer(layer)
+                    if cardGroup == nil { ownedLayers.append(layer) }
+                    newBadgeLayer = layer
+                } else {
+                    newBadgeLayer = nil
+                }
+            } else {
+                oldBadgeLayer = nil; newBadgeLayer = nil
+            }
+
             activeCards.append(.init(id:new.id,size:new.size,cornerReference:new.cornerReference,
                 fromPreviewImage:old.previewImage,toPreviewImage:new.previewImage,
                 fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
                 plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
                 fromTileFrame:old.tileFrame,toTileFrame:new.tileFrame,fromArtworkRect:old.artworkRect,toArtworkRect:new.artworkRect,
                 fromCaptionRect:old.captionRect,toCaptionRect:new.captionRect,
+                fromBadgeText:old.badgeText,toBadgeText:new.badgeText,
+                fromBadgeRect:old.badgeRect,toBadgeRect:new.badgeRect,
+                fromBadgeImage:old.badgeImage,toBadgeImage:new.badgeImage,
                 initialOpacity:old.initialOpacity,initialScale:old.initialScale,
                 artworkMask:mask,oldPreviewLayer:oldPreviewLayer,newPreviewLayer:newPreviewLayer,
-                oldCaptionLayer:oldCaptionLayer,newCaptionLayer:activeCaption,groupLayer:cardGroup,exiting:false,directional:false))
+                oldCaptionLayer:oldCaptionLayer,newCaptionLayer:activeCaption,
+                oldBadgeLayer:oldBadgeLayer,newBadgeLayer:newBadgeLayer,
+                groupLayer:cardGroup,exiting:false,directional:false))
         }
 
         func makeDirectionalCard(_ card: ShelfCategoryDensitySnapshot.Card, entering: Bool, direction: CGFloat) {
@@ -530,6 +674,14 @@ struct ShelfCategoryDensitySnapshot {
             artworkContainer.addSublayer(previewLayer)
             let captionLayer = configuredCaptionLayer(image:card.captionImage,rect:card.captionRect)
             group.addSublayer(artworkContainer); group.addSublayer(captionLayer)
+            let badgeLayer: CALayer?
+            if let badgeImage = card.badgeImage, let badgeRect = card.badgeRect {
+                let layer = configuredBadgeLayer(image:badgeImage,rect:badgeRect)
+                group.addSublayer(layer)
+                badgeLayer = layer
+            } else {
+                badgeLayer = nil
+            }
 
             let startOpacity = entering ? Double(0) : Double(card.initialOpacity)
             let startScale = entering ? CGFloat(0.94) : card.initialScale
@@ -554,9 +706,14 @@ struct ShelfCategoryDensitySnapshot {
                 plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,
                 fromTileFrame:card.tileFrame,toTileFrame:card.tileFrame,fromArtworkRect:card.artworkRect,toArtworkRect:card.artworkRect,
                 fromCaptionRect:card.captionRect,toCaptionRect:card.captionRect,
+                fromBadgeText:card.badgeText,toBadgeText:card.badgeText,
+                fromBadgeRect:card.badgeRect,toBadgeRect:card.badgeRect,
+                fromBadgeImage:card.badgeImage,toBadgeImage:card.badgeImage,
                 initialOpacity:Float(startOpacity),initialScale:startScale,
                 artworkMask:mask,oldPreviewLayer:nil,newPreviewLayer:previewLayer,
-                oldCaptionLayer:nil,newCaptionLayer:captionLayer,groupLayer:group,exiting:!entering,directional:true))
+                oldCaptionLayer:nil,newCaptionLayer:captionLayer,
+                oldBadgeLayer:nil,newBadgeLayer:badgeLayer,
+                groupLayer:group,exiting:!entering,directional:true))
         }
 
         // 2. Exiting cards (moved off displayed page)

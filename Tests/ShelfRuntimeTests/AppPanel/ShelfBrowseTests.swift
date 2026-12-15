@@ -85,7 +85,7 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertTrue(hit(at:outsidePoint) === canvas,"Empty space outside the folder must close it through the canvas")
             var cancelledCloseCompleted = false
             if category {
-                canvas.animateFolderClose { cancelledCloseCompleted = true }
+                canvas.animateFolderClose(badgeText: nil) { cancelledCloseCompleted = true }
                 canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
                 let headingLayer = try XCTUnwrap(canvas.heading.layer)
                 XCTAssertNil(headingLayer.animation(forKey:"shelf-folder-opacity"),"Reprojection must clear animations even from controls mid-close")
@@ -108,7 +108,7 @@ final class ShelfBrowseTests: XCTestCase {
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
             XCTAssertNotNil(canvas.folderMorph,"Restoring a scope must recreate its closing morph")
             XCTAssertEqual(try XCTUnwrap(root.tile(at:0)).morphArtworkHidden,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            canvas.animateFolderClose {
+            canvas.animateFolderClose(badgeText: nil) {
                 canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
                 canvas.setOffset(1)
             }
@@ -509,6 +509,126 @@ final class ShelfBrowseTests: XCTestCase {
         portal.dismiss(.settings)
         XCTAssertFalse(portalCanvas.keyboardFocusVisible)
         try await portal.stop()
+    }
+
+    @MainActor func testFolderAndDensityMorphsTransitionNotificationBadgesOutsideMasks() async throws {
+        try XCTSkipIf(ShelfInteractionMotion.reduced, "Morph badge assertions require normal motion")
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        canvas.style(.init())
+
+        let context = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.systemRed.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let icon = try XCTUnwrap(context.makeImage())
+
+        let folder = ShelfTileContent(id: "category:Social", name: "Social", detail: "", folder: true,
+                                      available: true, artwork: [icon], size: .nine,
+                                      previewIDs: ["app:0"], category: true, notificationBadge: "3")
+        let apps = [ShelfTileContent(id: "app:0", name: "Messages", detail: "", folder: false,
+                                     available: true, artwork: [icon], notificationBadge: "3")]
+        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+        canvas.project(apps, scope: folder.id, title: folder.name, searching: false, selection: nil)
+        canvas.animateScopeChange()
+
+        let openingMorph = try XCTUnwrap(canvas.folderMorph)
+        XCTAssertTrue(openingMorph.sourceBadgeLayer.superlayer === openingMorph.overlay.layer)
+        XCTAssertFalse(openingMorph.sourceBadgeLayer.superlayer === openingMorph.artwork)
+        XCTAssertNotNil(openingMorph.sourceBadgeLayer.contents)
+        let openingBadgeWidth = openingMorph.sourceBadgeLayer.bounds.width
+        XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-opacity"))
+        XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-transform"))
+        XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-position"))
+
+        try await Task.sleep(for: .milliseconds(420))
+        canvas.animateFolderClose(badgeText: "88") {
+            canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        }
+        let closingMorph = try XCTUnwrap(canvas.folderMorph)
+        XCTAssertTrue(closingMorph.sourceBadgeLayer.superlayer === closingMorph.overlay.layer)
+        XCTAssertNotNil(closingMorph.sourceBadgeLayer.contents)
+        XCTAssertGreaterThan(closingMorph.sourceBadgeLayer.bounds.width, openingBadgeWidth)
+        XCTAssertNotNil(closingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-opacity"))
+        try await Task.sleep(for: .milliseconds(360))
+
+        // Closing a folder whose unread count cleared to nil removes the closing corner badge.
+        _ = canvas.folderAnchor(folder.id)
+        canvas.project(apps, scope: folder.id, title: folder.name, searching: false, selection: nil)
+        canvas.animateScopeChange()
+        try await Task.sleep(for: .milliseconds(420))
+        canvas.animateFolderClose(badgeText: nil) {
+            canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        }
+        let clearedMorph = try XCTUnwrap(canvas.folderMorph)
+        XCTAssertNil(clearedMorph.sourceBadgeLayer.superlayer)
+        XCTAssertNil(clearedMorph.sourceBadgeLayer.contents)
+        try await Task.sleep(for: .milliseconds(360))
+
+        // Density morph (9 <-> 18) must include badge layers outside artworkContainer masks and preserve them across interruptions.
+        canvas.setEditingApps(false)
+        let wideFolder = ShelfTileContent(id: "category:Social", name: "Social", detail: "", folder: true,
+                                          available: true, artwork: [icon], size: .eighteen,
+                                          previewIDs: ["app:0"], category: true, notificationBadge: "7")
+        canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        let before = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertEqual(before.cards.first?.badgeText, "3")
+        let beforeBadgeRect = try XCTUnwrap(before.cards.first?.badgeRect)
+        let expectedBadgeHeight = beforeBadgeRect.height + 2 * NotificationBadgeStyle.snapshotShadowPad
+
+        canvas.project([wideFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.animateCategoryDensityTransition(from: before)
+        let crossfadeMorph = try XCTUnwrap(canvas.categoryDensityMorph)
+        let crossfadeBadgeLayers = crossfadeMorph.overlay.layer?.sublayers?.filter {
+            $0.mask == nil &&
+            abs($0.bounds.height - expectedBadgeHeight) < 1 &&
+            $0.animation(forKey: "shelf-density-opacity") != nil &&
+            $0.animation(forKey: "shelf-density-position") != nil
+        } ?? []
+        XCTAssertEqual(crossfadeBadgeLayers.count, 2, "Changing badge count should crossfade old and new unmasked badge layers")
+
+        let interrupted = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertNotNil(interrupted.cards.first?.badgeText)
+        XCTAssertNotNil(interrupted.cards.first?.badgeImage)
+        canvas.cancelCategoryDensityMotion()
+
+        // Same-badge density morph should glide a single unmasked badge layer smoothly.
+        let nineFolderWith7 = ShelfTileContent(id: "category:Social", name: "Social", detail: "", folder: true,
+                                               available: true, artwork: [icon], size: .nine,
+                                               previewIDs: ["app:0"], category: true, notificationBadge: "7")
+        let wideSnapshot = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertEqual(wideSnapshot.cards.first?.badgeText, "7")
+        canvas.project([nineFolderWith7], scope: nil, title: "", searching: false, selection: nil)
+        canvas.animateCategoryDensityTransition(from: wideSnapshot)
+        let glideMorph = try XCTUnwrap(canvas.categoryDensityMorph)
+        let glideBadgeLayers = glideMorph.overlay.layer?.sublayers?.filter {
+            $0.mask == nil &&
+            abs($0.bounds.height - expectedBadgeHeight) < 1 &&
+            $0.animation(forKey: "shelf-density-position") != nil &&
+            $0.animation(forKey: "shelf-density-opacity") == nil
+        } ?? []
+        XCTAssertEqual(glideBadgeLayers.count, 1, "Same-badge density morph must glide a single badge layer outside artwork masks")
+        canvas.cancelCategoryDensityMotion()
+
+        // Interrupting a disappearing-badge transition after the old badge fades out keeps badge state nil.
+        let unbadgedWide = ShelfTileContent(id: "category:Social", name: "Social", detail: "", folder: true,
+                                            available: true, artwork: [icon], size: .eighteen,
+                                            previewIDs: ["app:0"], category: true, notificationBadge: nil)
+        let fadeOutStart = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        canvas.project([unbadgedWide], scope: nil, title: "", searching: false, selection: nil)
+        canvas.animateCategoryDensityTransition(from: fadeOutStart)
+        try await Task.sleep(for: .milliseconds(210))
+        let lateInterrupted = try XCTUnwrap(canvas.captureCategoryDensitySnapshot())
+        XCTAssertNil(lateInterrupted.cards.first?.badgeImage)
+        XCTAssertNil(lateInterrupted.cards.first?.badgeText)
+        canvas.cancelCategoryDensityMotion()
     }
 
 }

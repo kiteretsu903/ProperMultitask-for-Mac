@@ -15,11 +15,19 @@ import TaskbarCore
     override var canBecomeKey: Bool { allowKeyFocus }
     override var canBecomeMain: Bool { false }
 
+    override func sendEvent(_ event: NSEvent) {
+        if !allowKeyFocus && (event.type == .keyDown || event.type == .keyUp) {
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard allowKeyFocus else { return false }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == [.command] {
@@ -81,9 +89,12 @@ import TaskbarCore
     private var chrome: StickiesChrome?
     private var sceneModel: StickiesSceneModel?
     private(set) var floatingWindows: [UUID: StickyFloatingWindowController] = [:]
+    private var retiringFloatingWindows: [UUID: StickyFloatingWindowController] = [:]
     private var enabled = true
     private var generation = UUID()
     private var presentationGeneration: UInt64 = 0
+    private var presentationCompletionWork: DispatchWorkItem?
+    private var isAnimatingOut = false
     private var targetPanelFrame: NSRect?
     private var currentStyle = TaskbarStyle()
     private var currentCardSize: StickyCardSize = .standard
@@ -141,10 +152,13 @@ import TaskbarCore
         MainActor.assumeIsolated {
             hoverSchedule?.cancel()
             hoverDismissWork?.cancel()
+            presentationCompletionWork?.cancel()
             focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
             workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
-            floatingWindows.values.forEach { $0.close() }
+            floatingWindows.values.forEach { $0.close(animated: false) }
             floatingWindows.removeAll()
+            retiringFloatingWindows.values.forEach { $0.close(animated: false) }
+            retiringFloatingWindows.removeAll()
             panel?.orderOut(nil)
             panel = nil
             chrome = nil
@@ -199,7 +213,7 @@ import TaskbarCore
         sceneModel?.setNotes(document.notes)
         sceneModel?.loadError = loadError
         sceneModel?.saveError = saveError
-        syncFloatingWindows()
+        syncFloatingWindows(animated: false)
         if isVisible {
             repositionPanel()
         }
@@ -212,6 +226,8 @@ import TaskbarCore
             flushPendingFloatingFrames()
             flushDebouncedSaveAsync()
             hide(animated: false)
+            retiringFloatingWindows.values.forEach { $0.close(animated: false) }
+            retiringFloatingWindows.removeAll()
             releasePanel()
         }
         applyStyle(style, cardSize: cardSize, customCardHeight: customCardHeight)
@@ -219,6 +235,9 @@ import TaskbarCore
 
     private func releasePanel() {
         generation = UUID()
+        presentationCompletionWork?.cancel()
+        presentationCompletionWork = nil
+        isAnimatingOut = false
         pendingKeyFocusToken = nil
         targetPanelFrame = nil
         panel?.orderOut(nil)
@@ -332,12 +351,29 @@ import TaskbarCore
         let destinationID = Self.screenDisplayID(screen)
         let previousDisplayID = displayID
         let wasVisible = isVisible
+        let wasAnimatingOut = isAnimatingOut
+        let interruptedPose = wasAnimatingOut ? chrome?.presentationMotionState : nil
+        presentationCompletionWork?.cancel()
+        presentationCompletionWork = nil
+        isAnimatingOut = false
         anchorRect = anchor
         currentScreen = screen
         currentStyle = style
         currentCardSize = cardSize
         currentCustomCardHeight = customCardHeight
         stopHoverDismiss()
+
+        if wasAnimatingOut {
+            clearUndoState()
+            sceneModel?.requestFocus(noteID: nil)
+            sceneModel?.isSearchActive = false
+            sceneModel?.searchQuery = ""
+            sceneModel?.activeSearchEditNoteID = nil
+            chrome?.resetTransientPresentationState()
+            if let panel, panel.firstResponder != nil {
+                panel.makeFirstResponder(nil)
+            }
+        }
 
         if createNew && loadError == nil {
             appendNewNoteInMemory()
@@ -418,7 +454,8 @@ import TaskbarCore
         p.allowKeyFocus = (targetMode == .locked)
         p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance
-        let plateRect = targetFrame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
+        p.alphaValue = 1
+        let plateRect = Self.plateRect(forWindowFrame: targetFrame)
         p.ignoresMouseEvents = !plateRect.contains(NSEvent.mouseLocation)
 
         let token = UUID()
@@ -435,7 +472,7 @@ import TaskbarCore
         }
 
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || alreadyOnDisplay {
-            p.alphaValue = 1
+            contentChrome.setPresentationPose(opacity: 1, translationY: 0)
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
@@ -448,9 +485,9 @@ import TaskbarCore
             return
         }
 
-        if !p.isVisible || p.alphaValue <= 0.02 {
-            p.alphaValue = 0
-        }
+        let startOpacity: Float = interruptedPose?.opacity ?? 0
+        let startY: CGFloat = interruptedPose?.translationY ?? -10
+        contentChrome.setPresentationPose(opacity: startOpacity, translationY: startY)
         if targetMode == .locked {
             NSApp.activate(ignoringOtherApps: true)
             p.orderFrontRegardless()
@@ -461,18 +498,24 @@ import TaskbarCore
             p.orderFrontRegardless()
         }
 
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            p.animator().alphaValue = 1
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.generation == token, let panel = self.panel else { return }
-                self.finishLockedPresentationFocus(in: panel, token: token,
-                                                   fallbackNoteID: openingFocusID,
-                                                   openingFocusRevision: openingFocusRevision)
-            }
-        })
+        let openDuration: TimeInterval = 0.20
+        contentChrome.animatePresentation(
+            fromOpacity: startOpacity,
+            toOpacity: 1,
+            fromY: startY,
+            toY: 0,
+            duration: openDuration,
+            timing: CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
+        )
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == token, let panel = self.panel else { return }
+            self.presentationCompletionWork = nil
+            self.finishLockedPresentationFocus(in: panel, token: token,
+                                               fallbackNoteID: openingFocusID,
+                                               openingFocusRevision: openingFocusRevision)
+        }
+        presentationCompletionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + openDuration, execute: work)
         onPresentationChanged?()
     }
 
@@ -511,44 +554,76 @@ import TaskbarCore
         cancelHoverSchedule()
         stopHoverDismiss()
         guard isVisible || panel?.isVisible == true else { return }
+        if isAnimatingOut && animated && panel?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            return
+        }
         flushDebouncedSaveAsync()
-        clearUndoState()
+        presentationCompletionWork?.cancel()
+        presentationCompletionWork = nil
         mode = .hidden
         displayID = nil
         pendingKeyFocusToken = nil
         targetPanelFrame = nil
+
+        let hideToken = UUID()
+        generation = hideToken
+        guard let panel else {
+            finalizeHiddenState(orderOut: false)
+            onPresentationChanged?()
+            return
+        }
+
+        panel.allowKeyFocus = false
+        panel.ignoresMouseEvents = true
+
+        if !animated || !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            finalizeHiddenState(orderOut: true)
+            onPresentationChanged?()
+            return
+        }
+
+        let startPose = chrome?.presentationMotionState ?? (opacity: Float(1), translationY: CGFloat(0))
+        isAnimatingOut = true
+        let closeDuration: TimeInterval = 0.16
+        chrome?.animatePresentation(
+            fromOpacity: startPose.opacity,
+            toOpacity: 0,
+            fromY: startPose.translationY,
+            toY: -8,
+            duration: closeDuration,
+            timing: CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+        )
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.mode == .hidden, self.generation == hideToken else { return }
+            self.finalizeHiddenState(orderOut: true)
+        }
+        presentationCompletionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + closeDuration, execute: work)
+        onPresentationChanged?()
+    }
+
+    private func finalizeHiddenState(orderOut: Bool) {
+        presentationCompletionWork?.cancel()
+        presentationCompletionWork = nil
+        isAnimatingOut = false
+        clearUndoState()
         sceneModel?.isLockedOpen = false
         sceneModel?.requestFocus(noteID: nil)
         sceneModel?.isSearchActive = false
         sceneModel?.searchQuery = ""
         sceneModel?.activeSearchEditNoteID = nil
         chrome?.resetTransientPresentationState()
-
-        let hideToken = UUID()
-        generation = hideToken
         if let panel {
             panel.allowKeyFocus = false
             panel.ignoresMouseEvents = true
             if panel.firstResponder != nil {
                 panel.makeFirstResponder(nil)
             }
-            if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                panel.alphaValue = 0
+            if orderOut {
                 panel.orderOut(nil)
-            } else {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.14
-                    context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-                    panel.animator().alphaValue = 0
-                }, completionHandler: { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.mode == .hidden, self.generation == hideToken else { return }
-                        self.panel?.orderOut(nil)
-                    }
-                })
             }
         }
-        onPresentationChanged?()
+        chrome?.setPresentationPose(opacity: 1, translationY: 0)
     }
 
     func hide(on display: UInt32) {
@@ -556,8 +631,7 @@ import TaskbarCore
             hide(animated: false)
         } else if let panel, Self.screenDisplayID(panel.screen) == display {
             generation = UUID()
-            panel.alphaValue = 0
-            panel.orderOut(nil)
+            finalizeHiddenState(orderOut: true)
         }
     }
 
@@ -606,7 +680,18 @@ import TaskbarCore
     }
 
     private var visibleFrame: NSRect? {
-        presentationFrame?.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
+        presentationFrame.map(Self.plateRect(forWindowFrame:))
+    }
+
+    private static func plateRect(forWindowFrame frame: NSRect) -> NSRect {
+        let inset = PreviewChrome.shadowInset
+        let slack = StickiesChrome.motionBottomSlack
+        return NSRect(
+            x: frame.minX + inset,
+            y: frame.minY + inset + slack,
+            width: max(0, frame.width - inset * 2),
+            height: max(0, frame.height - inset * 2 - slack)
+        )
     }
 
     func containsPoint(_ point: NSPoint) -> Bool {
@@ -810,12 +895,26 @@ import TaskbarCore
                                                            on: NSScreen.screens)
     }
 
-    private func syncFloatingWindows(focusNoteID: UUID? = nil) {
+    private func closeFloatingController(_ controller: StickyFloatingWindowController, animated: Bool) {
+        guard animated else {
+            controller.close(animated: false)
+            return
+        }
+        let token = UUID()
+        retiringFloatingWindows[token] = controller
+        controller.close(animated: true) { [weak self] in
+            self?.retiringFloatingWindows.removeValue(forKey: token)
+        }
+    }
+
+    private func syncFloatingWindows(focusNoteID: UUID? = nil, animated: Bool = true) {
         let targetNotes = enabled ? document.notes.filter { $0.floatingFrame != nil } : []
         let targetIDs = Set(targetNotes.map(\.id))
 
         for id in Array(floatingWindows.keys) where !targetIDs.contains(id) {
-            floatingWindows.removeValue(forKey: id)?.close()
+            if let removed = floatingWindows.removeValue(forKey: id) {
+                closeFloatingController(removed, animated: animated && enabled)
+            }
         }
 
         for note in targetNotes {
@@ -824,7 +923,7 @@ import TaskbarCore
                 existing.update(note: note, style: currentStyle, cardSize: currentCardSize)
                 if focusNoteID == note.id {
                     existing.model.focusToken = UUID()
-                    existing.show(makeKey: true)
+                    existing.show(makeKey: true, animated: animated)
                 }
             } else {
                 let focusToken = (focusNoteID == note.id) ? UUID() : nil
@@ -863,14 +962,16 @@ import TaskbarCore
                     }
                 }
                 floatingWindows[noteID] = controller
-                controller.show(makeKey: focusNoteID == noteID)
+                controller.show(makeKey: focusNoteID == noteID, animated: animated)
             }
         }
     }
 
     private func syncFloatingWindow(for note: StickyNote) {
         guard enabled, note.floatingFrame != nil else {
-            floatingWindows.removeValue(forKey: note.id)?.close()
+            if let removed = floatingWindows.removeValue(forKey: note.id) {
+                closeFloatingController(removed, animated: enabled)
+            }
             return
         }
         if let existing = floatingWindows[note.id] {
@@ -1308,7 +1409,14 @@ import TaskbarCore
                            screen.visibleFrame.maxY - plateFrame.size.height - StickyStripLayout.screenMargin)
             plateFrame.origin.y = min(plateFrame.origin.y, maxY).rounded()
         }
-        let windowFrame = plateFrame.insetBy(dx: -PreviewChrome.shadowInset, dy: -PreviewChrome.shadowInset)
+        let inset = PreviewChrome.shadowInset
+        let slack = StickiesChrome.motionBottomSlack
+        let windowFrame = NSRect(
+            x: plateFrame.minX - inset,
+            y: plateFrame.minY - inset - slack,
+            width: plateFrame.width + inset * 2,
+            height: plateFrame.height + inset * 2 + slack
+        )
         return (windowFrame, computed.layout)
     }
 

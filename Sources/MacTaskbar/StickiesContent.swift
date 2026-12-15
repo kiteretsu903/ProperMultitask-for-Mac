@@ -1520,13 +1520,21 @@ private struct StickyGridLayout: Layout {
 
 /// Host SwiftUI strip inside an AppKit container for WindowServer hit testing.
 @MainActor final class StickiesChrome: NSView {
+    static let motionBottomSlack: CGFloat = 10
+
     let model: StickiesSceneModel
     private let host: NSHostingView<StickiesStripView>
 
     var viewportScreenRect: CGRect? {
         guard let window, window.isVisible else { return nil }
         let inset = PreviewChrome.shadowInset
-        return window.convertToScreen(convert(bounds.insetBy(dx: inset, dy: inset), to: nil))
+        let rect = NSRect(
+            x: inset,
+            y: inset + Self.motionBottomSlack,
+            width: max(0, bounds.width - inset * 2),
+            height: max(0, bounds.height - inset * 2 - Self.motionBottomSlack)
+        )
+        return window.convertToScreen(convert(rect, to: nil))
     }
 
     init(frame: CGRect, model: StickiesSceneModel) {
@@ -1535,14 +1543,84 @@ private struct StickyGridLayout: Layout {
         host.sizingOptions = []
         super.init(frame: frame)
         setAccessibilityElement(false)
+        wantsLayer = true
         clipsToBounds = false
+        host.wantsLayer = true
         host.clipsToBounds = false
-        host.frame = bounds
-        host.autoresizingMask = [.width, .height]
+        host.autoresizingMask = []
+        layoutHost()
         addSubview(host)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        layoutHost()
+    }
+
+    private func layoutHost() {
+        let targetFrame = NSRect(
+            x: 0,
+            y: Self.motionBottomSlack,
+            width: bounds.width,
+            height: max(0, bounds.height - Self.motionBottomSlack)
+        )
+        if host.frame != targetFrame {
+            host.frame = targetFrame
+        }
+    }
+
+    var presentationMotionState: (opacity: Float, translationY: CGFloat) {
+        guard let layer = host.layer else { return (1, 0) }
+        let source = layer.presentation() ?? layer
+        return (source.opacity, source.transform.m42)
+    }
+
+    func setPresentationPose(opacity: Float, translationY: CGFloat) {
+        guard let layer = host.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "stickies-opacity")
+        layer.removeAnimation(forKey: "stickies-translation-y")
+        layer.opacity = opacity
+        layer.transform = CATransform3DMakeTranslation(0, translationY, 0)
+        CATransaction.commit()
+    }
+
+    func animatePresentation(fromOpacity: Float, toOpacity: Float, fromY: CGFloat, toY: CGFloat,
+                             duration: TimeInterval, timing: CAMediaTimingFunction) {
+        guard let layer = host.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "stickies-opacity")
+        layer.removeAnimation(forKey: "stickies-translation-y")
+        layer.opacity = toOpacity
+        layer.transform = CATransform3DMakeTranslation(0, toY, 0)
+        CATransaction.commit()
+
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = fromOpacity
+        opacityAnim.toValue = toOpacity
+        opacityAnim.duration = duration
+        opacityAnim.timingFunction = timing
+        opacityAnim.fillMode = .both
+        opacityAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(opacityAnim)
+        layer.add(opacityAnim, forKey: "stickies-opacity")
+
+        if abs(fromY - toY) > 0.01 {
+            let moveAnim = CABasicAnimation(keyPath: "transform.translation.y")
+            moveAnim.fromValue = fromY
+            moveAnim.toValue = toY
+            moveAnim.duration = duration
+            moveAnim.timingFunction = timing
+            moveAnim.fillMode = .both
+            moveAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(moveAnim)
+            layer.add(moveAnim, forKey: "stickies-translation-y")
+        }
+    }
 
     func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize,
                     cardBodyHeight: CGFloat, columns: Int,

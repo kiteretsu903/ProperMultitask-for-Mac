@@ -136,7 +136,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                 let fontSize: CGFloat = 10
                 ZStack {
                     Capsule()
-                        .fill(NotificationBadgeStyle.fill(dark: dark))
+                        .fill(NotificationBadgeStyle.actionFill(dark: dark))
                         .shadow(color: NotificationBadgeStyle.cornerShadowColor, radius: NotificationBadgeStyle.cornerShadowRadius, y: NotificationBadgeStyle.cornerShadowY)
                     Text(badgeText)
                         .font(.system(size: fontSize, weight: .medium))

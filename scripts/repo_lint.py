@@ -55,6 +55,10 @@ SHELF_MOTION_RATE_OWNERS = {
     "Sources/MacTaskbar/ShelfLaunchDeparture.swift",
     "Sources/MacTaskbar/ShelfReveal.swift",
     "Sources/MacTaskbar/ShelfGlassMotionPlate.swift",
+    "Sources/MacTaskbar/StickiesContent.swift",
+    "Sources/MacTaskbar/StickiesController.swift",
+    "Sources/MacTaskbar/StickyFloatingWindow.swift",
+    "Sources/MacTaskbar/ShelfAlertPopover.swift",
 }
 
 BANNED_GHOST_SYMBOLS = ("NSCollectionView",)
@@ -245,6 +249,10 @@ def check_animation_and_appkit(root: Path, errors: list[str]) -> None:
             if rel in SHELF_MOTION_RATE_OWNERS and re.search(r'\bCA(?:Basic|Spring|Keyframe)Animation\(', code_part):
                 if "ShelfMotionRate" not in "\n".join(lines) and not _has_allow_comment(line, "shelf-motion-rate"):
                     errors.append(f"[shelf-motion-rate] CAAnimation in {rel}:{lineno} must configure cadence via ShelfMotionRate.")
+
+            if re.search(r'\bNSAnimationContext\b|\.animator\(\)', code_part):
+                if not _has_allow_comment(line, "no-appkit-animator"):
+                    errors.append(f"[no-appkit-animator] AppKit animator/NSAnimationContext in {rel}:{lineno}; use owned Core Animation tracks configured via ShelfMotionRate instead.")
 
 
 def check_scripts_sdk_options(root: Path, errors: list[str]) -> None:

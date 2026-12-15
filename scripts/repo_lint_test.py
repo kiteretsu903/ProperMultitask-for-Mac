@@ -90,16 +90,19 @@ class RepoLintTests(unittest.TestCase):
         self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush()\n")
         self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = []\n")
         self.write("Sources/MacTaskbar/ShelfPagePlayback.swift", "let anim = CABasicAnimation()\n")
+        self.write("Sources/MacTaskbar/PanelAnim.swift", "NSAnimationContext.runAnimationGroup { _ in p.animator().alphaValue = 0 }\n")
         res = repo_lint.lint(self.root)
         joined = "\n".join(res["errors"])
         self.assertIn("[no-catransaction-flush]", joined)
         self.assertIn("[no-live-blur-filter]", joined)
         self.assertIn("[shelf-motion-rate]", joined)
+        self.assertIn("[no-appkit-animator]", joined)
 
-        # Inline allow comments with reason pass for flush and blur.
+        # Inline allow comments with reason pass for flush, blur, and animator.
         self.write("Sources/MacTaskbar/PreviewExtra.swift", "CATransaction.flush() // repo-lint: allow no-catransaction-flush: verified fence\n")
         self.write("Sources/MacTaskbar/ShelfCustom.swift", "layer.backgroundFilters = [] // repo-lint: allow no-live-blur-filter: bounded backdrop\n")
         self.write("Sources/MacTaskbar/ShelfPagePlayback.swift", "let anim = CABasicAnimation(); ShelfMotionRate.configure(anim)\n")
+        self.write("Sources/MacTaskbar/PanelAnim.swift", "")
         res2 = repo_lint.lint(self.root)
         self.assertTrue(res2["ok"], res2["errors"])
 
