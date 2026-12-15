@@ -717,7 +717,6 @@ import TaskbarCore
     }
     func scheduleRefresh(_ event: InventoryEvent = .init(.manual)) {
         guard !inventoryStopped else { return }
-        workArea.cancel()
         let now = ProcessInfo.processInfo.systemUptime
         refreshSchedule.enqueue(event,now: now,immediate: inventoryRefreshDelay == 0)
         RefreshDiagnostics.shared.record("event.\(event.kind.rawValue)",fields: ["pid":event.pid ?? 0])
