@@ -202,4 +202,67 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertFalse(mergedGeometry.tightSingletonIcon)
     }
 
+    @MainActor func testNotificationBadgeAppearsOnlyOnLeftmostWindowPerApp() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.badge-dedup-test." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
+        defer {
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
+            controller.widthUpdate?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: 1]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.groupItemsByApp = true
+        controller.settings.mergeMode = .never
+        controller.settings.itemWidthMode = .adaptive
+        controller.settings.taskbarNotificationBadges = true
+        controller.badgeReader.badges = ["test.mail": "6841"]
+        controller.windows = [
+            TrackedWindow(identity: .init(pid: 201, launched: 1, windowID: 1), appName: "Mail", bundleID: "test.mail",
+                          title: "Inbox", frame: display.geometry.frame.insetBy(dx: 100, dy: 100), spaces: [1],
+                          minimized: false, appHidden: false, focused: true),
+            TrackedWindow(identity: .init(pid: 201, launched: 1, windowID: 2), appName: "Mail", bundleID: "test.mail",
+                          title: "Inbox", frame: display.geometry.frame.insetBy(dx: 120, dy: 120), spaces: [1],
+                          minimized: false, appHidden: false, focused: false),
+            TrackedWindow(identity: .init(pid: 201, launched: 1, windowID: 3), appName: "Mail", bundleID: "test.mail",
+                          title: "Inbox", frame: display.geometry.frame.insetBy(dx: 140, dy: 140), spaces: [1],
+                          minimized: false, appHidden: false, focused: false),
+        ]
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.count, 3)
+        XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
+        XCTAssertNil(panel.buttons[1].notificationBadge)
+        XCTAssertNil(panel.buttons[2].notificationBadge)
+        XCTAssertGreaterThan(panel.buttons[0].frame.width, panel.buttons[1].frame.width)
+        XCTAssertEqual(panel.buttons[1].frame.width, panel.buttons[2].frame.width, accuracy: 0.5)
+
+        // Closing the first window promotes the badge onto the new leftmost button.
+        controller.windows.removeFirst()
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.count, 2)
+        XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
+        XCTAssertNil(panel.buttons[1].notificationBadge)
+        XCTAssertGreaterThan(panel.buttons[0].frame.width, panel.buttons[1].frame.width)
+
+        // Merging retains the badge on the single grouped button.
+        controller.settings.mergeMode = .always
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.count, 1)
+        XCTAssertEqual(panel.buttons[0].count, 2)
+        XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
+    }
+
 }

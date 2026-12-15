@@ -69,12 +69,13 @@ extension TaskbarController {
         guard configuration.mode == .adaptive else { return (nil,groups) }
         let now = ProcessInfo.processInfo.systemUptime
         var widths: [String:CGFloat] = [:]
+        var badgedApps: Set<String> = []
         for window in current {
             let override = configuration.overrides[window.bundleID]
             let title = override == .iconOnly ? "" : (window.title.isEmpty ? window.appName : window.title)
             let base = itemWidths.width(identity:window.token,title:title,
                 measured:TaskButton.naturalCapsuleWidth(title,style:settings.style),stable:configuration.stable,now:now)
-            if let badge = activeBadges[window.bundleID], !badge.isEmpty {
+            if let badge = activeBadges[window.bundleID], !badge.isEmpty, badgedApps.insert(window.bundleID).inserted {
                 let badgeDelta = TaskbarControlGeometry.notificationWidth(badge)+8
                 widths[window.token] = title.isEmpty
                     ? max(base,TaskButton.naturalCapsuleWidth("",notificationBadge:badge,style:settings.style))

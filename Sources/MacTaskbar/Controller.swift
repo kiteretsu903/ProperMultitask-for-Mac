@@ -1332,6 +1332,7 @@ import TaskbarCore
         }
         var sawPinned = false
         var placedDivider = false
+        var badgedApps: Set<String> = []
         for (i,item) in layout.items.enumerated() {
             let isPinned = pinnedSet.contains(item.app)
             if !isPinned && sawPinned && !placedDivider {
@@ -1348,7 +1349,8 @@ import TaskbarCore
             if item.windows.isEmpty {
                 let bundleID = item.app
                 let otherDesktopMembers = windows.filter { $0.bundleID == bundleID }
-                let badge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
+                let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
+                let badge = (rawBadge?.isEmpty == false && badgedApps.insert(bundleID).inserted) ? rawBadge : nil
                 let key = "pinned-\(bundleID)"
                 let b = reusable[key] ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
@@ -1418,7 +1420,8 @@ import TaskbarCore
             let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
             b.icon = appIcons[TaskbarAppIdentity(window.identity)] ?? (isPinned ? pinnedIcon(for: window.bundleID) : nil)
             b.text = iconOnly ? "" : (merged ? window.appName : (window.title.isEmpty ? window.appName : window.title)); b.count = members.count
-            b.notificationBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
+            let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
+            b.notificationBadge = (rawBadge?.isEmpty == false && badgedApps.insert(window.bundleID).inserted) ? rawBadge : nil
             b.isMergedApp = merged
             b.compactContent = iconOnly
             b.roundedSquare = iconOnly && b.count <= 1 && (b.notificationBadge?.isEmpty ?? true)

@@ -6,7 +6,7 @@ import ApplicationServices
     private var inFlight = false
     private var pendingRefresh = false
     private var completions: [() -> Void] = []
-    private(set) var badges: [String:String] = [:]
+    var badges: [String:String] = [:]
     var changed: (() -> Void)?
 
     func clear() {
