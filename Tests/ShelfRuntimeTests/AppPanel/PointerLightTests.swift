@@ -3,6 +3,13 @@ import XCTest
 import TaskbarCore
 @testable import MacTaskbar
 
+@MainActor private final class PointerPanel: NSPanel {
+    var mockedMouse: NSPoint?
+    override var mouseLocationOutsideOfEventStream: NSPoint {
+        mockedMouse ?? super.mouseLocationOutsideOfEventStream
+    }
+}
+
 @MainActor final class PointerLightTests: XCTestCase {
     func testPointerLightTracksTilesGapsEditingAndToggle() throws {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
@@ -217,7 +224,7 @@ import TaskbarCore
     func testBakeInnerRimStaysInsideOutlinesAndTopDown() throws {
         let upper = CGPath(rect: CGRect(x: 10, y: 10, width: 20, height: 10), transform: nil)
         let lower = CGPath(rect: CGRect(x: 10, y: 40, width: 4, height: 4), transform: nil)
-        let baked = try XCTUnwrap(PointerLight.bakeInnerRim(outlines: [upper, lower], lineWidth: 1.0, scale: 2.0, alpha: 0.62))
+        let baked = try XCTUnwrap(PointerLight.bakeInnerRim(outlines: [upper, lower], scale: 2.0, style: .crisp(lineWidth: 1.0, alpha: 0.62)))
         XCTAssertEqual(baked.origin, CGPoint(x: 10, y: 10))
         XCTAssertEqual(baked.size, CGSize(width: 20, height: 34))
         XCTAssertEqual(baked.image.width, 40)
@@ -243,33 +250,7 @@ import TaskbarCore
         XCTAssertEqual(pixel(30, 66).a, 0)
     }
 
-    func testLargeFolderSpotlightStaysLocalizedComparedToCardSize() throws {
-        let light = PointerLightView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
-        func activeGlowDiameter() throws -> CGFloat {
-            let slots = try XCTUnwrap(light.layer?.sublayers?.prefix(2))
-            let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
-            return try XCTUnwrap(active.sublayers?.first?.bounds.width)
-        }
-
-        let icon = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 70, height: 70), cornerWidth: 16, cornerHeight: 16, transform: nil)
-        light.present(pointer: CGPoint(x: 55, y: 55), surface: ("icon", icon, nil), edges: nil, edgeRadius: 100)
-        let iconDiameter = try activeGlowDiameter()
-
-        let squareFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 180, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
-        light.present(pointer: CGPoint(x: 110, y: 110), surface: ("folder-9", squareFolder, nil), edges: nil, edgeRadius: 120)
-        let squareDiameter = try activeGlowDiameter()
-
-        let wideFolder = CGPath(roundedRect: CGRect(x: 20, y: 20, width: 400, height: 180), cornerWidth: 24, cornerHeight: 24, transform: nil)
-        light.present(pointer: CGPoint(x: 220, y: 110), surface: ("folder-18", wideFolder, nil), edges: nil, edgeRadius: 120)
-        let wideDiameter = try activeGlowDiameter()
-
-        XCTAssertGreaterThan(iconDiameter, 70)
-        XCTAssertLessThan(iconDiameter, squareDiameter)
-        XCTAssertLessThan(squareDiameter, 180)
-        XCTAssertEqual(wideDiameter, squareDiameter, accuracy: 0.01)
-    }
-
-    func testLargeFolderUsesConstantSubIconSizedSpotlightAcrossIconsAndGaps() throws {
+    func testLargeFolderSplitsSubIconSpotlightFromWideAmbientWash() throws {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             throw XCTSkip("Pointer light is disabled when Reduce Transparency is active")
         }
@@ -285,48 +266,228 @@ import TaskbarCore
 
         let nineFolder = ShelfTileContent(
             id: "folder:nine", name: "Nine", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 3),
+            size: .nine, previewIDs: ["app:a", "app:b", "app:c"]
+        )
+        let wideFolder = ShelfTileContent(
+            id: "folder:eighteen", name: "Eighteen", detail: "", folder: true, available: true,
             artwork: [ShelfTileContent.placeholder, ShelfTileContent.placeholder],
-            size: .nine, previewIDs: ["app:a", "app:b"]
+            size: .eighteen, previewIDs: ["app:w0", "app:w1"], category: true
         )
         let smallFolder = ShelfTileContent(
             id: "folder:small", name: "Small", detail: "", folder: true, available: true,
             artwork: [ShelfTileContent.placeholder],
             size: .small, previewIDs: ["app:c"]
         )
-        canvas.style(.init())
-        canvas.project([nineFolder, smallFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.style(.init(), appearance: .dark)
+        canvas.project([nineFolder, wideFolder, smallFolder], scope: nil, title: "", searching: false, selection: nil)
         canvas.layoutSubtreeIfNeeded()
 
         let tileNine = try XCTUnwrap(canvas.content.tile(at: 0))
-        let tileSmall = try XCTUnwrap(canvas.content.tile(at: 1))
-        func activeGlowDiameter() throws -> CGFloat {
-            let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.prefix(2))
+        let tileWide = try XCTUnwrap(canvas.content.tile(at: 1))
+        let tileSmall = try XCTUnwrap(canvas.content.tile(at: 2))
+        func activeGlow() throws -> (diameter: CGFloat, centerAlpha: UInt8) {
+            let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
             let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
-            return try XCTUnwrap(active.sublayers?.first?.bounds.width)
+            let glow = try XCTUnwrap(active.sublayers?.first)
+            let rawContents = try XCTUnwrap(glow.contents)
+            XCTAssertEqual(CFGetTypeID(rawContents as CFTypeRef), CGImage.typeID)
+            let image = rawContents as! CGImage
+            let cfData = try XCTUnwrap(image.dataProvider?.data)
+            let bytes = CFDataGetBytePtr(cfData)!
+            let mid = image.width / 2
+            return (glow.bounds.width, bytes[mid * image.bytesPerRow + mid * 4 + 3])
         }
 
         let preview0 = tileNine.previewFrame(0)
         canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil))
-        XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+        XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:0")
         XCTAssertTrue(canvas.pointerLight.edgesVisible)
 
-        let diameterOnIcon = try activeGlowDiameter()
-        XCTAssertLessThan(diameterOnIcon, tileNine.visibleArtworkFrame.width * 0.6)
-        XCTAssertEqual(diameterOnIcon, 2 * 0.95 * min(preview0.width, preview0.height), accuracy: 0.5)
+        let card = tileNine.visibleArtworkFrame
+        let onIcon = try activeGlow()
+        XCTAssertLessThan(onIcon.diameter, card.width * 0.6)
 
         let preview1 = tileNine.previewFrame(1)
         let gapMidpoint = NSPoint(x: (preview0.maxX + preview1.minX) / 2, y: preview0.midY)
         canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
-        XCTAssertEqual(try activeGlowDiameter(), diameterOnIcon, accuracy: 0.01)
+        let onGap = try activeGlow()
+        XCTAssertGreaterThan(onGap.diameter, card.width)
+        XCTAssertGreaterThan(onGap.centerAlpha, 0)
+        XCTAssertLessThan(onGap.centerAlpha, onIcon.centerAlpha)
+
+        // Returning to the ambient folder card within the fade window reuses its fading slot.
+        canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview0.midX, y: preview0.midY), to: nil))
+        canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
+        let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
+        let visibleAmbientSlots = slots.filter { !$0.isHidden && ($0.sublayers?.first?.bounds.width ?? 0) == onGap.diameter }
+        XCTAssertEqual(visibleAmbientSlots.count, 1)
+
+        // Rapid traversal preview0 -> gap -> preview1 -> gap -> preview2 through ShelfCanvas
+        // recycles the oldest fading preview slot (preview0) while retaining preview1's fade.
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let preview2 = tileNine.previewFrame(2)
+            canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview1.midX, y: preview1.midY), to: nil))
+            XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:1")
+            let p1Slot = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+            let p1Frame = p1Slot.frame
+
+            canvas.updatePointerLight(at: tileNine.convert(gapMidpoint, to: nil))
+            XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
+            canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: preview2.midX, y: preview2.midY), to: nil))
+            XCTAssertEqual(canvas.pointerLight.target, "folder:nine:preview:2")
+
+            XCTAssertFalse(p1Slot.isHidden)
+            XCTAssertEqual(p1Slot.opacity, 0)
+            XCTAssertEqual(p1Slot.frame, p1Frame)
+        }
 
         let entranceSlot = tileNine.previewFrame(8)
         canvas.updatePointerLight(at: tileNine.convert(NSPoint(x: entranceSlot.midX, y: entranceSlot.midY), to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:nine")
-        XCTAssertEqual(try activeGlowDiameter(), diameterOnIcon, accuracy: 0.01)
+        let onEmpty = try activeGlow()
+        XCTAssertEqual(onEmpty.diameter, onGap.diameter, accuracy: 0.01)
+        XCTAssertEqual(onEmpty.centerAlpha, onGap.centerAlpha)
+
+        let wideCard = tileWide.visibleArtworkFrame
+        let widePreview0 = tileWide.previewFrame(0)
+        let widePreview1 = tileWide.previewFrame(1)
+        canvas.updatePointerLight(at: tileWide.convert(NSPoint(x: widePreview0.midX, y: widePreview0.midY), to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:eighteen:preview:0")
+        let onWideIcon = try activeGlow()
+        XCTAssertLessThan(onWideIcon.diameter, wideCard.width * 0.4)
+
+        let wideGap = NSPoint(x: (widePreview0.maxX + widePreview1.minX) / 2, y: widePreview0.midY)
+        canvas.updatePointerLight(at: tileWide.convert(wideGap, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:eighteen")
+        let onWideGap = try activeGlow()
+        XCTAssertGreaterThan(onWideGap.diameter, wideCard.width)
+        XCTAssertGreaterThan(onWideGap.diameter, onGap.diameter)
+        XCTAssertLessThan(onWideGap.centerAlpha, onWideIcon.centerAlpha)
 
         canvas.updatePointerLight(at: tileSmall.convert(NSPoint(x: tileSmall.visibleArtworkFrame.midX, y: tileSmall.visibleArtworkFrame.midY), to: nil))
         XCTAssertEqual(canvas.pointerLight.target, "folder:small")
+
+        // Catalogue growth from 9 to 10 items in a category turns direct preview slot 8
+        // into an entrance; a stationary pointer over slot 8 must reconcile to the folder wash.
+        let growthPanel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        growthPanel.isReleasedWhenClosed = false
+        let growthCanvas = ShelfCanvas(frame: canvas.frame)
+        growthPanel.contentView = growthCanvas
+        defer {
+            growthPanel.contentView = nil
+            growthPanel.orderOut(nil)
+        }
+
+        let nineIds = (0..<9).map { "app:n\($0)" }
+        let tenIds = (0..<10).map { "app:n\($0)" }
+        let growableBefore = ShelfTileContent(
+            id: "folder:grow", name: "Grow", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 9),
+            size: .nine, previewIDs: nineIds, category: true
+        )
+        let growableAfter = ShelfTileContent(
+            id: "folder:grow", name: "Grow", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 10),
+            size: .nine, previewIDs: tenIds, category: true
+        )
+        growthCanvas.style(.init(), appearance: .dark)
+        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.project([growableBefore], scope: nil, title: "", searching: false, selection: nil)
+        growthCanvas.layoutSubtreeIfNeeded()
+        let tileGrow = try XCTUnwrap(growthCanvas.content.tile(at: 0))
+        let slot8 = tileGrow.previewFrame(8)
+        let slot8InPanel = tileGrow.convert(NSPoint(x: slot8.midX, y: slot8.midY), to: nil)
+        growthPanel.mockedMouse = slot8InPanel
+        growthPanel.orderFront(nil)
+        growthCanvas.updatePointerLight(at: slot8InPanel)
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:grow:preview:8")
+        let growthSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
+        let removedPreviewSlot = try XCTUnwrap(growthSlots.first { !$0.isHidden && $0.opacity > 0 })
+        let removedGlowWidth = try XCTUnwrap(removedPreviewSlot.sublayers?.first?.bounds.width)
+
+        growthCanvas.project([growableAfter], scope: nil, title: "", searching: false, selection: nil)
+        growthCanvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:grow")
+        let remainingVisibleGlows = growthSlots.filter { !$0.isHidden }
+        XCTAssertFalse(remainingVisibleGlows.isEmpty)
+        XCTAssertTrue(remainingVisibleGlows.allSatisfy { ($0.sublayers?.first?.bounds.width ?? 0) > removedGlowWidth })
+
+        // Switching category density from .four to .nine with <=4 apps suspends lighting during
+        // the SwiftUI preview animation, then reconciles to the smaller preview geometry at settlement.
+        let fourIds = (0..<4).map { "app:d\($0)" }
+        let densityFour = ShelfTileContent(
+            id: "folder:dense", name: "Dense", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 4),
+            size: .four, previewIDs: fourIds, category: true
+        )
+        let densityNine = ShelfTileContent(
+            id: "folder:dense", name: "Dense", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 4),
+            size: .nine, previewIDs: fourIds, category: true
+        )
+        growthCanvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        growthCanvas.project([densityFour], scope: nil, title: "", searching: false, selection: nil)
+        growthCanvas.layoutSubtreeIfNeeded()
+        let denseTile = try XCTUnwrap(growthCanvas.content.tile(at: 0))
+        let fourPreview0 = denseTile.previewFrame(0)
+        let sharedPreviewPoint = denseTile.convert(NSPoint(x: fourPreview0.minX + 4, y: fourPreview0.minY + 4), to: nil)
+        growthPanel.mockedMouse = sharedPreviewPoint
+        growthCanvas.updatePointerLight(at: sharedPreviewPoint)
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
+        let fourSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
+        let fourActive = try XCTUnwrap(fourSlots.first { !$0.isHidden && $0.opacity > 0 })
+        let fourGlowWidth = try XCTUnwrap(fourActive.sublayers?.first?.bounds.width)
+
+        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.project([densityNine], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+        growthCanvas.layoutSubtreeIfNeeded()
+        XCTAssertNil(growthCanvas.pointerLight.target)
+        XCTAssertFalse(growthCanvas.pointerLight.edgesVisible)
+
+        let settleWait = (ShelfInteractionMotion.reduced ? 0.10 : ShelfTileVisual.previewDuration) + 0.08
+        RunLoop.main.run(until: Date().addingTimeInterval(settleWait))
+        let nineTile = try XCTUnwrap(growthCanvas.content.tile(at: 0))
+        XCTAssertTrue(nineTile.previewFrame(0).contains(nineTile.convert(sharedPreviewPoint, from: nil)))
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
+        let nineSlots = try XCTUnwrap(growthCanvas.pointerLight.layer?.sublayers?.dropLast())
+        let nineActive = try XCTUnwrap(nineSlots.first { !$0.isHidden && $0.opacity > 0 })
+        let nineGlowWidth = try XCTUnwrap(nineActive.sublayers?.first?.bounds.width)
+        XCTAssertLessThan(nineGlowWidth, fourGlowWidth)
+
+        // Entry from the density picker (lighting initially off) plus an in-place catalogue change
+        // mid-animation keeps lighting suspended until settlement, then lights the entered preview.
+        growthCanvas.suspendPointerLight()
+        growthPanel.mockedMouse = .zero
+        growthCanvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        growthCanvas.project([densityFour], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+        growthCanvas.layoutSubtreeIfNeeded()
+        growthPanel.mockedMouse = sharedPreviewPoint
+        growthCanvas.updatePointerLight(at: sharedPreviewPoint)
+        XCTAssertNil(growthCanvas.pointerLight.target)
+
+        let extraCategory = ShelfTileContent(
+            id: "folder:extra", name: "Extra", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 2),
+            size: .four, previewIDs: ["app:e0", "app:e1"], category: true
+        )
+        growthCanvas.project([densityFour, extraCategory], scope: nil, title: "", searching: false, selection: nil)
+        growthCanvas.updatePointerLight(at: sharedPreviewPoint)
+        XCTAssertNil(growthCanvas.pointerLight.target)
+
+        RunLoop.main.run(until: Date().addingTimeInterval(settleWait))
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
+
+        // Opening a context menu mid-density animation keeps lighting suppressed even after settlement.
+        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.project([densityNine, extraCategory], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(settleWait))
+        XCTAssertNil(growthCanvas.pointerLight.target)
+        XCTAssertFalse(growthCanvas.pointerLight.edgesVisible)
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+        XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
     }
 
     func testNotificationBadgeOccludesUnderlyingIconRimAndLightsBadgeCoherently() throws {
@@ -337,9 +498,8 @@ import TaskbarCore
         let baked = try XCTUnwrap(PointerLight.bakeInnerRim(
             outlines: [iconPath],
             overlayOutlines: [badgePath],
-            lineWidth: 1.0,
             scale: 2.0,
-            alpha: 0.42
+            style: .crisp(lineWidth: 1.0, alpha: 0.42)
         ))
 
         let rep = NSBitmapImageRep(cgImage: baked.image)
@@ -359,9 +519,10 @@ import TaskbarCore
         }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
-        let panel = NSPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.contentView = canvas
+        panel.orderFront(nil)
         defer {
             panel.contentView = nil
             panel.orderOut(nil)
@@ -378,5 +539,159 @@ import TaskbarCore
         canvas.updatePointerLight(at: cornerPoint)
         XCTAssertEqual(canvas.pointerLight.target, "app:badged")
         XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        let badgedFolder = ShelfTileContent(
+            id: "folder:badged", name: "Social", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 3),
+            size: .nine,
+            previewIDs: ["app:p0", "app:p1", "app:p2"],
+            category: true,
+            notificationBadge: "99+"
+        )
+        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.project([badgedFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+        let folderTile = try XCTUnwrap(canvas.content.tile(at: 0))
+        let folderBadge = NotificationBadgeStyle.shelfGridBadgeFrame(
+            for: "99+", tileSize: folderTile.bounds.size, artworkFrame: folderTile.visibleArtworkFrame
+        )
+        let preview2 = folderTile.previewFrame(2)
+        let overlap = folderBadge.intersection(preview2)
+        XCTAssertFalse(overlap.isNull)
+        XCTAssertFalse(overlap.isEmpty)
+
+        let overlapLocal = NSPoint(x: overlap.midX, y: overlap.midY)
+        canvas.updatePointerLight(at: folderTile.convert(overlapLocal, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:badged")
+        XCTAssertEqual(folderTile.target(at: overlapLocal), "folder:badged")
+
+        // Lower-left corner of the badge bounding box lies outside the rounded badge capsule
+        // and inside preview2, so both hover light and click activation target preview2.
+        let badgeCapsule = NotificationBadgeStyle.shelfGridBadgePath(
+            for: "99+", tileSize: folderTile.bounds.size, artworkFrame: folderTile.visibleArtworkFrame
+        ).path
+        let badgeRectCorner = NSPoint(x: folderBadge.minX + 1, y: folderBadge.maxY - 1)
+        XCTAssertTrue(preview2.contains(badgeRectCorner))
+        XCTAssertFalse(badgeCapsule.contains(badgeRectCorner))
+        canvas.updatePointerLight(at: folderTile.convert(badgeRectCorner, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:badged:preview:2")
+        XCTAssertEqual(folderTile.target(at: badgeRectCorner), "app:p2")
+
+        let uncovered = NSPoint(x: preview2.minX + 4, y: preview2.maxY - 4)
+        XCTAssertFalse(folderBadge.contains(uncovered))
+        canvas.updatePointerLight(at: folderTile.convert(uncovered, to: nil))
+        XCTAssertEqual(canvas.pointerLight.target, "folder:badged:preview:2")
+        XCTAssertEqual(folderTile.target(at: uncovered), "app:p2")
+
+        let slots = try XCTUnwrap(canvas.pointerLight.layer?.sublayers?.dropLast())
+        let active = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+        let maskPath = try XCTUnwrap((active.mask as? CAShapeLayer)?.path)
+        let overlapInPanel = folderTile.convert(NSPoint(x: overlap.midX, y: overlap.midY), to: nil)
+        let overlapInScreen = panel.convertPoint(toScreen: overlapInPanel)
+        let overlayWindow = try XCTUnwrap(canvas.pointerLight.window)
+        let overlapInOverlay = canvas.pointerLight.convert(overlayWindow.convertPoint(fromScreen: overlapInScreen), from: nil)
+        let overlapInSlot = CGPoint(x: overlapInOverlay.x - active.frame.minX, y: overlapInOverlay.y - active.frame.minY)
+        XCTAssertFalse(maskPath.contains(overlapInSlot))
+
+        // Transitioning from an unbadged folder while hovering preview2 immediately reclips
+        // the fading preview2 spotlight so it never bleeds over the newly appeared badge.
+        let unbadgedFolder = ShelfTileContent(
+            id: "folder:badged", name: "Social", detail: "", folder: true, available: true,
+            artwork: Array(repeating: ShelfTileContent.placeholder, count: 3),
+            size: .nine,
+            previewIDs: ["app:p0", "app:p1", "app:p2"],
+            category: true
+        )
+        canvas.project([unbadgedFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+        panel.mockedMouse = overlapInPanel
+        canvas.updatePointerLight(at: overlapInPanel)
+        XCTAssertEqual(canvas.pointerLight.target, "folder:badged:preview:2")
+        let fadingPreviewSlot = try XCTUnwrap(slots.first { !$0.isHidden && $0.opacity > 0 })
+
+        canvas.project([badgedFolder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.pointerLight.target, "folder:badged")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let reclippedPath = try XCTUnwrap((fadingPreviewSlot.mask as? CAShapeLayer)?.path)
+            let overlapInFading = CGPoint(x: overlapInOverlay.x - fadingPreviewSlot.frame.minX, y: overlapInOverlay.y - fadingPreviewSlot.frame.minY)
+            XCTAssertFalse(reclippedPath.contains(overlapInFading))
+
+            // If a preview is fading out after moving into the header and a badge then appears,
+            // reconciliation clears the stale fading spotlight immediately.
+            canvas.project([unbadgedFolder], scope: nil, title: "", searching: false, selection: nil)
+            canvas.layoutSubtreeIfNeeded()
+            canvas.updatePointerLight(at: overlapInPanel)
+            XCTAssertEqual(canvas.pointerLight.target, "folder:badged:preview:2")
+            canvas.clearPointerLight()
+            XCTAssertFalse(slots.allSatisfy { $0.isHidden })
+
+            canvas.project([badgedFolder], scope: nil, title: "", searching: false, selection: nil)
+            XCTAssertTrue(slots.allSatisfy { $0.isHidden })
+        }
+    }
+
+    func testDarkSoftBevelProducesMonotonicInteriorGradientAndSwitchesMode() throws {
+        let primary = CGPath(rect: CGRect(x: 10, y: 10, width: 40, height: 40), transform: nil)
+        let sentinel = CGPath(rect: CGRect(x: 10, y: 60, width: 4, height: 4), transform: nil)
+        let baked = try XCTUnwrap(PointerLight.bakeInnerRim(
+            outlines: [primary, sentinel],
+            scale: 2.0,
+            style: .darkSoftBevel
+        ))
+        let bakedData = try XCTUnwrap(baked.image.dataProvider?.data)
+        let bakedBytes = CFDataGetBytePtr(bakedData)!
+        XCTAssertEqual(bakedBytes[85 * baked.image.bytesPerRow + 40 * 4 + 3], 0)
+
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        let light = PointerLightView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        panel.contentView = light
+        panel.appearance = NSAppearance(named: .aqua)
+        defer {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+
+        let pill = CGPath(roundedRect: CGRect(x: 10, y: 10, width: 140, height: 32), cornerWidth: 16, cornerHeight: 16, transform: nil)
+        light.present(pointer: CGPoint(x: 80, y: 26), surface: .init(id: "pill", outline: pill), edges: .stroke(pill), edgeRadius: 64)
+
+        let edgeContainer = try XCTUnwrap(light.layer?.sublayers?.last)
+        let edgeStroke = try XCTUnwrap(edgeContainer.sublayers?.first as? CAShapeLayer)
+        let edgeImage = try XCTUnwrap(edgeContainer.sublayers?.dropFirst().first)
+
+        XCTAssertFalse(edgeStroke.isHidden)
+        XCTAssertTrue(edgeImage.isHidden)
+
+        panel.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertTrue(edgeStroke.isHidden)
+        XCTAssertFalse(edgeImage.isHidden)
+
+        let rawContents = try XCTUnwrap(edgeImage.contents)
+        XCTAssertEqual(CFGetTypeID(rawContents as CFTypeRef), CGImage.typeID)
+        let displayed = rawContents as! CGImage
+        let scale = max(1, panel.backingScaleFactor)
+        let cfData = try XCTUnwrap(displayed.dataProvider?.data)
+        let bytes = CFDataGetBytePtr(cfData)!
+        let bytesPerRow = displayed.bytesPerRow
+        let midX = Int((70 * scale).rounded())
+        func alphaAt(depthPt: CGFloat) -> UInt8 {
+            let py = Int((depthPt * scale).rounded(.down))
+            return bytes[py * bytesPerRow + midX * 4 + 3]
+        }
+
+        let aOuter = alphaAt(depthPt: 0.25)
+        let aMid1 = alphaAt(depthPt: 1.25)
+        let aMid2 = alphaAt(depthPt: 2.25)
+        let aInner = alphaAt(depthPt: 3.25)
+        XCTAssertGreaterThan(aOuter, aMid1)
+        XCTAssertGreaterThan(aMid1, aMid2)
+        XCTAssertGreaterThan(aMid2, aInner)
+        XCTAssertGreaterThan(aInner, 0)
+        XCTAssertEqual(alphaAt(depthPt: 5.25), 0)
+
+        panel.appearance = NSAppearance(named: .aqua)
+        XCTAssertFalse(edgeStroke.isHidden)
+        XCTAssertTrue(edgeImage.isHidden)
     }
 }

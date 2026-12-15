@@ -570,6 +570,10 @@ final class ShelfTile: NSView {
     func target(at point: NSPoint) -> String? {
         guard let item = content else { return nil }
         if item.folder && item.size != .small && canvas?.editingApps != true {
+            if item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty,
+               NotificationBadgeStyle.shelfGridBadgePath(for: badge, tileSize: bounds.size, artworkFrame: visibleArtworkFrame).path.contains(point) {
+                return item.id
+            }
             for index in 0..<min(item.previewIDs.count,item.directPreviewCount) where previewFrame(index).contains(point) { return item.previewIDs[index] }
         }
         return item.id
@@ -913,15 +917,27 @@ final class ShelfTile: NSView {
         let darkAppearance: Bool
         let badgeSignature: Int
     }
+    private struct PointerLightItem {
+        let id: String
+        let rect: CGRect
+        let badgeRect: CGRect?
+        let badgePath: CGPath?
+        let outline: CGPath
+        let radius: CGFloat?
+        let ambient: Bool
+    }
     private struct PointerLightCache {
         let key: PointerLightCacheKey
         let edgeRadius: CGFloat
-        let items: [(id: String, rect: CGRect, badgeRect: CGRect?, outline: CGPath, radius: CGFloat?)]
+        let items: [PointerLightItem]
         let edges: PointerLight.BakedEdges?
     }
     private let pointerLightOverlay = PointerLightOverlay()
     var pointerLight: PointerLightView { pointerLightOverlay.view }
     private var pointerLightCache: PointerLightCache?
+    private var previewDensityRevision = 0
+    private var previewDensityAnimating = false
+    private var menuTracking = false
     private var scrollObservers: [NSObjectProtocol] = []
     private var liveListScrolling = false
     private var nativeScrollHoldUntil: TimeInterval = 0
@@ -952,7 +968,10 @@ final class ShelfTile: NSView {
         suspendPointerLight()
     }
     private func reconcilePointerLight() {
-        guard pointerLight.target != nil || pointerLight.edgesVisible else { return }
+        guard pointerLight.target != nil || pointerLight.edgesVisible else {
+            suspendPointerLight()
+            return
+        }
         if let window, window.isVisible {
             updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
         } else {
@@ -965,6 +984,8 @@ final class ShelfTile: NSView {
               !editingApps,
               !bodyInputBlocked,
               !categoryDensityMotionActive,
+              !previewDensityAnimating,
+              !menuTracking,
               !closingFolder,
               dragLiftID == nil,
               !draggingProjection,
@@ -1024,7 +1045,7 @@ final class ShelfTile: NSView {
             let visibleInContent = CGRect(origin:originInContent,size:clipInCanvas.size).insetBy(dx:-edgeRadius,dy:-edgeRadius)
             var outlines: [CGPath] = []
             var badgeOutlines: [CGPath] = []
-            var entries: [(id: String, rect: CGRect, badgeRect: CGRect?, outline: CGPath, radius: CGFloat?)] = []
+            var entries: [PointerLightItem] = []
             for tile in tiles {
                 guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.morphArtworkHidden,
                       let item = tile.content,
@@ -1045,48 +1066,76 @@ final class ShelfTile: NSView {
                 let dx = tile.frame.minX-originInContent.x
                 let dy = tile.frame.minY-originInContent.y
                 var shift = CGAffineTransform(translationX:dx,y:dy)
-                var surfaceRadius: CGFloat? = nil
-                if item.presentation == .grid, item.folder, item.size != .small {
-                    let directCount = min(item.previewIDs.count, item.directPreviewCount)
-                    for index in 0..<directCount {
-                        let localPreview = tile.previewFrame(index)
-                        let previewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
-                        outlines.append(previewOutline)
-                    }
-                    let preview = tile.previewFrame(0)
-                    let previewSide = min(preview.width, preview.height)
-                    if previewSide > 0 { surfaceRadius = min(85, 0.95 * previewSide) }
-                }
                 let overlayOutline = localOutline.copy(using:&shift)!
                 outlines.append(overlayOutline)
                 var surfaceOutline = overlayOutline
+                var localBadgeFrame = CGRect.null
+                var overlayBadgePath: CGPath? = nil
                 var badgeRect: CGRect? = nil
                 if item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty {
-                    let localBadgeFrame = NotificationBadgeStyle.shelfGridBadgeFrame(for: badge, tileSize: tile.bounds.size, artworkFrame: tile.visibleArtworkFrame)
-                    let localBadgePath = CGPath(
-                        roundedRect: localBadgeFrame,
-                        cornerWidth: localBadgeFrame.height / 2,
-                        cornerHeight: localBadgeFrame.height / 2,
-                        transform: nil
-                    )
-                    let overlayBadgePath = localBadgePath.copy(using: &shift)!
-                    badgeOutlines.append(overlayBadgePath)
+                    let localBadge = NotificationBadgeStyle.shelfGridBadgePath(for: badge, tileSize: tile.bounds.size, artworkFrame: tile.visibleArtworkFrame)
+                    localBadgeFrame = localBadge.frame
+                    let shiftedBadgePath = localBadge.path.copy(using: &shift)!
+                    badgeOutlines.append(shiftedBadgePath)
+                    overlayBadgePath = shiftedBadgePath
                     badgeRect = localBadgeFrame.offsetBy(dx: dx, dy: dy)
-                    surfaceOutline = overlayOutline.union(overlayBadgePath)
+                    surfaceOutline = overlayOutline.union(shiftedBadgePath)
                 }
-                entries.append((item.id,localRect.offsetBy(dx:dx,dy:dy),badgeRect,surfaceOutline,surfaceRadius))
+                var surfaceRadius: CGFloat? = nil
+                var ambient = false
+                if item.presentation == .grid, item.folder, item.size != .small {
+                    let directCount = min(item.previewIDs.count, item.directPreviewCount)
+                    let previewSide = min(tile.previewFrame(0).width, tile.previewFrame(0).height)
+                    let subIconRadius = previewSide > 0 ? min(85, 0.95 * previewSide) : nil
+                    for index in 0..<directCount {
+                        let localPreview = tile.previewFrame(index)
+                        var previewOutline = TemplateCapsule.path(in: localPreview).copy(using: &shift)!
+                        outlines.append(previewOutline)
+                        if let overlayBadgePath, localPreview.intersects(localBadgeFrame) {
+                            previewOutline = previewOutline.subtracting(overlayBadgePath)
+                        }
+                        entries.append(PointerLightItem(
+                            id: "\(item.id):preview:\(index)",
+                            rect: localPreview.offsetBy(dx: dx, dy: dy),
+                            badgeRect: nil,
+                            badgePath: nil,
+                            outline: previewOutline,
+                            radius: subIconRadius,
+                            ambient: false
+                        ))
+                    }
+                    surfaceRadius = max(localRect.width, localRect.height) * 0.90
+                    ambient = true
+                }
+                entries.append(PointerLightItem(
+                    id: item.id,
+                    rect: localRect.offsetBy(dx: dx, dy: dy),
+                    badgeRect: badgeRect,
+                    badgePath: overlayBadgePath,
+                    outline: surfaceOutline,
+                    radius: surfaceRadius,
+                    ambient: ambient
+                ))
             }
             let bakedEdges = PointerLight.bakeInnerRim(
-                outlines: outlines, overlayOutlines: badgeOutlines, lineWidth: 1.0, scale: backingScale,
-                alpha: darkAppearance ? 0.36 : 0.42
+                outlines: outlines,
+                overlayOutlines: badgeOutlines,
+                scale: backingScale,
+                style: darkAppearance ? .darkSoftBevel : .crisp(lineWidth: 1.0, alpha: 0.42)
             )
             cache = PointerLightCache(key:key,edgeRadius:edgeRadius,items:entries,edges:bakedEdges)
             pointerLightCache = cache
+            pointerLight.reconcileSlotOutlines(Dictionary(entries.map { ($0.id, $0.outline) }, uniquingKeysWith: { first, _ in first }))
         }
         guard cache.edgeRadius > 0 else { pointerLightOverlay.clear(animated:true); return }
         let pContent = content.convert(windowPoint,from:nil)
         let pOverlay = CGPoint(x:pContent.x-originInContent.x,y:pContent.y-originInContent.y)
-        let hovered = cache.items.first { $0.rect.contains(pOverlay) || $0.badgeRect?.contains(pOverlay) == true }.map { ($0.id,$0.outline,$0.radius) }
+        let hoveredItem = cache.items.first { $0.badgePath?.contains(pOverlay) == true }
+            ?? cache.items.first { $0.rect.contains(pOverlay) }
+            ?? cache.items.first { $0.badgeRect?.contains(pOverlay) == true }
+        let hovered = hoveredItem.map {
+            PointerLightView.SurfaceTarget(id: $0.id, outline: $0.outline, radius: $0.radius, ambient: $0.ambient)
+        }
         pointerLight.present(pointer:pOverlay,surface:hovered,edges:cache.edges.map(PointerLightView.EdgeContent.bitmap),edgeRadius:cache.edgeRadius)
     }
 
@@ -1289,6 +1338,19 @@ final class ShelfTile: NSView {
                 self?.liveListScrolling = false
             }
         })
+        for (name, active) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            scrollObservers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.menuTracking = active
+                    if active {
+                        self.suspendPointerLight()
+                    } else if let window = self.window, window.isVisible {
+                        self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+                    }
+                }
+            })
+        }
         folderForegroundClip.wantsLayer = true
         [material,rootBackdrop,folderSurface,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
@@ -1595,6 +1657,16 @@ final class ShelfTile: NSView {
         animatingCategoryDensity = densityOnly
         defer { animatingCategoryDensity = false }
         let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList || anchors != pageLayout.geometry.anchors || values.map(\.id) != items.map(\.id) || (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map(\.presentation) != items.map(\.presentation)
+        let pointerLightTargetsChanged = (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map { min($0.previewIDs.count, $0.directPreviewCount) } != items.map { min($0.previewIDs.count, $0.directPreviewCount) } || values.map { $0.presentation == .grid ? $0.notificationBadge : nil } != items.map { $0.presentation == .grid ? $0.notificationBadge : nil }
+        let densityPreviewSizesChanged = densityOnly && values.map(\.size) != items.map(\.size)
+        if densityPreviewSizesChanged && !draggingProjection {
+            previewDensityRevision += 1
+            previewDensityAnimating = true
+            suspendPointerLight()
+        } else if sceneChanged || retained || restored {
+            previewDensityRevision += 1
+            previewDensityAnimating = false
+        }
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
         rootBackdrop.interactive = retainedRoot == nil
@@ -1616,7 +1688,18 @@ final class ShelfTile: NSView {
         letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
         needsLayout = true; layoutSubtreeIfNeeded(); updatePages()
         verticalScrolled()
-        if (changed || retained || restored), !draggingProjection {
+        if densityPreviewSizesChanged && !draggingProjection {
+            let revision = previewDensityRevision
+            let duration = (ShelfInteractionMotion.reduced ? 0.10 : ShelfTileVisual.previewDuration) + 0.02
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+                guard let self, self.previewDensityRevision == revision else { return }
+                self.previewDensityAnimating = false
+                if let window = self.window, window.isVisible {
+                    self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+                }
+            }
+        }
+        if (changed || retained || restored || pointerLightTargetsChanged), !draggingProjection, !previewDensityAnimating {
             reconcilePointerLight()
         }
         if let previous = finishingFrames {
@@ -1642,6 +1725,8 @@ final class ShelfTile: NSView {
         }
     }
     private func replaceProjectionView() {
+        previewDensityRevision += 1
+        previewDensityAnimating = false
         pointerLightCache = nil
         pointerLightOverlay.detach(animated:false)
         // Scope/search changes replace the scene; page motion and artwork
