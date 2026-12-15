@@ -236,14 +236,6 @@ final class StickyNotesRuntimeTests: XCTestCase {
         let anchor = NSRect(x: screen.frame.minX + 60, y: screen.frame.minY, width: 32, height: 32)
         let style = TaskbarStyle()
 
-        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
-        controller.createNewNote()
-        controller.createNewNote()
-        let alphaID = controller.document.notes[0].id
-        let betaID = controller.document.notes[1].id
-        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [ ] Pending")
-        controller.updateContent(noteID: betaID, content: "# Beta\nGroceries")
-
         func findView(withIdentifier id: String, in root: NSView?) -> NSView? {
             guard let root else { return nil }
             if root.accessibilityIdentifier() == id { return root }
@@ -253,13 +245,36 @@ final class StickyNotesRuntimeTests: XCTestCase {
             return nil
         }
 
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        controller.createNewNote()
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertNil(findView(withIdentifier: "stickies-search-toggle", in: controller.panel?.contentView),
+                     "Search icon stays hidden when only one sticky exists")
+
+        controller.createNewNote()
+        let alphaID = controller.document.notes[0].id
+        let betaID = controller.document.notes[1].id
+        controller.updateContent(noteID: alphaID, content: "# Alpha\n- [x] Done\n- [ ] Pending")
+        controller.updateContent(noteID: betaID, content: "# Beta\nGroceries")
+
         try await Task.sleep(for: .milliseconds(350))
         let stripPanel = try XCTUnwrap(controller.panel)
+        let toggle = try XCTUnwrap(findView(withIdentifier: "stickies-search-toggle", in: stripPanel.contentView))
+        let contentView = try XCTUnwrap(stripPanel.contentView)
+        let toggleFrame = toggle.convert(toggle.bounds, to: contentView)
+        XCTAssertLessThan(toggleFrame.midX, contentView.bounds.midX, "Search icon sits on top-left")
 
-        // Open search while editing Alpha: animation must leave search bar visible, avoid snapping focus back to Alpha, and dismiss on create.
+        // Open search while editing Alpha: panel height stays fixed, pill expands via CA, focus leaves Alpha, and create dismisses filter.
+        let frameBeforeSearch = stripPanel.frame
         let alphaEditor = findView(withIdentifier: "sticky-editor-\(alphaID.uuidString)", in: stripPanel.contentView)
         stripPanel.makeFirstResponder(alphaEditor)
         controller.openSearch()
+        XCTAssertEqual(stripPanel.frame, frameBeforeSearch, "Expanding search pill must not change panel frame height")
+        contentView.layoutSubtreeIfNeeded()
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let pillSublayers = toggle.superview?.layer?.sublayers ?? []
+            XCTAssertTrue(pillSublayers.contains { $0.animation(forKey: "stickies-search-width") != nil })
+        }
         try await Task.sleep(for: .milliseconds(350))
         XCTAssertNotNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
         XCTAssertFalse(stripPanel.firstResponder === alphaEditor)
@@ -753,6 +768,18 @@ final class StickyNotesRuntimeTests: XCTestCase {
         controller.dockNote(noteID: noteID)
         controller.setEnabled(false, style: style, cardSize: .standard)
         XCTAssertFalse(nextFloating.panel.isVisible)
+
+        // Deleting down to 1 note automatically closes an active filter.
+        controller.setEnabled(true, style: style, cardSize: .standard)
+        controller.toggle(at: anchor, on: screen, style: style, cardSize: .standard)
+        let refreshedChrome = try XCTUnwrap(controller.panel?.contentView as? StickiesChrome)
+        controller.createNewNote()
+        let secondID = try XCTUnwrap(controller.document.notes.last?.id)
+        controller.openSearch()
+        XCTAssertTrue(refreshedChrome.model.isSearchActive)
+        controller.deleteNote(noteID: secondID)
+        XCTAssertFalse(refreshedChrome.model.isSearchActive)
+        controller.hide(animated: false)
         await controller.flush()
     }
 }

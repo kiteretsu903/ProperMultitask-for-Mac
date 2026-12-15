@@ -848,7 +848,7 @@ final class ShelfTile: NSView {
     private func manageCategoryGroups() { manageCategories?() }
     private func chooseLetter() { showAlphabet?() }
     let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:"Taskbar settings",help:"Taskbar settings")
-    let actionCenterButton = ShelfHeaderAction(.symbol("checklist"),identifier:"shelf-action-center",label:"Action Center",help:"Action Center")
+    let actionCenterButton = ShelfHeaderAction(.symbol("exclamationmark.circle"),identifier:"shelf-action-center",label:"Action Center",help:"Action Center")
     private(set) var alertCount = 0
     var onActionCenter: (() -> Void)?
     func setSetupAlertCount(_ count: Int) {
@@ -857,7 +857,7 @@ final class ShelfTile: NSView {
         alertCount = clamped
         actionCenterButton.setBadgeCount(clamped)
         let title = clamped > 0 ? "Action Center (\(clamped))" : "Action Center"
-        actionCenterButton.configure(.symbol("checklist"),label:title,help:title)
+        actionCenterButton.configure(.symbol("exclamationmark.circle"),label:title,help:title)
         if visibilityChanged { laidOutSize = .zero; needsLayout = true }
         updateRootHeaderVisibility()
     }

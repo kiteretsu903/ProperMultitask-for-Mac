@@ -735,91 +735,507 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 }
 
-@MainActor private struct StickySearchField: NSViewRepresentable {
+@MainActor private final class StickySearchPillButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor private final class StickySearchPillControl: NSView, NSTextFieldDelegate {
+    private static let collapsedSize: CGFloat = StickyStripLayout.topBarHeight
+    private static let cornerRadius: CGFloat = StickyStripLayout.topBarHeight / 2
+
+    private let pillLayer = CALayer()
+    private let clipMask = CALayer()
+    private let toggleButton = StickySearchPillButton()
+    private let contentContainer = NSView()
+    private let searchField = StickySearchNSTextField()
+    private let countLabel = NSTextField(labelWithString: "")
+    private let clearButton = StickySearchPillButton()
+
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var isExpanded = false
+    private var dark = false
+    private var currentExpandedWidth: CGFloat = 236
+    private var currentQuery = ""
+    private var currentMatchCount = 0
+    private var currentTotalCount = 0
+    private var currentIsFiltering = false
+    private var lastFocusToken: UUID?
+    private var lastResetToken: UUID?
+    private var hasAppliedInitialState = false
+    private var collapseWork: DispatchWorkItem?
+
+    var onOpenSearch: (() -> Void)?
+    var onCloseSearch: (() -> Void)?
+    var onRequestEditFocus: (() -> Void)?
+    var onQueryChanged: ((String) -> Void)?
+    var onSubmit: (() -> Void)?
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = false
+        setAccessibilityElement(false)
+
+        pillLayer.cornerCurve = .continuous
+        pillLayer.cornerRadius = Self.cornerRadius
+        pillLayer.borderWidth = 0.5
+        pillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        pillLayer.position = CGPoint(x: 0, y: Self.collapsedSize / 2)
+        pillLayer.bounds = CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
+        layer?.addSublayer(pillLayer)
+
+        clipMask.backgroundColor = NSColor.black.cgColor
+        clipMask.anchorPoint = CGPoint(x: 0, y: 0.5)
+        clipMask.position = CGPoint(x: 0, y: Self.collapsedSize / 2)
+        clipMask.bounds = CGRect(x: 0, y: 0, width: 0, height: Self.collapsedSize)
+
+        let searchSymbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Filter Stickies")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium))
+        toggleButton.image = searchSymbol
+        toggleButton.imagePosition = .imageOnly
+        toggleButton.isBordered = false
+        toggleButton.bezelStyle = .regularSquare
+        toggleButton.focusRingType = .none
+        toggleButton.target = self
+        toggleButton.action = #selector(handleToggleClick)
+        toggleButton.toolTip = "Filter Stickies (⌘F)"
+        toggleButton.setAccessibilityLabel("Filter Stickies")
+        toggleButton.setAccessibilityIdentifier("stickies-search-toggle")
+        toggleButton.frame = CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
+        addSubview(toggleButton)
+
+        contentContainer.wantsLayer = true
+        contentContainer.clipsToBounds = false
+        contentContainer.layer?.mask = clipMask
+
+        searchField.isBordered = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = NSFont.systemFont(ofSize: 12.5)
+        searchField.placeholderString = "Filter stickies…"
+        searchField.lineBreakMode = .byTruncatingTail
+        searchField.delegate = self
+        searchField.setAccessibilityIdentifier("stickies-search-input")
+        searchField.onRequestEditFocus = { [weak self] in self?.onRequestEditFocus?() }
+        contentContainer.addSubview(searchField)
+
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        countLabel.isBezeled = false
+        countLabel.drawsBackground = false
+        countLabel.isEditable = false
+        countLabel.isSelectable = false
+        countLabel.isHidden = true
+        contentContainer.addSubview(countLabel)
+
+        let clearSymbol = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close Filter")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+        clearButton.image = clearSymbol
+        clearButton.imagePosition = .imageOnly
+        clearButton.isBordered = false
+        clearButton.bezelStyle = .regularSquare
+        clearButton.focusRingType = .none
+        clearButton.target = self
+        clearButton.action = #selector(handleClearClick)
+        clearButton.setAccessibilityIdentifier("stickies-search-clear")
+        contentContainer.addSubview(clearButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let activeRect = isExpanded ? bounds : CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
+        guard activeRect.contains(local) else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let rect = CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isExpanded {
+            addCursorRect(toggleButton.frame, cursor: .arrow)
+            if !clearButton.isHidden {
+                let clearFrame = contentContainer.convert(clearButton.frame, to: self)
+                addCursorRect(clearFrame, cursor: .arrow)
+            }
+        } else {
+            addCursorRect(CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize), cursor: .arrow)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        guard !isExpanded else { return }
+        if !isHovered {
+            isHovered = true
+            applySurfaceColors()
+        }
+        NSCursor.arrow.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if isHovered {
+            isHovered = false
+            applySurfaceColors()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil && isHovered {
+            isHovered = false
+            applySurfaceColors()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySurfaceColors()
+    }
+
+    func update(
+        expanded: Bool,
+        expandedWidth: CGFloat,
+        query: String,
+        focusToken: UUID,
+        resetToken: UUID,
+        dark: Bool,
+        isFiltering: Bool,
+        matchCount: Int,
+        totalCount: Int
+    ) {
+        let clampedExpandedW = max(Self.collapsedSize + 40, expandedWidth.rounded())
+        let resetChanged = lastResetToken != nil && lastResetToken != resetToken
+        lastResetToken = resetToken
+
+        let wasExpanded = isExpanded
+        let widthChanged = abs(currentExpandedWidth - clampedExpandedW) > 0.5
+        isExpanded = expanded
+        currentExpandedWidth = clampedExpandedW
+        currentQuery = query
+        currentIsFiltering = isFiltering
+        currentMatchCount = matchCount
+        currentTotalCount = totalCount
+        self.dark = dark
+
+        if (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true && searchField.stringValue != query {
+            searchField.stringValue = query
+        }
+        let clearTitle = query.isEmpty ? "Close Filter" : "Clear Filter"
+        clearButton.toolTip = clearTitle
+        clearButton.setAccessibilityLabel(clearTitle)
+
+        if isFiltering {
+            countLabel.stringValue = "\(matchCount)/\(totalCount)"
+            countLabel.isHidden = false
+        } else {
+            countLabel.isHidden = true
+        }
+
+        layoutExpandedContent()
+        applySurfaceColors()
+
+        if !hasAppliedInitialState || resetChanged {
+            hasAppliedInitialState = true
+            lastFocusToken = focusToken
+            applyImmediatePose(expanded: expanded)
+            if expanded {
+                focusSearchFieldAsync()
+            }
+            window?.invalidateCursorRects(for: self)
+            return
+        }
+
+        if expanded != wasExpanded {
+            let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if animate {
+                animateExpansion(to: expanded)
+            } else {
+                applyImmediatePose(expanded: expanded)
+            }
+            window?.invalidateCursorRects(for: self)
+        } else if expanded && widthChanged {
+            let contentW = max(0, currentExpandedWidth - Self.collapsedSize)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pillLayer.removeAnimation(forKey: "stickies-search-width")
+            clipMask.removeAnimation(forKey: "stickies-search-mask-width")
+            pillLayer.bounds = CGRect(x: 0, y: 0, width: currentExpandedWidth, height: Self.collapsedSize)
+            clipMask.bounds = CGRect(x: 0, y: 0, width: contentW, height: Self.collapsedSize)
+            CATransaction.commit()
+            window?.invalidateCursorRects(for: self)
+        }
+
+        if expanded && lastFocusToken != focusToken {
+            lastFocusToken = focusToken
+            focusSearchFieldAsync()
+        } else if !expanded {
+            lastFocusToken = focusToken
+        }
+    }
+
+    private func focusSearchFieldAsync() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isExpanded, let window = self.searchField.window else { return }
+            self.onRequestEditFocus?()
+            window.makeFirstResponder(self.searchField)
+        }
+    }
+
+    private func layoutExpandedContent() {
+        let contentW = max(0, currentExpandedWidth - Self.collapsedSize)
+        contentContainer.frame = CGRect(x: Self.collapsedSize, y: 0, width: contentW, height: Self.collapsedSize)
+
+        let clearSize: CGFloat = 20
+        let clearX = max(2, contentW - 4 - clearSize)
+        clearButton.frame = CGRect(x: clearX, y: (Self.collapsedSize - clearSize) / 2, width: clearSize, height: clearSize)
+
+        var rightEdge = clearX - 4
+        if !countLabel.isHidden {
+            let labelSize = countLabel.intrinsicContentSize
+            let labelW = ceil(labelSize.width)
+            let labelH = ceil(labelSize.height)
+            let labelX = max(4, rightEdge - labelW)
+            countLabel.frame = CGRect(x: labelX, y: (Self.collapsedSize - labelH) / 2, width: labelW, height: labelH)
+            rightEdge = labelX - 6
+        }
+        let fieldX: CGFloat = 2
+        let fieldW = max(0, rightEdge - fieldX)
+        searchField.frame = CGRect(x: fieldX, y: (Self.collapsedSize - 18) / 2, width: fieldW, height: 18)
+    }
+
+    private func applySurfaceColors() {
+        let hoveredRest = !isExpanded && isHovered
+        let fillAlpha: CGFloat = isExpanded
+            ? (dark ? 0.14 : 0.075)
+            : (hoveredRest ? (dark ? 0.17 : 0.10) : (dark ? 0.10 : 0.055))
+        let borderAlpha: CGFloat = isExpanded
+            ? (dark ? 0.18 : 0.12)
+            : (hoveredRest ? (dark ? 0.22 : 0.15) : (dark ? 0.14 : 0.09))
+        let baseColor = dark ? NSColor.white : NSColor.black
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pillLayer.backgroundColor = baseColor.withAlphaComponent(fillAlpha).cgColor
+        pillLayer.borderColor = baseColor.withAlphaComponent(borderAlpha).cgColor
+        CATransaction.commit()
+
+        toggleButton.contentTintColor = isExpanded
+            ? NSColor.controlAccentColor
+            : NSColor.labelColor.withAlphaComponent(hoveredRest ? 0.88 : 0.68)
+        clearButton.contentTintColor = NSColor.secondaryLabelColor
+        countLabel.textColor = NSColor.secondaryLabelColor
+        searchField.textColor = dark ? .white : .labelColor
+    }
+
+    private func applyImmediatePose(expanded: Bool) {
+        collapseWork?.cancel()
+        collapseWork = nil
+        let targetWidth = expanded ? currentExpandedWidth : Self.collapsedSize
+        let maskWidth = max(0, targetWidth - Self.collapsedSize)
+
+        if expanded {
+            isHovered = false
+            if contentContainer.superview !== self {
+                addSubview(contentContainer)
+            }
+        } else {
+            contentContainer.removeFromSuperview()
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pillLayer.removeAnimation(forKey: "stickies-search-width")
+        clipMask.removeAnimation(forKey: "stickies-search-mask-width")
+        contentContainer.layer?.removeAnimation(forKey: "stickies-search-opacity")
+        pillLayer.bounds = CGRect(x: 0, y: 0, width: targetWidth, height: Self.collapsedSize)
+        clipMask.bounds = CGRect(x: 0, y: 0, width: maskWidth, height: Self.collapsedSize)
+        contentContainer.layer?.opacity = expanded ? 1 : 0
+        CATransaction.commit()
+    }
+
+    private func animateExpansion(to expanded: Bool) {
+        collapseWork?.cancel()
+        collapseWork = nil
+
+        if expanded {
+            isHovered = false
+            if contentContainer.superview !== self {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                contentContainer.layer?.opacity = 0
+                clipMask.bounds = CGRect(x: 0, y: 0, width: 0, height: Self.collapsedSize)
+                CATransaction.commit()
+                addSubview(contentContainer)
+            }
+        }
+
+        let fromPillWidth = pillLayer.presentation()?.bounds.width ?? pillLayer.bounds.width
+        let toPillWidth = expanded ? currentExpandedWidth : Self.collapsedSize
+        let fromMaskWidth = max(0, fromPillWidth - Self.collapsedSize)
+        let toMaskWidth = max(0, toPillWidth - Self.collapsedSize)
+        let fromOpacity: Float = contentContainer.layer?.presentation()?.opacity ?? (contentContainer.layer?.opacity ?? (expanded ? 0 : 1))
+        let toOpacity: Float = expanded ? 1 : 0
+
+        let widthDuration: TimeInterval = expanded ? 0.22 : 0.18
+        let widthTiming = expanded
+            ? CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
+            : CAMediaTimingFunction(controlPoints: 0.4, 0, 0.8, 0.4)
+        let opacityDuration: TimeInterval = expanded ? 0.16 : 0.10
+        let opacityTiming = CAMediaTimingFunction(name: expanded ? .easeOut : .easeIn)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pillLayer.removeAnimation(forKey: "stickies-search-width")
+        clipMask.removeAnimation(forKey: "stickies-search-mask-width")
+        contentContainer.layer?.removeAnimation(forKey: "stickies-search-opacity")
+        pillLayer.bounds = CGRect(x: 0, y: 0, width: toPillWidth, height: Self.collapsedSize)
+        clipMask.bounds = CGRect(x: 0, y: 0, width: toMaskWidth, height: Self.collapsedSize)
+        contentContainer.layer?.opacity = toOpacity
+        CATransaction.commit()
+
+        let pillAnim = CABasicAnimation(keyPath: "bounds.size.width")
+        pillAnim.fromValue = fromPillWidth
+        pillAnim.toValue = toPillWidth
+        pillAnim.duration = widthDuration
+        pillAnim.timingFunction = widthTiming
+        pillAnim.fillMode = .both
+        pillAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(pillAnim)
+        pillLayer.add(pillAnim, forKey: "stickies-search-width")
+
+        let maskAnim = CABasicAnimation(keyPath: "bounds.size.width")
+        maskAnim.fromValue = fromMaskWidth
+        maskAnim.toValue = toMaskWidth
+        maskAnim.duration = widthDuration
+        maskAnim.timingFunction = widthTiming
+        maskAnim.fillMode = .both
+        maskAnim.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(maskAnim)
+        clipMask.add(maskAnim, forKey: "stickies-search-mask-width")
+
+        if let contentLayer = contentContainer.layer {
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = fromOpacity
+            opacityAnim.toValue = toOpacity
+            opacityAnim.duration = opacityDuration
+            opacityAnim.timingFunction = opacityTiming
+            opacityAnim.fillMode = .both
+            opacityAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(opacityAnim)
+            contentLayer.add(opacityAnim, forKey: "stickies-search-opacity")
+        }
+
+        if !expanded {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.isExpanded else { return }
+                self.collapseWork = nil
+                self.contentContainer.removeFromSuperview()
+                self.window?.invalidateCursorRects(for: self)
+            }
+            collapseWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + widthDuration, execute: work)
+        }
+    }
+
+    @objc private func handleToggleClick() {
+        if isExpanded {
+            onRequestEditFocus?()
+            searchField.window?.makeFirstResponder(searchField)
+        } else {
+            onOpenSearch?()
+        }
+    }
+
+    @objc private func handleClearClick() {
+        if currentQuery.isEmpty {
+            onCloseSearch?()
+        } else {
+            onQueryChanged?("")
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField else { return }
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
+        onQueryChanged?(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if textView.hasMarkedText() { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !control.stringValue.isEmpty {
+                control.stringValue = ""
+                onQueryChanged?("")
+            } else {
+                onCloseSearch?()
+            }
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            onSubmit?()
+            return true
+        }
+        return false
+    }
+}
+
+@MainActor private struct StickySearchPill: NSViewRepresentable {
+    let isExpanded: Bool
+    let expandedWidth: CGFloat
     let query: String
     let focusToken: UUID
+    let resetToken: UUID
     let dark: Bool
+    let isFiltering: Bool
+    let matchCount: Int
+    let totalCount: Int
+    let onOpenSearch: () -> Void
+    let onCloseSearch: () -> Void
     let onRequestEditFocus: () -> Void
     let onQueryChanged: (String) -> Void
     let onSubmit: () -> Void
-    let onClose: () -> Void
 
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var lastFocusToken: UUID?
-        var onQueryChanged: (String) -> Void
-        var onSubmit: () -> Void
-        var onClose: () -> Void
-
-        init(onQueryChanged: @escaping (String) -> Void, onSubmit: @escaping () -> Void, onClose: @escaping () -> Void) {
-            self.onQueryChanged = onQueryChanged
-            self.onSubmit = onSubmit
-            self.onClose = onClose
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSTextField else { return }
-            if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
-            onQueryChanged(field.stringValue)
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if textView.hasMarkedText() { return false }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                if !control.stringValue.isEmpty {
-                    control.stringValue = ""
-                    onQueryChanged("")
-                } else {
-                    onClose()
-                }
-                return true
-            }
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                onSubmit()
-                return true
-            }
-            return false
-        }
+    func makeNSView(context: Context) -> StickySearchPillControl {
+        let view = StickySearchPillControl(frame: CGRect(x: 0, y: 0, width: expandedWidth, height: StickyStripLayout.topBarHeight))
+        configure(view)
+        return view
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onQueryChanged: onQueryChanged, onSubmit: onSubmit, onClose: onClose)
+    func updateNSView(_ nsView: StickySearchPillControl, context: Context) {
+        configure(nsView)
     }
 
-    func makeNSView(context: Context) -> StickySearchNSTextField {
-        let field = StickySearchNSTextField()
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: 12.5)
-        field.placeholderString = "Filter stickies…"
-        field.lineBreakMode = .byTruncatingTail
-        field.delegate = context.coordinator
-        field.setAccessibilityIdentifier("stickies-search-input")
-        configure(field, context: context)
-        return field
-    }
-
-    func updateNSView(_ nsView: StickySearchNSTextField, context: Context) {
-        context.coordinator.onQueryChanged = onQueryChanged
-        context.coordinator.onSubmit = onSubmit
-        context.coordinator.onClose = onClose
-        configure(nsView, context: context)
-    }
-
-    private func configure(_ field: StickySearchNSTextField, context: Context) {
-        field.onRequestEditFocus = onRequestEditFocus
-        field.textColor = dark ? .white : .labelColor
-        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true && field.stringValue != query {
-            field.stringValue = query
-        }
-        if context.coordinator.lastFocusToken != focusToken {
-            context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                guard let window = field.window else { return }
-                onRequestEditFocus()
-                window.makeFirstResponder(field)
-            }
-        }
+    private func configure(_ view: StickySearchPillControl) {
+        view.onOpenSearch = onOpenSearch
+        view.onCloseSearch = onCloseSearch
+        view.onRequestEditFocus = onRequestEditFocus
+        view.onQueryChanged = onQueryChanged
+        view.onSubmit = onSubmit
+        view.update(
+            expanded: isExpanded,
+            expandedWidth: expandedWidth,
+            query: query,
+            focusToken: focusToken,
+            resetToken: resetToken,
+            dark: dark,
+            isFiltering: isFiltering,
+            matchCount: matchCount,
+            totalCount: totalCount
+        )
     }
 }
 
@@ -847,12 +1263,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             VStack(spacing: 0) {
                 if !cardsEmpty {
                     topBar
-                }
-
-                if model.isSearchActive && !cardsEmpty {
-                    searchBar
-                        .padding(.top, 4)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, StickyStripLayout.topBarSpacing)
                 }
 
                 if let bannerError = model.loadError ?? model.saveError {
@@ -868,9 +1279,10 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     notesGrid
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: cardsEmpty ? .center : .top)
             .padding(.horizontal, inset + StickyStripLayout.chromeInset)
             .padding(.bottom, inset + StickyStripLayout.chromeInset)
-            .padding(.top, inset + (cardsEmpty ? StickyStripLayout.chromeInset : 6))
+            .padding(.top, inset + StickyStripLayout.chromeInset)
 
             if model.undoState != nil {
                 undoToast
@@ -901,84 +1313,50 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private var topBar: some View {
-        ZStack {
-            resizeGrabber
-
-            HStack {
-                Spacer()
-                Button {
-                    if model.isSearchActive {
-                        model.onCloseSearch?()
-                    } else {
-                        model.onOpenSearch?()
-                    }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(model.isSearchActive ? Color.accentColor : Color.primary.opacity(0.55))
-                        .frame(width: 22, height: 14)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Filter Stickies (Command-F)")
-                .accessibilityLabel("Filter Stickies")
-                .accessibilityIdentifier("stickies-search-toggle")
-            }
-        }
-        .frame(height: StickyStripLayout.resizeHandleHeight)
-    }
-
-    private var searchBar: some View {
-        let dark = model.style.dark
         let visibleCards = model.visibleCards
-        return HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+        let showSearch = model.orderedCards.count >= 2 || model.isSearchActive
+        return GeometryReader { proxy in
+            let availableWidth = proxy.size.width
+            let expandedWidth = min(availableWidth, availableWidth >= 680 ? 268 : 236)
+            let grabberHalfPill: CGFloat = 19
+            let leftReserve: CGFloat = showSearch ? (model.isSearchActive ? expandedWidth + 10 : 34) : 0
+            let gapToCenter = availableWidth / 2 - leftReserve
+            let grabberOverlapsSearch = model.isSearchActive && gapToCenter < grabberHalfPill + 4
+            let grabberHitWidth: CGFloat = grabberOverlapsSearch ? 0 : min(140, max(38, floor(gapToCenter * 2)))
 
-            StickySearchField(
-                query: model.searchQuery,
-                focusToken: model.searchFocusToken,
-                dark: dark,
-                onRequestEditFocus: { model.onRequestEditFocus?() },
-                onQueryChanged: { model.onSearchQueryChanged?($0) },
-                onSubmit: { model.onSearchSubmit?() },
-                onClose: { model.onCloseSearch?() }
-            )
-            .frame(height: 18)
+            ZStack {
+                resizeGrabber(hitWidth: grabberHitWidth)
+                    .opacity(grabberOverlapsSearch ? 0 : 1)
+                    .allowsHitTesting(!grabberOverlapsSearch)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: grabberOverlapsSearch)
 
-            if model.isFiltering {
-                Text("\(visibleCards.count)/\(model.orderedCards.count)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+                if showSearch {
+                    HStack(spacing: 0) {
+                        StickySearchPill(
+                            isExpanded: model.isSearchActive,
+                            expandedWidth: expandedWidth,
+                            query: model.searchQuery,
+                            focusToken: model.searchFocusToken,
+                            resetToken: model.interactionResetToken,
+                            dark: model.style.dark,
+                            isFiltering: model.isFiltering,
+                            matchCount: visibleCards.count,
+                            totalCount: model.orderedCards.count,
+                            onOpenSearch: { model.onOpenSearch?() },
+                            onCloseSearch: { model.onCloseSearch?() },
+                            onRequestEditFocus: { model.onRequestEditFocus?() },
+                            onQueryChanged: { model.onSearchQueryChanged?($0) },
+                            onSubmit: { model.onSearchSubmit?() }
+                        )
+                        .frame(width: expandedWidth, height: StickyStripLayout.topBarHeight, alignment: .leading)
 
-            Button {
-                if model.searchQuery.isEmpty {
-                    model.onCloseSearch?()
-                } else {
-                    model.onSearchQueryChanged?("")
+                        Spacer(minLength: 0)
+                    }
                 }
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help(model.searchQuery.isEmpty ? "Close Filter" : "Clear Filter")
-            .accessibilityLabel(model.searchQuery.isEmpty ? "Close Filter" : "Clear Filter")
-            .accessibilityIdentifier("stickies-search-clear")
+            .frame(width: availableWidth, height: StickyStripLayout.topBarHeight)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.primary.opacity(dark ? 0.11 : 0.06))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(Color.primary.opacity(dark ? 0.16 : 0.12), lineWidth: 0.5)
-        )
+        .frame(height: StickyStripLayout.topBarHeight)
     }
 
     private var noMatchesState: some View {
@@ -997,16 +1375,16 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             .accessibilityIdentifier("stickies-clear-filter")
         }
         .frame(width: StickyStripLayout.emptyCardWidth, height: StickyStripLayout.emptyCardHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var resizeGrabber: some View {
+    private func resizeGrabber(hitWidth: CGFloat) -> some View {
         ZStack {
             Capsule(style: .continuous)
                 .fill(Color.primary.opacity(resizeHovered || resizeStartMouseY != nil ? 0.34 : 0.16))
                 .frame(width: 38, height: 4)
         }
-        .frame(height: StickyStripLayout.resizeHandleHeight)
-        .frame(maxWidth: .infinity)
+        .frame(width: hitWidth, height: StickyStripLayout.topBarHeight)
         .contentShape(Rectangle())
         .onHover { inside in
             guard inside != resizeHovered else { return }

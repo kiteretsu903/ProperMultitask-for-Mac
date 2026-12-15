@@ -813,6 +813,9 @@ import TaskbarCore
         sceneModel.isSearchActive = false
         sceneModel.searchQuery = ""
         sceneModel.activeSearchEditNoteID = nil
+        if wasActive, let panel, isSearchResponder(in: panel) {
+            panel.makeFirstResponder(nil)
+        }
         if reposition && isVisible && wasActive {
             repositionPanel()
         }
@@ -1071,6 +1074,9 @@ import TaskbarCore
             setUndoState(note: removed, index: idx)
         } else {
             clearUndoState()
+        }
+        if document.notes.count < 2 && sceneModel?.isSearchActive == true {
+            closeSearch(reposition: false)
         }
         sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
@@ -1396,9 +1402,6 @@ import TaskbarCore
         )
         var plateFrame = computed.frame
         var extraHeight: CGFloat = 0
-        if sceneModel?.isSearchActive == true && !document.notes.isEmpty {
-            extraHeight += 38
-        }
         if loadError != nil || saveError != nil {
             extraHeight += 40
         }
