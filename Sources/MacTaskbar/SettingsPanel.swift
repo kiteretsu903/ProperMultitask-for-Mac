@@ -333,6 +333,7 @@ struct ShelfCategoryManagerData {
             case .windows: windows
             case .previews: previews
             case .launchpad: launchpad
+            case .gestures: gestures
             case .stickies: stickies
             case .exclusions: ExclusionsTabSections(model: model)
             }
@@ -440,12 +441,13 @@ struct ShelfCategoryManagerData {
                     Text(model.controller.windowGesture.status).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-window-gesture")
-                if model.shortcutNeedsRecovery || settings.shelfGestureEnabled {
-                    Button("Configure App Panel Inputs…") { model.owner?.navigation.select(.launchpad) }
+                if model.shortcutNeedsRecovery {
+                    Button("Configure App Panel Shortcut…") { model.owner?.navigation.select(.launchpad) }
                         .accessibilityIdentifier("runtime-configure-inputs")
                 }
-                if settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention {
-                    Button("Configure Window Gestures…") { model.owner?.navigation.select(.windows) }
+                if (settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention) ||
+                   (settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention) {
+                    Button("Configure Gestures…") { model.owner?.navigation.select(.gestures) }
                         .accessibilityIdentifier("runtime-configure-window-gestures")
                 }
             } header: {
@@ -825,8 +827,6 @@ struct ShelfCategoryManagerData {
             } header: {
                 sectionTitle("Actions")
             }
-
-            WindowGestureSettingsSection(model: model)
         }
     }
 
@@ -943,38 +943,18 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                toggle("Four-finger pinch gesture", \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
-                Picker("Open on", selection: model.binding(\Settings.shelfGestureDisplay)) {
-                    ForEach(ShelfGestureDisplay.allCases, id: \.self) { Text($0.title).tag($0) }
+                HStack {
+                    Text("Four-finger pinch")
+                    Spacer()
+                    Text(settings.shelfGestureEnabled ? model.controller.globalGesture.status : "Off")
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityIdentifier("shelf-gesture-display")
-                note(model.controller.globalGesture.status)
-                    .accessibilityIdentifier("shelf-gesture-status")
+                .accessibilityIdentifier("shelf-gesture-status")
 
-                if settings.shelfGestureEnabled {
-                    note(model.controller.globalGesture.systemSettings.summary)
-                    HStack {
-                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
-                            .accessibilityIdentifier("shelf-gesture-system-settings")
-                        Button("Check System Gestures") {
-                            model.controller.globalGesture.refreshSystemSettings()
-                            model.controller.refreshSetupAlerts()
-                            model.refresh()
-                        }
-                        .accessibilityIdentifier("shelf-gesture-check-system")
-                    }
+                Button("Configure in Gestures…") {
+                    model.owner?.navigation.select(.gestures)
                 }
-                if settings.shelfGestureEnabled, !model.accessibilityGranted {
-                    Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
-                        .accessibilityIdentifier("shelf-gesture-permission")
-                }
-                if model.controller.canRetryOpeningGesture {
-                    Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") {
-                        model.controller.retryOpeningGesture()
-                        model.refresh()
-                    }
-                    .accessibilityIdentifier("shelf-gesture-retry")
-                }
+                .accessibilityIdentifier("shelf-open-gestures-tab")
             } header: {
                 sectionTitle("Trackpad Gesture")
             }
@@ -1048,6 +1028,60 @@ struct ShelfCategoryManagerData {
                         .accessibilityIdentifier("shelf-reset-grid")
                 }
             }
+        }
+    }
+
+    private var gestures: some View {
+        Group {
+            WindowGestureSettingsSection(model: model)
+
+            Section {
+                toggle("Four-finger pinch gesture", \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
+                Picker("Open on", selection: model.binding(\Settings.shelfGestureDisplay)) {
+                    ForEach(ShelfGestureDisplay.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.shelfGestureEnabled)
+                .accessibilityIdentifier("shelf-gesture-display")
+                note(model.controller.globalGesture.status)
+                    .accessibilityIdentifier("shelf-gesture-status")
+
+                if settings.shelfGestureEnabled, !model.accessibilityGranted {
+                    Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
+                        .accessibilityIdentifier("shelf-gesture-permission")
+                }
+                if model.controller.canRetryOpeningGesture {
+                    Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") {
+                        model.controller.retryOpeningGesture()
+                        model.refresh()
+                    }
+                    .accessibilityIdentifier("shelf-gesture-retry")
+                }
+            } header: {
+                sectionTitle("App Panel Pinch")
+            }
+
+            Section {
+                let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
+                let swipeSummary = occupiedFingers.isEmpty
+                    ? "No 3/4-finger system swipes"
+                    : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
+                note("\(model.controller.globalGesture.systemSettings.summary) · \(swipeSummary)")
+                HStack(spacing: 8) {
+                    Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
+                        .accessibilityIdentifier("gestures-system-settings")
+                    Button("Check System Gestures") {
+                        model.controller.globalGesture.refreshSystemSettings()
+                        model.controller.windowGesture.refreshSystemSettings()
+                        model.controller.refreshSetupAlerts()
+                        model.refresh()
+                    }
+                    .accessibilityIdentifier("gestures-check-system")
+                }
+            } header: {
+                sectionTitle("System Trackpad")
+            }
+
+            WindowGestureExclusionsSection(model: model)
         }
     }
 

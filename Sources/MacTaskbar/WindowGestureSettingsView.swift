@@ -4,7 +4,6 @@ import TaskbarCore
 
 @MainActor struct WindowGestureSettingsSection: View {
     @ObservedObject var model: SettingsPanelModel
-    @State private var showingExample = false
 
     private var wg: WindowGlobalGesture { model.controller.windowGesture }
     private var config: WindowGestureSettings { model.settings.windowGestureSettings }
@@ -83,7 +82,11 @@ import TaskbarCore
 
     var body: some View {
         Section {
-            Toggle("Trackpad gestures", isOn: enabledBinding)
+            WindowGestureExampleView()
+                .opacity(config.enabled ? 1 : 0.72)
+                .accessibilityIdentifier("window-gesture-example")
+
+            Toggle("Window swipe gestures", isOn: enabledBinding)
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("window-gesture-enabled")
 
@@ -144,19 +147,7 @@ import TaskbarCore
                 .fixedSize(horizontal: false, vertical: true)
         } header: {
             HStack(spacing: 6) {
-                Text("Trackpad Gestures").font(.headline)
-                Button {
-                    showingExample.toggle()
-                } label: {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Trackpad gestures example")
-                .accessibilityIdentifier("window-gesture-example")
-                .popover(isPresented: $showingExample, arrowEdge: .trailing) {
-                    WindowGestureExampleView()
-                }
+                Text("Window Swipes").font(.headline)
                 if config.enabled && wg.needsAttention {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -387,78 +378,80 @@ private struct WindowGestureExampleView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text("Swipe over any window to arrange it")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
+        HStack(spacing: 16) {
             desktop
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.10), lineWidth: 1)
-                ZStack(alignment: .topLeading) {
-                    ForEach(contacts.indices, id: \.self) { index in
-                        let contact = contacts[index]
-                        Circle()
-                            .fill(.secondary)
-                            .frame(width: contact.2, height: contact.2)
-                            .offset(x: contact.0, y: contact.1)
+            VStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.10), lineWidth: 1)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(contacts.indices, id: \.self) { index in
+                            let contact = contacts[index]
+                            Circle()
+                                .fill(.secondary)
+                                .frame(width: contact.2 * 0.85, height: contact.2 * 0.85)
+                                .offset(x: contact.0 * 0.85, y: contact.1 * 0.85)
+                        }
                     }
+                    .frame(width: 65, height: 32, alignment: .topLeading)
+                    .offset(x: contactOffset.width * 0.85, y: contactOffset.height * 0.85)
+                    .opacity(contactOpacity)
                 }
-                .frame(width: 76, height: 37, alignment: .topLeading)
-                .offset(contactOffset)
-                .opacity(contactOpacity)
+                .frame(width: 128, height: 80)
+                .accessibilityHidden(true)
+
+                Text("Swipe over any window to arrange it")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 156, height: 98)
-            .padding(.vertical, 2)
-            .accessibilityHidden(true)
+            .frame(width: 148)
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
         .task(id: reduceMotion) { await demonstrate() }
     }
 
     private var desktop: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(LinearGradient(
                         colors: colorScheme == .dark
                             ? [Color(red: 0.20, green: 0.24, blue: 0.33), Color(red: 0.20, green: 0.29, blue: 0.27)]
                             : [Color(red: 0.88, green: 0.90, blue: 0.95), Color(red: 0.82, green: 0.89, blue: 0.87)],
                         startPoint: .topTrailing, endPoint: .bottomLeading
                     ))
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     ForEach(0..<4, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 2)
+                        RoundedRectangle(cornerRadius: 1.5)
                             .fill(index == 3 ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.18))
-                            .frame(width: 14, height: 7)
+                            .frame(width: 11, height: 6)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
                 .background(.regularMaterial, in: Capsule())
-                .position(x: geometry.size.width / 2, y: geometry.size.height - 12)
+                .position(x: geometry.size.width / 2, y: geometry.size.height - 10)
 
                 exampleWindow
                     .frame(width: geometry.size.width * windowFrame.width,
                            height: geometry.size.height * windowFrame.height)
                     .background(Color(nsColor: .windowBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
                     .opacity(windowOpacity)
                     .offset(x: geometry.size.width * windowFrame.minX,
                             y: geometry.size.height * windowFrame.minY)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .frame(height: 225)
+        .frame(height: 138)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Four-finger gestures: swipe left or right to snap a window, up to maximize, and down to minimize.")
+        .accessibilityLabel("Window swipe gestures: swipe left or right to snap a window, up to maximize, and down to minimize.")
     }
 
     private var exampleWindow: some View {

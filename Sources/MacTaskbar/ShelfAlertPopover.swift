@@ -67,7 +67,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                 } else if rectangleOnlyInMacOSMode {
                     summary = "Switch Snap with to Automatic or Rectangle, or change Rectangle-only directions."
                 } else {
-                    summary = "Install Rectangle or select macOS Window Tiling actions in Windows settings."
+                    summary = "Install Rectangle or select macOS Window Tiling actions in Gestures settings."
                 }
                 return SetupAlertItem(
                     id: id,
@@ -75,7 +75,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                     title: "Window Gestures",
                     severity: .optional,
                     summary: summary,
-                    actionTitle: canLaunchRectangle ? "Open Rectangle" : "Window Settings"
+                    actionTitle: canLaunchRectangle ? "Open Rectangle" : "Gesture Settings"
                 )
             case .loginItemsApproval:
                 return SetupAlertItem(

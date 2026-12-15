@@ -2617,7 +2617,7 @@ import TaskbarCore
             if windowGesture.needsRectangleLaunch {
                 launchRectangleInBackground()
             } else {
-                showSettings(page: .windows)
+                showSettings(page: .gestures)
             }
         case .loginItemsApproval:
             shelf.dismiss(.settings)
@@ -2631,7 +2631,7 @@ import TaskbarCore
             if retriedWindowGesture { retryWindowGesture() }
             refreshSetupAlerts()
             if !retriedShortcut && !retriedGesture && !retriedWindowGesture {
-                showSettings(page: windowGestureNeedsRecovery ? .windows : .launchpad)
+                showSettings(page: (windowGestureNeedsRecovery || (gestureNeedsRecovery && !shortcutNeedsRecovery)) ? .gestures : .launchpad)
             }
         }
     }

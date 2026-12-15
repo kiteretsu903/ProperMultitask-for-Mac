@@ -509,7 +509,6 @@ extension SettingsPanelModel {
                 taskbarSection
                 appPanelSection
             }
-            windowGestureSection
         }
         .onAppear { model.refresh() }
     }
@@ -620,37 +619,30 @@ extension SettingsPanelModel {
         }
     }
 
-    private var windowGestureSection: some View {
-        let excluded = model.excludedWindowGestureApps
-        let excludedIDs = Set(model.settings.excludedWindowGestureApps)
-        let running = model.runningRegularApps(excluding: excludedIDs)
-        return Section("Window Gesture Exclusions") {
-            Text("Swipes over windows from these apps will not trigger window snapping or minimizing.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if excluded.isEmpty {
-                Text("No apps excluded from window gestures").foregroundStyle(.secondary)
-            } else {
-                ForEach(excluded) { app in
-                    AppEntryRow(
-                        app: app,
-                        actionSymbol: "minus.circle",
-                        actionHelp: "Allow window gestures for \(app.name)",
-                        accessibilityLabel: "Remove \(app.name) from window gesture exclusions",
-                        accessibilityID: "remove-window-gesture-excluded-" + app.id
-                    ) {
-                        model.removeExcludedWindowGestureApp(app.id)
+    fileprivate static func runningAppsList(
+        running: [ExcludedTaskbarApp],
+        accessibilityPrefix: String,
+        onExclude: @escaping (String) -> Void
+    ) -> some View {
+        Group {
+            if !running.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Running Apps")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(running) { app in
+                        AppEntryRow(
+                            app: app,
+                            actionSymbol: "plus.circle",
+                            actionHelp: "Exclude \(app.name)",
+                            accessibilityLabel: "Exclude \(app.name)",
+                            accessibilityID: accessibilityPrefix + app.id
+                        ) {
+                            onExclude(app.id)
+                        }
                     }
                 }
-            }
-
-            Button("Add Apps…") { model.chooseExcludedWindowGestureApps() }
-                .accessibilityIdentifier("add-window-gesture-excluded-apps")
-
-            runningAppsSubsection(running: running, accessibilityPrefix: "quick-exclude-window-gesture-") { id in
-                model.excludeWindowGestureAppIDs([id])
+                .padding(.top, 4)
             }
         }
     }
@@ -661,24 +653,52 @@ extension SettingsPanelModel {
         accessibilityPrefix: String,
         onExclude: @escaping (String) -> Void
     ) -> some View {
-        if !running.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Running Apps")
-                    .font(.caption.weight(.semibold))
+        Self.runningAppsList(running: running, accessibilityPrefix: accessibilityPrefix, onExclude: onExclude)
+    }
+}
+
+@MainActor struct WindowGestureExclusionsSection: View {
+    @ObservedObject var model: SettingsPanelModel
+
+    var body: some View {
+        let excluded = model.excludedWindowGestureApps
+        let excludedIDs = Set(model.settings.excludedWindowGestureApps)
+        let running = model.runningRegularApps(excluding: excludedIDs)
+        let title = excluded.isEmpty ? "Excluded apps" : "Excluded apps (\(excluded.count))"
+        return Section {
+            SettingsDisclosure(title: title, symbol: "hand.raised.slash", autoExpand: !excluded.isEmpty) {
+                Text("Swipes over windows from these apps will not trigger window snapping or minimizing.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                ForEach(running) { app in
-                    AppEntryRow(
-                        app: app,
-                        actionSymbol: "plus.circle",
-                        actionHelp: "Exclude \(app.name)",
-                        accessibilityLabel: "Exclude \(app.name)",
-                        accessibilityID: accessibilityPrefix + app.id
-                    ) {
-                        onExclude(app.id)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if excluded.isEmpty {
+                    Text("No apps excluded from window gestures").foregroundStyle(.secondary)
+                } else {
+                    ForEach(excluded) { app in
+                        AppEntryRow(
+                            app: app,
+                            actionSymbol: "minus.circle",
+                            actionHelp: "Allow window gestures for \(app.name)",
+                            accessibilityLabel: "Remove \(app.name) from window gesture exclusions",
+                            accessibilityID: "remove-window-gesture-excluded-" + app.id
+                        ) {
+                            model.removeExcludedWindowGestureApp(app.id)
+                        }
                     }
                 }
+
+                Button("Add Apps…") { model.chooseExcludedWindowGestureApps() }
+                    .accessibilityIdentifier("add-window-gesture-excluded-apps")
+
+                ExclusionsTabSections.runningAppsList(
+                    running: running,
+                    accessibilityPrefix: "quick-exclude-window-gesture-"
+                ) { id in
+                    model.excludeWindowGestureAppIDs([id])
+                }
             }
-            .padding(.top, 4)
         }
+        .onAppear { model.refresh() }
     }
 }
