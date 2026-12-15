@@ -337,6 +337,64 @@ struct ShelfCategoryManagerData {
     }
 }
 
+@MainActor private struct PrivacyDisclosureRow: View {
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Privacy")
+                            .fontWeight(.medium)
+                            .foregroundStyle(.primary)
+                        Text("All data, previews, and preferences stay locally on your Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Privacy")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("settings-disclosure-privacy")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    privacyNote("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
+                    privacyNote("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
+                    privacyNote("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured global keyboard shortcuts and gestures.")
+                    privacyNote("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
+                }
+                .padding(.top, 10)
+                .padding(.leading, 28)
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func privacyNote(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 @MainActor struct SettingsPageView: View {
     @ObservedObject var model: SettingsPanelModel
     let page: SettingsPage
@@ -408,23 +466,24 @@ struct ShelfCategoryManagerData {
         }
     }
 
-    private func statusBadge(ok: Bool, okText: String, issueText: String, neutral: Bool = false) -> some View {
+    private func statusLabel(ok: Bool, okText: String, issueText: String, neutral: Bool = false) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: ok ? "checkmark.circle.fill" : (neutral ? "minus.circle" : "exclamationmark.circle.fill"))
-                .foregroundStyle(ok ? Color.green : (neutral ? Color.secondary : Color.orange))
+            if !ok && !neutral {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: 12))
+            }
             Text(ok ? okText : issueText)
-                .foregroundStyle(ok || neutral ? Color.secondary : Color.orange)
+                .font(.callout)
+                .foregroundStyle(ok || neutral ? .secondary : .primary)
         }
-        .font(.callout)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func requirementPill(_ title: String, required: Bool) -> some View {
+    private func requirementLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(required ? Color.orange : Color.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill((required ? Color.orange : Color.secondary).opacity(0.14)))
+            .font(.caption)
+            .foregroundStyle(.secondary.opacity(0.75))
     }
 
     private var general: some View {
@@ -433,7 +492,7 @@ struct ShelfCategoryManagerData {
                 HStack {
                     Text("Service status")
                     Spacer()
-                    statusBadge(
+                    statusLabel(
                         ok: !model.hasAttentionIssues,
                         okText: "Running",
                         issueText: "Attention needed"
@@ -459,36 +518,52 @@ struct ShelfCategoryManagerData {
                     Text(model.controller.windowGesture.status).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-window-gesture")
-                if model.shortcutNeedsRecovery {
-                    Button("Configure Shortcuts…") { model.owner?.navigation.select(.shortcuts) }
-                        .accessibilityIdentifier("runtime-configure-inputs")
-                }
-                if (settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention) ||
-                   (settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention) {
-                    Button("Configure Gestures…") { model.owner?.navigation.select(.gestures) }
-                        .accessibilityIdentifier("runtime-configure-window-gestures")
+                let gestureNeedsConfig = (settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention) ||
+                    (settings.windowGestureSettings.enabled && model.controller.windowGesture.needsAttention)
+                if model.shortcutNeedsRecovery || gestureNeedsConfig {
+                    HStack(spacing: 8) {
+                        Spacer()
+                        if model.shortcutNeedsRecovery {
+                            Button("Configure Shortcuts…") { model.owner?.navigation.select(.shortcuts) }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("runtime-configure-inputs")
+                        }
+                        if gestureNeedsConfig {
+                            Button("Configure Gestures…") { model.owner?.navigation.select(.gestures) }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("runtime-configure-window-gestures")
+                        }
+                    }
                 }
             } header: {
                 sectionTitle("Status")
             }
 
             Section {
+                let login = model.controller.loginLaunch
                 Toggle("Launch at login", isOn: model.loginStartup)
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("login-startup-enabled")
-                    .disabled(!model.controller.loginLaunch.allowed)
-                note(model.controller.loginLaunch.status)
-                    .accessibilityIdentifier("login-startup-status")
-                if model.controller.loginLaunch.needsApproval {
-                    Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
-                        .accessibilityIdentifier("login-startup-settings")
-                }
-                if model.controller.loginLaunch.canRetry {
-                    Button("Retry Login Startup") {
-                        model.controller.loginLaunch.retry()
-                        model.refresh()
+                    .disabled(!login.allowed)
+                if !login.allowed || login.needsApproval || login.error != nil {
+                    HStack(alignment: .center, spacing: 8) {
+                        statusLabel(ok: false, okText: "", issueText: login.status, neutral: !login.allowed)
+                            .accessibilityIdentifier("login-startup-status")
+                        Spacer(minLength: 8)
+                        if login.needsApproval {
+                            Button("Settings…") { login.openSettings() }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("login-startup-settings")
+                        }
+                        if login.canRetry {
+                            Button("Retry") {
+                                login.retry()
+                                model.refresh()
+                            }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("login-startup-retry")
+                        }
                     }
-                    .accessibilityIdentifier("login-startup-retry")
                 }
                 toggle("Show Mac Taskbar in the menu bar", \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
             } header: {
@@ -507,40 +582,13 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                HStack(spacing: 10) {
-                    Text("Live status checks update automatically when returning from System Settings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Refresh Status") {
-                        model.controller.globalGesture.refreshSystemSettings()
-                        model.controller.windowGesture.refreshSystemSettings()
-                        model.controller.loginLaunch.refresh()
-                        model.controller.refreshSetupAlerts()
-                        model.refresh()
-                    }
-                    .accessibilityIdentifier("refresh-setup-status")
-                    if !settings.dismissedSetupAlerts.isEmpty {
-                        Button("Restore Ignored Alerts") {
-                            model.controller.restoreIgnoredSetupAlerts()
-                            model.refresh()
-                        }
-                        .accessibilityIdentifier("restore-ignored-alerts")
-                    }
-                }
-            } header: {
-                sectionTitle("Permissions & System Setup")
-            }
-
-            Section {
                 permissionDetailRow(
                     title: WindowControlPermission.name,
                     required: true,
                     granted: model.accessibilityGranted,
                     okText: "Enabled",
                     missingText: "Not enabled",
-                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, global keyboard shortcuts, four-finger pinch gesture, and window swipe gestures.",
-                    buttonTitle: "Open \(WindowControlPermission.name) Settings",
+                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock badges, global shortcuts, and trackpad gestures.",
                     id: "general-permission-window-control"
                 ) {
                     SettingsWindow.openAX()
@@ -553,91 +601,68 @@ struct ShelfCategoryManagerData {
                     okText: "Enabled",
                     missingText: settings.previews ? "Not enabled" : "Off",
                     neutralWhenMissing: !settings.previews,
-                    description: "Only needed to render live window previews when hovering over taskbar items.",
-                    buttonTitle: "Open Screen Recording Settings",
+                    description: "Only needed for live window previews when hovering over taskbar items.",
                     id: "general-permission-screen-recording"
                 ) {
                     model.owner?.openSC()
                 }
-            } header: {
-                sectionTitle("System Permissions")
-            }
 
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    let pinchActive = settings.shelfGestureEnabled
-                    let windowActive = settings.windowGestureSettings.enabled
-                    let anyActive = pinchActive || windowActive
-                    HStack(spacing: 8) {
-                        Text("Trackpad Gestures").fontWeight(.medium)
-                        requirementPill("Optional", required: false)
-                        Spacer()
-                        let conflict = (pinchActive && model.controller.globalGesture.systemSettings.openingConflict) ||
-                            (windowActive && model.controller.windowGesture.systemConflict)
-                        let unknown = pinchActive && model.controller.globalGesture.systemSettings.openingUnknown
-                        statusBadge(
-                            ok: !conflict && !unknown,
-                            okText: anyActive ? "Ready" : "Off",
-                            issueText: conflict ? "System gesture conflict" : "Check System Settings",
-                            neutral: !anyActive
-                        )
-                    }
-                    let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
-                    let swipeSummary = occupiedFingers.isEmpty
-                        ? "No 3/4-finger system swipes"
-                        : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                    note(windowActive ? "\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)" : model.controller.globalGesture.systemSettings.summary)
-                    HStack(spacing: 8) {
-                        Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
-                            .accessibilityIdentifier("general-open-trackpad-settings")
-                        Button("Check System Gestures") {
-                            model.controller.globalGesture.refreshSystemSettings()
-                            model.controller.windowGesture.refreshSystemSettings()
-                            model.controller.refreshSetupAlerts()
+                let pinchActive = settings.shelfGestureEnabled
+                let windowActive = settings.windowGestureSettings.enabled
+                let anyActive = pinchActive || windowActive
+                let conflict = (pinchActive && model.controller.globalGesture.systemSettings.openingConflict) ||
+                    (windowActive && model.controller.windowGesture.systemConflict)
+                let unknown = pinchActive && model.controller.globalGesture.systemSettings.openingUnknown
+                let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
+                let swipeSummary = occupiedFingers.isEmpty
+                    ? "No 3/4-finger system swipes"
+                    : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
+                let gestureSummary = windowActive
+                    ? "\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)"
+                    : model.controller.globalGesture.systemSettings.summary
+
+                permissionDetailRow(
+                    title: "Trackpad Gestures",
+                    required: false,
+                    granted: !conflict && !unknown,
+                    okText: anyActive ? "Ready" : "Off",
+                    missingText: conflict ? "Conflict" : "Check settings",
+                    neutralWhenMissing: !anyActive,
+                    description: gestureSummary,
+                    id: "general-open-trackpad-settings"
+                ) {
+                    SettingsWindow.openTrackpadSettings()
+                }
+
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Status updates automatically when returning from System Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    if !settings.dismissedSetupAlerts.isEmpty {
+                        Button("Restore Alerts") {
+                            model.controller.restoreIgnoredSetupAlerts()
                             model.refresh()
                         }
-                        .accessibilityIdentifier("general-check-system-gestures")
+                        .controlSize(.small)
+                        .accessibilityIdentifier("restore-ignored-alerts")
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("Login Items").fontWeight(.medium)
-                        requirementPill("Optional", required: false)
-                        Spacer()
-                        let login = model.controller.loginLaunch
-                        statusBadge(
-                            ok: login.enabled && !login.needsApproval && login.error == nil,
-                            okText: "Enabled",
-                            issueText: login.needsApproval ? "Approval required" : (login.error != nil ? "Needs attention" : "Disabled"),
-                            neutral: !login.enabled && !login.needsApproval && login.error == nil
-                        )
+                    Button("Refresh") {
+                        model.controller.globalGesture.refreshSystemSettings()
+                        model.controller.windowGesture.refreshSystemSettings()
+                        model.controller.loginLaunch.refresh()
+                        model.controller.refreshSetupAlerts()
+                        model.refresh()
                     }
-                    note(model.controller.loginLaunch.status)
-                    if model.controller.loginLaunch.needsApproval {
-                        Button("Open Login Items Settings") { model.controller.loginLaunch.openSettings() }
-                            .accessibilityIdentifier("general-open-login-items")
-                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("refresh-setup-status")
                 }
             } header: {
-                sectionTitle("System Settings")
+                sectionTitle("Permissions & System")
             }
 
             Section {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(Color.green)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Privacy Promise")
-                            .font(.subheadline.weight(.semibold))
-                        note("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
-                        note("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
-                        note("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured global keyboard shortcuts and gestures.")
-                        note("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
-                    }
-                }
-                .padding(.vertical, 2)
+                PrivacyDisclosureRow()
             }
 
             Section {
@@ -656,20 +681,26 @@ struct ShelfCategoryManagerData {
         missingText: String,
         neutralWhenMissing: Bool = false,
         description: String,
-        buttonTitle: String,
         id: String,
         action: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title).fontWeight(.medium)
-                requirementPill(required ? "Required" : "Optional", required: required)
-                Spacer()
-                statusBadge(ok: granted, okText: okText, issueText: missingText, neutral: neutralWhenMissing)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title).fontWeight(.medium)
+                    requirementLabel(required ? "Required" : "Optional")
+                }
+                note(description)
             }
-            note(description)
-            Button(buttonTitle, action: action)
-                .accessibilityIdentifier(id)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                statusLabel(ok: granted, okText: okText, issueText: missingText, neutral: neutralWhenMissing)
+                Button("Settings…", action: action)
+                    .controlSize(.small)
+                    .accessibilityIdentifier(id)
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.vertical, 2)
     }
