@@ -257,12 +257,12 @@ import TaskbarCore
 
         guard let key = action.macOSMenuKey else { return }
         let expectedTitles = catalog.titles(forKey: key)
-        if let item = findTilingMenuItem(in: windowMenu, selector: action.macOSMenuSelector, titles: expectedTitles, catalog: catalog, isCurrent: isCurrent),
-           isCurrent(),
-           confirmTargetFocused(appElement: appElement, target: target),
-           isCurrent() {
+        if let item = findTilingMenuItem(in: windowMenu, selector: action.macOSMenuSelector, titles: expectedTitles, catalog: catalog, isCurrent: isCurrent) {
             let initialFrame = action.mayOverlapTaskbarWhenTiled ? AX.frame(target.window) : nil
-            if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success,
+            if isCurrent(),
+               confirmTargetFocused(appElement: appElement, target: target),
+               isCurrent(),
+               AXUIElementPerformAction(item, kAXPressAction as CFString) == .success,
                action.mayOverlapTaskbarWhenTiled {
                 onDispatched?(target, initialFrame, isCurrent)
             }

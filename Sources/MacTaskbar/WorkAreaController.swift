@@ -53,6 +53,7 @@ final class WorkAreaPermit: @unchecked Sendable {
         isCurrent: @escaping @Sendable () -> Bool
     ) {
         guard lastEnabled, isCurrent() else { return }
+        guard c.service.onlyPID == nil || c.service.onlyPID == target.pid else { return }
         guard let identity = c.windows.first(where: { $0.identity.pid == target.pid && $0.identity.windowID == target.windowID })?.identity
                 ?? ProcessLaunch.kernelTime(target.pid).map({ WindowIdentity(pid: target.pid, launched: $0, windowID: target.windowID) }) else {
             return
@@ -146,8 +147,7 @@ final class WorkAreaPermit: @unchecked Sendable {
               let space = c.activeSpace(for: display) else { return }
         if let tracked = c.windows.first(where: { $0.identity == identity }) {
             guard tracked.standardWindow, tracked.nativeFullscreen == false,
-                  tracked.customFullscreenStructure == false, !tracked.minimized, !tracked.appHidden,
-                  tracked.spaces.contains(space) else { return }
+                  tracked.customFullscreenStructure == false, !tracked.minimized, !tracked.appHidden else { return }
         }
         let visible = Geometry.appKitRect(display.screen.visibleFrame, primaryHeight: DisplayState.primaryHeight)
         guard WorkAreaAction.resemblesTile(frame, visible: visible) else { return }
@@ -155,7 +155,6 @@ final class WorkAreaPermit: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         guard let targetRect = WorkArea.correction(frame: frame, display: owner.frame, available: area),
               attempts.begin(identity, expected: frame, target: targetRect, now: now) else { return }
-        actions.consume(identity)
         dispatchClearWorkArea(
             identity: identity,
             expected: frame,
@@ -173,21 +172,21 @@ final class WorkAreaPermit: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         let ids = Set(controller.windows.map(\.identity))
         attempts.retain(ids); actions.retain(ids); inFlight.formIntersection(ids)
-        expediteTokens = expediteTokens.filter { ids.contains($0.key) }
+        expediteTokens = expediteTokens.filter { ids.contains($0.key) || ProcessLaunch.kernelTime($0.key.pid) == $0.key.launched }
         actions.pointerChanged(down: NSEvent.pressedMouseButtons != 0)
         for w in freshWindows {
-            attempts.observeFrame(w.identity, frame: w.frame)
             guard let owner = Geometry.owner(of: w.frame,displays: controller.displays.map(\.geometry)),
                   let display = controller.displays.first(where: { $0.geometry.id == owner.id }) else { continue }
             let visible = Geometry.appKitRect(display.screen.visibleFrame,primaryHeight: DisplayState.primaryHeight)
+            attempts.observeFrame(w.identity, frame: w.frame, visible: visible)
             actions.observe(w.identity, frame: w.frame, visible: visible, now: now)
         }
         armPending(controller, now: now)
     }
 
-    private func armPending(_ c: TaskbarController, now: TimeInterval) {
+    private func armPending(_ c: TaskbarController, now: TimeInterval, futureOnly: Bool = false) {
         pending?.cancel(); pending = nil
-        guard lastEnabled, let readyAt = actions.nextReadyAt(now: now) else { return }
+        guard lastEnabled, let readyAt = actions.nextReadyAt(now: now, futureOnly: futureOnly, excluding: inFlight) else { return }
         let work = DispatchWorkItem { [weak self, weak c] in
             guard let self, let c else { return }
             self.pending = nil
@@ -203,18 +202,24 @@ final class WorkAreaPermit: @unchecked Sendable {
         let ticket = permit
         for w in c.windows {
             guard !inFlight.contains(w.identity),
-                  actions.shouldCorrect(w.identity,frame: w.frame,now: now),
-                  w.standardWindow, w.nativeFullscreen == false,
+                  actions.shouldCorrect(w.identity,frame: w.frame,now: now) else { continue }
+            guard w.standardWindow, w.nativeFullscreen == false,
                   w.customFullscreenStructure == false, !w.minimized, !w.appHidden,
                   let owner = Geometry.owner(of: w.frame,displays: c.displays.map(\.geometry)),
                   let display = c.displays.first(where: { $0.geometry.id == owner.id }),
                   !c.fullscreenHiddenDisplays.contains(owner.id),
-                  let space = c.activeSpace(for: display), w.spaces.contains(space) else { continue }
+                  let space = c.activeSpace(for: display), w.spaces.contains(space) else {
+                actions.consume(w.identity)
+                continue
+            }
             let visible = Geometry.appKitRect(display.screen.visibleFrame,primaryHeight: DisplayState.primaryHeight)
             let area = WorkArea.available(display: owner.frame,systemVisible: visible,
                                           barHeight: c.settings.style.metrics.barHeight)
             guard let target = WorkArea.correction(frame: w.frame,display: owner.frame,available: area),
-                  attempts.begin(w.identity, expected: w.frame, target: target, now: now) else { continue }
+                  attempts.begin(w.identity, expected: w.frame, target: target, now: now) else {
+                actions.consume(w.identity)
+                continue
+            }
             dispatchClearWorkArea(
                 identity: w.identity,
                 expected: w.frame,
@@ -226,7 +231,7 @@ final class WorkAreaPermit: @unchecked Sendable {
                 controller: c
             )
         }
-        armPending(c, now: ProcessInfo.processInfo.systemUptime)
+        armPending(c, now: ProcessInfo.processInfo.systemUptime, futureOnly: true)
         c.writeStatus(); c.settingsWindow?.updateStatus()
     }
 
@@ -257,8 +262,8 @@ final class WorkAreaPermit: @unchecked Sendable {
             if result == false { self.attempts.rejected(identity) }
             if result == nil { self.attempts.abandoned(identity) }
             c.writeStatus(); c.settingsWindow?.updateStatus()
-            if result != nil || !ticket.cancelled { c.scheduleRefresh() }
-            self.armPending(c, now: ProcessInfo.processInfo.systemUptime)
+            if result != nil { c.scheduleRefresh() }
+            self.armPending(c, now: ProcessInfo.processInfo.systemUptime, futureOnly: true)
         }
     }
 }

@@ -33,7 +33,7 @@ struct ShelfCategoryManagerData {
     unowned let controller: TaskbarController
     weak var owner: SettingsWindow?
     @Published private(set) var revision = 0
-    @Published var excludedAppError = ""
+    @Published var exclusionErrors: [ExclusionErrorScope: String] = [:]
     let excludedAppMetadata = ExcludedAppMetadataLoader()
     private var fingerprint = ""
 

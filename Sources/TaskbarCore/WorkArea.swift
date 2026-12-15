@@ -37,10 +37,13 @@ public struct WorkAreaAttempts {
         var times: [TimeInterval]
     }
     private var recent: [WindowIdentity: History] = [:]
+    private var totalRecent: [WindowIdentity: [TimeInterval]] = [:]
     public private(set) var paused: Set<WindowIdentity> = []
     public init() {}
     public mutating func begin(_ id: WindowIdentity, expected: CGRect, target: CGRect, now: TimeInterval) -> Bool {
         guard !paused.contains(id) else { return false }
+        let bounded = (totalRecent[id] ?? []).filter { now - $0 < 3 }
+        guard bounded.count < 6 else { paused.insert(id); return false }
         if var existing = recent[id], Geometry.approximatelyEqual(existing.expected, expected, tolerance: 2) {
             let times = existing.times.filter { now - $0 < 3 }
             guard times.count < 2 else { paused.insert(id); return false }
@@ -48,27 +51,38 @@ public struct WorkAreaAttempts {
             existing.target = target
             existing.times = times + [now]
             recent[id] = existing
+            totalRecent[id] = bounded + [now]
             return true
         }
         recent[id] = History(expected: expected, target: target, times: [now])
+        totalRecent[id] = bounded + [now]
         return true
     }
-    public mutating func observeFrame(_ id: WindowIdentity, frame: CGRect) {
+    public mutating func observeFrame(_ id: WindowIdentity, frame: CGRect, visible: CGRect) {
         guard let history = recent[id] else { return }
         let atExpected = Geometry.approximatelyEqual(history.expected, frame, tolerance: 2)
         let atTarget = Geometry.approximatelyEqual(history.target, frame, tolerance: 2)
-        if !atExpected && !atTarget {
-            recent[id] = nil
-        }
+        guard !atExpected && !atTarget else { return }
+        let sameColumn = abs(frame.minX - history.target.minX) <= 4
+            && abs(frame.width - history.target.width) <= 4
+            && frame.height >= min(history.target.height, history.expected.height) - 2
+            && frame.height <= max(history.target.height, history.expected.height) + 2
+        guard !sameColumn, !WorkAreaAction.resemblesTile(frame, visible: visible) else { return }
+        recent[id] = nil
     }
     public mutating func rejected(_ id: WindowIdentity) { paused.insert(id) }
     public mutating func abandoned(_ id: WindowIdentity) {
+        if var times = totalRecent[id], !times.isEmpty {
+            times.removeLast()
+            totalRecent[id] = times.isEmpty ? nil : times
+        }
         guard var history = recent[id], !history.times.isEmpty else { return }
         history.times.removeLast()
         recent[id] = history.times.isEmpty ? nil : history
     }
     public mutating func retain(_ ids: Set<WindowIdentity>) {
         recent = recent.filter { ids.contains($0.key) }
+        totalRecent = totalRecent.filter { ids.contains($0.key) }
         paused.formIntersection(ids)
     }
 }
@@ -177,9 +191,12 @@ public struct WorkAreaActions {
             }
         }
     }
-    public func nextReadyAt(now: TimeInterval) -> TimeInterval? {
+    public func nextReadyAt(now: TimeInterval, futureOnly: Bool = false, excluding: Set<WindowIdentity> = []) -> TimeInterval? {
         guard !mouseDown else { return nil }
-        return candidates.values.filter { now <= $0.expires }.map(\.readyAt).min()
+        return candidates
+            .filter { !excluding.contains($0.key) && now <= $0.value.expires && (!futureOnly || $0.value.readyAt > now) }
+            .map(\.value.readyAt)
+            .min()
     }
     public func shouldCorrect(_ id: WindowIdentity, frame: CGRect, now: TimeInterval) -> Bool {
         guard !mouseDown, let candidate = candidates[id],

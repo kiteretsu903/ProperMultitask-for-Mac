@@ -42,9 +42,11 @@ final class WorkAreaActionTests: XCTestCase {
         actions.observe(id, frame: leftHalf, visible: visible, now: 0.4)
         XCTAssertFalse(actions.shouldCorrect(id, frame: leftHalf, now: 0.5))
         XCTAssertTrue(actions.shouldCorrect(id, frame: leftHalf, now: 0.6))
+        XCTAssertNil(actions.nextReadyAt(now: 0.6, futureOnly: true))
 
         // Direct Left Half -> Right Half switch (same dimensions, only minX changed).
         actions.observe(id, frame: rightHalf, visible: visible, now: 0.7)
+        XCTAssertEqual(actions.nextReadyAt(now: 0.7, futureOnly: true) ?? -1, 1.05, accuracy: 1e-6)
         XCTAssertTrue(actions.shouldCorrect(id, frame: rightHalf, now: 1.1))
 
         // Arbitrary floating window moved to bottom edge must still not trigger.
@@ -71,18 +73,21 @@ final class WorkAreaActionTests: XCTestCase {
         XCTAssertTrue(attempts.begin(id, expected: fill, target: fillTrimmed, now: 1.5))
 
         // Untiling to a floating frame clears bounce history for the same tile.
-        attempts.observeFrame(id, frame: small)
+        attempts.observeFrame(id, frame: small, visible: visible)
         XCTAssertTrue(attempts.begin(id, expected: fill, target: fillTrimmed, now: 1.8))
-        attempts.observeFrame(id, frame: small)
+        attempts.observeFrame(id, frame: small, visible: visible)
         XCTAssertTrue(attempts.begin(id, expected: fill, target: fillTrimmed, now: 2.1))
         XCTAssertFalse(attempts.paused.contains(id))
 
-        // Bouncing back to the same expected frame without untiling 3 times pauses it.
+        // Bouncing back to the same expected frame (even via an intermediate vertical resize frame) pauses it.
+        let intermediate = CGRect(x: left.minX, y: left.minY, width: left.width, height: left.height - 20)
         var bouncing = WorkAreaAttempts()
         XCTAssertTrue(bouncing.begin(id, expected: left, target: leftTrimmed, now: 0.0))
-        bouncing.observeFrame(id, frame: leftTrimmed)
+        bouncing.observeFrame(id, frame: leftTrimmed, visible: visible)
+        bouncing.observeFrame(id, frame: intermediate, visible: visible)
         XCTAssertTrue(bouncing.begin(id, expected: left, target: leftTrimmed, now: 0.4))
-        bouncing.observeFrame(id, frame: left)
+        bouncing.observeFrame(id, frame: intermediate, visible: visible)
+        bouncing.observeFrame(id, frame: left, visible: visible)
         XCTAssertFalse(bouncing.begin(id, expected: left, target: leftTrimmed, now: 0.8))
         XCTAssertTrue(bouncing.paused.contains(id))
     }

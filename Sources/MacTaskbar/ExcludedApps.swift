@@ -80,7 +80,25 @@ struct ExcludedTaskbarApp: Identifiable {
     }
 }
 
+enum ExclusionErrorScope: Hashable {
+    case taskbar
+    case shelf
+    case windowGesture
+}
+
 extension SettingsPanelModel {
+    func exclusionError(for scope: ExclusionErrorScope) -> String {
+        exclusionErrors[scope] ?? ""
+    }
+
+    func setExclusionError(_ message: String, for scope: ExclusionErrorScope) {
+        if message.isEmpty {
+            exclusionErrors.removeValue(forKey: scope)
+        } else {
+            exclusionErrors[scope] = message
+        }
+    }
+
     func resolvedApps(for ids: [String]) -> [ExcludedTaskbarApp] {
         ids.map { excludedAppMetadata.entries[$0] ?? ExcludedTaskbarApp(id: $0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -109,6 +127,7 @@ extension SettingsPanelModel {
     private func pickApplicationBundleIDs(
         title: String,
         prompt: String,
+        scope: ExclusionErrorScope? = nil,
         multiple: Bool = true,
         onPick: @escaping ([String]) -> Void
     ) {
@@ -132,7 +151,9 @@ extension SettingsPanelModel {
                 }
                 ids.append(id)
             }
-            self.excludedAppError = invalid ? "Choose an application with a bundle identifier." : ""
+            if let scope {
+                self.setExclusionError(invalid ? "Choose an application with a bundle identifier." : "", for: scope)
+            }
             if !ids.isEmpty { onPick(ids) }
         }
         if let window = owner?.window {
@@ -172,18 +193,18 @@ extension SettingsPanelModel {
 
     func excludeTaskbarAppIDs(_ ids: [String]) {
         controller.excludeAppsFromTaskbar(ids)
-        excludedAppError = ""
+        setExclusionError("", for: .taskbar)
         refresh()
     }
 
     func removeExcludedApp(_ id: String) {
         settings.excludedTaskbarApps.removeAll { $0 == id }
-        excludedAppError = ""
+        setExclusionError("", for: .taskbar)
         refresh()
     }
 
     func chooseExcludedApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from the taskbar", prompt: "Exclude") { [weak self] ids in
+        pickApplicationBundleIDs(title: "Exclude apps from the taskbar", prompt: "Exclude", scope: .taskbar) { [weak self] ids in
             self?.excludeTaskbarAppIDs(ids)
         }
     }
@@ -192,28 +213,30 @@ extension SettingsPanelModel {
         let catalogIDs = Set(controller.shelf.categoryApplications.map(\.id))
         let valid = ids.filter { catalogIDs.contains($0) && !controller.shelf.hiddenApplications.contains($0) }
         guard !valid.isEmpty else {
-            if !ids.isEmpty { excludedAppError = "Selected app was not found in the App Panel list." }
+            if !ids.isEmpty {
+                setExclusionError("Selected app was not found in the App Panel list.", for: .shelf)
+            }
             return
         }
-        excludedAppError = ""
+        setExclusionError("", for: .shelf)
         changeCategories(.visibility(valid, hidden: true))
     }
 
     func unhideShelfApp(_ id: String) {
-        excludedAppError = ""
+        setExclusionError("", for: .shelf)
         guard controller.shelf.hiddenApplications.contains(id) else { return }
         changeCategories(.visibility([id], hidden: false))
     }
 
     func chooseHiddenShelfApps() {
-        pickApplicationBundleIDs(title: "Hide apps from App Panel", prompt: "Hide") { [weak self] ids in
+        pickApplicationBundleIDs(title: "Hide apps from App Panel", prompt: "Hide", scope: .shelf) { [weak self] ids in
             self?.hideShelfAppIDs(ids)
         }
     }
 
     func removeUnifiedExcludedApp(_ id: String) {
         settings.excludedTaskbarApps.removeAll { $0 == id }
-        excludedAppError = ""
+        setExclusionError("", for: .taskbar)
         if controller.shelf.hiddenApplications.contains(id) {
             changeCategories(.visibility([id], hidden: false))
         } else {
@@ -222,7 +245,7 @@ extension SettingsPanelModel {
     }
 
     func chooseUnifiedExcludedApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from Taskbar and App Panel", prompt: "Exclude") { [weak self] ids in
+        pickApplicationBundleIDs(title: "Exclude apps from Taskbar and App Panel", prompt: "Exclude", scope: .taskbar) { [weak self] ids in
             self?.excludeTaskbarAppIDs(ids)
         }
     }
@@ -237,18 +260,18 @@ extension SettingsPanelModel {
         let valid = ids.filter { !$0.isEmpty }
         guard !valid.isEmpty else { return }
         settings.excludedWindowGestureApps = Array(Set(settings.excludedWindowGestureApps).union(valid))
-        excludedAppError = ""
+        setExclusionError("", for: .windowGesture)
         refresh()
     }
 
     func removeExcludedWindowGestureApp(_ id: String) {
         settings.excludedWindowGestureApps.removeAll { $0 == id }
-        excludedAppError = ""
+        setExclusionError("", for: .windowGesture)
         refresh()
     }
 
     func chooseExcludedWindowGestureApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from Window Gestures", prompt: "Exclude") { [weak self] ids in
+        pickApplicationBundleIDs(title: "Exclude apps from Window Gestures", prompt: "Exclude", scope: .windowGesture) { [weak self] ids in
             self?.excludeWindowGestureAppIDs(ids)
         }
     }
@@ -541,8 +564,9 @@ extension SettingsPanelModel {
                 model.excludeTaskbarAppIDs([id])
             }
 
-            if !model.excludedAppError.isEmpty {
-                Text(model.excludedAppError).font(.caption).foregroundStyle(.secondary)
+            let error = model.exclusionError(for: .taskbar)
+            if !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -575,8 +599,9 @@ extension SettingsPanelModel {
                 model.excludeTaskbarAppIDs([id])
             }
 
-            if !model.excludedAppError.isEmpty {
-                Text(model.excludedAppError).font(.caption).foregroundStyle(.secondary)
+            let error = model.exclusionError(for: .taskbar)
+            if !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -613,7 +638,10 @@ extension SettingsPanelModel {
             }
             .disabled(!model.categoryControlsReady)
 
-            if let status = model.categoryStatus {
+            let shelfError = model.exclusionError(for: .shelf)
+            if !shelfError.isEmpty {
+                Text(shelfError).font(.caption).foregroundStyle(.secondary)
+            } else if let status = model.categoryStatus {
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -690,6 +718,12 @@ extension SettingsPanelModel {
 
                 Button("Add Apps…") { model.chooseExcludedWindowGestureApps() }
                     .accessibilityIdentifier("add-window-gesture-excluded-apps")
+
+                let error = model.exclusionError(for: .windowGesture)
+                if !error.isEmpty {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("window-gesture-excluded-error")
+                }
 
                 ExclusionsTabSections.runningAppsList(
                     running: running,
