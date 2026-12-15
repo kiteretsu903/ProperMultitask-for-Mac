@@ -170,11 +170,28 @@ struct ShelfCategoryManagerData {
     var rectangleSummary: String { controller.rectangle.summary(controller) }
     var restartAvailable: Bool {
         let r = controller.rectangle
-        return r.needsRestart && !r.isSettling && !r.externalChange && !r.hasPreferenceError
+        return r.gapNeedsRestart && !r.isSettling && !r.externalChange && !r.hasPreferenceError
     }
     var rectangleExternalChange: Bool { controller.rectangle.externalChange }
     var rectangleCanReapply: Bool { controller.rectangle.canEnable }
     var rectangleAutoExpand: Bool { controller.rectangle.shouldAutoExpand }
+    var rectangleLayoutHelperUrl: Binding<Bool> {
+        Binding(
+            get: { self.controller.rectangle.layoutHelperUrlEnabled },
+            set: { value in
+                self.controller.rectangle.setLayoutHelperUrlEnabled(value, controller: self.controller)
+                self.refresh()
+            }
+        )
+    }
+    var rectangleLayoutHelperAvailable: Bool { controller.rectangle.layoutHelperCanToggle }
+    var rectangleLayoutHelperNeedsMaster: Bool { controller.rectangle.layoutHelperNeedsMaster }
+    var rectangleLayoutHelperRestartAvailable: Bool {
+        let r = controller.rectangle
+        return r.layoutHelperNeedsRestart && !r.isSettling && r.layoutHelperErrorMessage.isEmpty
+    }
+    var rectangleLayoutHelperError: String { controller.rectangle.layoutHelperErrorMessage }
+    var rectangleRestarting: Bool { controller.rectangle.restarting }
 
     func reapplyRectangleGap() {
         controller.rectangle.reapply(controller)
@@ -251,7 +268,7 @@ struct ShelfCategoryManagerData {
             overrideDigest,
             hiddenIDs.joined(separator: "|"),
             s.dismissedSetupAlerts.sorted().joined(separator: "|"),
-            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)",
+            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",

@@ -4,10 +4,22 @@ import TaskbarCore
 @MainActor final class RectangleCompatibility {
     private static let externalAutoRestartDelayNanoseconds: UInt64 = 800_000_000
     private let worker: RectangleGapWorker?
+    private let layoutHelperPreferences = RectanglePreferences()
+    private let layoutHelperJournal: RectangleLayoutHelperJournal
+    private let layoutHelperQueue = DispatchQueue(label: "app.mactaskbar.rectangle-layout-helper", qos: .userInitiated)
     private let allowed: Bool
     private var snapshot = RectangleGapSnapshot()
     private var requestedEnabled: Bool?
     private var enabledRequest = 0
+    private(set) var layoutHelperStatus = RectangleLayoutHelperStatus()
+    private(set) var layoutHelperLoaded = false
+    private var layoutHelperError = ""
+    private var requestedLayoutHelperUrl: Bool?
+    private var layoutHelperRequest = 0
+    private var layoutHelperRestartState: RectangleLayoutHelperRestartState?
+    private var layoutHelperDeferredRestart: (token: String, target: Bool)?
+    private var layoutHelperRefreshInFlight = false
+    private var layoutHelperRefreshPending = false
     private var settling = false
     private var stopped = false
     private var pendingRefreshAfterRestart = false
@@ -22,9 +34,11 @@ import TaskbarCore
     var changed: (() -> Void)?
     init(directory: URL, allowed: Bool) {
         self.allowed = allowed
+        layoutHelperJournal = RectangleLayoutHelperJournal(url: directory.appendingPathComponent("rectangle-layout-helper.json"))
         worker = allowed ? RectangleGapWorker(preferences: RectanglePreferences(),
             journal: RectangleJournal(url: directory.appendingPathComponent("rectangle-gap.json"))) : nil
         worker?.changed = { [weak self] snapshot in self?.accept(snapshot) }
+        if allowed { refreshLayoutHelper() }
     }
     private func accept(_ snapshot: RectangleGapSnapshot) {
         if let deferred = deferredRestart, !deferred.matches(snapshot.state) {
@@ -42,11 +56,20 @@ import TaskbarCore
         "\(app.processIdentifier):\(app.launchDate?.timeIntervalSince1970 ?? 0)"
     }
     private var processToken: String? { running.map(token(for:)) }
-    var needsRestart: Bool { snapshot.state?.restartToken != nil && running != nil }
+    var gapNeedsRestart: Bool { snapshot.state?.restartToken != nil && running != nil }
+    var layoutHelperUrlEnabled: Bool { requestedLayoutHelperUrl ?? layoutHelperStatus.urlEnabled }
+    var layoutHelperNeedsMaster: Bool { layoutHelperLoaded && layoutHelperUrlEnabled && !layoutHelperStatus.masterEnabled }
+    var layoutHelperNeedsRestart: Bool {
+        guard let state = layoutHelperRestartState else { return false }
+        return state.token == processToken && running != nil
+    }
+    var layoutHelperCanToggle: Bool { allowed && installed && !restarting && !settling }
+    var layoutHelperErrorMessage: String { layoutHelperError.isEmpty ? processError : layoutHelperError }
+    var needsRestart: Bool { gapNeedsRestart || layoutHelperNeedsRestart }
     var externalChange: Bool { snapshot.externalChange }
     var hasPreferenceError: Bool { !snapshot.error.isEmpty }
     var isSettling: Bool { settling || activeDialog != nil || restarting }
-    var shouldAutoExpand: Bool { enabled || needsRestart || !error.isEmpty }
+    var shouldAutoExpand: Bool { enabled || gapNeedsRestart || !error.isEmpty }
     var canEnable: Bool { allowed && snapshot.ready && installed && !restarting }
     private func context(_ c: TaskbarController) -> RectangleGapContext {
         let screens = c.displays.map(\.screen)
@@ -136,10 +159,196 @@ import TaskbarCore
             }
         }
     }
-    static func restartDialog() -> AppDialog {
-        AppDialog(
-            title: "Restart Rectangle to apply the gap?",
-            message: "Your updated gap is saved. Restart Rectangle to use it for new window arrangements.",
+    private func observeLayoutHelperProcess() {
+        guard let state = layoutHelperRestartState, state.token != processToken else { return }
+        layoutHelperRestartState = nil
+        layoutHelperDeferredRestart = nil
+        let journal = layoutHelperJournal
+        layoutHelperQueue.async { try? journal.save(nil) }
+        changed?()
+    }
+    private func applyLayoutHelperResult(
+        status: RectangleLayoutHelperStatus?,
+        restartState: RectangleLayoutHelperRestartState?,
+        error: String
+    ) -> Bool {
+        var didChange = false
+        if let status {
+            if layoutHelperStatus != status || !layoutHelperLoaded || !layoutHelperError.isEmpty {
+                layoutHelperStatus = status
+                layoutHelperLoaded = true
+                layoutHelperError = ""
+                didChange = true
+            }
+        } else if layoutHelperError != error {
+            layoutHelperError = error
+            didChange = true
+        }
+        if layoutHelperRestartState != restartState {
+            layoutHelperRestartState = restartState
+            if restartState == nil { layoutHelperDeferredRestart = nil }
+            didChange = true
+        }
+        observeLayoutHelperProcess()
+        return didChange
+    }
+    nonisolated private static func readReconciledLayoutHelper(
+        prefs: RectanglePreferences,
+        journal: RectangleLayoutHelperJournal,
+        liveToken: String?
+    ) -> (status: RectangleLayoutHelperStatus?, restartState: RectangleLayoutHelperRestartState?, error: String) {
+        do {
+            let status = try prefs.readLayoutHelperStatus()
+            var restartState = try journal.load()
+            if let saved = restartState, saved.token != liveToken || status.urlEnabled == saved.baseline {
+                restartState = nil
+                try journal.save(nil)
+            }
+            return (status, restartState, "")
+        } catch {
+            let fallbackRestart = try? journal.load()
+            let activeRestart = (fallbackRestart?.token == liveToken) ? fallbackRestart : nil
+            return (nil, activeRestart, error.localizedDescription)
+        }
+    }
+    func refreshLayoutHelper() {
+        guard allowed, !stopped, !restarting else { return }
+        observeLayoutHelperProcess()
+        if layoutHelperRefreshInFlight {
+            layoutHelperRefreshPending = true
+            return
+        }
+        layoutHelperRefreshInFlight = true
+        let request = layoutHelperRequest
+        let prefs = layoutHelperPreferences
+        let journal = layoutHelperJournal
+        let liveToken = processToken
+        layoutHelperQueue.async { [weak self] in
+            let result = Self.readReconciledLayoutHelper(prefs: prefs, journal: journal, liveToken: liveToken)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.layoutHelperRefreshInFlight = false
+                let pending = self.layoutHelperRefreshPending
+                self.layoutHelperRefreshPending = false
+                if !self.stopped, self.layoutHelperRequest == request {
+                    if self.applyLayoutHelperResult(
+                        status: result.status,
+                        restartState: result.restartState,
+                        error: result.error
+                    ) {
+                        self.changed?()
+                    }
+                }
+                if pending, !self.stopped, !self.restarting {
+                    self.refreshLayoutHelper()
+                }
+            }
+        }
+    }
+    func flushLayoutHelper() async {
+        guard allowed, !stopped else { return }
+        let prefs = layoutHelperPreferences
+        let journal = layoutHelperJournal
+        for _ in 0..<4 {
+            let request = layoutHelperRequest
+            let liveToken = processToken
+            let result = await withCheckedContinuation { continuation in
+                layoutHelperQueue.async {
+                    continuation.resume(returning: Self.readReconciledLayoutHelper(prefs: prefs, journal: journal, liveToken: liveToken))
+                }
+            }
+            guard !stopped else { return }
+            guard layoutHelperRequest == request else { continue }
+            if applyLayoutHelperResult(status: result.status, restartState: result.restartState, error: result.error) {
+                changed?()
+            }
+            return
+        }
+    }
+    private func drainLayoutHelper() async {
+        await withCheckedContinuation { continuation in
+            layoutHelperQueue.async {
+                continuation.resume()
+            }
+        }
+    }
+    func setLayoutHelperUrlEnabled(_ enabled: Bool, controller: TaskbarController) {
+        guard allowed, !stopped, !restarting, !settling, installed else { return }
+        layoutHelperError = ""
+        processError = ""
+        layoutHelperDeferredRestart = nil
+        layoutHelperRequest += 1
+        let request = layoutHelperRequest
+        requestedLayoutHelperUrl = enabled
+        changed?()
+        let prefs = layoutHelperPreferences
+        let journal = layoutHelperJournal
+        let liveToken = processToken
+        layoutHelperQueue.async { [weak self, weak controller] in
+            var activeRestart: RectangleLayoutHelperRestartState?
+            var confirmedStatus: RectangleLayoutHelperStatus?
+            var errorMessage = ""
+            do {
+                let before = try prefs.readLayoutHelperStatus()
+                var existing = try journal.load()
+                if existing?.token != liveToken { existing = nil }
+                let baseline = existing?.baseline ?? before.urlEnabled
+                if let liveToken, baseline != enabled {
+                    let pending = RectangleLayoutHelperRestartState(token: liveToken, baseline: baseline)
+                    try journal.save(pending)
+                    activeRestart = pending
+                } else {
+                    activeRestart = existing
+                }
+                try prefs.writeLayoutHelperUrl(enabled)
+                let after = try prefs.readLayoutHelperStatus()
+                confirmedStatus = after
+                if after.urlEnabled == baseline || liveToken == nil {
+                    activeRestart = nil
+                    try journal.save(nil)
+                }
+                if after.urlEnabled != enabled {
+                    errorMessage = "Rectangle's Layout Helper setting could not be confirmed. Try again."
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            Task { @MainActor [weak self, weak controller] in
+                guard let self, !self.stopped else { return }
+                if self.layoutHelperRequest == request {
+                    self.requestedLayoutHelperUrl = nil
+                }
+                if let confirmedStatus {
+                    self.layoutHelperStatus = confirmedStatus
+                    self.layoutHelperLoaded = true
+                }
+                self.layoutHelperError = errorMessage
+                self.layoutHelperRestartState = (activeRestart?.token == self.processToken) ? activeRestart : nil
+                if self.layoutHelperRestartState == nil { self.layoutHelperDeferredRestart = nil }
+                self.changed?()
+                if errorMessage.isEmpty,
+                   self.layoutHelperRequest == request,
+                   self.layoutHelperNeedsRestart,
+                   let controller,
+                   controller.settings.autoRestartRectangle,
+                   !self.restarting,
+                   !self.settling {
+                    Task { @MainActor [weak self, weak controller] in
+                        guard let self, let controller else { return }
+                        _ = await self.restart(controller, abortIfSettingsOpen: false)
+                    }
+                }
+            }
+        }
+    }
+    static func restartDialog(forLayoutHelper: Bool = false) -> AppDialog {
+        let title = forLayoutHelper ? "Restart Rectangle to apply changes?" : "Restart Rectangle to apply the gap?"
+        let message = forLayoutHelper
+            ? "Your updated Rectangle settings are saved. Restart Rectangle to apply them."
+            : "Your updated gap is saved. Restart Rectangle to use it for new window arrangements."
+        return AppDialog(
+            title: title,
+            message: message,
             actions: [
                 .init(id: RectangleRestartChoice.alwaysRestart.rawValue, title: "Always Restart"),
                 .init(id: RectangleRestartChoice.restartOnce.rawValue, title: "Restart Once"),
@@ -155,9 +364,9 @@ import TaskbarCore
             return .later
         }
     }
-    private func presentRestartDialog(parentWindow: NSWindow?) async -> RectangleRestartChoice {
+    private func presentRestartDialog(parentWindow: NSWindow?, forLayoutHelper: Bool) async -> RectangleRestartChoice {
         let response = await withCheckedContinuation { continuation in
-            let controller = AppDialogController(dialog: Self.restartDialog(), parent: parentWindow) { [weak self] result in
+            let controller = AppDialogController(dialog: Self.restartDialog(forLayoutHelper: forLayoutHelper), parent: parentWindow) { [weak self] result in
                 self?.activeDialog = nil
                 continuation.resume(returning: result)
             }
@@ -165,6 +374,16 @@ import TaskbarCore
             controller.present()
         }
         return Self.choice(for: response)
+    }
+    private func layoutHelperRestartSettlement(autoRestart: Bool) -> RectangleRestartSettlement {
+        guard layoutHelperError.isEmpty, layoutHelperNeedsRestart, let state = layoutHelperRestartState, running != nil else {
+            return .none
+        }
+        if autoRestart { return .restartAutomatically }
+        if layoutHelperDeferredRestart?.token == state.token, layoutHelperDeferredRestart?.target == layoutHelperStatus.urlEnabled {
+            return .none
+        }
+        return .prompt
     }
     @discardableResult
     func settle(_ c: TaskbarController, parentWindow: NSWindow?) async -> Bool {
@@ -193,13 +412,18 @@ import TaskbarCore
             guard !stopped else { return true }
             if parentWindow == nil, isSettingsOpen(c) { return true }
             let abortIfSettingsOpen = (parentWindow == nil)
-            switch latest.restartSettlement(isRunning: running != nil, autoRestart: c.settings.autoRestartRectangle, deferred: deferredRestart) {
-            case .none:
+            let gapSettlement = latest.restartSettlement(isRunning: running != nil, autoRestart: c.settings.autoRestartRectangle, deferred: deferredRestart)
+            let layoutSettlement = layoutHelperRestartSettlement(autoRestart: c.settings.autoRestartRectangle)
+            if gapSettlement == .none && layoutSettlement == .none {
                 return true
-            case .restartAutomatically:
+            }
+            if gapSettlement == .restartAutomatically || layoutSettlement == .restartAutomatically {
                 guard await restart(c, abortIfSettingsOpen: abortIfSettingsOpen) else { return false }
-            case .prompt:
-                switch await presentRestartDialog(parentWindow: parentWindow) {
+            } else {
+                switch await presentRestartDialog(
+                    parentWindow: parentWindow,
+                    forLayoutHelper: layoutSettlement == .prompt
+                ) {
                 case .alwaysRestart:
                     guard !stopped else { return true }
                     c.settings.autoRestartRectangle = true
@@ -210,9 +434,12 @@ import TaskbarCore
                 case .later:
                     pendingRefreshAfterRestart = false
                     pendingExplicitSettlement = false
-                    if let state = latest.state, let restartToken = state.restartToken {
+                    if gapSettlement == .prompt, let state = latest.state, let restartToken = state.restartToken {
                         let candidate = RectangleGapDeferredRestart(restartToken: restartToken, targetGap: state.lastApplied)
                         deferredRestart = candidate.matches(snapshot.state) ? candidate : nil
+                    }
+                    if layoutSettlement == .prompt, let state = layoutHelperRestartState {
+                        layoutHelperDeferredRestart = (token: state.token, target: layoutHelperStatus.urlEnabled)
                     }
                     return true
                 }
@@ -234,21 +461,27 @@ import TaskbarCore
     }
     func refresh(_ c: TaskbarController) {
         guard !stopped else { return }
-        if !processError.isEmpty, snapshot.state?.restartToken == nil, running != nil {
+        if !processError.isEmpty, snapshot.state?.restartToken == nil, layoutHelperRestartState == nil, running != nil {
             processError = ""
             changed?()
         }
+        observeLayoutHelperProcess()
         if restarting {
             pendingRefreshAfterRestart = true
             return
         }
         worker?.refresh(context(c))
+        if isSettingsOpen(c) || layoutHelperRestartState != nil {
+            refreshLayoutHelper()
+        }
     }
     func flush(_ c: TaskbarController, completion: @escaping (RectangleGapSnapshot) -> Void) {
+        refreshLayoutHelper()
         guard let worker else { completion(snapshot); return }
         worker.flush(context(c), completion: completion)
     }
     func flush(_ c: TaskbarController) async -> RectangleGapSnapshot {
+        await flushLayoutHelper()
         guard let worker else { return snapshot }
         let latest = await worker.flushLatest(context: { self.context(c) },revision: { self.enabledRequest })
         accept(latest)
@@ -265,6 +498,7 @@ import TaskbarCore
         pendingExplicitSettlement = false
         _ = await flush(c)
         await worker?.drain()
+        await drainLayoutHelper()
     }
     func summary(_ c: TaskbarController) -> String {
         if !allowed { return "Unavailable" }
@@ -272,7 +506,7 @@ import TaskbarCore
         if restarting { return "Restarting Rectangle…" }
         if !snapshot.ready { return "Loading Rectangle settings…" }
         if !installed { return "Rectangle is not installed." }
-        let restart = needsRestart ? " Restart Rectangle to apply." : ""
+        let restart = gapNeedsRestart ? " Restart Rectangle to apply." : ""
         if !enabled { return "Off" + restart }
         let scope = snapshot.mainScreenOnly ? "main display only" : "all displays"
         if c.settings.autoHideTaskbar { return "Paused during auto-hide.\(restart)" }
@@ -297,7 +531,9 @@ import TaskbarCore
     private func performRestart(_ c: TaskbarController, abortIfSettingsOpen: Bool) async -> Bool {
         restarting = true; processError = ""; changed?()
         let latest = await flush(c)
-        guard error.isEmpty else {
+        let gapPending = latest.state?.restartToken != nil
+        let layoutPending = layoutHelperNeedsRestart
+        if (!layoutPending && !error.isEmpty) || (layoutPending && (!layoutHelperError.isEmpty || !processError.isEmpty)) {
             finishRestart(c, succeeded: false)
             return false
         }
@@ -307,8 +543,12 @@ import TaskbarCore
         }
         pendingRefreshAfterRestart = false
         pendingExplicitSettlement = false
-        guard latest.state?.restartToken != nil, let app = running else {
+        guard gapPending || layoutPending, let app = running else {
             deferredRestart = nil
+            layoutHelperRestartState = nil
+            layoutHelperDeferredRestart = nil
+            let journal = layoutHelperJournal
+            layoutHelperQueue.async { try? journal.save(nil) }
             finishRestart(c, succeeded: true)
             return true
         }
@@ -322,6 +562,7 @@ import TaskbarCore
         }
         cancelDelayedSettlement()
         deferredRestart = nil
+        layoutHelperDeferredRestart = nil
         guard app.terminate() else {
             processError = "Could not quit Rectangle. Reopen it manually."
             finishRestart(c, succeeded: false)
@@ -339,8 +580,13 @@ import TaskbarCore
         do {
             let config = NSWorkspace.OpenConfiguration(); config.activates = false
             let opened = try await NSWorkspace.shared.openApplication(at: url,configuration: config)
+            layoutHelperRestartState = nil
+            layoutHelperDeferredRestart = nil
+            let journal = layoutHelperJournal
+            layoutHelperQueue.async { try? journal.save(nil) }
             if let worker { accept(await worker.observeProcess(token(for: opened))) }
-            let ok = error.isEmpty
+            await flushLayoutHelper()
+            let ok = processError.isEmpty && (!gapPending || snapshot.error.isEmpty) && (!layoutPending || layoutHelperError.isEmpty)
             finishRestart(c, succeeded: ok)
             return ok
         } catch {

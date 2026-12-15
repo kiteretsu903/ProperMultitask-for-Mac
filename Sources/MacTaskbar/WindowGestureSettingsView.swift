@@ -126,6 +126,58 @@ import TaskbarCore
                     }
                 }
 
+                if wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if wg.resolvedEngine == .rectangle {
+                            Toggle("Trigger Rectangle's Layout Helper", isOn: model.rectangleLayoutHelperUrl)
+                                .toggleStyle(.switch)
+                                .disabled(!model.rectangleLayoutHelperAvailable)
+                                .accessibilityIdentifier("window-gesture-rectangle-layout-helper")
+                        }
+
+                        if !model.rectangleLayoutHelperError.isEmpty {
+                            HStack(spacing: 8) {
+                                Text(model.rectangleLayoutHelperError)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("window-gesture-rectangle-layout-helper-error")
+                                if model.controller.rectangle.installed && model.controller.rectangle.running == nil {
+                                    Button("Open Rectangle") {
+                                        model.controller.launchRectangleInBackground()
+                                        model.refresh()
+                                    }
+                                    .controlSize(.small)
+                                    .accessibilityIdentifier("window-gesture-rectangle-reopen")
+                                }
+                            }
+                        } else if model.rectangleRestarting {
+                            Text("Restarting Rectangle…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperNeedsMaster {
+                            Text("Turn on Layout Helper in Rectangle Settings first.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("window-gesture-rectangle-layout-helper-hint")
+                        }
+
+                        if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperRestartAvailable {
+                            HStack(spacing: 8) {
+                                Text("Restart Rectangle to apply.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button("Restart Rectangle") {
+                                    model.restartRectangleNow()
+                                }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("window-gesture-rectangle-restart")
+                            }
+                        }
+                    }
+                }
+
                 Picker("Fingers", selection: fingersBinding) {
                     Text("Three fingers").tag(3)
                     Text("Four fingers").tag(4)

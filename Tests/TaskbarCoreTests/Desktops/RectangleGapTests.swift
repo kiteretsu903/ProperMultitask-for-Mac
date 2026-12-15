@@ -1,3 +1,4 @@
+import CoreFoundation
 import XCTest
 @testable import TaskbarCore
 
@@ -228,5 +229,45 @@ final class RectangleGapTests: XCTestCase {
         XCTAssertEqual(disabledSnapshot.currentGap?.number,18)
         XCTAssertEqual(disabledSnapshot.state?.restartToken,"p2")
         XCTAssertEqual(disabledSnapshot.restartSettlement(isRunning: true,autoRestart: true,deferred: nil),.restartAutomatically)
+    }
+
+    func testLayoutHelperPreferencesReadWriteAndDelete() throws {
+        let domain = "app.mactaskbar.tests.rectangle-layout-helper.\(UUID().uuidString)"
+        let prefs = RectanglePreferences(domain: domain)
+        defer {
+            CFPreferencesSetValue(RectanglePreferences.layoutHelperKey as CFString, nil, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+            CFPreferencesSetValue(RectanglePreferences.layoutHelperUrlKey as CFString, nil, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+            _ = CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        }
+
+        XCTAssertEqual(try prefs.readLayoutHelperStatus(), RectangleLayoutHelperStatus(masterEnabled: false, urlEnabled: false))
+
+        try prefs.writeLayoutHelperUrl(true)
+        XCTAssertEqual(try prefs.readLayoutHelperStatus(), RectangleLayoutHelperStatus(masterEnabled: false, urlEnabled: true))
+        XCTAssertNil(CFPreferencesCopyValue(RectanglePreferences.layoutHelperKey as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
+
+        CFPreferencesSetValue(RectanglePreferences.layoutHelperKey as CFString, NSNumber(value: 1), domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        XCTAssertTrue(try prefs.readLayoutHelperStatus().masterEnabled)
+
+        CFPreferencesSetValue(RectanglePreferences.layoutHelperKey as CFString, NSNumber(value: 2), domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        XCTAssertFalse(try prefs.readLayoutHelperStatus().masterEnabled)
+
+        try prefs.writeLayoutHelperUrl(false)
+        XCTAssertEqual(try prefs.readLayoutHelperStatus(), RectangleLayoutHelperStatus(masterEnabled: false, urlEnabled: false))
+        XCTAssertNil(CFPreferencesCopyValue(RectanglePreferences.layoutHelperUrlKey as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
+        XCTAssertEqual((CFPreferencesCopyValue(RectanglePreferences.layoutHelperKey as CFString, domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? NSNumber)?.intValue, 2)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rectangle-lh-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journal = RectangleLayoutHelperJournal(url: directory.appendingPathComponent("rectangle-layout-helper.json"))
+        XCTAssertNil(try journal.load())
+        let state = RectangleLayoutHelperRestartState(token: "123:456", baseline: false)
+        try journal.save(state)
+        XCTAssertEqual(try journal.load(), state)
+        try journal.save(nil)
+        XCTAssertNil(try journal.load())
+        try Data("not-json".utf8).write(to: directory.appendingPathComponent("rectangle-layout-helper.json"))
+        XCTAssertThrowsError(try journal.load())
     }
 }

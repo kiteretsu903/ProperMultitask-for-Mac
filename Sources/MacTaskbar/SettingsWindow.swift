@@ -111,6 +111,9 @@ enum SettingsPage: String, CaseIterable {
             guard let self else { return }
             if self.window.firstResponder is ShelfShortcutRecordingControl { self.window.makeFirstResponder(nil) }
             self.window.title = self.navigation.page.title
+            if self.navigation.page == .gestures {
+                self.controller.rectangle.refreshLayoutHelper()
+            }
         }
         navigation.answer = { [weak self] prompt, accepted in self?.answer(prompt, accepted: accepted) }
         updateStatus()
@@ -181,6 +184,11 @@ enum SettingsPage: String, CaseIterable {
         }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        controller.rectangle.refreshLayoutHelper()
+        updateStatus()
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard window.attachedSheet == nil, navigation.prompt == nil else { return false }
         if controller.rectangle.isSettling {
@@ -194,7 +202,8 @@ enum SettingsPage: String, CaseIterable {
             if shouldClose {
                 self.window.orderOut(nil)
             } else {
-                self.navigation.select(.taskbar)
+                let layoutPendingOrFailed = self.controller.rectangle.layoutHelperNeedsRestart || !self.controller.rectangle.layoutHelperErrorMessage.isEmpty
+                self.navigation.select((layoutPendingOrFailed && !self.controller.rectangle.gapNeedsRestart) ? .gestures : .taskbar)
             }
         }
         return false

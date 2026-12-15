@@ -1,9 +1,52 @@
 import Foundation
 import CoreFoundation
 
-public struct RectanglePreferences: RectangleGapPreferences {
+public struct RectangleLayoutHelperStatus: Equatable, Sendable {
+    public var masterEnabled: Bool
+    public var urlEnabled: Bool
+    public init(masterEnabled: Bool = false, urlEnabled: Bool = false) {
+        self.masterEnabled = masterEnabled
+        self.urlEnabled = urlEnabled
+    }
+}
+
+public struct RectangleLayoutHelperRestartState: Codable, Equatable, Sendable {
+    public var token: String
+    public var baseline: Bool
+    public init(token: String, baseline: Bool) {
+        self.token = token
+        self.baseline = baseline
+    }
+}
+
+public struct RectangleLayoutHelperJournal: Sendable {
+    let url: URL
+    public init(url: URL) { self.url = url }
+    public func load() throws -> RectangleLayoutHelperRestartState? {
+        do {
+            return try JSONDecoder().decode(RectangleLayoutHelperRestartState.self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+    public func save(_ state: RectangleLayoutHelperRestartState?) throws {
+        if let state {
+            try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        } else {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                return
+            }
+        }
+    }
+}
+
+public struct RectanglePreferences: RectangleGapPreferences, Sendable {
     public static let domain = "com.knollsoft.Rectangle"
     public static let key = "screenEdgeGapBottom"
+    public static let layoutHelperKey = "layoutHelper"
+    public static let layoutHelperUrlKey = "layoutHelperUrl"
     let domain: String
     public init(domain: String = Self.domain) { self.domain = domain }
     private func synchronize() throws {
@@ -24,6 +67,35 @@ public struct RectanglePreferences: RectangleGapPreferences {
             object = stored
         } else { object = nil }
         CFPreferencesSetValue(Self.key as CFString,object as CFPropertyList?,domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
+        try synchronize()
+    }
+    public func readLayoutHelperStatus() throws -> RectangleLayoutHelperStatus {
+        try synchronize()
+        let masterRaw = CFPreferencesCopyValue(
+            Self.layoutHelperKey as CFString,
+            domain as CFString,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        let masterEnabled = (masterRaw as? NSNumber)?.intValue == 1
+        let urlRaw = CFPreferencesCopyValue(
+            Self.layoutHelperUrlKey as CFString,
+            domain as CFString,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        let urlEnabled = (urlRaw as? NSNumber)?.boolValue == true
+        return RectangleLayoutHelperStatus(masterEnabled: masterEnabled, urlEnabled: urlEnabled)
+    }
+    public func writeLayoutHelperUrl(_ enabled: Bool) throws {
+        let value: CFPropertyList? = enabled ? kCFBooleanTrue : nil
+        CFPreferencesSetValue(
+            Self.layoutHelperUrlKey as CFString,
+            value,
+            domain as CFString,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
         try synchronize()
     }
     public var mainScreenOnly: Bool {
