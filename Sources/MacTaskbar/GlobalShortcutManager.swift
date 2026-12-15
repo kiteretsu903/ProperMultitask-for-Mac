@@ -1,0 +1,733 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import TaskbarCore
+
+enum GlobalShortcutTrigger: Equatable, Hashable {
+    case action(ShortcutAction)
+    case taskbarSlot(Int)
+}
+
+enum ShortcutRegistrationState: Equatable {
+    case off
+    case paused
+    case recording
+    case ready(String)
+    case awaitingPermission(String)
+    case failed(String)
+    case unavailable(String)
+
+    var isRegistered: Bool {
+        if case .ready = self { return true }
+        return false
+    }
+
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    var isAwaitingPermission: Bool {
+        if case .awaitingPermission = self { return true }
+        return false
+    }
+
+    var message: String {
+        switch self {
+        case .off: return "Off"
+        case .paused: return "Paused"
+        case .recording: return "Recording shortcut…"
+        case .ready(let value),
+             .awaitingPermission(let value),
+             .failed(let value),
+             .unavailable(let value):
+            return value
+        }
+    }
+}
+
+private let globalHotKeySignature: UInt32 = 0x4d545350
+private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
+    guard let event, let context else { return OSStatus(eventNotHandledErr) }
+    var id = EventHotKeyID()
+    guard GetEventParameter(
+        event,
+        EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID),
+        nil,
+        MemoryLayout<EventHotKeyID>.size,
+        nil,
+        &id
+    ) == noErr, id.signature == globalHotKeySignature else {
+        return OSStatus(eventNotHandledErr)
+    }
+    return MainActor.assumeIsolated {
+        let handled = Unmanaged<GlobalShortcutManager>.fromOpaque(context)
+            .takeUnretainedValue()
+            .receiveHotKey(id: id.id, kind: GetEventKind(event))
+        return handled ? noErr : OSStatus(eventNotHandledErr)
+    }
+}
+
+@MainActor final class GlobalShortcutManager {
+    private enum DoubleTapState: Equatable {
+        case idle
+        case firstDown(at: TimeInterval)
+        case firstUp(at: TimeInterval)
+        case secondDown(at: TimeInterval)
+    }
+
+    private static let rightCommandKeyCode: UInt16 = 54
+    private static let maxTapHold: TimeInterval = 0.35
+    private static let maxDoubleTapGap: TimeInterval = 0.40
+    private static let relevantModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift, .function]
+    static let slotHoldDelay: TimeInterval = 0.20
+
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private let lease: ShelfSystemHotKeyLease
+    private let allowSystemOverride: Bool
+    private let permission: () -> Bool
+    private let registerHotKey: ((UInt32, KeyCombo, UnsafeMutableRawPointer?) -> (OSStatus, (() -> Void)?))?
+    private var carbonEventHandler: EventHandlerRef?
+    private var unregisterHotKeys: [() -> Void] = []
+    private var triggerByID: [UInt32: GlobalShortcutTrigger] = [:]
+    private var pressedHotKeyIDs = Set<UInt32>()
+
+    private(set) var requestedSettings = ShortcutSettings.disabled
+    private(set) var requestedStickiesEnabled = true
+    private(set) var actionStates: [ShortcutAction: ShortcutRegistrationState] = [:]
+    private(set) var taskbarSlotsState: ShortcutRegistrationState = .off
+    private(set) var registeredSlotNumbers = Set<Int>()
+    private(set) var slotOverlayVisible = false
+    private var slotHoldCancelled = false
+    private var slotHoldWork: DispatchWorkItem?
+    private var slotReleaseSafetyTimer: Timer?
+    private var doubleTapState: DoubleTapState = .idle
+
+    private var configured = false
+    private var recording = false
+    private var paused = false
+    private var leaseReleaseError = false
+    private var leasedHotKeyID: UInt32?
+    private var activeOwnedLeaseCombo: KeyCombo?
+    private var externallySupersededLaunchpadCombo: KeyCombo?
+    private var slotOverlayMonitorPendingPermission = false
+    private var slotOverlayMonitorFailed = false
+
+    var onTrigger: ((GlobalShortcutTrigger) -> Void)?
+    var onSlotOverlayChanged: ((Bool) -> Void)?
+    var changed: (() -> Void)?
+
+    init(
+        directory: URL,
+        allowSystemOverride: Bool,
+        control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared,
+        permission: @escaping () -> Bool = { AXIsProcessTrusted() },
+        registerHotKey: ((UInt32, KeyCombo, UnsafeMutableRawPointer?) -> (OSStatus, (() -> Void)?))? = nil
+    ) {
+        lease = ShelfSystemHotKeyLease(directory: directory, control: control)
+        self.allowSystemOverride = allowSystemOverride
+        self.permission = permission
+        self.registerHotKey = registerHotKey
+        if !lease.release() {
+            leaseReleaseError = true
+        }
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            slotHoldWork?.cancel()
+            slotReleaseSafetyTimer?.invalidate()
+        }
+    }
+
+    var restorationRequired: Bool {
+        !recording && !paused && lease.pending && (leaseReleaseError || !hasActiveLeaseConsumer)
+    }
+
+    private var hasActiveLeaseConsumer: Bool {
+        guard configured, let leasedHotKeyID else { return false }
+        return triggerByID[leasedHotKeyID] != nil
+    }
+
+    var appPanelState: ShortcutRegistrationState {
+        actionStates[.toggleAppPanel] ?? .off
+    }
+
+    var appPanelRegistered: Bool {
+        appPanelState.isRegistered
+    }
+
+    var hasAnyEnabled: Bool {
+        requestedSettings.appPanelMode != .off ||
+            requestedSettings.taskbarSlotModifier != .off ||
+            !requestedSettings.activeSingleBindings(stickiesEnabled: requestedStickiesEnabled).isEmpty
+    }
+
+    var hasRegistrationFailure: Bool {
+        actionStates.values.contains(where: \.isFailure) || taskbarSlotsState.isFailure
+    }
+
+    var awaitingPermission: Bool {
+        actionStates.values.contains(where: \.isAwaitingPermission)
+    }
+
+    var needsPermissionRetry: Bool {
+        awaitingPermission || slotOverlayMonitorPendingPermission
+    }
+
+    var activeRegisteredCount: Int {
+        var count = actionStates.values.filter(\.isRegistered).count
+        if taskbarSlotsState.isRegistered { count += 1 }
+        return count
+    }
+
+    var summaryStatus: String {
+        if leaseReleaseError || restorationRequired {
+            return "Launchpad shortcut needs restoration."
+        }
+        if paused { return "Paused" }
+        if recording { return "Recording shortcut…" }
+        if hasRegistrationFailure { return "Attention needed" }
+        if awaitingPermission { return "\(WindowControlPermission.name) permission required." }
+        let count = activeRegisteredCount
+        if count == 0 { return "Off" }
+        if count == 1, appPanelRegistered {
+            return appPanelState.message
+        }
+        return "\(count) active"
+    }
+
+    var appPanelSummaryStatus: String {
+        if leaseReleaseError && requestedSettings.appPanelMode == .custom {
+            return "Launchpad shortcut needs restoration."
+        }
+        switch requestedSettings.appPanelMode {
+        case .off:
+            return "Off"
+        case .doubleTapRightCommand:
+            return appPanelState.message
+        case .custom:
+            if requestedSettings.bindings[.toggleAppPanel] == nil { return "Not set" }
+            return appPanelState.message
+        }
+    }
+
+    var stickiesSummaryStatus: String {
+        let configured = ShortcutAction.stickiesActions.filter { requestedSettings.bindings[$0] != nil }
+        if configured.isEmpty { return "None configured" }
+        return configured.map { "\($0.title): \(requestedSettings.bindings[$0]!.title)" }.joined(separator: ", ")
+    }
+
+    var statusFingerprint: String {
+        let actionPart = ShortcutAction.allCases
+            .map { "\($0.rawValue)=\(actionStates[$0]?.message ?? "Off")" }
+            .joined(separator: "|")
+        return "\(paused)|\(recording)|\(restorationRequired)|\(taskbarSlotsState.message)|\(slotOverlayVisible)|\(actionPart)"
+    }
+
+    func state(for action: ShortcutAction) -> ShortcutRegistrationState {
+        actionStates[action] ?? .off
+    }
+
+    func configure(settings: ShortcutSettings, stickiesEnabled: Bool, forceLaunchpadTakeover: Bool = false) {
+        let normalized = settings.normalized
+        let canReuseConfiguration = configured &&
+            !paused &&
+            !recording &&
+            !restorationRequired &&
+            !hasRegistrationFailure &&
+            !needsPermissionRetry &&
+            !forceLaunchpadTakeover &&
+            requestedSettings == normalized &&
+            requestedStickiesEnabled == stickiesEnabled
+        if canReuseConfiguration { return }
+
+        requestedSettings = normalized
+        requestedStickiesEnabled = stickiesEnabled
+        paused = false
+        recording = false
+        unregister()
+
+        var candidates: [(trigger: GlobalShortcutTrigger, id: UInt32, combo: KeyCombo)] = []
+        for (action, combo) in normalized.activeSingleBindings(stickiesEnabled: stickiesEnabled) {
+            candidates.append((.action(action), action.hotKeyID, combo))
+        }
+        for (slot, combo) in normalized.taskbarSlotModifier.slotCombos() {
+            candidates.append((.taskbarSlot(slot), TaskbarSlotModifier.hotKeyID(forSlot: slot), combo))
+        }
+
+        if forceLaunchpadTakeover {
+            externallySupersededLaunchpadCombo = nil
+        } else if let superseded = externallySupersededLaunchpadCombo,
+                  !candidates.contains(where: { $0.combo.sameBinding(superseded) }) {
+            externallySupersededLaunchpadCombo = nil
+        }
+        if let activeOwned = activeOwnedLeaseCombo,
+           !candidates.contains(where: { $0.combo.sameBinding(activeOwned) }) {
+            activeOwnedLeaseCombo = nil
+        }
+
+        let currentSystemHotKey = candidates.isEmpty ? nil : lease.control.read()
+        let matchingSystem = currentSystemHotKey.flatMap { system in
+            candidates.first { system.matches($0.combo) }
+        }
+        let keepOwnedLease = allowSystemOverride &&
+            matchingSystem.map { lease.reusable(for: $0.combo, owner: getpid()) } == true
+
+        if !forceLaunchpadTakeover,
+           let match = matchingSystem,
+           !keepOwnedLease,
+           let previousOwned = activeOwnedLeaseCombo,
+           previousOwned.sameBinding(match.combo) {
+            externallySupersededLaunchpadCombo = match.combo
+            activeOwnedLeaseCombo = nil
+        }
+
+        var leaseAcquisitionError: String?
+        if !keepOwnedLease {
+            if lease.release() {
+                leaseReleaseError = false
+            } else {
+                leaseReleaseError = true
+            }
+        }
+
+        if let match = matchingSystem, !keepOwnedLease {
+            let preserveExternal = externallySupersededLaunchpadCombo?.sameBinding(match.combo) == true
+            if preserveExternal {
+                // External edits to the system Launchpad hotkey stay intact until
+                // the user re-assigns the binding or explicitly retries.
+            } else if lease.pending {
+                leaseAcquisitionError = "Launchpad shortcut needs restoration."
+            } else {
+                do {
+                    try lease.acquire(match.combo, allowed: allowSystemOverride)
+                    leaseReleaseError = false
+                    leasedHotKeyID = match.id
+                } catch {
+                    leaseAcquisitionError = error.localizedDescription
+                }
+            }
+        } else if let match = matchingSystem, keepOwnedLease {
+            leasedHotKeyID = match.id
+        }
+
+        configured = true
+        actionStates = [:]
+        taskbarSlotsState = .off
+        registeredSlotNumbers = []
+
+        for action in ShortcutAction.stickiesActions where !stickiesEnabled && normalized.bindings[action] != nil {
+            actionStates[action] = .unavailable("Stickies is turned off.")
+        }
+
+        var failedSlots: [Int] = []
+        let context = Unmanaged.passUnretained(self).toOpaque()
+
+        for entry in candidates {
+            if let match = matchingSystem, entry.id == match.id, let leaseAcquisitionError {
+                switch entry.trigger {
+                case .action(let action):
+                    actionStates[action] = .failed(leaseAcquisitionError)
+                case .taskbarSlot(let slot):
+                    failedSlots.append(slot)
+                }
+                continue
+            }
+
+            let (status, unregisterClosure) = registerSingleHotKey(id: entry.id, combo: entry.combo, context: context)
+            guard status == noErr, let unregisterClosure else {
+                if entry.id == leasedHotKeyID {
+                    leasedHotKeyID = nil
+                    activeOwnedLeaseCombo = nil
+                    if !lease.release() {
+                        leaseReleaseError = true
+                    }
+                }
+                let message = Self.errorDescription(for: status)
+                switch entry.trigger {
+                case .action(let action):
+                    actionStates[action] = .failed(message)
+                case .taskbarSlot(let slot):
+                    failedSlots.append(slot)
+                }
+                continue
+            }
+
+            if entry.id == leasedHotKeyID {
+                activeOwnedLeaseCombo = entry.combo
+            }
+            unregisterHotKeys.append(unregisterClosure)
+            triggerByID[entry.id] = entry.trigger
+            switch entry.trigger {
+            case .action(let action):
+                actionStates[action] = .ready("Ready (\(entry.combo.title))")
+            case .taskbarSlot(let slot):
+                registeredSlotNumbers.insert(slot)
+            }
+        }
+
+        if normalized.taskbarSlotModifier != .off {
+            if failedSlots.isEmpty && registeredSlotNumbers.count == 9 {
+                taskbarSlotsState = .ready("Ready (\(normalized.taskbarSlotModifier.summaryTitle))")
+            } else if !registeredSlotNumbers.isEmpty {
+                let failedList = failedSlots.sorted().map(String.init).joined(separator: ", ")
+                taskbarSlotsState = .failed("Slots \(failedList) are already in use by macOS or another app.")
+            } else {
+                taskbarSlotsState = .failed("Already in use by macOS or another app.")
+            }
+        }
+
+        let needsDoubleTap = normalized.appPanelMode == .doubleTapRightCommand
+        let needsModifierHold = normalized.taskbarSlotModifier != .off
+        if needsDoubleTap || needsModifierHold {
+            if permission() {
+                slotOverlayMonitorPendingPermission = false
+                if !installEventMonitors() {
+                    if needsDoubleTap {
+                        actionStates[.toggleAppPanel] = .failed("Shortcut monitor unavailable.")
+                    }
+                    if needsModifierHold {
+                        slotOverlayMonitorFailed = true
+                        if !taskbarSlotsState.isFailure {
+                            taskbarSlotsState = .failed("Modifier preview monitor unavailable.")
+                        }
+                    }
+                } else {
+                    slotOverlayMonitorFailed = false
+                    if needsDoubleTap {
+                        actionStates[.toggleAppPanel] = .ready("Ready (Double-tap Right ⌘)")
+                    }
+                }
+            } else {
+                if needsModifierHold {
+                    slotOverlayMonitorPendingPermission = true
+                }
+                if needsDoubleTap {
+                    actionStates[.toggleAppPanel] = .awaitingPermission("\(WindowControlPermission.name) permission required.")
+                }
+            }
+        }
+
+        changed?()
+    }
+
+    func stop() {
+        paused = false
+        recording = false
+        configured = false
+        requestedSettings = .disabled
+        activeOwnedLeaseCombo = nil
+        externallySupersededLaunchpadCombo = nil
+        unregister()
+        if lease.release() {
+            leaseReleaseError = false
+        } else {
+            leaseReleaseError = true
+        }
+        actionStates = [:]
+        taskbarSlotsState = .off
+        changed?()
+    }
+
+    func pause() {
+        if paused { return }
+        recording = false
+        unregister()
+        if !lease.pending || lease.owned(by: getpid()) {
+            paused = true
+            leaseReleaseError = false
+        } else {
+            paused = false
+            leaseReleaseError = true
+        }
+        for action in ShortcutAction.allCases where actionStates[action] != nil ||
+            (action == .toggleAppPanel && requestedSettings.appPanelMode != .off) ||
+            requestedSettings.bindings[action] != nil {
+            actionStates[action] = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
+        }
+        if requestedSettings.taskbarSlotModifier != .off {
+            taskbarSlotsState = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
+        }
+        changed?()
+    }
+
+    func pauseForRecording() {
+        paused = false
+        recording = true
+        unregister()
+        for action in ShortcutAction.allCases where actionStates[action] != nil {
+            actionStates[action] = .recording
+        }
+        if requestedSettings.taskbarSlotModifier != .off {
+            taskbarSlotsState = .recording
+        }
+        changed?()
+    }
+
+    func cancelSlotOverlay() {
+        slotHoldWork?.cancel()
+        slotHoldWork = nil
+        slotReleaseSafetyTimer?.invalidate()
+        slotReleaseSafetyTimer = nil
+        if slotOverlayVisible {
+            slotOverlayVisible = false
+            onSlotOverlayChanged?(false)
+        }
+    }
+
+    @discardableResult
+    func receiveHotKey(id: UInt32, kind: UInt32) -> Bool {
+        guard configured, !paused, !recording, let trigger = triggerByID[id] else { return false }
+        if kind == UInt32(kEventHotKeyReleased) {
+            pressedHotKeyIDs.remove(id)
+            return true
+        }
+        guard kind == UInt32(kEventHotKeyPressed), !pressedHotKeyIDs.contains(id) else { return false }
+        pressedHotKeyIDs.insert(id)
+        doubleTapState = .idle
+        if case .taskbarSlot = trigger, !slotOverlayVisible {
+            slotHoldWork?.cancel()
+            slotHoldWork = nil
+            slotHoldCancelled = true
+        }
+        onTrigger?(trigger)
+        return true
+    }
+
+    func handleDoubleTapInput(
+        type: NSEvent.EventType,
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags,
+        timestamp: TimeInterval
+    ) {
+        guard configured, !paused, !recording,
+              requestedSettings.appPanelMode == .doubleTapRightCommand,
+              appPanelRegistered else { return }
+        switch type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            doubleTapState = .idle
+            return
+        case .flagsChanged:
+            break
+        default:
+            return
+        }
+        guard keyCode == Self.rightCommandKeyCode else {
+            doubleTapState = .idle
+            return
+        }
+        let relevant = modifierFlags.intersection(Self.relevantModifiers)
+        if relevant == [.command] {
+            switch doubleTapState {
+            case .idle:
+                doubleTapState = .firstDown(at: timestamp)
+            case .firstUp(let upTime):
+                let gap = timestamp - upTime
+                doubleTapState = (gap >= 0 && gap <= Self.maxDoubleTapGap)
+                    ? .secondDown(at: timestamp)
+                    : .firstDown(at: timestamp)
+            case .firstDown, .secondDown:
+                doubleTapState = .idle
+            }
+        } else if relevant.isEmpty {
+            switch doubleTapState {
+            case .firstDown(let downTime):
+                let hold = timestamp - downTime
+                doubleTapState = (hold >= 0 && hold <= Self.maxTapHold)
+                    ? .firstUp(at: timestamp)
+                    : .idle
+            case .secondDown(let downTime):
+                let hold = timestamp - downTime
+                doubleTapState = .idle
+                if hold >= 0 && hold <= Self.maxTapHold {
+                    onTrigger?(.action(.toggleAppPanel))
+                }
+            case .idle, .firstUp:
+                doubleTapState = .idle
+            }
+        } else {
+            doubleTapState = .idle
+        }
+    }
+
+    func handleSlotHoldInput(type: NSEvent.EventType, modifierFlags: NSEvent.ModifierFlags) {
+        guard configured, !paused, !recording, requestedSettings.taskbarSlotModifier != .off else { return }
+        let expected = NSEvent.ModifierFlags(rawValue: UInt(requestedSettings.taskbarSlotModifier.modifierMask))
+        let relevant = modifierFlags.intersection(Self.relevantModifiers)
+        switch type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            if slotHoldWork != nil || slotOverlayVisible || relevant == expected {
+                slotHoldCancelled = true
+                cancelSlotOverlay()
+            }
+        case .flagsChanged:
+            if relevant == expected {
+                guard !slotOverlayVisible, !slotHoldCancelled, slotHoldWork == nil else { return }
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.slotHoldWork = nil
+                    guard self.configured, !self.paused, !self.recording,
+                          !self.slotHoldCancelled,
+                          self.requestedSettings.taskbarSlotModifier != .off else { return }
+                    self.showSlotOverlay()
+                }
+                slotHoldWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.slotHoldDelay, execute: work)
+            } else {
+                slotHoldWork?.cancel()
+                slotHoldWork = nil
+                if relevant.isEmpty {
+                    slotHoldCancelled = false
+                }
+                if slotOverlayVisible {
+                    cancelSlotOverlay()
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func showSlotOverlay() {
+        guard !slotOverlayVisible else { return }
+        slotOverlayVisible = true
+        slotReleaseSafetyTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.slotOverlayVisible else { return }
+                let expected = self.requestedSettings.taskbarSlotModifier.modifierMask
+                let mask = UInt64(
+                    CGEventFlags.maskShift.rawValue |
+                    CGEventFlags.maskControl.rawValue |
+                    CGEventFlags.maskAlternate.rawValue |
+                    CGEventFlags.maskCommand.rawValue |
+                    CGEventFlags.maskSecondaryFn.rawValue
+                )
+                let current = CGEventSource.flagsState(.combinedSessionState).rawValue & mask
+                if current != expected {
+                    if current == 0 { self.slotHoldCancelled = false }
+                    self.cancelSlotOverlay()
+                }
+            }
+        }
+        timer.tolerance = 0.05
+        slotReleaseSafetyTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        onSlotOverlayChanged?(true)
+    }
+
+    private func handleNSEvent(_ event: NSEvent) {
+        let keyCode: UInt16
+        switch event.type {
+        case .flagsChanged, .keyDown:
+            keyCode = event.keyCode
+        default:
+            keyCode = 0
+        }
+        handleDoubleTapInput(
+            type: event.type,
+            keyCode: keyCode,
+            modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp
+        )
+        handleSlotHoldInput(type: event.type, modifierFlags: event.modifierFlags)
+    }
+
+    private func installEventMonitors() -> Bool {
+        let mask: NSEvent.EventTypeMask = [
+            .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel
+        ]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleNSEvent(event) }
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleNSEvent(event) }
+            return event
+        }
+        guard globalMonitor != nil, localMonitor != nil else {
+            if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+            if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+            globalMonitor = nil
+            localMonitor = nil
+            return false
+        }
+        return true
+    }
+
+    private func registerSingleHotKey(
+        id: UInt32,
+        combo: KeyCombo,
+        context: UnsafeMutableRawPointer
+    ) -> (OSStatus, (() -> Void)?) {
+        if let registerHotKey {
+            return registerHotKey(id, combo, context)
+        }
+        if carbonEventHandler == nil {
+            let types = [
+                EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+            ]
+            var handler: EventHandlerRef?
+            let installResult = InstallEventHandler(
+                GetApplicationEventTarget(),
+                globalHotKeyHandler,
+                types.count,
+                types,
+                context,
+                &handler
+            )
+            guard installResult == noErr, let handler else {
+                return (installResult, nil)
+            }
+            carbonEventHandler = handler
+        }
+
+        var hotKeyRef: EventHotKeyRef?
+        let result = RegisterEventHotKey(
+            combo.keyCode,
+            combo.carbonModifiers,
+            EventHotKeyID(signature: globalHotKeySignature, id: id),
+            GetApplicationEventTarget(),
+            UInt32(kEventHotKeyExclusive),
+            &hotKeyRef
+        )
+        guard result == noErr, let hotKeyRef else {
+            return (result, nil)
+        }
+        return (noErr, {
+            UnregisterEventHotKey(hotKeyRef)
+        })
+    }
+
+    private func unregister() {
+        cancelSlotOverlay()
+        slotHoldCancelled = false
+        slotOverlayMonitorPendingPermission = false
+        slotOverlayMonitorFailed = false
+        leasedHotKeyID = nil
+        for release in unregisterHotKeys { release() }
+        unregisterHotKeys.removeAll()
+        if let carbonEventHandler {
+            RemoveEventHandler(carbonEventHandler)
+            self.carbonEventHandler = nil
+        }
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        globalMonitor = nil
+        localMonitor = nil
+        triggerByID.removeAll()
+        pressedHotKeyIDs.removeAll()
+        registeredSlotNumbers.removeAll()
+        doubleTapState = .idle
+    }
+
+    private static func errorDescription(for status: OSStatus) -> String {
+        if status == OSStatus(eventHotKeyExistsErr) {
+            return "Already in use by macOS or another app."
+        }
+        return "Shortcut unavailable (error \(status))."
+    }
+}

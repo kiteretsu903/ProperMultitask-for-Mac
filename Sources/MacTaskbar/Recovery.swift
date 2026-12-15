@@ -271,6 +271,34 @@ final class Settings {
             }
         }
     }
+    var shortcutSettings: ShortcutSettings {
+        get {
+            guard let data = defaults.data(forKey: "shortcutSettings") else { return ShortcutSettings() }
+            do {
+                return try JSONDecoder().decode(ShortcutSettings.self, from: data).normalized
+            } catch {
+                return ShortcutSettings()
+            }
+        }
+        set {
+            let normalized = newValue.normalized
+            if let existingData = defaults.data(forKey: "shortcutSettings") {
+                do {
+                    let existing = try JSONDecoder().decode(ShortcutSettings.self, from: existingData).normalized
+                    if existing == normalized { return }
+                } catch {
+                    // Replace invalid persisted data with the new valid configuration.
+                }
+            }
+            do {
+                let data = try JSONEncoder().encode(normalized)
+                defaults.set(data, forKey: "shortcutSettings")
+                changed?()
+            } catch {
+                assertionFailure("Failed to encode ShortcutSettings: \(error)")
+            }
+        }
+    }
     var dark: Bool {
         theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }

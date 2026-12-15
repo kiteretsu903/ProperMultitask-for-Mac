@@ -71,9 +71,9 @@ final class RectangleCompatibilityRuntimeTests: XCTestCase {
             defer: false
         )
         window.delegate = delegate
-        let recorder = ShelfShortcutRecordingControl(frame: NSRect(x: 10, y: 10, width: 180, height: 32))
-        var recordedShortcut: ShelfShortcut?
-        recorder.changed = { recordedShortcut = $0 }
+        let recorder = ShortcutRecordingControl(frame: NSRect(x: 10, y: 10, width: 180, height: 32))
+        var recordedShortcut: KeyCombo?
+        recorder.onChange = { recordedShortcut = $0 }
         window.contentView?.addSubview(recorder)
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
@@ -102,6 +102,18 @@ final class RectangleCompatibilityRuntimeTests: XCTestCase {
             isARepeat: false,
             keyCode: 13
         ))
+        let optCmdK = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.option, .command],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "k",
+            charactersIgnoringModifiers: "k",
+            isARepeat: false,
+            keyCode: 40
+        ))
 
         XCTAssertTrue(window.performKeyEquivalent(with: cmdW))
         XCTAssertEqual(delegate.shouldCloseCalls, 1)
@@ -110,9 +122,16 @@ final class RectangleCompatibilityRuntimeTests: XCTestCase {
 
         recorder.beginRecording()
         XCTAssertTrue(recorder.recording)
+        // Reserved Cmd+W must NOT close SettingsNSWindow and stays in recording mode without committing.
         XCTAssertTrue(window.performKeyEquivalent(with: cmdW))
         XCTAssertEqual(delegate.shouldCloseCalls, 2)
-        XCTAssertNotNil(recordedShortcut)
+        XCTAssertNil(recordedShortcut)
+        XCTAssertTrue(recorder.recording)
+
+        // Valid combination commits and exits recording.
+        XCTAssertTrue(window.performKeyEquivalent(with: optCmdK))
+        XCTAssertEqual(delegate.shouldCloseCalls, 2)
+        XCTAssertEqual(recordedShortcut?.keyCode, 40)
         XCTAssertFalse(recorder.recording)
     }
 }

@@ -260,6 +260,196 @@ struct TaskbarControlShape: Shape {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+@MainActor private final class TaskbarShortcutBadgeState: ObservableObject {
+    @Published var number: Int = 1
+    @Published var dark: Bool = false
+    @Published var size: CGFloat = 14
+}
+
+@MainActor private struct TaskbarShortcutBadgeView: View {
+    @ObservedObject var state: TaskbarShortcutBadgeState
+    var body: some View {
+        let cornerRadius = max(3.5, state.size * 0.28)
+        let fontSize = NotificationBadgeStyle.roundedHalfPoint(state.size * 0.68)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            shape
+                .fill(state.dark ? Color(white: 0.94).opacity(0.96) : Color(white: 0.14).opacity(0.92))
+                .shadow(color: .black.opacity(state.dark ? 0.32 : 0.22), radius: 2, y: 1)
+            shape
+                .strokeBorder(state.dark ? Color.black.opacity(0.14) : Color.white.opacity(0.22), lineWidth: 0.5)
+            Text("\(state.number)")
+                .font(.system(size: fontSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(state.dark ? Color(white: 0.08) : Color.white)
+                .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize, weight: .bold))
+        }
+        .frame(width: state.size, height: state.size)
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor private final class TaskbarShortcutBadgeOverlay: NSView {
+    private let state = TaskbarShortcutBadgeState()
+    private let host: PassiveTaskbarHost<TaskbarShortcutBadgeView>
+    private(set) var displayedNumber: Int?
+    private var motionGeneration = 0
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        host = PassiveTaskbarHost(rootView: TaskbarShortcutBadgeView(state: state))
+        host.sizingOptions = []
+        host.clipsToBounds = false
+        super.init(frame: frame)
+        wantsLayer = true
+        clipsToBounds = false
+        isHidden = true
+        setAccessibilityElement(false)
+        setAccessibilityHidden(true)
+        addSubview(host)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func updateLayout(iconFrame: CGRect, containerBounds: CGRect, style: TaskbarStyle) {
+        let scale = style.size.scale
+        let badgeSize = NotificationBadgeStyle.roundedHalfPoint(max(13, min(16, 14.5 * scale)))
+        let x = NotificationBadgeStyle.roundedHalfPoint(max(2.5 * scale, iconFrame.minX - 0.5))
+        let y = NotificationBadgeStyle.roundedHalfPoint(min(containerBounds.height - badgeSize - 1.5, iconFrame.maxY - badgeSize + 0.5))
+        let targetFrame = NSRect(x: x, y: y, width: badgeSize, height: badgeSize)
+        if frame != targetFrame { frame = targetFrame }
+        if host.frame != bounds { host.frame = bounds }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if state.size != badgeSize { state.size = badgeSize }
+            if state.dark != style.dark { state.dark = style.dark }
+        }
+    }
+
+    func setNumber(_ number: Int?, animated: Bool) {
+        guard number != displayedNumber else { return }
+        motionGeneration &+= 1
+        let gen = motionGeneration
+        let reduced = !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+        if let number {
+            let wasHidden = isHidden
+            let interruptingHide = !isHidden && displayedNumber == nil
+            displayedNumber = number
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) { state.number = number }
+            isHidden = false
+            guard let layer else { return }
+            if (!wasHidden && !interruptingHide) || reduced {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "shortcut-badge-opacity")
+                layer.removeAnimation(forKey: "shortcut-badge-transform")
+                layer.opacity = 1
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+                return
+            }
+            let startTransform = Self.centeredScaleTransform(0.82, in: bounds.size)
+            let presentation = interruptingHide ? layer.presentation() : nil
+            let fromOpacity = presentation?.opacity ?? Float(0)
+            let fromTransform = presentation?.transform ?? startTransform
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "shortcut-badge-opacity")
+            layer.removeAnimation(forKey: "shortcut-badge-transform")
+            layer.opacity = 1
+            layer.transform = CATransform3DIdentity
+            CATransaction.commit()
+
+            let timing = CAMediaTimingFunction(name: .easeOut)
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = fromOpacity
+            opacityAnim.toValue = Float(1)
+            opacityAnim.duration = 0.12
+            opacityAnim.timingFunction = timing
+            opacityAnim.fillMode = .both
+            opacityAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(opacityAnim)
+            layer.add(opacityAnim, forKey: "shortcut-badge-opacity")
+
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
+            scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            scaleAnim.duration = 0.12
+            scaleAnim.timingFunction = timing
+            scaleAnim.fillMode = .both
+            scaleAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(scaleAnim)
+            layer.add(scaleAnim, forKey: "shortcut-badge-transform")
+        } else {
+            displayedNumber = nil
+            guard !isHidden, !reduced, let layer else {
+                isHidden = true
+                layer?.removeAnimation(forKey: "shortcut-badge-opacity")
+                layer?.removeAnimation(forKey: "shortcut-badge-transform")
+                layer?.opacity = 1
+                layer?.transform = CATransform3DIdentity
+                return
+            }
+            let presentation = layer.presentation() ?? layer
+            let fromOpacity = presentation.opacity
+            let fromTransform = presentation.transform
+            let targetTransform = Self.centeredScaleTransform(0.88, in: bounds.size)
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, self.motionGeneration == gen, self.displayedNumber == nil else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.isHidden = true
+                self.layer?.opacity = 1
+                self.layer?.transform = CATransform3DIdentity
+                CATransaction.commit()
+            }
+            layer.removeAnimation(forKey: "shortcut-badge-opacity")
+            layer.removeAnimation(forKey: "shortcut-badge-transform")
+            layer.opacity = 0
+            layer.transform = targetTransform
+
+            let timing = CAMediaTimingFunction(name: .easeIn)
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = fromOpacity
+            opacityAnim.toValue = Float(0)
+            opacityAnim.duration = 0.10
+            opacityAnim.timingFunction = timing
+            opacityAnim.fillMode = .both
+            opacityAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(opacityAnim)
+            layer.add(opacityAnim, forKey: "shortcut-badge-opacity")
+
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
+            scaleAnim.toValue = NSValue(caTransform3D: targetTransform)
+            scaleAnim.duration = 0.10
+            scaleAnim.timingFunction = timing
+            scaleAnim.fillMode = .both
+            scaleAnim.isRemovedOnCompletion = true
+            ShelfMotionRate.configure(scaleAnim)
+            layer.add(scaleAnim, forKey: "shortcut-badge-transform")
+            CATransaction.commit()
+        }
+    }
+
+    private static func centeredScaleTransform(_ scale: CGFloat, in size: CGSize) -> CATransform3D {
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+        let toCenter = CATransform3DMakeTranslation(-cx, -cy, 0)
+        let scaled = CATransform3DMakeScale(scale, scale, 1)
+        let back = CATransform3DMakeTranslation(cx, cy, 0)
+        return CATransform3DConcat(CATransform3DConcat(toCenter, scaled), back)
+    }
+}
+
 /// The wrapper belongs to us for whole-control Core Animation. SwiftUI owns
 /// optical width geometry, independently of the target foreground layout.
 @MainActor final class ControlSurface: NSView {
@@ -267,6 +457,7 @@ struct TaskbarControlShape: Shape {
     private let optics: NSHostingView<TaskbarControlOptics>
     let light = PointerLightView()
     private let foreground: NSHostingView<TaskbarControlForeground>
+    private let shortcutBadgeOverlay = TaskbarShortcutBadgeOverlay(frame: .zero)
     private var outlineOrigin: CGPoint?
     private var outlineGeometry: TaskbarControlGeometry?
     private(set) var outline: CGPath = CGPath(rect: .zero, transform: nil)
@@ -280,16 +471,21 @@ struct TaskbarControlShape: Shape {
         for host in [optics as NSView,foreground] { host.clipsToBounds = false }
         optics.sizingOptions = []; foreground.sizingOptions = []
         light.autoresizingMask = [.width,.height]
-        addSubview(optics); addSubview(light); addSubview(foreground)
+        addSubview(optics); addSubview(light); addSubview(foreground); addSubview(shortcutBadgeOverlay)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func setShortcutBadge(_ number: Int?, animated: Bool) {
+        shortcutBadgeOverlay.setNumber(number, animated: animated)
+    }
     func update(button: TaskButton, animatedWidth: Bool = false) {
         frame = button.bounds; optics.frame = bounds; light.frame = bounds; foreground.frame = bounds
         appearance = button.style.appearance
         let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
             notificationBadge:button.notificationBadge,
             compact:button.compactContent,launcher:button.isLaunchpadGrid,roundedSquare:button.roundedSquare)
+        shortcutBadgeOverlay.updateLayout(iconFrame: geometry.icon, containerBounds: bounds, style: button.style)
+        shortcutBadgeOverlay.setNumber(button.shortcutBadgeNumber, animated: false)
         let originChanged = outlineOrigin != button.frame.origin
         let geometryChanged = outlineGeometry != geometry
         if geometryChanged {

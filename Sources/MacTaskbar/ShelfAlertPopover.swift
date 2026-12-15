@@ -99,10 +99,10 @@ struct SetupAlertItem: Identifiable, Equatable {
                     summary = "Window swipe gesture capture needs reconnection."
                 } else if windowGestureNeedsRecovery && appPanelNeedsRecovery {
                     title = "Shortcuts & Gestures"
-                    summary = "App Panel and window gesture inputs need reconnection."
+                    summary = "Keyboard shortcuts and trackpad gestures need reconnection."
                 } else {
-                    title = "App Panel Inputs"
-                    summary = "Global shortcut or pinch gesture needs reconnection."
+                    title = "Shortcuts & Gestures"
+                    summary = "Global keyboard shortcuts or pinch gesture need reconnection."
                 }
                 return SetupAlertItem(
                     id: id,

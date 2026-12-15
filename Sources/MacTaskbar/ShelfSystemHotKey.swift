@@ -1,11 +1,12 @@
 import Foundation
 import Darwin
+import TaskbarCore
 
 struct ShelfSystemHotKeyState: Codable, Equatable {
     let keyCode: UInt32
     let modifiers: UInt64
     let enabled: Bool
-    func matches(_ value: ShelfShortcut) -> Bool { keyCode == value.keyCode && modifiers == value.modifiers }
+    func matches(_ value: KeyCombo) -> Bool { keyCode == value.keyCode && modifiers == value.modifiers }
     func sameBinding(_ value: Self) -> Bool { keyCode == value.keyCode && modifiers == value.modifiers }
 }
 protocol ShelfSystemHotKeyControlling {
@@ -73,7 +74,7 @@ final class ShelfSystemHotKeyLease {
         guard case .loaded(let value) = loadJournal() else { return false }
         return value.ownerPID == pid
     }
-    func reusable(for shortcut: ShelfShortcut, owner pid: Int32) -> Bool {
+    func reusable(for shortcut: KeyCombo, owner pid: Int32) -> Bool {
         guard case .loaded(let journal) = loadJournal(),
               journal.ownerPID == pid,
               let current = control.read() else { return false }
@@ -82,7 +83,7 @@ final class ShelfSystemHotKeyLease {
     init(directory: URL, control: any ShelfSystemHotKeyControlling = ShelfSystemHotKey.shared) {
         url = directory.appendingPathComponent("shortcut-ownership.json"); self.control = control
     }
-    func acquire(_ shortcut: ShelfShortcut, allowed: Bool) throws {
+    func acquire(_ shortcut: KeyCombo, allowed: Bool) throws {
         guard let current = control.read(), current.enabled, current.matches(shortcut) else { return }
         guard allowed else { throw Failure("Cannot override the system shortcut.") }
         guard release() else { throw Failure("The original Launchpad shortcut could not be restored.") }

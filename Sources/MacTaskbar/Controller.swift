@@ -27,7 +27,8 @@ import TaskbarCore
     let writeStatusFile: Bool
     let globalGesture = ShelfGlobalGesture()
     let windowGesture = WindowGlobalGesture()
-    let globalShortcut: ShelfGlobalShortcut
+    let globalShortcut: GlobalShortcutManager
+    private(set) var slotBadgeDisplayID: UInt32?
     let loginLaunch: LoginLaunchService
     private(set) var launchedAtLogin = false
     private var openingInputSuspensions = Set<Notification.Name>()
@@ -133,7 +134,7 @@ import TaskbarCore
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false, writeStatusFile: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
          shelfProofAppRoot: URL? = nil, snapshotService: SnapshotService? = nil,
-         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, globalShortcutService: ShelfGlobalShortcut? = nil) {
+         separateSpaces: Bool = NSScreen.screensHaveSeparateSpaces, globalShortcutService: GlobalShortcutManager? = nil) {
         snapshots = snapshotService ?? SnapshotService()
         self.stateDirectory = stateDirectory
         self.separateSpaces = separateSpaces
@@ -149,7 +150,7 @@ import TaskbarCore
         snapshots.cacheLifespan = settings.previewCacheLifespan
         snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
-        globalShortcut = globalShortcutService ?? ShelfGlobalShortcut(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
+        globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
         loginLaunch = LoginLaunchService(allowed:!e2e && settingsSuite == nil && !shelfProof)
         if e2e { settings.defaults.removePersistentDomain(forName: "app.mactaskbar.e2e") }
         do {
@@ -199,17 +200,25 @@ import TaskbarCore
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
             guard !self.handlingSpaceChange else { return }
-            if presence.occupiesTaskbar { self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false) }
+            if presence.occupiesTaskbar {
+                self.globalShortcut.cancelSlotOverlay()
+                self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false)
+            }
             self.updateFullscreenReveal(renderChanges: false); self.render()
         }
         stickies.onWillPresent = { [weak self] in
+            self?.globalShortcut.cancelSlotOverlay()
             self?.cancelPreviewHover()
             self?.preview.hide()
             if self?.shelf.occupied == true { self?.shelf.dismiss(.escape) }
         }
         stickies.onPresentationChanged = { [weak self] in
-            self?.updateFullscreenReveal()
-            self?.updateStickiesButtonSelection()
+            guard let self else { return }
+            self.updateFullscreenReveal(renderChanges: false)
+            if self.settings.autoHideTaskbar || !self.fullscreenHiddenDisplays.isEmpty {
+                self.render()
+            }
+            self.updateStickiesButtonSelection()
         }
         stickies.onDataChanged = { [weak self] in
             guard let settingsWindow = self?.settingsWindow, settingsWindow.window.isVisible else { return }
@@ -302,7 +311,8 @@ import TaskbarCore
             guard let self else { return }
             self.workArea.expediteNativeTile(target: target, initialFrame: initialFrame, controller: self, isCurrent: isCurrent)
         }
-        globalShortcut.trigger = { [weak self] in self?.toggleShelfFromShortcut() }
+        globalShortcut.onTrigger = { [weak self] trigger in self?.handleGlobalShortcut(trigger) }
+        globalShortcut.onSlotOverlayChanged = { [weak self] visible in self?.setTaskbarSlotBadgesVisible(visible) }
         globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         configureOpeningShortcut()
         refreshSetupAlerts()
@@ -395,14 +405,21 @@ import TaskbarCore
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { notice = "Crash recovery for the App Panel shortcut could not start." }
     }
-    func recordOpeningShortcut(_ recording: Bool) {
+    func recordShortcut(_ recording: Bool) {
         shortcutRecording = recording; configureOpeningShortcut()
     }
-    var canRetryOpeningShortcut: Bool {
+    var canRetryShortcuts: Bool {
         !openingInputsStopped && !openingInputSuspended && !shortcutRecording &&
-            (globalShortcut.restorationRequired || (settings.shelfShortcutEnabled && !globalShortcut.registered))
+            (globalShortcut.restorationRequired || globalShortcut.hasRegistrationFailure)
     }
-    func retryOpeningShortcut() { configureOpeningShortcut() }
+    func retryShortcuts() {
+        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
+        globalShortcut.configure(
+            settings: settings.shortcutSettings,
+            stickiesEnabled: settings.stickiesEnabled,
+            forceLaunchpadTakeover: true
+        )
+    }
     func suspendOpeningInputs(_ reason: Notification.Name) {
         openingInputSuspensions.insert(reason)
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
@@ -444,9 +461,7 @@ import TaskbarCore
             if !windowGesture.registered { needed.insert(.windowGestureRegistration) }
             else if windowGesture.deviceCount == 0 { needed.insert(.windowGestureDevices) }
         }
-        if globalShortcut.restorationRequired ||
-            (settings.shelfShortcutEnabled && !globalShortcut.registered && !globalShortcut.awaitingPermission &&
-                (settings.shelfShortcutMode == .doubleTapRightCommand || settings.shelfShortcut != nil)) {
+        if globalShortcut.restorationRequired || globalShortcut.hasRegistrationFailure || globalShortcut.needsPermissionRetry {
             needed.insert(.shortcut)
         }
         return needed
@@ -511,7 +526,7 @@ import TaskbarCore
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
-        else { globalShortcut.configure(enabled:settings.shelfShortcutEnabled,mode:settings.shelfShortcutMode,shortcut:settings.shelfShortcut) }
+        else { globalShortcut.configure(settings: settings.shortcutSettings, stickiesEnabled: settings.stickiesEnabled) }
     }
     private func configureOpeningShortcut() {
         configureOpeningGestureInput()
@@ -520,6 +535,210 @@ import TaskbarCore
     }
     private func toggleShelfFromShortcut() {
         toggleShelfFromOpeningInput(displayMode:.pointer)
+    }
+    func handleGlobalShortcut(_ trigger: GlobalShortcutTrigger) {
+        guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
+        switch trigger {
+        case .action(let action):
+            switch action {
+            case .toggleAppPanel:
+                toggleShelfFromShortcut()
+            case .toggleStickies:
+                toggleStickiesFromShortcut()
+            case .newSticky:
+                newStickyFromShortcut()
+            case .newFloatingSticky:
+                newFloatingStickyFromShortcut()
+            case .previousTaskbarWindow:
+                stepTaskbarWindow(forward: false)
+            case .nextTaskbarWindow:
+                stepTaskbarWindow(forward: true)
+            case .toggleAutoHideTaskbar:
+                settings.autoHideTaskbar.toggle()
+            case .toggleDesktopScope:
+                settings.allSpaces.toggle()
+            case .openSettings:
+                showSettings()
+            }
+        case .taskbarSlot(let slot):
+            activateTaskbarSlot(slot)
+        }
+    }
+    private func toggleStickiesFromShortcut() {
+        guard settings.stickiesEnabled else { return }
+        cancelPreviewHover(); preview.hide(animated: false)
+        if shelf.occupied { shelf.dismiss(.escape) }
+        if stickies.isVisible {
+            stickies.hide(animated: true)
+            return
+        }
+        guard let (display, bar) = shelfOpeningTarget(.pointer, retainingPanel: true) else { return }
+        stickies.toggle(
+            at: screenRect(bar.stickiesButton),
+            on: display.screen,
+            style: settings.style,
+            cardSize: settings.stickiesCardSize,
+            customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) }
+        )
+    }
+    private func newStickyFromShortcut() {
+        guard settings.stickiesEnabled else { return }
+        cancelPreviewHover(); preview.hide(animated: false)
+        if shelf.occupied { shelf.dismiss(.escape) }
+        guard let (display, bar) = shelfOpeningTarget(.pointer, retainingPanel: true) else { return }
+        stickies.openLockedAndCreate(
+            at: screenRect(bar.stickiesButton),
+            on: display.screen,
+            style: settings.style,
+            cardSize: settings.stickiesCardSize,
+            customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) }
+        )
+    }
+    private func newFloatingStickyFromShortcut() {
+        guard settings.stickiesEnabled else { return }
+        cancelPreviewHover(); preview.hide(animated: false)
+        if shelf.occupied { shelf.dismiss(.escape) }
+        stickies.createNewFloatingNote()
+    }
+    func targetDisplayForTaskbarShortcut() -> DisplayState? {
+        if let focused = windows.first(where: { navigationEntry(for: $0).isActivelyFocused }),
+           let owner = Geometry.owner(of: focused.frame, displays: displays.map(\.geometry)),
+           let display = displays.first(where: { $0.geometry.id == owner.id }) {
+            return display
+        }
+        return shelfOpeningTarget(.pointer, retainingPanel: false)?.display ?? displays.first
+    }
+    private func navigationEntry(for window: TrackedWindow) -> TaskbarShortcutNavigation.WindowEntry<WindowIdentity> {
+        let effectiveFocused: Bool
+        let effectiveMinimized: Bool
+        switch focusFeedback {
+        case .focused(let id):
+            effectiveFocused = window.identity == id
+            effectiveMinimized = window.identity == id ? false : window.minimized
+        case .minimized(let id):
+            effectiveFocused = window.identity == id ? false : window.focused
+            effectiveMinimized = window.identity == id ? true : window.minimized
+        case nil:
+            effectiveFocused = window.focused
+            effectiveMinimized = window.minimized
+        }
+        return TaskbarShortcutNavigation.WindowEntry(
+            id: window.identity,
+            focused: effectiveFocused,
+            minimized: effectiveMinimized,
+            appHidden: window.appHidden
+        )
+    }
+    private func orderedTaskbarWindows(on display: DisplayState) -> [TrackedWindow] {
+        let allCurrent = taskbarWindows(on: display, space: activeSpace(for: display))
+        let pinnedIDs = settings.pinnedTaskbarApps
+        let pinnedSet = Set(pinnedIDs)
+        let currentByApp = Dictionary(grouping: allCurrent, by: \.bundleID)
+        var ordered: [TrackedWindow] = []
+        for bundleID in pinnedIDs {
+            if let members = currentByApp[bundleID] {
+                ordered.append(contentsOf: members)
+            }
+        }
+        ordered.append(contentsOf: allCurrent.filter { !pinnedSet.contains($0.bundleID) })
+        return ordered
+    }
+    private func stepTaskbarWindow(forward: Bool) {
+        if shelf.occupied { shelf.dismiss(.escape) }
+        stickies.hide(animated: false)
+        cancelPreviewHover(); preview.hide(animated: false)
+        guard let display = targetDisplayForTaskbarShortcut() else { return }
+        let ordered = orderedTaskbarWindows(on: display)
+        let entries = ordered.map { navigationEntry(for: $0) }
+        guard let targetID = TaskbarShortcutNavigation.stepWindow(in: entries, forward: forward),
+              let targetWindow = ordered.first(where: { $0.identity == targetID }) else { return }
+        activate(targetWindow)
+    }
+    private func taskbarSlotEntries(
+        on display: DisplayState,
+        panel: BarPanel
+    ) -> [(pinnedBundleID: String?, members: [TrackedWindow])] {
+        let allCurrent = taskbarWindows(on: display, space: activeSpace(for: display))
+        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent)
+        return computed.layout.items.compactMap { item in
+            if item.windows.isEmpty {
+                let otherDesktopMembers = windows.filter { $0.bundleID == item.app }
+                return (pinnedBundleID: item.app, members: otherDesktopMembers)
+            }
+            let members = item.windows.compactMap { computed.windowByToken[$0] }
+            guard !members.isEmpty else { return nil }
+            let pinnedID = computed.pinnedSet.contains(item.app) ? item.app : nil
+            return (pinnedBundleID: pinnedID, members: members)
+        }
+    }
+    func activateTaskbarSlot(_ slot: Int) {
+        if shelf.occupied { shelf.dismiss(.escape) }
+        stickies.hide(animated: false)
+        cancelPreviewHover(); preview.hide(animated: false)
+        let display = slotBadgeDisplayID.flatMap { id in displays.first { $0.geometry.id == id } }
+            ?? targetDisplayForTaskbarShortcut()
+        guard let display, let panel = panels[display.geometry.id] else { return }
+        let slots = taskbarSlotEntries(on: display, panel: panel)
+        guard slot >= 1, slot <= slots.count else { return }
+        let entry = slots[slot - 1]
+        let item = TaskbarShortcutNavigation.SlotItem(
+            pinnedBundleID: entry.pinnedBundleID,
+            windows: entry.members.map { navigationEntry(for: $0) }
+        )
+        guard let decision = TaskbarShortcutNavigation.resolveSlot(item) else { return }
+        switch decision {
+        case .launchPinned(let bundleID):
+            launchOrActivatePinnedApp(bundleID)
+        case .toggleSingleWindow(let id):
+            if let window = entry.members.first(where: { $0.identity == id }) {
+                activateFromCapsule(window)
+            }
+        case .activateWindow(let id):
+            if let window = entry.members.first(where: { $0.identity == id }) {
+                activate(window)
+            }
+        }
+    }
+    func setTaskbarSlotBadgesVisible(_ visible: Bool) {
+        if visible {
+            guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
+                  !shelf.occupied, !stickies.isVisible,
+                  let display = targetDisplayForTaskbarShortcut(),
+                  let panel = panels[display.geometry.id] else { return }
+            let displayID = display.geometry.id
+            if fullscreenHiddenDisplays.contains(displayID) && fullscreenReveal[displayID]?.revealed != true {
+                return
+            }
+            let registeredSlots = globalShortcut.registeredSlotNumbers
+            let slotCount = taskbarSlotEntries(on: display, panel: panel).count
+            let hasVisibleRegisteredSlot = (1...min(9, slotCount)).contains { registeredSlots.contains($0) }
+            guard hasVisibleRegisteredSlot else { return }
+            slotBadgeDisplayID = displayID
+            for (otherID, otherPanel) in panels where otherID != displayID {
+                otherPanel.buttons.forEach { $0.setShortcutBadge(nil, animated: false) }
+            }
+            var slotNumber = 0
+            for button in panel.buttons {
+                if button.reorderItem != nil, slotNumber < 9 {
+                    slotNumber += 1
+                    button.setShortcutBadge(registeredSlots.contains(slotNumber) ? slotNumber : nil, animated: true)
+                } else {
+                    button.setShortcutBadge(nil, animated: false)
+                }
+            }
+            if settings.autoHideTaskbar && !fullscreenHiddenDisplays.contains(displayID) {
+                render(only: [displayID])
+            }
+        } else {
+            let previous = slotBadgeDisplayID
+            slotBadgeDisplayID = nil
+            for panel in panels.values {
+                panel.buttons.forEach { $0.setShortcutBadge(nil, animated: true) }
+            }
+            if let previous, settings.autoHideTaskbar {
+                render(only: [previous])
+            }
+        }
     }
     private func shelfOpeningTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, bar: BarPanel)? {
         if retainingPanel, shelf.occupied, let id = shelf.displayID,
@@ -545,6 +764,7 @@ import TaskbarCore
         if sample.phase == .ended { globalGesture.completePresentation(sample.token) }
     }
     func activeSpaceDidChange() {
+        globalShortcut.cancelSlotOverlay()
         globalGesture.invalidateSession()
         windowGesture.invalidateSession()
         preview.fullSize.cancel(animated:false)
@@ -675,7 +895,7 @@ import TaskbarCore
                 let axChanged = axTrusted != self.lastAccessibilityGranted
                 if axChanged { self.lastAccessibilityGranted = axTrusted }
                 if axTrusted, !self.openingInputsStopped, !self.openingInputSuspended, !self.shortcutRecording,
-                   (self.settings.shelfShortcutEnabled && !self.globalShortcut.registered && self.globalShortcut.awaitingPermission) ||
+                   self.globalShortcut.needsPermissionRetry ||
                    (self.settings.shelfGestureEnabled && !self.globalGesture.registered && self.globalGesture.awaitingPermission) ||
                    (self.settings.windowGestureSettings.enabled && !self.windowGesture.registered && self.windowGesture.awaitingPermission) {
                     self.configureOpeningShortcut()
@@ -1287,6 +1507,70 @@ import TaskbarCore
         settingsWindow?.updateStatus()
         scheduleDesktopPreparation()
     }
+    private func computeTaskbarLayout(
+        display: DisplayState,
+        panel: BarPanel,
+        allCurrent: [TrackedWindow]
+    ) -> (
+        layout: BarLayout,
+        windowByToken: [String: TrackedWindow],
+        pinnedIDs: [String],
+        pinnedSet: Set<String>,
+        dividerMetrics: TaskbarPinnedDivider.Metrics,
+        leadingSpace: CGFloat,
+        barRight: CGFloat,
+        overflowWidth: CGFloat
+    ) {
+        let style = settings.style
+        let metrics = style.metrics
+        let scale = style.size.scale
+        let buttonHeight = metrics.controlHeight
+        let gap = metrics.spacing
+        let showsAppsLabel = settings.showAppsLabel
+        let shelfWidth = showsAppsLabel ? TaskButton.titleWidth("Apps", fontScale: style.size.textCompensation) * scale : buttonHeight
+        let stickiesEnabled = settings.stickiesEnabled
+        let leadingSpace = (shelfWidth + gap) + (stickiesEnabled ? buttonHeight + gap : 0)
+        let x = metrics.leadingInset + leadingSpace
+        let pinnedIDs = settings.pinnedTaskbarApps
+        let pinnedSet = Set(pinnedIDs)
+        let currentByApp = Dictionary(grouping: allCurrent, by: \.bundleID)
+        let windowByToken = Dictionary(allCurrent.map { ($0.token, $0) }, uniquingKeysWith: { first, _ in first })
+        var pinnedInputs: [LayoutItem] = []
+        for bundleID in pinnedIDs {
+            if let members = currentByApp[bundleID], !members.isEmpty {
+                pinnedInputs.append(contentsOf: members.map { LayoutItem(app: bundleID, windows: [$0.token]) })
+            } else {
+                pinnedInputs.append(LayoutItem(app: bundleID, windows: []))
+            }
+        }
+        let unpinnedInputs = allCurrent.filter { !pinnedSet.contains($0.bundleID) }.map { LayoutItem(app: $0.bundleID, windows: [$0.token]) }
+        let barWidth = panel.frame.width > 0 ? panel.frame.width : display.screen.frame.width
+        let barRight = barWidth - metrics.trailingInset
+        let overflowWidth = 36 * scale
+        let natural = adaptiveWidths(for: allCurrent)
+        var stubWidths: [String: CGFloat] = [:]
+        for bundleID in pinnedIDs where currentByApp[bundleID]?.isEmpty ?? true {
+            let badge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
+            stubWidths[bundleID] = TaskButton.naturalCapsuleWidth("", count: 1, notificationBadge: badge, style: style)
+        }
+        let dividerMetrics = TaskbarPinnedDivider.metrics(for: style)
+        let layout = LayoutEngine.layout(
+            pinnedInputs + unpinnedInputs,
+            available: max(0, barRight - x) / scale,
+            previousGroups: panel.groups,
+            spacing: gap / scale,
+            buttonWidth: settings.buttonWidth,
+            groupByApp: settings.groupItemsByApp,
+            mergeMode: settings.mergeMode,
+            preferredWidths: natural.windows,
+            groupWidths: natural.groups,
+            forcedMergedApps: Set(settings.taskbarAppDisplayOverrides.keys),
+            pinnedApps: pinnedSet,
+            stubWidths: stubWidths,
+            dividerReserve: dividerMetrics.reserve / scale
+        )
+        return (layout, windowByToken, pinnedIDs, pinnedSet, dividerMetrics, leadingSpace, barRight, overflowWidth)
+    }
     func renderPanel(_ panel: BarPanel, on display: DisplayState, space: UInt64?,
                      preparing: Bool = false, leavingFullscreen: Bool = false,
                      reorderFrom: [String:NSRect]? = nil) {
@@ -1353,37 +1637,16 @@ import TaskbarCore
         panel.stickiesButton.roundedSquare = true
         panel.stickiesButton.frame = NSRect(x: metrics.leadingInset + shelfSpace, y: buttonY, width: buttonHeight, height: buttonHeight)
         panel.stickiesButton.selected = stickiesEnabled && !preparing && stickies.isLockedOpen && stickies.displayID == display.geometry.id
-        let leadingSpace = shelfSpace + (stickiesEnabled ? buttonHeight + gap : 0)
+        let computed = computeTaskbarLayout(display: display, panel: panel, allCurrent: allCurrent)
+        let leadingSpace = computed.leadingSpace
         var x = metrics.leadingInset + leadingSpace
-        let pinnedIDs = settings.pinnedTaskbarApps
-        let pinnedSet = Set(pinnedIDs)
-        let currentByApp = Dictionary(grouping: allCurrent,by: \.bundleID)
-        let windowByToken = Dictionary(allCurrent.map { ($0.token,$0) },uniquingKeysWith: { first,_ in first })
-        var pinnedInputs: [LayoutItem] = []
-        for bundleID in pinnedIDs {
-            if let members = currentByApp[bundleID], !members.isEmpty {
-                pinnedInputs.append(contentsOf: members.map { LayoutItem(app: bundleID,windows: [$0.token]) })
-            } else {
-                pinnedInputs.append(LayoutItem(app: bundleID,windows: []))
-            }
-        }
-        let unpinnedInputs = allCurrent.filter { !pinnedSet.contains($0.bundleID) }.map { LayoutItem(app: $0.bundleID,windows: [$0.token]) }
-        let barRight = panel.frame.width-metrics.trailingInset
-        let overflowWidth = 36*scale
-        let natural = adaptiveWidths(for: allCurrent)
-        var stubWidths: [String:CGFloat] = [:]
-        for bundleID in pinnedIDs where currentByApp[bundleID]?.isEmpty ?? true {
-            let badge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
-            stubWidths[bundleID] = TaskButton.naturalCapsuleWidth("",count: 1,notificationBadge: badge,style: style)
-        }
-        let dividerMetrics = TaskbarPinnedDivider.metrics(for: style)
-        let layout = LayoutEngine.layout(pinnedInputs+unpinnedInputs,
-            available: max(0,barRight-x)/scale,
-            previousGroups: panel.groups,spacing: gap/scale,buttonWidth: settings.buttonWidth,
-            groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,
-            preferredWidths: natural.windows,groupWidths: natural.groups,
-            forcedMergedApps: Set(settings.taskbarAppDisplayOverrides.keys),
-            pinnedApps: pinnedSet,stubWidths: stubWidths,dividerReserve: dividerMetrics.reserve/scale)
+        let pinnedIDs = computed.pinnedIDs
+        let pinnedSet = computed.pinnedSet
+        let windowByToken = computed.windowByToken
+        let barRight = computed.barRight
+        let overflowWidth = computed.overflowWidth
+        let dividerMetrics = computed.dividerMetrics
+        let layout = computed.layout
         panel.groups = layout.collapsedApps
         panel.pinnedDivider.isHidden = true
         func configureReorderCallbacks(for button: TaskButton) {
@@ -1588,6 +1851,16 @@ import TaskbarCore
             }
         }
         let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
+        let registeredSlots = globalShortcut.registeredSlotNumbers
+        var slotCounter = 0
+        for button in panel.buttons {
+            if !preparing, slotBadgeDisplayID == display.geometry.id, button.reorderItem != nil, slotCounter < 9 {
+                slotCounter += 1
+                button.setShortcutBadge(registeredSlots.contains(slotCounter) ? slotCounter : nil, animated: false)
+            } else {
+                button.setShortcutBadge(nil, animated: false)
+            }
+        }
         (panel.buttons + [panel.shelfButton] + (stickiesEnabled ? [panel.stickiesButton] : [])).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
@@ -1623,6 +1896,7 @@ import TaskbarCore
     func shouldHideBar(on display: UInt32) -> Bool {
         if shelf.occupied && shelf.displayID == display { return false }
         if stickies.isVisible && stickies.displayID == display { return false }
+        if slotBadgeDisplayID == display && !fullscreenHiddenDisplays.contains(display) { return false }
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
@@ -2111,8 +2385,9 @@ import TaskbarCore
             "protectedPreviewCount":snapshots.protectedPreviewCount,"protectedPreviewBytes":snapshots.protectedPreviewBytes,"pid": getpid(),
             "loginStartupEnabled":loginLaunch.enabled,"loginStartupState":loginLaunch.state.rawValue,
             "loginStartupStatus":loginLaunch.status,"launchedAtLogin":launchedAtLogin,
-            "appPanelShortcutEnabled":settings.shelfShortcutEnabled,"appPanelShortcutRegistered":globalShortcut.registered,
-            "appPanelShortcutStatus":globalShortcut.status,"appPanelShortcutRestorationRequired":globalShortcut.restorationRequired,
+            "appPanelShortcutEnabled":settings.shortcutSettings.appPanelMode != .off,"appPanelShortcutRegistered":globalShortcut.appPanelRegistered,
+            "appPanelShortcutStatus":globalShortcut.appPanelSummaryStatus,"appPanelShortcutRestorationRequired":globalShortcut.restorationRequired,
+            "shortcutSummaryStatus":globalShortcut.summaryStatus,"shortcutActiveCount":globalShortcut.activeRegisteredCount,
             "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
             "appPanelGestureDisplay":settings.shelfGestureDisplay.rawValue,
             "appPanelGestureDesktopMode":globalGesture.desktopMode.rawValue,"appPanelGestureSystemSettings":globalGesture.systemSettings.summary,
@@ -2527,8 +2802,7 @@ import TaskbarCore
     }
     var shortcutNeedsRecovery: Bool {
         !openingInputsStopped && !openingInputSuspended && !shortcutRecording &&
-            (globalShortcut.restorationRequired ||
-                (settings.shelfShortcutEnabled && !globalShortcut.registered && globalShortcut.status != "Paused"))
+            (globalShortcut.restorationRequired || globalShortcut.hasRegistrationFailure)
     }
     var gestureNeedsRecovery: Bool {
         settings.shelfGestureEnabled && !globalGesture.registered &&
@@ -2625,15 +2899,15 @@ import TaskbarCore
             shelf.dismiss(.settings)
             loginLaunch.openSettings()
         case .inputRecovery:
-            let retriedShortcut = canRetryOpeningShortcut
+            let retriedShortcut = canRetryShortcuts
             let retriedGesture = settings.shelfGestureEnabled && !globalGesture.registered && canRetryOpeningGesture
             let retriedWindowGesture = canRetryWindowGesture && !windowGesture.registered
-            if retriedShortcut { retryOpeningShortcut() }
+            if retriedShortcut { retryShortcuts() }
             if retriedGesture { retryOpeningGesture() }
             if retriedWindowGesture { retryWindowGesture() }
             refreshSetupAlerts()
             if !retriedShortcut && !retriedGesture && !retriedWindowGesture {
-                showSettings(page: (windowGestureNeedsRecovery || (gestureNeedsRecovery && !shortcutNeedsRecovery)) ? .gestures : .launchpad)
+                showSettings(page: (windowGestureNeedsRecovery || (gestureNeedsRecovery && !shortcutNeedsRecovery)) ? .gestures : .shortcuts)
             }
         }
     }

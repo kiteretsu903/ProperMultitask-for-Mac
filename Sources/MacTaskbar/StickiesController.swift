@@ -772,7 +772,14 @@ import TaskbarCore
     }
 
     func createNewFloatingNote(near sourceNoteID: UUID? = nil) {
-        guard initialLoadDone, loadError == nil, enabled else { return }
+        if !initialLoadDone {
+            Task { @MainActor [weak self] in
+                await self?.ensureLoaded()
+                self?.createNewFloatingNote(near: sourceNoteID)
+            }
+            return
+        }
+        guard loadError == nil, enabled else { return }
         appendNewNoteInMemory()
         guard let lastIdx = document.notes.indices.last else { return }
         let baseRect: NSRect

@@ -59,6 +59,7 @@ final class TaskButton: NSView, NSDraggingSource {
     }
     var windowInactive = false
     var hovered = false
+    private(set) var shortcutBadgeNumber: Int?
     private(set) var style = TaskbarStyle()
     private var controlSurface: ControlSurface?
     var clicked: (() -> Void)?
@@ -102,6 +103,11 @@ final class TaskButton: NSView, NSDraggingSource {
         surface.light.present(pointer: local, surface: over ? .init(id: accessibilityIdentifier(), outline: surface.outline) : nil, edges: edges.map(PointerLightView.EdgeContent.stroke), edgeRadius: edgeRadius)
     }
     func clearPointerLight(animated: Bool = true) { controlSurface?.light.clear(animated: animated) }
+    func setShortcutBadge(_ number: Int?, animated: Bool) {
+        guard shortcutBadgeNumber != number else { return }
+        shortcutBadgeNumber = number
+        controlSurface?.setShortcutBadge(number, animated: animated)
+    }
     func highlight(_ flag: Bool) { isHighlighted = flag; controlSurface?.update(button:self) }
     func activate() {
         guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { return }
@@ -844,7 +850,7 @@ final class BarPanel: NSPanel {
         background.suspendPointerLight(animated: false)
         background.clearReorderMarker()
         for button in buttons + [shelfButton, stickiesButton] {
-            button.endFileDrag(); button.hovered = false; button.highlight(false)
+            button.endFileDrag(); button.hovered = false; button.highlight(false); button.setShortcutBadge(nil, animated: false)
         }
     }
     private func cancelLayoutMotion() {

@@ -1,0 +1,432 @@
+import SwiftUI
+import TaskbarCore
+
+@MainActor struct ShortcutsSettingsSections: View {
+    @ObservedObject var model: SettingsPanelModel
+    @State private var pendingConflict: PendingConflict?
+    @State private var appPanelAutoStartToken = 0
+
+    private enum PendingConflict: Equatable {
+        case singleOverSingle(target: ShortcutAction, combo: KeyCombo, existing: ShortcutAction)
+        case singleOverSlots(target: ShortcutAction, combo: KeyCombo, modifier: TaskbarSlotModifier)
+        case slotsOverSingle(modifier: TaskbarSlotModifier, conflicting: [ShortcutAction])
+    }
+
+    private var settings: Settings { model.settings }
+    private var shortcutSettings: ShortcutSettings { settings.shortcutSettings }
+    private var manager: GlobalShortcutManager { model.controller.globalShortcut }
+
+    private var appPanelModeBinding: Binding<AppPanelShortcutMode> {
+        Binding(
+            get: { shortcutSettings.appPanelMode },
+            set: { nextMode in
+                pendingConflict = nil
+                var updated = shortcutSettings
+                updated.appPanelMode = nextMode
+                settings.shortcutSettings = updated
+                if nextMode == .custom && updated.bindings[.toggleAppPanel] == nil {
+                    appPanelAutoStartToken += 1
+                }
+                model.refresh()
+            }
+        )
+    }
+
+    private var taskbarSlotModifierBinding: Binding<TaskbarSlotModifier> {
+        Binding(
+            get: { shortcutSettings.taskbarSlotModifier },
+            set: { nextModifier in
+                let conflicts = shortcutSettings.conflictingActions(for: nextModifier)
+                if !conflicts.isEmpty {
+                    pendingConflict = .slotsOverSingle(modifier: nextModifier, conflicting: conflicts)
+                    return
+                }
+                pendingConflict = nil
+                var updated = shortcutSettings
+                updated.setTaskbarSlotModifier(nextModifier)
+                settings.shortcutSettings = updated
+                model.refresh()
+            }
+        )
+    }
+
+    var body: some View {
+        Group {
+            appPanelSection
+            stickiesSection
+            taskbarSection
+            applicationSection
+            resetSection
+            builtInSection
+        }
+        .onChange(of: shortcutSettings) { _, _ in
+            pendingConflict = nil
+        }
+    }
+
+    private var appPanelSection: some View {
+        Section {
+            Picker("Toggle App Panel", selection: appPanelModeBinding) {
+                ForEach(AppPanelShortcutMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .accessibilityIdentifier("shortcut-app-panel-mode")
+
+            if shortcutSettings.appPanelMode == .custom {
+                HStack {
+                    Text("Shortcut")
+                    Spacer()
+                    ShortcutRecorder(
+                        value: shortcutSettings.bindings[.toggleAppPanel],
+                        label: "Toggle App Panel",
+                        identifier: "shortcut-recorder-toggleAppPanel",
+                        autoStartToken: appPanelAutoStartToken,
+                        onChange: { handleChange($0, for: .toggleAppPanel) },
+                        onRecordingChanged: { model.controller.recordShortcut($0) }
+                    )
+                    .frame(width: 176, height: 26)
+                }
+            }
+
+            if case .singleOverSingle(let target, _, _) = pendingConflict, target == .toggleAppPanel {
+                conflictView(for: pendingConflict!)
+            } else if case .singleOverSlots(let target, _, _) = pendingConflict, target == .toggleAppPanel {
+                conflictView(for: pendingConflict!)
+            }
+
+            appPanelStateNotice
+        } header: {
+            Text("App Panel").font(.headline)
+        }
+    }
+
+    @ViewBuilder
+    private var appPanelStateNotice: some View {
+        let state = manager.appPanelState
+        if manager.restorationRequired {
+            HStack(spacing: 8) {
+                Text("The original system Launchpad shortcut needs restoration.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if model.controller.canRetryShortcuts {
+                    Button("Retry") {
+                        model.controller.retryShortcuts()
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-retry-button")
+                }
+            }
+        }
+        if case .awaitingPermission(let message) = state {
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcut-app-panel-status")
+                Spacer(minLength: 8)
+                Button("Open \(WindowControlPermission.name) Settings") {
+                    SettingsWindow.openAX()
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("shortcut-open-ax")
+            }
+        } else if case .failed(let message) = state {
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcut-app-panel-status")
+                Spacer(minLength: 8)
+                if model.controller.canRetryShortcuts {
+                    Button("Retry") {
+                        model.controller.retryShortcuts()
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-retry-button")
+                }
+            }
+        }
+    }
+
+    private var stickiesSection: some View {
+        Section {
+            if !settings.stickiesEnabled {
+                HStack(spacing: 8) {
+                    Text("Stickies is turned off.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Enable Stickies") {
+                        settings.stickiesEnabled = true
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-enable-stickies")
+                }
+            }
+
+            ForEach(ShortcutAction.stickiesActions) { action in
+                shortcutRow(for: action)
+                    .disabled(!settings.stickiesEnabled)
+            }
+        } header: {
+            Text("Stickies").font(.headline)
+        }
+    }
+
+    private var taskbarSection: some View {
+        Section {
+            Picker("Switch to items 1–9", selection: taskbarSlotModifierBinding) {
+                ForEach(TaskbarSlotModifier.allCases, id: \.self) { modifier in
+                    Text(modifier.pickerTitle).tag(modifier)
+                }
+            }
+            .accessibilityIdentifier("shortcut-taskbar-slots-modifier")
+
+            if shortcutSettings.taskbarSlotModifier != .off {
+                Text("Hold the modifier key to preview 1–9 badges on the taskbar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if case .slotsOverSingle = pendingConflict {
+                conflictView(for: pendingConflict!)
+            }
+
+            if case .failed(let message) = manager.taskbarSlotsState {
+                HStack(spacing: 8) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("shortcut-slots-status")
+                    Spacer(minLength: 8)
+                    if model.controller.canRetryShortcuts {
+                        Button("Retry") {
+                            model.controller.retryShortcuts()
+                            model.refresh()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            ForEach(ShortcutAction.taskbarActions) { action in
+                shortcutRow(for: action)
+            }
+        } header: {
+            Text("Taskbar").font(.headline)
+        }
+    }
+
+    private var applicationSection: some View {
+        Section {
+            shortcutRow(for: .openSettings)
+        } header: {
+            Text("Application").font(.headline)
+        }
+    }
+
+    private var resetSection: some View {
+        Section {
+            HStack {
+                Text("App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                Button("Reset to Defaults") {
+                    model.owner?.confirmShortcutReset()
+                }
+                .disabled(shortcutSettings.isDefault)
+                .accessibilityIdentifier("shortcut-reset-defaults")
+            }
+        }
+    }
+
+    private var builtInSection: some View {
+        Section {
+            SettingsDisclosure(title: "Built-in shortcuts", symbol: "keyboard") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("App Panel (when open)")
+                        .font(.subheadline.weight(.medium))
+                    builtInRow("Close panel", "⎋")
+                    builtInRow("Search apps", "⌘F")
+                    builtInRow("Navigate grid", "← ↑ ↓ →")
+                    builtInRow("Switch pages", "⌘← / ⌘→ or ⇞ / ⇟")
+                    builtInRow("Launch selected app", "↩ or Space")
+                    builtInRow("Move focus", "⇥")
+
+                    Divider().padding(.vertical, 2)
+
+                    Text("Stickies (when editing)")
+                        .font(.subheadline.weight(.medium))
+                    builtInRow("New sticky", "⌘N")
+                    builtInRow("Search stickies", "⌘F")
+                    builtInRow("Bold / Italic / Code", "⌘B / ⌘I / ⌘E")
+                    builtInRow("Strikethrough", "⌘⇧X")
+                    builtInRow("Font size", "⌘+ / ⌘− / ⌘0")
+                    builtInRow("Dock floating sticky / Exit", "⌘W / ⎋")
+                }
+            }
+        }
+    }
+
+    private func builtInRow(_ title: String, _ keys: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(keys)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
+        }
+    }
+
+    private func shortcutRow(for action: ShortcutAction) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(action.title)
+                Spacer()
+                ShortcutRecorder(
+                    value: shortcutSettings.bindings[action],
+                    label: action.title,
+                    identifier: "shortcut-recorder-\(action.rawValue)",
+                    onChange: { handleChange($0, for: action) },
+                    onRecordingChanged: { model.controller.recordShortcut($0) }
+                )
+                .frame(width: 176, height: 26)
+            }
+
+            if let conflict = pendingConflict, conflictMatchesAction(conflict, action: action) {
+                conflictView(for: conflict)
+            } else if case .failed(let message) = manager.state(for: action) {
+                HStack(spacing: 8) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if model.controller.canRetryShortcuts {
+                        Button("Retry") {
+                            model.controller.retryShortcuts()
+                            model.refresh()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private func conflictMatchesAction(_ conflict: PendingConflict, action: ShortcutAction) -> Bool {
+        switch conflict {
+        case .singleOverSingle(let target, _, _),
+             .singleOverSlots(let target, _, _):
+            return target == action
+        case .slotsOverSingle:
+            return false
+        }
+    }
+
+    @ViewBuilder
+    private func conflictView(for conflict: PendingConflict) -> some View {
+        switch conflict {
+        case .singleOverSingle(let target, let combo, let existing):
+            HStack(spacing: 8) {
+                Text("\(combo.title) is already used by \(existing.title).")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Replace") {
+                    var updated = shortcutSettings
+                    updated.assign(combo, to: target, replacingConflicts: true)
+                    settings.shortcutSettings = updated
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("shortcut-conflict-replace")
+                Button("Cancel") {
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
+        case .singleOverSlots(_, let combo, let modifier):
+            HStack(spacing: 8) {
+                Text("\(combo.title) conflicts with Switch to items 1–9 (\(modifier.summaryTitle)).")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Dismiss") {
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
+        case .slotsOverSingle(let modifier, let conflicting):
+            let names = conflicting.map(\.title).joined(separator: ", ")
+            HStack(spacing: 8) {
+                Text("\(modifier.summaryTitle) conflicts with \(names).")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Clear Conflicting & Enable") {
+                    var updated = shortcutSettings
+                    updated.setTaskbarSlotModifier(modifier, clearingConflicts: true)
+                    settings.shortcutSettings = updated
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("shortcut-conflict-clear-slots")
+                Button("Cancel") {
+                    pendingConflict = nil
+                    model.refresh()
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func handleChange(_ combo: KeyCombo?, for action: ShortcutAction) {
+        pendingConflict = nil
+        guard let combo else {
+            var updated = shortcutSettings
+            updated.assign(nil, to: action)
+            settings.shortcutSettings = updated
+            model.refresh()
+            return
+        }
+        if let conflict = shortcutSettings.conflict(for: combo, assigningTo: action) {
+            switch conflict {
+            case .action(let existing):
+                pendingConflict = .singleOverSingle(target: action, combo: combo, existing: existing)
+            case .taskbarSlots(let modifier):
+                pendingConflict = .singleOverSlots(target: action, combo: combo, modifier: modifier)
+            }
+            model.refresh()
+            return
+        }
+        var updated = shortcutSettings
+        updated.assign(combo, to: action)
+        settings.shortcutSettings = updated
+        model.refresh()
+    }
+}

@@ -4,7 +4,7 @@ import ApplicationServices
 import TaskbarCore
 
 enum SettingsPage: String, CaseIterable {
-    case general, taskbar, windows, previews, launchpad, gestures, stickies, exclusions
+    case general, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures, exclusions
 
     var title: String {
         switch self {
@@ -13,8 +13,9 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return "Windows"
         case .previews: return "Previews"
         case .launchpad: return "App Panel"
-        case .gestures: return "Gestures"
         case .stickies: return "Stickies"
+        case .shortcuts: return "Shortcuts"
+        case .gestures: return "Gestures"
         case .exclusions: return "Exclusions"
         }
     }
@@ -26,8 +27,9 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return "macwindow.on.rectangle"
         case .previews: return "rectangle.on.rectangle"
         case .launchpad: return "square.grid.3x3"
-        case .gestures: return "hand.draw"
         case .stickies: return "note.text"
+        case .shortcuts: return "keyboard"
+        case .gestures: return "hand.draw"
         case .exclusions: return "eye.slash"
         }
     }
@@ -39,8 +41,9 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return Color(nsColor: .systemTeal)
         case .previews: return Color(nsColor: .systemOrange)
         case .launchpad: return Color(nsColor: .systemPurple)
-        case .gestures: return Color(nsColor: .systemIndigo)
         case .stickies: return Color(nsColor: .systemYellow)
+        case .shortcuts: return Color(nsColor: .systemGreen)
+        case .gestures: return Color(nsColor: .systemIndigo)
         case .exclusions: return Color(nsColor: .systemRed)
         }
     }
@@ -109,7 +112,7 @@ enum SettingsPage: String, CaseIterable {
         }
         navigation.changed = { [weak self] in
             guard let self else { return }
-            if self.window.firstResponder is ShelfShortcutRecordingControl { self.window.makeFirstResponder(nil) }
+            if self.window.firstResponder is ShortcutRecordingControl { self.window.makeFirstResponder(nil) }
             self.window.title = self.navigation.page.title
             if self.navigation.page == .gestures {
                 self.controller.rectangle.refreshLayoutHelper()
@@ -151,11 +154,22 @@ enum SettingsPage: String, CaseIterable {
         navigation.prompt = .resetCategories
     }
 
+    func confirmShortcutReset() {
+        guard !controller.settings.shortcutSettings.isDefault, window.attachedSheet == nil,
+              navigation.prompt == nil, !controller.rectangle.isSettling else { return }
+        navigation.prompt = .resetShortcuts
+    }
+
     private func answer(_ prompt: SettingsPrompt, accepted: Bool) {
         navigation.prompt = nil
         switch prompt {
         case .resetCategories:
             if accepted { model.changeCategories(.reset) }
+        case .resetShortcuts:
+            if accepted {
+                controller.settings.shortcutSettings = .defaults
+                updateStatus()
+            }
         }
     }
 

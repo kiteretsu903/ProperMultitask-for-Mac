@@ -37,11 +37,15 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             // Ordinary desktops own preloaded, persistent bars on every launch.
             // Auto-hide and fullscreen retain their existing visibility policies.
             shelfProofAppRoot: shelfProof ? RuntimeProofArguments.argumentValue("--shelf-proof-app-root", in: arguments).map { URL(fileURLWithPath:$0) } : nil)
-        if isE2E { controller.service.onlyPID = -1 }
+        if isE2E {
+            controller.service.onlyPID = -1
+            controller.settings.shortcutSettings = .disabled
+        }
         if shelfProof {
             controller.service.onlyPID = -1
             controller.settings.autoHideTaskbar = false
             controller.settings.keepTaskbarSpaceClear = false
+            controller.settings.shortcutSettings = .disabled
         }
         // A bounded manual proof uses the production controller but only our
         // disposable fixture. Never enable corrections on the user's inventory.
@@ -49,6 +53,7 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.service.onlyPID = proofPID
             controller.settings.keepTaskbarSpaceClear = true
             controller.settings.autoHideTaskbar = false
+            controller.settings.shortcutSettings = .disabled
         }
         let syncStatusBar = { [weak controller] in
             guard let controller else { return }

@@ -16,10 +16,12 @@ import SwiftUI
 
 enum SettingsPrompt: Identifiable {
     case resetCategories
+    case resetShortcuts
 
     var id: String {
         switch self {
         case .resetCategories: return "reset-categories"
+        case .resetShortcuts: return "reset-shortcuts"
         }
     }
 }
@@ -55,6 +57,13 @@ private struct SettingsSidebarBackdrop: NSViewRepresentable {
                     message: Text("Custom categories and app assignments will be replaced with the default categories."),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
                     secondaryButton: .destructive(Text("Reset Categories")) { navigation.answer?(prompt, true) }
+                )
+            case .resetShortcuts:
+                Alert(
+                    title: Text("Reset keyboard shortcuts?"),
+                    message: Text("App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared."),
+                    primaryButton: .cancel { navigation.answer?(prompt, false) },
+                    secondaryButton: .destructive(Text("Reset Shortcuts")) { navigation.answer?(prompt, true) }
                 )
             }
         }

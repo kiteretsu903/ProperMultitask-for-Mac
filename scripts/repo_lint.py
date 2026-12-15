@@ -18,7 +18,6 @@ SETTINGS_ACCESSOR_ALLOWLIST = {
     "Sources/MacTaskbar/StageManagerPreview.swift",
     "Sources/MacTaskbar/ShelfPinchRecognizer.swift",
     "Sources/MacTaskbar/ExcludedApps.swift",
-    "Sources/MacTaskbar/ShelfShortcut.swift",
     "Sources/MacTaskbar/SelectionTint.swift",
     "Sources/MacTaskbar/PreviewCaptureQuality.swift",
     "Sources/MacTaskbar/ShelfGestureDisplay.swift",
@@ -59,6 +58,7 @@ SHELF_MOTION_RATE_OWNERS = {
     "Sources/MacTaskbar/StickiesController.swift",
     "Sources/MacTaskbar/StickyFloatingWindow.swift",
     "Sources/MacTaskbar/ShelfAlertPopover.swift",
+    "Sources/MacTaskbar/TaskbarControl.swift",
 }
 
 BANNED_GHOST_SYMBOLS = ("NSCollectionView",)

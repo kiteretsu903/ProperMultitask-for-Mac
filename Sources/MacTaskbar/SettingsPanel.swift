@@ -271,7 +271,7 @@ struct ShelfCategoryManagerData {
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
-            "\(s.shelfShortcutEnabled)|\(s.shelfShortcutMode.rawValue)|\(s.shelfShortcut?.title ?? "")|\(controller.globalShortcut.status)|\(controller.canRetryOpeningShortcut)",
+            "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
@@ -350,8 +350,9 @@ struct ShelfCategoryManagerData {
             case .windows: windows
             case .previews: previews
             case .launchpad: launchpad
-            case .gestures: gestures
             case .stickies: stickies
+            case .shortcuts: ShortcutsSettingsSections(model: model)
+            case .gestures: gestures
             case .exclusions: ExclusionsTabSections(model: model)
             }
         }
@@ -441,9 +442,9 @@ struct ShelfCategoryManagerData {
                 }
                 LabeledContent("Active surfaces", value: "\(model.controller.displays.count) displays, \(model.controller.panels.count) taskbars")
                 HStack {
-                    Text("App Panel shortcut")
+                    Text("Keyboard shortcuts")
                     Spacer()
-                    Text(model.controller.globalShortcut.status).foregroundStyle(.secondary)
+                    Text(model.controller.globalShortcut.summaryStatus).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("runtime-shortcut")
                 HStack {
@@ -459,7 +460,7 @@ struct ShelfCategoryManagerData {
                 }
                 .accessibilityIdentifier("runtime-window-gesture")
                 if model.shortcutNeedsRecovery {
-                    Button("Configure App Panel Shortcut…") { model.owner?.navigation.select(.launchpad) }
+                    Button("Configure Shortcuts…") { model.owner?.navigation.select(.shortcuts) }
                         .accessibilityIdentifier("runtime-configure-inputs")
                 }
                 if (settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention) ||
@@ -538,7 +539,7 @@ struct ShelfCategoryManagerData {
                     granted: model.accessibilityGranted,
                     okText: "Enabled",
                     missingText: "Not enabled",
-                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, App Panel global shortcut, four-finger pinch gesture, and window swipe gestures.",
+                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock notification badges, global keyboard shortcuts, four-finger pinch gesture, and window swipe gestures.",
                     buttonTitle: "Open \(WindowControlPermission.name) Settings",
                     id: "general-permission-window-control"
                 ) {
@@ -632,7 +633,7 @@ struct ShelfCategoryManagerData {
                             .font(.subheadline.weight(.semibold))
                         note("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
                         note("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
-                        note("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured App Panel shortcuts and gestures.")
+                        note("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured global keyboard shortcuts and gestures.")
                         note("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
                     }
                 }
@@ -923,43 +924,19 @@ struct ShelfCategoryManagerData {
     private var launchpad: some View {
         Group {
             Section {
-                toggle("Global keyboard shortcut", \Settings.shelfShortcutEnabled, id: "shelf-shortcut-enabled")
-                Picker("Mode", selection: model.binding(\Settings.shelfShortcutMode)) {
-                    ForEach(ShelfShortcutMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                HStack {
+                    Text("Keyboard shortcut")
+                    Spacer()
+                    Text(model.controller.globalShortcut.appPanelSummaryStatus)
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(!settings.shelfShortcutEnabled)
-                .accessibilityIdentifier("shelf-shortcut-mode")
+                .accessibilityIdentifier("shelf-shortcut-status")
 
-                if settings.shelfShortcutMode == .custom {
-                    HStack {
-                        Text("Shortcut")
-                        Spacer()
-                        ShelfShortcutRecorder(
-                            value: settings.shelfShortcut,
-                            changed: { settings.shelfShortcut = $0 },
-                            recordingChanged: { model.controller.recordOpeningShortcut($0) }
-                        )
-                        .frame(width: 170, height: 28)
-                        Button("Reset to F4") { settings.shelfShortcut = nil }
-                            .accessibilityIdentifier("shelf-shortcut-default")
-                    }
-                    .disabled(!settings.shelfShortcutEnabled)
+                Button("Configure in Shortcuts…") {
+                    model.owner?.navigation.select(.shortcuts)
                 }
+                .accessibilityIdentifier("shelf-open-shortcuts-tab")
 
-                note(model.controller.globalShortcut.status)
-                    .accessibilityIdentifier("shelf-shortcut-status")
-                if model.controller.canRetryOpeningShortcut {
-                    Button("Retry Shortcut") {
-                        model.controller.retryOpeningShortcut()
-                        model.refresh()
-                    }
-                    .accessibilityIdentifier("shelf-shortcut-retry")
-                }
-            } header: {
-                sectionTitle("Keyboard Shortcut")
-            }
-
-            Section {
                 HStack {
                     Text("Four-finger pinch")
                     Spacer()
@@ -973,7 +950,7 @@ struct ShelfCategoryManagerData {
                 }
                 .accessibilityIdentifier("shelf-open-gestures-tab")
             } header: {
-                sectionTitle("Trackpad Gesture")
+                sectionTitle("Shortcuts & Gestures")
             }
 
             Section {
@@ -1109,6 +1086,24 @@ struct ShelfCategoryManagerData {
                 note("Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.")
             } header: {
                 sectionTitle("Stickies")
+            }
+
+            Section {
+                HStack {
+                    Text("Global shortcuts")
+                    Spacer()
+                    Text(model.controller.globalShortcut.stickiesSummaryStatus)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+                .accessibilityIdentifier("stickies-shortcuts-status")
+
+                Button("Configure in Shortcuts…") {
+                    model.owner?.navigation.select(.shortcuts)
+                }
+                .accessibilityIdentifier("stickies-open-shortcuts-tab")
+            } header: {
+                sectionTitle("Shortcuts")
             }
 
             Section {
