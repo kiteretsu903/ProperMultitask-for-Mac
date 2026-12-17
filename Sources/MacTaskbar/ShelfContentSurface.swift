@@ -603,7 +603,7 @@ private struct ShelfScenePath: Shape {
     func tile(at index:Int) -> ShelfTile? { indexedTiles[index] }
     override func layout() {
         super.layout(); prepare()
-        if let canvas, canvas.content === self { canvas.setOffset(canvas.offset) }
+        if let canvas, canvas.content === self { canvas.reapplyOffset() }
     }
     // Build the closest missing edge first. Re-evaluate the live grid on
     // each turn so an interrupted swipe cannot install stale tiles.

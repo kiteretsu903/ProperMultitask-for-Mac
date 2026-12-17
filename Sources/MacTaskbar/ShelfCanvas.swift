@@ -1537,7 +1537,7 @@ final class ShelfTile: NSView {
         }
         pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
         empty.frame = NSRect(x: 24,y: activeContentFrame.minY+24,width: bounds.width-48,height: 40)
-        layoutIndicators(); setOffset(offset); scroll.updateListEdges(); listSelection.update(animated:false)
+        layoutIndicators(); reapplyOffset(); scroll.updateListEdges(); listSelection.update(animated:false)
         if oldGrid.columns != pageLayout.geometry.columns || oldGrid.rows != pageLayout.geometry.rows { geometryChanged?() }
     }
     var materialAppearanceChanged: (() -> Void)?
@@ -1883,7 +1883,54 @@ final class ShelfTile: NSView {
         setOuterBounceTranslation(0)
     }
 
+    // A coalesced scroll can deliver several frames of travel in one event.
+    // Apply the full input to navigation immediately, but spread the excess
+    // over a short interval on the clip layer.
+    private static let inputKey = "shelf-page-input"
+    var trackedOffset: Double {
+        guard let layer = scroll.contentView.layer,
+              let input = layer.animation(forKey:Self.inputKey) as? CABasicAnimation,
+              let from = input.fromValue as? Double else { return offset }
+        let elapsed = layer.convertTime(CACurrentMediaTime(),from:nil)-input.beginTime
+        let progress = min(1,max(0,elapsed/input.duration))
+        let origin = from/Double(pageLayout.geometry.width)
+        return origin+(offset-origin)*progress
+    }
+    private var inputAnimating: Bool {
+        scroll.contentView.layer?.animation(forKey:Self.inputKey) != nil
+    }
+    func trackDelta(_ change: Double, intent: ShelfIntent) {
+        let visual = trackedOffset
+        // Reverse from the visible position without changing gesture travel.
+        let origin = (offset-visual)*change < 0 ? visual : offset
+        let range = intent.gestureRange(pages:pages)
+        let next = min(range.upperBound,max(range.lowerBound,origin+change))
+        guard next != offset else { return }
+        setOffset(next)
+        let delta = offset-visual
+        guard abs(delta) > 0.10, offset > 0, offset < Double(pages-1),
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let layer = scroll.contentView.layer else { return }
+        let width = Double(pageLayout.geometry.width)
+        // Repeated turns share a single lag budget across the gesture.
+        let room = 0.18-abs(offset-intent.offset)
+        guard room > 0.001 else { return }
+        let lag = copysign(min(room,abs(delta)-0.06),delta)
+        let animation = CABasicAnimation(keyPath:"bounds.origin.x")
+        animation.fromValue = (offset-lag)*width
+        animation.toValue = offset*width
+        animation.duration = abs(lag)/5
+        animation.beginTime = layer.convertTime(CACurrentMediaTime(),from:nil)
+        animation.timingFunction = CAMediaTimingFunction(name:.linear)
+        ShelfMotionRate.configure(animation)
+        layer.add(animation,forKey:Self.inputKey)
+    }
     func setOffset(_ value: Double) {
+        scroll.contentView.layer?.removeAnimation(forKey:Self.inputKey)
+        applyOffset(value)
+    }
+    func reapplyOffset() { applyOffset(offset) }
+    private func applyOffset(_ value: Double) {
         guard !verticalList else { return }
         let clamped = min(Double(max(0,pages-1)),max(0,value))
         let moved = abs(clamped-offset) > 0.0001
@@ -1917,7 +1964,7 @@ final class ShelfTile: NSView {
     private enum BrowseChange { case none, replace, adopt }
     private var browseChange = BrowseChange.none
     var bodyInputBlocked: Bool {
-        contentMotionActive || browseTransition.active || outerBounceActive || !content.isDescendant(of:self)
+        contentMotionActive || browseTransition.active || outerBounceActive || inputAnimating || !content.isDescendant(of:self)
     }
     func cancelBrowseTransition() { cancelOuterBounce(); cancelBrowseGesture?(); browseTransition.cancel() }
     func withPreparedBrowseChange(_ update:() -> Void) {
@@ -2311,7 +2358,7 @@ final class ShelfTile: NSView {
         if let modalDimmer { return bounds.contains(local) ? modalDimmer : nil }
         if contentMotionActive { return bounds.contains(local) ? self : nil }
         if categoryDensityMotionActive && activeContentFrame.contains(local) { return bounds.contains(local) ? self : nil }
-        if (browseTransition.active || outerBounceActive) && local.y >= min(rootContentFrame.minY,listContentFrame.minY) { return bounds.contains(local) ? self : nil }
+        if (browseTransition.active || outerBounceActive || inputAnimating) && local.y >= min(rootContentFrame.minY,listContentFrame.minY) { return bounds.contains(local) ? self : nil }
         // AppKit's private content section can intercept hits on horizontal pages.
         // Resolve our tile geometry before traversing that section's backing views.
         if !letterIndex.isHidden && letterIndex.frame.contains(local) { return letterIndex.hitTest(local) ?? letterIndex }

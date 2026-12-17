@@ -441,6 +441,50 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testReversalDuringCoalescedInputDropsUnshownTravel() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:1,dx:-10)
+            // Pause just the clip clock so layout and reversal share a frame.
+            let clip = try XCTUnwrap(canvas.scroll.contentView.layer)
+            clip.timeOffset = clip.convertTime(CACurrentMediaTime(),from:nil)
+            clip.speed = 0
+            try input.send(canvas,phase:2,dx:-0.25*width)
+            canvas.content.needsLayout = true
+            canvas.content.layoutSubtreeIfNeeded()
+            XCTAssertTrue(canvas.bodyInputBlocked)
+            XCTAssertLessThan(canvas.trackedOffset,canvas.offset)
+            try input.send(canvas,phase:2,dx:20)
+            XCTAssertFalse(canvas.bodyInputBlocked)
+            XCTAssertLessThan(canvas.offset,portal.intent.offset)
+            clip.timeOffset = 0
+            clip.speed = 1
+            // After a pause there is no release velocity. Raw travel still
+            // crosses the threshold even though we discarded unshown travel.
+            try input.send(canvas,phase:4)
+            try await wait("Corrected swipe did not settle") { canvas.settledPage == 1 }
+
+            canvas.navigate?(2)
+            try await wait("Home did not reach page two") { canvas.settledPage == 2 }
+            clip.timeOffset = clip.convertTime(CACurrentMediaTime(),from:nil)
+            clip.speed = 0
+            try input.send(canvas,phase:1,dx:-10)
+            for _ in 0..<3 {
+                try input.send(canvas,phase:2,dx:-0.25*width)
+                try input.send(canvas,phase:2,dx:0.25*width)
+            }
+            try input.send(canvas,phase:2,dx:-1.25*width)
+            XCTAssertEqual(canvas.offset,3,accuracy:0.001)
+            try input.send(canvas,phase:2,dx:2.25*width)
+            XCTAssertEqual(canvas.offset,1,accuracy:0.001)
+            clip.timeOffset = 0
+            clip.speed = 1
+            try input.send(canvas,phase:4)
+            try await wait("Reversed swipe did not settle") { canvas.settledPage == 1 }
+        }
+    }
+
     @MainActor func testReversalFollowsPresentedPageAndKeepsInterruptedRoute() async throws {
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         try await withPortal(glass:false) { _,canvas,_ in

@@ -21,7 +21,11 @@ import TaskbarCore
     let duration: TimeInterval
     init(canvas: ShelfCanvas, motion: ShelfPageMotion, completion: @escaping () -> Void) {
         self.canvas = canvas; clip = canvas.scroll.contentView; layout = canvas.pageLayout
-        timeline = ShelfPageTimeline(motion:motion,maximumOffset:Double(max(0,canvas.pages-1)))
+        var start = motion
+        if let bounds = start.bounds {
+            start.bounds = min(bounds.lowerBound,start.position)...max(bounds.upperBound,start.position)
+        }
+        timeline = ShelfPageTimeline(motion:start,maximumOffset:Double(max(0,canvas.pages-1)))
         self.completion = completion
         duration = timeline.duration
         let samples = timeline.states
@@ -41,7 +45,8 @@ import TaskbarCore
         ShelfMotionRate.configure(animation)
         started = CACurrentMediaTime()
         let layer = clip.layer!
-        animation.beginTime = layer.convertTime(started,from:nil)
+        // Let CA start at transaction commit. Backdating the first sample by
+        // the time spent preparing the transaction skips the spring's onset.
         animation.delegate = playbackStart
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated { self?.finish() }
@@ -64,8 +69,24 @@ import TaskbarCore
         }
         return result
     }
-    func cancel(retainingPath: Bool) -> ShelfPageMotion {
-        let result = current
+    func takeOver(delta: Double) -> ShelfPageMotion {
+        var motion = current
+        // The compositor can show one more sample before the replacement
+        // transaction lands. Cover that interval only when continuing forward.
+        if motion.velocity*delta > 0, (motion.target-motion.position)*delta > 0,
+           abs(motion.target-motion.position) <= 1, let screen = canvas.window?.screen {
+            let interval = 1 / Double(max(30,screen.maximumFramesPerSecond))
+            let next = timeline.motion(at:CACurrentMediaTime()-started+interval)
+            let advance = next.position-motion.position
+            if advance*delta > 0 {
+                let travel = min(abs(advance),abs(motion.velocity)*interval,abs(motion.target-motion.position))
+                motion.position += copysign(max(0,travel-abs(delta)),delta)
+            }
+        }
+        return stop(motion,retainingPath:true)
+    }
+    func cancel() -> ShelfPageMotion { stop(current,retainingPath:false) }
+    private func stop(_ result:ShelfPageMotion,retainingPath:Bool) -> ShelfPageMotion {
         guard !finished else { return result }
         finished = true; completion = nil
         restore(at:result.position,retainingPath:retainingPath)

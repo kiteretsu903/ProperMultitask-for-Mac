@@ -2110,7 +2110,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func schedulePageWarming() {
         guard !pageWarmScheduled else { return }
         pageWarmScheduled = true
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.008) { [weak self] in
+        let delay = pagePlayback == nil ? 0.008 : 0.002
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay) { [weak self] in
             guard let self else { return }
             self.pageWarmScheduled = false
             guard self.intent.lifecycle == .running, self.intent.wantsVisible, self.intent.drag == nil,
@@ -2254,7 +2255,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func animatePage() {
         guard let canvas else { return }
         interruptPagePlayback()
-        let epoch = intent.navigationEpoch, from = intent.offset, to = Double(intent.target)
+        let epoch = intent.navigationEpoch, from = canvas.trackedOffset, to = Double(intent.target)
         if !contentProjection.items.isEmpty {
             let current = contentProjection.items.firstIndex { $0.id == canvas.selected } ?? 0
             if canvas.pageLayout.geometry.page(for: current) != intent.target {
@@ -2286,7 +2287,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func interruptPagePlayback() {
         guard let playback = pagePlayback else { return }
         pagePlayback = nil
-        let current = playback.cancel(retainingPath:false)
+        let current = playback.cancel()
         intent.offset = current.position; pageMotion = current
     }
     private func syncNavigation() {
@@ -2396,7 +2397,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 canvas.cancelOuterBounce()
                 if let playback = pagePlayback {
                     pagePlayback = nil; pageMotion = nil
-                    _ = playback.cancel(retainingPath:false)
+                    _ = playback.cancel()
                     intent.settle(epoch:intent.navigationEpoch)
                     syncNavigation()
                 }
@@ -2424,7 +2425,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     pagePlayback = nil; pageMotion = nil
                     // A long jump may still settle near its distant destination.
                     // Preserve its existing route until this gesture chooses a new one.
-                    let motion = playback.cancel(retainingPath:true)
+                    let motion = playback.takeOver(delta:pageDelta)
                     intent.offset = motion.position
                     gestureInput?.continuePaging(from:motion,delta:pageDelta,timestamp:event.timestamp)
                 }
@@ -2448,15 +2449,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
             }
             if pageDelta != 0 && !list && !canvas.browseTransition.active {
-                if gestureToken == nil {
+                let first = gestureToken == nil
+                if first {
                     pageMotion = nil
                     gestureToken = intent.beginGesture(visual:intent.offset,fromPage:intent.target)
                 }
                 if let token = gestureToken {
                     let previous = intent.offset
                     warmDirection = pageDelta > 0 ? 1 : -1
-                    intent.updateGesture(token,offset:intent.offset+pageDelta,pages:canvas.pages)
-                    if canvas.offset != intent.offset { canvas.setOffset(intent.offset) }
+                    intent.updateGesture(token,offset:previous+pageDelta,pages:canvas.pages)
+                    if first { canvas.setOffset(intent.offset) }
+                    else { canvas.trackDelta(pageDelta,intent:intent) }
                     if previous.rounded() != intent.offset.rounded() { schedulePageWarming() }
                 }
             }
