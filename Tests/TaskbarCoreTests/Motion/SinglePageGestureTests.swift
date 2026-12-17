@@ -2,6 +2,63 @@ import XCTest
 @testable import TaskbarCore
 
 final class SinglePageGestureTests: XCTestCase {
+    func testFirstEventFlickKeepsItsStartAnchorAndDecaysOnPause() {
+        var input = ShelfGestureInput(timestamp:0)
+        _ = input.update(dx:-40,dy:0,width:1000,timestamp:0)
+        _ = input.update(dx:-20,dy:0,width:1000,timestamp:0)
+        let velocity = input.releaseVelocity(timestamp:0.02)
+        XCTAssertEqual(velocity,3,accuracy:1e-9)
+        XCTAssertEqual(ShelfSwipeDecision.step(distance:input.rawPosition,velocity:velocity),1)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.06),1,accuracy:1e-9)
+    }
+
+    func testBurstAndCoalescedInputPreserveDistanceAndUseLastTurn() {
+        var input = ShelfGestureInput(timestamp:0)
+        XCTAssertEqual(input.update(dx:-2,dy:0,width:1000,timestamp:0.001),0)
+        XCTAssertEqual(input.update(dx:-198,dy:0,width:1000,timestamp:0.01),0.2)
+        XCTAssertEqual(input.update(dx:-100,dy:0,width:1000,timestamp:0.01),0.1)
+        XCTAssertEqual(input.rawPosition,0.3,accuracy:1e-9)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.02),4)
+        _ = input.update(dx:1,dy:0,width:1000,timestamp:0.03)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.03),4)
+        _ = input.update(dx:29,dy:0,width:1000,timestamp:0.04)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.04),-1,accuracy:1e-9)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.13),0)
+    }
+
+    func testOuterPullSaturatesReversesAndHandsOffExcess() {
+        for sign in [-1.0,1.0] {
+            var bounce = ShelfOuterEdgeBounce(direction:sign)
+            bounce.update(displacement:sign*10)
+            let peak = bounce.offset
+            XCTAssertLessThan(peak,ShelfOuterEdgeBounce.maxOffset)
+            bounce.update(displacement:-sign*0.01)
+            XCTAssertLessThan(bounce.offset,peak)
+            var resumed = ShelfOuterEdgeBounce(direction:sign,initialOffset:bounce.offset)
+            XCTAssertEqual(resumed.offset,bounce.offset,accuracy:1e-9)
+            let motion = resumed.releaseMotion(rawVelocity:-sign*4)
+            let timeline = ShelfPageTimeline(motion:motion,maximumOffset:ShelfOuterEdgeBounce.maxOffset)
+            let positions = timeline.states.map { $0.position*sign }
+            XCTAssertGreaterThan(timeline.motion(at:0).position*sign,0)
+            XCTAssertTrue(zip(positions,positions.dropFirst()).allSatisfy { $0 >= $1 })
+            XCTAssertEqual(positions.last,0)
+            let half = bounce.offset/2
+            XCTAssertEqual(resumed.update(displacement:-sign*half),0)
+            XCTAssertEqual(resumed.offset,half,accuracy:1e-9)
+            XCTAssertEqual(resumed.update(displacement:-sign*(half+0.1)),-sign*0.1,accuracy:1e-9)
+            XCTAssertEqual(bounce.update(displacement:-sign*0.37),-sign*0.1,accuracy:1e-9)
+            XCTAssertEqual(bounce.offset,0)
+        }
+    }
+
+    func testSinglePageSpringSettlesMonotonically() {
+        let timeline = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:1),maximumOffset:1)
+        XCTAssertLessThan(timeline.duration,0.40)
+        let positions = timeline.states.map(\.position)
+        XCTAssertTrue(zip(positions,positions.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertEqual(positions.last,1)
+    }
+
     func testHugeDragAndVelocityStayWithinOnePageInBothDirections() {
         for direction in [-1.0,1.0] {
             var state = ShelfIntent(); state.page = 3; state.target = 3; state.offset = 3

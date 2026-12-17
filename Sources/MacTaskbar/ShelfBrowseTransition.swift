@@ -5,7 +5,6 @@ import TaskbarCore
 /// and foreground focus. SwiftUI content and optical hosts retain their identity.
 @MainActor final class ShelfBrowseTransition {
     static let animationKey = "shelf-browse-transition"
-    static let duration: TimeInterval = 0.24
     private struct Pose: Equatable {
         var alpha: Float
         var x: CGFloat
@@ -36,6 +35,7 @@ import TaskbarCore
     private unowned let canvas: ShelfCanvas
     private var sources: [Scene] = []
     private var incoming: Scene?
+    private var retiredScene: ShelfBrowseScene?
     private var previewScene: ShelfBrowseScene?
     private var commitPreview: ((ShelfBrowseScene) -> Void)?
     private var previewFinished: ((ShelfBrowseScene?) -> Void)?
@@ -59,7 +59,17 @@ import TaskbarCore
     private(set) var travel = 0.0
     var progress: Double { travel/ShelfBrowseMotion.span }
     var active: Bool { incoming != nil || !sources.isEmpty || !pendingChromeViews.isEmpty }
-    var canTakeOver: Bool { !previewing && previewScene != nil && active }
+    var canTakeOver: Bool {
+        guard !previewing, active, let previewScene else { return false }
+        // Committing a reversal swaps the live page and the retained scene.
+        return canReverse(to:previewScene)
+    }
+    private func canReverse(to scene:ShelfBrowseScene) -> Bool {
+        let modes = ShelfBrowseMode.allCases
+        let reverseStep: Double = modes.firstIndex(of:scene.mode)! > modes.firstIndex(of:canvas.browseMode)! ? 1 : -1
+        let origin = ShelfBrowseEdgeOrigin(mode:canvas.browseMode,targetPage:canvas.targetPage,pages:canvas.pages)
+        return scene.canvasSize == canvas.bounds.size && origin.neighbor(for:reverseStep) == scene.mode
+    }
     var targetIsCurrent: Bool { incoming?.scroll === canvas.scroll }
     var activePair: (source:ShelfBrowseMode,target:ShelfBrowseMode,direction:Double,targetIsCurrent:Bool)? {
         guard let modes else { return nil }
@@ -78,7 +88,23 @@ import TaskbarCore
         return chrome.outgoingViews.contains { $0.view === view } || chrome.incomingViews.contains { $0.view === view }
     }
 
-    func perform(to mode:ShelfBrowseMode,targetPages:Int? = nil,targetPage:Int? = nil,targetLetters:Set<String>? = nil,reduced:Bool,update:() -> Void) {
+    private var playbackCommitted: Bool { timeline != nil && CACurrentMediaTime()-started >= 1.0/120 }
+
+    private func prepareIncomingForWindow(_ scroll:ShelfScrollView,surface:ShelfContentSurface) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        surface.unfreezePresentation()
+        scroll.layer?.opacity = 1
+        scroll.layer?.transform = CATransform3DIdentity
+        scroll.layoutSubtreeIfNeeded()
+        surface.prepareForDisplay()
+        for tile in surface.preparedTiles { tile.visual.feedback(tile:tile,animated:false) }
+        scroll.displayIfNeeded()
+        CATransaction.commit()
+    }
+
+    func perform(to mode:ShelfBrowseMode,targetPages:Int?,targetPage:Int?,targetLetters:Set<String>?,
+                 retired:ShelfBrowseScene?,reduced:Bool,finished:@escaping (ShelfBrowseScene?) -> Void,
+                 commitTakeover:((ShelfBrowseScene) -> Void)?,update:() -> Void) {
         canvas.suspendPointerLight()
         if previewing { cancel() }
         let oldMode = canvas.browseMode
@@ -89,19 +115,36 @@ import TaskbarCore
         let oldScroll = canvas.scroll
         let oldSurface = canvas.content
         let viewport = canvas.scroll.frame, document = canvas.scroll.contentView.bounds
-        let pose = shown(canvas.scroll)
+        let oldPose: Pose
+        if let incoming, incoming.view === oldScroll {
+            oldPose = shownScene(incoming,incoming:true)
+        } else if let source = sources.first(where:{ $0.view === oldScroll }) {
+            oldPose = shownScene(source,incoming:false)
+        } else {
+            oldPose = shown(oldScroll)
+        }
+        var initialChromeOpacity: [ObjectIdentifier:Float] = [:]
+        for view in [canvas.densityPicker,canvas.categoryManagerButton,canvas.letterIndex] as [NSView] {
+            initialChromeOpacity[ObjectIdentifier(view)] = displayedOpacity(view)
+        }
+        for tile in oldSurface.preparedTiles { tile.cancelTransientPress() }
         if !reduced {
             if !oldSurface.defocusActive { oldSurface.beginDefocusOverlay(appearance:canvas.effectiveAppearance) }
             else { oldSurface.setForegroundDefocus(oldSurface.foregroundDefocus) }
         }
         oldSurface.freezePresentation()
-        if let incoming, incoming.view !== canvas.scroll { sources.append(incoming) }
-        sources.removeAll { $0.view === canvas.scroll }
-        incoming = nil
-        let finished = previewFinished; previewFinished = nil
-        previewScene = nil; commitPreview = nil; modes = nil
-        finished?(nil)
         freezeSources()
+        if let incoming, incoming.view !== oldScroll {
+            incoming.base = shownScene(incoming,incoming:true)
+            incoming.blur = incoming.surface.foregroundDefocus
+            sources.append(incoming)
+        }
+        sources.removeAll { $0.view === oldScroll }
+        incoming = nil
+        let previousFinished = previewFinished; previewFinished = nil
+        let previousScene = previewScene ?? retiredScene
+        previewScene = nil; retiredScene = nil; commitPreview = nil; modes = nil
+        previousFinished?(previousScene.flatMap { $0.scroll.superview == nil ? $0 : nil })
         stopPlayback()
         for source in sources {
             canvas.scroll.superview!.addSubview(source.view,positioned:.below,relativeTo:canvas.scroll)
@@ -113,10 +156,6 @@ import TaskbarCore
         modes = (oldMode,mode)
         pillOrigin = pillStart
         travel = 0
-        var initialChromeOpacity: [ObjectIdentifier:Float] = [:]
-        for view in [canvas.densityPicker,canvas.categoryManagerButton,canvas.letterIndex] as [NSView] {
-            initialChromeOpacity[ObjectIdentifier(view)] = displayedOpacity(view)
-        }
         var pending: [NSView] = []
         if (oldMode == .categories) != (mode == .categories) {
             pending.append(contentsOf:[canvas.densityPicker,canvas.categoryManagerButton])
@@ -146,14 +185,25 @@ import TaskbarCore
         preZeroedChromeViews = preZeroed
         update()
         guard canvas.window != nil else { cancel(); return }
-        if oldScroll !== canvas.scroll { oldScroll.removeFromSuperview() }
-        if oldSurface !== canvas.content {
+        let keepsScroll = oldScroll !== canvas.scroll && !oldScroll.isHidden
+        if keepsScroll {
+            canvas.scroll.superview!.addSubview(oldScroll,positioned:.below,relativeTo:canvas.scroll)
+            sources.append(Scene(view:oldScroll,surface:oldSurface,scroll:oldScroll,pose:oldPose))
+        } else if oldSurface !== canvas.content {
             let clip = ShelfBrowsePlane(frame:viewport)
             clip.wantsLayer = true; clip.clipsToBounds = true; clip.bounds = document
             clip.setAccessibilityHidden(true); clip.addSubview(oldSurface)
             oldSurface.frame.origin = .zero
             canvas.scroll.superview!.addSubview(clip,positioned:.below,relativeTo:canvas.scroll)
-            sources.append(Scene(view:clip,surface:oldSurface,pose:pose))
+            sources.append(Scene(view:clip,surface:oldSurface,pose:oldPose))
+        }
+        prepareIncomingForWindow(canvas.scroll,surface:canvas.content)
+        previewFinished = finished
+        if let retired, keepsScroll, sources.count == 1 {
+            // A grid interrupted between pages would snap to its bookmark on reversal.
+            if retired.alignedWithPage, canReverse(to:retired), let commitTakeover {
+                previewScene = retired; commitPreview = commitTakeover
+            } else { retiredScene = retired }
         }
         incoming = Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)
         while sources.count > 3 {
@@ -170,7 +220,7 @@ import TaskbarCore
                       sourceLetters:oldLetters,targetLetters:targetLetters ?? canvas.letterIndex.available,
                       initialChromeOpacity:initialChromeOpacity)
         display(travel:0)
-        animate(to:ShelfBrowseMotion.span,velocity:0,duration:reduced ? 0.10 : Self.duration,finalMode:mode)
+        animate(to:ShelfBrowseMotion.span,velocity:0,duration:reduced ? 0.10 : nil,finalMode:mode)
         CATransaction.commit()
     }
 
@@ -186,10 +236,9 @@ import TaskbarCore
         pillOrigin = nil
         previewing = true; travel = 0; previewScene = target; commitPreview = commit; previewFinished = finished
         sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)]
-        target.content.unfreezePresentation()
-        target.content.setAccessibilityHidden(true)
-        target.scroll.layer?.opacity = 0
         canvas.scroll.superview!.addSubview(target.scroll,positioned:.above,relativeTo:canvas.scroll)
+        prepareIncomingForWindow(target.scroll,surface:target.content)
+        target.content.setAccessibilityHidden(true)
         incoming = Scene(view:target.scroll,surface:target.content,scroll:target.scroll)
         removeLayerAnimations()
         if !reduced {
@@ -215,12 +264,7 @@ import TaskbarCore
     }
     func takeOver() -> (source:ShelfBrowseMode,target:ShelfBrowseMode,travel:Double)? {
         guard canTakeOver, let modes else { return nil }
-        let currentTravel: Double
-        if !reduced, let layer = incoming?.view.layer?.presentation(), pageWidth > 0 {
-            currentTravel = ShelfBrowseMotion.span+Double(layer.transform.m41)/Double(visualSign*pageWidth)
-        } else {
-            currentTravel = currentMotion.position
-        }
+        let currentTravel = currentMotion.position
         stopPlayback()
         removeLayerAnimations()
         if !reduced {
@@ -251,7 +295,7 @@ import TaskbarCore
         let ratio = timeline.duration/playbackDuration
         var result = timeline.motion(at:(CACurrentMediaTime()-started)*ratio)
         result.velocity *= ratio
-        if !reduced, let layer = incoming?.view.layer?.presentation(), pageWidth > 0 {
+        if playbackCommitted, !reduced, let layer = incoming?.view.layer?.presentation(), pageWidth > 0 {
             result.position = ShelfBrowseMotion.span+Double(layer.transform.m41)/Double(visualSign*pageWidth)
         }
         return result
@@ -263,9 +307,15 @@ import TaskbarCore
         let layer = view.layer?.presentation() ?? view.layer
         return Pose(alpha:layer?.opacity ?? 1,x:layer?.transform.m41 ?? 0)
     }
+    private func shownScene(_ scene:Scene,incoming isIncoming:Bool) -> Pose {
+        if timeline != nil, !playbackCommitted || scene.view.layer?.presentation() == nil {
+            return pose(scene,at:currentMotion.position/ShelfBrowseMotion.span,incoming:isIncoming).pose
+        }
+        return shown(scene.view)
+    }
     private func freezeSources() {
         for scene in sources {
-            scene.base = shown(scene.view); scene.blur = scene.surface.foregroundDefocus
+            scene.base = shownScene(scene,incoming:false); scene.blur = scene.surface.foregroundDefocus
             scene.surface.setForegroundDefocus(scene.blur)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
@@ -287,7 +337,16 @@ import TaskbarCore
         if !reduced { scene.surface.setForegroundDefocus(value.blur) }
     }
     private func displayedOpacity(_ view:NSView) -> Float {
-        view.isHidden ? 0 : (view.layer?.presentation()?.opacity ?? view.layer?.opacity ?? Float(view.alphaValue))
+        if timeline != nil, !playbackCommitted || view.layer?.presentation() == nil, let chrome {
+            let p = currentMotion.position/ShelfBrowseMotion.span
+            if let item = chrome.outgoingViews.first(where:{ $0.view === view }) {
+                return Float(chromeOpacity(for:item,incoming:false,progress:p))
+            }
+            if let item = chrome.incomingViews.first(where:{ $0.view === view }) {
+                return Float(chromeOpacity(for:item,incoming:true,progress:p))
+            }
+        }
+        return view.isHidden ? 0 : (view.layer?.presentation()?.opacity ?? view.layer?.opacity ?? Float(view.alphaValue))
     }
     private func chromeOpacity(for item:ChromeItem,incoming:Bool,progress p:Double) -> Double {
         let base = Double(item.baseAlpha)
@@ -423,6 +482,7 @@ import TaskbarCore
         func track(_ key:String,_ samples:[Double]) -> CAKeyframeAnimation {
             let animation = CAKeyframeAnimation(keyPath:key)
             animation.values = samples; animation.keyTimes = keyTimes; animation.calculationMode = .linear
+            ShelfMotionRate.configure(animation)
             return animation
         }
         func add(_ tracks:[CAAnimation],to layer:CALayer) {
@@ -435,6 +495,8 @@ import TaskbarCore
         func submit(_ scene:Scene,incoming:Bool) {
             let values = progressSamples.map { pose(scene,at:$0,incoming:incoming) }
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
+            scene.view.layer?.opacity = values.last!.pose.alpha
+            scene.view.layer?.transform = CATransform3DMakeTranslation(values.last!.pose.x,0,0)
             add([track("opacity",values.map { Double($0.pose.alpha) }),track("transform.translation.x",values.map { Double($0.pose.x) })],to:scene.view.layer!)
             if !reduced && scene.surface.defocusActive {
                 scene.surface.foregroundLayer.removeAnimation(forKey:Self.animationKey)
@@ -483,7 +545,7 @@ import TaskbarCore
         previewing = false
         let allScenes = sources+(incoming.map { [$0] } ?? [])
         let finished = previewFinished; previewFinished = nil
-        let retired = previewScene; previewScene = nil; commitPreview = nil; modes = nil; pillOrigin = nil
+        let retired = previewScene ?? retiredScene; previewScene = nil; retiredScene = nil; commitPreview = nil; modes = nil; pillOrigin = nil
         let oldChrome = chrome; chrome = nil
         let preZeroed = preZeroedChromeViews; preZeroedChromeViews.removeAll()
         pendingChromeViews.removeAll()
@@ -494,8 +556,12 @@ import TaskbarCore
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
             scene.view.layer?.opacity = 1
             scene.view.layer?.transform = CATransform3DIdentity
-            if scene.scroll !== canvas.scroll { scene.view.removeFromSuperview() }
-            else { scene.surface.setAccessibilityHidden(false) }
+            if scene.scroll !== canvas.scroll {
+                for tile in scene.surface.preparedTiles { tile.cancelTransientPress() }
+                scene.surface.unfreezePresentation()
+                scene.surface.setAccessibilityHidden(true)
+                scene.view.removeFromSuperview()
+            } else { scene.surface.setAccessibilityHidden(false) }
         }
         clearChromeOverlays()
         canvas.refreshBrowseChromeVisibility()

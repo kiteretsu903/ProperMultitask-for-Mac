@@ -54,12 +54,14 @@ import TaskbarCore
     }
     var current: ShelfPageMotion {
         guard !finished else { return states.last! }
-        var result = motion(at:CACurrentMediaTime())
+        let now = CACurrentMediaTime()
+        let committed = now-started >= 1.0/120
+        var result = motion(at:max(started,now))
         // Presentation is authoritative when the main thread is delayed.
-        if let layer = clip.layer?.presentation() {
+        if committed, let layer = clip.layer?.presentation() {
             result.position = Double(layer.bounds.minX/layout.geometry.width)
-        } else { result.position = states.first!.position }
-        result.position = min(Double(canvas.pages-1),max(0,result.position))
+        }
+        result.position = min(Double(max(0,canvas.pages-1)),max(0,result.position))
         return result
     }
     @discardableResult func cancel() -> ShelfPageMotion {
@@ -67,27 +69,30 @@ import TaskbarCore
         stop(at:result.position)
         return result
     }
-    func takeOver(scrollingBy delta: Double) -> ShelfPageMotion {
+    func takeOver() -> ShelfPageMotion {
         guard !finished else { return states.last! }
-        finished = true; completion = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        // Leave the settle on the layer while AppKit prepares the viewport.
-        // Layout can outlast a display frame, so sampling before it can rewind.
-        canvas.setOffset(motion(at:CACurrentMediaTime()).position+delta)
-        layout.preparedPageRange = nil
+        // Keep playback live while AppKit prepares the visible pages.
+        canvas.setOffset(current.position)
         canvas.content.layoutSubtreeIfNeeded()
-        // The renderer may already have submitted another frame. Match the
-        // running timeline when the replacement can reach the compositor.
+        var result = current
+        finished = true; completion = nil
+        // Bridge the next compositor submission without advancing past the target.
         let screen = canvas.window?.screen
         let interval = screen.map { $0.minimumRefreshInterval > 0 ? $0.minimumRefreshInterval : $0.displayUpdateGranularity } ?? 0
         let frameInterval = interval > 0 ? interval : 1.0/60
-        // Allow for the layout and transaction submission before that frame.
         let submissionAllowance = min(0.002,frameInterval/4)
-        let result = motion(at:CACurrentMediaTime()+frameInterval+submissionAllowance)
+        let lead = frameInterval+submissionAllowance
+        let target = states.last!.target
+        let remaining = target-result.position
+        if result.velocity*remaining > 0 {
+            let step = result.velocity*lead
+            result.position = abs(step) >= abs(remaining) ? target : result.position+step
+        }
+        result.position = min(Double(max(0,canvas.pages-1)),max(0,result.position))
         clip.layer!.removeAnimation(forKey:Self.key)
-        canvas.setOffset(result.position+delta)
+        canvas.setOffset(result.position)
         CATransaction.commit()
-        CATransaction.flush()
         return result
     }
     private func stop(at position: Double) {

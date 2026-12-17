@@ -228,7 +228,17 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertNil(canvas.beginDrag?(canvas.items[0].id))
         XCTAssertFalse(canvas.editingApps)
         // Switch directly out of an expanded category, including an active transition.
+        let folderContent = canvas.content
         portal.switchBrowseMode(.list)
+        XCTAssertTrue(canvas.browseTransition.active)
+        let outgoing = try XCTUnwrap(folderContent.superview)
+        XCTAssertTrue(outgoing.superview === canvas.rootBackdrop)
+        XCTAssertFalse(outgoing.isHiddenOrHasHiddenAncestor)
+        let transition = try XCTUnwrap(outgoing.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
+        let fade = try XCTUnwrap(transition.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
+        let opacity = try XCTUnwrap(fade.values as? [NSNumber])
+        XCTAssertGreaterThan(try XCTUnwrap(opacity.first).doubleValue,0)
+        XCTAssertEqual(opacity.last?.doubleValue,0)
         XCTAssertNil(portal.intent.folder); XCTAssertTrue(canvas.verticalList)
         XCTAssertEqual(canvas.items.filter { $0.presentation == .list }.count,32)
         canvas.scrollToListItem("section:Z")

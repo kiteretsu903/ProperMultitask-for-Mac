@@ -19,7 +19,8 @@ public struct ShelfPageTimeline: Sendable {
         states = samples
     }
     public func displayedPosition(_ position: Double) -> Double {
-        min(maximumOffset,max(0,position))
+        let minimum = states[0].bounds?.lowerBound ?? 0
+        return min(maximumOffset,max(min(0,minimum),position))
     }
     public func motion(at elapsed: TimeInterval) -> ShelfPageMotion {
         let sample = min(Double(states.count-1),max(0,elapsed/Self.step))

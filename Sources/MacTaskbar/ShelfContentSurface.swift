@@ -774,25 +774,20 @@ private struct ShelfScenePath: Shape {
            cached.selection == activeSelection {
             return
         }
-        let visiblePage = pages.values
-            .map { page -> (page:Page,area:CGFloat) in
-                let hit = page.foreground.frame.intersection(viewport)
-                return (page, hit.isNull ? 0 : hit.width*hit.height)
-            }
-            .filter { $0.area > 0 }
-            .max { $0.area < $1.area }?.page
-        guard let page = visiblePage else { return }
-        let rawSample = viewport.insetBy(dx:-20,dy:-20).intersection(page.foreground.frame).integral
+        let visiblePages = pages.values.filter { !$0.foreground.frame.intersection(viewport).isEmpty }
+        guard let first = visiblePages.first else { return }
+        let foreground: NSView = visiblePages.count == 1 ? first.foreground : foregroundPlane
+        let rawSample = viewport.insetBy(dx:-20,dy:-20).intersection(foreground.frame).integral
         guard !rawSample.isEmpty else { return }
-        let localSample = page.foreground.convert(rawSample,from:self)
+        let localSample = foreground.convert(rawSample,from:self)
         let pixelWidth = Int(rawSample.width), pixelHeight = Int(rawSample.height)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixelWidth,pixelsHigh:pixelHeight,
                                          bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,
                                          colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
         rep.size = rawSample.size
         appearance.performAsCurrentDrawingAppearance {
-            page.foreground.layoutSubtreeIfNeeded()
-            page.foreground.cacheDisplay(in:localSample,to:rep)
+            foreground.layoutSubtreeIfNeeded()
+            foreground.cacheDisplay(in:localSample,to:rep)
         }
         guard let sharp = rep.cgImage else { return }
         let source = CIImage(cgImage:sharp)

@@ -81,13 +81,13 @@ public struct ShelfIntent: Equatable, Sendable {
         gestureTravel = min(maximumTravel,max(minimumTravel,gestureTravel+(value-offset)))
         offset = min(min(Double(last),start+1),max(max(0,start-1),value+visualCarry))
     }
-    public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int, allowShortFlick: Bool = false) {
+    public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int) {
         guard gesture == token else { return }
         let distance = gestureTravel
         let destination: Int
         if cancelled { destination = gestureStart }
         else {
-            destination = gestureStart+ShelfSwipeDecision.step(distance:distance,velocity:velocity,allowShortFlick:allowShortFlick)
+            destination = gestureStart+ShelfSwipeDecision.step(distance:distance,velocity:velocity)
         }
         navigate(to: destination,pages: pages,visual: offset)
     }

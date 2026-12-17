@@ -23,7 +23,7 @@ public struct ShelfPageMotion: Sendable {
     }
     public mutating func advance(seconds: Double) {
         let time = seconds
-        var omega = 20.0
+        var omega = 26.0
         // At a hard destination boundary, choose enough critical damping to
         // approach asymptotically with the incoming velocity, without a hard stop.
         let remaining = target-position

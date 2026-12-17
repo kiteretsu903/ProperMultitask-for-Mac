@@ -85,6 +85,456 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             }
         }
     }
+    @MainActor func testColdPickerKeepsLiveScenesAndReusesHomeAfterSettling() async throws {
+        for glass in [false,true] {
+            for destination in [ShelfBrowseMode.categories,.list] {
+                try await withPortal(glass:glass) { _,canvas,_ in
+                    let home = canvas.scroll, surface = canvas.content
+                    XCTAssertEqual(canvas.targetPage,0)
+                    canvas.modePicker.choose(destination)
+                    try await wait("Picker did not switch sections") { canvas.browseMode == destination }
+                    XCTAssertTrue(canvas.browseTransition.active)
+                    XCTAssertTrue(home.superview === canvas.rootBackdrop)
+                    XCTAssertTrue(home.documentView === surface)
+                    XCTAssertEqual(canvas.scroll.layer?.opacity,1)
+                    let body = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                    let pill = try XCTUnwrap(canvas.modePicker.plate.animation(forKey:"shelf-position"))
+                    XCTAssertEqual(pill.duration,body.duration,accuracy:0.001)
+                    if !ShelfInteractionMotion.reduced {
+                        let span = ShelfBrowseMotion.span
+                        let spring = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:span),maximumOffset:span+ShelfBrowseMotion.maxOverpull)
+                        XCTAssertEqual(body.duration,spring.duration,accuracy:0.001)
+                    }
+                    let input = Input()
+                    try input.send(canvas,phase:1,dx:3)
+                    try input.send(canvas,phase:4)
+                    XCTAssertTrue(canvas.browseTransition.active)
+                    XCTAssertFalse(canvas.browseTransition.previewing)
+                    try await wait("Picker transition did not finish") { !canvas.browseTransition.active }
+                    XCTAssertNil(home.superview)
+                    canvas.modePicker.choose(.custom)
+                    try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+                    XCTAssertTrue(canvas.scroll === home)
+                    XCTAssertTrue(canvas.content === surface)
+                }
+            }
+        }
+    }
+
+    @MainActor func testResizeRetiresPickerTransitionBeforeReversal() async throws {
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let home = canvas.scroll
+            canvas.modePicker.choose(.categories)
+            try await wait("Categories did not open") { canvas.browseMode == .categories }
+            XCTAssertTrue(canvas.browseTransition.canTakeOver)
+            canvas.setFrameSize(NSSize(width:canvas.bounds.width-48,height:canvas.bounds.height))
+            XCTAssertFalse(canvas.browseTransition.canTakeOver)
+            canvas.layoutSubtreeIfNeeded()
+            XCTAssertFalse(canvas.browseTransition.active)
+            XCTAssertNil(home.superview)
+            canvas.modePicker.choose(.custom)
+            try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            XCTAssertFalse(canvas.scroll === home)
+
+            // Switch before AppKit lays out the new bounds.
+            let resizedHome = canvas.scroll
+            canvas.setFrameSize(NSSize(width:canvas.bounds.width+48,height:canvas.bounds.height))
+            portal.switchBrowseMode(.categories)
+            XCTAssertFalse(canvas.browseTransition.canTakeOver)
+            try await wait("Categories did not settle") { !canvas.browseTransition.active }
+            portal.switchBrowseMode(.custom)
+            XCTAssertFalse(canvas.scroll === resizedHome)
+        }
+    }
+
+    @MainActor func testNewScanSupersedesQueuedCatalogueAfterBounceCancellation() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,directory in
+            let data = try Data(contentsOf:directory.appendingPathComponent("shelf-catalogue.json"))
+            let current = try JSONDecoder().decode([ShelfApplication].self,from:data)
+            let first = try XCTUnwrap(current.first)
+            let stale = ShelfApplication(id:first.id,name:"Stale",url:first.url,alternatives:[],revision:"0",keys:[])
+            let input = Input()
+            try input.pull(canvas,direction:-1)
+            XCTAssertTrue(canvas.outerBounceActive)
+            portal.applyCatalogue([stale])
+            try input.send(canvas,phase:4)
+            XCTAssertTrue(canvas.outerBounceActive)
+            canvas.cancelOuterBounce()
+            XCTAssertEqual(canvas.items.first?.name,first.name)
+            portal.applyCatalogue(current)
+            // Run behind the bounce cancellation's queued flush.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertEqual(canvas.items.first?.name,first.name)
+            XCTAssertEqual(canvas.items.count,current.count)
+        }
+    }
+
+    @MainActor func testAlphabetGridPreservesHomeBookmarkAndForwardBounceDirection() async throws {
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let page = canvas.pages-1
+            XCTAssertGreaterThan(page,0)
+            canvas.navigate?(page)
+            try await wait("Home did not settle") { canvas.settledPage == page }
+            canvas.selected = nil
+            canvas.selectionChanged?(nil)
+            XCTAssertNil(portal.intent.focus)
+            canvas.modePicker.choose(.list)
+            try await wait("List did not open") { canvas.verticalList && !canvas.browseTransition.active }
+            XCTAssertEqual(portal.intent.rootFocus,portal.intent.focus)
+            portal.toggleAlphabet()
+            XCTAssertTrue(canvas.alphabetPresented)
+            XCTAssertEqual(canvas.pages,1)
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let input = Input()
+                try input.pull(canvas,direction:1)
+                try input.send(canvas,phase:4)
+                XCTAssertTrue(canvas.outerBounceActive)
+                try input.send(canvas,phase:1,dx:-5)
+                XCTAssertLessThan(try XCTUnwrap(canvas.scroll.layer).transform.m41,-2)
+                try input.send(canvas,phase:8)
+            }
+            canvas.modePicker.choose(.custom)
+            try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            XCTAssertEqual(canvas.settledPage,page)
+            XCTAssertEqual(canvas.offset,Double(page))
+            XCTAssertEqual(portal.intent.rootPage,page)
+            let selected = try XCTUnwrap(canvas.selected)
+            XCTAssertEqual(portal.intent.focus,selected)
+            XCTAssertEqual(portal.intent.rootFocus,selected)
+            let index = try XCTUnwrap(canvas.items.firstIndex { $0.id == selected })
+            XCTAssertEqual(canvas.pageLayout.geometry.page(for:index),page)
+        }
+    }
+
+    @MainActor func testBadgesWaitForOuterPullAndPageDragToSettle() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            let id = try XCTUnwrap(canvas.items.first?.id)
+            portal.configureNotificationBadges(enabled:true,badges:[id:"1"])
+            try input.pull(canvas,direction:-1,steps:1,stepFraction:0.2)
+            let pull = canvas.displayedOuterBounceTranslation
+            XCTAssertGreaterThan(pull,0)
+            portal.updateNotificationBadges([id:"2"])
+            XCTAssertEqual(canvas.items.first?.notificationBadge,"1")
+            XCTAssertEqual(canvas.displayedOuterBounceTranslation,pull)
+            try input.send(canvas,phase:2,dx:-0.13*width)
+            XCTAssertTrue(canvas.outerBounceActive)
+            XCTAssertGreaterThan(canvas.displayedOuterBounceTranslation,0)
+            XCTAssertLessThan(canvas.displayedOuterBounceTranslation,pull)
+            XCTAssertEqual(canvas.offset,0)
+            try input.send(canvas,phase:4)
+            XCTAssertTrue(canvas.outerBounceActive)
+            XCTAssertEqual(canvas.items.first?.notificationBadge,"1")
+            try await wait("Badge did not refresh after bounce") {
+                !canvas.outerBounceActive && canvas.items.first?.notificationBadge == "2"
+            }
+            XCTAssertEqual(canvas.settledPage,0)
+
+            try input.pull(canvas,direction:1,steps:1,stepFraction:0.2)
+            let offset = canvas.offset
+            portal.updateNotificationBadges([id:"3"])
+            XCTAssertEqual(canvas.items.first?.notificationBadge,"2")
+            XCTAssertEqual(canvas.offset,offset)
+            try input.send(canvas,phase:4)
+            try await wait("Badge did not refresh after paging") {
+                canvas.settledPage == 1 && canvas.items.first?.notificationBadge == "3"
+            }
+        }
+    }
+
+    @MainActor func testCachedHomeTileDropsPressAndRefreshesKeyboardFocus() async throws {
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let page = canvas.pages-1
+            canvas.navigate?(page)
+            try await wait("Home did not settle") { canvas.settledPage == page }
+            let index = try XCTUnwrap(canvas.pageLayout.geometry.indices(on:page).first)
+            let tile = try XCTUnwrap(canvas.content.tile(at:index))
+            let art = tile.visibleArtworkFrame
+            let location = tile.convert(NSPoint(x:art.midX,y:art.midY),to:nil)
+            let window = try XCTUnwrap(canvas.window)
+            tile.mouseDown(with:try XCTUnwrap(NSEvent.mouseEvent(with:.leftMouseDown,location:location,modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)))
+            XCTAssertTrue(tile.pressed)
+            XCTAssertTrue(tile.chosen)
+            portal.switchBrowseMode(.categories)
+            XCTAssertFalse(tile.pressed)
+            XCTAssertNil(tile.pressedID)
+            try await wait("Home did not retire") { !canvas.browseTransition.active }
+            XCTAssertNil(tile.window)
+            canvas.keyboardFocusVisible = true
+            let input = Input()
+            try input.pull(canvas,direction:-1)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            XCTAssertTrue(tile.window === window)
+            XCTAssertEqual(tile.visual.face?.focus,true)
+            canvas.keyboardFocusVisible = false
+            try input.send(canvas,phase:4)
+            try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            XCTAssertTrue(canvas.content.tile(at:index) === tile)
+            XCTAssertEqual(tile.visual.face?.focus,false)
+            XCTAssertEqual(tile.visual.face?.pressed,false)
+        }
+    }
+
+    @MainActor func testPickerDoesNotRecycleHomeWithDeferredBadges() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let id = try XCTUnwrap(canvas.items.first?.id)
+            portal.configureNotificationBadges(enabled:true,badges:[id:"1"])
+            canvas.navigate?(1)
+            XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            portal.updateNotificationBadges([id:"2"])
+            XCTAssertEqual(canvas.items.first?.notificationBadge,"1")
+            canvas.modePicker.choose(.list)
+            try await wait("List did not open") { canvas.verticalList && !canvas.browseTransition.active }
+            canvas.modePicker.choose(.custom)
+            try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            XCTAssertEqual(canvas.items.first { $0.id == id }?.notificationBadge,"2")
+
+            let input = Input()
+            portal.switchBrowseMode(.categories)
+            portal.updateNotificationBadges([id:"3"])
+            try input.pull(canvas,direction:-1,steps:1,stepFraction:0.42)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            try input.send(canvas,phase:4)
+            try await wait("Reversal did not return to Home") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            XCTAssertEqual(canvas.items.first { $0.id == id }?.notificationBadge,"3")
+        }
+    }
+
+    @MainActor func testCompositionEndsPageDragAndReleasesDeferredUpdates() async throws {
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let input = Input(), id = try XCTUnwrap(canvas.items.first?.id)
+            portal.configureNotificationBadges(enabled:true,badges:[:])
+            canvas.focusSearch(explicit:false)
+            try await wait("Search editor did not open") { canvas.search.activeEditor != nil }
+            let editor = try XCTUnwrap(canvas.search.activeEditor)
+            for phase in [Int64(4),2] {
+                let badge = String(phase)
+                try input.pull(canvas,direction:1)
+                XCTAssertNotNil(portal.intent.gesture)
+                portal.updateNotificationBadges([id:badge])
+                editor.setMarkedText("中",selectedRange:NSRange(location:1,length:0),replacementRange:NSRange(location:NSNotFound,length:0))
+                XCTAssertTrue(canvas.composing)
+                try input.send(canvas,phase:phase)
+                XCTAssertNil(portal.intent.gesture)
+                editor.setMarkedText("",selectedRange:NSRange(location:0,length:0),replacementRange:NSRange(location:0,length:editor.string.utf16.count))
+                editor.unmarkText(); canvas.search.text = ""
+                if phase == 2 {
+                    try input.send(canvas,phase:2,dx:-50)
+                    XCTAssertNil(portal.intent.gesture,"The interrupted stream cannot reclaim the page")
+                    try input.send(canvas,phase:4)
+                }
+                try await wait("Cancelled page drag did not release the badge update") {
+                    canvas.offset == 0 && canvas.pageLayout.preparedPageRange == nil && canvas.items.first?.notificationBadge == badge
+                }
+            }
+            let renamed = ShelfApplication(id:id,name:"Updated",url:URL(fileURLWithPath:"/System/Applications/Calculator.app"),
+                                           alternatives:[],revision:"2",keys:[])
+            portal.applyCatalogue([renamed])
+            XCTAssertEqual(canvas.items.first?.name,renamed.name)
+        }
+    }
+
+    @MainActor func testForwardSwipeDuringPickerReturnToFirstHomePageStaysInHome() async throws {
+        for reversePicker in [false,true] {
+            try await withPortal(glass:false) { portal,canvas,_ in
+                let input = Input()
+                portal.switchBrowseMode(.categories)
+                if reversePicker {
+                    try input.pull(canvas,direction:-1,steps:1,stepFraction:0.42)
+                    XCTAssertTrue(canvas.browseTransition.previewing)
+                    try input.send(canvas,phase:4)
+                } else {
+                    try await wait("Categories did not settle") { !canvas.browseTransition.active }
+                    canvas.modePicker.choose(.custom)
+                }
+                try await wait("Home did not open") { canvas.browseMode == .custom }
+                XCTAssertGreaterThan(canvas.pages,1)
+                XCTAssertEqual(canvas.targetPage,0)
+                XCTAssertTrue(canvas.browseTransition.active)
+                XCTAssertFalse(canvas.browseTransition.canTakeOver)
+                try input.pull(canvas,direction:1)
+                XCTAssertFalse(canvas.browseTransition.previewing)
+                try input.send(canvas,phase:4)
+                try await wait("Swipe did not advance Home") { canvas.browseMode == .custom && canvas.settledPage == 1 }
+            }
+        }
+    }
+
+    @MainActor func testPickerCapturesDisplayedHomePageDuringPlayback() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let input = Input(), home = canvas.scroll, surface = canvas.content
+            let width = canvas.pageLayout.geometry.width
+            try input.pull(canvas,direction:1,steps:1,stepFraction:0.25)
+            try input.send(canvas,phase:4)
+            XCTAssertNotNil(home.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            XCTAssertEqual(canvas.targetPage,1)
+            portal.switchBrowseMode(.categories)
+            XCTAssertTrue(canvas.browseTransition.active)
+            XCTAssertFalse(canvas.browseTransition.canTakeOver)
+            XCTAssertNil(home.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            let viewport = home.documentVisibleRect
+            XCTAssertGreaterThan(viewport.minX,0)
+            XCTAssertLessThan(viewport.minX,width)
+            XCTAssertTrue(surface.defocusActive)
+            XCTAssertLessThanOrEqual(surface.defocusLayer.frame.minX,viewport.minX)
+            XCTAssertGreaterThanOrEqual(surface.defocusLayer.frame.maxX,viewport.maxX)
+        }
+    }
+
+    @MainActor func testOutwardTakeoverCarriesVelocityWhileThereIsRoomBeforeHome() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { _,canvas,_ in
+            canvas.navigate?(1)
+            try await wait("Home did not reach page one") { canvas.settledPage == 1 }
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            input.interval = 0.01
+            try input.pull(canvas,direction:-1,steps:1,stepFraction:0.2)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.targetPage,0)
+            XCTAssertEqual(canvas.settledPage,1)
+            try input.send(canvas,phase:1,dx:5)
+            let takeover = canvas.offset
+            try input.send(canvas,phase:2,dx:5)
+            XCTAssertGreaterThan(canvas.offset,0)
+            XCTAssertGreaterThan((takeover-canvas.offset)*width,6,"The moving page should carry beyond the five-point input")
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:4)
+            try await wait("Home did not finish settling") { canvas.settledPage == 0 }
+        }
+    }
+
+    @MainActor func testOutwardPullTakesOverSettleAcrossEventsAndBlocksShiftedHits() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { portal,canvas,_ in
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            canvas.navigate?(1)
+            try await wait("Home did not reach page one") { canvas.settledPage == 1 }
+            try input.pull(canvas,direction:-1,steps:2,stepFraction:0.6)
+            XCTAssertEqual(canvas.offset,0)
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:2,dx:0.05*width)
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:2,dx:-0.14*width)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.targetPage,0)
+            XCTAssertEqual(canvas.settledPage,1)
+            try input.pull(canvas,direction:-1,steps:1,stepFraction:0.05)
+            XCTAssertGreaterThan(canvas.offset,0)
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:2,dx:0.14*width)
+            XCTAssertTrue(canvas.outerBounceActive)
+            XCTAssertEqual(canvas.settledPage,0)
+            XCTAssertEqual(portal.intent.page,0)
+            XCTAssertNil(canvas.pageLayout.preparedPageRange)
+            XCTAssertGreaterThan(canvas.displayedOuterBounceTranslation,2)
+            canvas.beforePointerHit?()
+            XCTAssertTrue(canvas.bodyInputBlocked)
+            let tile = try XCTUnwrap(canvas.content.preparedTiles.first)
+            let point = tile.convert(NSPoint(x:tile.bounds.midX,y:tile.bounds.midY),to:canvas.superview)
+            XCTAssertTrue(canvas.hitTest(point) === canvas)
+            try input.send(canvas,phase:8)
+            XCTAssertFalse(canvas.bodyInputBlocked)
+            try input.send(canvas,phase:1,dx:4)
+            XCTAssertTrue(canvas.outerBounceActive)
+            canvas.beforePointerHit?()
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:4)
+
+            canvas.navigate?(1)
+            try await wait("Home did not return to page one") { canvas.settledPage == 1 }
+            canvas.navigate?(0)
+            XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            let renamed = ShelfApplication(id:"app:0",name:"Renamed",url:URL(fileURLWithPath:"/System/Applications/Calculator.app"),
+                                           alternatives:[],revision:"2",keys:[],category:"public.app-category.utilities")
+            portal.applyCatalogue([renamed])
+            canvas.beforePointerHit?()
+            XCTAssertNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            try input.pull(canvas,direction:-1,steps:1,stepFraction:1.2)
+            XCTAssertTrue(canvas.outerBounceActive)
+            try input.send(canvas,phase:4)
+            try await wait("Interrupted Home bounce did not deliver the pending catalogue") {
+                !canvas.outerBounceActive && canvas.items.first?.name == renamed.name
+            }
+            XCTAssertEqual(canvas.pointerLightBlocked?(),false)
+        }
+    }
+
+    @MainActor func testOuterBounceAndPullbackIntoPreparedPage() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { _,canvas,_ in
+            let input = Input()
+            try input.pull(canvas,direction:-1)
+            XCTAssertTrue(canvas.outerBounceActive)
+            try input.key(canvas,code:116) // PageUp
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:4,dx:5)
+            XCTAssertFalse(canvas.outerBounceActive)
+            XCTAssertFalse(canvas.bodyInputBlocked)
+
+            try input.pull(canvas,direction:-1)
+            XCTAssertGreaterThan(try XCTUnwrap(canvas.scroll.layer).transform.m41,0)
+            try input.send(canvas,phase:4)
+            XCTAssertNotNil(canvas.scroll.layer?.animation(forKey:ShelfCanvas.outerBounceAnimationKey))
+            try await wait("Home bounce did not settle") { !canvas.outerBounceActive }
+            XCTAssertEqual(canvas.scroll.layer?.transform.m41,0)
+            try input.pull(canvas,direction:-1,steps:1)
+            let width = Double(canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:2,dx:-0.26*width)
+            XCTAssertFalse(canvas.outerBounceActive)
+            XCTAssertEqual(canvas.offset,0.2,accuracy:0.005)
+            XCTAssertEqual(canvas.pageLayout.preparedPageRange,0...1)
+            try input.send(canvas,phase:2,dx:-0.4*width)
+            XCTAssertEqual(canvas.offset,0.6,accuracy:0.005)
+            XCTAssertEqual(canvas.pageLayout.preparedPageRange,0...1)
+            try input.send(canvas,phase:4)
+            try await wait("Pullback did not reach page one") { canvas.settledPage == 1 }
+            XCTAssertNil(canvas.pageLayout.preparedPageRange)
+
+            canvas.modePicker.choose(.list)
+            try await wait("List did not open") { canvas.verticalList && !canvas.browseTransition.active }
+            try input.pull(canvas,direction:1)
+            XCTAssertTrue(canvas.outerBounceActive)
+            try input.key(canvas,code:121)
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:4,dx:-5)
+            XCTAssertFalse(canvas.outerBounceActive)
+            XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfCanvas.outerBounceAnimationKey))
+            let y = canvas.listScrollY
+            XCTAssertGreaterThan(y,0)
+            try input.pull(canvas,direction:1)
+            XCTAssertLessThan(try XCTUnwrap(canvas.scroll.layer).transform.m41,0)
+            XCTAssertEqual(canvas.listScrollY,y,accuracy:0.5)
+            try input.send(canvas,phase:4)
+            try input.send(canvas,phase:128) // kCGScrollPhaseMayBegin
+            XCTAssertTrue(canvas.outerBounceActive)
+            XCTAssertNotNil(canvas.scroll.layer?.animation(forKey:ShelfCanvas.outerBounceAnimationKey))
+            try input.send(canvas,phase:1,dx:-5)
+            XCTAssertNil(canvas.scroll.layer?.animation(forKey:ShelfCanvas.outerBounceAnimationKey))
+            XCTAssertLessThan(canvas.displayedOuterBounceTranslation,-5)
+            try input.send(canvas,phase:4)
+            try await wait("List bounce did not settle") { !canvas.outerBounceActive }
+            XCTAssertEqual(canvas.scroll.layer?.transform.m41,0)
+            XCTAssertEqual(canvas.listScrollY,y,accuracy:0.5)
+
+            try input.pull(canvas,direction:1)
+            try input.send(canvas,phase:4)
+            try input.pull(canvas,direction:-1,steps:1)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            XCTAssertFalse(canvas.outerBounceActive)
+            try input.send(canvas,phase:8)
+            try await wait("List preview did not cancel") { !canvas.browseTransition.active }
+            XCTAssertTrue(canvas.verticalList)
+            XCTAssertFalse(canvas.outerBounceActive)
+        }
+    }
+
     @MainActor func testProductionPreviewCancelsWithoutStateChangesAndCommitsPreparedSceneWithBookmarks() async throws {
         for glass in [false,true] {
             try await withPortal(glass:glass) { portal,canvas,directory in
@@ -212,7 +662,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertTrue(canvas.browseTransition.active)
             let categoriesLast = canvas.pages-1
             XCTAssertGreaterThan(categoriesLast,0,"Fixture should have multiple Categories pages")
-            try input.pull(canvas,direction:1,steps:3)
+            let width = Double(canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:1,dx:-0.01*width)
+            XCTAssertTrue(canvas.browseTransition.active)
+            try input.send(canvas,phase:2,dx:-0.01*width)
+            XCTAssertEqual(canvas.offset,0.02,accuracy:0.003)
+            try input.send(canvas,phase:2,dx:-0.16*width)
             XCTAssertFalse(canvas.browseTransition.active,"Onward swipe during transition settle must retire the transition and chain")
             try input.send(canvas,phase:4)
             XCTAssertEqual(canvas.browseMode,.categories)

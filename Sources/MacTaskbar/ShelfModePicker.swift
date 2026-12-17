@@ -218,8 +218,16 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         if usesLiquidGlass { return CGPoint(x:face.midX,y:face.midY) }
         return face.insetBy(dx:-ShelfControlPlate.shadowInset,dy:-ShelfControlPlate.shadowInset).origin
     }
+    private var selectionAnimationStart: CFTimeInterval = 0
+    private var selectionAnimationOrigin = CGPoint.zero
     var displayedPillPosition: CGPoint {
-        (plate.presentation() ?? plate).position
+        if plate.animation(forKey:"shelf-position") != nil {
+            if CACurrentMediaTime()-selectionAnimationStart >= 1.0/120, let pres = plate.presentation() {
+                return pres.position
+            }
+            return selectionAnimationOrigin
+        }
+        return (plate.presentation() ?? plate).position
     }
     func setInteractiveSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, progress: Double, originPosition: CGPoint? = nil) {
         interactiveTransition = true
@@ -228,7 +236,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let t = CGFloat(min(1,max(0,progress)))
         let position = CGPoint(x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        plate.removeAnimation(forKey:"shelf-position")
+        selectionAnimationStart = 0; plate.removeAnimation(forKey:"shelf-position")
         plate.position = position
         CATransaction.commit()
         refreshHover(animated:false)
@@ -251,6 +259,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         ShelfMotionRate.configure(animation)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         plate.position = targetPoint
+        selectionAnimationStart = beginTime; selectionAnimationOrigin = points[0].pointValue
         plate.add(animation,forKey:"shelf-position")
         CATransaction.commit()
         refreshHover(animated:false)
@@ -259,7 +268,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         guard interactiveTransition else { return }
         interactiveTransition = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        plate.removeAnimation(forKey:"shelf-position")
+        selectionAnimationStart = 0; plate.removeAnimation(forKey:"shelf-position")
         CATransaction.commit()
         update(animated:false)
     }
@@ -362,7 +371,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 refreshHover(animated:false)
                 return
             }
-            let previous = selectionLayer.presentation()?.position ?? selectionLayer.position
+            let previous = displayedPillPosition
             let moved = indicatorView.selectionFaceFrame != face
             CATransaction.begin(); CATransaction.setDisableActions(true)
             indicatorView.presentSelection(face,visible:true,dark:dark,opaque:opaque)
@@ -373,8 +382,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 motion.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.24
                 motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
                 ShelfMotionRate.configure(motion)
+                selectionAnimationStart = CACurrentMediaTime(); selectionAnimationOrigin = previous
                 selectionLayer.add(motion,forKey:"shelf-position")
-            } else if moved { selectionLayer.removeAnimation(forKey:"shelf-position") }
+            } else if moved { selectionAnimationStart = 0; selectionLayer.removeAnimation(forKey:"shelf-position") }
             refreshHover(animated:false)
             return
         }
@@ -386,7 +396,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             refreshHover(animated:false)
             return
         }
-        let previous = plate.presentation()?.position ?? plate.position
+        let previous = displayedPillPosition
         let moved = selectionOptics.faceFrame != face
         CATransaction.begin(); CATransaction.setDisableActions(true)
         selectionOptics.present(pillPath,glass:false,visible:true)
@@ -397,8 +407,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             motion.duration = ShelfInteractionMotion.reduced ? 0.10 : 0.24
             motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
             ShelfMotionRate.configure(motion)
+            selectionAnimationStart = CACurrentMediaTime(); selectionAnimationOrigin = previous
             plate.add(motion,forKey:"shelf-position")
-        } else if moved { plate.removeAnimation(forKey:"shelf-position") }
+        } else if moved { selectionAnimationStart = 0; plate.removeAnimation(forKey:"shelf-position") }
         refreshHover(animated:false)
     }
 }

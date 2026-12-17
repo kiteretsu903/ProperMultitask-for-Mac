@@ -4,25 +4,17 @@ import Foundation
 public struct ShelfGestureInput: Sendable {
     public enum Axis: Sendable { case pending, horizontal, vertical }
     public private(set) var axis: Axis = .pending
-    public private(set) var wasLimited = false
     private var travelX = 0.0, travelY = 0.0, pendingX = 0.0
-    /// Normal drags remain linear. Excess fast input is discarded, not queued.
-    public static let maximumPagesPerSecond = 3.0
-    private var lastInputTime: Double?
-    private var rawPosition = 0.0
+    public static let maximumPagesPerSecond = 4.0
+    public private(set) var rawPosition = 0.0
     private var samples: [(time: Double,position: Double)] = []
     public init(timestamp: Double) {
-        samples = [(timestamp,0)]; lastInputTime = timestamp-1.0/60
+        // Keep the start anchor separate from the coalescing slot for the began event.
+        samples = [(timestamp,0),(timestamp,0)]
     }
     /// Returns page displacement; pending horizontal movement is applied once on lock.
     public mutating func update(dx: Double, dy: Double, width: Double, timestamp: Double) -> Double {
         guard width > 0 else { return 0 }
-        let elapsed: Double
-        if let lastInputTime, timestamp >= lastInputTime {
-            elapsed = min(1.0/30,timestamp-lastInputTime)
-            self.lastInputTime = timestamp
-        } else { elapsed = 0 }
-        let limit = Self.maximumPagesPerSecond*elapsed
         var delta = 0.0
         if axis == .pending {
             travelX += abs(dx); travelY += abs(dy); pendingX += dx
@@ -32,18 +24,18 @@ public struct ShelfGestureInput: Sendable {
             else if max(travelX,travelY) > 16 { axis = .vertical }
             if axis == .horizontal { delta = -pendingX/width; pendingX = 0 }
         } else if axis == .horizontal { delta = -dx/width }
-        let accepted = min(limit,max(-limit,delta))
-        if limit > 0 && abs(delta) > limit { wasLimited = true }
-        // Estimate release speed from accepted input, before the visual page-edge clamp.
-        // Discarded overshoot must not overwhelm the next reversal's velocity estimate.
-        rawPosition += accepted
+        rawPosition += delta
         sample(timestamp)
-        return accepted
+        return delta
     }
     private mutating func sample(_ timestamp: Double) {
         if let last = samples.last {
             // Duplicate/coalesced timestamps retain displacement without inventing speed.
-            guard timestamp > last.time else { return }
+            if timestamp == last.time {
+                samples[samples.count-1].position = rawPosition
+                return
+            }
+            if timestamp < last.time { return }
             if timestamp-last.time > 0.08 { samples.removeAll(keepingCapacity: true) }
         }
         samples.append((timestamp,rawPosition))
@@ -53,9 +45,27 @@ public struct ShelfGestureInput: Sendable {
     public mutating func releaseVelocity(timestamp: Double) -> Double {
         guard axis == .horizontal else { return 0 }
         sample(timestamp)
-        guard let first = samples.first, let last = samples.last,
-              timestamp >= last.time, timestamp-last.time <= 0.08,
-              last.time-first.time >= 0.005 else { return 0 }
+        guard let last = samples.last, timestamp >= last.time, timestamp-last.time <= 0.08 else { return 0 }
+        let threshold = 0.008
+        var first = samples.first!
+        var minimumTime = 0.005
+        // Work back from lift-off to the last turn, ignoring small changes of direction.
+        if let index = samples.lastIndex(where:{ abs(last.position-$0.position) >= threshold }) {
+            let sign = last.position > samples[index].position ? 1.0 : -1.0
+            var extremum = samples[index]
+            for sample in samples[..<index].reversed() {
+                let change = (sample.position-extremum.position)*sign
+                if change >= threshold {
+                    if last.time-extremum.time >= 0.004 {
+                        first = extremum
+                        minimumTime = 0.004
+                    }
+                    break
+                }
+                if change <= 0 { extremum = sample }
+            }
+        }
+        guard last.time-first.time >= minimumTime else { return 0 }
         let velocity = (last.position-first.position)/(last.time-first.time)
         return min(Self.maximumPagesPerSecond,max(-Self.maximumPagesPerSecond,velocity))
     }
@@ -112,10 +122,10 @@ public struct ShelfWheelInput: Sendable {
 
 /// The same release policy is used by internal paging and root mode gestures.
 public enum ShelfSwipeDecision {
-    public static func step(distance:Double, velocity:Double, allowShortFlick:Bool = false) -> Int {
+    public static func step(distance:Double, velocity:Double) -> Int {
         let reversing = distance*velocity < 0 && abs(velocity) >= 0.35
         let projected = distance+velocity*0.12
-        guard !reversing, (allowShortFlick || abs(distance) >= 0.018),
+        guard !reversing, abs(distance) >= 0.018,
               abs(projected) >= 0.0972, projected*distance > 0 else { return 0 }
         return distance > 0 ? 1 : -1
     }

@@ -249,7 +249,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var gestureCarry: ShelfSwipeCarry?
     private var browseGestureOwner: ShelfBrowseGestureOwner?
     private var browseEdge: ShelfBrowseEdgeTransition?
+    private var outerBounce: ShelfOuterEdgeBounce?
     private var browsePreview: ShelfBrowseScene?
+    private var retiringBrowseScene: ShelfBrowseScene?
     private var warmBrowseScenes: [ShelfBrowseMode:ShelfBrowseScene] = [:]
     private var browseSceneRevision: UInt64 = 0
     private var browseWarmScheduled = false
@@ -265,6 +267,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var dragCommitted = false
     private var dragOrigin: (String?,Int,String?)?
     private var renameID: String?
+    private var contentProjectionRevision: UInt64 = 0
     private(set) var contentProjection = ShelfContentProjection()
     private var artworkUsers: [String:Set<Int>] = [:]
     private var scanAgain = false
@@ -387,10 +390,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let seen = Set(catalogueAdmissionOrder)
         let values = catalogueAdmissionOrder.compactMap { current[$0] } + incoming.filter { !seen.contains($0.id) }
-        if intent.drag != nil || presentationAnimating || pagePlayback != nil || canvas?.closingFolder == true || categoryBusy {
+        if intent.drag != nil || presentationAnimating || horizontalMotionActive || canvas?.closingFolder == true || categoryBusy {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
         }
+        let applyPreset = applyPreset || deferredCatalogue?.preset == true
+        deferredCatalogue = nil
         var organizationChanged = false
         if confirmed, loaded, loadError == nil, saveError == nil {
             var cleaned = layout.removingUninstalled(keeping:Set(values.map(\.id)))
@@ -585,11 +590,25 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelBrowseGesture()
         let prepared = canvas?.canAdoptBrowseScene == true ? buildBrowseScene(for:mode,entryFrom:nil) : nil
         if let canvas {
-            canvas.performBrowseChange(to:mode,targetPages:prepared?.pages,targetPage:prepared?.page,
-                                       targetLetters:prepared?.availableLetters,hasPreparedScene:prepared != nil) {
-                applyBrowseMode(mode,prepared:prepared)
-            }
+            performBrowseChange(on:canvas,to:mode,prepared:prepared,entryPage:nil)
         } else { applyBrowseMode(mode,prepared:prepared) }
+    }
+    private func performBrowseChange(on canvas:ShelfCanvas,to mode:ShelfBrowseMode,prepared:ShelfBrowseScene?,entryPage:Int?) {
+        // Capture the outgoing defocus overlay at the displayed page offset.
+        if pagePlayback != nil {
+            interruptPagePlayback()
+            syncNavigation()
+        }
+        let modes = ShelfBrowseMode.allCases
+        let adjacent = abs(modes.firstIndex(of:mode)!-modes.firstIndex(of:browsePreferences.mode)!) == 1
+        canvas.performBrowseChange(to:mode,targetPages:prepared?.pages,targetPage:prepared?.page,
+                                   targetLetters:prepared?.availableLetters,retiredScene:prepared,
+                                   finished:{ [weak self] in self?.retireBrowseScene($0) },
+                                   commitTakeover:adjacent && prepared != nil ? makeProgrammaticTakeoverCommit() : nil) {
+            applyBrowseMode(mode,prepared:prepared,entryPage:entryPage)
+            browsePreview = adjacent ? prepared : nil
+            retiringBrowseScene = prepared
+        }
     }
     private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfBrowseScene? = nil,entryPage:Int? = nil) {
         if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
@@ -597,20 +616,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
         if !intent.query.isEmpty { intent.search("") }
         if intent.folder != nil { intent.back() }
-        browseBookmarks[browsePreferences.mode] = (intent.page,intent.focus)
+        // During a settle, focus already belongs to the destination page.
+        browseBookmarks[browsePreferences.mode] = (intent.page,intent.page == intent.target ? intent.focus : nil)
         browsePreferences.mode = mode; alphabetPresented = false
         canvas?.search.text = ""
         let bookmark = browseBookmarks[mode]
-        let pageCount = prepared?.pages ?? max(1,canvas?.pages ?? 1)
-        let targetPage: Int
-        let targetFocus: String?
-        if let entryPage {
-            targetPage = min(max(0,entryPage),max(0,pageCount-1))
-            targetFocus = bookmark?.page == targetPage ? bookmark?.focus : nil
-        } else {
-            targetPage = min(max(0,bookmark?.page ?? 0),max(0,pageCount-1))
-            targetFocus = bookmark?.focus
-        }
+        let requestedPage = max(0,entryPage ?? bookmark?.page ?? 0)
+        let targetPage = prepared.map { min(requestedPage,max(0,$0.pages-1)) } ?? requestedPage
+        let targetFocus = entryPage == nil || bookmark?.page == targetPage ? bookmark?.focus : nil
         intent.cancelPointer(); intent.folder = nil; intent.page = targetPage; intent.target = targetPage
         intent.rootPage = targetPage; intent.focus = targetFocus; intent.offset = Double(targetPage)
         if let prepared {
@@ -620,11 +633,30 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             prepared.selected = resolvedFocus
             prepared.projection.selection = resolvedFocus
             let incomingProjection = prepared.projection
+            let incomingRevision = prepared.revision
+            let outgoing = contentProjection
+            let outgoingRevision = contentProjectionRevision
             canvas?.adoptBrowseScene(prepared)
+            prepared.projection = outgoing
+            prepared.revision = outgoingRevision
+            contentProjectionRevision = incomingRevision
             saveBrowsePreferences(); project(prepared:incomingProjection)
         } else {
             saveBrowsePreferences(); project()
+            intent.rootPage = intent.page
+            if let canvas {
+                let items = contentProjection.items
+                let indices = canvas.pageLayout.geometry.indices(on:intent.page)
+                let onPage = indices.contains { items.indices.contains($0) && items[$0].id == intent.focus }
+                if !onPage {
+                    let resolved = indices.first.flatMap { items.indices.contains($0) ? items[$0].id : nil } ?? items.first?.id
+                    intent.focus = resolved
+                    contentProjection.selection = resolved
+                    if let resolved { canvas.select(resolved) }
+                }
+            }
         }
+        intent.rootFocus = intent.focus
         canvas?.window?.makeFirstResponder(canvas?.content)
     }
     func setCategorySize(_ size:ShelfFolderSize) {
@@ -1263,6 +1295,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.escape = { [weak self] in self?.escape() }
         c.goBack = { [weak self] in self?.back() }
         c.wheelInput = { [weak self] in self?.wheel($0) ?? true }
+        c.onCancelOuterBounce = { [weak self, unowned c] in
+            guard let self, self.outerBounce != nil || c.outerBounceActive else { return }
+            self.outerBounce = nil
+            if self.hasDeferredPresentation {
+                // Cancellation can run inside projection or a handoff to a page drag.
+                DispatchQueue.main.async { [weak self] in self?.flushDeferredPresentation() }
+            }
+        }
         c.cancelBrowseGesture = { [weak self] in self?.cancelBrowseGesture() }
         c.selectionChanged = { [weak self] id in
             guard let self else { return }; self.intent.focus = id
@@ -1272,10 +1312,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.beforePageLayoutChange = { [weak self] in
             self?.cancelBrowseGesture(); self?.interruptPagePlayback()
         }
-        c.beforePointerHit = { [weak self] in self?.interruptPagePlayback() }
+        c.beforePointerHit = { [weak self] in
+            self?.interruptPagePlayback()
+            if let canvas = self?.canvas, canvas.outerBounceActive, abs(canvas.displayedOuterBounceTranslation) <= 2 {
+                canvas.cancelOuterBounce()
+            }
+        }
         c.pointerLightBlocked = { [weak self] in
             guard let self else { return true }
-            return self.intent.drag != nil || self.presentationAnimating || self.gestureToken != nil || self.browseEdge != nil || self.pagePlayback != nil || self.pageMotion != nil || self.categoryBusy
+            return self.intent.drag != nil || self.presentationAnimating || self.browseEdge != nil ||
+                self.horizontalMotionActive || self.pageMotion != nil || self.categoryBusy
         }
         c.armInput = { [weak self] id in
             guard let self else { return }; self.interruptPagePlayback(); self.canvas?.cancelCategoryDensityMotion()
@@ -1856,6 +1902,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let folder = intent.folder, tree.folders[folder] == nil ||
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
+        if prepared == nil { contentProjectionRevision = browseSceneRevision }
         contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
@@ -1922,6 +1969,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let preview = browsePreview {
             applyArtwork(keys,to:preview)
         }
+        if let retiring = retiringBrowseScene, retiring !== browsePreview {
+            applyArtwork(keys,to:retiring)
+        }
         for scene in warmBrowseScenes.values {
             applyArtwork(keys,to:scene)
         }
@@ -1939,15 +1989,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         scene.content.applyArtwork(prepared)
     }
+    private var hasDeferredPresentation: Bool {
+        deferredBadgeProjection || deferredCatalogue != nil || !deferredArtwork.isEmpty
+    }
     private func flushDeferredPresentation() {
-        guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, pagePlayback == nil, canvas?.closingFolder != true, !categoryBusy else { return }
+        guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, !projectingView,
+              !horizontalMotionActive, canvas?.closingFolder != true, !categoryBusy else { return }
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
         }
-        if deferredBadgeProjection {
+        if deferredBadgeProjection, canProjectBadgeChanges {
             deferredBadgeProjection = false
-            if occupied { project() }
+            // A reversal can restore a live scene without looking it up in the cache.
+            if contentProjectionRevision != browseSceneRevision { project() }
         }
         let keys = deferredArtwork; deferredArtwork.removeAll(keepingCapacity:true)
         if !keys.isEmpty { applyPreparedArtwork(keys) }
@@ -1986,17 +2041,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
     private func cancelBrowseGesture() {
+        canvas?.cancelOuterBounce()
+        outerBounce = nil
         if browseEdge != nil {
             canvas?.browseTransition.cancel()
             cancelledBrowseInput = true; gestureInput = nil; browseGestureOwner = nil
             pendingListEvents.removeAll()
-        } else if gestureInput != nil {
+        } else if gestureInput != nil, browseGestureOwner?.owner == .pending {
             // Geometry/state invalidation removes edge eligibility without
             // breaking an already-owned ordinary page or vertical gesture.
             browseGestureOwner = ShelfBrowseGestureOwner(origin:nil)
         }
         browseEdge = nil
-        if canvas?.browseTransition.active != true { browsePreview = nil }
+        if canvas?.browseTransition.active != true { browsePreview = nil; retiringBrowseScene = nil }
     }
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
         intent.folder == nil && canvas.canAdoptBrowseScene && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
@@ -2020,7 +2077,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let targetPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:cached.pages) }
                 ?? min(max(0,bookmark?.page ?? 0),max(0,cached.pages-1))
             let targetFocus = entryFrom != nil ? (bookmark?.page == targetPage ? bookmark?.focus : nil) : bookmark?.focus
-            if cached.page != targetPage || (mode == .list && abs(cached.listScrollY-listY) > 0.5) || cached.selected != targetFocus {
+            let listMoved = mode == .list && abs(cached.scroll.contentView.bounds.minY-listY) > 0.5
+            if cached.page != targetPage || !cached.alignedWithPage || listMoved || cached.selected != targetFocus {
                 canvas.repositionBrowseScene(cached,page:targetPage,listScrollY:listY,selection:targetFocus)
             }
             return cached
@@ -2090,34 +2148,36 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let currentMode = browsePreferences.mode
         guard let target = buildBrowseScene(for:mode,entryFrom:currentMode) else { return }
         browseEdge = ShelfBrowseEdgeTransition(source:currentMode,target:mode)
-        browsePreview = target
+        browsePreview = target; retiringBrowseScene = target
         requestBrowseSceneArtwork(target)
-        canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion(),finished:{ [weak self] retired in
-            guard let self else { return }
-            self.browsePreview = nil
-            if let retired, let canvas = self.canvas,
-               retired.revision == self.browseSceneRevision,
-               retired.canvasSize == canvas.bounds.size,
-               retired.scroll.superview == nil {
-                self.warmBrowseScenes[retired.mode] = retired
+        canvas.browseTransition.beginPreview(target:target,reduced:readGestureReduceMotion(),
+                                             finished:{ [weak self] in self?.retireBrowseScene($0) },
+                                             commit:makeProgrammaticTakeoverCommit())
+    }
+    private func retireBrowseScene(_ retired:ShelfBrowseScene?) {
+        browsePreview = nil; retiringBrowseScene = nil
+        if let retired, let canvas, retired.revision == browseSceneRevision,
+           retired.canvasSize == canvas.bounds.size, retired.scroll.superview == nil {
+            warmBrowseScenes[retired.mode] = retired
+        }
+        if hasDeferredPresentation { flushDeferredPresentation() }
+        scheduleAdjacentBrowseWarming()
+    }
+    private func makeProgrammaticTakeoverCommit() -> (ShelfBrowseScene) -> Void {
+        { [weak self] prepared in
+            guard let self, let canvas = self.canvas else { return }
+            canvas.withPreparedBrowseChange {
+                self.applyBrowseMode(prepared.mode,prepared:prepared,entryPage:prepared.page)
             }
-            self.scheduleAdjacentBrowseWarming()
-        }) { [weak self] prepared in
-            guard let self, let canvas = self.canvas, let preview = self.browsePreview else { return }
-            let outgoing = self.contentProjection
-            let destination = prepared.mode
-            let entryPage = prepared.page
-            canvas.withPreparedBrowseChange { self.applyBrowseMode(destination,prepared:prepared,entryPage:entryPage) }
-            preview.projection = outgoing
-            self.browsePreview = preview
+            self.browsePreview = prepared
         }
     }
     private func finishBrowseGesture(at timestamp:TimeInterval,cancelled:Bool) {
-        guard var edge = browseEdge else { return }
+        guard let edge = browseEdge else { return }
         var input = gestureInput
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
         let committed = cancelled ? canvas?.browseTransition.targetIsCurrent == true :
-            edge.finish(velocity:velocity,allowShortFlick:input?.wasLimited == true) != nil
+            edge.finish(velocity:velocity) != nil
         // Clear ownership before committing, since normal navigation cleanup is
         // also used by state application. Momentum cannot start another preview.
         browseEdge = nil; browseGestureOwner = nil; gestureInput = nil; pendingListEvents.removeAll()
@@ -2131,6 +2191,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard !canvas.browseTransition.previewing else { return }
             canvas.browseTransition.cancel()
         }
+        canvas.cancelOuterBounce()
         let direction = step > 0 ? 1 : -1
         if !canvas.verticalList {
             let next = intent.target + step
@@ -2143,21 +2204,23 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
               let targetMode = browsePreferences.mode.neighbor(step:direction) else { return }
         let prepared = buildBrowseScene(for:targetMode,entryFrom:browsePreferences.mode)
         let entryPage = prepared?.page ?? ShelfBrowseMode.edgeEntryPage(entering:targetMode,from:browsePreferences.mode,pages:Int.max)
-        canvas.performBrowseChange(to:targetMode,targetPages:prepared?.pages,targetPage:prepared?.page,
-                                   targetLetters:prepared?.availableLetters,hasPreparedScene:prepared != nil) {
-            applyBrowseMode(targetMode,prepared:prepared,entryPage:entryPage)
-        }
+        performBrowseChange(on:canvas,to:targetMode,prepared:prepared,entryPage:entryPage)
     }
     private func cancelNavigation() {
         cancelBrowseGesture()
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
         browseGestureOwner = nil; pendingListEvents.removeAll()
         pageMotion = nil
+        if canvas?.browseTransition.active != true {
+            canvas?.pageLayout.preparedPageRange = nil
+            canvas?.content.prepare()
+        }
         intent.armed = nil; intent.navigate(to: intent.target,pages: canvas?.pages ?? 1,visual: intent.offset)
     }
     private func navigate(_ page: Int) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
+        canvas.cancelOuterBounce()
         canvas.cancelCategoryDensityMotion()
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil; gestureCarry = nil
@@ -2179,7 +2242,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         canvas.targetPage = intent.target; canvas.updatePages()
         if abs(to-from) < 0.001 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            pageMotion = nil; intent.settle(epoch: epoch); syncNavigation(); deliverArtwork(); flushDeferredPresentation(); return
+            pageMotion = nil; intent.settle(epoch:epoch); syncNavigation()
+            canvas.pageLayout.preparedPageRange = nil; canvas.content.prepare()
+            deliverArtwork(); flushDeferredPresentation(); return
         }
         pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to,bounds: pageMotion?.bounds)
         canvas.suspendPointerLight()
@@ -2191,6 +2256,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.flushDeferredPresentation()
             if let canvas = self.canvas { NSAccessibility.post(element:canvas.content,notification:.valueChanged) }
         }
+        if intent.target <= 0 || intent.target >= max(1,canvas.pages)-1 { scheduleAdjacentBrowseWarming() }
     }
     private func interruptPagePlayback() {
         guard let playback = pagePlayback else { return }
@@ -2208,8 +2274,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
            abs(event.scrollingDeltaX) > 0 || abs(event.scrollingDeltaY) > 0 {
             canvas.cancelCategoryDensityMotion()
         }
+        let cancelled = event.phase.contains(.cancelled), ending = cancelled || event.phase.contains(.ended)
         if canvas.composing || intent.drag != nil {
             canvas.cancelBrowseTransition()
+            if ending { cancelledBrowseInput = false }
+            else if gestureInput != nil { cancelledBrowseInput = true }
+            finishPageGesture(at:event.timestamp,cancelled:true)
+            browseGestureOwner = nil; pendingListEvents.removeAll()
             return true
         }
         let list = canvas.verticalList
@@ -2230,16 +2301,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if !event.momentumPhase.isEmpty { return !list || suppressHorizontalMomentum }
         if event.phase.contains(.began) { cancelledBrowseInput = false }
         if cancelledBrowseInput {
-            if event.phase.contains(.ended) || event.phase.contains(.cancelled) { cancelledBrowseInput = false }
+            if ending { cancelledBrowseInput = false }
             return true
         }
-        if intent.armed != nil, !event.phase.contains(.ended), !event.phase.contains(.cancelled),
+        if intent.armed != nil, !ending,
            event.phase.contains(.mayBegin) || event.phase.contains(.began) || gestureInput == nil {
             intent.armed = nil
             if pagePlayback == nil, pageMotion != nil { animatePage() }
         }
         if event.phase.contains(.mayBegin) { return !list }
-        let cancelled = event.phase.contains(.cancelled), ending = cancelled || event.phase.contains(.ended)
         if event.phase.contains(.began) {
             if browseEdge != nil { finishBrowseGesture(at:event.timestamp,cancelled:true) }
             finishPageGesture(at:event.timestamp,cancelled:true)
@@ -2257,21 +2327,33 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if list && browseGestureOwner?.owner == .pending { pendingListEvents.append(event) }
         let delta = cancelled ? 0 : gestureInput?.update(dx:Double(event.scrollingDeltaX),dy:Double(event.scrollingDeltaY),
             width:Double(canvas.pageLayout.geometry.width),timestamp:event.timestamp) ?? 0
-        if !ending, delta != 0, gestureInput?.axis == .horizontal, browseEdge == nil, canvas.browseTransition.active {
-            if canvas.browseTransition.canTakeOver,
+        var effectiveDelta = delta
+        // Replay held movement on first claim even if playback ended between events.
+        let claiming = !ending && delta != 0 && gestureInput?.axis == .horizontal && browseEdge == nil
+        if claiming, browseGestureOwner?.owner == .pending || canvas.browseTransition.active {
+            effectiveDelta = gestureInput?.rawPosition ?? delta
+        }
+        if claiming, canvas.browseTransition.active {
+            let total = abs(effectiveDelta)
+            if total >= 0.008, canvas.browseTransition.canTakeOver,
                let pair = canvas.browseTransition.activePair,
                browsePreview != nil,
-               (pair.targetIsCurrent && delta*pair.direction < 0) || (!pair.targetIsCurrent && delta*pair.direction > 0),
+               (pair.targetIsCurrent && effectiveDelta*pair.direction < 0) || (!pair.targetIsCurrent && effectiveDelta*pair.direction > 0),
                let taken = canvas.browseTransition.takeOver() {
                 browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
-            } else if !canvas.browseTransition.previewing {
+            } else if total >= 0.015, !canvas.browseTransition.previewing {
                 canvas.browseTransition.cancel()
                 let origin = isRootBrowseEdgeEligible(canvas) ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
                 browseGestureOwner = ShelfBrowseGestureOwner(origin:origin)
             }
         }
+        if canvas.browseTransition.active, browseEdge == nil, gestureInput?.axis == .horizontal {
+            pendingListEvents.removeAll(); suppressHorizontalMomentum = true
+            if ending { gestureInput = nil; browseGestureOwner = nil }
+            return true
+        }
         let owner = browseEdge.map { ShelfBrowseGestureOwner.Owner.mode($0.target) } ??
-            browseGestureOwner?.claim(axis:gestureInput?.axis ?? .pending,displacement:delta) ?? .pages
+            browseGestureOwner?.claim(axis:gestureInput?.axis ?? .pending,displacement:effectiveDelta) ?? .pages
         switch owner {
         case .vertical:
             if list {
@@ -2284,6 +2366,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         case .mode(let target):
             suppressHorizontalMomentum = true; pendingListEvents.removeAll()
             if browseEdge == nil {
+                canvas.cancelOuterBounce()
                 if let playback = pagePlayback {
                     pagePlayback = nil; pageMotion = nil
                     _ = playback.cancel()
@@ -2292,30 +2375,83 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
                 beginBrowsePreview(target)
             }
-            browseEdge?.update(displacement:delta)
+            browseEdge?.update(displacement:effectiveDelta)
             canvas.browseTransition.display(travel:browseEdge?.unsignedTravel ?? 0)
             if ending { finishBrowseGesture(at:event.timestamp,cancelled:cancelled); return true }
         case .pages:
             pendingListEvents.removeAll(); suppressHorizontalMomentum = true
-            if delta != 0 && !list && !canvas.browseTransition.active {
+            let allowBounce = !canvas.folderPresented && !canvas.browseTransition.active && !readGestureReduceMotion()
+            if allowBounce, !ending, effectiveDelta != 0, outerBounce == nil,
+               let signedOffset = canvas.takeOverOuterBounceOffset() {
+                outerBounce = ShelfOuterEdgeBounce(direction:signedOffset >= 0 ? 1 : -1,initialOffset:abs(signedOffset))
+            }
+            var pageDelta = effectiveDelta
+            var takenMotion: ShelfPageMotion?
+            if list {
+                if allowBounce {
+                    if !ending && outerBounce == nil && effectiveDelta > 0 { outerBounce = ShelfOuterEdgeBounce(direction:1) }
+                    if outerBounce != nil { _ = updateOuterBounce(on:canvas,delta:effectiveDelta) }
+                }
+            } else if !canvas.browseTransition.active {
+                if outerBounce != nil { pageDelta = updateOuterBounce(on:canvas,delta:pageDelta) }
+                // Sample once for both edge detection and same-direction swipe carry.
+                if pageDelta != 0, gestureToken == nil, let playback = pagePlayback {
+                    pagePlayback = nil; pageMotion = nil
+                    takenMotion = playback.takeOver()
+                }
+                let origin = gestureToken == nil ? intent.target : intent.gestureStart
+                if !ending, outerBounce == nil, allowBounce,
+                   (origin <= 0 && pageDelta < 0) || (origin >= canvas.pages-1 && pageDelta > 0) {
+                    let edge = Double(pageDelta < 0 ? 0 : max(0,canvas.pages-1))
+                    let room = edge-(takenMotion?.position ?? intent.offset)
+                    if room*pageDelta <= 0 || abs(pageDelta) >= abs(room) || abs(room) <= 0.0001 {
+                        let direction = pageDelta > 0 ? 1.0 : -1.0
+                        if room*pageDelta > 0 { pageDelta -= room }
+                        gestureToken = nil; gestureCarry = nil; pageMotion = nil
+                        intent.navigate(to:Int(edge),pages:canvas.pages,visual:edge)
+                        intent.settle(epoch:intent.navigationEpoch)
+                        syncNavigation()
+                        canvas.pageLayout.preparedPageRange = nil
+                        canvas.content.prepare()
+                        outerBounce = ShelfOuterEdgeBounce(direction:direction)
+                        pageDelta = updateOuterBounce(on:canvas,delta:pageDelta)
+                    }
+                }
+            }
+            if pageDelta != 0 && !list && !canvas.browseTransition.active {
                 if gestureToken == nil {
                     // Keep an in-flight settle moving until real horizontal
                     // input takes over. Each swipe advances from the last target.
-                    if let playback = pagePlayback {
-                        pagePlayback = nil
-                        let motion = playback.takeOver(scrollingBy:delta)
+                    if let motion = takenMotion {
                         intent.offset = motion.position
-                        gestureCarry = ShelfSwipeCarry(motion:motion,firstDelta:delta,timestamp:event.timestamp)
+                        gestureCarry = ShelfSwipeCarry(motion:motion,firstDelta:pageDelta,timestamp:event.timestamp)
                     }
                     pageMotion = nil
                     gestureToken = intent.beginGesture(visual:intent.offset,fromPage:intent.target)
+                    let lastPage = max(0,canvas.pages-1)
+                    let lowPage = max(0,min(intent.gestureStart-1,Int(floor(intent.offset))))
+                    let highPage = min(lastPage,max(intent.gestureStart+1,Int(ceil(intent.offset))))
+                    canvas.pageLayout.preparedPageRange = lowPage...max(lowPage,highPage)
                 }
                 if let token = gestureToken {
-                    let carry = gestureCarry?.advance(delta:delta,timestamp:event.timestamp) ?? 0
-                    intent.updateGesture(token,offset:intent.offset+delta,pages:canvas.pages,visualCarry:carry)
+                    let carry = gestureCarry?.advance(delta:pageDelta,timestamp:event.timestamp) ?? 0
+                    intent.updateGesture(token,offset:intent.offset+pageDelta,pages:canvas.pages,visualCarry:carry)
                     if canvas.offset != intent.offset { canvas.setOffset(intent.offset) }
                 }
             }
+        }
+        if ending, let bounce = outerBounce {
+            var input = gestureInput
+            outerBounce = nil; browseGestureOwner = nil; gestureInput = nil
+            pendingListEvents.removeAll(); suppressHorizontalMomentum = true
+            if cancelled || bounce.offset < 0.0005 { canvas.cancelOuterBounce() }
+            else {
+                let velocity = input?.releaseVelocity(timestamp:event.timestamp) ?? 0
+                canvas.settleOuterBounce(motion:bounce.releaseMotion(rawVelocity:velocity))
+            }
+            if gestureToken != nil { finishPageGesture(at:event.timestamp,cancelled:cancelled) }
+            else { flushDeferredPresentation() }
+            return true
         }
         if ending {
             browseGestureOwner = nil; pendingListEvents.removeAll()
@@ -2323,13 +2459,25 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         return true
     }
+    private func updateOuterBounce(on canvas:ShelfCanvas,delta:Double) -> Double {
+        let leftover = outerBounce!.update(displacement:delta)
+        if outerBounce!.offset > 0 {
+            canvas.setOuterBounceTranslation(-CGFloat(outerBounce!.signedOffset)*canvas.pageLayout.geometry.width)
+        } else {
+            canvas.cancelOuterBounce()
+        }
+        return leftover
+    }
     private func finishPageGesture(at timestamp: TimeInterval,cancelled: Bool) {
         let token = gestureToken
         var input = gestureInput
         gestureToken = nil; gestureInput = nil; gestureCarry = nil
-        guard let token, let canvas else { return }
+        guard let token, let canvas else {
+            if pagePlayback == nil && canvas?.browseTransition.active != true { canvas?.pageLayout.preparedPageRange = nil }
+            return
+        }
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
-        intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages,allowShortFlick:input?.wasLimited == true)
+        intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages)
         pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
                                      bounds:intent.gestureBounds(pages:canvas.pages))
         canvas.suspendPointerLight()
@@ -2911,10 +3059,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }
+    private var horizontalMotionActive: Bool {
+        pagePlayback != nil || gestureToken != nil || outerBounce != nil ||
+            canvas?.outerBounceActive == true || canvas?.browseTransition.active == true
+    }
     private var canProjectBadgeChanges: Bool {
         occupied && !presentationAnimating && canvas?.closingFolder != true &&
-            canvas?.contentMotionActive != true && canvas?.browseTransition.active != true &&
-            pagePlayback == nil && intent.drag == nil
+            canvas?.contentMotionActive != true && !horizontalMotionActive && intent.drag == nil
     }
     func configureNotificationBadges(enabled: Bool, badges: [String:String]) {
         let changed = notificationBadgesEnabled != enabled || notificationBadges != badges

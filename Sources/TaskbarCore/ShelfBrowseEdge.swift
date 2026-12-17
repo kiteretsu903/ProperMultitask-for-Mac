@@ -96,7 +96,51 @@ public struct ShelfBrowseEdgeTransition: Sendable {
             travel = (signed+damped)*direction
         }
     }
-    public func finish(velocity:Double,allowShortFlick:Bool = false) -> ShelfBrowseMode? {
-        Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity,allowShortFlick:allowShortFlick)) == direction ? target : nil
+    public func finish(velocity:Double) -> ShelfBrowseMode? {
+        Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity)) == direction ? target : nil
+    }
+}
+
+public struct ShelfOuterEdgeBounce: Equatable, Sendable {
+    public static let maxOffset = 0.045
+    public static let resistance = 0.34
+    public static let maxRawPull = 0.28
+    public let direction: Double
+    private var rawPull: Double?
+    public private(set) var offset = 0.0
+    public var signedOffset: Double { offset*direction }
+
+    public static func damped(_ raw: Double) -> Double {
+        let r = max(0,raw)
+        return (maxOffset*resistance*r)/(maxOffset+resistance*r)
+    }
+    public static func inverseDamped(_ offset: Double) -> Double {
+        let clamped = min(damped(maxRawPull),max(0,offset))
+        return (maxOffset*clamped)/max(1e-9,resistance*(maxOffset-clamped))
+    }
+    public init(direction: Double, initialOffset: Double = 0) {
+        precondition(direction == 1 || direction == -1)
+        self.direction = direction
+        offset = min(Self.damped(Self.maxRawPull),max(0,initialOffset))
+    }
+    @discardableResult public mutating func update(displacement: Double) -> Double {
+        let delta = displacement*direction
+        // Only outward movement in this gesture builds up resistance to reversal.
+        if rawPull == nil, delta <= 0 {
+            let next = offset+delta
+            offset = max(0,next)
+            return min(0,next)*direction
+        }
+        let next = (rawPull ?? Self.inverseDamped(offset))+delta
+        let pull = min(Self.maxRawPull,max(0,next))
+        rawPull = pull
+        offset = Self.damped(pull)
+        return min(0,next)*direction
+    }
+    public func releaseMotion(rawVelocity: Double) -> ShelfPageMotion {
+        let signedVelocity = rawVelocity*direction
+        let slope = signedVelocity >= 0 ? Self.resistance*pow(1-offset/Self.maxOffset,2) : Self.resistance
+        let bounds: ClosedRange<Double> = direction > 0 ? 0...Self.maxOffset : (-Self.maxOffset)...0
+        return ShelfPageMotion(position:signedOffset,velocity:rawVelocity*slope,target:0,bounds:bounds)
     }
 }
