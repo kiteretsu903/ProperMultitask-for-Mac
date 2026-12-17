@@ -561,7 +561,6 @@ private struct ShelfScenePath: Shape {
     var foregroundLayer: CALayer { foregroundPlane.layer! }
     var defocusLayer: CALayer { defocusOverlay.layer! }
     var sceneSelection: String?
-    var sceneSettledPage: Int?
     private var preparing = false
     private var frozen = false
     private var presentationActive = true
@@ -571,11 +570,10 @@ private struct ShelfScenePath: Shape {
     private var preparedRevision = -1
     private var preparedDataRevision = -1
     private var preparedSelection: String?
-    private var preparedSettled = -1
-    private var lastIndices: [Int] = []
+    private var accessiblePage: Int?
+    private var lastIndices: Set<Int> = []
     override var isFlipped: Bool { true }
     var preparedTiles: [ShelfTile] { indexedTiles.keys.sorted().compactMap { indexedTiles[$0] } }
-    var preparedIndices: [Int] { indexedTiles.keys.sorted() }
     init(layout:ShelfPageLayout) {
         self.pageLayout = layout
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
@@ -607,7 +605,48 @@ private struct ShelfScenePath: Shape {
         super.layout(); prepare()
         if let canvas, canvas.content === self { canvas.setOffset(canvas.offset) }
     }
-    func prepare() {
+    // Build the closest missing edge first. Re-evaluate the live grid on
+    // each turn so an interrupted swipe cannot install stale tiles.
+    func warmPageBatch() -> Bool {
+        guard !frozen, presentationActive, let canvas, canvas.content === self,
+              window?.isVisible == true, !canvas.verticalList else { return false }
+        let geometry = pageLayout.geometry
+        let center = Int(canvas.offset.rounded())
+        for step in [1,-1,2,-2] {
+            let page = center+step
+            guard page >= 0, page < geometry.pageCount else { continue }
+            let missing = geometry.indices(on:page).filter { indexedTiles[$0] == nil }
+            guard !missing.isEmpty else { continue }
+            let placements = geometry.grid.placements
+            let ordered = missing.sorted {
+                let a = placements[$0], b = placements[$1]
+                return step > 0 ? a.column < b.column : a.column+a.footprint.columns > b.column+b.footprint.columns
+            }
+            prepare(warming:Array(ordered.prefix(4)))
+            return true
+        }
+        return false
+    }
+    func refreshTileState() {
+        guard let canvas, preparedRevision == pageLayout.revision else { return }
+        let selected = canvas.content === self ? canvas.selected : sceneSelection
+        let accessible = canvas.content === self ? canvas.settledPage : nil
+        if preparedSelection != selected {
+            preparedSelection = selected
+            for tile in indexedTiles.values { tile.chosen = tile.content?.id == selected }
+        }
+        if accessiblePage != accessible {
+            accessiblePage = accessible
+            for (index,tile) in indexedTiles {
+                tile.setPageAccessible(accessible == pageLayout.geometry.page(for:index))
+            }
+        }
+    }
+    private func retire(_ tile:ShelfTile,canvas:ShelfCanvas) {
+        if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
+        else { tile.removeFromSuperview() }
+    }
+    func prepare(warming batch:[Int] = []) {
         guard !preparing, !frozen, let canvas else { return }
         preparing = true; defer { preparing = false }
         if canvas.content === self { values = canvas.items }
@@ -615,18 +654,42 @@ private struct ShelfScenePath: Shape {
         if foregroundPlane.frame != bounds { foregroundPlane.frame = bounds }
         let viewport = enclosingScrollView?.documentVisibleRect ?? bounds
         var indices = Set(pageLayout.indices(in:viewport))
+        if !geometry.verticalList && geometry.width > 0 {
+            let center = Int((viewport.minX/geometry.width).rounded())
+            // Keep complete and partially warmed pages across handoffs. The
+            // animation range pins its path independently of this window.
+            if preparedDataRevision != dataRevision, pageLayout.preparedPageRange == nil {
+                for page in [center-1,center+1] where page >= 0 && page < geometry.pageCount {
+                    indices.formUnion(geometry.indices(on:page))
+                }
+            }
+            indices.formUnion(indexedTiles.keys.filter { $0 < geometry.count && abs(geometry.page(for:$0)-center) <= 2 })
+            indices.formUnion(batch)
+        }
         if let id = canvas.dragLiftID, let source = values.firstIndex(where:{$0.id == id}), indexedTiles[source] != nil { indices.insert(source) }
-        let ordered = indices.sorted()
-        let activeSelection = canvas.content === self ? canvas.selected : sceneSelection
-        let activeSettled = canvas.content === self ? canvas.settledPage : (sceneSettledPage ?? 0)
-        guard preparedRevision != pageLayout.revision || preparedDataRevision != dataRevision ||
-              preparedSelection != activeSelection || preparedSettled != activeSettled || lastIndices != ordered else { return }
-        preparedRevision = pageLayout.revision; preparedDataRevision = dataRevision
-        preparedSelection = activeSelection; preparedSettled = activeSettled; lastIndices = ordered
-        // Identity follows the item across packing/reorder, rather than its
-        // old slot. This also preserves the editing epoch during drag reflow.
-        var previous = Dictionary(uniqueKeysWithValues:indexedTiles.values.compactMap { tile in tile.content.map { ($0.id,tile) } })
-        indexedTiles.removeAll(keepingCapacity:true)
+        let unchanged = preparedRevision == pageLayout.revision && preparedDataRevision == dataRevision
+        let ordered: [Int]
+        var previous: [String:ShelfTile] = [:]
+        var changedPages = Set<Int>()
+        if unchanged {
+            refreshTileState()
+            guard lastIndices != indices else { return }
+            ordered = indices.subtracting(lastIndices).sorted()
+            for index in lastIndices.subtracting(indices) {
+                if let tile = indexedTiles.removeValue(forKey:index) { retire(tile,canvas:canvas) }
+                changedPages.insert(geometry.page(for:index))
+            }
+            for index in ordered { changedPages.insert(geometry.page(for:index)) }
+        } else {
+            // A repack or reorder must preserve item identity and drag state.
+            previous = Dictionary(uniqueKeysWithValues:indexedTiles.values.compactMap { tile in tile.content.map { ($0.id,tile) } })
+            indexedTiles.removeAll(keepingCapacity:true)
+            ordered = indices.sorted()
+            preparedRevision = pageLayout.revision; preparedDataRevision = dataRevision
+            preparedSelection = canvas.content === self ? canvas.selected : sceneSelection
+            accessiblePage = canvas.content === self ? canvas.settledPage : nil
+        }
+        lastIndices = indices
         for index in ordered where values.indices.contains(index) {
             guard let frame = geometry.frame(at:index) else { continue }
             let tile = previous.removeValue(forKey:values[index].id) ?? ShelfTile(frame:frame)
@@ -636,14 +699,11 @@ private struct ShelfScenePath: Shape {
             tile.visual.motion.activityChanged = { [weak self] in self?.refreshMotionActivity() }
             tile.visual.state.faceChanged = { [weak self] in self?.refreshMotionContainerState() }
             if tile.content != values[index] { tile.configure(values[index],canvas:canvas) }
-            tile.chosen = values[index].id == activeSelection
-            tile.setPageAccessible(canvas.content === self && geometry.page(for:index) == activeSettled)
+            tile.chosen = values[index].id == preparedSelection
+            tile.setPageAccessible(accessiblePage == geometry.page(for:index))
             tile.layoutSubtreeIfNeeded()
         }
-        for tile in previous.values {
-            if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
-            else { tile.removeFromSuperview() }
-        }
+        for tile in previous.values { retire(tile,canvas:canvas) }
         let groups = Dictionary(grouping:indices.filter { values.indices.contains($0) }) { geometry.verticalList ? 0 : geometry.page(for:$0) }
         for page in Array(pages.keys) where groups[page] == nil {
             let removed = pages.removeValue(forKey:page)!
@@ -652,6 +712,7 @@ private struct ShelfScenePath: Shape {
             removed.foreground.removeFromSuperview()
         }
         for (index,indices) in groups {
+            if unchanged && !changedPages.contains(index) { continue }
             let page: Page
             if let existing = pages[index] { page = existing }
             else {

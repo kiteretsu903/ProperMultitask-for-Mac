@@ -69,7 +69,7 @@ public struct ShelfIntent: Equatable, Sendable {
         let visible = min(Double(last),max(0,offset))
         return min(Double(max(0,origin-1)),visible)...max(Double(min(last,origin+1)),visible)
     }
-    public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int, visualCarry: Double = 0) {
+    public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int) {
         guard gesture == token else { return }
         let last = max(0,pages-1), origin = min(last,gestureStart)
         let start = min(Double(last),max(0,gestureStartOffset))
@@ -79,7 +79,7 @@ public struct ShelfIntent: Equatable, Sendable {
         let minimumTravel = origin > 0 ? -1.0 : -min(1,start)
         let maximumTravel = origin < last ? 1.0 : min(1,Double(last)-start)
         gestureTravel = min(maximumTravel,max(minimumTravel,gestureTravel+(value-offset)))
-        offset = min(min(Double(last),start+1),max(max(0,start-1),value+visualCarry))
+        offset = min(min(Double(last),start+1),max(max(0,start-1),value))
     }
     public mutating func endGesture(_ token: UInt64, velocity: Double, cancelled: Bool, pages: Int) {
         guard gesture == token else { return }

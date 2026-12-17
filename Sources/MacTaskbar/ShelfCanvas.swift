@@ -88,14 +88,11 @@ final class ShelfPanel: NSPanel {
     func indices(in viewport:CGRect) -> [Int] {
         guard geometry.count > 0, geometry.width > 0 else { return [] }
         if geometry.verticalList { return geometry.listIndices(in:viewport) }
-        let center = max(0,min(geometry.pageCount-1,Int((viewport.minX/geometry.width).rounded())))
-        if let range = preparedPageRange {
-            // A reversal from a fractional playback position can expose a page beyond the target neighborhood.
-            let first = max(0,min(range.lowerBound,Int(floor(viewport.minX/geometry.width))))
-            let last = min(geometry.pageCount-1,max(range.upperBound,Int(ceil(viewport.maxX/geometry.width))-1))
-            return (first...max(first,last)).flatMap { geometry.indices(on:$0) }
-        }
-        return (max(0,center-1)...min(geometry.pageCount-1,center+1)).flatMap { geometry.indices(on:$0) }
+        let first = max(0,Int(floor(viewport.minX/geometry.width)))
+        let last = Int(ceil(viewport.maxX/geometry.width))-1
+        let lower = min(first,preparedPageRange?.lowerBound ?? first)
+        let upper = min(geometry.pageCount-1,max(last,preparedPageRange?.upperBound ?? last))
+        return (lower...max(lower,upper)).flatMap { geometry.indices(on:$0) }
     }
 }
 
@@ -1696,8 +1693,8 @@ final class ShelfTile: NSView {
             folderSurface.isHidden = true
             heading.isHidden = true
             if heading.editing { cancelRename() }
-            if selectionChanged { updateCells() }
-            else { listSelection.update(animated:false) }
+            content.refreshTileState()
+            listSelection.update(animated:selectionChanged)
             empty.isHidden = !items.isEmpty
             empty.text = "No applications in this view"
             letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
@@ -1705,7 +1702,6 @@ final class ShelfTile: NSView {
             laidOutSize = bounds.size; laidOutScope = nil; laidOutSearching = false; laidOutCount = items.count
             updateRootHeaderVisibility(forFolderClose:closingFolder)
             layoutIndicators()
-            updateAccessibility()
             verticalScrolled()
             return
         }
@@ -1822,20 +1818,6 @@ final class ShelfTile: NSView {
         for (index,images) in updates where items.indices.contains(index) { items[index].artwork = images }
         content.applyArtwork(updates)
     }
-    private func updateAccessibility() {
-        for index in content.preparedIndices {
-            guard let tile = content.tile(at:index) else { continue }
-            tile.setPageAccessible(pageLayout.geometry.page(for:index) == settledPage)
-        }
-    }
-    private func updateCells() {
-        defer { listSelection.update() }
-        for index in content.preparedIndices {
-            guard index < items.count, let tile = content.tile(at:index) else { continue }
-            tile.configure(items[index],canvas: self); tile.chosen = items[index].id == selected
-            tile.setPageAccessible(pageLayout.geometry.page(for:index) == settledPage)
-        }
-    }
     static let outerBounceAnimationKey = "shelf-outer-bounce"
     private(set) var outerBounceActive = false
     private var outerBounceEpoch: UInt64 = 0
@@ -1914,7 +1896,7 @@ final class ShelfTile: NSView {
     }
     func updatePages() {
         content.setAccessibilityValue("Page \(settledPage+1) of \(pages)")
-        layoutIndicators(); updateAccessibility()
+        layoutIndicators(); content.refreshTileState()
     }
     func indicatorLayout(for pageCount: Int, target: Int) -> NSRect {
         let shown = min(15,max(1,pageCount))
@@ -1970,7 +1952,6 @@ final class ShelfTile: NSView {
         surface.frame = NSRect(origin:.zero,size:layout.geometry.contentSize)
         let pageCount = layout.geometry.pageCount
         let clampedPage = min(max(0,page),max(0,pageCount-1))
-        surface.sceneSettledPage = clampedPage
         if mode != .list { layout.preparedPageRange = clampedPage...clampedPage }
         let clampedListY = mode == .list ? max(0,min(listScrollY,surface.bounds.height-scrollView.contentView.bounds.height)) : 0
         let origin = mode == .list ? NSPoint(x:0,y:clampedListY) : NSPoint(x:Double(clampedPage)*Double(layout.geometry.width),y:0)
@@ -1995,7 +1976,6 @@ final class ShelfTile: NSView {
         scene.selected = selection
         scene.projection.selection = selection
         scene.content.sceneSelection = selection
-        scene.content.sceneSettledPage = clampedPage
         scene.pageLayout.preparedPageRange = scene.mode == .list ? nil : clampedPage...clampedPage
         let origin = scene.mode == .list ? NSPoint(x:0,y:clampedListY) : NSPoint(x:Double(clampedPage)*Double(scene.pageLayout.geometry.width),y:0)
         scene.scroll.contentView.scroll(to:origin)
@@ -2011,7 +1991,7 @@ final class ShelfTile: NSView {
         let previousPages = pages
         let previousLetters = Set(items.filter { $0.presentation == .letterHeader }.map(\.name))
         scene.content.unfreezePresentation()
-        scene.content.sceneSelection = nil; scene.content.sceneSettledPage = nil
+        scene.content.sceneSelection = nil
         if scene.scroll.superview == nil, let parent = scroll.superview {
             parent.addSubview(scene.scroll,positioned:.above,relativeTo:scroll)
         }
@@ -2031,16 +2011,14 @@ final class ShelfTile: NSView {
             tile.visual.feedback(tile:tile,animated:false)
         }
         listSelection.update()
-        scroll.updateListEdges(); updateAccessibility()
+        scroll.updateListEdges(); content.refreshTileState()
         scene.page = previousPage; scene.pages = previousPages; scene.listScrollY = previousScrollY
         scene.availableLetters = previousLetters
         scene.projection.selection = scene.selected
         scene.scroll.appearance = effectiveAppearance
-        scene.content.sceneSelection = scene.selected; scene.content.sceneSettledPage = previousPage
-        for tile in scene.content.preparedTiles {
-            tile.cancelTransientPress()
-            tile.setPageAccessible(false)
-        }
+        scene.content.sceneSelection = scene.selected
+        scene.content.refreshTileState()
+        for tile in scene.content.preparedTiles { tile.cancelTransientPress() }
         scene.scroll.updateListEdges(vertical:scene.mode == .list,content:scene.content)
     }
     func performBrowseChange(to mode: ShelfBrowseMode, targetPages: Int?, targetPage: Int?, targetLetters: Set<String>?, retiredScene: ShelfBrowseScene?,
@@ -2361,7 +2339,7 @@ final class ShelfTile: NSView {
         if editingApps, hit == nil || hit === scroll || hit === scroll.contentView || hit === content || hit === rootBackdrop || hit === folderSurface { return bounds.contains(local) ? self : nil }
         return hit
     }
-    func select(_ id: String) { selected = id; selectionChanged?(id); updateCells() }
+    func select(_ id: String) { selected = id; selectionChanged?(id); content.refreshTileState(); listSelection.update() }
     func arm(_ id: String) {
         armInput?(id)
         // Direct-launch previews still select their containing tile for keyboard and drag restoration.

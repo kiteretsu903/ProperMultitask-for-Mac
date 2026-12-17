@@ -388,7 +388,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         }
     }
 
-    @MainActor func testOutwardTakeoverCarriesVelocityWhileThereIsRoomBeforeHome() async throws {
+    @MainActor func testOutwardTakeoverTracksOnlyFingerTravelBeforeHome() async throws {
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         try await withPortal(glass:false) { _,canvas,_ in
             canvas.navigate?(1)
@@ -396,17 +396,74 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             let input = Input(), width = Double(canvas.pageLayout.geometry.width)
             input.interval = 0.01
             try input.pull(canvas,direction:-1,steps:1,stepFraction:0.2)
+            let release = canvas.offset
             try input.send(canvas,phase:4)
             XCTAssertEqual(canvas.targetPage,0)
             XCTAssertEqual(canvas.settledPage,1)
             try input.send(canvas,phase:1,dx:5)
-            let takeover = canvas.offset
+            XCTAssertEqual((release-canvas.offset)*width,5,accuracy:0.01)
             try input.send(canvas,phase:2,dx:5)
             XCTAssertGreaterThan(canvas.offset,0)
-            XCTAssertGreaterThan((takeover-canvas.offset)*width,6,"The moving page should carry beyond the five-point input")
+            XCTAssertEqual((release-canvas.offset)*width,10,accuracy:0.01)
             XCTAssertFalse(canvas.outerBounceActive)
             try input.send(canvas,phase:4)
             try await wait("Home did not finish settling") { canvas.settledPage == 0 }
+        }
+    }
+
+    @MainActor func testPageReversalBeforeCommitRetainsWarmTilesAcrossTheNextBoundary() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { _,canvas,_ in
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            let geometry = canvas.pageLayout.geometry
+            let next = geometry.indices(on:2)
+            XCTAssertFalse(next.isEmpty)
+            try await wait("Page two never warmed") { next.allSatisfy { canvas.content.tile(at:$0) != nil } }
+            let tiles = canvas.content.preparedTiles
+            input.interval = 0.01
+            try input.pull(canvas,direction:1,steps:1,stepFraction:0.3)
+            let release = canvas.offset
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.targetPage,1)
+            try input.send(canvas,phase:1,dx:10)
+            XCTAssertEqual((release-canvas.offset)*width,10,accuracy:0.01)
+            try input.send(canvas,phase:2,dx:-0.8*width)
+            XCTAssertGreaterThan(canvas.offset,1)
+            XCTAssertEqual(canvas.content.preparedTiles,tiles)
+            try input.send(canvas,phase:4)
+            try await wait("Chained swipe did not settle") { canvas.settledPage == 2 }
+            canvas.navigate?(canvas.pages-1)
+            try await wait("Final page did not settle") { canvas.settledPage == canvas.pages-1 }
+            XCTAssertNil(canvas.content.tile(at:0))
+        }
+    }
+
+    @MainActor func testReversalFollowsPresentedPageAndKeepsInterruptedRoute() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { _,canvas,_ in
+            let input = Input(), width = Double(canvas.pageLayout.geometry.width)
+            let clip = try XCTUnwrap(canvas.scroll.contentView.layer)
+            canvas.navigate?(1)
+            try await wait("Home never showed an intermediate frame") {
+                let x = clip.presentation()?.bounds.minX ?? 0
+                return x > 0.25*width && x < 0.95*width
+            }
+            let displayed = try XCTUnwrap(clip.presentation()).bounds.minX
+            try input.send(canvas,phase:1,dx:10)
+            XCTAssertEqual(canvas.offset*width,displayed-10,accuracy:5)
+            try input.send(canvas,phase:8)
+            try await wait("Home did not return to page one") { canvas.settledPage == 1 }
+
+            let last = canvas.pages-1
+            canvas.navigate?(last)
+            let index = try XCTUnwrap(canvas.pageLayout.geometry.indices(on:last).first)
+            let distant = try XCTUnwrap(canvas.content.tile(at:index))
+            try input.send(canvas,phase:1,dx:10)
+            XCTAssertTrue(canvas.content.tile(at:index) === distant)
+            try input.send(canvas,phase:8)
+            try await wait("Long navigation did not finish") { canvas.settledPage == last }
+            XCTAssertTrue(canvas.content.tile(at:index) === distant)
+            XCTAssertNil(canvas.content.tile(at:0))
         }
     }
 
@@ -489,10 +546,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try input.send(canvas,phase:2,dx:-0.26*width)
             XCTAssertFalse(canvas.outerBounceActive)
             XCTAssertEqual(canvas.offset,0.2,accuracy:0.005)
-            XCTAssertEqual(canvas.pageLayout.preparedPageRange,0...1)
             try input.send(canvas,phase:2,dx:-0.4*width)
             XCTAssertEqual(canvas.offset,0.6,accuracy:0.005)
-            XCTAssertEqual(canvas.pageLayout.preparedPageRange,0...1)
             try input.send(canvas,phase:4)
             try await wait("Pullback did not reach page one") { canvas.settledPage == 1 }
             XCTAssertNil(canvas.pageLayout.preparedPageRange)
