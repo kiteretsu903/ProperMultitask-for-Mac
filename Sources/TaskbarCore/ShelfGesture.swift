@@ -8,9 +8,17 @@ public struct ShelfGestureInput: Sendable {
     public static let maximumPagesPerSecond = 3.0
     public private(set) var rawPosition = 0.0
     private var samples: [(time: Double,position: Double)] = []
+    private var handoff: (velocity: Double, start: Double, last: Double, room: Double, lead: Double)?
     public init(timestamp: Double) {
         // Keep the start anchor separate from the coalescing slot for the began event.
         samples = [(timestamp,0),(timestamp,0)]
+    }
+    // The first delta has already followed the finger exactly. Only further
+    // movement in the same direction can spend the small remaining lead.
+    public mutating func continuePaging(from motion: ShelfPageMotion, delta: Double, timestamp: Double) {
+        let room = motion.target-motion.position-delta
+        guard delta*motion.velocity > 0, delta*room > 0 else { return }
+        handoff = (motion.velocity,timestamp,timestamp,abs(room),0)
     }
     /// Returns page displacement; pending horizontal movement is applied once on lock.
     public mutating func update(dx: Double, dy: Double, width: Double, timestamp: Double) -> Double {
@@ -26,7 +34,18 @@ public struct ShelfGestureInput: Sendable {
         } else if axis == .horizontal { delta = -dx/width }
         rawPosition += delta
         sample(timestamp)
-        return delta
+        guard let blend = handoff else { return delta }
+        let elapsed = timestamp-blend.start, dt = timestamp-blend.last
+        guard delta*blend.velocity > 0, dt > 0, dt < 0.025, elapsed < 0.045 else {
+            handoff = nil
+            return delta
+        }
+        let excess = max(0,abs(blend.velocity)*dt-abs(delta))
+        let room = blend.room-abs(delta)
+        let extra = min(room,0.012-blend.lead,min(abs(delta)*0.3,excess)*(1-elapsed/0.045))
+        guard extra > 0 else { handoff = nil; return delta }
+        handoff = (blend.velocity,blend.start,timestamp,room-extra,blend.lead+extra)
+        return delta+(delta > 0 ? extra : -extra)
     }
     private mutating func sample(_ timestamp: Double) {
         if let last = samples.last {
@@ -91,11 +110,13 @@ public struct ShelfWheelInput: Sendable {
 
 /// The same release policy is used by internal paging and root mode gestures.
 public enum ShelfSwipeDecision {
+    static let projectionTime = 0.12
+    static let threshold = 0.0972
     public static func step(distance:Double, velocity:Double) -> Int {
         let reversing = distance*velocity < 0 && abs(velocity) >= 0.35
-        let projected = distance+velocity*0.12
+        let projected = distance+velocity*projectionTime
         guard !reversing, abs(distance) >= 0.018,
-              abs(projected) >= 0.0972, projected*distance > 0 else { return 0 }
+              abs(projected) >= threshold, projected*distance > 0 else { return 0 }
         return distance > 0 ? 1 : -1
     }
 }

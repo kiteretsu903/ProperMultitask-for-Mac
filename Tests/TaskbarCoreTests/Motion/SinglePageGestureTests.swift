@@ -2,6 +2,45 @@ import XCTest
 @testable import TaskbarCore
 
 final class SinglePageGestureTests: XCTestCase {
+    func testHandoffFadesOnlyWhileTheFingerKeepsMovingForward() {
+        for sign in [1.0,-1.0] {
+            var input = ShelfGestureInput(timestamp:0)
+            let first = input.update(dx:-10*sign,dy:0,width:1000,timestamp:0)
+            let motion = ShelfPageMotion(position:1,velocity:5*sign,target:1+sign)
+            input.continuePaging(from:motion,delta:first,timestamp:0)
+            XCTAssertEqual(first,0.01*sign)
+            var paused = input
+            XCTAssertEqual(paused.update(dx:0,dy:0,width:1000,timestamp:0.008),0)
+            XCTAssertEqual(paused.update(dx:-10*sign,dy:0,width:1000,timestamp:0.016),first)
+            var reversed = input
+            XCTAssertEqual(reversed.update(dx:10*sign,dy:0,width:1000,timestamp:0.008),-first)
+            XCTAssertEqual(reversed.update(dx:-10*sign,dy:0,width:1000,timestamp:0.016),first)
+            let next = input.update(dx:-10*sign,dy:0,width:1000,timestamp:0.008)
+            XCTAssertGreaterThan(abs(next),abs(first))
+            XCTAssertLessThan(abs(next),2*abs(first))
+            XCTAssertEqual(input.rawPosition,2*first,accuracy:1e-9)
+            XCTAssertEqual(input.releaseVelocity(timestamp:0.016),sign*1.25,accuracy:1e-9)
+            XCTAssertEqual(input.update(dx:-10*sign,dy:0,width:1000,timestamp:0.1),first)
+        }
+    }
+
+    func testChainedPagingTracksTheViewportInsteadOfQueuingDestinations() {
+        func release(_ start: Double, target: Int, travel: Double, velocity: Double) -> Int {
+            var state = ShelfIntent()
+            let token = state.beginGesture(visual:start,fromPage:target)
+            state.updateGesture(token,offset:start+travel,pages:10)
+            state.endGesture(token,velocity:velocity,cancelled:false,pages:10)
+            XCTAssertTrue(state.gestureBounds(pages:10).contains(Double(state.target)))
+            return state.target
+        }
+        XCTAssertEqual(release(0.28,target:1,travel:0.2,velocity:2),1)
+        XCTAssertEqual(release(0.68,target:1,travel:0.2,velocity:2.5),2)
+        XCTAssertEqual(release(0.68,target:1,travel:0.2,velocity:0),1)
+        XCTAssertEqual(release(2.8,target:4,travel:-0.25,velocity:-2),2)
+        XCTAssertEqual(release(2.2,target:1,travel:0.25,velocity:2),3)
+        XCTAssertEqual(release(2.2,target:3,travel:0.01,velocity:0),2)
+    }
+
     func testFirstEventFlickKeepsItsStartAnchorAndDecaysOnPause() {
         var input = ShelfGestureInput(timestamp:0)
         _ = input.update(dx:-40,dy:0,width:1000,timestamp:0)

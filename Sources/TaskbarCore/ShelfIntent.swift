@@ -63,11 +63,9 @@ public struct ShelfIntent: Equatable, Sendable {
         return navigationEpoch
     }
     public func gestureBounds(pages: Int) -> ClosedRange<Double> {
-        let last = max(0,pages-1), origin = min(last,gestureStart)
-        // A chain of swipes can advance its destination ahead of the visible
-        // viewport. Start settling inside the bounds even in that case.
+        let last = max(0,pages-1)
         let visible = min(Double(last),max(0,offset))
-        return min(Double(max(0,origin-1)),visible)...max(Double(min(last,origin+1)),visible)
+        return min(Double(target),floor(visible))...max(Double(target),ceil(visible))
     }
     public mutating func updateGesture(_ token: UInt64, offset value: Double, pages: Int) {
         guard gesture == token else { return }
@@ -87,7 +85,23 @@ public struct ShelfIntent: Equatable, Sendable {
         let destination: Int
         if cancelled { destination = gestureStart }
         else {
-            destination = gestureStart+ShelfSwipeDecision.step(distance:distance,velocity:velocity)
+            let step = ShelfSwipeDecision.step(distance:distance,velocity:velocity)
+            if gestureStartOffset == Double(gestureStart) {
+                destination = gestureStart+step
+            } else {
+                // On interruption, apply the flick threshold relative to the
+                // visible page boundary, not an accumulating queue of targets.
+                let speed = min(ShelfGestureInput.maximumPagesPerSecond,abs(velocity))
+                let projection = speed*ShelfSwipeDecision.projectionTime
+                if step == 0 {
+                    destination = Int((offset+(velocity < 0 ? -projection : projection)).rounded())
+                } else {
+                    let sign = Double(step)
+                    let lead = velocity*sign > 0 ? projection : 0
+                    let boundary = ceil(sign*offset+lead-ShelfSwipeDecision.threshold)
+                    destination = step*Int(min(ceil(sign*gestureStartOffset)+1,boundary))
+                }
+            }
         }
         navigate(to: destination,pages: pages,visual: offset)
     }

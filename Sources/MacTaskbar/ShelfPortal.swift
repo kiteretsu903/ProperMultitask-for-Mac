@@ -2105,6 +2105,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         return scene
     }
     private var pageWarmScheduled = false
+    private var warmBatchSize = 4
+    private var warmDirection = 1
     private func schedulePageWarming() {
         guard !pageWarmScheduled else { return }
         pageWarmScheduled = true
@@ -2113,8 +2115,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.pageWarmScheduled = false
             guard self.intent.lifecycle == .running, self.intent.wantsVisible, self.intent.drag == nil,
                   !self.presentationAnimating, let canvas = self.canvas,
-                  !canvas.browseTransition.active, !canvas.closingFolder,
-                  canvas.content.warmPageBatch() else { return }
+                  !canvas.browseTransition.active, !canvas.closingFolder else { return }
+            let tracking = self.gestureToken != nil
+            let budget = tracking ? 0.004 : 0.006
+            let count = tracking ? min(3,self.warmBatchSize) : self.warmBatchSize
+            let started = CACurrentMediaTime()
+            guard canvas.content.warmPageBatch(direction:self.warmDirection,tracking:tracking,count:count) else { return }
+            let cost = CACurrentMediaTime()-started
+            if cost > budget { self.warmBatchSize = max(1,count-1) }
+            else if cost < budget*0.75 { self.warmBatchSize = min(6,count+1) }
             self.schedulePageWarming()
         }
     }
@@ -2270,6 +2279,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.flushDeferredPresentation()
             if let canvas = self.canvas { NSAccessibility.post(element:canvas.content,notification:.valueChanged) }
         }
+        warmDirection = to > from ? 1 : -1
         schedulePageWarming()
         if intent.target <= 0 || intent.target >= max(1,canvas.pages)-1 { scheduleAdjacentBrowseWarming() }
     }
@@ -2335,7 +2345,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // The edge belongs to the fresh gesture's initial target state.
             // Neither arriving at an edge nor reversing later transfers ownership.
             let eligible = isRootBrowseEdgeEligible(canvas) && !canvas.browseTransition.previewing
-            let origin = eligible ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
+            let visible = pagePlayback?.current.position ?? intent.offset
+            let onFinalApproach = abs(visible-Double(intent.target)) <= 1
+            let origin = eligible && onFinalApproach ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
             browseGestureOwner = ShelfBrowseGestureOwner(origin:origin)
             gestureInput = ShelfGestureInput(timestamp:event.timestamp)
         }
@@ -2412,7 +2424,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     pagePlayback = nil; pageMotion = nil
                     // A long jump may still settle near its distant destination.
                     // Preserve its existing route until this gesture chooses a new one.
-                    intent.offset = playback.cancel(retainingPath:true).position
+                    let motion = playback.cancel(retainingPath:true)
+                    intent.offset = motion.position
+                    gestureInput?.continuePaging(from:motion,delta:pageDelta,timestamp:event.timestamp)
                 }
                 let origin = gestureToken == nil ? intent.target : intent.gestureStart
                 if !ending, outerBounce == nil, allowBounce,
@@ -2439,8 +2453,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     gestureToken = intent.beginGesture(visual:intent.offset,fromPage:intent.target)
                 }
                 if let token = gestureToken {
+                    let previous = intent.offset
+                    warmDirection = pageDelta > 0 ? 1 : -1
                     intent.updateGesture(token,offset:intent.offset+pageDelta,pages:canvas.pages)
                     if canvas.offset != intent.offset { canvas.setOffset(intent.offset) }
+                    if previous.rounded() != intent.offset.rounded() { schedulePageWarming() }
                 }
             }
         }

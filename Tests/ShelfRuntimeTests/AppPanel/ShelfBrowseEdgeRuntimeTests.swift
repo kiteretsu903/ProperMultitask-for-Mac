@@ -407,7 +407,10 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertEqual((release-canvas.offset)*width,10,accuracy:0.01)
             XCTAssertFalse(canvas.outerBounceActive)
             try input.send(canvas,phase:4)
-            try await wait("Home did not finish settling") { canvas.settledPage == 0 }
+            XCTAssertEqual(canvas.targetPage,1)
+            try await wait("Stopping the swipe did not snap to the near page") {
+                canvas.settledPage == 1 && canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key) == nil
+            }
         }
     }
 
@@ -464,6 +467,16 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await wait("Long navigation did not finish") { canvas.settledPage == last }
             XCTAssertTrue(canvas.content.tile(at:index) === distant)
             XCTAssertNil(canvas.content.tile(at:0))
+
+            canvas.navigate?(0)
+            try await wait("Home did not return to the first page") { canvas.settledPage == 0 }
+            canvas.navigate?(last)
+            canvas.beforePointerHit?()
+            try input.pull(canvas,direction:1)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.custom)
+            XCTAssertEqual(canvas.targetPage,1)
+            XCTAssertFalse(canvas.browseTransition.active)
         }
     }
 

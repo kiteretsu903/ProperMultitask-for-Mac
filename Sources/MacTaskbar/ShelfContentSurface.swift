@@ -607,12 +607,14 @@ private struct ShelfScenePath: Shape {
     }
     // Build the closest missing edge first. Re-evaluate the live grid on
     // each turn so an interrupted swipe cannot install stale tiles.
-    func warmPageBatch() -> Bool {
+    func warmPageBatch(direction:Int,tracking:Bool,count:Int) -> Bool {
         guard !frozen, presentationActive, let canvas, canvas.content === self,
               window?.isVisible == true, !canvas.verticalList else { return false }
         let geometry = pageLayout.geometry
         let center = Int(canvas.offset.rounded())
-        for step in [1,-1,2,-2] {
+        // Keep the second page ahead warm for the next swipe, but defer
+        // speculative work behind the finger until direct input stops.
+        for step in tracking ? [direction,2*direction] : [direction,-direction,2*direction,-2*direction] {
             let page = center+step
             guard page >= 0, page < geometry.pageCount else { continue }
             let missing = geometry.indices(on:page).filter { indexedTiles[$0] == nil }
@@ -622,7 +624,7 @@ private struct ShelfScenePath: Shape {
                 let a = placements[$0], b = placements[$1]
                 return step > 0 ? a.column < b.column : a.column+a.footprint.columns > b.column+b.footprint.columns
             }
-            prepare(warming:Array(ordered.prefix(4)))
+            prepare(warming:Array(ordered.prefix(count)))
             return true
         }
         return false

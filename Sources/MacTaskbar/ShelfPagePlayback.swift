@@ -49,11 +49,15 @@ import TaskbarCore
         layer.add(animation,forKey:Self.key)
         CATransaction.commit()
     }
-    private var current: ShelfPageMotion {
+    var current: ShelfPageMotion {
         guard !finished else { return states.last! }
         // The animation key can already be visible on a presentation layer
         // whose bounds still belong to the frame before the gesture.
-        guard playbackStart.committed else { return states[0] }
+        guard playbackStart.committed else {
+            var initial = states[0]
+            initial.velocity = 0
+            return initial
+        }
         var result = timeline.motion(at:CACurrentMediaTime()-started)
         if let layer = clip.layer?.presentation() {
             result.position = min(timeline.maximumOffset,max(0,Double(layer.bounds.minX/layout.geometry.width)))
