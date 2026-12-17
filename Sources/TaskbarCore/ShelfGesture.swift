@@ -5,7 +5,7 @@ public struct ShelfGestureInput: Sendable {
     public enum Axis: Sendable { case pending, horizontal, vertical }
     public private(set) var axis: Axis = .pending
     private var travelX = 0.0, travelY = 0.0, pendingX = 0.0
-    public static let maximumPagesPerSecond = 4.0
+    public static let maximumPagesPerSecond = 3.0
     public private(set) var rawPosition = 0.0
     private var samples: [(time: Double,position: Double)] = []
     public init(timestamp: Double) {

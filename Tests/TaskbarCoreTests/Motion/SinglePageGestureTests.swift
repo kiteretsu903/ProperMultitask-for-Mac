@@ -18,9 +18,9 @@ final class SinglePageGestureTests: XCTestCase {
         XCTAssertEqual(input.update(dx:-198,dy:0,width:1000,timestamp:0.01),0.2)
         XCTAssertEqual(input.update(dx:-100,dy:0,width:1000,timestamp:0.01),0.1)
         XCTAssertEqual(input.rawPosition,0.3,accuracy:1e-9)
-        XCTAssertEqual(input.releaseVelocity(timestamp:0.02),4)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.02),ShelfGestureInput.maximumPagesPerSecond)
         _ = input.update(dx:1,dy:0,width:1000,timestamp:0.03)
-        XCTAssertEqual(input.releaseVelocity(timestamp:0.03),4)
+        XCTAssertEqual(input.releaseVelocity(timestamp:0.03),ShelfGestureInput.maximumPagesPerSecond)
         _ = input.update(dx:29,dy:0,width:1000,timestamp:0.04)
         XCTAssertEqual(input.releaseVelocity(timestamp:0.04),-1,accuracy:1e-9)
         XCTAssertEqual(input.releaseVelocity(timestamp:0.13),0)
@@ -53,7 +53,8 @@ final class SinglePageGestureTests: XCTestCase {
 
     func testSinglePageSpringSettlesMonotonically() {
         let timeline = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:1),maximumOffset:1)
-        XCTAssertLessThan(timeline.duration,0.40)
+        XCTAssertLessThan(timeline.motion(at:0.05).position,1.0/3)
+        XCTAssertLessThan(timeline.duration,0.50)
         let positions = timeline.states.map(\.position)
         XCTAssertTrue(zip(positions,positions.dropFirst()).allSatisfy { $0 <= $1 })
         XCTAssertEqual(positions.last,1)
