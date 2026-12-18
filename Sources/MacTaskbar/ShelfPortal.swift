@@ -822,7 +822,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if direction == .inward, !session.reduced {
             session.playback.trackInward(rawAmount:pose.rawAmount ?? pose.amount,origin:min(1,max(session.playback.hiddenPose,session.origin)),
                                          limit:session.overpullLimit,
-                                         initializeHidden:initializeHidden,opacityOrigin:session.opacityOrigin)
+                                         opacityOrigin:session.opacityOrigin)
         } else {
             let lower = session.playback.hiddenPose
             let target = direction == .outward ? lower+(session.origin-lower)*(1-amount) : session.origin+(1-session.origin)*amount
@@ -867,12 +867,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             return true
         }
         if session.freshHiddenOpening && !session.hasPresented && !session.reduced {
+            session.playback.beginFreshInwardDisplay()
             session.startHiddenDisplayClock = true
         }
         let pace = sample.releasePaceVelocity ?? sample.velocity
         let paceVelocity = session.direction == .inward ? pace : -pace
         session.playback.settle(to:target,velocity:sample.velocity,paceVelocity:paceVelocity,
-                                reduced:session.reduced,releaseMotion:sample.releaseMotion)
+                                releaseMotion:sample.releaseMotion)
         recordEvent("gestureRelease",details:["token":sample.token,"q":session.progress,"v":session.playback.velocity,
                       "requested":session.playback.requestedPose,"alpha":session.playback.visibility,
                       "raw":sample.rawAmount ?? sample.amount,"rawVelocity":sample.rawVelocity ?? 0,"pace":pace,

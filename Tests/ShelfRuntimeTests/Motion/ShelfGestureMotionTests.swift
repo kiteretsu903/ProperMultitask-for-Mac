@@ -4,6 +4,39 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfGestureMotionTests: XCTestCase {
+    func testAbandonedPinchAcceleratesUntilScaleAndOpacityFinishTogether() {
+        for reversing in [false,true] {
+            var playback = ShelfGesturePlayback(visibility:0,progress:0)
+            playback.trackInward(rawAmount:0.3,origin:0,limit:0.1)
+            playback.beginFreshInwardDisplay()
+            let step = 1.0/120
+            for _ in 0..<14 { _ = playback.advance(seconds:step) }
+            if reversing {
+                playback.trackInward(rawAmount:0.15,origin:0,limit:0.1)
+                _ = playback.advance(seconds:step)
+                XCTAssertLessThan(playback.velocity,0)
+            }
+            let incoming = playback.velocity
+            playback.settle(to:0,velocity:0,paceVelocity:0,releaseMotion:nil)
+            if reversing { XCTAssertEqual(playback.velocity,incoming,accuracy:1e-8) }
+            let start = playback.progress, alpha = playback.visibility
+            var previous = 0.0, frames = 0
+            for _ in 0..<120 {
+                let before = playback.progress
+                if playback.advance(seconds:step) { break }
+                let travel = before-playback.progress
+                XCTAssertGreaterThan(travel,previous)
+                XCTAssertEqual(playback.visibility/alpha,
+                               (playback.progress-playback.hiddenPose)/(start-playback.hiddenPose),accuracy:1e-8)
+                previous = travel
+                frames += 1
+            }
+            XCTAssertGreaterThan(frames,2)
+            XCTAssertEqual(playback.visibility,0)
+            XCTAssertEqual(playback.progress,playback.hiddenPose)
+        }
+    }
+
     @MainActor func testRealPortalReversalReleaseCancelAndExternalInterruption() async throws {
         _=NSApplication.shared
         let screen=try XCTUnwrap(NSScreen.main)
@@ -30,7 +63,11 @@ final class ShelfGestureMotionTests: XCTestCase {
             XCTAssertFalse(panel.isVisible); XCTAssertFalse(portal.intent.wantsVisible)
             XCTAssertFalse(host.isTrackingGesture); XCTAssertFalse(portal.presentationAnimating)
             pose(2,.inward,0.48); panel=try XCTUnwrap(portal.panel)
-            pose(2,.inward,0.48,.ended,velocity:2.4); try await Task.sleep(for:.milliseconds(420))
+            pose(2,.inward,0.48,.ended,velocity:2.4)
+            let deadline = CACurrentMediaTime()+1.5
+            while host.isTrackingGesture && CACurrentMediaTime() < deadline {
+                try await Task.sleep(for:.milliseconds(10))
+            }
             XCTAssertTrue(portal.intent.wantsVisible); XCTAssertTrue(panel.isVisible)
             XCTAssertFalse(host.isTrackingGesture); XCTAssertNil(host.glassDeparture)
             XCTAssertEqual(panel.alphaValue,1)

@@ -134,47 +134,79 @@ struct ShelfGesturePlayback {
     private var requestedVisibility: Double
     private var inwardLimit: Double?
     private var maximumProgress: Double
-    private var motion: ShelfGestureSettle?
-    private var opacityMotion: ShelfGestureSettle?
+
+    private enum Phase {
+        case tracking(OpacityProjection?)
+        case opening(ShelfGestureRelease, Fade)
+        case cancelling(Cancellation)
+        case outward(ShelfGestureSettle, Fade)
+        case reduced(ShelfGestureSettle)
+    }
+
+    private enum Fade {
+        case paced
+        case projected(OpacityProjection)
+        case timed(ShelfGestureSettle)
+    }
+
+    private var phase = Phase.tracking(nil)
     private var elapsed = 0.0
-    private(set) var releaseTarget: Double?
-    private(set) var releasePath = "tracking"
+    var releaseTarget: Double? {
+        switch phase {
+        case .tracking: return nil
+        case .opening: return 1
+        case .cancelling: return 0
+        case .outward(let motion, _): return motion.target == 1 ? 1 : 0
+        case .reduced(let fade): return fade.target
+        }
+    }
+    var releasePath: String {
+        switch phase {
+        case .tracking: return "tracking"
+        case .opening(let release, _): return release.isElastic ? "elastic" : "openingMomentum"
+        case .cancelling: return "cancelling"
+        case .outward: return "monotonic"
+        case .reduced: return "reduced"
+        }
+    }
     private(set) var velocityBounds = 0
     private(set) var monotonicVelocityResets = 0
-    private var reducedRelease = false
-    private var freshOpening = false
     private var independentFreshOpacity = false
-    private var physicalRelease: ShelfGestureRelease?
-    private var pendingCrossingSpeed: Double?
     private var minimumProgress = 0.0
     static let freshStartProgress = ShelfGestureOverpull.minimumProgress
     private let couplesOpacity: Bool
-    private let playbackRate: Double
-    private var clockRate: Double { reducedRelease || !couplesOpacity ? 1 : playbackRate }
+    private let clockRate: Double
     private let opacityOriginProgress: Double
     private let opacityOrigin: Double
-    private var trackingOpacity: OpacityProjection?
-    private var releaseOpacity: OpacityProjection?
-    private var cancelledOpeningFade: CancelledOpeningFade?
 
-    private struct CancelledOpeningFade {
+    /// Share one accelerating fraction so neither channel lingers after the other.
+    private struct Cancellation {
+        let from: Double
         let opacity: Double
-        let duration: TimeInterval
+        let distance: Double
+        let duration: Double
+        let entry: Double
 
-        init(opacity: Double, geometryDuration: TimeInterval) {
+        init(from: Double, opacity: Double, lower: Double, velocity: Double) {
+            self.from = from
             self.opacity = opacity
-            // Quadratic ease-in peaks at2*opacity/duration. Preserve the
-            // existing fade speed ceiling without retiming the geometry.
-            duration = max(geometryDuration,2*opacity/ShelfGesturePlayback.maximumTrackingRate)
+            distance = from-lower
+            let travel = distance/max(1,from)
+            let natural = 0.10+0.18*travel
+            let speed = distance > 0 ? max(0,-velocity)/distance : 0
+            // Peak fractional speed is 2/duration minus the incoming speed.
+            // Reserve 20% of travel for acceleration even on a fast reversal.
+            let atLimit = max(travel/maximumReleaseRate,opacity/maximumTrackingRate)
+            let minimum = max(2*atLimit/(1+speed*atLimit),1.2*atLimit)
+            duration = max(minimum,speed > 0 ? min(natural,0.8/speed) : natural)
+            entry = min(0.8,speed*duration)
         }
-        func value(at time: TimeInterval) -> Double {
-            guard duration > 0, time < duration else { return 0 }
-            let t = max(0,time/duration)
-            return opacity*(1-t*t)
-        }
-        func speed(at time: TimeInterval) -> Double {
-            guard duration > 0, time < duration else { return 0 }
-            return -2*opacity*max(0,time)/(duration*duration)
+
+        func pose(at time: Double) -> (progress: Double, opacity: Double, velocity: Double) {
+            let t = time/duration
+            let fraction = t*(entry+(1-entry)*t)
+            return (from-distance*fraction,opacity*(1-fraction),
+                    -distance*(entry+2*(1-entry)*t)/duration)
         }
     }
 
@@ -204,14 +236,17 @@ struct ShelfGesturePlayback {
 
     var hasPendingInwardStretch: Bool { inwardLimit != nil && requestedProgress > 1.0001 }
     var requestedPose: Double { requestedProgress }
-    var releaseCrossingSpeed: Double { (physicalRelease?.crossingSpeed ?? pendingCrossingSpeed ?? 0)*clockRate }
+    var releaseCrossingSpeed: Double {
+        guard case .opening(let release, _) = phase else { return 0 }
+        return release.crossingSpeed*clockRate
+    }
     var hiddenPose: Double { minimumProgress }
 
     init(visibility: Double, progress: Double, velocity: Double = 0,
          couplesOpacity: Bool = true,
          animationSpeed: Double = ShelfGestureTiming.animationSpeed) {
         precondition(animationSpeed.isFinite && animationSpeed > 0)
-        playbackRate = animationSpeed
+        clockRate = couplesOpacity ? animationSpeed : 1
         self.visibility = visibility
         self.progress = progress
         self.velocity = velocity
@@ -223,35 +258,32 @@ struct ShelfGesturePlayback {
     }
 
     mutating func trackInward(rawAmount: Double, origin: Double, limit: Double,
-                              initializeHidden: Bool = false, opacityOrigin: Double? = nil) {
+                              opacityOrigin: Double? = nil) {
         let target = ShelfGestureOverpull.progress(rawAmount:rawAmount,origin:origin,limit:limit)
-        if initializeHidden, inwardLimit == nil {
-            freshOpening = true
-        }
         inwardLimit = limit; maximumProgress = 1+limit/0.08; requestedProgress = target
         let alphaOrigin = opacityOrigin ?? min(1,max(0,origin))
         requestedVisibility = alphaOrigin+(1-alphaOrigin)*min(1,max(0,rawAmount/ShelfGestureOverpull.fullTravel))
         // At identity with a partial fade there is no reveal distance from
         // which to derive opacity. Keep the timed channel for that flat case.
-        trackingOpacity = couplesOpacity && !independentFreshOpacity
-            ? OpacityProjection(from:opacityOriginProgress,opacity:self.opacityOrigin,target:1,targetOpacity:1) : nil
+        phase = .tracking(couplesOpacity && !independentFreshOpacity
+            ? OpacityProjection(from:opacityOriginProgress,opacity:self.opacityOrigin,target:1,targetOpacity:1) : nil)
     }
 
     /// Start the fresh visible reveal at 85%, retaining its real input target.
     /// The hidden initialization carries zero displayed momentum.
     mutating func beginFreshInwardDisplay() {
-        guard freshOpening, !independentFreshOpacity, visibility == 0 else { return }
+        guard !independentFreshOpacity, case .tracking = phase else { return }
         minimumProgress = Self.freshStartProgress
         progress = minimumProgress; velocity = 0; opacityVelocity = 0
         independentFreshOpacity = true
-        trackingOpacity = nil; releaseOpacity = nil
+        phase = .tracking(nil)
     }
 
     /// Evaluate the hidden part of a still-active gesture once, using only the
     /// targets that had actually arrived at each point in the interval.
     mutating func advanceToFirstDisplay(_ history: ShelfPinchTrackingHistory, through end: TimeInterval,
                                         limit: Double) -> (seconds: TimeInterval, startProgress: Double)? {
-        guard freshOpening, !independentFreshOpacity, releaseTarget == nil,
+        guard !independentFreshOpacity, releaseTarget == nil,
               end > history.confirmedAt else { return nil }
         // Match the admission window and avoid unbounded work after a stall.
         let start = max(history.confirmedAt,end-0.4)
@@ -287,8 +319,8 @@ struct ShelfGesturePlayback {
         requestedProgress = visibility
         maximumProgress = max(maximumProgress,requestedProgress)
         requestedVisibility = min(1,max(0,alpha ?? visibility))
-        trackingOpacity = couplesOpacity
-            ? OpacityProjection(from:opacityOriginProgress,opacity:opacityOrigin,target:minimumProgress,targetOpacity:0) : nil
+        phase = .tracking(couplesOpacity
+            ? OpacityProjection(from:opacityOriginProgress,opacity:opacityOrigin,target:minimumProgress,targetOpacity:0) : nil)
     }
 
     static func fastFraction(for speed: Double) -> Double {
@@ -300,109 +332,102 @@ struct ShelfGesturePlayback {
     }
 
     mutating func settle(to target: Double, velocity inputVelocity: Double,
-                         paceVelocity: Double? = nil, reduced: Bool,
-                         releaseMotion: ShelfPinchReleaseMotion? = nil) {
-        let previousRate = clockRate
-        releaseTarget = target; elapsed = 0; reducedRelease = reduced
-        // Opacity velocity is canonical; preserve its physical derivative if
-        // an explicit accessibility release changes the time domain.
-        opacityVelocity *= previousRate/clockRate
-        let pace = paceVelocity ?? inputVelocity
-        let geometryTarget = target == 0 ? minimumProgress : target
-        opacityMotion = ShelfGestureSettle(from:visibility,target:target,velocity:opacityVelocity,
-                                          paceVelocity:pace,reduced:reduced)
-        motion = nil; physicalRelease = nil; pendingCrossingSpeed = nil; cancelledOpeningFade = nil
-        releaseOpacity = !reduced && couplesOpacity && !independentFreshOpacity
-            ? OpacityProjection(from:progress,opacity:visibility,target:geometryTarget,targetOpacity:target) : nil
-        if reduced {
-            progress = 1; velocity = 0; releasePath = "reduced"
+                         paceVelocity: Double, releaseMotion: ShelfPinchReleaseMotion?) {
+        elapsed = 0
+        func timedFade() -> ShelfGestureSettle {
+            .init(from:visibility,target:target,velocity:opacityVelocity,
+                  paceVelocity:paceVelocity,reduced:!couplesOpacity)
+        }
+        if !couplesOpacity {
+            progress = 1; velocity = 0
+            phase = .reduced(timedFade())
             return
         }
-        if target == 1, let limit = inwardLimit {
+        let destination = target == 0 ? minimumProgress : target
+        func fade() -> Fade {
+            if independentFreshOpacity { return .paced }
+            if let projection = OpacityProjection(from:progress,opacity:visibility,target:destination,targetOpacity:target) {
+                return .projected(projection)
+            }
+            return .timed(timedFade())
+        }
+        if let limit = inwardLimit {
+            if target == 0 {
+                let cancel = Cancellation(from:progress,opacity:visibility,lower:minimumProgress,velocity:velocity/clockRate)
+                phase = .cancelling(cancel)
+                velocity = cancel.pose(at:0).velocity*clockRate
+                return
+            }
             let state = releaseMotion ?? .init(velocity:inputVelocity,confidence:1,braking:1)
             let crossing = min(state.crossingSpeed,
                                ShelfGestureRelease.crossingLimit(excursion:requestedProgress-1))
-            requestedVisibility = 1
-            releasePath = progress > 1 ? "elastic" : "openingMomentum"
-            if freshOpening, !independentFreshOpacity, visibility == 0 {
-                // First-display geometry still gets its one-frame budget.
-                // Build the release from that actual85% pose, not hidden q=0.
-                pendingCrossingSpeed = crossing
-            } else {
-                physicalRelease = .init(position:progress,velocity:velocity/clockRate,crossingSpeed:crossing,
-                                        limit:limit,lower:minimumProgress)
-                if let release = physicalRelease, release.velocityWasBounded {
-                    velocity = release.velocity*clockRate; velocityBounds += 1
-                }
+            let release = ShelfGestureRelease(position:progress,velocity:velocity/clockRate,crossingSpeed:crossing,
+                                              limit:limit,lower:minimumProgress)
+            if release.velocityWasBounded {
+                velocity = release.velocity*clockRate; velocityBounds += 1
             }
-            return
+            phase = .opening(release,fade())
+        } else {
+            let motion = ShelfGestureSettle(from:progress,target:destination,velocity:velocity/clockRate,
+                                            paceVelocity:paceVelocity,reduced:false,distanceScale:target == 0 ? max(1,progress) : 1)
+            if !motion.preservesEntryVelocity(velocity/clockRate) { monotonicVelocityResets += 1 }
+            velocity = motion.speed(at:0)*clockRate
+            phase = .outward(motion,fade())
         }
-        let candidate = ShelfGestureSettle(from:progress,target:geometryTarget,velocity:velocity/clockRate,
-                                          paceVelocity:pace,reduced:false,distanceScale:target == 0 ? max(1,progress) : 1)
-        motion = candidate; releasePath = "monotonic"
-        if target == 0, independentFreshOpacity, inwardLimit != nil, couplesOpacity {
-            cancelledOpeningFade = .init(opacity:visibility,geometryDuration:candidate.duration)
-        }
-        if !candidate.preservesEntryVelocity(velocity/clockRate) { monotonicVelocityResets += 1 }
-        velocity = candidate.speed(at:0)*clockRate
-        requestedVisibility = target
     }
 
-    /// Returns true only after both channels are at exact native rest.
     mutating func advance(seconds: TimeInterval, firstGeometryStep: TimeInterval? = nil) -> Bool {
         guard seconds.isFinite, seconds > 0 else { return false }
-        // Clamp a real callback interval before scaling. Clamping again after
-        // the conversion would lose the playback gain at30Hz or after a long frame.
         let realStep = min(seconds,1.0/30)
         let step = realStep*clockRate
         let geometryStep = min(realStep,firstGeometryStep ?? realStep)*clockRate
-        if let target = releaseTarget {
-            elapsed += step
-            var geometryDone = reducedRelease
-            if let crossing = pendingCrossingSpeed {
-                beginFreshInwardDisplay()
-                physicalRelease = .init(position:progress,velocity:velocity/clockRate,crossingSpeed:crossing,
-                                        limit:inwardLimit ?? 0.1,lower:minimumProgress)
-                pendingCrossingSpeed = nil
-            }
-            if var release = physicalRelease {
-                geometryDone = release.advance(seconds:geometryStep)
-                progress = release.position; velocity = release.velocity*clockRate
-                physicalRelease = release
-                if progress > 1 { releasePath = "elastic" }
-            } else {
-                if let motion, !reducedRelease {
-                    progress = motion.visibility(at:elapsed); velocity = motion.speed(at:elapsed)*clockRate
-                    geometryDone = elapsed >= motion.duration
-                }
-            }
-            let pacedFade = !reducedRelease && independentFreshOpacity && cancelledOpeningFade == nil
-            if let fade = cancelledOpeningFade {
-                visibility = fade.value(at:elapsed)
-                opacityVelocity = fade.speed(at:elapsed)
-            } else if pacedFade { followOpacity(target:target,motionSeconds:step,paced:true) }
-            else if let projection = releaseOpacity {
-                projectOpacity(projection,opening:target == 1)
-            } else if let opacityMotion {
-                visibility = opacityMotion.visibility(at:elapsed)
-                opacityVelocity = opacityMotion.speed(at:elapsed)
-            }
-            let opacityDone = cancelledOpeningFade.map { elapsed >= $0.duration }
-                ?? (pacedFade ? visibility == target && opacityVelocity == 0
-                : releaseOpacity != nil ? visibility == target
-                : elapsed >= (opacityMotion?.duration ?? 0))
-            if geometryDone && opacityDone {
-                progress = reducedRelease ? 1 : target == 0 ? minimumProgress : target; velocity = 0
-                visibility = target; opacityVelocity = 0
-                return true
-            }
+        elapsed += step
+        let target: Double
+        switch phase {
+        case .tracking(let projection):
+            advanceTracking(motionSeconds:geometryStep)
+            if independentFreshOpacity { followOpacity(target:requestedVisibility,motionSeconds:step,paced:true) }
+            else if let projection { projectOpacity(projection,opening:false) }
+            else { followOpacity(target:requestedVisibility,motionSeconds:step) }
             return false
+        case .cancelling(let cancel):
+            target = 0
+            if elapsed < cancel.duration {
+                (progress,visibility,velocity) = cancel.pose(at:elapsed)
+                velocity *= clockRate
+                return false
+            }
+        case .opening(var release, let fade):
+            target = 1
+            let done = release.advance(seconds:geometryStep)
+            progress = release.position; velocity = release.velocity*clockRate
+            phase = .opening(release,fade)
+            guard advanceFade(fade,target:target,step:step), done else { return false }
+        case .outward(let motion, let fade):
+            target = motion.target == 1 ? 1 : 0
+            progress = motion.visibility(at:elapsed); velocity = motion.speed(at:elapsed)*clockRate
+            guard advanceFade(fade,target:target,step:step), elapsed >= motion.duration else { return false }
+        case .reduced(let fade):
+            target = fade.target
+            guard advanceFade(.timed(fade),target:target,step:step) else { return false }
         }
-        advanceTracking(motionSeconds:geometryStep)
-        if independentFreshOpacity { followOpacity(target:requestedVisibility,motionSeconds:step,paced:true) }
-        else if let projection = trackingOpacity { projectOpacity(projection,opening:false) }
-        else { followOpacity(target:requestedVisibility,motionSeconds:step) }
-        return false
+        progress = !couplesOpacity || target == 1 ? 1 : minimumProgress
+        visibility = target; velocity = 0; opacityVelocity = 0
+        return true
+    }
+
+    private mutating func advanceFade(_ fade: Fade, target: Double, step: Double) -> Bool {
+        switch fade {
+        case .paced:
+            followOpacity(target:target,motionSeconds:step,paced:true)
+            return visibility == target && opacityVelocity == 0
+        case .projected(let projection):
+            projectOpacity(projection,opening:target == 1)
+            return visibility == target
+        case .timed(let motion):
+            visibility = motion.visibility(at:elapsed)
+            return elapsed >= motion.duration
+        }
     }
 
     private mutating func advanceTracking(motionSeconds: Double) {
