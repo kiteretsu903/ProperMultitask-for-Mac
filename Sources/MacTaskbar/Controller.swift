@@ -124,6 +124,7 @@ import TaskbarCore
     #endif
     var tokens: [NSObjectProtocol] = []
     var runningAppsObserver: NSKeyValueObservation?
+    private var runningBundleIDs = Set<String>()
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
@@ -352,10 +353,19 @@ import TaskbarCore
         tokens.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.activeSpaceDidChange() }
         })
+        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         runningAppsObserver = NSWorkspace.shared.observe(\.runningApplications, options: []) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.inventoryStopped else { return }
                 self.windowGesture.refreshEngineStateIfChanged()
+                // Menu-bar apps can change a pin without a window or a launch notification.
+                let current = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+                let previous = self.runningBundleIDs
+                self.runningBundleIDs = current
+                if self.settings.pinnedTaskbarApps.contains(where: { current.contains($0) != previous.contains($0) }) {
+                    self.desktopPanelCache.contents.removeAll()
+                    self.render()
+                }
             }
         }
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
@@ -1698,8 +1708,9 @@ import TaskbarCore
                 configureReorderCallbacks(for: b)
                 b.selected = false
                 b.windowInactive = false
-                let appName = pinnedTitle(for: bundleID)
-                b.setAccessibilityLabel(appName)
+                let (appName, running) = pinnedAppStatus(for: bundleID)
+                b.showsRunningIndicator = running
+                b.setAccessibilityLabel(running ? "\(appName), running" : appName)
                 b.setAccessibilityIdentifier(key)
                 b.toolTip = appName
                 b.clicked = { [weak self,weak b] in
@@ -1758,6 +1769,7 @@ import TaskbarCore
             b.compactContent = iconOnly
             b.roundedSquare = iconOnly && b.count <= 1 && (b.notificationBadge?.isEmpty ?? true)
             b.pinnedBundleID = isPinned ? window.bundleID : nil
+            b.showsRunningIndicator = isPinned && iconOnly
             b.reorderItem = item
             b.targetTokens = members.map(\.token)
             b.groupsReorderPreview = isPinned || settings.groupItemsByApp
@@ -1766,7 +1778,7 @@ import TaskbarCore
             b.windowInactive = inactiveForFeedback(members)
             let accessibilityLabel = members.count > 1 ? "\(window.appName), \(members.count) windows" :
                 (b.text.isEmpty ? window.appName : "\(window.appName): \(b.text)")
-            b.setAccessibilityLabel(accessibilityLabel)
+            b.setAccessibilityLabel(b.showsRunningIndicator && members.count == 1 ? "\(accessibilityLabel), running" : accessibilityLabel)
             b.setAccessibilityIdentifier(key)
             b.toolTip = members.count > 1 ? "\(members.count) \(window.appName) windows" : (b.text.isEmpty ? window.appName : b.text)
             b.clicked = { [weak self,weak b] in
@@ -2441,14 +2453,14 @@ import TaskbarCore
         if let prepared { pinnedIcons[bundleID] = prepared }
         return prepared
     }
-    private func pinnedTitle(for bundleID: String) -> String {
-        if let window = windows.first(where: { $0.bundleID == bundleID }) { return window.appName }
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
-           let name = running.localizedName, !name.isEmpty { return name }
+    private func pinnedAppStatus(for bundleID: String) -> (name: String, running: Bool) {
+        if let window = windows.first(where: { $0.bundleID == bundleID }) { return (window.appName,true) }
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        if let name = app?.localizedName, !name.isEmpty { return (name,true) }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
+            return ((FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension,app != nil)
         }
-        return bundleID
+        return (bundleID,app != nil)
     }
     func isValidPersistentBundleID(_ id: String) -> Bool {
         !id.isEmpty && !id.hasPrefix("path:") && !id.hasPrefix("pid:")
@@ -2550,7 +2562,7 @@ import TaskbarCore
         for item in pinnedItems {
             if item.windows.isEmpty {
                 let bundleID = item.app
-                menu.command(pinnedTitle(for: bundleID)) { [weak self] in
+                menu.command(pinnedAppStatus(for: bundleID).name) { [weak self] in
                     guard let self else { return }
                     if let active = self.windows.first(where: { $0.bundleID == bundleID }) {
                         self.activate(active)

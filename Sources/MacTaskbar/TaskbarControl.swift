@@ -106,6 +106,7 @@ struct TaskbarControlPresentation: Equatable {
     let selected: Bool
     let launcher: Bool
     let inactive: Bool
+    let showsRunningIndicator: Bool
     let pressed: Bool
     let hovered: Bool
     var selectionVisible: Bool { selected && !launcher && !inactive && style.selectionStrength > 0 }
@@ -182,6 +183,7 @@ struct TaskbarControlShape: Shape {
 
 @MainActor private struct TaskbarControlContent: View {
     let value: TaskbarControlPresentation
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         let geometry = value.geometry
@@ -229,6 +231,14 @@ struct TaskbarControlShape: Shape {
                 .position(x: geometry.notificationBadge.midX, y: geometry.notificationBadge.midY)
             }
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
+            .overlay(alignment:.bottom) {
+                if value.showsRunningIndicator {
+                    Capsule().fill(Color(.sRGB, white: colorScheme == .dark ? 170.0/255 : 89.0/255))
+                        .frame(width:geometry.size.width * 0.38,height:2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .allowedDynamicRange(.standard).environment(\.controlActiveState,.active)
     }
 }
@@ -507,6 +517,7 @@ struct TaskbarControlShape: Shape {
             notificationBadge:button.notificationBadge,
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
+            showsRunningIndicator:button.showsRunningIndicator,
             pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !PointerLight.enabled(button.style)))
         state.update(value,animatedWidth:animatedWidth)
     }

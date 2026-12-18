@@ -34,6 +34,7 @@ final class TaskButton: NSView, NSDraggingSource {
     var roundedSquare = false
     var isLaunchpadGrid = false
     var pinnedBundleID: String? = nil
+    var showsRunningIndicator = false
     private struct PointerPress {
         let origin: NSPoint
         let reorderItem: LayoutItem?

@@ -125,6 +125,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertEqual(pinnedButtons.filter { $0.pinnedBundleID == "test.pinned.running" }.count, 2)
             let remoteStub = try XCTUnwrap(pinnedButtons.first { $0.pinnedBundleID == "test.pinned.remote" })
             XCTAssertEqual(remoteStub.count, 1)
+            XCTAssertTrue(try XCTUnwrap(remoteStub.controlPresentation).showsRunningIndicator)
             XCTAssertEqual(remoteStub.targetTokens, ["102:1.0:3"])
             XCTAssertEqual(unpinnedButtons.count, 1)
 
@@ -139,6 +140,21 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertEqual(panel.reorderOrigins()["__pinned-divider"], panel.pinnedDivider.frame)
             XCTAssertEqual(panel.layoutPositions()["__pinned-divider"]?.target, panel.pinnedDivider.frame)
         }
+
+        let remote = try XCTUnwrap(panel.buttons.first { $0.pinnedBundleID == "test.pinned.remote" })
+        let runningGeometry = try XCTUnwrap(remote.controlPresentation).geometry
+        controller.settings.taskbarAppDisplayOverrides = ["test.pinned.running": .iconOnly]
+        controller.windows.removeAll { $0.bundleID == "test.pinned.remote" }
+        controller.settings.pinnedTaskbarApps.append("com.apple.finder")
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        let windowless = try XCTUnwrap(panel.buttons.first { $0.pinnedBundleID == "com.apple.finder" })
+        XCTAssertEqual(try XCTUnwrap(windowless.controlPresentation).showsRunningIndicator,
+                       !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty)
+        let closed = try XCTUnwrap(panel.buttons.first { $0.pinnedBundleID == "test.pinned.remote" })
+        XCTAssertFalse(try XCTUnwrap(closed.controlPresentation).showsRunningIndicator)
+        XCTAssertEqual(closed.controlPresentation?.geometry, runningGeometry)
+        let local = try XCTUnwrap(panel.buttons.first { $0.pinnedBundleID == "test.pinned.running" })
+        XCTAssertTrue(try XCTUnwrap(local.controlPresentation).showsRunningIndicator)
 
         // Removing all unpinned windows hides the divider and removes it from tracked layout frames.
         controller.windows.removeAll { $0.bundleID == "test.unpinned" }
