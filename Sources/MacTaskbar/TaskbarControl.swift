@@ -182,6 +182,50 @@ private struct TaskbarPlateShape: Shape {
     }
 }
 
+@MainActor private final class IconIndicator {
+    static let widthFraction: CGFloat = 0.38
+    static let height: CGFloat = 2
+    private static let samples = NSMapTable<NSImage,IconIndicator>.weakToStrongObjects()
+    let side: CGFloat
+    let light: Bool?
+
+    static func lightBar(on icon: NSImage, side: CGFloat) -> Bool? {
+        if let cached = samples.object(forKey:icon), cached.side == side { return cached.light }
+        let sample = IconIndicator(icon:icon,side:side)
+        samples.setObject(sample,forKey:icon)
+        return sample.light
+    }
+
+    private init(icon: NSImage, side: CGFloat) {
+        self.side = side
+        light = Self.sample(icon,side:side)
+    }
+
+    // Read only the footprint of the bar. Transparent artwork uses the taskbar appearance.
+    private static func sample(_ icon: NSImage, side: CGFloat) -> Bool? {
+        guard side > 0, !icon.isTemplate,
+              let image = icon.cgImage(forProposedRect:nil,context:nil,hints:nil) else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let strip = CGRect(x:w*(1-widthFraction)/2,y:h*(1-height/side),width:w*widthFraction,height:h*height/side)
+        guard let patch = image.cropping(to:strip.integral),
+              let context = CGContext(data:nil,width:patch.width,height:patch.height,bitsPerComponent:8,bytesPerRow:0,
+                  space:CGColorSpace(name:CGColorSpace.sRGB)!,
+                  bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
+        context.draw(patch,in:CGRect(x:0,y:0,width:patch.width,height:patch.height))
+        let bytes = context.data!.assumingMemoryBound(to:UInt8.self)
+        var luma = 0, alpha = 0
+        for y in 0..<patch.height {
+            let row = bytes.advanced(by:y*context.bytesPerRow)
+            for i in stride(from:0,to:patch.width*4,by:4) {
+                luma += 2126*Int(row[i]) + 7152*Int(row[i+1]) + 722*Int(row[i+2])
+                alpha += Int(row[i+3])
+            }
+        }
+        guard alpha >= 128*patch.width*patch.height else { return nil }
+        return luma < 5000*alpha
+    }
+}
+
 @MainActor private struct TaskbarControlContent: View {
     let value: TaskbarControlPresentation
     @Environment(\.colorScheme) private var colorScheme
@@ -250,8 +294,12 @@ private struct TaskbarPlateShape: Shape {
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .overlay(alignment:.bottom) {
                 if value.showsRunningIndicator {
-                    Capsule().fill(Color(.sRGB, white: colorScheme == .dark ? 238.0/255 : 34.0/255))
-                        .frame(width:geometry.size.width * 0.38,height:2)
+                    let side = geometry.edgeIcon ? geometry.icon.width : geometry.size.width
+                    let sampled = geometry.edgeIcon ? value.icon.flatMap { IconIndicator.lightBar(on:$0,side:side) } : nil
+                    let light = sampled ?? (colorScheme == .dark)
+                    Capsule().fill(Color(.sRGB, white:light ? 238.0/255 : 34.0/255,opacity:geometry.edgeIcon ? 0.75 : 1))
+                        .frame(width:side * IconIndicator.widthFraction,height:IconIndicator.height)
+                        .offset(x:geometry.edgeIcon ? geometry.icon.midX-geometry.size.width/2 : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -500,6 +548,7 @@ private struct TaskbarPlateShape: Shape {
         super.init(frame:frame); clipsToBounds = false; setAccessibilityElement(false)
         state.activate = onActivate
         for host in [optics as NSView,foreground] { host.clipsToBounds = false }
+        optics.wantsLayer = true
         optics.sizingOptions = []; foreground.sizingOptions = []
         light.autoresizingMask = [.width,.height]
         addSubview(optics); addSubview(light); addSubview(foreground); addSubview(shortcutBadgeOverlay)
@@ -521,6 +570,18 @@ private struct TaskbarPlateShape: Shape {
         let originChanged = outlineOrigin != button.frame.origin
         let geometryChanged = outlineGeometry != geometry
         if geometryChanged {
+            // Fade only the material and its shadow. Leave room outside the plate for the glass rim.
+            if geometry.edgeIcon && !geometry.isStandaloneIcon {
+                let fade = CAGradientLayer()
+                fade.frame = bounds.insetBy(dx:-bounds.height,dy:-bounds.height)
+                let start = geometry.icon.midX-fade.frame.minX
+                fade.startPoint = CGPoint(x:start/fade.frame.width,y:0.5)
+                fade.endPoint = CGPoint(x:(start+3)/fade.frame.width,y:0.5)
+                fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
+                optics.layer?.mask = fade
+            } else {
+                optics.layer?.mask = nil
+            }
             light.isHidden = geometry.isStandaloneIcon
             outlineGeometry = geometry
             outline = TaskbarPlateShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath

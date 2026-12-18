@@ -227,6 +227,33 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
+    @MainActor func testEdgeIndicatorContrastsWithBottomOfIconWhenButtonIsReused() throws {
+        let button = TaskButton()
+        button.reorderItem = LayoutItem(app:"test.app",windows:[])
+        button.showsRunningIndicator = true
+        button.frame = NSRect(x:0,y:0,width:32,height:32)
+        var style = TaskbarStyle()
+        style.edgeToEdgeAppIcons = true
+        for darkBottom in [true,false] {
+            let art = NSImage(size:NSSize(width:128,height:128),flipped:false) { rect in
+                (darkBottom ? NSColor.white : .black).setFill()
+                rect.fill()
+                (darkBottom ? NSColor.black : .white).setFill()
+                NSRect(x:0,y:0,width:128,height:8).fill()
+                return true
+            }
+            button.icon = TaskbarIconCache.prepare(art)
+            button.applyStyle(style)
+            let value = try XCTUnwrap(button.controlPresentation)
+            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            let mark = try XCTUnwrap(pixels.colorAt(x:32,y:62)?.usingColorSpace(.sRGB))
+            let base = try XCTUnwrap(pixels.colorAt(x:10,y:62)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(abs(mark.redComponent-base.redComponent),0.4)
+            XCTAssertLessThan(abs(mark.redComponent-base.redComponent),0.9)
+        }
+    }
+
     @MainActor func testNotificationBadgeAppearsOnlyOnLeftmostWindowPerApp() throws {
         _ = NSApplication.shared
         guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
