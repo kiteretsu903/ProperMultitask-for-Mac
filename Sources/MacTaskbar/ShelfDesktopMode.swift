@@ -113,7 +113,7 @@ final class ShelfDesktopProbe: @unchecked Sendable {
 
     private func evaluate(displayID: CGDirectDisplayID) -> Result {
         guard let connection, let transform,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else {
             return .unavailable
         }
         let conn = connection()
@@ -122,14 +122,28 @@ final class ShelfDesktopProbe: @unchecked Sendable {
         var displacedCount = 0
 
         for window in windows {
+            let owner = window[kCGWindowOwnerName as String] as? String
+            let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue
+            let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0
+            let boundsValue = window[kCGWindowBounds as String] as? [String: Any]
+            let rect = boundsValue.flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
+            if Self.isShowDesktopOverlay(
+                owner: owner,
+                name: window[kCGWindowName as String] as? String,
+                layer: layer,
+                alpha: alpha,
+                rect: rect,
+                displayBounds: displayBounds
+            ) {
+                return .displaced
+            }
+
             guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   pid != ownPID,
-                  (window[kCGWindowOwnerName as String] as? String) != "Dock",
-                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0.1,
+                  owner != "Dock",
+                  layer == 0,
+                  alpha > 0.1,
                   let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let boundsValue = window[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: boundsValue as CFDictionary),
                   rect.width > 80, rect.height > 60 else { continue }
 
             var pose = CGAffineTransform.identity
@@ -157,6 +171,23 @@ final class ShelfDesktopProbe: @unchecked Sendable {
             return .displaced
         }
         return .normal(windowCount: normalCount)
+    }
+
+    static func isShowDesktopOverlay(
+        owner: String?,
+        name: String?,
+        layer: Int?,
+        alpha: Double,
+        rect: CGRect,
+        displayBounds: CGRect
+    ) -> Bool {
+        guard owner == "WindowManager", alpha > 0.1, rect.intersects(displayBounds) else { return false }
+        if let name, !name.isEmpty {
+            return name == "ShowDesktopOverlay"
+        }
+        return layer == 18
+            && abs(rect.width - displayBounds.width) < 2
+            && abs(rect.height - displayBounds.height) < 2
     }
 
     static func classify(normalCount: Int, displacedCount: Int, axMode: ShelfDesktopMode) -> ShelfDesktopMode {
@@ -354,6 +385,15 @@ private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
                     }
                 }
                 return true
+            }
+            if observed != .normal, currentAX != .showDesktop, currentAX != .missionControl {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        let ax = self.stateLock.withLock { self.axMode }
+                        self.setMode(ShelfDesktopProbe.classify(normalCount: count, displacedCount: 0, axMode: ax))
+                    }
+                }
             }
             return currentAX != .showDesktop && currentAX != .missionControl
         case .unavailable:

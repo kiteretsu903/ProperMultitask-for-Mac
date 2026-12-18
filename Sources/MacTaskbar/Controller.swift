@@ -169,7 +169,7 @@ import TaskbarCore
         appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.barStyle.metrics.barHeight
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
-        shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
+        shelf.onSettings = { [weak self] in self?.showSettings(page: .general) }
         shelf.openerContextMenu = { [weak self] in self?.appsContextMenu() }
         shelf.onManageCategories = { [weak self] group in
             guard let self else { return }
@@ -2671,7 +2671,7 @@ import TaskbarCore
         }
         menu.divider()
         appendTaskbarControls(to: &menu)
-        menu.command("App Panel Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .launchpad) }
+        menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .general) }
         menu.divider()
         menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
         return menu

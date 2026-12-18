@@ -273,7 +273,7 @@ struct ShelfCategoryManagerData {
             rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
-            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)",
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
         ]
@@ -1080,46 +1080,54 @@ struct ShelfCategoryManagerData {
                 }
                 .disabled(!settings.shelfGestureEnabled)
                 .accessibilityIdentifier("shelf-gesture-display")
-                note(model.controller.globalGesture.status)
+
+                if settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention {
+                    appPanelPinchWarningBanner
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    sectionTitle("App Panel Pinch")
+                    if settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .help(model.controller.globalGesture.status)
+                    }
+                }
+            }
+
+            WindowGestureExclusionsSection(model: model)
+        }
+    }
+
+    private var appPanelPinchWarningBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.system(size: 16))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.controller.globalGesture.status)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("shelf-gesture-status")
 
-                if settings.shelfGestureEnabled, !model.accessibilityGranted {
+                if !model.accessibilityGranted {
                     Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
                         .accessibilityIdentifier("shelf-gesture-permission")
-                }
-                if model.controller.canRetryOpeningGesture {
+                } else if (!model.controller.globalGesture.registered || model.controller.globalGesture.deviceCount == 0),
+                          model.controller.canRetryOpeningGesture {
                     Button(model.controller.globalGesture.registered ? "Reconnect Gesture" : "Retry Gesture") {
                         model.controller.retryOpeningGesture()
                         model.refresh()
                     }
                     .accessibilityIdentifier("shelf-gesture-retry")
                 }
-            } header: {
-                sectionTitle("App Panel Pinch")
             }
-
-            Section {
-                let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
-                let swipeSummary = occupiedFingers.isEmpty
-                    ? "No 3/4-finger system swipes"
-                    : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                note(swipeSummary)
-                HStack(spacing: 8) {
-                    Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
-                        .accessibilityIdentifier("gestures-system-settings")
-                    Button("Check System Gestures") {
-                        model.controller.windowGesture.refreshSystemSettings()
-                        model.controller.refreshSetupAlerts()
-                        model.refresh()
-                    }
-                    .accessibilityIdentifier("gestures-check-system")
-                }
-            } header: {
-                sectionTitle("System Trackpad")
-            }
-
-            WindowGestureExclusionsSection(model: model)
+            Spacer(minLength: 0)
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var stickies: some View {

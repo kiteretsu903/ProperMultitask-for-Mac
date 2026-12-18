@@ -93,6 +93,26 @@ final class ShelfGlobalGestureTests: XCTestCase {
         XCTAssertEqual(ShelfDesktopProbe.classifyUnavailable(axMode: .unknown, previousMode: .showDesktop), .showDesktop)
         XCTAssertEqual(ShelfDesktopProbe.classifyUnavailable(axMode: .normal, previousMode: .showDesktop), .showDesktop)
         XCTAssertEqual(ShelfDesktopProbe.classifyUnavailable(axMode: .normal, previousMode: .normal), .normal)
+
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 932)
+        XCTAssertTrue(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: "ShowDesktopOverlay", layer: 18, alpha: 1.0, rect: display, displayBounds: display
+        ))
+        XCTAssertFalse(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: "Wallpaper", layer: -2147483624, alpha: 1.0, rect: display, displayBounds: display
+        ))
+        XCTAssertFalse(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: "ShowDesktopOverlay", layer: 18, alpha: 0.05, rect: display, displayBounds: display
+        ))
+        XCTAssertFalse(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: "ShowDesktopOverlay", layer: 18, alpha: 1.0, rect: CGRect(x: 1500, y: 0, width: 1440, height: 932), displayBounds: display
+        ))
+        XCTAssertTrue(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: nil, layer: 18, alpha: 1.0, rect: display, displayBounds: display
+        ))
+        XCTAssertFalse(ShelfDesktopProbe.isShowDesktopOverlay(
+            owner: "WindowManager", name: nil, layer: 18, alpha: 1.0, rect: CGRect(x: 0, y: 0, width: 400, height: 300), displayBounds: display
+        ))
     }
 
     func testShowDesktopBlocksRawPinchUntilContactsLift() {
