@@ -303,6 +303,27 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
+    @MainActor func testNotificationKeepsRunningMarkUnderPinnedIcon() throws {
+        let button = TaskButton()
+        button.reorderItem = LayoutItem(app:"test.app",windows:[])
+        button.showsRunningIndicator = true
+        func mark(width: CGFloat, badge: String?) throws -> [Int] {
+            button.frame = NSRect(x:0,y:0,width:width,height:32)
+            button.notificationBadge = badge
+            button.applyStyle(TaskbarStyle())
+            let value = try XCTUnwrap(button.controlPresentation)
+            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            return (0..<pixels.pixelsWide).filter { x in
+                guard let color = pixels.colorAt(x:x,y:pixels.pixelsHigh-2)?.usingColorSpace(.sRGB) else { return false }
+                return color.alphaComponent > 0.9 && color.redComponent > 0.8
+            }
+        }
+        let plain = try mark(width:32,badge:nil)
+        XCTAssertFalse(plain.isEmpty)
+        XCTAssertEqual(try mark(width:80,badge:"12"),plain)
+    }
+
     @MainActor func testEdgeIndicatorFollowsTaskbarAppearanceOnTheSameIcon() throws {
         let button = TaskButton()
         button.reorderItem = LayoutItem(app:"test.app",windows:[])

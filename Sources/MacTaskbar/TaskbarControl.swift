@@ -272,17 +272,18 @@ private struct TaskbarPlateShape: Shape {
             }
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .overlay(alignment:.bottom) {
+                let offsetX = geometry.icon.midX - geometry.size.width/2
                 if value.showsRunningIndicator && geometry.isVista {
                     Capsule().fill(LinearGradient(colors:[Color(white:0.92),Color(red:0.40,green:0.78,blue:1)],startPoint:.top,endPoint:.bottom))
                         .frame(width:geometry.size.height*0.36,height:1.5)
+                        .offset(x:offsetX)
                         .shadow(color:Color.cyan.opacity(0.5),radius:2)
                         .shadow(color:.black.opacity(0.55),radius:0.5,y:0.5)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 } else if value.showsRunningIndicator {
-                    let side = geometry.edgeIcon ? geometry.icon.width : geometry.size.width
                     Capsule().fill(Color(.sRGB, white:colorScheme == .dark ? 238.0/255 : 34.0/255,opacity:geometry.edgeIcon ? 0.75 : 1))
-                        .frame(width:side * 0.38,height:2)
-                        .offset(x:geometry.edgeIcon ? geometry.icon.midX-geometry.size.width/2 : 0)
+                        .frame(width:geometry.size.height * 0.38,height:2)
+                        .offset(x:offsetX)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
