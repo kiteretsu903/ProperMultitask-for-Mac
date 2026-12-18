@@ -1638,7 +1638,7 @@ import TaskbarCore
         panel.shelfButton.text = showsAppsLabel ? "Apps" : ""
         panel.shelfButton.roundedSquare = !showsAppsLabel
         panel.shelfButton.frame = NSRect(x:metrics.leadingInset,y:style.isVista ? 0 : buttonY,
-                                         width:shelfWidth,height:style.isVista ? style.panelHeight : buttonHeight)
+                                         width:shelfWidth,height:style.launcherHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
         let shelfSpace = shelfWidth+gap
         let stickiesEnabled = settings.stickiesEnabled

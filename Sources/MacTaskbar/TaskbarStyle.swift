@@ -43,9 +43,11 @@ struct TaskbarStyle: Equatable {
     var vistaMark: VistaMark?
     var vistaImage: NSImage?
     var isVista: Bool { vistaMark != nil }
-    var panelHeight: CGFloat { metrics.barHeight + (isVista ? 5*size.scale : 0) }
+    var launcherHeight: CGFloat { isVista ? metrics.barHeight + 5*size.scale : metrics.controlHeight }
+    // Extra transparent headroom is for light only, outside both the hit target and reserved work area.
+    var panelHeight: CGFloat { isVista ? launcherHeight + 11*size.scale : metrics.barHeight }
     // The orb projects above the glass and crops at the physical bottom edge.
-    var orbDiameter: CGFloat { panelHeight * 42/34 }
+    var orbDiameter: CGFloat { launcherHeight * 42/34 }
     @MainActor func launcherWidth(showLabel: Bool) -> CGFloat {
         if isVista { return 68*size.scale }
         return showLabel ? TaskButton.titleWidth("Apps",fontScale:size.textCompensation)*size.scale : metrics.controlHeight
@@ -84,9 +86,9 @@ extension Settings {
     var barStyle: TaskbarStyle {
         guard vistaAero else { return style }
         let size = barSize, mark = vistaMark
-        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:3*size.scale,
+        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:2*size.scale,
                             renderingMode:SurfaceRenderingMode.liquidGlass.resolved,followsSystemAppearance:false,
-                            pointerLight:false,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
+                            pointerLight:pointerLight,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
     }
     var barAlignment: TaskbarAlignment { vistaAero ? .left : alignment }
     var layout: TaskbarLayout {

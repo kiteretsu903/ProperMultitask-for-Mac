@@ -81,7 +81,7 @@ struct TaskbarControlGeometry: Equatable {
         let titleWidth = showsTitle ? (launcher ? min(available,ceil(Self.textSize(text,font:.systemFont(ofSize:titleFont,weight:.medium)).width)+4*scale) : available) : 0
         let iconX = showsTitle && launcher ? (size.width-canvasSide-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset)
         // Title and badge spacing reserve the full canvas. Center its opaque face separately.
-        let body = style.isVista ? h*16/26 : canvasSide * (824 / 1024)
+        let body = style.isVista ? h*16.8/26 : canvasSide * (824 / 1024)
         let padding = !appIcon ? (h-canvasSide)/2 : (edgeIcon ? 0 : ((h-body)/2 * displayScale).rounded()/displayScale)
         let side = h - 2*padding
         icon = CGRect(x:iconX+(canvasSide-side)/2,y:padding,width:side,height:side)
@@ -206,8 +206,8 @@ private struct TaskbarPlateShape: Shape {
             if value.isOrb, let mark = value.style.vistaMark {
                 let diameter = value.style.orbDiameter
                 VistaOrb(choice:mark,custom:value.style.vistaImage)
-                    .brightness(value.pressed || value.selected ? -0.15 : (value.hovered ? 0.1 : 0))
-                    .shadow(color:value.hovered ? Color.cyan : .black.opacity(0.48),radius:value.hovered ? 5 : 1)
+                    .brightness(value.pressed ? -0.12 : 0)
+                    .shadow(color:.black.opacity(0.36),radius:1)
                     .scaleEffect(diameter/42)
                     .position(x:geometry.size.width/2,y:diameter/2)
             } else if let icon = value.icon {
@@ -238,8 +238,8 @@ private struct TaskbarPlateShape: Shape {
             }
             if geometry.title.width > 0 {
                 Text(value.text).font(.system(size:geometry.titleFont,weight:geometry.isVista ? .regular : .medium))
-                    .shadow(color:geometry.isVista ? .black.opacity(0.8) : .clear,radius:1,y:0.5)
-                    .foregroundStyle(value.inactive ? Color.secondary : .primary)
+                    .shadow(color:geometry.isVista ? .black.opacity(0.6) : .clear,radius:0.65,y:0.5)
+                    .foregroundStyle(value.inactive ? (geometry.isVista ? Color.white.opacity(0.75) : .secondary) : .primary)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
                     .position(x:geometry.title.midX,y:geometry.title.midY)
@@ -266,7 +266,13 @@ private struct TaskbarPlateShape: Shape {
             }
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .overlay(alignment:.bottom) {
-                if value.showsRunningIndicator {
+                if value.showsRunningIndicator && geometry.isVista {
+                    Capsule().fill(LinearGradient(colors:[Color(white:1),Color.cyan],startPoint:.top,endPoint:.bottom))
+                        .frame(width:geometry.size.height*0.36,height:1.5)
+                        .shadow(color:Color.cyan.opacity(0.85),radius:2)
+                        .shadow(color:.black.opacity(0.55),radius:0.5,y:0.5)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                } else if value.showsRunningIndicator {
                     let side = geometry.edgeIcon ? geometry.icon.width : geometry.size.width
                     Capsule().fill(Color(.sRGB, white:colorScheme == .dark ? 238.0/255 : 34.0/255,opacity:geometry.edgeIcon ? 0.75 : 1))
                         .frame(width:side * 0.38,height:2)
@@ -504,6 +510,7 @@ private struct TaskbarPlateShape: Shape {
     private let state = TaskbarControlState()
     private let optics: NSHostingView<TaskbarControlOptics>
     let light = PointerLightView()
+    private(set) var vistaLight: VistaLightView?
     private let foreground: NSHostingView<TaskbarControlForeground>
     private let shortcutBadgeOverlay = TaskbarShortcutBadgeOverlay(frame: .zero)
     private var outlineOrigin: CGPoint?
@@ -571,7 +578,19 @@ private struct TaskbarPlateShape: Shape {
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
             showsRunningIndicator:button.showsRunningIndicator,
-            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (geometry.isStandaloneIcon || !PointerLight.enabled(button.style))))
+            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (button.style.isVista || geometry.isStandaloneIcon || !PointerLight.enabled(button.style))))
+        if value.style.isVista {
+            if vistaLight == nil {
+                light.clear(animated:false)
+                let glow = VistaLightView(orb:value.isOrb)
+                addSubview(glow,positioned:value.isOrb ? .above : .below,relativeTo:foreground)
+                vistaLight = glow
+            }
+            vistaLight?.configure(value,moved:geometryChanged || originChanged,fileDrag:button.fileDragActive)
+        } else if let vistaLight {
+            vistaLight.removeFromSuperview()
+            self.vistaLight = nil
+        }
         state.update(value,animatedWidth:animatedWidth)
     }
 
@@ -606,8 +625,9 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         ZStack(alignment:.topLeading) {
             if let marker = state.marker {
-                Capsule().fill(Color.accentColor).frame(width:3,height:max(0,state.size.height-12))
-                    .position(x:marker,y:state.size.height/2)
+                let height = state.style.metrics.barHeight
+                Capsule().fill(Color.accentColor).frame(width:3,height:max(0,height-12))
+                    .position(x:marker,y:state.size.height-height/2)
             }
         }.frame(width:state.size.width,height:state.size.height)
     }

@@ -91,17 +91,19 @@ struct VistaOrb: View {
     var body: some View {
         ZStack {
             Circle().fill(vertical(Color(0xc7ebff), Color(0x275382), Color(0x051128), Color(0x478ec3)))
-                .overlay(Circle().strokeBorder(.black.opacity(0.85), lineWidth: 0.9))
+                .overlay(Circle().strokeBorder(.black.opacity(0.62), lineWidth: 0.72))
             Circle().fill(
                 RadialGradient(
-                    colors: [Color(0xa2f4ff), Color(0x2088cb), Color(0x15427a), Color(0x06162e)],
+                    colors: [Color(0xc9fcff), Color(0x128dda), Color(0x093970), Color(0x040f25)],
                     center: UnitPoint(x: 0.48, y: 1.04), startRadius: 0, endRadius: 36)
             ).padding(2)
             Circle().strokeBorder(.white.opacity(0.37), lineWidth: 0.65).padding(2)
             VistaGlyph(choice: choice, custom: custom).offset(y: -1.1)
-            Ellipse().fill(vertical(.white.opacity(0.75), .white.opacity(0.21), .white.opacity(0.02)))
-                .frame(width: 34, height: 20).rotationEffect(.degrees(-12)).offset(x: -1, y: -9)
-            Ellipse().fill(vertical(.white.opacity(0.85), .clear)).frame(width: 17, height: 3.3).offset(
+            Circle().strokeBorder(vertical(.black.opacity(0.4), .clear, Color(0x8ce8ff).opacity(0.44)), lineWidth: 2.4)
+                .padding(2).blur(radius: 1.2)
+            Ellipse().fill(vertical(.white.opacity(0.74), .white.opacity(0.23), .white.opacity(0.015)))
+                .frame(width: 33, height: 19).rotationEffect(.degrees(-15)).offset(x: -1, y: -9).blur(radius: 0.45)
+            Ellipse().fill(vertical(.white.opacity(0.85), .clear)).frame(width: 15, height: 3.3).blur(radius: 0.6).offset(
                 y: -17)
             Circle().strokeBorder(
                 vertical(.white.opacity(0.55), .clear, .cyan.opacity(0.5)), lineWidth: 1
@@ -115,13 +117,14 @@ struct VistaBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private let reflection = LinearGradient(
         stops: [
-            .init(color: .white.opacity(0.31), location: 0),
-            .init(color: .white.opacity(0.24), location: 0.09),
-            .init(color: .white.opacity(0.148), location: 0.40),
-            .init(color: .white.opacity(0.135), location: 0.472),
-            .init(color: .black.opacity(0.04), location: 0.49),
-            .init(color: .black.opacity(0.13), location: 0.90),
-            .init(color: .black.opacity(0.065), location: 1),
+            .init(color: .white.opacity(0.34), location: 0),
+            .init(color: .white.opacity(0.21), location: 0.10),
+            .init(color: .white.opacity(0.12), location: 0.39),
+            .init(color: .white.opacity(0.105), location: 0.46),
+            .init(color: .white.opacity(0.06), location: 0.475),
+            .init(color: .black.opacity(0.055), location: 0.495),
+            .init(color: .black.opacity(0.19), location: 0.83),
+            .init(color: Color(0x143459).opacity(0.10), location: 1),
         ], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
@@ -130,16 +133,17 @@ struct VistaBackdrop: View {
                 Color(0x303d43)
             } else {
                 if #available(macOS 26, *) {
-                    Color.clear.glassEffect(.clear, in: Rectangle())
+                    // Crop away the refracting rim without rasterizing the live backdrop.
+                    Color.clear.glassEffect(.clear, in: Rectangle()).padding(-16).clipped()
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color.black.opacity(0.56)
+                Color(0x030a13).opacity(0.65)
             }
             Rectangle().fill(reflection)
             VStack(spacing: 0) {
                 Color.black.opacity(0.73).frame(height: 0.5)
-                Color.white.opacity(0.4).frame(height: 0.5)
+                Color.white.opacity(0.52).frame(height: 0.5)
                 Spacer(minLength: 0)
                 Color.black.opacity(0.65).frame(height: 0.5)
             }
@@ -161,23 +165,17 @@ struct VistaButtonPlate: View {
             && value.geometry.notificationBadge.isEmpty
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
-            if active || !plain || value.hovered {
-                border.fill(active ? Color.black.opacity(0.57) : Color.white.opacity(0.035))
+            if active || !plain {
+                border.fill(active ? Color.black.opacity(0.49) : Color.white.opacity(0.022))
                 if active {
-                    border.fill(vertical(.black.opacity(0.32), .clear, .clear, .white.opacity(0.06)))
+                    border.fill(vertical(.black.opacity(0.48), .clear, .clear, .clear, .white.opacity(0.07)))
                 }
-                if value.hovered && !value.pressed {
-                    border.fill(
-                        RadialGradient(
-                            colors: [Color(0x83daff).opacity(0.52), .clear],
-                            center: .bottom, startRadius: 0, endRadius: max(32, value.geometry.size.width * 0.62))
-                    )
-                }
-                border.strokeBorder(.black.opacity(active ? 0.9 : 0.64), lineWidth: 0.8)
-                border.inset(by: 0.9).strokeBorder(
-                    vertical(
-                        .white.opacity(active ? 0.12 : 0.51),
-                        .white.opacity(0.11), .white.opacity(active ? 0.4 : 0.17)), lineWidth: 0.6)
+                border.strokeBorder(.black.opacity(active ? 0.74 : 0.44), lineWidth: 0.75)
+                    .blur(radius: 0.25)
+                border.inset(by: 0.8).strokeBorder(
+                    vertical(.white.opacity(active ? 0.09 : 0.46), .white.opacity(0.06),
+                             .white.opacity(active ? 0.32 : 0.10)), lineWidth: 0.55)
+                    .shadow(color: .white.opacity(0.22), radius: 0.6)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
         }

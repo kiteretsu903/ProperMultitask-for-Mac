@@ -97,13 +97,20 @@ final class TaskButton: NSView, NSDraggingSource {
     func presentPointerLight(at local: NSPoint, edgeRadius: CGFloat) {
         guard let surface = controlSurface else { return }
         let over = bounds.contains(local)
+        if let glow = surface.vistaLight {
+            glow.reflect(at:over ? local : nil)
+            return
+        }
         let dx = max(0, max(bounds.minX - local.x, local.x - bounds.maxX))
         let dy = max(0, max(bounds.minY - local.y, local.y - bounds.maxY))
         let edges = hypot(dx, dy) <= edgeRadius ? surface.outline : nil
         if !over && edges == nil && surface.light.target == nil && !surface.light.edgesVisible { return }
         surface.light.present(pointer: local, surface: over ? .init(id: accessibilityIdentifier(), outline: surface.outline) : nil, edges: edges.map(PointerLightView.EdgeContent.stroke), edgeRadius: edgeRadius)
     }
-    func clearPointerLight(animated: Bool = true) { controlSurface?.light.clear(animated: animated) }
+    func clearPointerLight(animated: Bool = true) {
+        controlSurface?.vistaLight?.reflect(at:nil,animated:animated)
+        controlSurface?.light.clear(animated:animated)
+    }
     func setShortcutBadge(_ number: Int?, animated: Bool) {
         guard shortcutBadgeNumber != number else { return }
         shortcutBadgeNumber = number
@@ -268,12 +275,14 @@ final class TaskbarBackground: NSView {
     private let backdrop = TaskbarBackdrop()
     func clearReorderMarker() { backdrop.setMarker(nil) }
     private func updateReorder(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation {
-        guard let source = sender.draggingSource as? TaskButton, source.window === window,
+        let location = convert(sender.draggingLocation,from:nil)
+        guard !style.isVista || (0..<style.metrics.barHeight).contains(location.y),
+              let source = sender.draggingSource as? TaskButton, source.window === window,
               let dragged = source.draggedItem,
               source.reorderItem == dragged || (source.pinnedBundleID != nil && dragged.windows.isEmpty && source.reorderItem?.app == dragged.app),
               !source.isHiddenOrHasHiddenAncestor,
               sender.draggingSourceOperationMask.contains(.move),
-              let x = reorderDestination?(source,convert(sender.draggingLocation,from: nil).x,commit) else {
+              let x = reorderDestination?(source,location.x,commit) else {
             clearReorderMarker(); return []
         }
         backdrop.setMarker(commit ? nil : max(1.5,min(bounds.width-1.5,x)))

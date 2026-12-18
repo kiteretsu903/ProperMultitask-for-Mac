@@ -166,6 +166,9 @@ final class TaskButtonTrackingTests: XCTestCase {
         let launcher = controller.screenRect(panel.shelfButton)
         let tip = NSPoint(x:launcher.midX,y:launcher.maxY-1)
         XCTAssertFalse(panel.passesThrough(at:tip))
+        let halo = NSPoint(x:launcher.midX,y:launcher.maxY+1)
+        XCTAssertTrue(panel.frame.contains(halo))
+        XCTAssertTrue(panel.passesThrough(at:halo))
         XCTAssertTrue(panel.passesThrough(at:NSPoint(x:launcher.minX+1,y:tip.y)))
         XCTAssertTrue(panel.passesThrough(at:NSPoint(x:panel.frame.midX,y:tip.y)))
         controller.settings.vistaAero = false
@@ -179,6 +182,33 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertTrue(panel.pinnedDivider.isHidden)
         XCTAssertNil(panel.reorderOrigins()["__pinned-divider"])
         XCTAssertNil(panel.layoutPositions()["__pinned-divider"])
+    }
+
+    @MainActor func testVistaReflectionTracksPointerAndClearsOnReuse() throws {
+        try withButton { _, button in
+            button.text = "Window"
+            let style = TaskbarStyle(vistaMark:.petals)
+            button.applyStyle(style)
+            let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+            let lights = try XCTUnwrap(surface.vistaLight?.layer?.sublayers).compactMap { $0 as? CAGradientLayer }
+            XCTAssertFalse(lights.isEmpty)
+            let original = button.frame
+            button.presentPointerLight(at:NSPoint(x:20,y:10),edgeRadius:48)
+            XCTAssertTrue(lights.allSatisfy { $0.opacity > 0 })
+            let left = lights.map(\.position.x)
+            button.presentPointerLight(at:NSPoint(x:80,y:10),edgeRadius:48)
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                XCTAssertTrue(zip(left,lights).allSatisfy { $0 < $1.position.x })
+            }
+            XCTAssertEqual(button.frame,original)
+            button.highlight(true)
+            XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 })
+            button.highlight(false)
+            button.clearPointerLight(animated:false)
+            XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 && $0.animationKeys()?.isEmpty != false })
+            button.applyStyle(TaskbarStyle())
+            XCTAssertNil(surface.vistaLight)
+        }
     }
 
     @MainActor func testVistaCustomMarkRoundTripAndRemoval() throws {
