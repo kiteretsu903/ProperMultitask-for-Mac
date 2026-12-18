@@ -267,9 +267,9 @@ private struct TaskbarPlateShape: Shape {
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .overlay(alignment:.bottom) {
                 if value.showsRunningIndicator && geometry.isVista {
-                    Capsule().fill(LinearGradient(colors:[Color(white:1),Color.cyan],startPoint:.top,endPoint:.bottom))
+                    Capsule().fill(LinearGradient(colors:[Color(white:0.92),Color(red:0.40,green:0.78,blue:1)],startPoint:.top,endPoint:.bottom))
                         .frame(width:geometry.size.height*0.36,height:1.5)
-                        .shadow(color:Color.cyan.opacity(0.85),radius:2)
+                        .shadow(color:Color.cyan.opacity(0.5),radius:2)
                         .shadow(color:.black.opacity(0.55),radius:0.5,y:0.5)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 } else if value.showsRunningIndicator {

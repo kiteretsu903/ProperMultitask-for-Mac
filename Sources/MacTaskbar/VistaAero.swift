@@ -117,14 +117,14 @@ struct VistaBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private let reflection = LinearGradient(
         stops: [
-            .init(color: .white.opacity(0.34), location: 0),
-            .init(color: .white.opacity(0.21), location: 0.10),
+            .init(color: .white.opacity(0.30), location: 0),
+            .init(color: .white.opacity(0.20), location: 0.10),
             .init(color: .white.opacity(0.12), location: 0.39),
-            .init(color: .white.opacity(0.105), location: 0.46),
-            .init(color: .white.opacity(0.06), location: 0.475),
-            .init(color: .black.opacity(0.055), location: 0.495),
-            .init(color: .black.opacity(0.19), location: 0.83),
-            .init(color: Color(0x143459).opacity(0.10), location: 1),
+            .init(color: .white.opacity(0.10), location: 0.455),
+            .init(color: .white.opacity(0.055), location: 0.475),
+            .init(color: .black.opacity(0.04), location: 0.505),
+            .init(color: .black.opacity(0.15), location: 0.83),
+            .init(color: Color(0x1b3957).opacity(0.12), location: 1),
         ], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
@@ -138,7 +138,7 @@ struct VistaBackdrop: View {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color(0x030a13).opacity(0.65)
+                Color(0x101b29).opacity(0.74)
             }
             Rectangle().fill(reflection)
             VStack(spacing: 0) {
@@ -170,11 +170,13 @@ struct VistaButtonPlate: View {
                 if active {
                     border.fill(vertical(.black.opacity(0.48), .clear, .clear, .clear, .white.opacity(0.07)))
                 }
-                border.strokeBorder(.black.opacity(active ? 0.74 : 0.44), lineWidth: 0.75)
+                border.strokeBorder(
+                    active ? vertical(.black.opacity(0.74), .black.opacity(0.74)) :
+                        vertical(.black.opacity(0.44), .black.opacity(0.35), .black.opacity(0.24)), lineWidth: 0.75)
                     .blur(radius: 0.25)
                 border.inset(by: 0.8).strokeBorder(
-                    vertical(.white.opacity(active ? 0.09 : 0.46), .white.opacity(0.06),
-                             .white.opacity(active ? 0.32 : 0.10)), lineWidth: 0.55)
+                    vertical(.white.opacity(active ? 0.09 : 0.42), .white.opacity(0.05),
+                             .white.opacity(active ? 0.32 : 0.075)), lineWidth: 0.55)
                     .shadow(color: .white.opacity(0.22), radius: 0.6)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }

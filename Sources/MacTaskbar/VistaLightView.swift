@@ -5,7 +5,7 @@ import AppKit
 @MainActor final class VistaLightView: NSView {
     private let bloom = CAGradientLayer()
     private let core = CAGradientLayer()
-    private let orb: Bool
+    private let reflection: CAGradientLayer?
     private var pointer: CGPoint?
     private var pressed = false
     private var fixedHover = false
@@ -14,7 +14,7 @@ import AppKit
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     init(orb: Bool) {
-        self.orb = orb
+        reflection = orb ? CAGradientLayer() : nil
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = !orb
@@ -27,16 +27,23 @@ import AppKit
             light.opacity = 0
             layer?.addSublayer(light)
         }
-        let blue = NSColor(srgbRed: 0.12, green: 0.69, blue: 1, alpha: 1)
-        let ice = NSColor(srgbRed: 0.70, green: 0.96, blue: 1, alpha: 1)
-        if orb {
-            bloom.colors = [0, 0, 0.86, 0.40, 0].map { blue.withAlphaComponent($0).cgColor }
-            bloom.locations = [0, 0.60, 0.69, 0.78, 1]
-            core.colors = [0.04, 0.12, 0.45, 0.12, 0].map { ice.withAlphaComponent($0).cgColor }
-            core.locations = [0, 0.53, 0.83, 0.95, 1]
+        let blue = NSColor(srgbRed: 0.17, green: 0.61, blue: 1, alpha: 1)
+        let ice = NSColor(srgbRed: 0.72, green: 0.90, blue: 1, alpha: 1)
+        if let reflection {
+            // Spread the outer light across the rim and keep the brightest reflection inside.
+            bloom.colors = [0, 0.14, 0.50, 0.27, 0].map { blue.withAlphaComponent($0).cgColor }
+            bloom.locations = [0, 0.44, 0.66, 0.8, 1]
+            core.colors = [0.22, 0.28, 0.19, 0].map { ice.withAlphaComponent($0).cgColor }
+            core.locations = [0, 0.48, 0.76, 1]
+            reflection.type = .radial
+            reflection.startPoint = core.startPoint
+            reflection.endPoint = core.endPoint
+            reflection.colors = [0.48, 0.18, 0].map { NSColor.white.withAlphaComponent($0).cgColor }
+            reflection.opacity = 0
+            core.addSublayer(reflection)
         } else {
-            bloom.colors = [0.64, 0.32, 0].map { blue.withAlphaComponent($0).cgColor }
-            core.colors = [0.92, 0.35, 0].map { ice.withAlphaComponent($0).cgColor }
+            bloom.colors = [0.52, 0.29, 0].map { blue.withAlphaComponent($0).cgColor }
+            core.colors = [0.70, 0.30, 0].map { ice.withAlphaComponent($0).cgColor }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -48,12 +55,14 @@ import AppKit
         defer { CATransaction.commit() }
         frame = CGRect(origin: .zero, size: size)
         pressed = value.pressed
-        if orb {
+        if let reflection {
             let diameter = value.style.orbDiameter
             let center = CGPoint(x: size.width / 2, y: diameter / 2)
             core.position = center
             bloom.position = center
             core.bounds.size = CGSize(width: diameter, height: diameter)
+            reflection.frame = CGRect(x: diameter * 0.16, y: diameter * 0.075,
+                                      width: diameter * 0.64, height: diameter * 0.30)
             bloom.bounds.size = CGSize(width: diameter * 1.44, height: diameter * 1.44)
             let lit = !pressed && !value.selected && value.hovered
             let duration = pressed ? 0.065 : lit ? 0.2 : 0.24
@@ -61,6 +70,7 @@ import AppKit
                 core, to: pressed ? 0 : lit ? 1 : value.selected ? 0.52 : 0,
                 duration: lit ? 0.10 : duration)
             transition(bloom, to: lit ? 1 : 0, duration: duration)
+            transition(reflection, to: lit ? 1 : 0, duration: duration)
             let scale: CGFloat = lit ? 1 : 0.8
             if bloom.transform.m11 != scale {
                 let from = (bloom.presentation() ?? bloom).transform.m11
@@ -71,8 +81,8 @@ import AppKit
             let h = size.height
             layer?.masksToBounds = true
             layer?.cornerRadius = h * 3 / 26
-            bloom.bounds.size = CGSize(width: min(size.width + h, 5.5 * h), height: h * 1.75)
-            core.bounds.size = CGSize(width: min(size.width, 3 * h), height: h * 0.64)
+            bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
+            core.bounds.size = CGSize(width: min(1.3 * size.width, 3.9 * h), height: h * 0.77)
             let tracking = PointerLight.enabled(value.style) && !fileDrag
             fixedHover = value.hovered && !tracking
             reflect(at: moved || !tracking ? nil : pointer, animated: !moved)
@@ -80,7 +90,7 @@ import AppKit
     }
 
     func reflect(at point: CGPoint?, animated: Bool = true) {
-        guard !orb else { return }
+        guard reflection == nil else { return }
         if animated && point == nil && pointer == nil && !fixedHover && bloom.opacity == 0 { return }
         pointer = point
         let lit = !pressed && (point != nil || fixedHover)
@@ -94,7 +104,7 @@ import AppKit
             bloom.position = CGPoint(x: x, y: bounds.maxY * 1.18 - y * 0.16)
             core.position = CGPoint(x: x, y: bounds.maxY * 1.04)
         }
-        let duration = !animated ? 0 : pressed ? 0.06 : lit ? 0.12 : 0.19
+        let duration = !animated ? 0 : pressed ? 0.06 : lit ? 0.09 : 0.13
         transition(bloom, to: lit ? 1 : 0, duration: duration)
         transition(core, to: lit ? 1 : 0, duration: duration)
     }
