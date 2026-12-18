@@ -138,7 +138,7 @@ struct VistaBackdrop: View {
                     Rectangle().fill(.ultraThinMaterial)
                 }
                 Color.gray.opacity(0.26).blendMode(.saturation)
-                Color(0x151718).opacity(0.57)
+                Color(0x151718).opacity(0.43)
             }
             Rectangle().fill(reflection)
             VStack(spacing: 0) {
