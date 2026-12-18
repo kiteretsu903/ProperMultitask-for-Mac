@@ -26,12 +26,6 @@ enum NotificationBadgeStyle {
     static let inlineShadowRadius: CGFloat = 1.5
     static let inlineShadowY: CGFloat = 0.5
 
-    /// Shifts monospaced digits so cap-height center aligns with capsule center.
-    static func verticalOffset(fontSize: CGFloat, weight: NSFont.Weight = .medium) -> CGFloat {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
-        return -(font.ascender + font.descender - font.capHeight) / 2
-    }
-
     static func roundedHalfPoint(_ value: CGFloat) -> CGFloat {
         (value * 2).rounded() / 2
     }
@@ -79,5 +73,47 @@ enum NotificationBadgeStyle {
         )
         renderer.scale = scale
         return renderer.cgImage
+    }
+}
+
+// Center the visible outlines as a group, keeping the monospaced advances between digits.
+struct BadgeText: View {
+    let text: String
+    let fontSize: CGFloat
+    var weight: NSFont.Weight = .medium
+
+    var body: some View {
+        let font = NSFont.monospacedDigitSystemFont(ofSize:fontSize,weight:weight)
+        ViewThatFits(in:.horizontal) {
+            if let ink = digitOutlines(font:font) {
+                let bounds = ink.boundingBoxOfPath
+                let width = ceil((text as NSString).size(withAttributes:[.font:font]).width)
+                let height = ceil(bounds.height)
+                Path(ink)
+                    .applying(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX,ty:height/2+bounds.midY))
+                    .fill()
+                    .frame(width:width,height:height)
+                    .accessibilityLabel(text)
+            }
+            Text(text).font(Font(font)).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    private func digitOutlines(font: NSFont) -> CGPath? {
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:[.font:font]))
+        let path = CGMutablePath()
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            for i in 0..<CTRunGetGlyphCount(run) {
+                let range = CFRange(location:i,length:1)
+                var glyph = CGGlyph()
+                var position = CGPoint.zero
+                CTRunGetGlyphs(run,range,&glyph)
+                CTRunGetPositions(run,range,&position)
+                guard let outline = CTFontCreatePathForGlyph(font,glyph,nil) else { return nil }
+                path.addPath(outline,transform:CGAffineTransform(translationX:position.x,y:position.y))
+            }
+        }
+        return path
     }
 }

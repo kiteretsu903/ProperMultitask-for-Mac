@@ -182,50 +182,6 @@ private struct TaskbarPlateShape: Shape {
     }
 }
 
-@MainActor private final class IconIndicator {
-    static let widthFraction: CGFloat = 0.38
-    static let height: CGFloat = 2
-    private static let samples = NSMapTable<NSImage,IconIndicator>.weakToStrongObjects()
-    let side: CGFloat
-    let light: Bool?
-
-    static func lightBar(on icon: NSImage, side: CGFloat) -> Bool? {
-        if let cached = samples.object(forKey:icon), cached.side == side { return cached.light }
-        let sample = IconIndicator(icon:icon,side:side)
-        samples.setObject(sample,forKey:icon)
-        return sample.light
-    }
-
-    private init(icon: NSImage, side: CGFloat) {
-        self.side = side
-        light = Self.sample(icon,side:side)
-    }
-
-    // Read only the footprint of the bar. Transparent artwork uses the taskbar appearance.
-    private static func sample(_ icon: NSImage, side: CGFloat) -> Bool? {
-        guard side > 0, !icon.isTemplate,
-              let image = icon.cgImage(forProposedRect:nil,context:nil,hints:nil) else { return nil }
-        let w = CGFloat(image.width), h = CGFloat(image.height)
-        let strip = CGRect(x:w*(1-widthFraction)/2,y:h*(1-height/side),width:w*widthFraction,height:h*height/side)
-        guard let patch = image.cropping(to:strip.integral),
-              let context = CGContext(data:nil,width:patch.width,height:patch.height,bitsPerComponent:8,bytesPerRow:0,
-                  space:CGColorSpace(name:CGColorSpace.sRGB)!,
-                  bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
-        context.draw(patch,in:CGRect(x:0,y:0,width:patch.width,height:patch.height))
-        let bytes = context.data!.assumingMemoryBound(to:UInt8.self)
-        var luma = 0, alpha = 0
-        for y in 0..<patch.height {
-            let row = bytes.advanced(by:y*context.bytesPerRow)
-            for i in stride(from:0,to:patch.width*4,by:4) {
-                luma += 2126*Int(row[i]) + 7152*Int(row[i+1]) + 722*Int(row[i+2])
-                alpha += Int(row[i+3])
-            }
-        }
-        guard alpha >= 128*patch.width*patch.height else { return nil }
-        return luma < 5000*alpha
-    }
-}
-
 @MainActor private struct TaskbarControlContent: View {
     let value: TaskbarControlPresentation
     @Environment(\.colorScheme) private var colorScheme
@@ -267,7 +223,7 @@ private struct TaskbarPlateShape: Shape {
                     .position(x:geometry.title.midX,y:geometry.title.midY)
             }
             if value.count > 1 {
-                Text(String(value.count)).font(.system(size:geometry.badgeFont,weight:.semibold)).monospacedDigit()
+                BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
                     .foregroundStyle(Color(white:value.style.dark ? 0.84 : 0.36))
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
                     .background((value.style.dark ? Color.white : .black).opacity(value.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:geometry.badgeRadius))
@@ -279,14 +235,9 @@ private struct TaskbarPlateShape: Shape {
                     Capsule()
                         .fill(NotificationBadgeStyle.fill(dark: value.style.dark))
                         .shadow(color: NotificationBadgeStyle.inlineShadowColor, radius: NotificationBadgeStyle.inlineShadowRadius, y: NotificationBadgeStyle.inlineShadowY)
-                    Text(notif)
-                        .font(.system(size: geometry.notificationBadgeFont, weight: .medium))
-                        .monospacedDigit()
+                    BadgeText(text:notif,fontSize:geometry.notificationBadgeFont)
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, notif.count > 1 ? 3 : 0)
-                        .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: geometry.notificationBadgeFont))
+                        .padding(.horizontal, notif.count > 1 ? 3 * value.style.size.scale : 0)
                 }
                 .frame(width: geometry.notificationBadge.width, height: geometry.notificationBadge.height)
                 .position(x: geometry.notificationBadge.midX, y: geometry.notificationBadge.midY)
@@ -295,10 +246,8 @@ private struct TaskbarPlateShape: Shape {
             .overlay(alignment:.bottom) {
                 if value.showsRunningIndicator {
                     let side = geometry.edgeIcon ? geometry.icon.width : geometry.size.width
-                    let sampled = geometry.edgeIcon ? value.icon.flatMap { IconIndicator.lightBar(on:$0,side:side) } : nil
-                    let light = sampled ?? (colorScheme == .dark)
-                    Capsule().fill(Color(.sRGB, white:light ? 238.0/255 : 34.0/255,opacity:geometry.edgeIcon ? 0.75 : 1))
-                        .frame(width:side * IconIndicator.widthFraction,height:IconIndicator.height)
+                    Capsule().fill(Color(.sRGB, white:colorScheme == .dark ? 238.0/255 : 34.0/255,opacity:geometry.edgeIcon ? 0.75 : 1))
+                        .frame(width:side * 0.38,height:2)
                         .offset(x:geometry.edgeIcon ? geometry.icon.midX-geometry.size.width/2 : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -357,10 +306,8 @@ private struct TaskbarPlateShape: Shape {
                 .shadow(color: .black.opacity(state.dark ? 0.32 : 0.22), radius: 2, y: 1)
             shape
                 .strokeBorder(state.dark ? Color.black.opacity(0.14) : Color.white.opacity(0.22), lineWidth: 0.5)
-            Text("\(state.number)")
-                .font(.system(size: fontSize, weight: .bold).monospacedDigit())
+            BadgeText(text:String(state.number),fontSize:fontSize,weight:.bold)
                 .foregroundStyle(state.dark ? Color(white: 0.08) : Color.white)
-                .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize, weight: .bold))
         }
         .frame(width: state.size, height: state.size)
         .accessibilityHidden(true)

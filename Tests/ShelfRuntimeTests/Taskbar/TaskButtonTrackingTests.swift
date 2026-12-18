@@ -227,30 +227,54 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
     }
 
-    @MainActor func testEdgeIndicatorContrastsWithBottomOfIconWhenButtonIsReused() throws {
+    @MainActor func testEdgeIndicatorFollowsTaskbarAppearanceOnTheSameIcon() throws {
         let button = TaskButton()
         button.reorderItem = LayoutItem(app:"test.app",windows:[])
         button.showsRunningIndicator = true
         button.frame = NSRect(x:0,y:0,width:32,height:32)
         var style = TaskbarStyle()
         style.edgeToEdgeAppIcons = true
-        for darkBottom in [true,false] {
-            let art = NSImage(size:NSSize(width:128,height:128),flipped:false) { rect in
-                (darkBottom ? NSColor.white : .black).setFill()
-                rect.fill()
-                (darkBottom ? NSColor.black : .white).setFill()
-                NSRect(x:0,y:0,width:128,height:8).fill()
-                return true
-            }
-            button.icon = TaskbarIconCache.prepare(art)
+        button.icon = NSImage(size:NSSize(width:32,height:32),flipped:false) { rect in
+            NSColor.gray.setFill()
+            rect.fill()
+            return true
+        }
+        for dark in [false,true] {
+            style.dark = dark
             button.applyStyle(style)
             let value = try XCTUnwrap(button.controlPresentation)
             let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
             let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
             let mark = try XCTUnwrap(pixels.colorAt(x:32,y:62)?.usingColorSpace(.sRGB))
             let base = try XCTUnwrap(pixels.colorAt(x:10,y:62)?.usingColorSpace(.sRGB))
-            XCTAssertGreaterThan(abs(mark.redComponent-base.redComponent),0.4)
-            XCTAssertLessThan(abs(mark.redComponent-base.redComponent),0.9)
+            XCTAssertEqual(mark.redComponent > base.redComponent,dark)
+            XCTAssertGreaterThan(abs(mark.redComponent-base.redComponent),0.15)
+            XCTAssertLessThan(abs(mark.redComponent-base.redComponent),0.4)
+        }
+    }
+
+    @MainActor func testSmallNotificationBadgeCentersVisibleDigits() throws {
+        let button = TaskButton()
+        var style = TaskbarStyle()
+        style.size = .xs
+        button.frame = NSRect(x:0,y:0,width:120,height:style.metrics.controlHeight)
+        for text in ["1","11","28"] {
+            button.notificationBadge = text
+            button.applyStyle(style)
+            let value = try XCTUnwrap(button.controlPresentation)
+            let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+            let badge = value.geometry.notificationBadge.applying(CGAffineTransform(scaleX:2,y:2))
+            var ink = CGRect.null
+            for y in Int(badge.minY+2)..<Int(badge.maxY-2) {
+                for x in Int(badge.minX+2)..<Int(badge.maxX-2) {
+                    if let color = bitmap.colorAt(x:x,y:y)?.usingColorSpace(.sRGB), color.greenComponent > 0.65 {
+                        ink = ink.union(CGRect(x:x,y:y,width:1,height:1))
+                    }
+                }
+            }
+            XCTAssertEqual(ink.midX,badge.midX,accuracy:1)
+            XCTAssertEqual(ink.midY,badge.midY,accuracy:1)
         }
     }
 

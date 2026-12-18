@@ -291,12 +291,8 @@ struct ShelfBadgePaths {
             Capsule()
                 .fill(NotificationBadgeStyle.fill(dark: dark))
                 .shadow(color: NotificationBadgeStyle.cornerShadowColor, radius: NotificationBadgeStyle.cornerShadowRadius, y: NotificationBadgeStyle.cornerShadowY)
-            Text(text)
-                .font(.system(size: fontSize, weight: .medium))
-                .monospacedDigit()
+            BadgeText(text:text,fontSize:fontSize)
                 .foregroundStyle(.white)
-                .lineLimit(1)
-                .offset(y: NotificationBadgeStyle.verticalOffset(fontSize: fontSize))
         }
         .frame(width: size.width, height: size.height)
         .accessibilityHidden(true)
