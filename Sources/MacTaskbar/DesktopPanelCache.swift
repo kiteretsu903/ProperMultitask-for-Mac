@@ -162,7 +162,7 @@ extension TaskbarController {
                 guard cache.panels[key]?.fullscreenActive != true else { continue }
                 let snapshot = DesktopPanelContent(windows: current,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
-                    style: settings.style,alignment: settings.alignment,buttonWidth: settings.buttonWidth,
+                    style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
                     widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,showAppsLabel:settings.showAppsLabel,
                     stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,

@@ -151,7 +151,7 @@ final class WorkAreaPermit: @unchecked Sendable {
         }
         let visible = Geometry.appKitRect(display.screen.visibleFrame, primaryHeight: DisplayState.primaryHeight)
         guard WorkAreaAction.resemblesTile(frame, visible: visible) else { return }
-        let area = WorkArea.available(display: owner.frame, systemVisible: visible, barHeight: c.settings.style.metrics.barHeight)
+        let area = WorkArea.available(display: owner.frame, systemVisible: visible, barHeight: c.settings.barStyle.metrics.barHeight)
         let now = ProcessInfo.processInfo.systemUptime
         guard let targetRect = WorkArea.correction(frame: frame, display: owner.frame, available: area),
               attempts.begin(identity, expected: frame, target: targetRect, now: now) else { return }
@@ -214,7 +214,7 @@ final class WorkAreaPermit: @unchecked Sendable {
             }
             let visible = Geometry.appKitRect(display.screen.visibleFrame,primaryHeight: DisplayState.primaryHeight)
             let area = WorkArea.available(display: owner.frame,systemVisible: visible,
-                                          barHeight: c.settings.style.metrics.barHeight)
+                                          barHeight: c.settings.barStyle.metrics.barHeight)
             guard let target = WorkArea.correction(frame: w.frame,display: owner.frame,available: area),
                   attempts.begin(w.identity, expected: w.frame, target: target, now: now) else {
                 actions.consume(w.identity)

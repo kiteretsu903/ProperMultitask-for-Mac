@@ -40,6 +40,16 @@ struct TaskbarStyle: Equatable {
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
     var pointerLight = true
+    var vistaMark: VistaMark?
+    var vistaImage: NSImage?
+    var isVista: Bool { vistaMark != nil }
+    var panelHeight: CGFloat { metrics.barHeight + (isVista ? 5*size.scale : 0) }
+    // The orb projects above the glass and crops at the physical bottom edge.
+    var orbDiameter: CGFloat { panelHeight * 42/34 }
+    @MainActor func launcherWidth(showLabel: Bool) -> CGFloat {
+        if isVista { return 68*size.scale }
+        return showLabel ? TaskButton.titleWidth("Apps",fontScale:size.textCompensation)*size.scale : metrics.controlHeight
+    }
     var usesLiquidGlass: Bool { renderingMode == .liquidGlass }
     var metrics: TaskbarSpacing {
         TaskbarSpacing(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
@@ -70,6 +80,15 @@ struct TaskbarStyle: Equatable {
 }
 
 extension Settings {
+    // Keep the user's standard style for the App Panel, previews and sticky notes.
+    var barStyle: TaskbarStyle {
+        guard vistaAero else { return style }
+        let size = barSize, mark = vistaMark
+        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:3*size.scale,
+                            renderingMode:SurfaceRenderingMode.liquidGlass.resolved,followsSystemAppearance:false,
+                            pointerLight:false,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
+    }
+    var barAlignment: TaskbarAlignment { vistaAero ? .left : alignment }
     var layout: TaskbarLayout {
         get { floatingCapsules ? .floating : .continuous }
         set { floatingCapsules = newValue.isFloating }

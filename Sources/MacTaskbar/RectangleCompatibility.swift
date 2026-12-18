@@ -73,7 +73,7 @@ import TaskbarCore
     var canEnable: Bool { allowed && snapshot.ready && installed && !restarting }
     private func context(_ c: TaskbarController) -> RectangleGapContext {
         let screens = c.displays.map(\.screen)
-        return RectangleGapContext(barHeight: c.settings.autoHideTaskbar ? nil : c.settings.style.metrics.barHeight,
+        return RectangleGapContext(barHeight: c.settings.autoHideTaskbar ? nil : c.settings.barStyle.metrics.barHeight,
             bottomInsets: screens.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             mainScreenBottomInsets: screens.filter { $0 == NSScreen.screens.first }.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             processToken: processToken)

@@ -863,6 +863,24 @@ final class BarPanel: NSPanel {
         cancelLayoutMotion()
         cancelSlide()
     }
+    func containsLauncher(at point: NSPoint) -> Bool {
+        guard !shelfButton.isHidden else { return false }
+        let rect = convertToScreen(shelfButton.convert(shelfButton.bounds,to:nil))
+        guard rect.contains(point) else { return false }
+        let style = shelfButton.style
+        guard style.isVista, point.y >= frame.minY + style.metrics.barHeight else { return true }
+        let radius = style.orbDiameter/2
+        return hypot(point.x-rect.midX,point.y-(rect.maxY-radius)) <= radius
+    }
+    func containsBar(at point: NSPoint) -> Bool {
+        let style = shelfButton.style
+        return frame.contains(point) && (!style.isVista || point.y < frame.minY + style.metrics.barHeight || containsLauncher(at:point))
+    }
+    func passesThrough(at point: NSPoint) -> Bool {
+        let style = shelfButton.style
+        if style.isVista { return !containsBar(at:point) }
+        return !isSettlingLayout && style.layout.isFloating && !containsControl(at:point)
+    }
     func containsControl(at point: NSPoint) -> Bool {
         (buttons + [shelfButton, stickiesButton]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)

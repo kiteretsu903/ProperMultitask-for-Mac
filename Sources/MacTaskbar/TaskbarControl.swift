@@ -10,6 +10,7 @@ struct TaskbarControlGeometry: Equatable {
     let titleFont: CGFloat
     let badgeFont: CGFloat
     let notificationBadgeFont: CGFloat
+    let isVista: Bool
     let edgeIcon: Bool
     var isStandaloneIcon: Bool { edgeIcon && size.width == size.height }
     let contour: ConcentricCapsule
@@ -41,6 +42,7 @@ struct TaskbarControlGeometry: Equatable {
         titleFont = 12*style.size.textCompensation*scale
         badgeFont = 11*style.size.textCompensation*scale
         notificationBadgeFont = Self.notificationFontSize(forBadgeHeight: hBadge)
+        isVista = style.isVista
         edgeIcon = style.edgeToEdgeAppIcons && appIcon
         let showsTitle = !compact && !text.isEmpty
         let canvasSide = h * (launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
@@ -79,7 +81,7 @@ struct TaskbarControlGeometry: Equatable {
         let titleWidth = showsTitle ? (launcher ? min(available,ceil(Self.textSize(text,font:.systemFont(ofSize:titleFont,weight:.medium)).width)+4*scale) : available) : 0
         let iconX = showsTitle && launcher ? (size.width-canvasSide-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset)
         // Title and badge spacing reserve the full canvas. Center its opaque face separately.
-        let body = canvasSide * (824 / 1024)
+        let body = style.isVista ? h*16/26 : canvasSide * (824 / 1024)
         let padding = !appIcon ? (h-canvasSide)/2 : (edgeIcon ? 0 : ((h-body)/2 * displayScale).rounded()/displayScale)
         let side = h - 2*padding
         icon = CGRect(x:iconX+(canvasSide-side)/2,y:padding,width:side,height:side)
@@ -108,6 +110,7 @@ struct TaskbarControlPresentation: Equatable {
     let showsRunningIndicator: Bool
     let pressed: Bool
     let hovered: Bool
+    var isOrb: Bool { style.isVista && identifier == "taskbar-app-shelf" }
     var selectionVisible: Bool { selected && !launcher && !inactive && style.selectionStrength > 0 }
 }
 
@@ -133,7 +136,8 @@ struct TaskbarControlPresentation: Equatable {
 struct TaskbarControlShape: Shape {
     let geometry: TaskbarControlGeometry
     func path(in rect: CGRect) -> Path {
-        Path(geometry.contour.path(in:rect))
+        if geometry.isVista { return Path(roundedRect:rect,cornerRadius:3*rect.height/26,style:.circular) }
+        return Path(geometry.contour.path(in:rect))
     }
 }
 
@@ -157,8 +161,20 @@ private struct TaskbarPlateShape: Shape {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        let shape = TaskbarPlateShape(geometry:value.geometry)
         Group {
+            if value.style.isVista {
+                VistaButtonPlate(value:value,dragImage:dragImage)
+            } else {
+                standardPlate
+            }
+        }
+        .frame(width:width ?? value.geometry.size.width,height:value.geometry.size.height)
+        .environment(\.controlActiveState,.active)
+    }
+
+    private var standardPlate: some View {
+        let shape = TaskbarPlateShape(geometry:value.geometry)
+        return Group {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
             } else if value.style.usesLiquidGlass, #available(macOS 26,*) {
@@ -177,8 +193,6 @@ private struct TaskbarPlateShape: Shape {
             }
         }
         .shadow(color:.black.opacity(value.style.layout.isFloating ? 0 : Double(value.style.shadowOpacity)),radius:5.5*value.style.size.scale,y:1.5*value.style.size.scale)
-        .frame(width:width ?? value.geometry.size.width,height:value.geometry.size.height)
-        .environment(\.controlActiveState,.active)
     }
 }
 
@@ -189,7 +203,14 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         let geometry = value.geometry
         ZStack(alignment:.topLeading) {
-            if let icon = value.icon {
+            if value.isOrb, let mark = value.style.vistaMark {
+                let diameter = value.style.orbDiameter
+                VistaOrb(choice:mark,custom:value.style.vistaImage)
+                    .brightness(value.pressed || value.selected ? -0.15 : (value.hovered ? 0.1 : 0))
+                    .shadow(color:value.hovered ? Color.cyan : .black.opacity(0.48),radius:value.hovered ? 5 : 1)
+                    .scaleEffect(diameter/42)
+                    .position(x:geometry.size.width/2,y:diameter/2)
+            } else if let icon = value.icon {
                 Group {
                     let image = Image(nsImage:icon).resizable().renderingMode(value.template ? .template : .original)
                     if geometry.isStandaloneIcon {
@@ -216,7 +237,8 @@ private struct TaskbarPlateShape: Shape {
                     .opacity(value.inactive && (!geometry.edgeIcon || geometry.isStandaloneIcon) ? 0.6 : 1)
             }
             if geometry.title.width > 0 {
-                Text(value.text).font(.system(size:geometry.titleFont,weight:.medium))
+                Text(value.text).font(.system(size:geometry.titleFont,weight:geometry.isVista ? .regular : .medium))
+                    .shadow(color:geometry.isVista ? .black.opacity(0.8) : .clear,radius:1,y:0.5)
                     .foregroundStyle(value.inactive ? Color.secondary : .primary)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
@@ -264,7 +286,7 @@ private struct TaskbarPlateShape: Shape {
             Button { state.activate?() } label: {
                 TaskbarControlContent(value:value)
                     .background {
-                        if !value.geometry.isStandaloneIcon {
+                        if !value.geometry.isStandaloneIcon && !value.style.isVista {
                             TaskbarPlateShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255))
                         }
                     }
@@ -278,7 +300,7 @@ private struct TaskbarPlateShape: Shape {
 @MainActor private struct TaskbarControlOptics: View {
     @ObservedObject var state: TaskbarControlState
     var body: some View {
-        if let value = state.value, !value.geometry.isStandaloneIcon {
+        if let value = state.value, !value.geometry.isStandaloneIcon, !value.isOrb {
             TaskbarControlPlate(value:value,width:state.opticalWidth)
                 .frame(width:value.geometry.size.width,height:value.geometry.size.height,alignment:.topLeading)
         }
@@ -565,7 +587,11 @@ private struct TaskbarPlateShape: Shape {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         ZStack(alignment:.topLeading) {
-            if !state.style.layout.isFloating {
+            if state.style.isVista {
+                VistaBackdrop()
+                    .frame(height:state.style.metrics.barHeight)
+                    .frame(maxHeight:.infinity,alignment:.bottom)
+            } else if !state.style.layout.isFloating {
                 if state.style.usesLiquidGlass, #available(macOS 26,*) {
                     Color.clear.glassEffect(.regular,in:Rectangle())
                 } else if reduceTransparency { (state.style.dark ? Color.black : .white) }
@@ -617,7 +643,12 @@ private struct TaskbarPlateShape: Shape {
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         Group {
-            if state.style.layout.isFloating {
+            if state.style.isVista {
+                HStack(spacing:0) {
+                    Color.black.opacity(0.58)
+                    Color.white.opacity(0.34)
+                }
+            } else if state.style.layout.isFloating {
                 Group {
                     if state.style.usesLiquidGlass, #available(macOS 26,*) {
                         Color.clear.glassEffect(.regular,in:Capsule())

@@ -253,6 +253,7 @@ struct ShelfCategoryManagerData {
             .map { "\($0.key)=\($0.value.rawValue)" }
             .joined(separator: ",")
         let values: [String] = [
+            "\(s.vistaAero)|\(s.vistaMark)|\(String(describing:s.vistaImage.map(ObjectIdentifier.init)))",
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
@@ -708,19 +709,25 @@ struct ShelfCategoryManagerData {
     private var taskbar: some View {
         Group {
             Section {
-                Picker("Appearance", selection: model.binding(\Settings.theme)) {
-                    Text("Follow System").tag("system")
-                    Text("Dark").tag("black")
-                    Text("Light").tag("white")
-                }
-                .accessibilityIdentifier("taskbar-theme")
+                toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
+                if settings.vistaAero {
+                    VistaOrbSettings(model:model)
+                    note("The taskbar stays translucent when windows are maximized. Turn off Vista Aero to restore your previous style.")
+                } else {
+                    Picker("Appearance", selection: model.binding(\Settings.theme)) {
+                        Text("Follow System").tag("system")
+                        Text("Dark").tag("black")
+                        Text("Light").tag("white")
+                    }
+                    .accessibilityIdentifier("taskbar-theme")
 
-                slider("Background opacity", model.overlay, range: 0...100, unit: "%", id: "overlay-opacity")
+                    slider("Background opacity", model.overlay, range: 0...100, unit: "%", id: "overlay-opacity")
 
-                Picker("Style", selection: model.binding(\Settings.layout)) {
-                    ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Picker("Style", selection: model.binding(\Settings.layout)) {
+                        ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("taskbar-layout")
                 }
-                .accessibilityIdentifier("taskbar-layout")
 
                 Picker("Size", selection: model.binding(\Settings.barSize)) {
                     ForEach(TaskbarSize.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -728,11 +735,12 @@ struct ShelfCategoryManagerData {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("bar-size")
 
-                Picker("Alignment", selection: model.binding(\Settings.alignment)) {
+                Picker("Alignment", selection: settings.vistaAero ? .constant(.left) : model.binding(\Settings.alignment)) {
                     Text("Left").tag(TaskbarAlignment.left)
                     Text("Center").tag(TaskbarAlignment.center)
                 }
                 .accessibilityIdentifier("taskbar-alignment")
+                .disabled(settings.vistaAero)
             } header: {
                 sectionTitle("Appearance")
             }
@@ -755,7 +763,9 @@ struct ShelfCategoryManagerData {
                     toggle("Keep item widths stable", \Settings.keepItemWidthsStable, id: "stable-item-widths")
                 }
 
-                toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
+                if !settings.vistaAero {
+                    toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
+                }
 
                 toggle("Show notification badges", \Settings.taskbarNotificationBadges, id: "taskbar-notification-badges")
                 note("Only available for apps shown in the Dock (pinned or running).")
@@ -779,27 +789,29 @@ struct ShelfCategoryManagerData {
                 sectionTitle("Auto-Hide & Work Area")
             }
 
-            Section {
-                SettingsDisclosure(title: "Selected item", symbol: "paintpalette") {
-                    Picker("Tint", selection: model.binding(\Settings.selectionTintMode)) {
-                        ForEach(SelectionTintMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .accessibilityIdentifier("selection-tint-source")
-                    if settings.selectionTintMode == .custom {
-                        ColorPicker("Custom color", selection: model.selectionColor, supportsOpacity: false)
-                            .accessibilityIdentifier("selection-tint-color")
-                    }
-                    if settings.selectionTintMode != .disabled {
-                        slider("Tint strength", model.selectionStrength, range: 0...100, unit: "%", id: "selection-tint-strength")
+            if !settings.vistaAero {
+                Section {
+                    SettingsDisclosure(title: "Selected item", symbol: "paintpalette") {
+                        Picker("Tint", selection: model.binding(\Settings.selectionTintMode)) {
+                            ForEach(SelectionTintMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .accessibilityIdentifier("selection-tint-source")
+                        if settings.selectionTintMode == .custom {
+                            ColorPicker("Custom color", selection: model.selectionColor, supportsOpacity: false)
+                                .accessibilityIdentifier("selection-tint-color")
+                        }
+                        if settings.selectionTintMode != .disabled {
+                            slider("Tint strength", model.selectionStrength, range: 0...100, unit: "%", id: "selection-tint-strength")
+                        }
                     }
                 }
-            }
 
-            Section {
-                SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
-                    slider("Outer margins", model.binding(\Settings.floatingGap), range: 0...24, id: "outer-margins")
-                    slider("Between capsules", model.binding(\Settings.floatingCapsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
-                    toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
+                Section {
+                    SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
+                        slider("Outer margins", model.binding(\Settings.floatingGap), range: 0...24, id: "outer-margins")
+                        slider("Between capsules", model.binding(\Settings.floatingCapsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
+                        toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
+                    }
                 }
             }
 

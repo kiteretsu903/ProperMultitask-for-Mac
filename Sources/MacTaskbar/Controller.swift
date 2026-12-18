@@ -166,7 +166,7 @@ import TaskbarCore
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
-        appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.style.metrics.barHeight
+        appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.barStyle.metrics.barHeight
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page:.launchpad) }
@@ -234,7 +234,7 @@ import TaskbarCore
         stickies.setEnabled(settings.stickiesEnabled, style: settings.style, cardSize: settings.stickiesCardSize,
                             customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) })
         stickies.start()
-        shelf.configure(settings.shelfConfiguration,alignment: settings.alignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
+        shelf.configure(settings.shelfConfiguration,alignment: settings.barAlignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
         shelf.start()
         workArea.configure(enabled: settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
         displays = DisplayState.read()
@@ -253,12 +253,12 @@ import TaskbarCore
             self.appliedRenderingMode = self.settings.style.renderingMode
             self.appliedTheme = self.settings.theme
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
-            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.alignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
+            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
             self.scheduleTaskbarBadgeTimerIfNeeded()
             if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
             else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
-            let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.style.metrics.barHeight
+            let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.barStyle.metrics.barHeight
             let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
             self.appliedRectangleBarHeight = nextRectangleBarHeight
             if rectangleHeightChanged {
@@ -280,8 +280,8 @@ import TaskbarCore
                 let bars = Array(self.panels.values) + Array(self.desktopPanelCache.panels.values)
                     + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
                 for bar in bars {
-                    bar.background.configure(self.settings.style)
-                    (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.style) }
+                    bar.background.configure(self.settings.barStyle)
+                    (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.barStyle) }
                 }
             } else { self.preview.hide() }
             self.settingsWindow?.updateStatus()
@@ -1468,7 +1468,7 @@ import TaskbarCore
         cache.contents.removeAll(); cache.publicationAttempts.removeAll()
         for (key,panel) in cache.panels {
             guard let display = displays.first(where: { $0.geometry.id == key.display }) else { continue }
-            panel.configureFrame(display: display,height: settings.style.metrics.barHeight)
+            panel.configureFrame(display: display,height: settings.barStyle.panelHeight)
         }
         updateFullscreenReveal(renderChanges: false)
         render()
@@ -1531,13 +1531,12 @@ import TaskbarCore
         barRight: CGFloat,
         overflowWidth: CGFloat
     ) {
-        let style = settings.style
+        let style = settings.barStyle
         let metrics = style.metrics
         let scale = style.size.scale
         let buttonHeight = metrics.controlHeight
         let gap = metrics.spacing
-        let showsAppsLabel = settings.showAppsLabel
-        let shelfWidth = showsAppsLabel ? TaskButton.titleWidth("Apps", fontScale: style.size.textCompensation) * scale : buttonHeight
+        let shelfWidth = style.launcherWidth(showLabel:settings.showAppsLabel)
         let stickiesEnabled = settings.stickiesEnabled
         let leadingSpace = (shelfWidth + gap) + (stickiesEnabled ? buttonHeight + gap : 0)
         let x = metrics.leadingInset + leadingSpace
@@ -1584,7 +1583,7 @@ import TaskbarCore
     func renderPanel(_ panel: BarPanel, on display: DisplayState, space: UInt64?,
                      preparing: Bool = false, leavingFullscreen: Bool = false,
                      reorderFrom: [String:NSRect]? = nil) {
-        let style = settings.style
+        let style = settings.barStyle
         let metrics = style.metrics
         let scale = style.size.scale
         if !preparing, let space {
@@ -1615,9 +1614,9 @@ import TaskbarCore
             panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending && reorderDisplayID == nil
         let discoveryUpdate = preparing || spaceChanged || desktopDiscoveryPending.contains(display.geometry.id) ||
             deferredDiscoveryUpdates.contains(display.geometry.id)
-        let animateCenter = settings.alignment == .center && canAnimate && !discoveryUpdate
+        let animateCenter = settings.barAlignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
-        panel.configureFrame(display: display,height: metrics.barHeight)
+        panel.configureFrame(display: display,height: style.panelHeight)
         let allCurrent = taskbarWindows(on: display,space: space)
         if !preparing && shouldHideBar(on: display.geometry.id) {
             if hoverDisplayID == display.geometry.id { cancelPreviewHover(); hoverDisplayID = nil }
@@ -1634,11 +1633,12 @@ import TaskbarCore
         })
         panel.buttons.removeAll()
         let buttonY = metrics.controlY, buttonHeight = metrics.controlHeight, gap = metrics.spacing
-        let showsAppsLabel = settings.showAppsLabel
-        let shelfWidth = showsAppsLabel ? TaskButton.titleWidth("Apps",fontScale:style.size.textCompensation)*scale : buttonHeight
+        let showsAppsLabel = !style.isVista && settings.showAppsLabel
+        let shelfWidth = style.launcherWidth(showLabel:showsAppsLabel)
         panel.shelfButton.text = showsAppsLabel ? "Apps" : ""
         panel.shelfButton.roundedSquare = !showsAppsLabel
-        panel.shelfButton.frame = NSRect(x: metrics.leadingInset,y: buttonY,width: shelfWidth,height: buttonHeight)
+        panel.shelfButton.frame = NSRect(x:metrics.leadingInset,y:style.isVista ? 0 : buttonY,
+                                         width:shelfWidth,height:style.isVista ? style.panelHeight : buttonHeight)
         panel.shelfButton.selected = !preparing && shelf.occupied && shelf.displayID == display.geometry.id
         let shelfSpace = shelfWidth+gap
         let stickiesEnabled = settings.stickiesEnabled
@@ -1849,7 +1849,7 @@ import TaskbarCore
         if let first = aligned.first, let last = aligned.last {
             let contentWidth = last.frame.maxX-first.frame.minX
             let trailing = metrics.trailingInset
-            let origin = settings.alignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
+            let origin = settings.barAlignment.origin(contentWidth: contentWidth,panelWidth: panel.frame.width,
                                                   leading: metrics.leadingInset,trailing: trailing)
             let offset = origin-first.frame.minX
             for button in aligned { button.frame.origin.x += offset }
@@ -1940,7 +1940,7 @@ import TaskbarCore
             let selected = settings.stickiesEnabled && stickies.isLockedOpen && stickies.displayID == displayID
             if bar.stickiesButton.selected != selected {
                 bar.stickiesButton.selected = selected
-                bar.stickiesButton.applyStyle(settings.style)
+                bar.stickiesButton.applyStyle(settings.barStyle)
             }
         }
     }
@@ -1968,11 +1968,12 @@ import TaskbarCore
         for display in displays {
             let id = display.geometry.id, frame = display.screen.frame
             let atEdge = point.x >= frame.minX && point.x < frame.maxX && point.y >= frame.minY && point.y <= frame.minY+2
-            let barFrame = NSRect(x: frame.minX,y: frame.minY,width: frame.width,height: settings.style.metrics.barHeight)
+            let barFrame = NSRect(x: frame.minX,y: frame.minY,width: frame.width,height: settings.barStyle.metrics.barHeight)
+            let overOrb = settings.vistaAero && panels[id].map { $0.targetPresented && $0.containsLauncher(at:point) } == true
             var state = fullscreenReveal[id] ?? FullscreenReveal()
             let previous = state.revealed
             let interacting = (shelf.occupied && shelf.displayID == id) || (stickies.isVisible && stickies.displayID == id) ||
-                barFrame.contains(point) || preview.containsInteraction(at: point,on: id) ||
+                barFrame.contains(point) || overOrb || preview.containsInteraction(at: point,on: id) ||
                 stickies.containsInteraction(at: point, on: id) ||
                 (state.revealed && (trackingMenu || NSEvent.pressedMouseButtons != 0))
             state.update(autoHide: hidden.contains(id),atEdge: atEdge,interacting: interacting,
@@ -2004,7 +2005,7 @@ import TaskbarCore
         let point = NSEvent.mouseLocation
         for panel in panels.values {
             let ignores = pendingSpaceTransitions[panel.displayID] == .unknown || panel.desktopArrivalPending || !panel.targetPresented || panel.isSliding ||
-                (!panel.isSettlingLayout && settings.floatingCapsules && !panel.containsControl(at: point))
+                panel.passesThrough(at:point)
             if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
         }
     }
@@ -2048,7 +2049,7 @@ import TaskbarCore
         // that lets the pointer travel from a capsule into its preview.
         let overLauncher = panels.values.contains { panel in
             panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
-                ((!panel.shelfButton.isHidden && screenRect(panel.shelfButton).contains(point)) ||
+                (panel.containsLauncher(at:point) ||
                  (!panel.stickiesButton.isHidden && screenRect(panel.stickiesButton).contains(point)))
         }
         guard overLauncher else { return false }
@@ -2228,7 +2229,7 @@ import TaskbarCore
             }
             let point = NSEvent.mouseLocation
             if self.dismissPreviewOverAppPanel(at: point) { return }
-            if self.preview.containsMouse || self.panels.values.contains(where: { $0.isVisible && $0.frame.contains(point) }) {
+            if self.preview.containsMouse || self.panels.values.contains(where: { $0.isVisible && $0.containsBar(at:point) }) {
                 self.previewOutsideSince = nil
                 return
             }
@@ -2436,8 +2437,8 @@ import TaskbarCore
             "fullscreenReasons":Dictionary(uniqueKeysWithValues: fullscreenDetector.reasons.map { (String($0.key),$0.value) }),
             "scans":scanCount,"notice":notice,"allSpaces":settings.allSpaces,
             "backgroundOpacity":NSNumber(value: settings.backgroundOpacity),
-            "layout":settings.floatingCapsules ? "floating" : "continuous","alignment":settings.alignment.rawValue,
-            "floatingGap":settings.floatingGap,"capsuleGap":settings.style.metrics.spacing,"previewHeight":settings.previewHeight,"barHeight":settings.style.metrics.barHeight,
+            "layout":settings.vistaAero ? "vista" : (settings.floatingCapsules ? "floating" : "continuous"),"alignment":settings.barAlignment.rawValue,
+            "floatingGap":settings.barStyle.metrics.gap,"capsuleGap":settings.barStyle.metrics.spacing,"previewHeight":settings.previewHeight,"barHeight":settings.barStyle.metrics.barHeight,
             "spaceTransition":lastSpaceTransition,
             "launcherArtwork":shelf.artworkDiagnostics,
             "launcherAnimation":shelf.animationDiagnostics,
@@ -2593,11 +2594,15 @@ import TaskbarCore
     }
     private func taskbarStyleSubmenu() -> AppMenu {
         var styles = AppMenu()
-        styles.command("Continuous Bar",symbol:"dock.rectangle",checked: !settings.floatingCapsules) { [weak self] in
-            self?.settings.floatingCapsules = false
+        styles.command("Continuous Bar",symbol:"dock.rectangle",checked: !settings.vistaAero && !settings.floatingCapsules) { [weak self] in
+            self?.settings.chooseStandardLayout(.continuous)
         }
-        styles.command("Floating Capsules",symbol:"rectangle.split.3x1",checked: settings.floatingCapsules) { [weak self] in
-            self?.settings.floatingCapsules = true
+        styles.command("Floating Capsules",symbol:"rectangle.split.3x1",checked: !settings.vistaAero && settings.floatingCapsules) { [weak self] in
+            self?.settings.chooseStandardLayout(.floating)
+        }
+        styles.divider()
+        styles.command("Vista Aero",symbol:"circle.hexagongrid",checked:settings.vistaAero) { [weak self] in
+            self?.settings.vistaAero.toggle()
         }
         return styles
     }
@@ -2647,7 +2652,7 @@ import TaskbarCore
         return menu
     }
     func taskbarContextMenu() -> AppMenu? {
-        guard !settings.floatingCapsules else { return nil }
+        guard !settings.barStyle.layout.isFloating else { return nil }
         var menu = AppMenu()
         appendTaskbarControls(to: &menu)
         menu.command("Taskbar Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }

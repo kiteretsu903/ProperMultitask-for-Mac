@@ -97,6 +97,51 @@ final class Settings {
         get { bounded("overlayOpacity",in: 0...1,fallback: 0) }
         set { defaults.set(newValue,forKey: "overlayOpacity"); changed?() }
     }
+    var vistaAero: Bool {
+        get { defaults.bool(forKey:"vistaAero") }
+        set { defaults.set(newValue,forKey:"vistaAero"); changed?() }
+    }
+    private(set) lazy var vistaImage: NSImage? = {
+        guard let data = defaults.data(forKey:"vistaButtonPNG"), let image = NSImage(data:data),
+              image.isValid, image.size == NSSize(width:128,height:128) else { return nil }
+        return image
+    }()
+    var vistaMark: VistaMark {
+        get {
+            guard let mark = defaults.string(forKey:"vistaMark").flatMap(VistaMark.init(rawValue:)),
+                  mark != .custom || vistaImage != nil else { return .petals }
+            return mark
+        }
+        set { defaults.set(newValue.rawValue,forKey:"vistaMark"); changed?() }
+    }
+    func importVistaImage(_ source: NSImage) -> Bool {
+        guard source.isValid, source.size.width > 0, source.size.height > 0,
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:128,pixelsHigh:128,bitsPerSample:8,
+                samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
+              let context = NSGraphicsContext(bitmapImageRep:bitmap) else { return false }
+        let scale = 128/max(source.size.width,source.size.height)
+        let w = source.size.width*scale, h = source.size.height*scale
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        source.draw(in:NSRect(x:(128-w)/2,y:(128-h)/2,width:w,height:h),from:.zero,operation:.copy,fraction:1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = bitmap.representation(using:.png,properties:[:]), let image = NSImage(data:data) else { return false }
+        defaults.set(data,forKey:"vistaButtonPNG")
+        vistaImage = image
+        vistaMark = .custom
+        return true
+    }
+    func removeVistaImage() {
+        let custom = vistaMark == .custom
+        defaults.removeObject(forKey:"vistaButtonPNG")
+        vistaImage = nil
+        if custom { vistaMark = .petals } else { changed?() }
+    }
+    func chooseStandardLayout(_ layout: TaskbarLayout) {
+        defaults.set(false,forKey:"vistaAero")
+        self.layout = layout
+    }
     var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
     var stickiesEnabled: Bool {
         get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? true }

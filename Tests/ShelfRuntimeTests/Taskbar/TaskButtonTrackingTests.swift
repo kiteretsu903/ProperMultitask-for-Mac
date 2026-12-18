@@ -156,12 +156,49 @@ final class TaskButtonTrackingTests: XCTestCase {
         let local = try XCTUnwrap(panel.buttons.first { $0.pinnedBundleID == "test.pinned.running" })
         XCTAssertTrue(try XCTUnwrap(local.controlPresentation).showsRunningIndicator)
 
+        let standard = controller.settings.style
+        let pins = panel.buttons.compactMap(\.pinnedBundleID)
+        controller.settings.vistaAero = true
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(controller.settings.style,standard)
+        XCTAssertEqual(panel.buttons.compactMap(\.pinnedBundleID),pins)
+        XCTAssertTrue(try XCTUnwrap(panel.shelfButton.controlPresentation).isOrb)
+        let launcher = controller.screenRect(panel.shelfButton)
+        let tip = NSPoint(x:launcher.midX,y:launcher.maxY-1)
+        XCTAssertFalse(panel.passesThrough(at:tip))
+        XCTAssertTrue(panel.passesThrough(at:NSPoint(x:launcher.minX+1,y:tip.y)))
+        XCTAssertTrue(panel.passesThrough(at:NSPoint(x:panel.frame.midX,y:tip.y)))
+        controller.settings.vistaAero = false
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.shelfButton.style,standard)
+        XCTAssertFalse(try XCTUnwrap(panel.shelfButton.controlPresentation).isOrb)
+
         // Removing all unpinned windows hides the divider and removes it from tracked layout frames.
         controller.windows.removeAll { $0.bundleID == "test.unpinned" }
         controller.renderPanel(panel, on: display, space: 1, preparing: true)
         XCTAssertTrue(panel.pinnedDivider.isHidden)
         XCTAssertNil(panel.reorderOrigins()["__pinned-divider"])
         XCTAssertNil(panel.layoutPositions()["__pinned-divider"])
+    }
+
+    @MainActor func testVistaCustomMarkRoundTripAndRemoval() throws {
+        let suite = UUID().uuidString
+        let settings = Settings(suite:suite)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        let source = NSImage(size:NSSize(width:48,height:32),flipped:false) { bounds in
+            NSColor.systemBlue.setFill()
+            bounds.fill()
+            return true
+        }
+        settings.vistaAero = true
+        XCTAssertTrue(settings.importVistaImage(source))
+        let restored = Settings(suite:suite)
+        XCTAssertEqual(restored.barStyle.vistaMark,.custom)
+        XCTAssertNotNil(restored.barStyle.vistaImage)
+        restored.removeVistaImage()
+        let removed = Settings(suite:suite)
+        XCTAssertNil(removed.vistaImage)
+        XCTAssertNotEqual(removed.barStyle.vistaMark,.custom)
     }
 
     @MainActor func testIconCapsulesShareCenteredArtworkAndEdgeContourAcrossStyles() throws {
