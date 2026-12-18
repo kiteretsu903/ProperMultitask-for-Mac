@@ -155,8 +155,19 @@ struct VistaButtonPlate: View {
     let dragImage: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private var active: Bool { value.pressed || (value.selected && !value.inactive) }
+
+    private var outerRim: LinearGradient {
+        if value.pressed {
+            return vertical(.black.opacity(0.70), .black.opacity(0.50), .black.opacity(0.51))
+        }
+        if active {
+            return vertical(.black.opacity(0.38), .black.opacity(0.27), .black.opacity(0.28))
+        }
+        return vertical(.black.opacity(0.18), .black.opacity(0.1368), .black.opacity(0.1656))
+    }
+
     var body: some View {
-        let active = value.pressed || (value.selected && !value.inactive)
         let border = TaskbarControlShape(geometry: value.geometry)
         let plain =
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
@@ -168,9 +179,7 @@ struct VistaButtonPlate: View {
                 if active {
                     border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
                 }
-                border.strokeBorder(
-                    vertical(.black.opacity(active ? 0.70 : 0.18), .black.opacity(active ? 0.50 : 0.1368),
-                             .black.opacity(active ? 0.51 : 0.1656)), lineWidth: 0.8)
+                border.strokeBorder(outerRim, lineWidth: 0.8)
                 border.inset(by: 0.8).strokeBorder(
                     vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075),
                              .white.opacity(active ? 0.26 : 0.07)), lineWidth: 0.65)
