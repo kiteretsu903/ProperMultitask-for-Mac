@@ -688,7 +688,7 @@ import TaskbarCore
         guard let decision = TaskbarShortcutNavigation.resolveSlot(item) else { return }
         switch decision {
         case .launchPinned(let bundleID):
-            launchOrActivatePinnedApp(bundleID)
+            openPinnedApp(bundleID)
         case .toggleSingleWindow(let id):
             if let window = entry.members.first(where: { $0.identity == id }) {
                 activateFromCapsule(window)
@@ -1704,12 +1704,13 @@ import TaskbarCore
                 b.toolTip = appName
                 b.clicked = { [weak self,weak b] in
                     guard let self, let b else { return }
+                    let otherDesktopMembers = self.windows.filter { $0.bundleID == bundleID }
                     if otherDesktopMembers.count > 1 { self.showPreview(otherDesktopMembers,button: b,display: display) }
                     else if let window = otherDesktopMembers.first {
                         self.suppressPreviewUntilPointerLeaves(button: b,displayID: display.geometry.id)
                         self.activateFromCapsule(window)
                     } else {
-                        self.launchOrActivatePinnedApp(bundleID)
+                        self.openPinnedApp(bundleID)
                     }
                 }
                 b.middleClicked = otherDesktopMembers.count == 1 ? { [weak self] in
@@ -1730,15 +1731,13 @@ import TaskbarCore
                 b.fileDragActivate = { [weak self] in
                     guard let self, !self.shouldHideBar(on: display.geometry.id) else { return }
                     self.preview.hide()
-                    if let target = otherDesktopMembers.first { self.activate(target) }
-                    else { self.launchOrActivatePinnedApp(bundleID) }
+                    if let target = self.windows.first(where: { $0.bundleID == bundleID }) { self.activate(target) }
+                    else { self.openPinnedApp(bundleID) }
                 }
                 b.context = { [weak self,weak b] in
                     guard let self, let b else { return AppMenu() }
                     self.suppressPreviewUntilPointerLeaves(button: b,displayID: display.geometry.id,animated: false)
-                    if otherDesktopMembers.isEmpty { return self.pinnedClosedContextMenu(bundleID) }
-                    if otherDesktopMembers.count == 1 { return self.contextMenu(otherDesktopMembers[0],pinned: true) }
-                    return self.mergedContextMenu(otherDesktopMembers,pinned: true)
+                    return self.pinnedContextMenu(bundleID)
                 }
                 if b.superview == nil { panel.background.controls.addSubview(b) }
                 b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
@@ -2556,7 +2555,7 @@ import TaskbarCore
                     if let active = self.windows.first(where: { $0.bundleID == bundleID }) {
                         self.activate(active)
                     } else {
-                        self.launchOrActivatePinnedApp(bundleID)
+                        self.openPinnedApp(bundleID)
                     }
                 }
             } else {
@@ -2574,14 +2573,11 @@ import TaskbarCore
         }
         overflowMenuPresenter.popUp(menu,at: NSPoint(x: button.bounds.midX,y: button.bounds.midY),for: button)
     }
-    private func launchOrActivatePinnedApp(_ bundleID: String) {
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-            running.unhide(); running.activate(options: [])
-            return
-        }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            NSWorkspace.shared.openApplication(at: url,configuration: .init())
-        }
+    private func openPinnedApp(_ bundleID: String) {
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        // Opening a running app lets it handle reopen, including creating a window.
+        guard let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        NSWorkspace.shared.openApplication(at: url,configuration: .init())
     }
     private func taskbarStyleSubmenu() -> AppMenu {
         var styles = AppMenu()
@@ -2701,17 +2697,56 @@ import TaskbarCore
         }
         return menu
     }
-    func pinnedClosedContextMenu(_ bundleID: String) -> AppMenu {
-        var menu = AppMenu()
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            menu.command("Show in Finder",symbol:"folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            menu.divider()
+    func pinnedContextMenu(_ bundleID: String) -> AppMenu {
+        let members = windows.filter { $0.bundleID == bundleID }
+        if let first = members.first {
+            return members.count == 1 ? contextMenu(first,pinned: true) : mergedContextMenu(members,pinned: true)
         }
+        var menu = AppMenu()
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        menu.command("Open",enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
+        appendAppCommands(to: &menu,bundleID: bundleID,pinned: true,url: url)
+        if let app {
+            menu.divider()
+            menu.command("Quit \(app.localizedName ?? bundleID)") { [weak self] in
+                guard !app.isTerminated else { return }
+                if !app.terminate() { self?.notice = "The app could not quit." }
+            }
+        }
+        return menu
+    }
+    private func appendAppCommands(to menu: inout AppMenu,bundleID: String,pinned: Bool,url: URL?) {
+        if pinned {
+            menu.command("Show in Finder",symbol:"folder",enabled: url != nil) {
+                if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        }
+        menu.divider()
         if settings.showDisplayStyleMenu {
             menu.submenu("Display Style",displayStyleSubmenu(for: bundleID))
         }
-        menu.command("Unpin from Taskbar",symbol:"pin.slash") { [weak self] in self?.unpinApp(bundleID) }
-        return menu
+        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
+            self?.togglePinApp(bundleID)
+        }
+        if !pinned {
+            menu.command("Exclude from Taskbar") { [weak self] in
+                self?.excludeAppFromTaskbar(bundleID)
+            }
+        }
+    }
+    private func appendWindowAppCommands(to menu: inout AppMenu,window: TrackedWindow,pinned: Bool) {
+        var url: URL?
+        if pinned {
+            let app = NSRunningApplication.runningApplications(withBundleIdentifier: window.bundleID)
+                .first { $0.processIdentifier == window.identity.pid }
+            url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: window.bundleID)
+        }
+        appendAppCommands(to: &menu,bundleID: window.bundleID,pinned: pinned,url: url)
+        menu.divider()
+        menu.command("Quit \(window.appName)") { [weak self] in
+            Task { await self?.performPreviewAction(.quitApp,on: window) }
+        }
     }
     func contextMenu(_ window: TrackedWindow, pinned: Bool = false) -> AppMenu {
         var menu = AppMenu()
@@ -2721,22 +2756,7 @@ import TaskbarCore
         menu.command("Close Window",symbol:"xmark") { [weak self] in
             Task { await self?.performPreviewAction(.closeWindow,on: window) }
         }
-        menu.divider()
-        if settings.showDisplayStyleMenu {
-            menu.submenu("Display Style",displayStyleSubmenu(for: window.bundleID))
-        }
-        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
-            self?.togglePinApp(window.bundleID)
-        }
-        if !pinned {
-            menu.command("Exclude from Taskbar") { [weak self] in
-                self?.excludeAppFromTaskbar(window.bundleID)
-            }
-        }
-        menu.divider()
-        menu.command("Quit \(window.appName)") { [weak self] in
-            Task { await self?.performPreviewAction(.quitApp,on: window) }
-        }
+        appendWindowAppCommands(to: &menu,window: window,pinned: pinned)
         return menu
     }
     func mergedContextMenu(_ members: [TrackedWindow], pinned: Bool = false) -> AppMenu {
@@ -2782,22 +2802,7 @@ import TaskbarCore
                 }
             }
         }
-        menu.divider()
-        if settings.showDisplayStyleMenu {
-            menu.submenu("Display Style",displayStyleSubmenu(for: first.bundleID))
-        }
-        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
-            self?.togglePinApp(first.bundleID)
-        }
-        if !pinned {
-            menu.command("Exclude from Taskbar") { [weak self] in
-                self?.excludeAppFromTaskbar(first.bundleID)
-            }
-        }
-        menu.divider()
-        menu.command("Quit \(first.appName)") { [weak self] in
-            Task { await self?.performPreviewAction(.quitApp,on: first) }
-        }
+        appendWindowAppCommands(to: &menu,window: first,pinned: pinned)
         return menu
     }
     var shortcutNeedsRecovery: Bool {

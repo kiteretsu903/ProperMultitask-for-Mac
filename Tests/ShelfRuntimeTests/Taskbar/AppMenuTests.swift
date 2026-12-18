@@ -25,6 +25,39 @@ import XCTest
         return (controller, cleanup)
     }
 
+    func testPinnedMenuSeparatesRunningStateFromTrackedWindows() throws {
+        _ = NSApplication.shared
+        let (controller, cleanup) = makeController()
+        defer { cleanup() }
+
+        let closed = controller.pinnedContextMenu("test.closed.\(UUID())").items
+        for title in ["Open", "Show in Finder"] {
+            XCTAssertFalse(try XCTUnwrap(closed.first { $0.title == title }).enabled)
+        }
+        XCTAssertFalse(closed.contains { $0.title.hasPrefix("Quit ") })
+
+        let id = "com.apple.finder"
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else {
+            throw XCTSkip("Requires a running Finder")
+        }
+        func titles() -> Set<String> { Set(controller.pinnedContextMenu(id).items.filter(\.enabled).map(\.title)) }
+        let running = titles()
+        XCTAssertTrue(["Open", "Show in Finder", "Quit \(finder.localizedName ?? id)"].allSatisfy(running.contains))
+        XCTAssertFalse(running.contains("Close Window"))
+
+        for number in 1...2 {
+            controller.windows.append(TrackedWindow(
+                identity: .init(pid: finder.processIdentifier, launched: 1, windowID: UInt32(number)),
+                appName: "Finder", bundleID: id, title: "Window \(number)",
+                frame: NSRect(x: 100, y: 100, width: 480, height: 320), spaces: [2],
+                minimized: false, appHidden: false, focused: false))
+            let menu = titles()
+            XCTAssertFalse(menu.contains("Open"))
+            XCTAssertTrue(menu.contains("Show in Finder"))
+            XCTAssertTrue(menu.contains(number == 1 ? "Close Window" : "Close All"))
+        }
+    }
+
     func testSelectiveMenuSymbolVisibility() throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
         _ = NSApplication.shared
