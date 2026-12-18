@@ -137,7 +137,8 @@ struct VistaBackdrop: View {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color(0x10161c).opacity(0.57)
+                Color.gray.opacity(0.26).blendMode(.saturation)
+                Color(0x151718).opacity(0.57)
             }
             Rectangle().fill(reflection)
             VStack(spacing: 0) {
@@ -156,6 +157,7 @@ struct VistaButtonPlate: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var active: Bool { value.pressed || (value.selected && !value.inactive) }
+    private var sideAndBottomStrength: Double { active ? 1 : 0.70 }
 
     private var outerRim: LinearGradient {
         if value.pressed {
@@ -164,7 +166,8 @@ struct VistaButtonPlate: View {
         if active {
             return vertical(.black.opacity(0.38), .black.opacity(0.27), .black.opacity(0.28))
         }
-        return vertical(.black.opacity(0.18), .black.opacity(0.1368), .black.opacity(0.1656))
+        return vertical(.black.opacity(0.18), .black.opacity(0.1368 * sideAndBottomStrength),
+                        .black.opacity(0.1656 * sideAndBottomStrength))
     }
 
     var body: some View {
@@ -175,14 +178,14 @@ struct VistaButtonPlate: View {
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
             if active || !plain {
-                border.fill(active ? Color(0x010a16).opacity(0.47) : Color(0xecf7ff).opacity(0.012))
+                border.fill(active ? Color(0x010a16).opacity(value.pressed ? 0.47 : 0.38) : Color(0xecf7ff).opacity(0.012))
                 if active {
                     border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
                 }
                 border.strokeBorder(outerRim, lineWidth: 0.8)
                 border.inset(by: 0.8).strokeBorder(
-                    vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075),
-                             .white.opacity(active ? 0.26 : 0.07)), lineWidth: 0.65)
+                    vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075 * sideAndBottomStrength),
+                             .white.opacity(active ? 0.26 : 0.07 * sideAndBottomStrength)), lineWidth: 0.65)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
         }
