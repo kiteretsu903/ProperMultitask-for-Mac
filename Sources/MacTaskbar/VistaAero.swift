@@ -112,17 +112,18 @@ struct VistaOrb: View {
     }
 }
 
-// A single reflection spans the whole bar. Buttons only change local contrast.
+// Keep the glass horizon at the same height on the bar and its inset buttons.
+private let glassHorizon: CGFloat = 0.42
+
 struct VistaBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private let reflection = LinearGradient(
         stops: [
             .init(color: .white.opacity(0.30), location: 0),
             .init(color: .white.opacity(0.20), location: 0.10),
-            .init(color: .white.opacity(0.12), location: 0.39),
-            .init(color: .white.opacity(0.10), location: 0.455),
-            .init(color: .white.opacity(0.055), location: 0.475),
-            .init(color: .black.opacity(0.04), location: 0.505),
+            .init(color: .white.opacity(0.12), location: glassHorizon - 0.055),
+            .init(color: .white.opacity(0.10), location: glassHorizon - 0.015),
+            .init(color: .black.opacity(0.04), location: glassHorizon + 0.015),
             .init(color: .black.opacity(0.15), location: 0.83),
             .init(color: Color(0x1b3957).opacity(0.12), location: 1),
         ], startPoint: .top, endPoint: .bottom)
@@ -158,8 +159,9 @@ struct VistaButtonPlate: View {
 
     var body: some View {
         let active = value.pressed || (value.selected && !value.inactive)
-        let border = RoundedRectangle(
-            cornerRadius: 3 * value.style.metrics.controlHeight / 26, style: .circular)
+        let metrics = value.style.metrics
+        let horizon = (metrics.barHeight * glassHorizon - metrics.controlY) / metrics.controlHeight
+        let border = RoundedRectangle(cornerRadius: 3 * metrics.controlHeight / 26, style: .circular)
         let plain =
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
             && value.geometry.notificationBadge.isEmpty
@@ -173,18 +175,16 @@ struct VistaButtonPlate: View {
                     border.fill(LinearGradient(stops: [
                         .init(color: .white.opacity(0.55), location: 0),
                         .init(color: .white.opacity(0.40), location: 0.14),
-                        .init(color: Color(0xc6e3f2).opacity(0.15), location: 0.43),
-                        .init(color: .white.opacity(0.022), location: 0.48),
+                        .init(color: Color(0xc6e3f2).opacity(0.15), location: horizon - 0.02),
+                        .init(color: .white.opacity(0.022), location: horizon + 0.015),
                     ], startPoint: .top, endPoint: .bottom))
                 }
                 border.strokeBorder(
-                    active ? vertical(.black.opacity(0.74), .black.opacity(0.74)) :
-                        vertical(.black.opacity(0.44), .black.opacity(0.35), .black.opacity(0.24)), lineWidth: 0.75)
-                    .blur(radius: 0.25)
-                border.inset(by: 0.8).strokeBorder(
-                    vertical(.white.opacity(active ? 0.09 : 0.42), .white.opacity(0.05),
-                             .white.opacity(active ? 0.32 : 0.075)), lineWidth: 0.55)
-                    .shadow(color: .white.opacity(0.22), radius: 0.6)
+                    active ? vertical(.black.opacity(0.80), .black.opacity(0.66)) :
+                        vertical(.black.opacity(0.66), .black.opacity(0.58), .black.opacity(0.74)), lineWidth: 1)
+                border.inset(by: 1).strokeBorder(
+                    vertical(.white.opacity(active ? 0.08 : 0.56), .white.opacity(active ? 0.08 : 0.20),
+                             .white.opacity(active ? 0.36 : 0.14)), lineWidth: 0.75)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
         }

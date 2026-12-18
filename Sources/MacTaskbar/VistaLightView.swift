@@ -42,7 +42,9 @@ import AppKit
             reflection.opacity = 0
             core.addSublayer(reflection)
         } else {
-            bloom.colors = [0.75, 0.44, 0.22, 0].map { blue.withAlphaComponent($0).cgColor }
+            let indigo = NSColor(srgbRed: 0.27, green: 0.50, blue: 0.98, alpha: 1)
+            bloom.colors = [indigo.withAlphaComponent(0.76).cgColor, indigo.withAlphaComponent(0.43).cgColor,
+                            blue.withAlphaComponent(0.20).cgColor, blue.withAlphaComponent(0).cgColor]
             bloom.locations = [0, 0.32, 0.64, 1]
             let cyan = NSColor(srgbRed: 0.30, green: 0.95, blue: 1, alpha: 1)
             core.colors = [0.86, 0.44, 0].map { cyan.withAlphaComponent($0).cgColor }
@@ -55,7 +57,9 @@ import AppKit
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        frame = CGRect(origin: .zero, size: size)
+        // Keep the moving light inside the dark rim, including at the ends of a button.
+        let inset: CGFloat = value.isOrb ? 0 : 1
+        frame = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
         pressed = value.pressed
         if let reflection {
             let diameter = value.style.orbDiameter
@@ -82,7 +86,7 @@ import AppKit
         } else {
             let h = size.height
             layer?.masksToBounds = true
-            layer?.cornerRadius = h * 3 / 26
+            layer?.cornerRadius = h * 3 / 26 - inset
             bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
             // Reserve the bottom edge of pinned icons for the running indicator.
             core.isHidden = value.geometry.title.isEmpty || value.showsRunningIndicator
@@ -103,10 +107,10 @@ import AppKit
         defer { CATransaction.commit() }
         if lit {
             let local = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : point
-            let x = local?.x ?? bounds.midX
-            let y = local?.y ?? bounds.midY
+            let x = (local?.x ?? frame.midX) - frame.minX
+            let y = (local?.y ?? frame.midY) - frame.minY
             bloom.position = CGPoint(x: x, y: bounds.maxY * 1.18 - y * 0.16)
-            core.position = CGPoint(x: x, y: bounds.maxY - 1.25)
+            core.position = CGPoint(x: x, y: bounds.maxY - 0.75)
         }
         let duration = !animated ? 0 : pressed ? 0.06 : lit ? 0.09 : 0.13
         transition(bloom, to: lit ? 1 : 0, duration: duration)
