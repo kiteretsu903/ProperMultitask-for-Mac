@@ -179,12 +179,13 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(prepared.size,NSSize(width:88,height:88))
         button.icon = prepared
         button.reorderItem = LayoutItem(app:"test.app",windows:[])
-        button.compactContent = true
         button.roundedSquare = true
         for layout in TaskbarLayout.allCases {
             for mode in [SurfaceRenderingMode.normal, .liquidGlass] {
                 var style = TaskbarStyle(layout:layout,renderingMode:mode)
                 let h = style.metrics.controlHeight
+                button.text = ""
+                button.compactContent = true
                 button.frame = CGRect(x:0,y:0,width:TaskButton.naturalCapsuleWidth("",style:style)*style.size.scale,height:h)
                 button.applyStyle(style)
                 let presentation = try XCTUnwrap(button.controlPresentation)
@@ -196,12 +197,31 @@ final class TaskButtonTrackingTests: XCTestCase {
                 button.applyStyle(style)
                 let filled = try XCTUnwrap(button.controlPresentation)
                 XCTAssertEqual(filled.geometry.icon,button.bounds)
-                let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,filled)],grabbed:filled.identifier,scale:2))
-                let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
-                // The translucent square must retain its corners and have no backing behind its face.
-                for x in [2,pixels.pixelsWide/4] {
-                    let color = try XCTUnwrap(pixels.colorAt(x:x,y:2))
-                    XCTAssertEqual(color.alphaComponent,0.49,accuracy:0.03)
+                func render(_ value: TaskbarControlPresentation) throws -> NSBitmapImageRep {
+                    let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,value)],grabbed:value.identifier,scale:2))
+                    return try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+                }
+                let single = try render(filled)
+                button.text = "Example"
+                button.compactContent = false
+                button.frame.size.width = 4*h
+                button.applyStyle(style)
+                let titled = try render(XCTUnwrap(button.controlPresentation))
+                for pixels in [single,titled] {
+                    for x in [2,single.pixelsWide/4] {
+                        let color = try XCTUnwrap(pixels.colorAt(x:x,y:2))
+                        XCTAssertEqual(color.alphaComponent,0.49,accuracy:0.03)
+                    }
+                }
+                // Both edges must be backed before the icon's trailing corners begin.
+                // A fractional control height can leave a transparent raster row.
+                let rows = (0..<titled.pixelsHigh).filter { y in
+                    (titled.colorAt(x:titled.pixelsWide/2,y:y)?.alphaComponent ?? 0) > 0.9
+                }
+                for y in [try XCTUnwrap(rows.first),try XCTUnwrap(rows.last)] {
+                    for x in (single.pixelsWide/2+1)...(single.pixelsWide+2) {
+                        XCTAssertGreaterThan(try XCTUnwrap(titled.colorAt(x:x,y:y)).alphaComponent,0.9)
+                    }
                 }
             }
         }

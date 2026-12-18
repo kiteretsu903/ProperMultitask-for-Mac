@@ -137,6 +137,19 @@ struct TaskbarControlShape: Shape {
     }
 }
 
+// The icon owns the leading corners. Keep the full contour for hit testing.
+private struct TaskbarPlateShape: Shape {
+    let geometry: TaskbarControlGeometry
+    func path(in rect: CGRect) -> Path {
+        let outline = TaskbarControlShape(geometry:geometry).path(in:rect)
+        guard geometry.edgeIcon else { return outline }
+        let start = rect.minX + geometry.icon.midX
+        guard rect.maxX > start else { return Path() }
+        let trailing = CGRect(x:start,y:rect.minY,width:rect.maxX-start,height:rect.height)
+        return outline.intersection(Path(trailing.insetBy(dx:0,dy:-1)))
+    }
+}
+
 @MainActor private struct TaskbarControlPlate: View {
     let value: TaskbarControlPresentation
     var dragImage = false
@@ -144,7 +157,7 @@ struct TaskbarControlShape: Shape {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        let shape = TaskbarControlShape(geometry:value.geometry)
+        let shape = TaskbarPlateShape(geometry:value.geometry)
         Group {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
@@ -192,14 +205,15 @@ struct TaskbarControlShape: Shape {
                                         .mask(image.aspectRatio(contentMode:.fit))
                                 }
                             }
-                    } else if geometry.edgeIcon {
-                        image.clipShape(TaskbarControlShape(geometry:geometry))
+                    } else {
+                        image.aspectRatio(contentMode:.fit)
                     }
-                    else { image.aspectRatio(contentMode:.fit) }
                 }.foregroundStyle(value.style.dark ? Color.white : .black)
                     .frame(width:geometry.icon.width,height:geometry.icon.height)
                     .position(x:geometry.icon.midX,y:geometry.icon.midY)
-                    .opacity(value.inactive ? 0.6 : 1)
+                    // Keep the hidden end of the plate from showing through a minimized icon.
+                    .contrast(value.inactive && geometry.edgeIcon && !geometry.isStandaloneIcon ? 0.6 : 1)
+                    .opacity(value.inactive && (!geometry.edgeIcon || geometry.isStandaloneIcon) ? 0.6 : 1)
             }
             if geometry.title.width > 0 {
                 Text(value.text).font(.system(size:geometry.titleFont,weight:.medium))
@@ -254,7 +268,7 @@ struct TaskbarControlShape: Shape {
                 TaskbarControlContent(value:value)
                     .background {
                         if !value.geometry.isStandaloneIcon {
-                            TaskbarControlShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255))
+                            TaskbarPlateShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255))
                         }
                     }
                     .contentShape(TaskbarControlShape(geometry:value.geometry))
@@ -509,7 +523,7 @@ struct TaskbarControlShape: Shape {
         if geometryChanged {
             light.isHidden = geometry.isStandaloneIcon
             outlineGeometry = geometry
-            outline = TaskbarControlShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath
+            outline = TaskbarPlateShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath
         }
         outlineOrigin = button.frame.origin
         if (geometryChanged || originChanged), (light.target != nil || light.edgesVisible) {
