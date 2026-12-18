@@ -133,7 +133,7 @@ struct VistaBackdrop: View {
             } else {
                 if #available(macOS 26, *) {
                     // Crop away the refracting rim without rasterizing the live backdrop.
-                    Color.clear.glassEffect(.clear, in: Rectangle()).padding(-16).clipped()
+                    Color.clear.glassEffect(.regular, in: Rectangle()).padding(-16).clipped()
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
