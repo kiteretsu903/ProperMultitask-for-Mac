@@ -13,7 +13,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var onGestureSettled: ((UInt) -> Void)?
     private let openerMenuPresenter = AppContextMenuPresenter()
     var openerContextMenu: (() -> AppMenu?)?
-    var onVisibilityChange: ((Bool) -> Void)?
+    var onVisibilityChange: ((Bool, CGDirectDisplayID?) -> Void)?
     var onPresenceChange: ((ShelfPresence) -> Void)?
     var onSettings: (() -> Void)?
     var onManageCategories: ((String?) -> Void)?
@@ -1014,7 +1014,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if panel?.isKeyWindow == true { canvas?.focusSearch() }
             flushDeferredPresentation()
         } else {
-            intent.dismiss(immediate:false); onVisibilityChange?(false); finishClose(epoch:intent.presentationEpoch)
+            intent.dismiss(immediate:false); onVisibilityChange?(false, nil); finishClose(epoch:intent.presentationEpoch)
         }
         recordEvent("gestureSettled",details:["token":token,"visible":wantsVisible])
         if accessibilityAppearancePending { accessibilityDisplayChanged() }
@@ -1059,7 +1059,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel()
         let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
             Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
-        intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible); opener = anchor; currentStyle = style
+        intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil); opener = anchor; currentStyle = style
         if reverseGlass {
             if intent.wantsVisible { panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false) }
             publishPresence(); animateVisibility(); return
@@ -1367,7 +1367,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     private func publishPresence() {
-        onVisibilityChange?(intent.wantsVisible)
+        onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil)
         let value = ShelfPresence(displayID: intent.display,occupiesTaskbar: intent.occupied)
         guard value != presence else { return }; presence = value; onPresenceChange?(value)
     }
@@ -1399,7 +1399,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         alertPopover.dismiss(animated: false)
         canvas?.cancelRename(); renameID = nil
         intent.dismiss(immediate: immediate)
-        onVisibilityChange?(intent.wantsVisible)
+        onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil)
         if immediate {
             visibilityTimer?.invalidate(); visibilityTimer = nil; canvas?.keyboardFocusVisible = false; canvas?.suspendPointerLight(); panel?.alphaValue = 0; panel?.orderOut(nil); cancelGenie(resetWarp:false)
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false

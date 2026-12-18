@@ -5,43 +5,12 @@ import IOKit
 enum ShelfDesktopMode: String { case unknown, normal, showDesktop, missionControl }
 
 struct ShelfGestureSystemSettings: Equatable {
-    var launchpad: Bool?
-    var showDesktop: Bool?
-    var majorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
     var occupiedSwipeFingers: Set<Int> = []
-    var openingName: String? { majorVersion >= 27 ? "Apps" : majorVersion <= 15 ? "Launchpad" : nil }
-    var openingConflict: Bool { openingName != nil && launchpad == true }
-    var openingUnknown: Bool { openingName != nil && launchpad == nil }
+
     static func read() -> Self {
-        let domain = "com.apple.dock" as CFString
-        CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-        func flag(_ name: String) -> Bool? {
-            guard let value = CFPreferencesCopyValue(name as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) as? NSNumber,
-                  CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
-            return value.boolValue
-        }
-        let version=ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        // macOS 27's Apps switch updates the trackpad's effective preferences;
-        // the old Dock Launchpad flag can remain true after Apps is turned off.
-        var result = resolve(majorVersion:version,legacyDock:version <= 15 ? flag("showLaunchpadGestureEnabled") : nil,
-                       deviceStates:version >= 27 ? trackpadOpeningStates() : [],showDesktop:flag("showDesktopGestureEnabled"))
-        result.occupiedSwipeFingers = readOccupiedSwipeFingers()
-        return result
+        Self(occupiedSwipeFingers: readOccupiedSwipeFingers())
     }
-    static func resolve(majorVersion: Int, legacyDock: Bool?, deviceStates: [Bool?], showDesktop: Bool?) -> Self {
-        let opening=majorVersion >= 27 ? combine(deviceStates) : majorVersion <= 15 ? legacyDock : nil
-        return .init(launchpad:opening,showDesktop:showDesktop,majorVersion:majorVersion)
-    }
-    static func pinchState(_ value: Any?) -> Bool? {
-        guard let value=value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-        let number=value.doubleValue
-        guard number.isFinite, number >= 0, number.rounded() == number else { return nil }
-        return number > 0
-    }
-    static func combine(_ states: [Bool?]) -> Bool? {
-        if states.contains(where:{ $0 == true }) { return true }
-        return !states.isEmpty && states.allSatisfy { $0 == false } ? false : nil
-    }
+
     private static func readOccupiedSwipeFingers() -> Set<Int> {
         let keys = [
             ("TrackpadThreeFingerHorizSwipeGesture", 3),
@@ -69,7 +38,7 @@ struct ShelfGestureSystemSettings: Equatable {
             var fallbackDomain: CFString?
             if let builtIn = (IORegistryEntryCreateCFProperty(device, "MT Built-In" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue {
                 let name = builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad"
-                let domain = name as CFString
+                let domain = (builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad") as CFString
                 if synchronizedDomains.insert(name).inserted {
                     CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
                     CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
@@ -92,140 +61,323 @@ struct ShelfGestureSystemSettings: Equatable {
         }
         return result
     }
-    private static func trackpadOpeningStates() -> [Bool?] {
-        var iterator: io_iterator_t=0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("AppleMultitouchDevice"),&iterator) == KERN_SUCCESS else { return [] }
-        defer { IOObjectRelease(iterator) }
-        var states: [Bool?]=[]
-        while case let device=IOIteratorNext(iterator), device != 0 {
-            defer { IOObjectRelease(device) }
-            // Ignore multitouch mice and other surfaces with no four-finger capability.
-            guard (IORegistryEntryCreateCFProperty(device,"TrackpadFourFingerGestures" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? NSNumber)?.boolValue == true else { continue }
-            let effective=IORegistryEntryCreateCFProperty(device,"MultitouchPreferences" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? [String:Any]
-            if let value=effective?["TrackpadFourFingerPinchGesture"] { states.append(pinchState(value)); continue }
-            let builtIn=(IORegistryEntryCreateCFProperty(device,"MT Built-In" as CFString,kCFAllocatorDefault,0)?.takeRetainedValue() as? NSNumber)?.boolValue
-            guard let builtIn else { states.append(nil); continue }
-            let domain=(builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad") as CFString
-            CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesCurrentHost)
-            CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-            let value=CFPreferencesCopyValue("TrackpadFourFingerPinchGesture" as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesCurrentHost)
-                ?? CFPreferencesCopyValue("TrackpadFourFingerPinchGesture" as CFString,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-            states.append(pinchState(value))
+}
+
+/// Thread-safe SkyLight probe that compares layer-0 window bounds against
+/// WindowServer transforms on the target display. This detects macOS 27.3+
+/// Show Desktop and Mission Control even when Dock AX notifications stay silent.
+final class ShelfDesktopProbe: @unchecked Sendable {
+    enum Result: Equatable {
+        case normal(windowCount: Int)
+        case displaced
+        case unavailable
+    }
+
+    static let shared = ShelfDesktopProbe()
+
+    private typealias Connection = @convention(c) () -> UInt32
+    private typealias Transform = @convention(c) (UInt32, UInt32, UnsafeMutablePointer<CGAffineTransform>) -> Int32
+
+    private let handle: UnsafeMutableRawPointer?
+    private let connection: Connection?
+    private let transform: Transform?
+    private let ownPID = getpid()
+    private let cacheLock = NSLock()
+    private var cached: (displayID: CGDirectDisplayID, time: TimeInterval, result: Result)?
+
+    init() {
+        let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL)
+        self.handle = handle
+        self.connection = handle.flatMap { dlsym($0, "CGSMainConnectionID") }.map { unsafeBitCast($0, to: Connection.self) }
+        self.transform = handle.flatMap { dlsym($0, "CGSGetWindowTransform") }.map { unsafeBitCast($0, to: Transform.self) }
+    }
+
+    deinit {
+        if let handle { dlclose(handle) }
+    }
+
+    func probe(displayID: CGDirectDisplayID? = nil, pointer: CGPoint? = nil, maxAge: TimeInterval = 0) -> Result {
+        let resolvedDisplayID = displayID ?? Self.displayID(for: pointer)
+        let now = ProcessInfo.processInfo.systemUptime
+        if maxAge > 0, let entry = cacheLock.withLock({ cached }),
+           entry.displayID == resolvedDisplayID, now - entry.time <= maxAge {
+            return entry.result
         }
-        return states
+
+        let result = evaluate(displayID: resolvedDisplayID)
+        cacheLock.withLock {
+            cached = (resolvedDisplayID, now, result)
+        }
+        return result
     }
-    func allowsRawFallback(_ direction: ShelfPinchDirection) -> Bool {
-        direction == .inward ? openingName != nil && launchpad == false : showDesktop == false
+
+    private func evaluate(displayID: CGDirectDisplayID) -> Result {
+        guard let connection, let transform,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return .unavailable
+        }
+        let conn = connection()
+        let displayBounds = CGDisplayBounds(displayID)
+        var normalCount = 0
+        var displacedCount = 0
+
+        for window in windows {
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != ownPID,
+                  (window[kCGWindowOwnerName as String] as? String) != "Dock",
+                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0.1,
+                  let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let boundsValue = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsValue as CFDictionary),
+                  rect.width > 80, rect.height > 60 else { continue }
+
+            var pose = CGAffineTransform.identity
+            guard transform(conn, id, &pose) == 0 else { continue }
+
+            let originRect = (pose.tx.isFinite && pose.ty.isFinite)
+                ? CGRect(origin: CGPoint(x: -pose.tx, y: -pose.ty), size: rect.size)
+                : .null
+            guard rect.intersects(displayBounds) || (!originRect.isNull && originRect.intersects(displayBounds)) else { continue }
+
+            let identityMatch = abs(pose.a - 1) < 0.001
+                && abs(pose.d - 1) < 0.001
+                && abs(pose.b) < 0.001
+                && abs(pose.c) < 0.001
+                && abs(pose.tx + rect.minX) < 1
+                && abs(pose.ty + rect.minY) < 1
+            if identityMatch {
+                normalCount += 1
+            } else {
+                displacedCount += 1
+            }
+        }
+
+        if displacedCount > 0 && normalCount == 0 {
+            return .displaced
+        }
+        return .normal(windowCount: normalCount)
     }
-    var summary: String {
-        func title(_ value: Bool?) -> String { value.map { $0 ? "On" : "Off" } ?? "Unknown" }
-        let opening=openingName.map { "System \($0): \(title(launchpad)), " } ?? ""
-        return opening+"Show Desktop: \(title(showDesktop))"
+
+    static func classify(normalCount: Int, displacedCount: Int, axMode: ShelfDesktopMode) -> ShelfDesktopMode {
+        if displacedCount > 0 && normalCount == 0 {
+            return axMode == .missionControl ? .missionControl : .showDesktop
+        }
+        if normalCount > 0 {
+            return .normal
+        }
+        if (axMode == .showDesktop || axMode == .missionControl) { return axMode }
+        return .normal
+    }
+
+    static func classifyUnavailable(axMode: ShelfDesktopMode, previousMode: ShelfDesktopMode) -> ShelfDesktopMode {
+        if axMode == .showDesktop || axMode == .missionControl { return axMode }
+        if previousMode == .showDesktop || previousMode == .missionControl { return previousMode }
+        return axMode == .normal ? .normal : .unknown
+    }
+
+    private static func displayID(for pointer: CGPoint?) -> CGDirectDisplayID {
+        let location = pointer ?? CGEvent(source: nil)?.location
+        var count: UInt32 = 0
+        if let location, CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 {
+            var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+            var actual: UInt32 = 0
+            if CGGetActiveDisplayList(count, &ids, &actual) == .success {
+                for id in ids.prefix(Int(actual)) where CGDisplayBounds(id).contains(location) {
+                    return id
+                }
+            }
+        }
+        return CGMainDisplayID()
     }
 }
 
 @MainActor protocol ShelfDesktopMonitoring: AnyObject {
     var mode: ShelfDesktopMode { get }
     var changed: (() -> Void)? { get set }
+    func setTargetDisplay(_ provider: (@Sendable () -> CGDirectDisplayID?)?)
     func start() -> Bool
     func check()
-    func noteSystemSpread()
     func stop()
+    nonisolated func allowsInterception() -> Bool
 }
 
-private let shelfDesktopCallback: AXObserverCallback = { _,_,name,context in
+extension ShelfDesktopMonitoring {
+    func setTargetDisplay(_ provider: (@Sendable () -> CGDirectDisplayID?)?) {}
+}
+
+private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
     guard let context else { return }
     MainActor.assumeIsolated {
         Unmanaged<ShelfDesktopObserver>.fromOpaque(context).takeUnretainedValue().receive(name as String)
     }
 }
 
-/// Dock's undocumented AX Exposé notifications are also used by Dock AX observer's
-/// mission_control.c. Observe only; never invoke Dock actions or change prefs.
+/// Dock's undocumented AX Exposé notifications are supplemented by live
+/// SkyLight transform probing because
+/// macOS 27.3 can leave those AX notifications silent.
 @MainActor final class ShelfDesktopObserver: ShelfDesktopMonitoring {
     private(set) var mode: ShelfDesktopMode = .unknown
     var changed: (() -> Void)?
     private var observer: AXObserver?
     private var application: AXUIElement?
     private var dockPID: pid_t = 0
-    private var lastProbe = 0.0
     private var lastAttachAttempt = 0.0
-    private let names = ["AXExposeShowDesktop","AXExposeExit","AXExposeShowAllWindows","AXExposeShowFrontWindows"]
-    private typealias Connection = @convention(c) () -> UInt32
-    private typealias Transform = @convention(c) (UInt32,UInt32,UnsafeMutablePointer<CGAffineTransform>) -> Int32
-    private let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",RTLD_LAZY|RTLD_LOCAL)
-    private var connection: Connection? { handle.flatMap { dlsym($0,"CGSMainConnectionID") }.map { unsafeBitCast($0,to:Connection.self) } }
-    private var transform: Transform? { handle.flatMap { dlsym($0,"CGSGetWindowTransform") }.map { unsafeBitCast($0,to:Transform.self) } }
+    private let stateLock = NSLock()
+    private nonisolated(unsafe) var axMode: ShelfDesktopMode = .unknown
+    private nonisolated(unsafe) var observedMode: ShelfDesktopMode = .unknown
+    private nonisolated(unsafe) var targetDisplayProvider: (@Sendable () -> CGDirectDisplayID?)?
+    private let names = ["AXExposeShowDesktop", "AXExposeExit", "AXExposeShowAllWindows", "AXExposeShowFrontWindows"]
+
+    func setTargetDisplay(_ provider: (@Sendable () -> CGDirectDisplayID?)?) {
+        stateLock.withLock { targetDisplayProvider = provider }
+    }
+
     @discardableResult func start() -> Bool {
         stop()
-        guard AXIsProcessTrusted(), let dock = NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first else { return false }
+        _ = attachAXObserver()
+        reconcileMode(maxAge: 0.15)
+        return true
+    }
+
+    private func attachAXObserver() -> Bool {
+        guard AXIsProcessTrusted(), let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
         var observer: AXObserver?
-        guard AXObserverCreate(dock.processIdentifier,shelfDesktopCallback,&observer) == .success, let observer else { return false }
+        guard AXObserverCreate(dock.processIdentifier, shelfDesktopCallback, &observer) == .success, let observer else { return false }
         let app = AXUIElementCreateApplication(dock.processIdentifier)
         var registered: [String] = []
         for name in names {
-            guard AXObserverAddNotification(observer,app,name as CFString,Unmanaged.passUnretained(self).toOpaque()) == .success else {
-                for old in registered { AXObserverRemoveNotification(observer,app,old as CFString) }
+            guard AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(self).toOpaque()) == .success else {
+                for old in registered { AXObserverRemoveNotification(observer, app, old as CFString) }
                 return false
             }
             registered.append(name)
         }
-        self.observer = observer; application = app; dockPID = dock.processIdentifier
-        CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes)
-        check(); return true
+        self.observer = observer
+        self.application = app
+        self.dockPID = dock.processIdentifier
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        return true
     }
-    func receive(_ notification: String) {
-        switch notification {
-        case "AXExposeShowDesktop": setMode(.showDesktop)
-        case "AXExposeExit": setMode(.normal)
-        case "AXExposeShowAllWindows","AXExposeShowFrontWindows": setMode(.missionControl)
-        default: break
-        }
-    }
-    func noteSystemSpread() { setMode(.unknown); lastProbe = ProcessInfo.processInfo.systemUptime+0.5 }
-    func check() {
-        guard AXIsProcessTrusted() else { setMode(.unknown); return }
-        if observer == nil {
-            setMode(.unknown)
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now-lastAttachAttempt >= 1 else { return }
-            lastAttachAttempt = now; _ = start(); return
-        }
-        guard NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first?.processIdentifier == dockPID else {
-            _ = start(); return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard mode == .unknown, now-lastProbe >= 0.25 else { return }
-        lastProbe = now
-        // Notifications cannot replay the mode at subscription time. Positive
-        // evidence from a normal foreground window can establish normal; an
-        // empty desktop, missing transform SPI, or ambiguous window stays unknown.
-        if hasNormalForegroundWindow() { setMode(.normal) }
-    }
-    private func hasNormalForegroundWindow() -> Bool {
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              !["com.apple.dock","com.apple.finder"].contains(front.bundleIdentifier ?? ""),
-              let connection, let transform,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else { return false }
-        return windows.contains { window in
-            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == front.processIdentifier,
-                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0.9,
-                  let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let value = window[kCGWindowBounds as String] as? [String:Any],
-                  let rect = CGRect(dictionaryRepresentation:value as CFDictionary), rect.width > 80, rect.height > 60 else { return false }
-            var pose = CGAffineTransform.identity
-            guard transform(connection(),id,&pose) == 0 else { return false }
-            return abs(pose.a-1)<0.001 && abs(pose.d-1)<0.001 && abs(pose.b)<0.001 && abs(pose.c)<0.001 && abs(pose.tx+rect.minX)<1 && abs(pose.ty+rect.minY)<1
-        }
-    }
-    private func setMode(_ value: ShelfDesktopMode) { guard mode != value else { return }; mode = value; changed?() }
-    func stop() {
+
+    private func detachAXObserver() {
         if let observer, let application {
-            for name in names { AXObserverRemoveNotification(observer,application,name as CFString) }
-            CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes)
+            for name in names { AXObserverRemoveNotification(observer, application, name as CFString) }
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
-        observer = nil; application = nil; dockPID = 0; lastProbe = 0; setMode(.unknown)
+        observer = nil
+        application = nil
+        dockPID = 0
     }
-    deinit { if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes) }; if let handle { dlclose(handle) } }
+
+    func receive(_ notification: String) {
+        let next: ShelfDesktopMode?
+        switch notification {
+        case "AXExposeShowDesktop": next = .showDesktop
+        case "AXExposeExit": next = .normal
+        case "AXExposeShowAllWindows", "AXExposeShowFrontWindows": next = .missionControl
+        default: next = nil
+        }
+        guard let next else { return }
+        stateLock.withLock { axMode = next }
+        setMode(next)
+    }
+
+    func check() {
+        guard AXIsProcessTrusted() else {
+            stateLock.withLock { axMode = .unknown }
+            setMode(.unknown)
+            return
+        }
+        let currentDockPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
+        if observer == nil {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastAttachAttempt >= 1 {
+                lastAttachAttempt = now
+                _ = attachAXObserver()
+            }
+        } else if let currentDockPID, currentDockPID != dockPID {
+            detachAXObserver()
+            lastAttachAttempt = ProcessInfo.processInfo.systemUptime
+            _ = attachAXObserver()
+        }
+        let currentAX = stateLock.withLock { axMode }
+        if mode == .normal, currentAX != .showDesktop, currentAX != .missionControl {
+            return
+        }
+        reconcileMode(maxAge: 0.15)
+    }
+
+    private func reconcileMode(maxAge: TimeInterval) {
+        let (currentAX, provider) = stateLock.withLock { (axMode, targetDisplayProvider) }
+        let displayID = provider?()
+        switch ShelfDesktopProbe.shared.probe(displayID: displayID, maxAge: maxAge) {
+        case .displaced:
+            setMode(ShelfDesktopProbe.classify(normalCount: 0, displacedCount: 1, axMode: currentAX))
+        case .normal(let count):
+            if count > 0, currentAX == .showDesktop || currentAX == .missionControl {
+                stateLock.withLock { axMode = .normal }
+            }
+            setMode(ShelfDesktopProbe.classify(normalCount: count, displacedCount: 0, axMode: currentAX))
+        case .unavailable:
+            setMode(ShelfDesktopProbe.classifyUnavailable(axMode: currentAX, previousMode: mode))
+        }
+    }
+
+    nonisolated func allowsInterception() -> Bool {
+        let (currentAX, observed, provider) = stateLock.withLock { (axMode, observedMode, targetDisplayProvider) }
+        let displayID = provider?()
+        switch ShelfDesktopProbe.shared.probe(displayID: displayID, maxAge: 0) {
+        case .displaced:
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let ax = self.stateLock.withLock { self.axMode }
+                    self.setMode(ShelfDesktopProbe.classify(normalCount: 0, displacedCount: 1, axMode: ax))
+                }
+            }
+            return false
+        case .normal(let count):
+            if count > 0 {
+                if currentAX == .showDesktop || currentAX == .missionControl || observed != .normal {
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            let ax = self.stateLock.withLock { () -> ShelfDesktopMode in
+                                if self.axMode == .showDesktop || self.axMode == .missionControl {
+                                    self.axMode = .normal
+                                }
+                                return self.axMode
+                            }
+                            self.setMode(ShelfDesktopProbe.classify(normalCount: count, displacedCount: 0, axMode: ax))
+                        }
+                    }
+                }
+                return true
+            }
+            return currentAX != .showDesktop && currentAX != .missionControl
+        case .unavailable:
+            return ShelfDesktopProbe.classifyUnavailable(axMode: currentAX, previousMode: observed) == .normal
+        }
+    }
+
+    private func setMode(_ value: ShelfDesktopMode) {
+        stateLock.withLock { observedMode = value }
+        guard mode != value else { return }
+        mode = value
+        changed?()
+    }
+
+    func stop() {
+        detachAXObserver()
+        lastAttachAttempt = 0
+        stateLock.withLock { axMode = .unknown }
+        setMode(.unknown)
+    }
+
+    deinit {
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+    }
 }

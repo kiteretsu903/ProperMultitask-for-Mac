@@ -113,7 +113,7 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
 
         let bus = TrackpadMultitouchBus(useHardware: false)
         let desktop = FakeDesktopMonitor()
-        var system = ShelfGestureSystemSettings(launchpad: false, showDesktop: false, occupiedSwipeFingers: [])
+        var system = ShelfGestureSystemSettings(occupiedSwipeFingers: [])
         var rectRunning = false
         var rectInstalled = true
 
@@ -154,12 +154,12 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
         desktop.changed?()
         XCTAssertTrue(service.registered)
 
-        system = ShelfGestureSystemSettings(launchpad: false, showDesktop: false, occupiedSwipeFingers: [4])
+        system = ShelfGestureSystemSettings(occupiedSwipeFingers: [4])
         service.refreshSystemSettings()
         XCTAssertTrue(service.systemConflict)
         XCTAssertFalse(service.registered)
 
-        system = ShelfGestureSystemSettings(launchpad: false, showDesktop: false, occupiedSwipeFingers: [])
+        system = ShelfGestureSystemSettings(occupiedSwipeFingers: [])
         service.refreshSystemSettings()
         XCTAssertFalse(service.systemConflict)
         XCTAssertTrue(service.registered)
@@ -208,7 +208,7 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
         let service = WindowGlobalGesture(
             bus: bus,
             desktop: desktop,
-            systemSettings: { ShelfGestureSystemSettings(launchpad: false, showDesktop: false, occupiedSwipeFingers: []) },
+            systemSettings: { ShelfGestureSystemSettings(occupiedSwipeFingers: []) },
             permission: { true },
             makeMonitor: { _ in
                 FakeDeviceMonitor(onStart: {
@@ -245,7 +245,7 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
             return true
         }
         func check() { checkCalls += 1 }
-        func noteSystemSpread() {}
+        nonisolated func allowsInterception() -> Bool { true }
         func stop() {
             stopCalls += 1
             mode = .unknown

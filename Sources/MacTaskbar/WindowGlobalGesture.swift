@@ -215,7 +215,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
     private var pendingReconfigure = false
     private let actionEpoch = ActionEpoch()
 
-    private(set) var systemSettings = ShelfGestureSystemSettings(launchpad: nil, showDesktop: nil)
+    private(set) var systemSettings = ShelfGestureSystemSettings()
     private(set) var status = "Off"
     private(set) var registered = false
     private(set) var captureFailed = false
@@ -665,6 +665,10 @@ final class WindowGestureRuntime: @unchecked Sendable {
     }
 
     private func handleAction(_ action: WindowGestureAction, target: WindowGestureTargeter.Target, generation: UInt) {
+        guard desktop.allowsInterception() else {
+            desktop.check()
+            return
+        }
         let engine = resolvedEngine
         if engine == .rectangle {
             refreshRectangleIgnoredApps()

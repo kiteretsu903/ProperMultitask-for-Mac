@@ -27,8 +27,6 @@ public struct SetupHealthInput: Equatable, Sendable {
     public var accessibilityGranted: Bool
     public var previewsEnabled: Bool
     public var screenRecordingGranted: Bool
-    public var gestureEnabled: Bool
-    public var gestureConflict: Bool
     public var windowGestureEnabled: Bool
     public var windowGestureConflict: Bool
     public var loginAtLoginEnabled: Bool
@@ -43,8 +41,6 @@ public struct SetupHealthInput: Equatable, Sendable {
         accessibilityGranted: Bool,
         previewsEnabled: Bool,
         screenRecordingGranted: Bool,
-        gestureEnabled: Bool,
-        gestureConflict: Bool,
         windowGestureEnabled: Bool = false,
         windowGestureConflict: Bool = false,
         loginAtLoginEnabled: Bool,
@@ -58,8 +54,6 @@ public struct SetupHealthInput: Equatable, Sendable {
         self.accessibilityGranted = accessibilityGranted
         self.previewsEnabled = previewsEnabled
         self.screenRecordingGranted = screenRecordingGranted
-        self.gestureEnabled = gestureEnabled
-        self.gestureConflict = gestureConflict
         self.windowGestureEnabled = windowGestureEnabled
         self.windowGestureConflict = windowGestureConflict
         self.loginAtLoginEnabled = loginAtLoginEnabled
@@ -94,7 +88,7 @@ public enum SetupHealth {
         if input.previewsEnabled && !input.screenRecordingGranted {
             active.append(.screenRecording)
         }
-        if (input.gestureEnabled && input.gestureConflict) || (input.windowGestureEnabled && input.windowGestureConflict) {
+        if input.windowGestureEnabled && input.windowGestureConflict {
             active.append(.trackpadGestureConflict)
         }
         if input.windowGestureEnabled && input.windowGestureNeedsEngine {

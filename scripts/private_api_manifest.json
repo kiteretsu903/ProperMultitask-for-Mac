@@ -220,50 +220,43 @@
       "symbol": "AXExposeShowDesktop",
       "kind": "ax",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Observer registration failure leaves desktop mode unknown.",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeExit",
       "kind": "ax",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Observer registration failure leaves desktop mode unknown.",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeShowAllWindows",
       "kind": "ax",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Observer registration failure leaves desktop mode unknown.",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "AXExposeShowFrontWindows",
       "kind": "ax",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Observer registration failure leaves desktop mode unknown.",
-      "last_verified_macos": "27.2"
-    },
-    {
-      "symbol": "com.apple.dock",
-      "kind": "defaults-domain",
-      "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Missing CFPreferences values leave system gesture flags nil (unknown, no raw fallback).",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Observer registration failure leaves AX desktop state unknown; SkyLight transform probing remains active.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.AppleMultitouchTrackpad",
       "kind": "defaults-domain",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Missing CFPreferences values leave macOS 27+ built-in trackpad Apps state unknown.",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Missing CFPreferences values leave built-in trackpad occupied swipe finger counts empty.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.driver.AppleBluetoothMultitouch.trackpad",
       "kind": "defaults-domain",
       "owner": ["Sources/MacTaskbar/ShelfDesktopMode.swift"],
-      "failure_behavior": "Missing CFPreferences values leave macOS 27+ external trackpad Apps state unknown.",
-      "last_verified_macos": "27.2"
+      "failure_behavior": "Missing CFPreferences values leave external trackpad occupied swipe finger counts empty.",
+      "last_verified_macos": "27.3"
     },
     {
       "symbol": "com.apple.WindowManager",

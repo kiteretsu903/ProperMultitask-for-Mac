@@ -194,8 +194,8 @@ import TaskbarCore
         }
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
         scheduleTaskbarBadgeTimerIfNeeded()
-        shelf.onVisibilityChange = { [weak self] visible in
-            self?.globalGesture.updateVisible(visible)
+        shelf.onVisibilityChange = { [weak self] visible, displayID in
+            self?.globalGesture.updateVisible(visible, displayID: displayID)
             self?.windowGesture.updateVisibleShelf(visible)
         }
         shelf.onPresenceChange = { [weak self] presence in
@@ -344,7 +344,6 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self,
                       (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "com.apple.systempreferences" else { return }
-                self.globalGesture.refreshSystemSettings()
                 self.windowGesture.refreshSystemSettings()
                 self.windowGesture.refreshEngineState()
                 self.refreshSetupAlerts()
@@ -372,7 +371,6 @@ import TaskbarCore
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.retryWakeOpeningInputsIfNeeded()
-                self.globalGesture.refreshSystemSettings()
                 self.windowGesture.refreshSystemSettings()
                 self.windowGesture.refreshEngineState()
                 self.loginLaunch.refresh()
@@ -530,6 +528,7 @@ import TaskbarCore
                 return (self.screenRect(target.bar.shelfButton),target.display.screen)
             })
         } else { shelf.cancelGesturePreparation() }
+        globalGesture.updateDisplayMode(settings.shelfGestureDisplay)
         globalGesture.configure(enabled:settings.shelfGestureEnabled && !openingInputsStopped,paused:openingInputSuspended || shortcutRecording)
     }
     private func configureOpeningShortcutInput() {
@@ -866,7 +865,6 @@ import TaskbarCore
         }
         if app?.bundleIdentifier == "com.apple.systempreferences",
            note.name == NSWorkspace.didActivateApplicationNotification {
-            globalGesture.refreshSystemSettings()
             windowGesture.refreshSystemSettings()
         }
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
@@ -2402,7 +2400,7 @@ import TaskbarCore
             "shortcutSummaryStatus":globalShortcut.summaryStatus,"shortcutActiveCount":globalShortcut.activeRegisteredCount,
             "appPanelGestureEnabled":settings.shelfGestureEnabled,"appPanelGestureRegistered":globalGesture.registered,
             "appPanelGestureDisplay":settings.shelfGestureDisplay.rawValue,
-            "appPanelGestureDesktopMode":globalGesture.desktopMode.rawValue,"appPanelGestureSystemSettings":globalGesture.systemSettings.summary,
+            "appPanelGestureDesktopMode":globalGesture.desktopMode.rawValue,
             "appPanelGestureDevices":globalGesture.deviceCount,"appPanelGestureStatus":globalGesture.status,
             "displays": displays.map { ["id":$0.geometry.id,"frame":NSStringFromRect($0.geometry.frame),"scale":$0.geometry.scale,
                 "activeSpace":activeSpace(for: $0) ?? 0,"barVisible":panels[$0.geometry.id]?.isVisible ?? false,
@@ -2824,8 +2822,6 @@ import TaskbarCore
             accessibilityGranted: AXIsProcessTrusted(),
             previewsEnabled: settings.previews,
             screenRecordingGranted: snapshots.permitted,
-            gestureEnabled: settings.shelfGestureEnabled,
-            gestureConflict: globalGesture.systemSettings.openingConflict,
             windowGestureEnabled: settings.windowGestureSettings.enabled,
             windowGestureConflict: windowGesture.systemConflict,
             loginAtLoginEnabled: loginLaunch.enabled,
@@ -2840,9 +2836,6 @@ import TaskbarCore
     func setupAlertItems() -> [SetupAlertItem] {
         SetupAlertItem.build(
             from: setupHealthSummary.visible,
-            systemOpeningName: globalGesture.systemSettings.openingName,
-            appPanelConflict: settings.shelfGestureEnabled && globalGesture.systemSettings.openingConflict,
-            windowGestureConflict: settings.windowGestureSettings.enabled && windowGesture.systemConflict,
             windowGestureFingers: settings.windowGestureSettings.fingers,
             canLaunchRectangle: windowGesture.needsRectangleLaunch,
             rectangleOnlyInMacOSMode: settings.windowGestureSettings.snapMode == .macOS && settings.windowGestureSettings.hasRectangleOnlyAction,

@@ -18,9 +18,6 @@ struct SetupAlertItem: Identifiable, Equatable {
     static func build(
         from ids: [SetupAlertID],
         accessibilityName: String = WindowControlPermission.name,
-        systemOpeningName: String? = ShelfGestureSystemSettings.read().openingName,
-        appPanelConflict: Bool = false,
-        windowGestureConflict: Bool = false,
         windowGestureFingers: Int = 4,
         canLaunchRectangle: Bool = false,
         rectangleOnlyInMacOSMode: Bool = false,
@@ -48,21 +45,12 @@ struct SetupAlertItem: Identifiable, Equatable {
                     actionTitle: "Open Settings"
                 )
             case .trackpadGestureConflict:
-                let systemName = systemOpeningName ?? "Launchpad"
-                let summary: String
-                if appPanelConflict && windowGestureConflict {
-                    summary = "System gestures override App Panel and \(windowGestureFingers)-finger swipes."
-                } else if windowGestureConflict {
-                    summary = "macOS uses \(windowGestureFingers)-finger gestures for system actions."
-                } else {
-                    summary = "System \"\(systemName)\" pinch overrides App Panel."
-                }
                 return SetupAlertItem(
                     id: id,
                     symbol: "hand.draw",
                     title: "Trackpad Gesture",
                     severity: .optional,
-                    summary: summary,
+                    summary: "macOS uses \(windowGestureFingers)-finger gestures for system actions.",
                     actionTitle: "Trackpad Settings"
                 )
             case .windowGestureEngine:

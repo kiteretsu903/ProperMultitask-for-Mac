@@ -22,6 +22,7 @@ struct ShelfPinchSnapshot: Equatable, Sendable {
     var token: UInt = 0
     var direction: ShelfPinchDirection?
     var ownsGesture = false
+    var awaitingSwipeArbitration = false
     var amount = 0.0
     var velocity = 0.0
     var phase: Phase = .tracking
@@ -170,19 +171,19 @@ struct ShelfPinchRecognizer {
               Set(contacts.map(\.id)).count == contacts.count else { blocked = true; snapshot = .init(); return snapshot }
         if let previousTime, time < previousTime || time-previousTime > 0.5 { blocked = true }
         previousTime = time
-        if contacts.count > 4 { blocked = true }
+        if contacts.count > 5 { blocked = true }
         guard !blocked else { snapshot.direction = nil; snapshot.ownsGesture = false; return snapshot }
         if snapshot.phase == .ended {
             if !Set(contacts.map(\.id)).isSubset(of:Set(baseline.map(\.id))) { blocked = true; snapshot = .init() }
             return snapshot
         }
-        if snapshot.direction != nil, contacts.count < 4 {
+        if snapshot.direction != nil, contacts.count < baseline.count {
             if !Set(contacts.map(\.id)).isSubset(of:Set(baseline.map(\.id))) { blocked = true; snapshot = .init() }
             else { snapshot = releaseSnapshot(at:time); snapshot.phase = .ended }
             return snapshot
         }
         if baseline.isEmpty {
-            guard contacts.count == 4 else { return snapshot }
+            guard contacts.count == 4 || contacts.count == 5 else { return snapshot }
             baseline = contacts.sorted { $0.id < $1.id }
             center = Self.center(baseline); radius = Self.radius(baseline,center:center)
             motionTime = time
@@ -191,7 +192,19 @@ struct ShelfPinchRecognizer {
             if radius < 0.07 { blocked = true }
             return snapshot
         }
-        guard contacts.count == 4, Set(contacts.map(\.id)) == Set(baseline.map(\.id)) else {
+        if snapshot.direction == nil, baseline.count == 4, contacts.count == 5,
+           Set(baseline.map(\.id)).isSubset(of:Set(contacts.map(\.id))) {
+            baseline = contacts.sorted { $0.id < $1.id }
+            center = Self.center(baseline); radius = Self.radius(baseline,center:center)
+            motionTime = time
+            releasePace = ShelfPinchReleasePace()
+            motionHistory = ShelfPinchMotionHistory()
+            releasePace.observe(amount:0,at:time)
+            motionHistory.observe(position:0,time:time)
+            if radius < 0.07 { blocked = true }
+            return snapshot
+        }
+        guard contacts.count == baseline.count, Set(contacts.map(\.id)) == Set(baseline.map(\.id)) else {
             blocked = true; snapshot.direction = nil; snapshot.ownsGesture = false; return snapshot
         }
         let current = Self.center(contacts), spread = Self.radius(contacts,center:current)

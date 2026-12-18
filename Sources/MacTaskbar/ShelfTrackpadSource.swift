@@ -17,6 +17,7 @@ typealias ShelfPinchFirstDisplayInput = (pose: ShelfPinchSnapshot, history: Shel
 
 protocol ShelfTrackpadInputProviding: AnyObject {
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)? { get set }
+    var desktopAllowsInterception: (@Sendable () -> Bool)? { get set }
     var deviceCount: Int { get }
     func start() -> Bool
     func stop()
@@ -121,6 +122,7 @@ final class TrackpadMultitouchBus: @unchecked Sendable {
 
     var available: Bool { !useHardware || ShelfMultitouchAPI.shared != nil }
     var deviceCount: Int { stateLock.withLock { cachedDeviceCount } }
+    var isShelfSessionClaimed: Bool { stateLock.withLock { sessionOwner == .shelfPinch } }
 
     func registerShelf(_ client: ShelfTrackpadSource) -> Set<UInt>? {
         lifecycleLock.lock()
@@ -355,7 +357,10 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
     private var trackingHistoryToken: UInt?
     private var trackingHistory: [ShelfPinchTrackingSample] = []
     private var finishedToken: UInt?
+    private var sessionDesktopChecked = false
+    private var sessionDesktopAllowed = true
     var update: (@Sendable (ShelfPinchSnapshot) -> Void)?
+    var desktopAllowsInterception: (@Sendable () -> Bool)?
     init(acceptingFrames: Bool = false, bus: TrackpadMultitouchBus = .shared) {
         accepting = acceptingFrames
         self.bus = bus
@@ -371,6 +376,8 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         generation &+= 1
         completedSnapshot = nil
         presentationTerminal = nil
+        sessionDesktopChecked = false
+        sessionDesktopAllowed = true
         lock.unlock()
         return true
     }
@@ -382,6 +389,8 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         recognizer.cancelUntilLift()
         completedSnapshot = nil
         presentationTerminal = nil
+        sessionDesktopChecked = false
+        sessionDesktopAllowed = true
         lock.unlock()
         bus.unregisterShelf(self)
     }
@@ -395,14 +404,21 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         lock.lock(); defer { lock.unlock() }
         if (inwardAllowed && !inward) || (outwardAllowed && !outward) {
             callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil
+            sessionDesktopChecked = false; sessionDesktopAllowed = true
         }
         inwardAllowed = inward; outwardAllowed = outward
     }
-    func invalidateSession() { lock.lock(); callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil; lock.unlock() }
+    func invalidateSession() {
+        lock.lock()
+        callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil
+        sessionDesktopChecked = false; sessionDesktopAllowed = true
+        lock.unlock()
+    }
     func cancelSession(_ token: UInt) {
         lock.lock(); defer { lock.unlock() }
         guard generation == token else { return }
         callbackEpoch &+= 1; generation &+= 1; recognizer.cancelUntilLift(); completedSnapshot = nil; presentationTerminal = nil
+        sessionDesktopChecked = false; sessionDesktopAllowed = true
     }
     func finishCapture(_ token: UInt) {
         lock.lock(); defer { lock.unlock() }
@@ -462,9 +478,39 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         let deviceOverlap = !contacts.isEmpty && recognizer.hasContacts && !recognizer.hasContacts(on:device)
         if !recognizer.hasContacts, !contacts.isEmpty {
             generation &+= 1; completedSnapshot = nil; presentationTerminal = nil; inputReceivedAt = nil; inputEndedAt = nil
+            sessionDesktopChecked = false; sessionDesktopAllowed = true
         }
-        var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:inwardAllowed,outwardAllowed:outwardAllowed)
-        if contacts.count == 4, state.direction != nil, state.phase == .tracking {
+        if !recognizer.isBlocked && !sessionDesktopChecked && contacts.count >= 4 {
+            let probe = desktopAllowsInterception
+            lock.unlock()
+            let allowed = probe?() ?? true
+            lock.lock()
+            guard accepting else { lock.unlock(); return }
+            guard callbackEpoch == expectedGeneration else {
+                if contacts.isEmpty, lastFrameEpoch[device] == expectedGeneration {
+                    _ = recognizer.receive(device:device,contacts:[],time:time,visible:visible)
+                    lastFrameEpoch[device] = callbackEpoch
+                }
+                lock.unlock(); return
+            }
+            sessionDesktopChecked = true
+            sessionDesktopAllowed = allowed
+        }
+        let sessionInward = inwardAllowed && sessionDesktopAllowed
+        let sessionOutward = outwardAllowed && sessionDesktopAllowed
+        var state = recognizer.receive(device:device,contacts:contacts,time:time,visible:visible,inwardAllowed:sessionInward,outwardAllowed:sessionOutward)
+        if !sessionDesktopAllowed {
+            recognizer.cancelUntilLift()
+            if !recognizer.hasContacts {
+                sessionDesktopChecked = false; sessionDesktopAllowed = true
+            }
+            lock.unlock()
+            return
+        }
+        if !recognizer.hasContacts {
+            sessionDesktopChecked = false; sessionDesktopAllowed = true
+        }
+        if (4...5).contains(contacts.count), state.direction != nil, state.phase == .tracking {
             inputReceivedAt = ProcessInfo.processInfo.systemUptime
         }
         if deviceOverlap || (!wasBlocked && recognizer.isBlocked && previous.phase == .tracking) {
@@ -499,6 +545,7 @@ final class ShelfTrackpadSource: ShelfTrackpadInputProviding, @unchecked Sendabl
         let confirmedPinch = progress.direction != nil && progress.ownsGesture
             && ((progress.phase == .tracking && progress.amount >= 0.35) || progress.phase == .ended)
         let releasePinch = !wasBlocked && recognizer.isBlocked || progress.phase == .cancelled
+        progress.awaitingSwipeArbitration = !confirmedPinch && !bus.isShelfSessionClaimed
         let update = self.update
         lock.unlock()
         if confirmedPinch { bus.claimShelfPinch() }

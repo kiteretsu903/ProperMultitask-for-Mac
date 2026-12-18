@@ -273,7 +273,7 @@ struct ShelfCategoryManagerData {
             rectangleSummary, status, runningSummary, controller.loginLaunch.status,
             "\(controller.displays.count)|\(controller.panels.count)",
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
-            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)|\(controller.globalGesture.systemSettings.summary)",
+            "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
         ]
@@ -611,23 +611,21 @@ struct ShelfCategoryManagerData {
                 let pinchActive = settings.shelfGestureEnabled
                 let windowActive = settings.windowGestureSettings.enabled
                 let anyActive = pinchActive || windowActive
-                let conflict = (pinchActive && model.controller.globalGesture.systemSettings.openingConflict) ||
-                    (windowActive && model.controller.windowGesture.systemConflict)
-                let unknown = pinchActive && model.controller.globalGesture.systemSettings.openingUnknown
+                let conflict = windowActive && model.controller.windowGesture.systemConflict
                 let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
                 let swipeSummary = occupiedFingers.isEmpty
                     ? "No 3/4-finger system swipes"
                     : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
                 let gestureSummary = windowActive
-                    ? "\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)"
-                    : model.controller.globalGesture.systemSettings.summary
+                    ? swipeSummary
+                    : "App Panel pinch works without changing system Trackpad settings."
 
                 permissionDetailRow(
                     title: "Trackpad Gestures",
                     required: false,
-                    granted: !conflict && !unknown,
+                    granted: !conflict,
                     okText: anyActive ? "Ready" : "Off",
-                    missingText: conflict ? "Conflict" : "Check settings",
+                    missingText: "Conflict",
                     neutralWhenMissing: !anyActive,
                     description: gestureSummary,
                     id: "general-open-trackpad-settings"
@@ -649,7 +647,6 @@ struct ShelfCategoryManagerData {
                         .accessibilityIdentifier("restore-ignored-alerts")
                     }
                     Button("Refresh") {
-                        model.controller.globalGesture.refreshSystemSettings()
                         model.controller.windowGesture.refreshSystemSettings()
                         model.controller.loginLaunch.refresh()
                         model.controller.refreshSetupAlerts()
@@ -985,7 +982,7 @@ struct ShelfCategoryManagerData {
                 .accessibilityIdentifier("shelf-open-shortcuts-tab")
 
                 HStack {
-                    Text("Four-finger pinch")
+                    Text("Pinch gesture")
                     Spacer()
                     Text(settings.shelfGestureEnabled ? model.controller.globalGesture.status : "Off")
                         .foregroundStyle(.secondary)
@@ -1077,7 +1074,7 @@ struct ShelfCategoryManagerData {
             WindowGestureSettingsSection(model: model)
 
             Section {
-                toggle("Four-finger pinch gesture", \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
+                toggle("Pinch gesture (4 or 5 fingers)", \Settings.shelfGestureEnabled, id: "shelf-gesture-enabled")
                 Picker("Open on", selection: model.binding(\Settings.shelfGestureDisplay)) {
                     ForEach(ShelfGestureDisplay.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -1106,12 +1103,11 @@ struct ShelfCategoryManagerData {
                 let swipeSummary = occupiedFingers.isEmpty
                     ? "No 3/4-finger system swipes"
                     : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                note("\(model.controller.globalGesture.systemSettings.summary), \(swipeSummary)")
+                note(swipeSummary)
                 HStack(spacing: 8) {
                     Button("Open Trackpad Settings") { SettingsWindow.openTrackpadSettings() }
                         .accessibilityIdentifier("gestures-system-settings")
                     Button("Check System Gestures") {
-                        model.controller.globalGesture.refreshSystemSettings()
                         model.controller.windowGesture.refreshSystemSettings()
                         model.controller.refreshSetupAlerts()
                         model.refresh()
