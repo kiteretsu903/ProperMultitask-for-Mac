@@ -233,7 +233,7 @@ struct TaskbarControlShape: Shape {
         }.frame(width:geometry.size.width,height:geometry.size.height,alignment:.topLeading)
             .overlay(alignment:.bottom) {
                 if value.showsRunningIndicator {
-                    Capsule().fill(Color(.sRGB, white: colorScheme == .dark ? 170.0/255 : 89.0/255))
+                    Capsule().fill(Color(.sRGB, white: colorScheme == .dark ? 238.0/255 : 34.0/255))
                         .frame(width:geometry.size.width * 0.38,height:2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
