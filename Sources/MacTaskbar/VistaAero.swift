@@ -112,7 +112,7 @@ struct VistaOrb: View {
     }
 }
 
-// Keep the glass horizon at the same height on the bar and its inset buttons.
+// A single reflection spans the whole bar. Buttons only change local contrast.
 private let glassHorizon: CGFloat = 0.42
 
 struct VistaBackdrop: View {
@@ -159,25 +159,17 @@ struct VistaButtonPlate: View {
 
     var body: some View {
         let active = value.pressed || (value.selected && !value.inactive)
-        let metrics = value.style.metrics
-        let horizon = (metrics.barHeight * glassHorizon - metrics.controlY) / metrics.controlHeight
-        let border = RoundedRectangle(cornerRadius: 3 * metrics.controlHeight / 26, style: .circular)
+        let border = RoundedRectangle(
+            cornerRadius: 3 * value.style.metrics.controlHeight / 26, style: .circular)
         let plain =
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
             && value.geometry.notificationBadge.isEmpty
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
             if active || !plain {
+                border.fill(active ? Color.black.opacity(0.49) : Color.white.opacity(0.022))
                 if active {
-                    border.fill(Color.black.opacity(0.49))
                     border.fill(vertical(.black.opacity(0.48), .clear, .clear, .clear, .white.opacity(0.07)))
-                } else {
-                    border.fill(LinearGradient(stops: [
-                        .init(color: .white.opacity(0.55), location: 0),
-                        .init(color: .white.opacity(0.40), location: 0.14),
-                        .init(color: Color(0xc6e3f2).opacity(0.15), location: horizon - 0.02),
-                        .init(color: .white.opacity(0.022), location: horizon + 0.015),
-                    ], startPoint: .top, endPoint: .bottom))
                 }
                 border.strokeBorder(
                     active ? vertical(.black.opacity(0.80), .black.opacity(0.66)) :
