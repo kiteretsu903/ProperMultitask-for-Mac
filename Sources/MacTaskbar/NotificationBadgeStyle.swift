@@ -89,14 +89,42 @@ struct BadgeText: View {
                 let bounds = ink.boundingBoxOfPath
                 let width = ceil((text as NSString).size(withAttributes:[.font:font]).width)
                 let height = ceil(bounds.height)
+                // Keep the ends of uneven strings such as 1118 inside the text frame.
+                let room = max(0,(width-bounds.width)/2)
+                let shift = min(room,max(-room,bounds.midX-horizontalCentroid(ink)))
                 Path(ink)
-                    .applying(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX,ty:height/2+bounds.midY))
+                    .applying(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX+shift,ty:height/2+bounds.midY))
                     .fill()
                     .frame(width:width,height:height)
                     .accessibilityLabel(text)
             }
             Text(text).font(Font(font)).lineLimit(1).truncationMode(.tail)
         }
+    }
+
+    // Signed polygon areas subtract the counters in digits such as 6 and 8.
+    // Flatten only for measurement. The original curves are drawn unchanged.
+    private func horizontalCentroid(_ path: CGPath) -> CGFloat {
+        var start = CGPoint.zero, previous = CGPoint.zero
+        var twiceArea: CGFloat = 0, moment: CGFloat = 0
+        path.flattened(threshold:0.01).applyWithBlock { pointer in
+            let element = pointer.pointee
+            let next: CGPoint
+            switch element.type {
+            case .moveToPoint:
+                start = element.points[0]
+                previous = start
+                return
+            case .addLineToPoint: next = element.points[0]
+            case .closeSubpath: next = start
+            default: return
+            }
+            let cross = previous.x*next.y - next.x*previous.y
+            twiceArea += cross
+            moment += (previous.x+next.x)*cross
+            previous = next
+        }
+        return twiceArea == 0 ? path.boundingBoxOfPath.midX : moment/(3*twiceArea)
     }
 
     private func digitOutlines(font: NSFont) -> CGPath? {

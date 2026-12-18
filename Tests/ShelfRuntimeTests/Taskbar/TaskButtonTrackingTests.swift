@@ -258,7 +258,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         var style = TaskbarStyle()
         style.size = .xs
         button.frame = NSRect(x:0,y:0,width:120,height:style.metrics.controlHeight)
-        for text in ["1","11","28"] {
+        for text in ["1","11","28","8"] {
             button.notificationBadge = text
             button.applyStyle(style)
             let value = try XCTUnwrap(button.controlPresentation)
@@ -266,14 +266,17 @@ final class TaskButtonTrackingTests: XCTestCase {
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
             let badge = value.geometry.notificationBadge.applying(CGAffineTransform(scaleX:2,y:2))
             var ink = CGRect.null
+            var weight: CGFloat = 0, moment: CGFloat = 0
             for y in Int(badge.minY+2)..<Int(badge.maxY-2) {
                 for x in Int(badge.minX+2)..<Int(badge.maxX-2) {
                     if let color = bitmap.colorAt(x:x,y:y)?.usingColorSpace(.sRGB), color.greenComponent > 0.65 {
+                        weight += color.greenComponent
+                        moment += (CGFloat(x)+0.5)*color.greenComponent
                         ink = ink.union(CGRect(x:x,y:y,width:1,height:1))
                     }
                 }
             }
-            XCTAssertEqual(ink.midX,badge.midX,accuracy:1)
+            XCTAssertEqual(moment/weight,badge.midX,accuracy:0.65,text)
             XCTAssertEqual(ink.midY,badge.midY,accuracy:1)
         }
     }
