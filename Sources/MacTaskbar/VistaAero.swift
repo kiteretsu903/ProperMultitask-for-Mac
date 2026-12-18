@@ -112,20 +112,18 @@ struct VistaOrb: View {
     }
 }
 
-// A single reflection spans the whole bar. Buttons only change local contrast.
-private let glassHorizon: CGFloat = 0.42
-
 struct VistaBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    // A single reflection spans the whole bar. Buttons only change local contrast.
     private let reflection = LinearGradient(
         stops: [
-            .init(color: .white.opacity(0.30), location: 0),
-            .init(color: .white.opacity(0.20), location: 0.10),
-            .init(color: .white.opacity(0.12), location: glassHorizon - 0.055),
-            .init(color: .white.opacity(0.10), location: glassHorizon - 0.015),
-            .init(color: .black.opacity(0.04), location: glassHorizon + 0.015),
-            .init(color: .black.opacity(0.15), location: 0.83),
-            .init(color: Color(0x1b3957).opacity(0.12), location: 1),
+            .init(color: Color(0xf0f8ff).opacity(0.34), location: 0),
+            .init(color: Color(0xe0f1fa).opacity(0.21), location: 0.13),
+            .init(color: Color(0xc1e0f5).opacity(0.10), location: 0.36),
+            .init(color: Color(0xb8d9f4).opacity(0.08), location: 0.406),
+            .init(color: Color(0x142336).opacity(0.08), location: 0.463),
+            .init(color: Color(0x030d1e).opacity(0.26), location: 0.72),
+            .init(color: Color(0x325478).opacity(0.075), location: 1),
         ], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
@@ -139,14 +137,14 @@ struct VistaBackdrop: View {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color(0x101b29).opacity(0.74)
+                Color(0x10161c).opacity(0.57)
             }
             Rectangle().fill(reflection)
             VStack(spacing: 0) {
-                Color.black.opacity(0.73).frame(height: 0.5)
-                Color.white.opacity(0.52).frame(height: 0.5)
+                Color.black.opacity(0.55).frame(height: 0.5)
+                Color.white.opacity(0.44).frame(height: 0.5)
                 Spacer(minLength: 0)
-                Color.black.opacity(0.65).frame(height: 0.5)
+                Color.black.opacity(0.50).frame(height: 0.5)
             }
         }
     }
@@ -166,16 +164,16 @@ struct VistaButtonPlate: View {
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
             if active || !plain {
-                border.fill(active ? Color.black.opacity(0.49) : Color.white.opacity(0.022))
+                border.fill(active ? Color(0x010a16).opacity(0.47) : Color(0xecf7ff).opacity(0.012))
                 if active {
-                    border.fill(vertical(.black.opacity(0.48), .clear, .clear, .clear, .white.opacity(0.07)))
+                    border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
                 }
                 border.strokeBorder(
-                    active ? vertical(.black.opacity(0.80), .black.opacity(0.66)) :
-                        vertical(.black.opacity(0.66), .black.opacity(0.58), .black.opacity(0.74)), lineWidth: 1)
-                border.inset(by: 1).strokeBorder(
-                    vertical(.white.opacity(active ? 0.08 : 0.56), .white.opacity(active ? 0.08 : 0.20),
-                             .white.opacity(active ? 0.36 : 0.14)), lineWidth: 0.75)
+                    vertical(.black.opacity(active ? 0.70 : 0.18), .black.opacity(active ? 0.50 : 0.1368),
+                             .black.opacity(active ? 0.51 : 0.1656)), lineWidth: 0.8)
+                border.inset(by: 0.8).strokeBorder(
+                    vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075),
+                             .white.opacity(active ? 0.26 : 0.07)), lineWidth: 0.65)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
         }
