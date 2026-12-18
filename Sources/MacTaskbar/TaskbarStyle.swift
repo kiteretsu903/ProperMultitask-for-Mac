@@ -40,6 +40,7 @@ struct TaskbarStyle: Equatable {
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
     var pointerLight = true
+    var vistaEdition: VistaEdition = .origin
     var vistaMark: VistaMark?
     var vistaImage: NSImage?
     var isVista: Bool { vistaMark != nil }
@@ -86,9 +87,9 @@ extension Settings {
     var barStyle: TaskbarStyle {
         guard vistaAero else { return style }
         let size = barSize, mark = vistaMark
-        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:2*size.scale,
+        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:4*size.scale,
                             renderingMode:SurfaceRenderingMode.liquidGlass.resolved,followsSystemAppearance:false,
-                            pointerLight:pointerLight,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
+                            pointerLight:pointerLight,vistaEdition:vistaEdition,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
     }
     var barAlignment: TaskbarAlignment { vistaAero ? .left : alignment }
     var layout: TaskbarLayout {

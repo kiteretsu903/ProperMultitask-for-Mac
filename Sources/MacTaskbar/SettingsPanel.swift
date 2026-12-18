@@ -253,7 +253,7 @@ struct ShelfCategoryManagerData {
             .map { "\($0.key)=\($0.value.rawValue)" }
             .joined(separator: ",")
         let values: [String] = [
-            "\(s.vistaAero)|\(s.vistaMark)|\(String(describing:s.vistaImage.map(ObjectIdentifier.init)))",
+            "\(s.vistaAero)|\(s.vistaEdition)|\(s.vistaMark)|\(String(describing:s.vistaImage.map(ObjectIdentifier.init)))",
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
@@ -711,6 +711,10 @@ struct ShelfCategoryManagerData {
             Section {
                 toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
                 if settings.vistaAero {
+                    Picker("Style", selection: model.binding(\Settings.vistaEdition)) {
+                        ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("vista-edition")
                     VistaOrbSettings(model:model)
                     note("The taskbar stays translucent when windows are maximized. Turn off Vista Aero to restore your previous style.")
                 } else {

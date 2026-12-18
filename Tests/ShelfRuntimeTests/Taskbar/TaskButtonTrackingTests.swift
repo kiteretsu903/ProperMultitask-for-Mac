@@ -163,6 +163,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(controller.settings.style,standard)
         XCTAssertEqual(panel.buttons.compactMap(\.pinnedBundleID),pins)
         XCTAssertTrue(try XCTUnwrap(panel.shelfButton.controlPresentation).isOrb)
+        XCTAssertEqual(panel.shelfButton.style.vistaEdition, .origin)
         let launcher = controller.screenRect(panel.shelfButton)
         let tip = NSPoint(x:launcher.midX,y:launcher.maxY-1)
         XCTAssertFalse(panel.passesThrough(at:tip))
@@ -171,6 +172,11 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertTrue(panel.passesThrough(at:halo))
         XCTAssertTrue(panel.passesThrough(at:NSPoint(x:launcher.minX+1,y:tip.y)))
         XCTAssertTrue(panel.passesThrough(at:NSPoint(x:panel.frame.midX,y:tip.y)))
+        controller.settings.chooseVistaEdition(.modern)
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(try XCTUnwrap(panel.shelfButton.controlPresentation).style.vistaEdition, .modern)
+        XCTAssertEqual(try XCTUnwrap(panel.buttons.first?.controlPresentation).style.vistaEdition, .modern)
+        XCTAssertEqual(controller.screenRect(panel.shelfButton), launcher)
         controller.settings.vistaAero = false
         controller.renderPanel(panel, on: display, space: 1, preparing: true)
         XCTAssertEqual(panel.shelfButton.style,standard)
@@ -220,9 +226,12 @@ final class TaskButtonTrackingTests: XCTestCase {
             bounds.fill()
             return true
         }
-        settings.vistaAero = true
+        settings.chooseVistaEdition(.modern)
         XCTAssertTrue(settings.importVistaImage(source))
         let restored = Settings(suite:suite)
+        XCTAssertEqual(restored.barStyle.vistaEdition,.modern)
+        restored.chooseVistaEdition(.origin)
+        XCTAssertEqual(restored.barStyle.vistaEdition,.origin)
         XCTAssertEqual(restored.barStyle.vistaMark,.custom)
         XCTAssertNotNil(restored.barStyle.vistaImage)
         restored.removeVistaImage()

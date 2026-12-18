@@ -613,7 +613,7 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         ZStack(alignment:.topLeading) {
             if state.style.isVista {
-                VistaBackdrop()
+                VistaBackdrop(edition:state.style.vistaEdition)
                     .frame(height:state.style.metrics.barHeight)
                     .frame(maxHeight:.infinity,alignment:.bottom)
             } else if !state.style.layout.isFloating {
@@ -673,7 +673,7 @@ private struct TaskbarPlateShape: Shape {
                 HStack(spacing:0) {
                     Color.black.opacity(0.58)
                     Color.white.opacity(0.34)
-                }
+                }.opacity(state.style.vistaEdition == .modern ? 0.66 : 1)
             } else if state.style.layout.isFloating {
                 Group {
                     if state.style.usesLiquidGlass, #available(macOS 26,*) {

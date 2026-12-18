@@ -101,6 +101,14 @@ final class Settings {
         get { defaults.bool(forKey:"vistaAero") }
         set { defaults.set(newValue,forKey:"vistaAero"); changed?() }
     }
+    var vistaEdition: VistaEdition {
+        get { defaults.string(forKey:"vistaEdition").flatMap(VistaEdition.init(rawValue:)) ?? .origin }
+        set { defaults.set(newValue.rawValue,forKey:"vistaEdition"); changed?() }
+    }
+    func chooseVistaEdition(_ edition: VistaEdition) {
+        defaults.set(true,forKey:"vistaAero")
+        vistaEdition = edition
+    }
     private(set) lazy var vistaImage: NSImage? = {
         guard let data = defaults.data(forKey:"vistaButtonPNG"), let image = NSImage(data:data),
               image.isValid, image.size == NSSize(width:128,height:128) else { return nil }

@@ -2,6 +2,17 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum VistaEdition: String, CaseIterable {
+    case origin, modern
+
+    var title: String {
+        switch self {
+        case .origin: return "Vista Aero Origin"
+        case .modern: return "Vista Aero Modern"
+        }
+    }
+}
+
 enum VistaMark: String, CaseIterable {
     case rainbow, petals, grid, custom
 
@@ -113,9 +124,12 @@ struct VistaOrb: View {
 }
 
 struct VistaBackdrop: View {
+    let edition: VistaEdition
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    private var modern: Bool { edition == .modern }
+
     // A single reflection spans the whole bar. Buttons only change local contrast.
-    private let reflection = LinearGradient(
+    private static let originReflection = LinearGradient(
         stops: [
             .init(color: Color(0xf0f8ff).opacity(0.34), location: 0),
             .init(color: Color(0xe0f1fa).opacity(0.21), location: 0.13),
@@ -124,6 +138,17 @@ struct VistaBackdrop: View {
             .init(color: Color(0x142336).opacity(0.08), location: 0.463),
             .init(color: Color(0x030d1e).opacity(0.26), location: 0.72),
             .init(color: Color(0x325478).opacity(0.075), location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    private static let modernReflection = LinearGradient(
+        stops: [
+            .init(color: Color(0xe4f6ff).opacity(0.275), location: 0),
+            .init(color: Color(0xe7faff).opacity(0.142), location: 0.095),
+            .init(color: Color(0xe5f4ff).opacity(0.068), location: 0.32),
+            .init(color: Color(0xd4ebff).opacity(0.055), location: 0.39),
+            .init(color: Color(0x193455).opacity(0.04), location: 0.502),
+            .init(color: Color(0x021932).opacity(0.17), location: 0.735),
+            .init(color: Color(0x1c587e).opacity(0.054), location: 0.89),
+            .init(color: Color(0x97edff).opacity(0.11), location: 1),
         ], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
@@ -137,15 +162,15 @@ struct VistaBackdrop: View {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color.gray.opacity(0.26).blendMode(.saturation)
-                Color(0x151718).opacity(0.43)
+                Color.gray.opacity(modern ? 0.07 : 0.26).blendMode(.saturation)
+                Color(modern ? 0x081927 : 0x151718).opacity(modern ? 0.26 : 0.43)
             }
-            Rectangle().fill(reflection)
+            Rectangle().fill(modern ? Self.modernReflection : Self.originReflection)
             VStack(spacing: 0) {
-                Color.black.opacity(0.55).frame(height: 0.5)
-                Color.white.opacity(0.44).frame(height: 0.5)
+                Color.black.opacity(modern ? 0.29 : 0.55).frame(height: 0.5)
+                Color.white.opacity(modern ? 0.48 : 0.44).frame(height: 0.5)
                 Spacer(minLength: 0)
-                Color.black.opacity(0.50).frame(height: 0.5)
+                Color.black.opacity(modern ? 0.21 : 0.50).frame(height: 0.5)
             }
         }
     }
@@ -170,6 +195,25 @@ struct VistaButtonPlate: View {
                         .black.opacity(0.1656 * sideAndBottomStrength))
     }
 
+    @ViewBuilder private func modernPlate(_ border: TaskbarControlShape) -> some View {
+        if active {
+            border.fill(Color(0x01152a).opacity(value.pressed ? 0.47 : 0.29))
+            border.fill(LinearGradient(stops: [
+                .init(color: Color(0x000719).opacity(0.23), location: 0),
+                .init(color: Color(0x001222).opacity(0.06), location: 0.22),
+                .init(color: Color(0x122a53).opacity(0.015), location: 0.66),
+                .init(color: Color(0x7fd9ff).opacity(0.14), location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            border.strokeBorder(vertical(.black.opacity(0.23), .black.opacity(0.12), .white.opacity(0.27)), lineWidth: 0.5)
+            border.inset(by: 0.5).strokeBorder(vertical(.clear, .clear, .white.opacity(0.07)), lineWidth: 0.5)
+        } else {
+            border.fill(vertical(Color(0xf2fcff).opacity(0.071), Color(0xcdedff).opacity(0.018), Color(0xd3f1ff).opacity(0.047)))
+            border.strokeBorder(
+                vertical(.white.opacity(0.295), .white.opacity(0.102), .white.opacity(0.035), .black.opacity(0.135)),
+                lineWidth: 0.55)
+        }
+    }
+
     var body: some View {
         let border = TaskbarControlShape(geometry: value.geometry)
         let plain =
@@ -178,14 +222,18 @@ struct VistaButtonPlate: View {
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
             if active || !plain {
-                border.fill(active ? Color(0x010a16).opacity(value.pressed ? 0.47 : 0.38) : Color(0xecf7ff).opacity(0.012))
-                if active {
-                    border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
+                if value.style.vistaEdition == .modern {
+                    modernPlate(border)
+                } else {
+                    border.fill(active ? Color(0x010a16).opacity(value.pressed ? 0.47 : 0.38) : Color(0xecf7ff).opacity(0.012))
+                    if active {
+                        border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
+                    }
+                    border.strokeBorder(outerRim, lineWidth: 0.8)
+                    border.inset(by: 0.8).strokeBorder(
+                        vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075 * sideAndBottomStrength),
+                                 .white.opacity(active ? 0.26 : 0.07 * sideAndBottomStrength)), lineWidth: 0.65)
                 }
-                border.strokeBorder(outerRim, lineWidth: 0.8)
-                border.inset(by: 0.8).strokeBorder(
-                    vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075 * sideAndBottomStrength),
-                             .white.opacity(active ? 0.26 : 0.07 * sideAndBottomStrength)), lineWidth: 0.65)
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
         }

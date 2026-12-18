@@ -2601,8 +2601,12 @@ import TaskbarCore
             self?.settings.chooseStandardLayout(.floating)
         }
         styles.divider()
-        styles.command("Vista Aero",symbol:"circle.hexagongrid",checked:settings.vistaAero) { [weak self] in
-            self?.settings.vistaAero.toggle()
+        for edition in VistaEdition.allCases {
+            let selected = settings.vistaAero && settings.vistaEdition == edition
+            styles.command(edition.title,symbol:"circle.hexagongrid",checked:selected) { [weak self] in
+                if selected { self?.settings.vistaAero = false }
+                else { self?.settings.chooseVistaEdition(edition) }
+            }
         }
         return styles
     }
