@@ -9,7 +9,7 @@ struct ShelfCategoryDensitySnapshot {
         let tileFrame: NSRect
         let artworkRect: NSRect
         let captionRect: NSRect
-        let cornerReference: CGFloat
+        let contour: ConcentricCapsule
         let previewImage: CGImage?
         let captionImage: CGImage?
         let plateFillColor: CGColor
@@ -40,7 +40,8 @@ struct ShelfCategoryDensitySnapshot {
     private struct ActiveCard {
         let id: String
         let size: ShelfFolderSize
-        let cornerReference: CGFloat
+        let fromContour: ConcentricCapsule
+        let toContour: ConcentricCapsule
         let fromPreviewImage: CGImage?
         let toPreviewImage: CGImage?
         let fromCaptionImage: CGImage?
@@ -93,6 +94,10 @@ struct ShelfCategoryDensitySnapshot {
     private func progress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
         let fraction = min(1,max(0,(time-start)/activeDuration))
         return reduced ? fraction : ShelfFolderMotion.progress(fraction)
+    }
+
+    private static func lerp(_ a: ConcentricCapsule, _ b: ConcentricCapsule, _ t: Double) -> ConcentricCapsule {
+        ConcentricCapsule(iconSide:a.iconSide+(b.iconSide-a.iconSide)*t,padding:a.padding+(b.padding-a.padding)*t)
     }
 
     private static func lerp(_ a: NSRect, _ b: NSRect, _ t: Double) -> NSRect {
@@ -261,7 +266,7 @@ struct ShelfCategoryDensitySnapshot {
             }
 
             cards.append(.init(id:card.id,size:card.size,tileFrame:tileRect,artworkRect:artworkRect,captionRect:captionRect,
-                               cornerReference:card.cornerReference,previewImage:displayedPreview,captionImage:displayedCaption,
+                               contour:Self.lerp(card.fromContour,card.toContour,p),previewImage:displayedPreview,captionImage:displayedCaption,
                                plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,
                                previewCrossfading:previewCrossfading,captionCrossfading:captionCrossfading,
                                badgeText:resolvedBadgeText,badgeRect:resolvedBadgeRect,
@@ -348,12 +353,13 @@ struct ShelfCategoryDensitySnapshot {
             return layer
         }
 
-        func installCardBackings(in host: CALayer, from oldRect: NSRect, to newRect: NSRect, cornerRef: CGFloat,
+        func installCardBackings(in host: CALayer, from oldRect: NSRect, to newRect: NSRect, contour: ConcentricCapsule,
+                                 endContour: ConcentricCapsule,
                                  fill: CGColor, stroke: CGColor, shadowSize: ShelfFolderSize, animatedMorph: Bool) {
-            if glass {
+            if glass && !opaque {
                 let minSize = CGSize(width:min(oldRect.width,newRect.width),height:min(oldRect.height,newRect.height))
-                if let slice = ShelfFolderGlassSliceCache.slice(cornerReference:cornerRef,minSize:minSize,dark:dark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
-                    if !opaque, let shadow = slice.shadow {
+                if let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:minSize,dark:dark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
+                    if let shadow = slice.shadow {
                         let shadowLayer = CALayer()
                         shadowLayer.contents = shadow
                         shadowLayer.contentsScale = scale
@@ -400,14 +406,16 @@ struct ShelfCategoryDensitySnapshot {
                     }
                     host.addSublayer(plateLayer); ownedLayers.append(plateLayer)
                 }
-            } else {
+                return
+            }
+            if !glass {
                 let shadowLayer = CALayer()
-                ShelfIconGeometry.configureShadow(shadowLayer,body:oldRect,cornerReference:cornerRef)
+                ShelfIconGeometry.configureShadow(shadowLayer,body:oldRect,cornerReference:contour.span)
                 shadowLayer.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:shadowSize != .small)
                 if animatedMorph {
                     queue(shadowLayer,"bounds") {
                         let r = Self.lerp(oldRect,newRect,$0)
-                        let pad = cornerRef*ShelfIconGeometry.outsetFraction
+                        let pad = Self.lerp(contour,endContour,$0).span*ShelfIconGeometry.outsetFraction
                         return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad))
                     }
                     queue(shadowLayer,"position") {
@@ -416,18 +424,17 @@ struct ShelfCategoryDensitySnapshot {
                     }
                 }
                 host.addSublayer(shadowLayer); ownedLayers.append(shadowLayer)
-
-                let plate = CAShapeLayer()
-                plate.fillColor = fill
-                plate.strokeColor = stroke
-                plate.lineWidth = ShelfFolderPlateStyle.lineWidth
-                if animatedMorph {
-                    queue(plate,"path") { TemplateCapsule.path(in:Self.lerp(oldRect,newRect,$0),cornerReferenceSize:cornerRef) }
-                } else {
-                    plate.path = TemplateCapsule.path(in:oldRect,cornerReferenceSize:cornerRef)
-                }
-                host.addSublayer(plate); ownedLayers.append(plate)
             }
+            let plate = CAShapeLayer()
+            plate.fillColor = fill
+            plate.strokeColor = glass ? (dark ? NSColor.white : .black).withAlphaComponent(0.18).cgColor : stroke
+            plate.lineWidth = ShelfFolderPlateStyle.lineWidth
+            if animatedMorph {
+                queue(plate,"path") { Self.lerp(contour,endContour,$0).path(in:Self.lerp(oldRect,newRect,$0)) }
+            } else {
+                plate.path = contour.path(in:oldRect)
+            }
+            host.addSublayer(plate); ownedLayers.append(plate)
         }
 
         let rootLayer = overlay.layer!
@@ -438,7 +445,7 @@ struct ShelfCategoryDensitySnapshot {
             if reduced {
                 let oldGroup = CALayer(); oldGroup.frame = overlay.bounds
                 let newGroup = CALayer(); newGroup.frame = overlay.bounds
-                installCardBackings(in:oldGroup,from:old.artworkRect,to:old.artworkRect,cornerRef:old.cornerReference,
+                installCardBackings(in:oldGroup,from:old.artworkRect,to:old.artworkRect,contour:old.contour,endContour:old.contour,
                                     fill:old.plateFillColor,stroke:old.plateStrokeColor,shadowSize:old.size,animatedMorph:false)
                 let oldPreview = configuredPreviewLayer(image:old.previewImage,size:old.artworkRect.size)
                 oldPreview.position = NSPoint(x:old.artworkRect.midX,y:old.artworkRect.midY)
@@ -447,7 +454,7 @@ struct ShelfCategoryDensitySnapshot {
                 let oldBadgeLayer = old.badgeImage.flatMap { img in old.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
                 if let oldBadgeLayer { oldGroup.addSublayer(oldBadgeLayer) }
 
-                installCardBackings(in:newGroup,from:new.artworkRect,to:new.artworkRect,cornerRef:new.cornerReference,
+                installCardBackings(in:newGroup,from:new.artworkRect,to:new.artworkRect,contour:new.contour,endContour:new.contour,
                                     fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:false)
                 let newPreview = configuredPreviewLayer(image:new.previewImage,size:new.artworkRect.size)
                 newPreview.position = NSPoint(x:new.artworkRect.midX,y:new.artworkRect.midY)
@@ -460,7 +467,7 @@ struct ShelfCategoryDensitySnapshot {
                 queue(newGroup,"opacity") { $0 }
                 rootLayer.addSublayer(oldGroup); rootLayer.addSublayer(newGroup)
                 ownedLayers.append(contentsOf:[oldGroup,newGroup])
-                activeCards.append(.init(id:new.id,size:new.size,cornerReference:new.cornerReference,
+                activeCards.append(.init(id:new.id,size:new.size,fromContour:old.contour,toContour:new.contour,
                     fromPreviewImage:old.previewImage,toPreviewImage:new.previewImage,
                     fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
                     plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
@@ -496,15 +503,29 @@ struct ShelfCategoryDensitySnapshot {
                 hostLayer = rootLayer; cardGroup = nil
             }
 
-            installCardBackings(in:hostLayer,from:old.artworkRect,to:new.artworkRect,cornerRef:new.cornerReference,
-                                fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:true)
+            // Glass slices have fixed corners. Blend only the backing when the
+            // preview size changes, keeping both plates on the same moving frame.
+            if glass && !opaque && old.contour != new.contour {
+                for card in [old,new] {
+                    let backing = CALayer()
+                    backing.frame = overlay.bounds
+                    hostLayer.addSublayer(backing); ownedLayers.append(backing)
+                    installCardBackings(in:backing,from:old.artworkRect,to:new.artworkRect,contour:card.contour,endContour:card.contour,
+                                        fill:card.plateFillColor,stroke:card.plateStrokeColor,shadowSize:card.size,animatedMorph:true)
+                    queue(backing,"opacity") { card.contour == old.contour ? 1-$0 : $0 }
+                }
+            } else {
+                installCardBackings(in:hostLayer,from:old.artworkRect,to:new.artworkRect,contour:old.contour,endContour:new.contour,
+                                    fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:true)
+            }
 
             let artworkContainer = CALayer()
             artworkContainer.frame = overlay.bounds
-            let mask = CALayer()
-            mask.backgroundColor = NSColor.black.cgColor
-            mask.cornerCurve = .continuous
-            mask.cornerRadius = new.cornerReference*TemplateCapsule.continuousCornerFactor
+            let mask = CAShapeLayer()
+            queue(mask,"path") {
+                let rect = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                return Self.lerp(old.contour,new.contour,$0).path(in:CGRect(origin:.zero,size:rect.size))
+            }
             queue(mask,"bounds") { NSValue(rect:NSRect(origin:.zero,size:Self.lerp(old.artworkRect,new.artworkRect,$0).size)) }
             queue(mask,"position") {
                 let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
@@ -638,7 +659,7 @@ struct ShelfCategoryDensitySnapshot {
                 oldBadgeLayer = nil; newBadgeLayer = nil
             }
 
-            activeCards.append(.init(id:new.id,size:new.size,cornerReference:new.cornerReference,
+            activeCards.append(.init(id:new.id,size:new.size,fromContour:old.contour,toContour:new.contour,
                 fromPreviewImage:old.previewImage,toPreviewImage:new.previewImage,
                 fromCaptionImage:old.captionImage,toCaptionImage:new.captionImage,
                 plateFillColor:new.plateFillColor,plateStrokeColor:new.plateStrokeColor,
@@ -660,15 +681,13 @@ struct ShelfCategoryDensitySnapshot {
             group.bounds = bounds
             group.anchorPoint = CGPoint(x:card.tileFrame.midX/max(1,bounds.width),y:card.tileFrame.midY/max(1,bounds.height))
             group.position = CGPoint(x:card.tileFrame.midX,y:card.tileFrame.midY)
-            installCardBackings(in:group,from:card.artworkRect,to:card.artworkRect,cornerRef:card.cornerReference,
+            installCardBackings(in:group,from:card.artworkRect,to:card.artworkRect,contour:card.contour,endContour:card.contour,
                                 fill:card.plateFillColor,stroke:card.plateStrokeColor,shadowSize:card.size,animatedMorph:false)
             let previewLayer = configuredPreviewLayer(image:card.previewImage,size:card.artworkRect.size)
             previewLayer.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
-            let mask = CALayer()
-            mask.backgroundColor = NSColor.black.cgColor
-            mask.cornerCurve = .continuous
-            mask.cornerRadius = card.cornerReference*TemplateCapsule.continuousCornerFactor
+            let mask = CAShapeLayer()
             mask.bounds = CGRect(origin:.zero,size:card.artworkRect.size)
+            mask.path = card.contour.path(in:mask.bounds)
             mask.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
             let artworkContainer = CALayer(); artworkContainer.frame = bounds; artworkContainer.mask = mask
             artworkContainer.addSublayer(previewLayer)
@@ -700,7 +719,7 @@ struct ShelfCategoryDensitySnapshot {
                 }
             }
             rootLayer.addSublayer(group); ownedLayers.append(group)
-            activeCards.append(.init(id:card.id,size:card.size,cornerReference:card.cornerReference,
+            activeCards.append(.init(id:card.id,size:card.size,fromContour:card.contour,toContour:card.contour,
                 fromPreviewImage:card.previewImage,toPreviewImage:card.previewImage,
                 fromCaptionImage:card.captionImage,toCaptionImage:card.captionImage,
                 plateFillColor:card.plateFillColor,plateStrokeColor:card.plateStrokeColor,

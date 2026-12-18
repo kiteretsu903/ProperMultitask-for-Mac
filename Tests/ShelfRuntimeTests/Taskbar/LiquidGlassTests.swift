@@ -47,7 +47,9 @@ import TaskbarCore
                 XCTAssertNotNil(morph.glassPlate.contents)
                 XCTAssertTrue(morph.glassPlate.animation(forKey:"shelf-folder-bounds") is CAKeyframeAnimation)
                 XCTAssertTrue(morph.glassPlate.animation(forKey:"shelf-folder-position") is CAKeyframeAnimation)
-                XCTAssertEqual(try XCTUnwrap(canvas.folderForegroundClip.layer?.mask).cornerRadius,canvas.currentFolderCornerReference*TemplateCapsule.continuousCornerFactor,accuracy:0.01)
+                let clip = try XCTUnwrap(canvas.folderForegroundClip.layer?.mask?.animation(forKey:"shelf-folder-path") as? CAKeyframeAnimation)
+                let paths = try XCTUnwrap(clip.values as? [CGPath])
+                XCTAssertEqual(paths.first,tile.folderContour.path(in:morph.anchor))
                 XCTAssertNotNil(morph.sourcePreviewLayer.contents,"The concealed source preview must dissolve inside the single calibrated Glass card")
             }
             if interruption == "open" {

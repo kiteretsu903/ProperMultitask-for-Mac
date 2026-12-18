@@ -262,7 +262,7 @@ struct ShelfFolderGlassSlice {
         let dark: Bool
         let opaque: Bool
         let scaleTenths: Int
-        let refHundredths: Int
+        let contour: ConcentricCapsule
         let capX: Int
         let capY: Int
         let sideW: Int
@@ -270,27 +270,25 @@ struct ShelfFolderGlassSlice {
     }
     private static var entries: [Key: ShelfFolderGlassSlice] = [:]
 
-    static func slice(cornerReference: CGFloat, minSize: CGSize = CGSize(width: 80, height: 80), dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
-        guard scale > 0, cornerReference > 0, minSize.width > 0, minSize.height > 0 else { return nil }
+    static func slice(contour: ConcentricCapsule, minSize: CGSize, dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
+        guard scale > 0, contour.span > 0, minSize.width > 0, minSize.height > 0 else { return nil }
         let safeScale = scale
-        let safeRef = cornerReference
         let safeW = minSize.width
         let safeH = minSize.height
-        let effectiveRef = min(safeRef, min(safeW, safeH))
-        let cornerCap = ceil(effectiveRef * (373.0 / 1024.0)) + 1
+        let cornerCap = ceil(contour.cornerExtent) + 1
         let maxCapX = max(CGFloat(1), floor(safeW / 2) - 1)
         let maxCapY = max(CGFloat(1), floor(safeH / 2) - 1)
         let capX = min(maxCapX, cornerCap)
         let capY = min(maxCapY, max(CGFloat(29), cornerCap))
-        let sideW = max(CGFloat(80), 2 * capX + 16)
+        let sideW = max(contour.span,80,2 * capX + 16)
         // Shrink sideH below 80 only for sub-60pt dense folders so the clamped 0.38 crest
         // rolloff stays strictly inside capY and leaves the stretched middle strip clear.
-        let sideH = capY >= 29 ? max(CGFloat(80), 2 * capY + 16) : max(2 * capY + 4, ceil(safeH))
+        let sideH = capY >= 29 ? max(contour.span,80,2 * capY + 16) : max(2 * capY + 4, ceil(safeH))
         let key = Key(
             dark: dark,
             opaque: opaque,
             scaleTenths: Int((safeScale * 10).rounded()),
-            refHundredths: Int((effectiveRef * 100).rounded()),
+            contour: contour,
             capX: Int(capX),
             capY: Int(capY),
             sideW: Int(sideW),
@@ -301,7 +299,7 @@ struct ShelfFolderGlassSlice {
         let plateCanvasW = sideW + 2 * platePad
         let plateCanvasH = sideH + 2 * platePad
         let bodyRect = CGRect(x: platePad, y: platePad, width: sideW, height: sideH)
-        let plateShape = ShelfFolderSliceShape(path: Path(TemplateCapsule.path(in: bodyRect, cornerReferenceSize: effectiveRef)))
+        let plateShape = ShelfFolderSliceShape(path: Path(contour.path(in:bodyRect)))
         let plateView = ShelfGlassMotionSurface.folder(
             shape: plateShape,
             shapeBounds: bodyRect,
@@ -327,7 +325,7 @@ struct ShelfFolderGlassSlice {
             plateRenderer.scale = safeScale
             plateImage = plateRenderer.cgImage
             if !opaque {
-                let localShape = ShelfFolderSliceShape(path: Path(TemplateCapsule.path(in: CGRect(origin: .zero, size: CGSize(width: sideW, height: sideH)), cornerReferenceSize: effectiveRef)))
+                let localShape = ShelfFolderSliceShape(path: Path(contour.path(in:CGRect(origin:.zero,size:bodyRect.size))))
                 let shadowView = ShelfExteriorShadow(
                     shape: localShape,
                     opacity: shadowOpacity,

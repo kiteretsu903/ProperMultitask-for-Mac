@@ -4,6 +4,31 @@ import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfBrowseTests: XCTestCase {
+    @MainActor func testLargeFolderOutlineTracksCornerPreviews() {
+        for size in ShelfFolderSize.allCases where size != .small {
+            for category in [false,true] {
+                let item = ShelfTileContent(id:"folder:sample",name:"",detail:"",folder:true,available:true,size:size,category:category)
+                let tile = ShelfTileGeometry(content:item,bounds:CGRect(x:0,y:0,width:228*size.squareColumnSpan,height:198))
+                let art = tile.artworkFrame
+                let first = tile.previewFrame(0), last = tile.previewFrame(size.previewCapacity-1)
+                let margin = first.minX-art.minX
+                XCTAssertGreaterThan(margin,0)
+                XCTAssertEqual(first.minY-art.minY,margin,accuracy:0.001)
+                XCTAssertEqual(art.maxX-last.maxX,margin,accuracy:0.001)
+                XCTAssertEqual(art.maxY-last.maxY,margin,accuracy:0.001)
+                let outer = tile.folderContour.path(in:art)
+                let icon = TemplateCapsule.path(in:first)
+                let border = icon.copy(strokingWithWidth:margin*2,lineCap:.round,lineJoin:.round,miterLimit:1)
+                for x in stride(from:art.minX+0.5,to:first.midX,by:1) {
+                    for y in stride(from:art.minY+0.5,to:first.midY,by:1) {
+                        let point = CGPoint(x:x,y:y)
+                        XCTAssertEqual(outer.contains(point),icon.contains(point) || border.contains(point))
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor func testFolderCornersFollowEveryRootFootprintThroughOpenResizeAndClose() async throws {
         _ = NSApplication.shared
         let context = try XCTUnwrap(CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -56,7 +81,7 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertTrue(canvas.folderForegroundClip.layer?.contentsAreFlipped() == true)
             XCTAssertNil(canvas.folderSurface.layer?.mask)
             XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.layer).opacity,restingOpacity)
-            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderCornerReference),tile.folderCornerReferenceSize,accuracy:0.01)
+            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderContour),tile.folderContour)
             XCTAssertEqual(canvas.content.alphaValue,1)
             XCTAssertFalse(canvas.content.isHidden)
             window.setContentSize(NSSize(width:760,height:600))
@@ -65,7 +90,7 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(root.enclosingScrollView).contentView.bounds.minX,760,accuracy:0.01,"The retained root keeps its page across resize")
             let resizedTile = try XCTUnwrap(root.tile(at:0))
             XCTAssertTrue(resizedTile.content?.artwork.first === decoded,"Retained-root relayout must preserve decoded artwork")
-            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderCornerReference),resizedTile.folderCornerReferenceSize,accuracy:0.01)
+            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderContour),resizedTile.folderContour)
             let point = NSPoint(x:canvas.heading.frame.midX,y:canvas.heading.frame.midY)
             let headingHit = try XCTUnwrap(canvas.hitTest(canvas.convert(point,to:canvas.superview)))
             XCTAssertTrue(headingHit === canvas.heading || headingHit.isDescendant(of:canvas.heading),"The reparented heading retains input routing")

@@ -18,24 +18,23 @@ import TaskbarCore
         let side = category ? max(1,min(size.width-24,size.height-32)) : max(1,min(94,size.width-12,size.height-28))
         return NSRect(x:(size.width-side)/2,y:category ? 4 : 5,width:side,height:side)
     }
-    var artworkFrame: NSRect {
-        if content?.category == true {
-            let span = CGFloat(content?.size.squareColumnSpan ?? 1)
-            var size = bounds.size
-            size.width /= span
-            var frame = Self.gridArtworkFrame(size,category:true)
-            if span > 1 { frame.size.width += size.width*(span-1) }
+    private static func folderFrame(cell: CGSize, size: ShelfFolderSize, category: Bool) -> CGRect {
+        let span = CGFloat(size.squareColumnSpan)
+        if category {
+            let card = CGSize(width:cell.width*2,height:cell.height*2)
+            var frame = gridArtworkFrame(card,category:true)
+            frame.size.width += card.width*(span-1)
             return frame
         }
-        let app = appArtworkFrame
-        guard content?.folder == true else { return app }
-        // Match the workspace icon's opaque body, then extend straight edges
-        // by one cell pitch for a 2 × 2 folder.
-        var body = ShelfIconGeometry.body(in:app)
-        let size = content!.size.footprint
-        body.size.width += cellSize.width*CGFloat(size.columns-1)
-        body.size.height += cellSize.height*CGFloat(size.rows-1)
+        var body = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false))
+        body.size.width += cell.width*CGFloat(size.footprint.columns-1)
+        body.size.height += cell.height*CGFloat(size.footprint.rows-1)
         return body
+    }
+    var artworkFrame: NSRect {
+        guard let content, content.folder else { return appArtworkFrame }
+        if content.presentation == .list { return ShelfIconGeometry.body(in:appArtworkFrame) }
+        return Self.folderFrame(cell:cellSize,size:content.size,category:content.category)
     }
     var visibleArtworkFrame: NSRect {
         content?.folder == true ? artworkFrame : ShelfIconGeometry.body(in:artworkFrame)
@@ -48,22 +47,22 @@ import TaskbarCore
         let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
         let columns = small ? dimension : (content?.size.previewColumns ?? 2)
         let rows = small ? dimension : (content?.size.previewRows ?? 2)
-        let span = content?.size.squareColumnSpan ?? 1
-        let wide = span > 1
-        // Match a nine-grid card's icon size, vertical rhythm and outer inset.
-        // The added width spreads six or nine columns without scaling their artwork.
-        let referenceWidth = wide ? art.width-bounds.width*CGFloat(span-1)/CGFloat(span) : art.width
-        let referenceColumns = wide ? 3 : columns
-        let inset = small ? min(art.width,art.height)*0.15 : folderCornerReferenceSize*0.18
-        let gap = min(referenceWidth,art.height)*(small ? 0.07 : 0.055)
-        let width = (referenceWidth-2*inset-CGFloat(referenceColumns-1)*gap)/CGFloat(referenceColumns)
-        let height = (art.height-2*inset-CGFloat(rows-1)*gap)/CGFloat(rows)
-        let side = min(width,height)
-        let left = inset+(width-side)/2
-        let x = wide
-            ? art.minX+left+CGFloat(index%columns)*(art.width-2*left-side)/CGFloat(columns-1)
-            : art.minX+left+CGFloat(index%columns)*(width+gap)
-        return NSRect(x:x,y:art.minY+inset+CGFloat(index/columns)*(height+gap)+(height-side)/2,width:side,height:side)
+        let side: CGFloat
+        let inset: CGFloat
+        if small {
+            let length = min(art.width,art.height)
+            inset = length*0.15
+            side = (length-2*inset-CGFloat(dimension-1)*length*0.07)/CGFloat(dimension)
+        } else {
+            let contour = folderContour
+            inset = contour.padding
+            side = contour.iconSide
+        }
+        // Leave equal margins on all four edges. Extra width belongs between columns.
+        let dx = (art.width-2*inset-side)/CGFloat(columns-1)
+        let dy = (art.height-2*inset-side)/CGFloat(rows-1)
+        return NSRect(x:art.minX+inset+CGFloat(index%columns)*dx,
+                      y:art.minY+inset+CGFloat(index/columns)*dy,width:side,height:side)
     }
 
     func entrancePreviewFrame(_ index: Int) -> NSRect {
@@ -71,11 +70,21 @@ import TaskbarCore
         let gap = more.width*0.08, side = (more.width-gap)/2
         return NSRect(x:more.minX+CGFloat(index%2)*(side+gap),y:more.minY+CGFloat(index/2)*(side+gap),width:side,height:side)
     }
-    /// Corner scale follows one app body, independently of the folder footprint.
-    static func folderCornerReferenceSize(artworkWidth: CGFloat, size: ShelfFolderSize) -> CGFloat {
-        artworkWidth*ShelfIconGeometry.bodyFraction*(size == .small ? 1 : 1.1)
+    static func folderContour(cell: CGSize, size: ShelfFolderSize, category: Bool) -> ConcentricCapsule {
+        let appSide = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false)).width
+        guard size != .small else { return ConcentricCapsule(iconSide:appSide,padding:0) }
+        // Wide cards repeat the nine-grid pitch without growing their corner icons.
+        let unit = folderFrame(cell:cell,size:size == .four ? .four : .nine,category:category)
+        let length = min(unit.width,unit.height)
+        let inset = min(appSide*0.18,length*0.15)
+        let rows = CGFloat(size.previewRows)
+        let side = (length-2*inset-(rows-1)*length*0.055)/rows
+        return ConcentricCapsule(iconSide:side,padding:inset)
     }
-    var folderCornerReferenceSize: CGFloat {
-        Self.folderCornerReferenceSize(artworkWidth:appArtworkFrame.width,size:content?.size ?? .small)
+    var folderContour: ConcentricCapsule {
+        guard let content, content.folder, content.size != .small else {
+            return ConcentricCapsule(iconSide:visibleArtworkFrame.width,padding:0)
+        }
+        return Self.folderContour(cell:cellSize,size:content.size,category:content.category)
     }
 }

@@ -280,13 +280,13 @@ private struct ShelfLiftOutline: Shape {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    init(size: CGSize, cornerReferenceSize: CGFloat, anchorPoint: CGPoint, pointer: NSPoint, artwork: CGImage?, scale: CGFloat) {
+    init(size: CGSize, contour: ConcentricCapsule, anchorPoint: CGPoint, pointer: NSPoint, artwork: CGImage?, scale: CGFloat) {
         cardSize = size
         grabLocal = CGPoint(x:anchorPoint.x*size.width,y:anchorPoint.y*size.height)
         let initialOrigin = CGPoint(x:pointer.x-grabLocal.x,y:pointer.y-grabLocal.y)
-        let outline = Path(TemplateCapsule.path(in:CGRect(origin:.zero,size:size),cornerReferenceSize:cornerReferenceSize))
+        let outline = Path(contour.path(in:CGRect(origin:.zero,size:size)))
         let shadow = NSHostingView(rootView:ShelfGlassLiftShadowContent(outline:outline,size:size,inset:Self.shadowInset))
-        let restingShadow = NSHostingView(rootView:ShelfGlassRestingShadowContent(outline:outline,size:size,cornerReferenceSize:cornerReferenceSize,inset:Self.shadowInset,state:restingShadowState))
+        let restingShadow = NSHostingView(rootView:ShelfGlassRestingShadowContent(outline:outline,size:size,cornerReferenceSize:contour.span,inset:Self.shadowInset,state:restingShadowState))
         let glass = NSHostingView(rootView:ShelfGlassLiftPlateContent(outline:outline,size:size))
         shadowHost = shadow
         restingShadowHost = restingShadow
@@ -621,12 +621,7 @@ final class ShelfTile: NSView {
         rebuildVisual()
         return visual.artworkImage(scale:window?.backingScaleFactor ?? 2,appearance:effectiveAppearance,dragSurrogate:dragSurrogate)
     }
-    var folderCornerReferenceSize: CGFloat {
-        geometry.folderCornerReferenceSize
-    }
-    func folderOutline(in rect: NSRect) -> CGPath {
-        TemplateCapsule.path(in:rect,cornerReferenceSize:folderCornerReferenceSize)
-    }
+    var folderContour: ConcentricCapsule { geometry.folderContour }
     func configure(_ value: ShelfTileContent, canvas: ShelfCanvas) {
         if content?.id != value.id {
             cancelLongPress()
@@ -1072,7 +1067,7 @@ final class ShelfTile: NSView {
                     localOutline = CGPath(roundedRect:localRect,cornerWidth:14,cornerHeight:14,transform:nil)
                 } else if item.folder {
                     localRect = tile.visibleArtworkFrame
-                    localOutline = TemplateCapsule.path(in:localRect,cornerReferenceSize:tile.folderCornerReferenceSize)
+                    localOutline = tile.folderContour.path(in:localRect)
                 } else {
                     localRect = tile.visibleArtworkFrame
                     localOutline = TemplateCapsule.path(in:localRect)
@@ -1383,7 +1378,7 @@ final class ShelfTile: NSView {
         rootBackdrop.layer?.masksToBounds = true
         rootBackdrop.setAccessibilityElement(false)
         folderSurface.wantsLayer = true; folderSurface.isHidden = true
-        folderSurface.setFolderShape(cornerReferenceSize:currentFolderCornerReference)
+        folderSurface.setFolderShape(currentFolderContour)
         registerForDraggedTypes([Self.dragType])
         content.canvas = self
         scroll.wantsLayer = true; scroll.canvas = self; scroll.documentView = content; scroll.drawsBackground = false
@@ -2090,15 +2085,14 @@ final class ShelfTile: NSView {
     private var contentMotionEnd: DispatchWorkItem?
     private(set) var closingFolder = false
     private(set) var folderMorph: ShelfFolderMorph?
-    var currentFolderCornerReference: CGFloat {
-        expandedFolderCornerReference(size:activeFolder.size,category:activeFolder.category)
-    }
+
     /// Root layout divides each folder footprint into app-sized cells, even for
     /// category cards. Reuse that cell geometry so resizing preserves parity.
-    func expandedFolderCornerReference(size: ShelfFolderSize, category: Bool) -> CGFloat {
+    var currentFolderContour: ConcentricCapsule {
+        let (size, category) = activeFolder
         let grid = category ? categoryGridDimensions : (columns:rootGridColumns,rows:rootGridRows)
         let cell = NSSize(width:max(1,rootContentFrame.width-48)/CGFloat(grid.columns),height:rootContentFrame.height/CGFloat(grid.rows))
-        return ShelfTileGeometry.folderCornerReferenceSize(artworkWidth:ShelfTileGeometry.gridArtworkFrame(cell,category:false).width,size:size)
+        return ShelfTileGeometry.folderContour(cell:cell,size:size,category:category)
     }
     var folderForegroundViews: [NSView] {
         [heading,scroll]+(pageIndicators.isHidden ? [] : [pageIndicators])
@@ -2135,7 +2129,7 @@ final class ShelfTile: NSView {
         let layoutChanged = folderSurface.masksOutlineExternally || folderSurface.frame != folderFrame
         folderSurface.masksOutlineExternally = false
         folderSurface.frame = folderFrame
-        folderSurface.setFolderShape(cornerReferenceSize:currentFolderCornerReference)
+        folderSurface.setFolderShape(currentFolderContour)
         if !folderSurface.isHidden, layoutChanged {
             folderSurface.layoutSubtreeIfNeeded()
         }
@@ -2167,7 +2161,7 @@ final class ShelfTile: NSView {
         suspendPointerLight()
         folderSurface.masksOutlineExternally = false
         folderSurface.frame = folderFrame
-        folderSurface.setFolderShape(cornerReferenceSize:currentFolderCornerReference)
+        folderSurface.setFolderShape(currentFolderContour)
         folderSurface.isHidden = rendersLiquidGlass && !reduced && folderMorph != nil
         if !folderSurface.isHidden { folderSurface.layoutSubtreeIfNeeded() }
         let finishItem = DispatchWorkItem { [weak self] in
@@ -2274,7 +2268,7 @@ final class ShelfTile: NSView {
                     badgeImage = nil
                 }
                 cards.append(.init(id:item.id,size:item.size,tileFrame:tileFrame,artworkRect:artworkRect,captionRect:captionRect,
-                                   cornerReference:tile.folderCornerReferenceSize,previewImage:tile.folderPreviewImage(),
+                                   contour:tile.folderContour,previewImage:tile.folderPreviewImage(),
                                    captionImage:captionRenderer.cgImage,plateFillColor:tile.visual.plateFillColor,plateStrokeColor:tile.visual.plateStrokeColor,
                                    previewCrossfading:false,captionCrossfading:false,
                                    badgeText:badgeText,badgeRect:badgeRect,badgeImage:badgeImage,badgeCrossfading:false,
@@ -2782,7 +2776,7 @@ final class ShelfTile: NSView {
         let initialScale: CGFloat = ShelfInteractionMotion.reduced ? 1 : 0.96
         let liftScale: CGFloat = ShelfInteractionMotion.reduced ? 1 : 1.05
         if useGlassLift {
-            let carrier = ShelfGlassLiftView(size:liftStartFrame.size,cornerReferenceSize:tile.folderCornerReferenceSize,
+            let carrier = ShelfGlassLiftView(size:liftStartFrame.size,contour:tile.folderContour,
                                              anchorPoint:liftAnchorPoint,pointer:point,artwork:image,scale:window?.backingScaleFactor ?? 2)
             liftOverlay.addSubview(carrier)
             carrier.prepare(at:point,initialScale:initialScale)
@@ -2836,7 +2830,7 @@ final class ShelfTile: NSView {
             }
             targetItem = item
             targetTile = content.tile(at:i)
-            targetCornerReference = targetTile?.folderCornerReferenceSize ?? geometry.folderCornerReferenceSize
+            targetCornerReference = (targetTile?.folderContour ?? geometry.folderContour).span
             destination = convert(art.offsetBy(dx:attr.minX,dy:attr.minY),from:content); break
         }
         let end = destination ?? liftStartFrame

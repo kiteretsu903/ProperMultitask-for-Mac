@@ -27,7 +27,7 @@ import AppKit
     let anchor: NSRect
     let overlay = ShelfDragOverlay()
     let artwork = CALayer()
-    let artworkMask = CALayer()
+    let artworkMask = CAShapeLayer()
     let sourcePreviewLayer = CALayer()
     let sourceBadgeLayer = CALayer()
     let sourcePlate = CAShapeLayer()
@@ -41,7 +41,7 @@ import AppKit
     private var fromProgress: Double = 0
     private var toProgress: Double = 1
     private var expanded = NSRect.zero
-    private var cornerReference: CGFloat = 0
+    private let contour: ConcentricCapsule
     private var badgeAnchorOffset = CGPoint.zero
     var closingBadge: String?
     private var glass = false
@@ -52,6 +52,7 @@ import AppKit
     private weak var surface: MaterialSurface?
 
     init(tile: ShelfTile, anchor: NSRect? = nil, mounted: Bool = true, canvas: ShelfCanvas) {
+        contour = tile.folderContour
         sourceTile = mounted ? tile : nil; fallbackTile = mounted ? nil : tile
         self.anchor = anchor ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
         sourcePreviewLayer.contentsGravity = .resizeAspect
@@ -91,7 +92,7 @@ import AppKit
         prepare(in:canvas)
         // Rendering the cached preview and 9-slice plate must not consume flight time.
         start = CACurrentMediaTime()
-        let clip = CALayer()
+        let clip = CAShapeLayer()
         // All moving outlines use the canvas's top-left coordinate system.
         canvas.folderForegroundClip.layer?.mask = clip
         animateMask(clip)
@@ -103,7 +104,7 @@ import AppKit
         CATransaction.commit()
     }
     private func prepare(in canvas: ShelfCanvas) {
-        expanded = canvas.folderFrame; cornerReference = canvas.currentFolderCornerReference
+        expanded = canvas.folderFrame
         glass = canvas.rendersLiquidGlass; surface = canvas.folderSurface
         // A retained morph may close after an appearance or material change.
         if sourceTile == nil, let fallback = fallbackTile {
@@ -149,10 +150,10 @@ import AppKit
             let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             let scale = canvas.window?.backingScaleFactor ?? 2
             glassSmallOnlyShadow = !canvas.retainedRootUsesLargeGlassShadow(for:sourceTile)
-            ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:cornerReference)
+            ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:contour.span)
             overlay.layer?.insertSublayer(sourceShadow,at:0)
             let minSize = CGSize(width:min(anchor.width,expanded.width),height:min(anchor.height,expanded.height))
-            if let slice = ShelfFolderGlassSliceCache.slice(cornerReference:cornerReference,minSize:minSize,dark:glassDark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
+            if let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:minSize,dark:glassDark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
                 glassPlate.contents = slice.plate
                 glassPlate.contentsScale = scale
                 glassPlate.contentsCenter = slice.plateCenter
@@ -182,7 +183,7 @@ import AppKit
         sourcePlate.strokeColor = preview?.visual.plateStrokeColor
         normalBorder.strokeColor = canvas.folderSurface.folderBorderColor
         normalBorder.lineWidth = canvas.folderSurface.folderBorderWidth
-        ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:cornerReference)
+        ShelfIconGeometry.configureShadow(sourceShadow,body:anchor,cornerReference:contour.span)
         overlay.layer?.insertSublayer(sourceShadow,at:0)
         overlay.layer?.insertSublayer(sourcePlate,above:sourceShadow)
         overlay.layer?.insertSublayer(normalBorder,above:sourcePlate)
@@ -192,14 +193,9 @@ import AppKit
         animation.beginTime = layer.convertTime(start,from:nil)
         layer.add(animation,forKey:"shelf-folder-"+key)
     }
-    private func animateMask(_ mask: CALayer) {
-        mask.backgroundColor = NSColor.black.cgColor
-        mask.cornerCurve = .continuous; mask.cornerRadius = cornerReference*TemplateCapsule.continuousCornerFactor
-        animate(mask,"bounds") { NSValue(rect:NSRect(origin:.zero,size:self.outline($0).size)) }
-        animate(mask,"position") {
-            let rect = self.outline($0)
-            return NSValue(point:NSPoint(x:rect.midX,y:rect.midY))
-        }
+    private func animateMask(_ mask: CAShapeLayer) {
+        mask.frame = overlay.bounds
+        animate(mask,"path") { self.contour.path(in:self.outline($0)) }
     }
     private func animatePreview() {
         animate(sourcePreviewLayer,"bounds") {
@@ -223,7 +219,7 @@ import AppKit
         }
     }
     private func animateGlassPlate() {
-        let pad = cornerReference*ShelfIconGeometry.outsetFraction
+        let pad = contour.span*ShelfIconGeometry.outsetFraction
         animate(sourceShadow,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad)) }
         animate(sourceShadow,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
         let shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:(sourceTile ?? fallbackTile)?.content?.size != .small)
@@ -245,14 +241,14 @@ import AppKit
     }
     private func animateNormalPlate(in canvas: ShelfCanvas) {
         maskNormalSurface(canvas.folderSurface)
-        let pad = cornerReference*ShelfIconGeometry.outsetFraction
+        let pad = contour.span*ShelfIconGeometry.outsetFraction
         animate(sourceShadow,"bounds") { let r = self.outline($0); return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad)) }
         animate(sourceShadow,"position") { let r = self.outline($0); return NSValue(point:NSPoint(x:r.midX,y:r.midY)) }
         let shadowOpacity = ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:(sourceTile ?? fallbackTile)?.content?.size != .small)
         animate(sourceShadow,"opacity") { (1-$0)*Double(shadowOpacity) }
-        animate(sourcePlate,"path") { TemplateCapsule.path(in:self.outline($0),cornerReferenceSize:self.cornerReference) }
+        animate(sourcePlate,"path") { self.contour.path(in:self.outline($0)) }
         animate(sourcePlate,"opacity") { 1-$0 }
-        animate(normalBorder,"path") { TemplateCapsule.path(in:self.outline($0),cornerReferenceSize:self.cornerReference) }
+        animate(normalBorder,"path") { self.contour.path(in:self.outline($0)) }
         animate(normalBorder,"opacity") { Double(canvas.folderSurface.alphaValue)*$0 }
         animate(canvas.folderSurface.layer!,"opacity") { Double(canvas.folderSurface.alphaValue)*$0 }
     }
@@ -268,7 +264,7 @@ import AppKit
         animate(mask,"path") {
             var rect = self.outline($0).offsetBy(dx:-surfaceFrame.minX,dy:-surfaceFrame.minY)
             if !flipped { rect.origin.y = surfaceFrame.height-rect.maxY }
-            return TemplateCapsule.path(in:rect,cornerReferenceSize:self.cornerReference)
+            return self.contour.path(in:rect)
         }
     }
     private func animateForeground(in canvas: ShelfCanvas, closing: Bool, displayedOpacities: [Float]?) {

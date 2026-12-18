@@ -164,58 +164,41 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertNil(panel.layoutPositions()["__pinned-divider"])
     }
 
-    @MainActor func testSingleIconButtonsStayOneToOneAndTightenWithEdgeIcons() {
-        var normalStyle = TaskbarStyle(layout: .floating)
-        normalStyle.edgeToEdgeAppIcons = false
-        let height = normalStyle.metrics.controlHeight
-        let logicalHeight = height / normalStyle.size.scale
-        XCTAssertEqual(TaskButton.naturalCapsuleWidth("", style: normalStyle), logicalHeight, accuracy: 0.001)
-
-        var edgeStyle = normalStyle
-        edgeStyle.edgeToEdgeAppIcons = true
-        XCTAssertEqual(TaskButton.naturalCapsuleWidth("", style: edgeStyle), logicalHeight, accuracy: 0.001)
-
-        let normalGeometry = TaskbarControlGeometry(
-            size: CGSize(width: height, height: height),
-            style: normalStyle,
-            text: "",
-            count: 1,
-            compact: true,
-            launcher: false,
-            roundedSquare: true
-        )
-        XCTAssertFalse(normalGeometry.tightSingletonIcon)
-        XCTAssertFalse(normalGeometry.edgeIcon)
-        XCTAssertEqual(normalGeometry.icon.midX, height / 2, accuracy: 0.001)
-        XCTAssertEqual(normalGeometry.icon.midY, height / 2, accuracy: 0.001)
-
-        let tightGeometry = TaskbarControlGeometry(
-            size: CGSize(width: height, height: height),
-            style: edgeStyle,
-            text: "",
-            count: 1,
-            compact: true,
-            launcher: false,
-            roundedSquare: true
-        )
-        XCTAssertTrue(tightGeometry.tightSingletonIcon)
-        XCTAssertFalse(tightGeometry.edgeIcon)
-        XCTAssertEqual(tightGeometry.icon.midX, height / 2, accuracy: 0.001)
-        XCTAssertGreaterThan(tightGeometry.icon.width, normalGeometry.icon.width)
-        XCTAssertLessThan(tightGeometry.icon.width, height)
-
-        let mergedWidth = TaskButton.naturalCapsuleWidth("", count: 2, style: edgeStyle) * edgeStyle.size.scale
-        let mergedGeometry = TaskbarControlGeometry(
-            size: CGSize(width: mergedWidth, height: height),
-            style: edgeStyle,
-            text: "",
-            count: 2,
-            compact: true,
-            launcher: false,
-            roundedSquare: false
-        )
-        XCTAssertTrue(mergedGeometry.edgeIcon)
-        XCTAssertFalse(mergedGeometry.tightSingletonIcon)
+    @MainActor func testIconCapsulesShareCenteredArtworkAndEdgeContourAcrossStyles() throws {
+        let button = TaskButton()
+        let image = NSImage(size:NSSize(width:128,height:128),flipped:false) { _ in
+            NSColor.black.withAlphaComponent(0.15).setFill()
+            NSRect(x:5,y:8,width:108,height:112).fill()
+            NSColor.systemBlue.withAlphaComponent(0.4).setFill()
+            NSRect(x:10,y:24,width:88,height:88).fill()
+            NSColor.white.setFill()
+            NSRect(x:48,y:54,width:12,height:16).fill()
+            return true
+        }
+        let prepared = try XCTUnwrap(TaskbarIconCache.prepare(image))
+        XCTAssertEqual(prepared.size,NSSize(width:88,height:88))
+        button.icon = prepared
+        button.reorderItem = LayoutItem(app:"test.app",windows:[])
+        button.compactContent = true
+        button.roundedSquare = true
+        for layout in TaskbarLayout.allCases {
+            for mode in [SurfaceRenderingMode.normal, .liquidGlass] {
+                var style = TaskbarStyle(layout:layout,renderingMode:mode)
+                let h = style.metrics.controlHeight
+                button.frame = CGRect(x:0,y:0,width:TaskButton.naturalCapsuleWidth("",style:style)*style.size.scale,height:h)
+                button.applyStyle(style)
+                let presentation = try XCTUnwrap(button.controlPresentation)
+                let normal = presentation.geometry
+                XCTAssertEqual(normal.icon.midX,h/2,accuracy:0.001)
+                XCTAssertEqual(normal.icon.midY,h/2,accuracy:0.001)
+                XCTAssertLessThan(normal.icon.width,h)
+                style.edgeToEdgeAppIcons = true
+                button.applyStyle(style)
+                let filled = try XCTUnwrap(button.controlPresentation).geometry
+                XCTAssertEqual(filled.icon,button.bounds)
+                XCTAssertEqual(TaskbarControlShape(geometry:filled).path(in:button.bounds).cgPath,TemplateCapsule.path(in:button.bounds))
+            }
+        }
     }
 
     @MainActor func testNotificationBadgeAppearsOnlyOnLeftmostWindowPerApp() throws {

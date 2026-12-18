@@ -84,8 +84,13 @@ struct ShelfFolderPlateStyle {
 }
 
 struct ShelfTileOutline: Shape {
-    let path: Path
-    func path(in rect: CGRect) -> Path { path }
+    let frame: CGRect
+    var contour: ConcentricCapsule
+    var animatableData: AnimatablePair<CGFloat,CGFloat> {
+        get { AnimatablePair(contour.iconSide,contour.padding) }
+        set { contour = ConcentricCapsule(iconSide:newValue.first,padding:newValue.second) }
+    }
+    func path(in rect: CGRect) -> Path { Path(contour.path(in:frame)) }
 }
 
 @MainActor struct ShelfTileCaption: View {
@@ -127,9 +132,10 @@ private struct ShelfPreviewInsertion: ViewModifier {
         let plate = ShelfFolderPlateStyle(dark:scheme == .dark,opaque:opaque)
         ZStack(alignment:.topLeading) {
             if includePlate && (!face.glass || dragSurrogate) {
-                ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))
+                let outline = ShelfTileOutline(frame:geometry.visibleArtworkFrame,contour:geometry.folderContour)
+                outline
                     .fill(Color(nsColor:plate.fill))
-                    .overlay(ShelfTileOutline(path:Path(TemplateCapsule.path(in:geometry.visibleArtworkFrame,cornerReferenceSize:geometry.folderCornerReferenceSize)))
+                    .overlay(outline
                         .stroke(Color(nsColor:plate.stroke),lineWidth:ShelfFolderPlateStyle.lineWidth))
                     .opacity(face.plateVisible ? 1 : 0)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : 0.22),value:face.plateVisible)
@@ -175,7 +181,9 @@ private struct ShelfPreviewInsertion: ViewModifier {
         ZStack(alignment:.topLeading) {
             if item.presentation == .grid {
                 if face.focus {
-                    ShelfTileOutline(path:Path(CGPath(roundedRect:face.geometry.artworkFrame.insetBy(dx:-2,dy:-2),cornerWidth:15,cornerHeight:15,transform:nil)))
+                    let contour = face.geometry.folderContour
+                    ShelfTileOutline(frame:face.geometry.visibleArtworkFrame.insetBy(dx:-2,dy:-2),
+                                     contour:ConcentricCapsule(iconSide:contour.iconSide,padding:contour.padding+2))
                         .stroke(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:1.5)
                 }
                 ShelfTileCaption(item:item,size:face.captionFrame.size)
@@ -214,13 +222,13 @@ private struct ShelfPreviewInsertion: ViewModifier {
 @MainActor final class ShelfTileFaceState: ObservableObject {
     @Published var face: ShelfTileFace?
     var faceChanged: (() -> Void)?
-    private var sourceOutline: (rect:CGRect,reference:CGFloat,path:CGPath)?
+    private var sourceOutline: (rect:CGRect,reference:ConcentricCapsule,path:CGPath)?
     var opticalOutline: CGPath? {
         guard let face else { return nil }
         let geometry = face.geometry, rect = geometry.visibleArtworkFrame
-        let reference = geometry.folderCornerReferenceSize
+        let reference = geometry.folderContour
         if let sourceOutline, sourceOutline.rect == rect, sourceOutline.reference == reference { return sourceOutline.path }
-        let path = TemplateCapsule.path(in:rect,cornerReferenceSize:reference)
+        let path = reference.path(in:rect)
         sourceOutline = (rect,reference,path)
         return path
     }

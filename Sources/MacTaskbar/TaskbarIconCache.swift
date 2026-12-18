@@ -32,10 +32,12 @@ final class TaskbarIconCache {
         var rect = NSRect(x: 0,y: 0,width: 128,height: 128)
         let source = image.cgImage(forProposedRect: &rect,context: nil,hints: nil)
         // Preserve the artwork's RGB profile; SDR does not require clipping its gamut.
-        let space = source?.colorSpace?.model == .rgb ? source?.colorSpace : CGColorSpace(name: CGColorSpace.displayP3)
+        let space = source?.colorSpace.flatMap { profile in
+            profile.model == .rgb ? CGColorSpaceCreateCopyWithStandardRange(profile) : nil
+        } ?? CGColorSpace(name:CGColorSpace.displayP3)
         guard let space,
               let context = CGContext(data: nil,width: 128,height: 128,bitsPerComponent: 8,bytesPerRow: 0,
-                                      space: space,bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+                                      space: space,bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return image }
         context.interpolationQuality = .high
         if let source { context.draw(source,in: CGRect(x: 0,y: 0,width: 128,height: 128)) }
         else {
@@ -47,8 +49,28 @@ final class TaskbarIconCache {
             NSGraphicsContext.restoreGraphicsState()
         }
         guard let bitmap = context.makeImage() else { return image }
-        let prepared = NSImage(cgImage: bitmap,size: NSSize(width: 128,height: 128))
+        let body = visibleBody(in:context)
+        let face = bitmap.cropping(to:body) ?? bitmap
+        let prepared = NSImage(cgImage:face,size:NSSize(width:face.width,height:face.height))
         prepared.isTemplate = image.isTemplate
         return prepared
+    }
+
+    // The system shadow is translucent black. Include colored translucent
+    // artwork so a small opaque glyph cannot become the entire icon.
+    private static func visibleBody(in context: CGContext) -> CGRect {
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+        let width = context.width, height = context.height
+        var left = width, right = -1, top = height, bottom = -1
+        for y in 0..<height {
+            let row = bytes.advanced(by:y*context.bytesPerRow)
+            for x in 0..<width {
+                let i = x*4
+                if row[i+3] < 128 && row[i] == 0 && row[i+1] == 0 && row[i+2] == 0 { continue }
+                left = min(left,x); right = max(right,x); top = min(top,y); bottom = max(bottom,y)
+            }
+        }
+        guard right >= left else { return CGRect(x:0,y:0,width:width,height:height) }
+        return CGRect(x:left,y:top,width:right-left+1,height:bottom-top+1)
     }
 }

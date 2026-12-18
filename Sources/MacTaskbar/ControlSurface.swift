@@ -15,7 +15,7 @@ enum NormalLightSurface {
     struct Value: Equatable {
         var size = CGSize.zero
         var radius:CGFloat = 0
-        var folderReference:CGFloat?
+        var folderContour:ConcentricCapsule?
         var glass = false
         var calibrated = false
         var tint = NSColor.clear
@@ -30,7 +30,7 @@ enum NormalLightSurface {
         var outline:Path {
             let rect = CGRect(origin:.zero,size:size)
             if masksOutlineExternally { return Path(rect) }
-            if let folderReference { return Path(TemplateCapsule.path(in:rect,cornerReferenceSize:folderReference)) }
+            if let folderContour { return Path(folderContour.path(in:rect)) }
             return RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:rect)
         }
     }
@@ -58,7 +58,7 @@ private struct MaterialSurfaceOutline: Shape {
                 if !value.masksOutlineExternally, let border = value.border,value.borderWidth > 0 {
                     shape.stroke(Color(cgColor:border),lineWidth:value.borderWidth).allowedDynamicRange(.standard)
                 }
-            } else if value.glass, value.folderReference != nil {
+            } else if value.glass, value.folderContour != nil {
                 ShelfGlassMotionSurface.folder(
                     shape:shape,
                     shapeBounds:CGRect(origin:.zero,size:size),
@@ -99,7 +99,7 @@ private struct MaterialSurfaceOutline: Shape {
     private let host: ShelfPassiveTileHost<MaterialSurfaceContent>
     private let ink: ShelfPassiveTileHost<MaterialSurfaceContent>
     private var radius:CGFloat = 0
-    private(set) var folderCornerReference:CGFloat?
+    private(set) var folderContour:ConcentricCapsule?
     var folderBorderColor:CGColor? { didSet { update() } }
     var folderBorderWidth:CGFloat = 0 { didSet { update() } }
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
@@ -125,7 +125,7 @@ private struct MaterialSurfaceOutline: Shape {
     override func layout() { super.layout(); update() }
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
     func setShape(radius:CGFloat) { self.radius = radius; update() }
-    func setFolderShape(cornerReferenceSize:CGFloat) { folderCornerReference = cornerReferenceSize; update() }
+    func setFolderShape(_ contour:ConcentricCapsule) { folderContour = contour; update() }
     func setBackdropVisible(_ visible:Bool) {
         backdropVisible = visible
         host.isHidden = !visible
@@ -136,7 +136,7 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let tint = tintColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
-        let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderReference:folderCornerReference,
+        let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderContour:folderContour,
             glass:usesLiquidGlass,calibrated:calibratedGlass,tint:tint,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:backdropSamplingOutset,masksOutlineExternally:masksOutlineExternally)
         ink.isHidden = value.tint.alphaComponent == 0 && (value.masksOutlineExternally || value.border == nil || value.borderWidth <= 0)
         guard state.value != value else { return }

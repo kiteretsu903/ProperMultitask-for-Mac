@@ -1530,22 +1530,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         return anchor.midY < panel.midY ? .bottom : .top
     }
     static func genieTarget(anchor: NSRect, direction: GenieDirection,
-                            layout: TaskbarLayout = .floating, backingScale: CGFloat = 2) -> NSRect {
+                            backingScale: CGFloat) -> NSRect {
         // Match the button's actual material contour, rather than its rectangular
         // hit area. Compute one chord half a physical pixel inside the facing edge
         // so the passage meets the antialiased outline without a floating gap.
         let pixel = 1 / max(1,backingScale)
         let depth = min(pixel/2,min(anchor.width,anchor.height)/4)
-        let shape: CGPath
-        let stroke: CGPath?
-        if layout.isFloating {
-            let geometry = ConcentricCapsule.geometry(in: anchor)
-            shape = geometry.path
-            stroke = geometry.padding > 0 ? shape.copy(strokingWithWidth:geometry.padding*2,
-                lineCap:.round,lineJoin:.round,miterLimit:10) : nil
-        } else {
-            shape = TemplateCapsule.path(in: anchor); stroke = nil
-        }
+        let shape = ConcentricCapsule.launcher(height:anchor.height).path(in:anchor)
         let vertical = direction == .bottom || direction == .top || direction == .auto
         let facing: CGFloat
         switch direction {
@@ -1556,7 +1547,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         func inside(_ cross: CGFloat) -> Bool {
             let point = vertical ? CGPoint(x:cross,y:facing) : CGPoint(x:facing,y:cross)
-            return shape.contains(point) || stroke?.contains(point) == true
+            return shape.contains(point)
         }
         let low = vertical ? anchor.minX : anchor.minY
         let high = vertical ? anchor.maxX : anchor.maxY
@@ -1651,7 +1642,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.animateVisibility()
         }
         let direction = Self.genieDirection(anchor:opener,panel:revealFrame)
-        let target = Self.genieTarget(anchor:opener,direction:direction,layout:currentStyle.layout,
+        let target = Self.genieTarget(anchor:opener,direction:direction,
                                       backingScale:panel.backingScaleFactor)
         if opening {
             genie.restore(window:panel,from:target,direction:direction,completion:complete)
@@ -1664,7 +1655,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let panel, let host = revealHost else { return false }
         let source = revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
         let direction = Self.genieDirection(anchor:opener,panel:revealFrame)
-        let target = Self.genieTarget(anchor:opener,direction:direction,layout:currentStyle.layout,backingScale:panel.backingScaleFactor)
+        let target = Self.genieTarget(anchor:opener,direction:direction,backingScale:panel.backingScaleFactor)
         let corrected = genie.computeCorrectedFrame(sourceFrame:source,targetFrame:target,direction:direction) ?? source
         let viewport = source.union(corrected).union(target).insetBy(dx:-2,dy:-2).integral
         let surface = genieSurface ?? ShelfGenieSurface(frame:CGRect(origin:.zero,size:viewport.size))
