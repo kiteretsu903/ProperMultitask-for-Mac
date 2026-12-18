@@ -7,6 +7,10 @@ struct ConcentricCapsule: Hashable {
     var span: CGFloat { iconSide + 2 * padding }
     var cornerExtent: CGFloat { iconSide * (373 / 1024) + padding }
 
+    func inset(by amount: CGFloat) -> Self {
+        Self(iconSide: iconSide, padding: padding - amount)
+    }
+
     static func launcher(height: CGFloat) -> Self {
         let side = height * 0.65
         return Self(iconSide:side,padding:(height-side)/2)

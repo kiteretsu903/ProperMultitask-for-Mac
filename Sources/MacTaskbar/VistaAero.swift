@@ -159,8 +159,7 @@ struct VistaButtonPlate: View {
 
     var body: some View {
         let active = value.pressed || (value.selected && !value.inactive)
-        let border = RoundedRectangle(
-            cornerRadius: 3 * value.style.metrics.controlHeight / 26, style: .circular)
+        let border = TaskbarControlShape(geometry: value.geometry)
         let plain =
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
             && value.geometry.notificationBadge.isEmpty

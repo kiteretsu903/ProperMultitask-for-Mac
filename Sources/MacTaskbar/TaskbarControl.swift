@@ -133,11 +133,17 @@ struct TaskbarControlPresentation: Equatable {
     }
 }
 
-struct TaskbarControlShape: Shape {
+struct TaskbarControlShape: InsettableShape {
     let geometry: TaskbarControlGeometry
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> Self {
+        Self(geometry: geometry, insetAmount: insetAmount + amount)
+    }
+
     func path(in rect: CGRect) -> Path {
-        if geometry.isVista { return Path(roundedRect:rect,cornerRadius:3*rect.height/26,style:.circular) }
-        return Path(geometry.contour.path(in:rect))
+        let bounds = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        return Path(geometry.contour.inset(by: insetAmount).path(in: bounds))
     }
 }
 

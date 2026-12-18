@@ -18,6 +18,7 @@ import AppKit
         super.init(frame: .zero)
         wantsLayer = true
         clipsToBounds = !orb
+        if !orb { layer?.mask = CAShapeLayer() }
         setAccessibilityElement(false)
         setAccessibilityHidden(true)
         for light in [bloom, core] {
@@ -85,8 +86,10 @@ import AppKit
             }
         } else {
             let h = size.height
-            layer?.masksToBounds = true
-            layer?.cornerRadius = h * 3 / 26 - inset
+            if let mask = layer?.mask as? CAShapeLayer {
+                mask.frame = bounds
+                mask.path = value.geometry.contour.inset(by: inset).path(in: bounds)
+            }
             bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
             // Reserve the bottom edge of pinned icons for the running indicator.
             core.isHidden = value.geometry.title.isEmpty || value.showsRunningIndicator
