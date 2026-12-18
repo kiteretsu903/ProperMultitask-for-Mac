@@ -166,9 +166,16 @@ struct VistaButtonPlate: View {
         ZStack {
             if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
             if active || !plain {
-                border.fill(active ? Color.black.opacity(0.49) : Color.white.opacity(0.022))
                 if active {
+                    border.fill(Color.black.opacity(0.49))
                     border.fill(vertical(.black.opacity(0.48), .clear, .clear, .clear, .white.opacity(0.07)))
+                } else {
+                    border.fill(LinearGradient(stops: [
+                        .init(color: .white.opacity(0.55), location: 0),
+                        .init(color: .white.opacity(0.40), location: 0.14),
+                        .init(color: Color(0xc6e3f2).opacity(0.15), location: 0.43),
+                        .init(color: .white.opacity(0.022), location: 0.48),
+                    ], startPoint: .top, endPoint: .bottom))
                 }
                 border.strokeBorder(
                     active ? vertical(.black.opacity(0.74), .black.opacity(0.74)) :

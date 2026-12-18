@@ -28,13 +28,13 @@ import AppKit
             layer?.addSublayer(light)
         }
         let blue = NSColor(srgbRed: 0.17, green: 0.61, blue: 1, alpha: 1)
-        let ice = NSColor(srgbRed: 0.72, green: 0.90, blue: 1, alpha: 1)
         if let reflection {
             // Spread the outer light across the rim and keep the brightest reflection inside.
-            bloom.colors = [0, 0.14, 0.50, 0.27, 0].map { blue.withAlphaComponent($0).cgColor }
-            bloom.locations = [0, 0.44, 0.66, 0.8, 1]
-            core.colors = [0.22, 0.28, 0.19, 0].map { ice.withAlphaComponent($0).cgColor }
-            core.locations = [0, 0.48, 0.76, 1]
+            let ice = NSColor(srgbRed: 0.72, green: 0.90, blue: 1, alpha: 1)
+            bloom.colors = [0, 0.03, 0.50, 0.27, 0].map { blue.withAlphaComponent($0).cgColor }
+            bloom.locations = [0, 0.48, 0.66, 0.8, 1]
+            core.colors = [0.04, 0.07, 0.24, 0].map { ice.withAlphaComponent($0).cgColor }
+            core.locations = [0, 0.59, 0.83, 1]
             reflection.type = .radial
             reflection.startPoint = core.startPoint
             reflection.endPoint = core.endPoint
@@ -42,8 +42,10 @@ import AppKit
             reflection.opacity = 0
             core.addSublayer(reflection)
         } else {
-            bloom.colors = [0.52, 0.29, 0].map { blue.withAlphaComponent($0).cgColor }
-            core.colors = [0.70, 0.30, 0].map { ice.withAlphaComponent($0).cgColor }
+            bloom.colors = [0.75, 0.44, 0.22, 0].map { blue.withAlphaComponent($0).cgColor }
+            bloom.locations = [0, 0.32, 0.64, 1]
+            let cyan = NSColor(srgbRed: 0.30, green: 0.95, blue: 1, alpha: 1)
+            core.colors = [0.86, 0.44, 0].map { cyan.withAlphaComponent($0).cgColor }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -82,7 +84,9 @@ import AppKit
             layer?.masksToBounds = true
             layer?.cornerRadius = h * 3 / 26
             bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
-            core.bounds.size = CGSize(width: min(1.3 * size.width, 3.9 * h), height: h * 0.77)
+            // Reserve the bottom edge of pinned icons for the running indicator.
+            core.isHidden = value.geometry.title.isEmpty || value.showsRunningIndicator
+            core.bounds.size = CGSize(width: min(1.3 * size.width, 6 * h), height: h * 0.11)
             let tracking = PointerLight.enabled(value.style) && !fileDrag
             fixedHover = value.hovered && !tracking
             reflect(at: moved || !tracking ? nil : pointer, animated: !moved)
@@ -102,7 +106,7 @@ import AppKit
             let x = local?.x ?? bounds.midX
             let y = local?.y ?? bounds.midY
             bloom.position = CGPoint(x: x, y: bounds.maxY * 1.18 - y * 0.16)
-            core.position = CGPoint(x: x, y: bounds.maxY * 1.04)
+            core.position = CGPoint(x: x, y: bounds.maxY - 1.25)
         }
         let duration = !animated ? 0 : pressed ? 0.06 : lit ? 0.09 : 0.13
         transition(bloom, to: lit ? 1 : 0, duration: duration)
