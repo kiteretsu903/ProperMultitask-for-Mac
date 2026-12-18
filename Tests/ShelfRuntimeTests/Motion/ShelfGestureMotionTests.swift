@@ -6,13 +6,14 @@ import TaskbarCore
 final class ShelfGestureMotionTests: XCTestCase {
     func testAbandonedPinchAcceleratesUntilScaleAndOpacityFinishTogether() {
         for reversing in [false,true] {
-            var playback = ShelfGesturePlayback(visibility:0,progress:0)
-            playback.trackInward(rawAmount:0.3,origin:0,limit:0.1)
+            var playback = ShelfGesturePlayback(visibility:0,progress:0,velocity:0,direction:.inward,reduced:false,limit:0.1)
+            playback.track(amount:0.3)
             playback.beginFreshInwardDisplay()
+            let hidden = playback.progress
             let step = 1.0/120
             for _ in 0..<14 { _ = playback.advance(seconds:step) }
             if reversing {
-                playback.trackInward(rawAmount:0.15,origin:0,limit:0.1)
+                playback.track(amount:0.15)
                 _ = playback.advance(seconds:step)
                 XCTAssertLessThan(playback.velocity,0)
             }
@@ -27,13 +28,13 @@ final class ShelfGestureMotionTests: XCTestCase {
                 let travel = before-playback.progress
                 XCTAssertGreaterThan(travel,previous)
                 XCTAssertEqual(playback.visibility/alpha,
-                               (playback.progress-playback.hiddenPose)/(start-playback.hiddenPose),accuracy:1e-8)
+                               (playback.progress-hidden)/(start-hidden),accuracy:1e-8)
                 previous = travel
                 frames += 1
             }
             XCTAssertGreaterThan(frames,2)
             XCTAssertEqual(playback.visibility,0)
-            XCTAssertEqual(playback.progress,playback.hiddenPose)
+            XCTAssertEqual(playback.progress,hidden)
         }
     }
 

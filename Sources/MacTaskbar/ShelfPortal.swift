@@ -110,11 +110,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var visibilityTimer: ShelfDisplayPulse?
     private struct GestureSession {
         let token: UInt
-        let direction: ShelfPinchDirection
-        let origin: Double
-        let opacityOrigin: Double
-        let overpullLimit: Double
-        let reduced: Bool
         var playback: ShelfGesturePlayback
         var lastTimestamp: TimeInterval
         var freshHiddenOpening = false
@@ -127,7 +122,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var needsOpeningFocus = false
         var firstPulse = true
         var firstVisiblePose = true
-        var progress: Double { reduced ? 1 : playback.progress }
+        var progress: Double { playback.reduced ? 1 : playback.progress }
     }
     private var gestureSession: GestureSession?
     private weak var gestureReturnKeyWindow: NSWindow?
@@ -180,7 +175,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let frames = genie.diagnostics
         return ["gestureActive":gestureSession != nil,"gestureVisibility":gestureSession?.playback.visibility ?? -1,
                 "gestureProgress":gestureSession?.progress ?? -1,"gestureVelocity":gestureSession?.playback.velocity ?? 0,
-                "gestureRequested":gestureSession?.playback.requestedPose ?? -1,
+                "gestureRequested":gestureSession?.playback.requestedProgress ?? -1,
                 "gestureHasPresented":gestureSession?.hasPresented ?? false,
                 "gestureReleasePath":gestureSession?.playback.releasePath ?? "none",
                 "gestureDeferred":deferredOpeningGesture != nil,
@@ -705,14 +700,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 guard sample.ownsGesture, target == startingVisibility, let panel else { return false }
                 let reduced = readGestureReduceMotion()
                 let limit = reduced ? 0 : ShelfGestureOverpull.limit(frame:revealFrame)
-                if reduced != session.reduced {
+                if reduced != session.playback.reduced {
                     let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
                         : ShelfGestureOverpull.envelope(frame:revealFrame,limit:limit,shadowInset:ShelfGestureOverpull.shadowPadding)
                     settleReveal(visibleOpacity:session.playback.visibility,envelope:envelope)
                 }
                 startGesturePlayback(sample.token,direction:direction,from:session.playback.visibility,panel:panel,
                                      overpullLimit:limit,reduced:reduced,
-                                     progress:reduced ? 1 : session.progress,velocity:reduced || session.reduced ? 0 : session.playback.velocity,
+                                     progress:reduced ? 1 : session.progress,velocity:reduced || session.playback.reduced ? 0 : session.playback.velocity,
                                      hasPresented:session.hasPresented || session.playback.visibility > 0,latestSample:latestSample,
                                      needsOpeningFocus:session.needsOpeningFocus)
                 revealHost?.beginGesturePresentation(reduced:reduced)
@@ -813,26 +808,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             "raw":sample.rawAmount ?? sample.amount,"rawVelocity":sample.rawVelocity ?? 0,
             "hardwareTime":sample.inputTime ?? -1,"receivedTime":sample.receivedTime ?? -1,
             "terminalReceivedTime":sample.terminalReceivedTime ?? -1,"initializeHidden":initializeHidden,
-            "q":session.progress,"requested":session.playback.requestedPose,"alpha":session.playback.visibility,
-            "v":session.playback.velocity,"origin":session.origin])
+            "q":session.progress,"requested":session.playback.requestedProgress,"alpha":session.playback.visibility,
+            "v":session.playback.velocity,"origin":session.playback.origin])
         if !refreshedDuringPreparation, sample.phase == .tracking, let prepared = session.preparedPose,
            prepared.phase == .ended || sample.isOlderTracking(than:prepared) { return true }
-        let amount=sample.amount
         session.latestSample = latestSample ?? session.latestSample
-        if direction == .inward, !session.reduced {
-            session.playback.trackInward(rawAmount:pose.rawAmount ?? pose.amount,origin:min(1,max(session.playback.hiddenPose,session.origin)),
-                                         limit:session.overpullLimit,
-                                         opacityOrigin:session.opacityOrigin)
-        } else {
-            let lower = session.playback.hiddenPose
-            let target = direction == .outward ? lower+(session.origin-lower)*(1-amount) : session.origin+(1-session.origin)*amount
-            let alpha = direction == .outward ? session.opacityOrigin*(1-amount)
-                : session.opacityOrigin+(1-session.opacityOrigin)*amount
-            session.playback.track(visibility:target,alpha:alpha)
-        }
+        session.playback.track(amount:direction == .inward && !session.playback.reduced ? pose.rawAmount ?? pose.amount : sample.amount)
         traceCallback("gestureInputAfterTrack",details:["token":sample.token,"phase":String(describing:sample.phase),
-            "q":session.progress,"requested":session.playback.requestedPose,"alpha":session.playback.visibility,
-            "v":session.playback.velocity,"raw":sample.rawAmount ?? amount])
+            "q":session.progress,"requested":session.playback.requestedProgress,"alpha":session.playback.visibility,
+            "v":session.playback.velocity,"raw":sample.rawAmount ?? sample.amount])
         if initializeHidden || (session.freshHiddenOpening && !session.hasPresented) {
             // Geometry is submitted while alpha is still zero, never one pulse
             // after the first visible frame. place() and pose() disable actions.
@@ -853,29 +837,29 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func settleGesture(_ sample: ShelfPinchSnapshot, session: inout GestureSession) -> Bool {
         let target = sample.releasesVisible ? 1.0 : 0.0
         traceCallback("gestureTerminalBeforeSettle",details:["token":sample.token,"q":session.progress,
-            "requested":session.playback.requestedPose,"alpha":session.playback.visibility,
+            "requested":session.playback.requestedProgress,"alpha":session.playback.visibility,
             "v":session.playback.velocity,"target":target,"raw":sample.rawAmount ?? sample.amount])
         if target == 0 && session.playback.visibility == 0 {
             gestureSession = session; finishGesture(wantsVisible:false,token:sample.token)
             return true
         }
         if session.playback.visibility == target,
-           session.reduced || (abs(session.progress-target) < 0.0000001 && abs(session.playback.velocity) < 0.000001),
+           session.playback.reduced || (abs(session.progress-target) < 0.0000001 && abs(session.playback.velocity) < 0.000001),
            !(target == 1 && session.playback.hasPendingInwardStretch) {
             gestureSession = session
             finishGesture(wantsVisible:target == 1,token:sample.token)
             return true
         }
-        if session.freshHiddenOpening && !session.hasPresented && !session.reduced {
+        if session.freshHiddenOpening && !session.hasPresented && !session.playback.reduced {
             session.playback.beginFreshInwardDisplay()
             session.startHiddenDisplayClock = true
         }
         let pace = sample.releasePaceVelocity ?? sample.velocity
-        let paceVelocity = session.direction == .inward ? pace : -pace
+        let paceVelocity = session.playback.direction == .inward ? pace : -pace
         session.playback.settle(to:target,velocity:sample.velocity,paceVelocity:paceVelocity,
                                 releaseMotion:sample.releaseMotion)
         recordEvent("gestureRelease",details:["token":sample.token,"q":session.progress,"v":session.playback.velocity,
-                      "requested":session.playback.requestedPose,"alpha":session.playback.visibility,
+                      "requested":session.playback.requestedProgress,"alpha":session.playback.visibility,
                       "raw":sample.rawAmount ?? sample.amount,"rawVelocity":sample.rawVelocity ?? 0,"pace":pace,
                       "endVelocity":sample.releaseMotion?.velocity ?? 0,
                       "motionConfidence":sample.releaseMotion?.confidence ?? 0,
@@ -922,9 +906,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                       freshHiddenOpening: Bool = false, hasPresented: Bool = false, startPulse: Bool = true,
                                       latestSample: (() -> ShelfPinchSnapshot?)? = nil, needsOpeningFocus: Bool = false) {
         visibilityTimer?.invalidate()
-        gestureSession = .init(token:token,direction:direction,origin:progress,opacityOrigin:visibility,overpullLimit:overpullLimit,reduced:reduced,
-                               playback:.init(visibility:visibility,progress:progress,velocity:velocity,couplesOpacity:!reduced,
-                                              animationSpeed:direction == .outward ? ShelfGestureTiming.outwardAnimationSpeed : ShelfGestureTiming.animationSpeed),lastTimestamp:CACurrentMediaTime(),
+        let playback = ShelfGesturePlayback(visibility:visibility,progress:progress,velocity:velocity,
+                                            direction:direction,reduced:reduced,limit:overpullLimit)
+        gestureSession = .init(token:token,playback:playback,lastTimestamp:CACurrentMediaTime(),
                                freshHiddenOpening:freshHiddenOpening,hasPresented:hasPresented || visibility > 0,
                                startHiddenDisplayClock:freshHiddenOpening,latestSample:latestSample,needsOpeningFocus:needsOpeningFocus)
         canvas?.suspendPointerLight()
@@ -954,7 +938,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else {
                 latest = session.latestSample?()
             }
-            guard let latest, latest.token == token, latest.direction == session.direction,
+            guard let latest, latest.token == token, latest.direction == session.playback.direction,
                   latest.ownsGesture, latest.phase != .cancelled else {
                 // A new contact generation can retire the old raw snapshot
                 // before its queued terminal is delivered. Freeze this token;
@@ -967,21 +951,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 return
             }
             session.unavailableInputSince = nil
+            session.playback.track(amount:latest.rawAmount ?? latest.amount)
             if latest.phase == .ended {
-                session.playback.trackInward(rawAmount:latest.rawAmount ?? latest.amount,origin:session.origin,
-                    limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
                 traceCallback("gesturePulseTerminal",details:["token":token,"terminalReceivedTime":latest.terminalReceivedTime ?? -1])
                 if settleGesture(latest,session:&session) { return }
-            } else {
-                session.playback.trackInward(rawAmount:latest.rawAmount ?? latest.amount,origin:session.origin,
-                    limit:session.overpullLimit,opacityOrigin:session.opacityOrigin)
             }
         }
         var evaluatedFirstDisplay: (seconds: TimeInterval, startProgress: Double)?
-        if session.freshHiddenOpening && !session.hasPresented && !session.reduced {
+        if session.freshHiddenOpening && !session.hasPresented && !session.playback.reduced {
             if session.playback.releaseTarget == nil, let history = firstDisplayHistory {
                 let end = ProcessInfo.processInfo.systemUptime+min(step,max(0,timestamp-CACurrentMediaTime()))
-                evaluatedFirstDisplay = session.playback.advanceToFirstDisplay(history,through:end,limit:session.overpullLimit)
+                evaluatedFirstDisplay = session.playback.advanceToFirstDisplay(history,through:end)
             }
             session.firstDisplayInput = nil
             session.playback.beginFreshInwardDisplay()
@@ -1008,7 +988,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             revealHost?.setGesturePose(progress:session.progress,alpha:visibility)
         }
         traceCallback("gestureDisplaySubmitted",details:["token":token,"targetTimestamp":timestamp,
-            "qBefore":previousProgress,"q":session.progress,"requested":session.playback.requestedPose,
+            "qBefore":previousProgress,"q":session.progress,"requested":session.playback.requestedProgress,
             "v":session.playback.velocity,"alpha":visibility,"finished":finished,
             "releasePath":session.playback.releasePath,"releaseTarget":session.playback.releaseTarget ?? -1,
             "layerScale":revealHost?.softShadow.affineTransform().a ?? -1,
@@ -1021,8 +1001,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let session = gestureSession, session.token == token else { return }
         let focusOpening = allowOpeningFocus && session.needsOpeningFocus
         traceCallback("gestureFinishBeforeNativeRest",details:["token":token,"visible":wantsVisible,
-            "q":gestureSession?.progress ?? -1,"requested":gestureSession?.playback.requestedPose ?? -1,
-            "alpha":gestureSession?.playback.visibility ?? -1])
+            "q":session.progress,"requested":session.playback.requestedProgress,"alpha":session.playback.visibility])
         visibilityTimer?.invalidate(); visibilityTimer=nil
         let restoreEarlyFocus = !wantsVisible && panel?.isKeyWindow == true
         if !wantsVisible { canvas?.suspendPointerLight(); panel?.orderOut(nil) }
@@ -1050,7 +1029,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         clearDeferredOpening()
         if deferred, notify { onGestureInterruption?() }
         guard let session=gestureSession else { return }
-        finishGesture(wantsVisible:session.direction == .outward,token:session.token,allowOpeningFocus:false)
+        finishGesture(wantsVisible:session.playback.direction == .outward,token:session.token,allowOpeningFocus:false)
         if notify { onGestureInterruption?() }
     }
     private func clearDeferredOpening() {
