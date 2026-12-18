@@ -19,27 +19,29 @@ import SwiftUI
         items.append(Item(title:title,symbol:symbol,enabled:enabled,checked:checked,action:action))
     }
     mutating func divider() { items.append(Item(title:"")) }
-    mutating func submenu(_ title: String, enabled: Bool = true, _ children: AppMenu) {
-        items.append(Item(title:title,enabled:enabled,children:children))
+    mutating func submenu(_ title: String, symbol: String? = nil, enabled: Bool = true, _ children: AppMenu) {
+        items.append(Item(title:title,symbol:symbol,enabled:enabled,children:children))
     }
 }
 
 @MainActor struct AppMenuContent: View {
     let menu: AppMenu
+    @ViewBuilder private func itemLabel(_ item: AppMenu.Item) -> some View {
+        if let symbol = item.symbol { Label(item.title,systemImage:symbol).labelStyle(.titleAndIcon) }
+        else { Text(item.title) }
+    }
     var body: some View {
         ForEach(Array(menu.items.enumerated()),id:\.offset) { _,item in
             if item.separator { Divider() }
             else if let children = item.children {
-                Menu(item.title) { AppMenuContent(menu:children) }.disabled(!item.enabled)
+                Menu { AppMenuContent(menu:children) } label: { itemLabel(item) }.disabled(!item.enabled)
             } else if let checked = item.checked {
                 Toggle(isOn:Binding(get:{ checked },set:{ _ in item.perform() })) {
-                    if let symbol = item.symbol { Label(item.title,systemImage:symbol).labelStyle(.titleAndIcon) }
-                    else { Text(item.title) }
+                    itemLabel(item)
                 }.disabled(!item.enabled)
             } else {
                 Button { item.perform() } label: {
-                    if let symbol = item.symbol { Label(item.title,systemImage:symbol).labelStyle(.titleAndIcon) }
-                    else { Text(item.title) }
+                    itemLabel(item)
                 }.disabled(!item.enabled)
             }
         }

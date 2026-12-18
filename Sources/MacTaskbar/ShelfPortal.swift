@@ -2975,7 +2975,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 guard loaded, loadError == nil, saveError == nil else { return menu }
                 menu.command("Arrange Categories…") { [weak self] in self?.canvas?.setEditingApps(true) }
                 menu.divider()
-                menu.command("Manage Apps & Categories…",enabled:categoryControlsReady) { [weak self] in
+                menu.command("Manage Apps & Categories…",symbol:"square.grid.2x2",enabled:categoryControlsReady) { [weak self] in
                     self?.onManageCategories?(id)
                 }
                 return menu
@@ -3002,15 +3002,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
                 sizes.command(size.title,symbol:icon,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
             }
-            menu.submenu("Folder Size",sizes)
+            menu.submenu("Folder Size",symbol:"square.grid.2x2",sizes)
             menu.divider()
-            menu.command("Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
+            menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
             menu.command("Ungroup Folder") { [weak self] in self?.change(.dissolve(id)) }
             return menu
         }
         menu.command("Open") { [weak self] in self?.activate(id) }
         if let app = apps[id] {
-            menu.command("Show in Finder",symbol:"folder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
+            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
         }
         guard loaded, loadError == nil, saveError == nil else { return menu }
         if apps[id] != nil && !id.hasPrefix("path:") {
@@ -3032,10 +3032,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
         }
-        menu.command("Edit Apps…") { [weak self] in self?.canvas?.setEditingApps(true) }
+        menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
         if let app = apps[id] {
             menu.divider()
-            menu.command("Hide from App Panel",enabled:categoryControlsReady) { [weak self] in
+            menu.command("Hide from App Panel",symbol:"eye.slash",enabled:categoryControlsReady) { [weak self] in
                 Task { await self?.changeCategories(.visibility([id],hidden:true)) }
             }
             if !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {

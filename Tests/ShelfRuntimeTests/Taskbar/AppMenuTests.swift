@@ -79,14 +79,14 @@ import XCTest
         let windowMenu = NSHostingMenu(rootView: AppMenuContent(menu: controller.contextMenu(window, pinned: false)))
         windowMenu.update()
 
-        for title in ["Close Window", "Pin to Taskbar"] {
+        for title in ["Display Style", "Pin to Taskbar", "Exclude from Taskbar"] {
             let item = try XCTUnwrap(windowMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNotNil(item.image, "Expected image on \(title)")
             if #available(macOS 27.0, *) {
                 XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
             }
         }
-        for title in ["Minimize", "Exclude from Taskbar"] {
+        for title in ["Minimize", "Close Window", "Quit Fixture"] {
             let item = try XCTUnwrap(windowMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
@@ -94,12 +94,14 @@ import XCTest
         let statusMenu = NSHostingMenu(rootView: AppMenuContent(menu: controller.statusMenu()))
         statusMenu.update()
 
-        let settingsItem = try XCTUnwrap(statusMenu.items.first { $0.title == "Settings…" })
-        XCTAssertNotNil(settingsItem.image)
-        if #available(macOS 27.0, *) {
-            XCTAssertEqual(settingsItem.preferredImageVisibility, .visible)
+        for title in ["Taskbar Style", "Show Windows From", "Settings…"] {
+            let item = try XCTUnwrap(statusMenu.items.first { $0.title == title })
+            XCTAssertNotNil(item.image, "Expected image on \(title)")
+            if #available(macOS 27.0, *) {
+                XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
+            }
         }
-        for title in ["Show Windows From", "Auto-hide Taskbar", "Quit Mac Taskbar"] {
+        for title in ["Auto-hide Taskbar", "Quit Mac Taskbar"] {
             let item = try XCTUnwrap(statusMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
