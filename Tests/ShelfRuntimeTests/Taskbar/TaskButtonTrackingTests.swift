@@ -194,9 +194,15 @@ final class TaskButtonTrackingTests: XCTestCase {
                 XCTAssertLessThan(normal.icon.width,h)
                 style.edgeToEdgeAppIcons = true
                 button.applyStyle(style)
-                let filled = try XCTUnwrap(button.controlPresentation).geometry
-                XCTAssertEqual(filled.icon,button.bounds)
-                XCTAssertEqual(TaskbarControlShape(geometry:filled).path(in:button.bounds).cgPath,TemplateCapsule.path(in:button.bounds))
+                let filled = try XCTUnwrap(button.controlPresentation)
+                XCTAssertEqual(filled.geometry.icon,button.bounds)
+                let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds,filled)],grabbed:filled.identifier,scale:2))
+                let pixels = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
+                // The translucent square must retain its corners and have no backing behind its face.
+                for x in [2,pixels.pixelsWide/4] {
+                    let color = try XCTUnwrap(pixels.colorAt(x:x,y:2))
+                    XCTAssertEqual(color.alphaComponent,0.49,accuracy:0.03)
+                }
             }
         }
     }

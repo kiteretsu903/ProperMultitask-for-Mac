@@ -11,7 +11,7 @@ struct TaskbarControlGeometry: Equatable {
     let badgeFont: CGFloat
     let notificationBadgeFont: CGFloat
     let edgeIcon: Bool
-    var coversPlate: Bool { edgeIcon && size.width == size.height }
+    var isStandaloneIcon: Bool { edgeIcon && size.width == size.height }
     let contour: ConcentricCapsule
     let badgeRadius: CGFloat
     static let notificationBadgeLogicalHeight: CGFloat = 16
@@ -179,16 +179,21 @@ struct TaskbarControlShape: Shape {
             if let icon = value.icon {
                 Group {
                     let image = Image(nsImage:icon).resizable().renderingMode(value.template ? .template : .original)
-                    if geometry.edgeIcon {
-                        let shape = TaskbarControlShape(geometry:geometry)
-                        image.overlay {
-                            if geometry.coversPlate {
+                    if geometry.isStandaloneIcon {
+                        image.aspectRatio(contentMode:.fit)
+                            .overlay {
                                 if value.selectionVisible {
-                                    shape.stroke(Color(nsColor:value.style.selectionColor).opacity(value.style.selectionStrength),lineWidth:4)
+                                    TaskbarControlShape(geometry:geometry)
+                                        .stroke(Color(nsColor:value.style.selectionColor).opacity(value.style.selectionStrength),lineWidth:2)
+                                        .padding(1)
                                 }
-                                shape.fill(Color(nsColor:value.style.interactionFill(pressed:value.pressed,hovered:value.hovered)))
+                                if value.pressed || value.hovered {
+                                    Color(nsColor:value.style.interactionFill(pressed:value.pressed,hovered:value.hovered))
+                                        .mask(image.aspectRatio(contentMode:.fit))
+                                }
                             }
-                        }.clipShape(shape)
+                    } else if geometry.edgeIcon {
+                        image.clipShape(TaskbarControlShape(geometry:geometry))
                     }
                     else { image.aspectRatio(contentMode:.fit) }
                 }.foregroundStyle(value.style.dark ? Color.white : .black)
@@ -247,7 +252,11 @@ struct TaskbarControlShape: Shape {
         if let value = state.value {
             Button { state.activate?() } label: {
                 TaskbarControlContent(value:value)
-                    .background(TaskbarControlShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255)))
+                    .background {
+                        if !value.geometry.isStandaloneIcon {
+                            TaskbarControlShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255))
+                        }
+                    }
                     .contentShape(TaskbarControlShape(geometry:value.geometry))
             }.buttonStyle(.plain).disabled(!value.enabled)
                 .accessibilityIdentifier(value.identifier).accessibilityLabel(value.label)
@@ -258,7 +267,7 @@ struct TaskbarControlShape: Shape {
 @MainActor private struct TaskbarControlOptics: View {
     @ObservedObject var state: TaskbarControlState
     var body: some View {
-        if let value = state.value {
+        if let value = state.value, !value.geometry.isStandaloneIcon {
             TaskbarControlPlate(value:value,width:state.opticalWidth)
                 .frame(width:value.geometry.size.width,height:value.geometry.size.height,alignment:.topLeading)
         }
@@ -498,6 +507,7 @@ struct TaskbarControlShape: Shape {
         let originChanged = outlineOrigin != button.frame.origin
         let geometryChanged = outlineGeometry != geometry
         if geometryChanged {
+            light.isHidden = geometry.isStandaloneIcon
             outlineGeometry = geometry
             outline = TaskbarControlShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath
         }
@@ -517,7 +527,7 @@ struct TaskbarControlShape: Shape {
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
             showsRunningIndicator:button.showsRunningIndicator,
-            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (geometry.coversPlate || !PointerLight.enabled(button.style))))
+            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (geometry.isStandaloneIcon || !PointerLight.enabled(button.style))))
         state.update(value,animatedWidth:animatedWidth)
     }
 
@@ -674,7 +684,9 @@ struct TaskbarControlShape: Shape {
                 ForEach(Array(items.enumerated()),id:\.offset) { _,item in
                     if group || item.value.identifier == grabbed {
                         ZStack {
-                            TaskbarControlPlate(value:item.value,dragImage:true)
+                            if !item.value.geometry.isStandaloneIcon {
+                                TaskbarControlPlate(value:item.value,dragImage:true)
+                            }
                             TaskbarControlContent(value:item.value)
                         }.environment(\.colorScheme,item.value.style.dark ? .dark : .light)
                             .position(x:item.frame.midX-frame.minX,y:frame.maxY-item.frame.midY)
