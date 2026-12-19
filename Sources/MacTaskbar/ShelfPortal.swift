@@ -3067,18 +3067,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.wantsVisible { scheduleBadgeTimerIfNeeded() }
         if enabled && intent.wantsVisible { requestBadgeRefresh?() }
         guard changed else { return }
-        invalidateBrowseSceneCache()
-        if canProjectBadgeChanges {
-            deferredBadgeProjection = false
-            project()
-        } else if occupied {
-            deferredBadgeProjection = true
-        }
+        projectBadgeChanges()
     }
     func updateNotificationBadges(_ badges: [String:String]) {
         guard notificationBadges != badges else { return }
         notificationBadges = badges
         guard notificationBadgesEnabled else { return }
+        projectBadgeChanges()
+    }
+    private func projectBadgeChanges() {
         invalidateBrowseSceneCache()
         if canProjectBadgeChanges {
             deferredBadgeProjection = false

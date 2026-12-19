@@ -101,56 +101,43 @@ import TaskbarCore
         }
     }
 
+    private func warning(_ message: String) -> some View {
+        Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var retryButton: some View {
+        if model.controller.canRetryShortcuts {
+            Button("Retry") {
+                model.controller.retryShortcuts()
+                model.refresh()
+            }
+            .controlSize(.small)
+        }
+    }
+
     @ViewBuilder
     private var appPanelStateNotice: some View {
         let state = manager.appPanelState
         if manager.restorationRequired {
             HStack(spacing: 8) {
-                Text("The original system Launchpad shortcut needs restoration.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                warning(String(localized: "The original system Launchpad shortcut needs restoration."))
                 Spacer(minLength: 8)
-                if model.controller.canRetryShortcuts {
-                    Button("Retry") {
-                        model.controller.retryShortcuts()
-                        model.refresh()
-                    }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("shortcut-retry-button")
-                }
+                retryButton.accessibilityIdentifier("shortcut-retry-button")
             }
         }
         if case .awaitingPermission(let message) = state {
             HStack(spacing: 8) {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("shortcut-app-panel-status")
+                warning(message).accessibilityIdentifier("shortcut-app-panel-status")
                 Spacer(minLength: 8)
-                Button("Open \(WindowControlPermission.name) Settings") {
-                    SettingsWindow.openAX()
-                }
-                .controlSize(.small)
-                .accessibilityIdentifier("shortcut-open-ax")
+                Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-open-ax")
             }
         } else if case .failed(let message) = state {
             HStack(spacing: 8) {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("shortcut-app-panel-status")
+                warning(message).accessibilityIdentifier("shortcut-app-panel-status")
                 Spacer(minLength: 8)
-                if model.controller.canRetryShortcuts {
-                    Button("Retry") {
-                        model.controller.retryShortcuts()
-                        model.refresh()
-                    }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("shortcut-retry-button")
-                }
+                retryButton.accessibilityIdentifier("shortcut-retry-button")
             }
         }
     }
@@ -203,19 +190,10 @@ import TaskbarCore
 
             if case .failed(let message) = manager.taskbarSlotsState {
                 HStack(spacing: 8) {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    warning(message)
                         .accessibilityIdentifier("shortcut-slots-status")
                     Spacer(minLength: 8)
-                    if model.controller.canRetryShortcuts {
-                        Button("Retry") {
-                            model.controller.retryShortcuts()
-                            model.refresh()
-                        }
-                        .controlSize(.small)
-                    }
+                    retryButton
                 }
             }
 
@@ -314,18 +292,9 @@ import TaskbarCore
                 conflictView(for: conflict)
             } else if case .failed(let message) = manager.state(for: action) {
                 HStack(spacing: 8) {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    warning(message)
                     Spacer(minLength: 8)
-                    if model.controller.canRetryShortcuts {
-                        Button("Retry") {
-                            model.controller.retryShortcuts()
-                            model.refresh()
-                        }
-                        .controlSize(.small)
-                    }
+                    retryButton
                 }
             }
         }

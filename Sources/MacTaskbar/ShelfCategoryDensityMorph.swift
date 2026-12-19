@@ -317,7 +317,7 @@ struct ShelfCategoryDensitySnapshot {
             pendingAnimations.append((layer,key,makeCurve(key,values)))
         }
 
-        func configuredPreviewLayer(image: CGImage?, size: NSSize) -> CALayer {
+        func configuredImageLayer(image: CGImage?, size: NSSize) -> CALayer {
             let layer = CALayer()
             layer.contents = image
             layer.contentsScale = scale
@@ -328,29 +328,15 @@ struct ShelfCategoryDensitySnapshot {
             return layer
         }
 
-        func configuredCaptionLayer(image: CGImage?, rect: NSRect) -> CALayer {
-            let layer = CALayer()
-            layer.contents = image
-            layer.contentsScale = scale
-            layer.contentsGravity = .resizeAspect
-            layer.contentsFormat = .RGBA8Uint
-            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
-            layer.bounds = CGRect(origin:.zero,size:rect.size)
+        func positionedImageLayer(image: CGImage?, rect: NSRect, padding: CGFloat = 0) -> CALayer {
+            let size = CGSize(width:rect.width+2*padding,height:rect.height+2*padding)
+            let layer = configuredImageLayer(image:image,size:size)
             layer.position = CGPoint(x:rect.midX,y:rect.midY)
             return layer
         }
 
         func configuredBadgeLayer(image: CGImage?, rect: NSRect) -> CALayer {
-            let pad = NotificationBadgeStyle.snapshotShadowPad
-            let layer = CALayer()
-            layer.contents = image
-            layer.contentsScale = scale
-            layer.contentsGravity = .resizeAspect
-            layer.contentsFormat = .RGBA8Uint
-            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
-            layer.bounds = CGRect(origin:.zero,size:CGSize(width:rect.width+2*pad,height:rect.height+2*pad))
-            layer.position = CGPoint(x:rect.midX,y:rect.midY)
-            return layer
+            positionedImageLayer(image:image,rect:rect,padding:NotificationBadgeStyle.snapshotShadowPad)
         }
 
         func installCardBackings(in host: CALayer, from oldRect: NSRect, to newRect: NSRect, contour: ConcentricCapsule,
@@ -447,18 +433,18 @@ struct ShelfCategoryDensitySnapshot {
                 let newGroup = CALayer(); newGroup.frame = overlay.bounds
                 installCardBackings(in:oldGroup,from:old.artworkRect,to:old.artworkRect,contour:old.contour,endContour:old.contour,
                                     fill:old.plateFillColor,stroke:old.plateStrokeColor,shadowSize:old.size,animatedMorph:false)
-                let oldPreview = configuredPreviewLayer(image:old.previewImage,size:old.artworkRect.size)
+                let oldPreview = configuredImageLayer(image:old.previewImage,size:old.artworkRect.size)
                 oldPreview.position = NSPoint(x:old.artworkRect.midX,y:old.artworkRect.midY)
-                let oldCaption = configuredCaptionLayer(image:old.captionImage,rect:old.captionRect)
+                let oldCaption = positionedImageLayer(image:old.captionImage,rect:old.captionRect)
                 oldGroup.addSublayer(oldPreview); oldGroup.addSublayer(oldCaption)
                 let oldBadgeLayer = old.badgeImage.flatMap { img in old.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
                 if let oldBadgeLayer { oldGroup.addSublayer(oldBadgeLayer) }
 
                 installCardBackings(in:newGroup,from:new.artworkRect,to:new.artworkRect,contour:new.contour,endContour:new.contour,
                                     fill:new.plateFillColor,stroke:new.plateStrokeColor,shadowSize:new.size,animatedMorph:false)
-                let newPreview = configuredPreviewLayer(image:new.previewImage,size:new.artworkRect.size)
+                let newPreview = configuredImageLayer(image:new.previewImage,size:new.artworkRect.size)
                 newPreview.position = NSPoint(x:new.artworkRect.midX,y:new.artworkRect.midY)
-                let newCaption = configuredCaptionLayer(image:new.captionImage,rect:new.captionRect)
+                let newCaption = positionedImageLayer(image:new.captionImage,rect:new.captionRect)
                 newGroup.addSublayer(newPreview); newGroup.addSublayer(newCaption)
                 let newBadgeLayer = new.badgeImage.flatMap { img in new.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
                 if let newBadgeLayer { newGroup.addSublayer(newBadgeLayer) }
@@ -539,7 +525,7 @@ struct ShelfCategoryDensitySnapshot {
             let oldPreviewLayer: CALayer?
             let newPreviewLayer: CALayer
             if samePreviewWithoutCrossfade {
-                let previewLayer = configuredPreviewLayer(image:new.previewImage ?? old.previewImage,size:new.artworkRect.size)
+                let previewLayer = configuredImageLayer(image:new.previewImage ?? old.previewImage,size:new.artworkRect.size)
                 queue(previewLayer,"position") {
                     let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
                     return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
@@ -547,7 +533,7 @@ struct ShelfCategoryDensitySnapshot {
                 artworkContainer.addSublayer(previewLayer)
                 oldPreviewLayer = nil; newPreviewLayer = previewLayer
             } else {
-                let oldLayer = configuredPreviewLayer(image:old.previewImage,size:old.artworkRect.size)
+                let oldLayer = configuredImageLayer(image:old.previewImage,size:old.artworkRect.size)
                 queue(oldLayer,"position") {
                     let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
                     return NSValue(point:NSPoint(x:r.minX+old.artworkRect.width/2,y:r.minY+old.artworkRect.height/2))
@@ -555,7 +541,7 @@ struct ShelfCategoryDensitySnapshot {
                 queue(oldLayer,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.65) }
                 artworkContainer.addSublayer(oldLayer)
 
-                let newLayer = configuredPreviewLayer(image:new.previewImage,size:new.artworkRect.size)
+                let newLayer = configuredImageLayer(image:new.previewImage,size:new.artworkRect.size)
                 queue(newLayer,"position") {
                     let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
                     return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
@@ -573,7 +559,7 @@ struct ShelfCategoryDensitySnapshot {
             let oldCaptionLayer: CALayer?
             let activeCaption: CALayer
             if sameCaptionWithoutCrossfade {
-                let captionLayer = configuredCaptionLayer(image:new.captionImage ?? old.captionImage,rect:new.captionRect)
+                let captionLayer = positionedImageLayer(image:new.captionImage ?? old.captionImage,rect:new.captionRect)
                 queue(captionLayer,"position") {
                     let r = Self.lerp(old.captionRect,new.captionRect,$0)
                     return NSValue(point:NSPoint(x:r.midX,y:r.midY))
@@ -582,7 +568,7 @@ struct ShelfCategoryDensitySnapshot {
                 if cardGroup == nil { ownedLayers.append(captionLayer) }
                 oldCaptionLayer = nil; activeCaption = captionLayer
             } else {
-                let oldCaption = configuredCaptionLayer(image:old.captionImage,rect:old.captionRect)
+                let oldCaption = positionedImageLayer(image:old.captionImage,rect:old.captionRect)
                 queue(oldCaption,"position") {
                     let r = Self.lerp(old.captionRect,new.captionRect,$0)
                     return NSValue(point:NSPoint(x:r.midX,y:r.midY))
@@ -590,7 +576,7 @@ struct ShelfCategoryDensitySnapshot {
                 queue(oldCaption,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.55) }
                 hostLayer.addSublayer(oldCaption)
 
-                let newCaption = configuredCaptionLayer(image:new.captionImage,rect:new.captionRect)
+                let newCaption = positionedImageLayer(image:new.captionImage,rect:new.captionRect)
                 queue(newCaption,"position") {
                     let r = Self.lerp(old.captionRect,new.captionRect,$0)
                     return NSValue(point:NSPoint(x:r.midX,y:r.midY))
@@ -683,7 +669,7 @@ struct ShelfCategoryDensitySnapshot {
             group.position = CGPoint(x:card.tileFrame.midX,y:card.tileFrame.midY)
             installCardBackings(in:group,from:card.artworkRect,to:card.artworkRect,contour:card.contour,endContour:card.contour,
                                 fill:card.plateFillColor,stroke:card.plateStrokeColor,shadowSize:card.size,animatedMorph:false)
-            let previewLayer = configuredPreviewLayer(image:card.previewImage,size:card.artworkRect.size)
+            let previewLayer = configuredImageLayer(image:card.previewImage,size:card.artworkRect.size)
             previewLayer.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
             let mask = CAShapeLayer()
             mask.bounds = CGRect(origin:.zero,size:card.artworkRect.size)
@@ -691,7 +677,7 @@ struct ShelfCategoryDensitySnapshot {
             mask.position = NSPoint(x:card.artworkRect.midX,y:card.artworkRect.midY)
             let artworkContainer = CALayer(); artworkContainer.frame = bounds; artworkContainer.mask = mask
             artworkContainer.addSublayer(previewLayer)
-            let captionLayer = configuredCaptionLayer(image:card.captionImage,rect:card.captionRect)
+            let captionLayer = positionedImageLayer(image:card.captionImage,rect:card.captionRect)
             group.addSublayer(artworkContainer); group.addSublayer(captionLayer)
             let badgeLayer: CALayer?
             if let badgeImage = card.badgeImage, let badgeRect = card.badgeRect {

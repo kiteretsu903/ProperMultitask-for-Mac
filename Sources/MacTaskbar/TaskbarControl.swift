@@ -404,18 +404,9 @@ private struct TaskbarPlateShape: Shape {
             withTransaction(tx) { state.number = number }
             isHidden = false
             guard let layer else { return }
-            if (!wasHidden && !interruptingHide) || reduced {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layer.removeAnimation(forKey: "shortcut-badge-opacity")
-                layer.removeAnimation(forKey: "shortcut-badge-transform")
-                layer.opacity = 1
-                layer.transform = CATransform3DIdentity
-                CATransaction.commit()
-                return
-            }
-            let startTransform = Self.centeredScaleTransform(0.82, in: bounds.size)
-            let presentation = interruptingHide ? layer.presentation() : nil
+            let animate = (wasHidden || interruptingHide) && !reduced
+            let startTransform = ScaleFadeMotion.centeredScaleTransform(0.82, in: bounds.size)
+            let presentation = animate && interruptingHide ? layer.presentation() : nil
             let fromOpacity = presentation?.opacity ?? Float(0)
             let fromTransform = presentation?.transform ?? startTransform
             CATransaction.begin()
@@ -426,26 +417,10 @@ private struct TaskbarPlateShape: Shape {
             layer.transform = CATransform3DIdentity
             CATransaction.commit()
 
+            guard animate else { return }
             let timing = CAMediaTimingFunction(name: .easeOut)
-            let opacityAnim = CABasicAnimation(keyPath: "opacity")
-            opacityAnim.fromValue = fromOpacity
-            opacityAnim.toValue = Float(1)
-            opacityAnim.duration = 0.12
-            opacityAnim.timingFunction = timing
-            opacityAnim.fillMode = .both
-            opacityAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(opacityAnim)
-            layer.add(opacityAnim, forKey: "shortcut-badge-opacity")
-
-            let scaleAnim = CABasicAnimation(keyPath: "transform")
-            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
-            scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            scaleAnim.duration = 0.12
-            scaleAnim.timingFunction = timing
-            scaleAnim.fillMode = .both
-            scaleAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(scaleAnim)
-            layer.add(scaleAnim, forKey: "shortcut-badge-transform")
+            ScaleFadeMotion.animate(layer, key: "shortcut-badge", duration: 0.12, timing: timing,
+                                    fromOpacity: fromOpacity, fromTransform: fromTransform)
         } else {
             displayedNumber = nil
             guard !isHidden, !reduced, let layer else {
@@ -459,7 +434,7 @@ private struct TaskbarPlateShape: Shape {
             let presentation = layer.presentation() ?? layer
             let fromOpacity = presentation.opacity
             let fromTransform = presentation.transform
-            let targetTransform = Self.centeredScaleTransform(0.88, in: bounds.size)
+            let targetTransform = ScaleFadeMotion.centeredScaleTransform(0.88, in: bounds.size)
 
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -478,37 +453,12 @@ private struct TaskbarPlateShape: Shape {
             layer.transform = targetTransform
 
             let timing = CAMediaTimingFunction(name: .easeIn)
-            let opacityAnim = CABasicAnimation(keyPath: "opacity")
-            opacityAnim.fromValue = fromOpacity
-            opacityAnim.toValue = Float(0)
-            opacityAnim.duration = 0.10
-            opacityAnim.timingFunction = timing
-            opacityAnim.fillMode = .both
-            opacityAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(opacityAnim)
-            layer.add(opacityAnim, forKey: "shortcut-badge-opacity")
-
-            let scaleAnim = CABasicAnimation(keyPath: "transform")
-            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
-            scaleAnim.toValue = NSValue(caTransform3D: targetTransform)
-            scaleAnim.duration = 0.10
-            scaleAnim.timingFunction = timing
-            scaleAnim.fillMode = .both
-            scaleAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(scaleAnim)
-            layer.add(scaleAnim, forKey: "shortcut-badge-transform")
+            ScaleFadeMotion.animate(layer, key: "shortcut-badge", duration: 0.10, timing: timing,
+                                    fromOpacity: fromOpacity, fromTransform: fromTransform)
             CATransaction.commit()
         }
     }
 
-    private static func centeredScaleTransform(_ scale: CGFloat, in size: CGSize) -> CATransform3D {
-        let cx = size.width * 0.5
-        let cy = size.height * 0.5
-        let toCenter = CATransform3DMakeTranslation(-cx, -cy, 0)
-        let scaled = CATransform3DMakeScale(scale, scale, 1)
-        let back = CATransform3DMakeTranslation(cx, cy, 0)
-        return CATransform3DConcat(CATransform3DConcat(toCenter, scaled), back)
-    }
 }
 
 /// The wrapper belongs to us for whole-control Core Animation. SwiftUI owns

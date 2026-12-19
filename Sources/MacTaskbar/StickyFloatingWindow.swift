@@ -206,41 +206,27 @@ import TaskbarCore
         panel.contentView = container
     }
 
+    private func setHostPose(opacity: Float = 1, transform: CATransform3D = CATransform3DIdentity) {
+        guard let layer = host.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "floating-opacity")
+        layer.removeAnimation(forKey: "floating-transform")
+        layer.opacity = opacity
+        layer.transform = transform
+        CATransaction.commit()
+    }
+
     func show(makeKey: Bool, animated: Bool = true) {
         motionCompletionWork?.cancel()
         motionCompletionWork = nil
         isClosing = false
         panel.ignoresMouseEvents = false
 
-        let freshlyAppearing = !panel.isVisible
-        if !animated || !freshlyAppearing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            if let layer = host.layer {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layer.removeAnimation(forKey: "floating-opacity")
-                layer.removeAnimation(forKey: "floating-transform")
-                layer.opacity = 1
-                layer.transform = CATransform3DIdentity
-                CATransaction.commit()
-            }
-            panel.orderFrontRegardless()
-            if makeKey {
-                NSApp.activate(ignoringOtherApps: true)
-                panel.makeKey()
-            }
-            return
-        }
-
-        let startScale = Self.centeredScaleTransform(0.94, in: host.bounds.size)
-        if let layer = host.layer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.removeAnimation(forKey: "floating-opacity")
-            layer.removeAnimation(forKey: "floating-transform")
-            layer.opacity = 0
-            layer.transform = startScale
-            CATransaction.commit()
-        }
+        let animate = animated && !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let startScale = ScaleFadeMotion.centeredScaleTransform(0.94, in: host.bounds.size)
+        if animate { setHostPose(opacity: 0, transform: startScale) }
+        else { setHostPose() }
 
         panel.orderFrontRegardless()
         if makeKey {
@@ -248,7 +234,7 @@ import TaskbarCore
             panel.makeKey()
         }
 
-        guard let layer = host.layer else { return }
+        guard animate, let layer = host.layer else { return }
         let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -256,25 +242,8 @@ import TaskbarCore
         layer.transform = CATransform3DIdentity
         CATransaction.commit()
 
-        let opacityAnim = CABasicAnimation(keyPath: "opacity")
-        opacityAnim.fromValue = Float(0)
-        opacityAnim.toValue = Float(1)
-        opacityAnim.duration = 0.18
-        opacityAnim.timingFunction = timing
-        opacityAnim.fillMode = .both
-        opacityAnim.isRemovedOnCompletion = true
-        ShelfMotionRate.configure(opacityAnim)
-        layer.add(opacityAnim, forKey: "floating-opacity")
-
-        let scaleAnim = CABasicAnimation(keyPath: "transform")
-        scaleAnim.fromValue = NSValue(caTransform3D: startScale)
-        scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        scaleAnim.duration = 0.18
-        scaleAnim.timingFunction = timing
-        scaleAnim.fillMode = .both
-        scaleAnim.isRemovedOnCompletion = true
-        ShelfMotionRate.configure(scaleAnim)
-        layer.add(scaleAnim, forKey: "floating-transform")
+        ScaleFadeMotion.animate(layer, key: "floating", duration: 0.18, timing: timing,
+                                fromOpacity: 0, fromTransform: startScale)
     }
 
     func update(note: StickyNote, style: TaskbarStyle, cardSize: StickyCardSize) {
@@ -313,15 +282,7 @@ import TaskbarCore
         panel.delegate = nil
 
         if !animated || !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            if let layer = host.layer {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layer.removeAnimation(forKey: "floating-opacity")
-                layer.removeAnimation(forKey: "floating-transform")
-                layer.opacity = 1
-                layer.transform = CATransform3DIdentity
-                CATransaction.commit()
-            }
+            setHostPose()
             panel.orderOut(nil)
             completion?()
             return
@@ -332,55 +293,24 @@ import TaskbarCore
             panel.makeFirstResponder(nil)
         }
 
-        let targetTransform = Self.centeredScaleTransform(0.94, in: host.bounds.size)
+        let targetTransform = ScaleFadeMotion.centeredScaleTransform(0.94, in: host.bounds.size)
         if let layer = host.layer {
             let presentation = layer.presentation() ?? layer
             let fromOpacity = presentation.opacity
             let fromTransform = presentation.transform
             let timing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.8, 0.4)
 
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.removeAnimation(forKey: "floating-opacity")
-            layer.removeAnimation(forKey: "floating-transform")
-            layer.opacity = 0
-            layer.transform = targetTransform
-            CATransaction.commit()
+            setHostPose(opacity: 0, transform: targetTransform)
 
-            let opacityAnim = CABasicAnimation(keyPath: "opacity")
-            opacityAnim.fromValue = fromOpacity
-            opacityAnim.toValue = Float(0)
-            opacityAnim.duration = 0.14
-            opacityAnim.timingFunction = timing
-            opacityAnim.fillMode = .both
-            opacityAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(opacityAnim)
-            layer.add(opacityAnim, forKey: "floating-opacity")
-
-            let scaleAnim = CABasicAnimation(keyPath: "transform")
-            scaleAnim.fromValue = NSValue(caTransform3D: fromTransform)
-            scaleAnim.toValue = NSValue(caTransform3D: targetTransform)
-            scaleAnim.duration = 0.14
-            scaleAnim.timingFunction = timing
-            scaleAnim.fillMode = .both
-            scaleAnim.isRemovedOnCompletion = true
-            ShelfMotionRate.configure(scaleAnim)
-            layer.add(scaleAnim, forKey: "floating-transform")
+            ScaleFadeMotion.animate(layer, key: "floating", duration: 0.14, timing: timing,
+                                    fromOpacity: fromOpacity, fromTransform: fromTransform)
         }
 
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.motionCompletionWork = nil
             self.panel.orderOut(nil)
-            if let layer = self.host.layer {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layer.removeAnimation(forKey: "floating-opacity")
-                layer.removeAnimation(forKey: "floating-transform")
-                layer.opacity = 1
-                layer.transform = CATransform3DIdentity
-                CATransaction.commit()
-            }
+            self.setHostPose()
             completion?()
         }
         motionCompletionWork = work
@@ -397,14 +327,6 @@ import TaskbarCore
         scheduleFrameReport()
     }
 
-    private static func centeredScaleTransform(_ scale: CGFloat, in size: CGSize) -> CATransform3D {
-        let cx = size.width * 0.5
-        let cy = size.height * 0.5
-        let toCenter = CATransform3DMakeTranslation(-cx, -cy, 0)
-        let scaled = CATransform3DMakeScale(scale, scale, 1)
-        let back = CATransform3DMakeTranslation(cx, cy, 0)
-        return CATransform3DConcat(CATransform3DConcat(toCenter, scaled), back)
-    }
 
     private func scheduleFrameReport() {
         guard !suppressFrameNotifications else { return }

@@ -552,12 +552,8 @@ import TaskbarCore
             switch action {
             case .toggleAppPanel:
                 toggleShelfFromShortcut()
-            case .toggleStickies:
-                toggleStickiesFromShortcut()
-            case .newSticky:
-                newStickyFromShortcut()
-            case .newFloatingSticky:
-                newFloatingStickyFromShortcut()
+            case .toggleStickies, .newSticky, .newFloatingSticky:
+                handleStickyShortcut(action)
             case .previousTaskbarWindow:
                 stepTaskbarWindow(forward: false)
             case .nextTaskbarWindow:
@@ -573,41 +569,22 @@ import TaskbarCore
             activateTaskbarSlot(slot)
         }
     }
-    private func toggleStickiesFromShortcut() {
+    private func handleStickyShortcut(_ action: ShortcutAction) {
         guard settings.stickiesEnabled else { return }
         cancelPreviewHover(); preview.hide(animated: false)
         if shelf.occupied { shelf.dismiss(.escape) }
-        if stickies.isVisible {
+        if action == .newFloatingSticky {
+            stickies.createNewFloatingNote()
+            return
+        }
+        if action == .toggleStickies && stickies.isVisible {
             stickies.hide(animated: true)
             return
         }
         guard let (display, bar) = shelfOpeningTarget(.pointer, retainingPanel: true) else { return }
-        stickies.toggle(
-            at: screenRect(bar.stickiesButton),
-            on: display.screen,
-            style: settings.style,
-            cardSize: settings.stickiesCardSize,
-            customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) }
-        )
-    }
-    private func newStickyFromShortcut() {
-        guard settings.stickiesEnabled else { return }
-        cancelPreviewHover(); preview.hide(animated: false)
-        if shelf.occupied { shelf.dismiss(.escape) }
-        guard let (display, bar) = shelfOpeningTarget(.pointer, retainingPanel: true) else { return }
-        stickies.openLockedAndCreate(
-            at: screenRect(bar.stickiesButton),
-            on: display.screen,
-            style: settings.style,
-            cardSize: settings.stickiesCardSize,
-            customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) }
-        )
-    }
-    private func newFloatingStickyFromShortcut() {
-        guard settings.stickiesEnabled else { return }
-        cancelPreviewHover(); preview.hide(animated: false)
-        if shelf.occupied { shelf.dismiss(.escape) }
-        stickies.createNewFloatingNote()
+        let open = action == .newSticky ? stickies.openLockedAndCreate : stickies.toggle
+        open(screenRect(bar.stickiesButton), display.screen, settings.style,
+             settings.stickiesCardSize, settings.stickiesCardHeight.map { CGFloat($0) })
     }
     func targetDisplayForTaskbarShortcut() -> DisplayState? {
         if let focused = windows.first(where: { navigationEntry(for: $0).isActivelyFocused }),

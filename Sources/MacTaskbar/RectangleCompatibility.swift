@@ -127,37 +127,27 @@ import TaskbarCore
     func scheduleExternalSettlement(_ c: TaskbarController) {
         guard allowed, !stopped else { return }
         cancelDelayedSettlement()
-        if c.settings.autoRestartRectangle {
-            delayedSettlement = Task { @MainActor [weak self, weak c] in
+        let delayed = c.settings.autoRestartRectangle
+        if !delayed && (restarting || settling) {
+            pendingExplicitSettlement = true
+            return
+        }
+        let task = Task { @MainActor [weak self, weak c] in
+            if delayed {
                 do { try await Task.sleep(nanoseconds: Self.externalAutoRestartDelayNanoseconds) } catch { return }
-                guard let self, let c, !self.stopped, !self.isSettingsOpen(c) else { return }
-                self.delayedSettlement = nil
-                if self.restarting || self.settling {
-                    self.pendingExplicitSettlement = true
-                    return
-                }
-                let ok = await self.settle(c, parentWindow: nil)
-                if !ok, !self.stopped, !self.error.isEmpty, !self.isSettingsOpen(c) {
-                    _ = await AppDialogController.run(AppDialog(title: "Rectangle could not be restarted", message: self.error, actions: [.init(id: 0, title: "OK")]))
-                }
             }
-        } else {
-            if restarting || settling {
-                pendingExplicitSettlement = true
+            guard let self, let c, !self.stopped, !self.isSettingsOpen(c) else { return }
+            if delayed { self.delayedSettlement = nil }
+            if self.restarting || self.settling {
+                self.pendingExplicitSettlement = true
                 return
             }
-            Task { @MainActor [weak self, weak c] in
-                guard let self, let c, !self.stopped, !self.isSettingsOpen(c) else { return }
-                if self.restarting || self.settling {
-                    self.pendingExplicitSettlement = true
-                    return
-                }
-                let ok = await self.settle(c, parentWindow: nil)
-                if !ok, !self.stopped, !self.error.isEmpty, !self.isSettingsOpen(c) {
-                    _ = await AppDialogController.run(AppDialog(title: "Rectangle could not be restarted", message: self.error, actions: [.init(id: 0, title: "OK")]))
-                }
+            let ok = await self.settle(c, parentWindow: nil)
+            if !ok, !self.stopped, !self.error.isEmpty, !self.isSettingsOpen(c) {
+                _ = await AppDialogController.run(AppDialog(title: "Rectangle could not be restarted", message: self.error, actions: [.init(id: 0, title: "OK")]))
             }
         }
+        if delayed { delayedSettlement = task }
     }
     private func observeLayoutHelperProcess() {
         guard let state = layoutHelperRestartState, state.token != processToken else { return }
