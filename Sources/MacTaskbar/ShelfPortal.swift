@@ -2620,10 +2620,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func cancelDrag(restore: Bool, nativeEnded: Bool = false) {
         guard dragID != nil else { return }
-        interruptPagePlayback(); gestureToken = nil; gestureInput = nil
+        interruptPagePlayback(); pageMotion = nil; gestureToken = nil; gestureInput = nil
         canvas?.pageLayout.preparedPageRange = nil
         recordEvent("dragEnded",details:["id":dragID ?? "","committed":dragCommitted,"nativeEnded":nativeEnded,"targetPage":intent.target,"offset":canvas?.offset ?? -1])
         let shouldRestore = restore && !dragCommitted
+        let folderDrop = dragCommitted && intent.folder != nil
         if shouldRestore && !nativeEnded { canvas?.finishLiftImmediately() }
         if dragCommitted { intent.focus = dragID }
         canvas?.draggingProjection = false
@@ -2631,7 +2632,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if shouldRestore, let origin = dragOrigin { intent.folder = origin.0; intent.page = origin.1; intent.target = origin.1; intent.offset = Double(origin.1); intent.focus = origin.2 }
         dragOrigin = nil
         flushDeferredPresentation()
-        if occupied { project() }
+        if occupied {
+            project()
+            // The drop can create a page or interrupt a turn. Resolve the
+            // selected item's final page before the lift returns to its tile.
+            if folderDrop { reflow() }
+        }
         if shouldRestore, intent.folder != nil, let canvas { canvas.window?.makeFirstResponder(canvas.content) }
     }
     private func drop(_ id: String, scope: String?, index: Int, target: String?, positions: [String:ShelfGrid.Position]? = nil) -> Bool {

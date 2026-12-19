@@ -100,14 +100,14 @@ final class ShelfDragTransactionTests: XCTestCase {
         try await reopened.stop()
     }
 
-    @MainActor func testCancelledDragOutRestoresFolderPage() async throws {
+    @MainActor private func withFolder(_ count:Int, run:(ShelfCanvas,String,String) async throws -> Void) async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
-        let ids = (0..<64).map { "app:\($0)" }
+        let ids = (0...count).map { "app:\($0)" }
         let folderID = "folder:scroll"
-        var tree = ShelfArrangement(root:[folderID],folders:[folderID:ShelfFolder(name:"Many",apps:ids)])
+        var tree = ShelfArrangement(root:[folderID,ids[count]],folders:[folderID:ShelfFolder(name:"Many",apps:Array(ids.prefix(count)))])
         tree.applePresetApplied = true
         try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
         let apps = ids.map { ShelfApplication(id:$0,name:$0,url:directory.appendingPathComponent($0+".app"),alternatives:[],revision:"1",keys:[],category:"public.app-category.utilities") }
@@ -120,32 +120,95 @@ final class ShelfDragTransactionTests: XCTestCase {
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:30,height:30),on:screen,style:.init())
         try await Task.sleep(nanoseconds:450_000_000)
         let canvas = try XCTUnwrap(portal.canvas)
-        canvas.activate?(folderID); try await waitForFolder(canvas)
-        XCTAssertEqual(canvas.scope,folderID)
-        let plate = canvas.folderPlate.frame
-        XCTAssertGreaterThan(canvas.pages,1)
-        canvas.navigate?(canvas.pages-1)
-        let deadline = CACurrentMediaTime()+2
-        while canvas.pageLayout.preparedPageRange != nil, CACurrentMediaTime() < deadline {
-            try await Task.sleep(for:.milliseconds(10))
-        }
-        XCTAssertEqual(canvas.offset,Double(canvas.pages-1))
-        let scrolledX = canvas.scroll.contentView.bounds.minX
-        XCTAssertGreaterThan(scrolledX,0)
-        XCTAssertEqual(canvas.folderPlate.frame,plate)
-        let draggedID = try XCTUnwrap(ids.last)
-        let nonce = try XCTUnwrap(canvas.beginDrag?(draggedID))
-        let native = canvas.nativeDragSource(id:draggedID,nonce:nonce)
-        let inside = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.folderFrame.midY),to:nil)
-        let belowWindow = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.bounds.height+10),to:nil)
-        _ = canvas.content.draggingEntered(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:inside))
-        canvas.content.draggingExited(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:belowWindow))
-        XCTAssertNil(canvas.scope)
-        native.finished()
-        XCTAssertEqual(canvas.scope,folderID)
-        XCTAssertEqual(canvas.scroll.contentView.bounds.minX,scrolledX,accuracy:0.5)
-        XCTAssertNotNil(canvas.content.tile(at:ids.count-1))
-        XCTAssertTrue(canvas.window?.firstResponder === canvas.content)
+        do { try await run(canvas,folderID,ids[count]) }
+        catch { try await portal.stop(); throw error }
         try await portal.stop()
+    }
+
+    @MainActor func testDropIntoFullFolderRevealsNewPage() async throws {
+        try await withFolder(32) { canvas,folderID,source in
+            let nonce = try XCTUnwrap(canvas.beginDrag?(source))
+            let native = canvas.nativeDragSource(id:source,nonce:nonce)
+            let index = try XCTUnwrap(canvas.items.firstIndex { $0.id == source })
+            let tile = try XCTUnwrap(canvas.content.tile(at:index))
+            canvas.startLift(tile:tile,point:canvas.convert(tile.artworkFrame,from:tile).origin)
+            canvas.activate?(folderID)
+            try await waitForFolder(canvas)
+            XCTAssertEqual(canvas.pages,1)
+            let last = try XCTUnwrap(canvas.pageLayout.frame(at:canvas.items.count-1))
+            let point = NSPoint(x:last.maxX-4,y:last.midY)
+            _ = canvas.updateDrop(source:source,point:point,time:1)
+            _ = canvas.updateDrop(source:source,point:point,time:1.21)
+            XCTAssertTrue(canvas.commitPreparedDrop(source:source))
+            native.finished()
+            XCTAssertEqual(canvas.pages,2)
+            XCTAssertEqual(canvas.items.last?.id,source)
+            XCTAssertEqual(canvas.settledPage,1)
+            let frame = try XCTUnwrap(canvas.pageLayout.frame(at:canvas.items.count-1))
+            XCTAssertTrue(canvas.scroll.documentVisibleRect.contains(frame))
+            let deadline = CACurrentMediaTime()+2
+            while canvas.dragOpacity(for:source) == 0, CACurrentMediaTime() < deadline {
+                try await Task.sleep(for:.milliseconds(10))
+            }
+            XCTAssertEqual(canvas.dragOpacity(for:source),1)
+            XCTAssertEqual(canvas.content.tile(at:canvas.items.count-1)?.content?.id,source)
+        }
+    }
+
+    @MainActor func testFolderDropDuringEdgePagingSettlesOnMovedItem() async throws {
+        try await withFolder(64) { canvas,folderID,_ in
+            canvas.activate?(folderID)
+            try await waitForFolder(canvas)
+            let source = try XCTUnwrap(canvas.items.first?.id)
+            let nonce = try XCTUnwrap(canvas.beginDrag?(source))
+            let native = canvas.nativeDragSource(id:source,nonce:nonce)
+            let edge = NSPoint(x:canvas.scroll.bounds.width-5,y:canvas.scroll.bounds.midY)
+            _ = canvas.updateDrop(source:source,point:edge,time:1)
+            _ = canvas.updateDrop(source:source,point:edge,time:1.81)
+            XCTAssertEqual(canvas.targetPage,1)
+            let last = try XCTUnwrap(canvas.pageLayout.frame(at:canvas.items.count-1))
+            let point = NSPoint(x:last.maxX-4,y:last.midY)
+            _ = canvas.updateDrop(source:source,point:point,time:2)
+            try await Task.sleep(for:.milliseconds(210))
+            _ = canvas.updateDrop(source:source,point:point,time:2.21)
+            if !ShelfInteractionMotion.reduced { XCTAssertEqual(canvas.settledPage,0) }
+            XCTAssertTrue(canvas.commitPreparedDrop(source:source))
+            native.finished()
+            XCTAssertEqual(canvas.items.last?.id,source)
+            XCTAssertEqual(canvas.settledPage,1)
+            XCTAssertEqual(canvas.offset,1)
+            XCTAssertTrue(canvas.scroll.documentVisibleRect.contains(last))
+        }
+    }
+
+    @MainActor func testCancelledDragOutRestoresFolderPage() async throws {
+        try await withFolder(64) { canvas,folderID,_ in
+            canvas.activate?(folderID); try await waitForFolder(canvas)
+            XCTAssertEqual(canvas.scope,folderID)
+            let plate = canvas.folderPlate.frame
+            XCTAssertGreaterThan(canvas.pages,1)
+            canvas.navigate?(canvas.pages-1)
+            let deadline = CACurrentMediaTime()+2
+            while canvas.pageLayout.preparedPageRange != nil, CACurrentMediaTime() < deadline {
+                try await Task.sleep(for:.milliseconds(10))
+            }
+            XCTAssertEqual(canvas.offset,Double(canvas.pages-1))
+            let scrolledX = canvas.scroll.contentView.bounds.minX
+            XCTAssertGreaterThan(scrolledX,0)
+            XCTAssertEqual(canvas.folderPlate.frame,plate)
+            let draggedID = try XCTUnwrap(canvas.items.last?.id)
+            let nonce = try XCTUnwrap(canvas.beginDrag?(draggedID))
+            let native = canvas.nativeDragSource(id:draggedID,nonce:nonce)
+            let inside = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.folderFrame.midY),to:nil)
+            let belowWindow = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.bounds.height+10),to:nil)
+            _ = canvas.content.draggingEntered(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:inside))
+            canvas.content.draggingExited(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:belowWindow))
+            XCTAssertNil(canvas.scope)
+            native.finished()
+            XCTAssertEqual(canvas.scope,folderID)
+            XCTAssertEqual(canvas.scroll.contentView.bounds.minX,scrolledX,accuracy:0.5)
+            XCTAssertNotNil(canvas.content.tile(at:canvas.items.count-1))
+            XCTAssertTrue(canvas.window?.firstResponder === canvas.content)
+        }
     }
 }
