@@ -1393,10 +1393,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.browseTransition.cancel()
         canvas?.setEditingApps(false)
         canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
-        suppressingPromptDrain = true
-        activeDialogController?.cancel()
-        suppressingPromptDrain = false
-        alertPopover.dismiss(animated: false)
+        cancelVisiblePrompts()
         canvas?.cancelRename(); renameID = nil
         intent.dismiss(immediate: immediate)
         onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil)
@@ -1835,14 +1832,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard activeDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
-    private func endVisibleSession() {
-        pendingSaveFailurePrompt = false
-        pendingCategoryFailurePrompt = nil
-        pendingCategoryFailureIsReconcile = false
+    private func cancelVisiblePrompts() {
         suppressingPromptDrain = true
         activeDialogController?.cancel()
         suppressingPromptDrain = false
         alertPopover.dismiss(animated: false)
+    }
+    private func endVisibleSession() {
+        pendingSaveFailurePrompt = false
+        pendingCategoryFailurePrompt = nil
+        pendingCategoryFailureIsReconcile = false
+        cancelVisiblePrompts()
         deferredBadgeProjection = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
@@ -1884,11 +1884,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for (index,members) in contentProjection.artworkIDs.enumerated() {
             for id in members { artworkUsers[id,default: []].insert(index) }
         }
-        for index in contentProjection.items.indices {
-            contentProjection.items[index].artwork = contentProjection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
-            }
-        }
+        populateArtwork(&contentProjection)
         canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
         syncNavigation()
@@ -1922,6 +1918,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         artwork.request(requested)
         metrics.record("preparedImageApplication",since: started)
     }
+    private func images(for ids: [String]) -> [CGImage] {
+        ids.map { id in apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder }
+    }
+    private func populateArtwork(_ projection: inout ShelfContentProjection) {
+        for index in projection.items.indices {
+            projection.items[index].artwork = images(for:projection.artworkIDs[index])
+        }
+    }
     private func applyPreparedArtwork(_ keys: Set<ArtworkQueue.Key>) {
         if presentationAnimating {
             deferredArtwork.formUnion(keys)
@@ -1930,29 +1934,25 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard occupied, let canvas else { return }
         let started = ProcessInfo.processInfo.systemUptime
         var affected = Set<Int>(), updates: [Int:[CGImage]] = [:]
-        for key in keys {
-            guard apps[key.id] != nil else { continue }
-            affected.formUnion(artworkUsers[key.id] ?? [])
-        }
+        let ids = Set(keys.map(\.id))
+        for id in ids where apps[id] != nil { affected.formUnion(artworkUsers[id] ?? []) }
         for index in affected { refreshArtwork(at: index,updates: &updates) }
         canvas.applyArtwork(updates)
         if let preview = browsePreview {
-            applyArtwork(keys,to:preview)
+            applyArtwork(ids,to:preview)
         }
         if let retiring = retiringBrowseScene, retiring !== browsePreview {
-            applyArtwork(keys,to:retiring)
+            applyArtwork(ids,to:retiring)
         }
         for scene in warmBrowseScenes.values {
-            applyArtwork(keys,to:scene)
+            applyArtwork(ids,to:scene)
         }
         metrics.record("preparedImageApplication",since: started)
     }
-    private func applyArtwork(_ keys: Set<ArtworkQueue.Key>, to scene: ShelfBrowseScene) {
+    private func applyArtwork(_ ids: Set<String>, to scene: ShelfBrowseScene) {
         var prepared: [Int:[CGImage]] = [:]
-        for index in scene.projection.items.indices where scene.projection.artworkIDs[index].contains(where:{ id in keys.contains(where:{ $0.id == id }) }) {
-            let images = scene.projection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
-            }
+        for index in scene.projection.items.indices where scene.projection.artworkIDs[index].contains(where:ids.contains) {
+            let images = images(for:scene.projection.artworkIDs[index])
             scene.projection.items[index].artwork = images
             if scene.items.indices.contains(index) { scene.items[index].artwork = images }
             prepared[index] = images
@@ -1981,9 +1981,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func refreshArtwork(at index: Int, updates: inout [Int:[CGImage]]) {
         guard contentProjection.items.indices.contains(index) else { return }
-        let images = contentProjection.artworkIDs[index].map { id -> CGImage in
-            guard let app = apps[id] else { return ShelfTileContent.placeholder }; return artwork.image(artwork.key(app)) ?? ShelfTileContent.placeholder
-        }
+        let images = images(for:contentProjection.artworkIDs[index])
         let old = contentProjection.items[index].artwork
         guard old.count != images.count || !zip(old,images).allSatisfy({ $0 === $1 }) else { return }
         contentProjection.items[index].artwork = images; updates[index] = images
@@ -2058,11 +2056,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
             hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false,badges:activeBadges)
-        for index in projection.items.indices {
-            projection.items[index].artwork = projection.artworkIDs[index].map { id in
-                apps[id].flatMap { artwork.image(artwork.key($0)) } ?? ShelfTileContent.placeholder
-            }
-        }
+        populateArtwork(&projection)
         let requestedPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:Int.max) } ?? (bookmark?.page ?? 0)
         let scene = canvas.makeBrowseScene(mode:mode,page:requestedPage,listScrollY:listY,
                                            categorySize:browsePreferences.categorySize,projection:projection,revision:browseSceneRevision)
@@ -2601,34 +2595,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let x = positions[a]!, y = positions[b]!
             return x.page != y.page ? x.page < y.page : x.row != y.row ? x.row < y.row : x.column < y.column
         }
-        if effective == .eighteen {
-            if customCategories {
-                guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
-                var next = categorySnapshot.state
-                do {
-                    _ = try custom.apply(.reorderGroups(ordered),installed:ShelfLibrary.categoryApplications(catalogue))
-                    next.custom = custom
-                    return beginCategoryCommand(.edit(.reorderGroups(ordered)),optimistic:next) != nil
-                } catch { categoryError = error.localizedDescription; return false }
-            }
-            browsePreferences.categoryOrder = ordered
-            browsePreferences.categoryPlacement = nil
-            librarySnapshot = nil; invalidateBrowseSceneCache(); saveBrowsePreferences()
-            if intent.drag == nil { project() }
-            return true
-        }
+        let placement = effective == .eighteen ? nil
+            : ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
         if customCategories {
             guard categoryControlsReady, var custom = categorySnapshot.state.custom else { return false }
-            var next = categorySnapshot.state
-            let placement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
+            let action = placement.map(ShelfCategoryLayout.Change.place) ?? .reorderGroups(ordered)
             do {
-                _ = try custom.apply(.place(placement),installed:ShelfLibrary.categoryApplications(catalogue))
+                _ = try custom.apply(action,installed:ShelfLibrary.categoryApplications(catalogue))
+                var next = categorySnapshot.state
                 next.custom = custom
-                return beginCategoryCommand(.edit(.place(placement)),optimistic:next) != nil
+                return beginCategoryCommand(.edit(action),optimistic:next) != nil
             } catch { categoryError = error.localizedDescription; return false }
         }
         browsePreferences.categoryOrder = ordered
-        browsePreferences.categoryPlacement = ShelfCategoryGridPlacement(columns:columns,rows:rows,size:effective,positions:positions)
+        browsePreferences.categoryPlacement = placement
         librarySnapshot = nil; invalidateBrowseSceneCache(); saveBrowsePreferences()
         if intent.drag == nil { project() }
         return true

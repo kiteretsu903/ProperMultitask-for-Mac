@@ -1090,6 +1090,10 @@ final class ShelfTile: NSView {
                     badgeRect = localBadgeFrame.offsetBy(dx: dx, dy: dy)
                     surfaceOutline = overlayOutline.union(shiftedBadgePath)
                 }
+                func lightItem(outline: CGPath, radius: CGFloat?) -> PointerLightItem {
+                    PointerLightItem(id:item.id,rect:localRect.offsetBy(dx:dx,dy:dy),badgeRect:badgeRect,
+                                     badgePath:overlayBadgePath,outline:outline,radius:radius)
+                }
                 if item.presentation == .grid, item.folder, item.size != .small {
                     let directCount = min(item.previewIDs.count, item.directPreviewCount)
                     let previewSide = min(tile.previewFrame(0).width, tile.previewFrame(0).height)
@@ -1120,33 +1124,12 @@ final class ShelfTile: NSView {
                         if let overlayBadgePath {
                             backdropOutline = backdropOutline.union(overlayBadgePath)
                         }
-                        ambientEntries.append(PointerLightItem(
-                            id: item.id,
-                            rect: localRect.offsetBy(dx: dx, dy: dy),
-                            badgeRect: badgeRect,
-                            badgePath: overlayBadgePath,
-                            outline: backdropOutline,
-                            radius: max(localRect.width, localRect.height) * 0.90
-                        ))
+                        ambientEntries.append(lightItem(outline:backdropOutline,radius:max(localRect.width,localRect.height)*0.90))
                     } else {
-                        entries.append(PointerLightItem(
-                            id: item.id,
-                            rect: localRect.offsetBy(dx: dx, dy: dy),
-                            badgeRect: badgeRect,
-                            badgePath: overlayBadgePath,
-                            outline: surfaceOutline,
-                            radius: subIconRadius
-                        ))
+                        entries.append(lightItem(outline:surfaceOutline,radius:subIconRadius))
                     }
                 } else {
-                    entries.append(PointerLightItem(
-                        id: item.id,
-                        rect: localRect.offsetBy(dx: dx, dy: dy),
-                        badgeRect: badgeRect,
-                        badgePath: overlayBadgePath,
-                        outline: surfaceOutline,
-                        radius: nil
-                    ))
+                    entries.append(lightItem(outline:surfaceOutline,radius:nil))
                 }
             }
             let bakedEdges = PointerLight.bakeInnerRim(
@@ -1674,6 +1657,30 @@ final class ShelfTile: NSView {
         materialAppearanceChanged?()
     }
     private(set) var animatingCategoryDensity = false
+    private func compareTiles(_ values: [ShelfTileContent], allowDensity: Bool)
+        -> (layout: Bool, densityOnly: Bool, size: Bool, light: Bool) {
+        // Replacing tiles already refreshes pointer light and excludes a density-only transition.
+        let replacement = (layout:true, densityOnly:false, size:false, light:false)
+        guard values.count == items.count else { return replacement }
+        var density = allowDensity, size = false, light = false
+        for (old,new) in zip(items,values) {
+            guard old.id == new.id, old.presentation == new.presentation else { return replacement }
+            density = density && old.category && new.category && old.size.footprint == new.size.footprint
+            size = size || old.size != new.size
+            light = light || min(old.previewIDs.count,old.directPreviewCount) != min(new.previewIDs.count,new.directPreviewCount)
+                || (old.presentation == .grid && old.notificationBadge != new.notificationBadge)
+        }
+        return (size && !density, density, size, light)
+    }
+
+    private func updateRootBackdrop() {
+        let visible = retainedRoot == nil
+        rootBackdrop.interactive = visible
+        rootBackdrop.setAccessibilityHidden(!visible)
+        rootBackdrop.isHidden = !visible
+        rootBackdrop.alphaValue = visible ? 1 : 0
+    }
+
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?, animateCategoryDensity: Bool = false) {
         pointerLightCache = nil
         if browseChange == .adopt, scope == nil, !searching, self.scope == nil, !self.searching {
@@ -1681,10 +1688,7 @@ final class ShelfTile: NSView {
             cancelContentMotion()
             let selectionChanged = selected != selection
             selected = selection
-            rootBackdrop.interactive = retainedRoot == nil
-            rootBackdrop.setAccessibilityHidden(retainedRoot != nil)
-            rootBackdrop.isHidden = retainedRoot != nil
-            rootBackdrop.alphaValue = retainedRoot == nil ? 1 : 0
+            updateRootBackdrop()
             folderSurface.isHidden = true
             heading.isHidden = true
             if heading.editing { cancelRename() }
@@ -1714,14 +1718,13 @@ final class ShelfTile: NSView {
         cancelContentMotion()
         let anchors = scope == nil && !searching ? values.map { rootPositions[$0.id] } : []
         if browseMode == .categories && scope == nil && !searching { categoryAnchorsGrid = categoryGridDimensions }
-        let densityOnly = animateCategoryDensity && browseMode == .categories && scope == nil && self.scope == nil && !searching && !self.searching && values.count == items.count && zip(items,values).allSatisfy { old,new in
-            old.id == new.id && old.category && new.category && old.size.footprint == new.size.footprint && old.presentation == new.presentation
-        }
-        animatingCategoryDensity = densityOnly
+        let changes = compareTiles(values, allowDensity:animateCategoryDensity && browseMode == .categories &&
+            scope == nil && self.scope == nil && !searching && !self.searching)
+        animatingCategoryDensity = changes.densityOnly
         defer { animatingCategoryDensity = false }
-        let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList || anchors != pageLayout.geometry.anchors || values.map(\.id) != items.map(\.id) || (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map(\.presentation) != items.map(\.presentation)
-        let pointerLightTargetsChanged = (!densityOnly && values.map(\.size) != items.map(\.size)) || values.map { min($0.previewIDs.count, $0.directPreviewCount) } != items.map { min($0.previewIDs.count, $0.directPreviewCount) } || values.map { $0.presentation == .grid ? $0.notificationBadge : nil } != items.map { $0.presentation == .grid ? $0.notificationBadge : nil }
-        let densityPreviewSizesChanged = densityOnly && values.map(\.size) != items.map(\.size)
+        let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList ||
+            anchors != pageLayout.geometry.anchors || changes.layout
+        let densityPreviewSizesChanged = changes.densityOnly && changes.size
         if densityPreviewSizesChanged && !draggingProjection {
             previewDensityRevision += 1
             previewDensityAnimating = true
@@ -1732,10 +1735,7 @@ final class ShelfTile: NSView {
         }
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
-        rootBackdrop.interactive = retainedRoot == nil
-        rootBackdrop.setAccessibilityHidden(retainedRoot != nil)
-        rootBackdrop.isHidden = retainedRoot != nil
-        rootBackdrop.alphaValue = retainedRoot == nil ? 1 : 0
+        updateRootBackdrop()
         folderSurface.isHidden = !folderPresented
         heading.isHidden = !folderPresented
         heading.configure(title:title,editable:browseMode == .custom)
@@ -1762,7 +1762,7 @@ final class ShelfTile: NSView {
                 }
             }
         }
-        if (changed || retained || restored || pointerLightTargetsChanged), !draggingProjection, !previewDensityAnimating {
+        if (changed || retained || restored || changes.light), !draggingProjection, !previewDensityAnimating {
             reconcilePointerLight()
         }
         if let previous = finishingFrames {
