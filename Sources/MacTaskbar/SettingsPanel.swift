@@ -216,6 +216,28 @@ struct ShelfCategoryManagerData {
         controller.shortcutNeedsRecovery
     }
 
+    var windowGestureShowsWarning: Bool {
+        let wg = controller.windowGesture
+        return settings.windowGestureSettings.enabled && (wg.needsAttention || (wg.status != "Ready" && wg.status != "Off"))
+    }
+
+    var shelfGestureShowsWarning: Bool {
+        settings.shelfGestureEnabled && controller.globalGesture.needsAttention
+    }
+
+    func sidebarWarning(for page: SettingsPage) -> Bool {
+        switch page {
+        case .general:
+            return !accessibilityGranted || (settings.previews && !screenRecordingGranted)
+        case .shortcuts:
+            return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission
+        case .gestures:
+            return windowGestureShowsWarning || shelfGestureShowsWarning
+        default:
+            return false
+        }
+    }
+
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String { controller.notice }
@@ -607,28 +629,6 @@ struct ShelfCategoryManagerData {
                     id: "general-permission-screen-recording"
                 ) {
                     model.owner?.openSC()
-                }
-
-                let pinchActive = settings.shelfGestureEnabled
-                let windowActive = settings.windowGestureSettings.enabled
-                let anyActive = pinchActive || windowActive
-                let conflict = windowActive && model.controller.windowGesture.systemConflict
-                let occupiedFingers = model.controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted()
-                let swipeSummary = occupiedFingers.isEmpty
-                    ? "No 3/4-finger system swipes"
-                    : "System swipe fingers: \(occupiedFingers.map(String.init).joined(separator: ", "))"
-                let gestureSummary = windowActive
-                    ? swipeSummary
-                    : "App Panel pinch works without changing system Trackpad settings."
-
-                permissionDetailRow(
-                    title: "Trackpad Gestures",
-                    required: false,
-                    status: conflict ? .issue("Conflict") : (anyActive ? .ok("Ready") : .off("Off")),
-                    description: gestureSummary,
-                    id: "general-open-trackpad-settings"
-                ) {
-                    SettingsWindow.openTrackpadSettings()
                 }
             } header: {
                 HStack(alignment: .center, spacing: 8) {
@@ -1076,18 +1076,11 @@ struct ShelfCategoryManagerData {
                 .disabled(!settings.shelfGestureEnabled)
                 .accessibilityIdentifier("shelf-gesture-display")
 
-                if settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention {
+                if model.shelfGestureShowsWarning {
                     appPanelPinchWarningBanner
                 }
             } header: {
-                HStack(spacing: 6) {
-                    sectionTitle("App Panel Pinch")
-                    if settings.shelfGestureEnabled && model.controller.globalGesture.needsAttention {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .help(model.controller.globalGesture.status)
-                    }
-                }
+                sectionTitle("App Panel Pinch")
             }
 
             WindowGestureExclusionsSection(model: model)

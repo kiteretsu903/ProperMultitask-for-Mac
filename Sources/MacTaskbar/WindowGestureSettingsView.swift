@@ -77,17 +77,13 @@ import TaskbarCore
         )
     }
 
-    private var showsWarning: Bool {
-        config.enabled && (wg.needsAttention || (wg.status != "Ready" && wg.status != "Off"))
-    }
-
     var body: some View {
         Section {
             Toggle("Window swipe gestures", isOn: enabledBinding)
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("window-gesture-enabled")
 
-            if showsWarning {
+            if model.windowGestureShowsWarning {
                 warningBanner
             }
 
@@ -202,14 +198,7 @@ import TaskbarCore
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } header: {
-            HStack(spacing: 6) {
-                Text("Window Swipes").font(.headline)
-                if config.enabled && wg.needsAttention {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .help(wg.status)
-                }
-            }
+            Text("Window Swipes").font(.headline)
         }
     }
 
@@ -254,8 +243,14 @@ import TaskbarCore
                 .font(.system(size: 16))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
+                if wg.systemConflict {
+                    Text("Conflict with system gestures detected")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
                 Text(wg.status)
                     .font(.caption)
+                    .foregroundStyle(wg.systemConflict ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("window-gesture-status")
 
@@ -271,12 +266,6 @@ import TaskbarCore
                             SettingsWindow.openTrackpadSettings()
                         }
                         .accessibilityIdentifier("window-gesture-trackpad-settings")
-                        Button("Check System Gestures") {
-                            wg.refreshSystemSettings()
-                            model.controller.refreshSetupAlerts()
-                            model.refresh()
-                        }
-                        .accessibilityIdentifier("window-gesture-check-system")
                     }
                     if wg.needsRectangleLaunch {
                         Button("Open Rectangle") {

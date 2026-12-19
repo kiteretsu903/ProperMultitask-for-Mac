@@ -227,6 +227,7 @@ private struct SettingsSidebarIcon: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(section.pages, id: \.self) { page in
                             let selected = navigation.page == page
+                            let hasWarning = model.sidebarWarning(for: page)
                             Button { navigation.select(page) } label: {
                                 HStack(spacing: 10) {
                                     SettingsSidebarIcon(style: page.iconStyle, selected: selected)
@@ -237,6 +238,14 @@ private struct SettingsSidebarIcon: View {
                                         .lineLimit(1)
 
                                     Spacer(minLength: 0)
+
+                                    if hasWarning {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .symbolRenderingMode(selected ? .monochrome : .multicolor)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(selected ? .white.opacity(0.95) : .orange)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
@@ -251,6 +260,7 @@ private struct SettingsSidebarIcon: View {
                             .focusEffectDisabled()
                             .accessibilityIdentifier("settings-tab-" + page.rawValue)
                             .accessibilityLabel(page.title)
+                            .accessibilityValue(hasWarning ? "Attention needed" : "")
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }

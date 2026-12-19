@@ -230,6 +230,7 @@ enum SettingsPage: String, CaseIterable {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        controller.windowGesture.refreshSystemSettings()
         controller.rectangle.refreshLayoutHelper()
         updateStatus()
     }
