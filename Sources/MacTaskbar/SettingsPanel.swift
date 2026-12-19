@@ -716,7 +716,9 @@ struct ShelfCategoryManagerData {
     private var taskbar: some View {
         Group {
             Section {
-                toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
+                if SurfaceRenderingMode.supportsLiquidGlass {
+                    toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
+                }
                 if settings.vistaAero {
                     Picker("Style", selection: model.binding(\Settings.vistaEdition)) {
                         ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }

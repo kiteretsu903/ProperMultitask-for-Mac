@@ -98,7 +98,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "overlayOpacity"); changed?() }
     }
     var vistaAero: Bool {
-        get { defaults.bool(forKey:"vistaAero") }
+        get { SurfaceRenderingMode.supportsLiquidGlass && defaults.bool(forKey:"vistaAero") }
         set { defaults.set(newValue,forKey:"vistaAero"); changed?() }
     }
     var vistaEdition: VistaEdition {

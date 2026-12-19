@@ -123,14 +123,76 @@ struct VistaOrb: View {
     }
 }
 
+// The broad reflection varies across the bar. Every button uses the same
+// vertical light profile, with its rim drawn separately along the actual contour.
+@MainActor private enum ModernReflection: Hashable {
+    case bar, normal, selected, pressed
+
+    private static var cache: [TaskbarSize: [Self: Image]] = [:]
+
+    func image(for style: TaskbarStyle) -> Image? {
+        if let image = Self.cache[style.size]?[self] { return image }
+        let plate = self != .bar
+        let height = plate ? style.metrics.controlHeight : style.metrics.barHeight
+        let w = plate ? 1 : 192
+        let h = Int((height * 2).rounded())
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        func bell(_ t: Double) -> Double { exp(-t * t) }
+        func byte(_ value: Double) -> UInt8 { UInt8((value * 255).rounded()) }
+
+        for j in 0..<h {
+            let v = (Double(j) + 0.5) / Double(h)
+            let dark: Double
+            switch self {
+            case .bar: dark = 0.12 + 0.26 * bell((v - 0.72) / 0.38)
+            case .normal: dark = 0.052
+            case .selected: dark = 0.43
+            case .pressed: dark = 0.58
+            }
+            for i in 0..<w {
+                // A gently curved face reflects a broad overhead light and a lower bounce.
+                let u = (Double(i) + 0.5) / Double(w)
+                let lateral = plate ? 0 : u - 0.35
+                let angle = 2 * atan((0.5 - v) * 0.81 + 0.14 * lateral)
+                let panel = bell((angle - 0.60) / 0.46) * (0.65 + 0.35 * bell(lateral / 0.33))
+                let bounce = bell((angle + 0.81) / 0.18)
+                let broad = panel * (plate ? 0.118 : 0.32) + bounce * (plate ? 0.055 : 0.11)
+
+                var light = broad
+                if !plate {
+                    let d = min(v, 1 - v) * height
+                    let rim = bell((d - 0.95) / 0.44) + 0.32 * bell(d / 2.55)
+                    light += rim * (v < 0.5 ? 0.227 : 0.087)
+                }
+                let spec = min(0.90, light * (self == .selected || self == .pressed ? 0.42 : 1))
+                let index = (j * w + i) * 4
+                pixels[index] = byte(spec * 0.98)
+                pixels[index + 1] = byte(spec * 0.995)
+                pixels[index + 2] = byte(spec)
+                pixels[index + 3] = byte(spec + (1 - spec) * dark)
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let bitmap = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        let image = Image(decorative: bitmap, scale: 2).resizable()
+        Self.cache[style.size, default: [:]][self] = image
+        return image
+    }
+}
+
 private let originReflectionSplit: CGFloat = 0.47
 
+@available(macOS 26, *)
 struct VistaBackdrop: View {
     let style: TaskbarStyle
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var modern: Bool { style.vistaEdition == .modern }
 
-    private var originFinish: some View {
+    private var finish: some View {
         let height = style.metrics.barHeight
         let x = style.metrics.leadingInset + style.launcherWidth(showLabel: false) / 2
         let radius = style.orbDiameter / 2
@@ -138,18 +200,22 @@ struct VistaBackdrop: View {
         // Keep the reflection break soft at every bar size without blurring the outline.
         let feather = 0.45 / height
         return ZStack {
-            Rectangle().fill(LinearGradient(stops: [
-                .init(color: Color.white.opacity(0.55), location: 0),
-                .init(color: Color.white.opacity(0.42), location: 0.15),
-                .init(color: Color.white.opacity(0.28), location: originReflectionSplit - feather),
-                .init(color: Color.black.opacity(0.37), location: originReflectionSplit + feather),
-                .init(color: Color.black.opacity(0.43), location: 0.66),
-                .init(color: Color.black.opacity(0.30), location: 1),
-            ], startPoint: .top, endPoint: .bottom))
-            VStack(spacing: 0) {
-                Color.black.opacity(0.45).frame(height: 0.5)
-                Spacer(minLength: 0)
-                Color.white.opacity(0.16).frame(height: 0.5)
+            if modern {
+                ModernReflection.bar.image(for: style)
+            } else {
+                Rectangle().fill(LinearGradient(stops: [
+                    .init(color: Color.white.opacity(0.55), location: 0),
+                    .init(color: Color.white.opacity(0.42), location: 0.15),
+                    .init(color: Color.white.opacity(0.28), location: originReflectionSplit - feather),
+                    .init(color: Color.black.opacity(0.37), location: originReflectionSplit + feather),
+                    .init(color: Color.black.opacity(0.43), location: 0.66),
+                    .init(color: Color.black.opacity(0.30), location: 1),
+                ], startPoint: .top, endPoint: .bottom))
+                VStack(spacing: 0) {
+                    Color.black.opacity(0.45).frame(height: 0.5)
+                    Spacer(minLength: 0)
+                    Color.white.opacity(0.16).frame(height: 0.5)
+                }
             }
             Circle().fill(vertical(Color(0x01040b), Color(0x080f1c), Color(0x426781)))
                 .overlay(Circle().strokeBorder(vertical(.black.opacity(0.64), .white.opacity(0.30),
@@ -159,43 +225,17 @@ struct VistaBackdrop: View {
         }.clipped()
     }
 
-    private static let modernReflection = LinearGradient(
-        stops: [
-            .init(color: Color(0xe4f6ff).opacity(0.275), location: 0),
-            .init(color: Color(0xe7faff).opacity(0.142), location: 0.095),
-            .init(color: Color(0xe5f4ff).opacity(0.068), location: 0.32),
-            .init(color: Color(0xd4ebff).opacity(0.055), location: 0.39),
-            .init(color: Color(0x193455).opacity(0.04), location: 0.502),
-            .init(color: Color(0x021932).opacity(0.17), location: 0.735),
-            .init(color: Color(0x1c587e).opacity(0.054), location: 0.89),
-            .init(color: Color(0x97edff).opacity(0.11), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-
     var body: some View {
         ZStack {
             if opaque {
                 Color(0x303d43)
             } else {
-                if #available(macOS 26, *) {
-                    // Crop away the refracting rim without rasterizing the live backdrop.
-                    Color.clear.glassEffect(.regular, in: Rectangle()).padding(-16).clipped()
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                }
-                Color.gray.opacity(modern ? 0.07 : 0.04).blendMode(.saturation)
-                Color(modern ? 0x081927 : 0x090a0a).opacity(modern ? 0.26 : 0.22)
+                // Crop away the refracting rim without rasterizing the live backdrop.
+                Color.clear.glassEffect(modern ? .clear : .regular, in: Rectangle()).padding(-16).clipped()
+                Color.gray.opacity(0.04).blendMode(.saturation)
+                Color(0x090a0a).opacity(modern ? 0.24 : 0.22)
             }
-            if modern {
-                Rectangle().fill(Self.modernReflection)
-                VStack(spacing: 0) {
-                    Color.black.opacity(0.29).frame(height: 0.5)
-                    Color.white.opacity(0.48).frame(height: 0.5)
-                    Spacer(minLength: 0)
-                    Color.black.opacity(0.21).frame(height: 0.5)
-                }
-            } else {
-                originFinish
-            }
+            finish
         }
     }
 }
@@ -232,22 +272,17 @@ struct VistaButtonPlate: View {
     }
 
     @ViewBuilder private func modernPlate(_ border: TaskbarControlShape) -> some View {
-        if active {
-            border.fill(Color(0x01152a).opacity(value.pressed ? 0.47 : 0.29))
-            border.fill(LinearGradient(stops: [
-                .init(color: Color(0x000719).opacity(0.23), location: 0),
-                .init(color: Color(0x001222).opacity(0.06), location: 0.22),
-                .init(color: Color(0x122a53).opacity(0.015), location: 0.66),
-                .init(color: Color(0x7fd9ff).opacity(0.14), location: 1),
-            ], startPoint: .top, endPoint: .bottom))
-            border.strokeBorder(vertical(.black.opacity(0.23), .black.opacity(0.12), .white.opacity(0.27)), lineWidth: 0.5)
-            border.inset(by: 0.5).strokeBorder(vertical(.clear, .clear, .white.opacity(0.07)), lineWidth: 0.5)
-        } else {
-            border.fill(vertical(Color(0xf2fcff).opacity(0.071), Color(0xcdedff).opacity(0.018), Color(0xd3f1ff).opacity(0.047)))
-            border.strokeBorder(
-                vertical(.white.opacity(0.295), .white.opacity(0.102), .white.opacity(0.035), .black.opacity(0.135)),
-                lineWidth: 0.55)
-        }
+        let face: ModernReflection = value.pressed ? .pressed : active ? .selected : .normal
+        face.image(for: value.style)?.clipShape(border)
+        border.strokeBorder(.black.opacity(0.19), lineWidth: 0.5)
+        border.inset(by: 0.5).strokeBorder(LinearGradient(stops: [
+            .init(color: .white.opacity(0.33), location: 0),
+            .init(color: .white.opacity(0.10), location: 0.20),
+            .init(color: .white.opacity(0.015), location: 0.48),
+            .init(color: .white.opacity(0.025), location: 0.78),
+            .init(color: .white.opacity(0.11), location: 1),
+        ], startPoint: .top, endPoint: .bottom), lineWidth: 0.65)
+        .opacity(active ? 0.42 : 1)
     }
 
     var body: some View {

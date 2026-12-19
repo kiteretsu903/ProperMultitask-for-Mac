@@ -88,7 +88,7 @@ extension Settings {
         guard vistaAero else { return style }
         let size = barSize, mark = vistaMark
         return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:4*size.scale,
-                            renderingMode:SurfaceRenderingMode.liquidGlass.resolved,followsSystemAppearance:false,
+                            renderingMode:.liquidGlass,followsSystemAppearance:false,
                             pointerLight:pointerLight,vistaEdition:vistaEdition,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
     }
     var barAlignment: TaskbarAlignment { vistaAero ? .left : alignment }

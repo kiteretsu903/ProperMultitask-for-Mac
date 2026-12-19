@@ -2598,6 +2598,7 @@ import TaskbarCore
         styles.command("Floating Capsules",symbol:"rectangle.split.3x1",checked: !settings.vistaAero && settings.floatingCapsules) { [weak self] in
             self?.settings.chooseStandardLayout(.floating)
         }
+        guard SurfaceRenderingMode.supportsLiquidGlass else { return styles }
         styles.divider()
         for edition in VistaEdition.allCases {
             let selected = settings.vistaAero && settings.vistaEdition == edition

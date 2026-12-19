@@ -616,7 +616,7 @@ private struct TaskbarPlateShape: Shape {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         ZStack(alignment:.topLeading) {
-            if state.style.isVista {
+            if state.style.isVista, #available(macOS 26, *) {
                 VistaBackdrop(style:state.style)
                     .frame(height:state.style.metrics.barHeight)
                     .frame(maxHeight:.infinity,alignment:.bottom)
