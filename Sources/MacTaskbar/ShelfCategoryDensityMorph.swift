@@ -91,9 +91,13 @@ struct ShelfCategoryDensitySnapshot {
         overlay.setAccessibilityHidden(true)
     }
 
+    private static func easeOut(_ t:Double) -> Double {
+        let remaining = 1-t
+        return 1-remaining*remaining*remaining
+    }
     private func progress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
         let fraction = min(1,max(0,(time-start)/activeDuration))
-        return reduced ? fraction : ShelfFolderMotion.progress(fraction)
+        return reduced ? fraction : Self.easeOut(fraction)
     }
 
     private static func lerp(_ a: ConcentricCapsule, _ b: ConcentricCapsule, _ t: Double) -> ConcentricCapsule {
@@ -303,7 +307,7 @@ struct ShelfCategoryDensitySnapshot {
             let steps = reduced ? 24 : 120
             anim.values = (0...steps).map { step in
                 let fraction = Double(step)/Double(steps)
-                return values(reduced ? fraction : ShelfFolderMotion.progress(fraction))
+                return values(reduced ? fraction : Self.easeOut(fraction))
             }
             anim.calculationMode = .linear
             anim.duration = activeDuration

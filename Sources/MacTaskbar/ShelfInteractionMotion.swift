@@ -39,7 +39,6 @@ import SwiftUI
     func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
     func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }
     func setOpacity(_ opacity:Double, animated:Bool = false) { motion.setOpacity(opacity,animated:animated) }
-    func setArtworkHidden(_ hidden:Bool) { motion.setArtworkHidden(hidden) }
     func setEditing(_ editing:Bool, animated:Bool = true) { motion.setEditing(editing,animated:animated) }
     func feedback(tile:ShelfTile, animated:Bool = true) { update(tile:tile,animated:animated) }
     private func update(tile:ShelfTile, animated:Bool = true, animateLayout:Bool = false) {
@@ -47,7 +46,7 @@ import SwiftUI
         motion.configureIdentity(item.id)
         let value = ShelfTileFace(item:item,size:tile.bounds.size,pressed:tile.pressed,pressedID:tile.pressedID,
                                   folderTarget:tile.folderTarget,concealedPreview:item.folder ? tile.canvas?.dragLiftID : nil,
-                                  focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.morphArtworkHidden,
+                                  focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.inFolderFlight,
                                   glass:tile.canvas?.rendersLiquidGlass == true,reduced:ShelfInteractionMotion.reduced)
         tile.effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua

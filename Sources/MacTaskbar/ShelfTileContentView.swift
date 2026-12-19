@@ -13,6 +13,10 @@ struct ShelfPreview: Identifiable {
     var retiring = false
 }
 
+extension ShelfTileContent {
+    var artworkOpacity: Double { available || folder ? 1 : 0.45 }
+}
+
 @MainActor struct ShelfTileFace {
     let item: ShelfTileContent
     let size: CGSize
@@ -125,6 +129,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
     var dragSurrogate = false
     var includePlate = true
     var folderScale: CGFloat?
+    var flyingPreviews: Set<String>?
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -152,7 +157,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
                     .offset(face.offset(preview))
                     .position(x:preview.frame.midX,y:preview.frame.midY)
                     .transaction { if face.reduced { $0.animation = nil } }
-                    .opacity(preview.retiring || preview.id == face.concealedPreview ? 0 : face.item.available || face.item.folder ? 1 : 0.45)
+                    .opacity(preview.retiring || preview.id == face.concealedPreview || flyingPreviews?.contains(preview.id) == true ? 0 : face.item.artworkOpacity)
                     .transition(face.reduced ? .opacity : ShelfPreviewInsertion.transition(frame:preview.frame,origin:face.insertionOrigin,size:face.size))
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : ShelfTileVisual.previewDuration),value:preview.retiring)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : face.selected(preview) ? 0.09 : 0.22),value:face.selected(preview))

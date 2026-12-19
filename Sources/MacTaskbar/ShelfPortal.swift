@@ -1890,11 +1890,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         syncNavigation()
         if prepared == nil {
             if canvas.verticalList { canvas.restoreListScroll(restoreY) }
-            // Projection is laid out against the previous clip position. Opening a
-            // retained canvas resets navigation to page zero, so materialize cells
-            // again after that offset is restored, before reveal rasterization.
-            canvas.pageLayout.invalidate()
-            canvas.content.layoutSubtreeIfNeeded()
+            // Folder projections already prepare the final viewport on attach.
+            if !canvas.folderPresented {
+                canvas.pageLayout.invalidate()
+                canvas.content.layoutSubtreeIfNeeded()
+            }
         } else if canvas.verticalList && abs(canvas.listScrollY-restoreY) > 0.5 {
             canvas.restoreListScroll(restoreY)
         }

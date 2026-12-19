@@ -15,22 +15,16 @@ enum NormalLightSurface {
     struct Value: Equatable {
         var size = CGSize.zero
         var radius:CGFloat = 0
-        var folderContour:ConcentricCapsule?
         var glass = false
         var calibrated = false
         var tint = NSColor.clear
-        var border:CGColor?
-        var borderWidth:CGFloat = 0
         var samplingOutset:CGFloat = 0
-        var masksOutlineExternally = false
         func glassCornerRadius(for size: CGSize) -> CGFloat {
             let side = min(size.width,size.height)
             return min(side/2,radius)
         }
         var outline:Path {
             let rect = CGRect(origin:.zero,size:size)
-            if masksOutlineExternally { return Path(rect) }
-            if let folderContour { return Path(folderContour.path(in:rect)) }
             return RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:rect)
         }
     }
@@ -55,18 +49,6 @@ private struct MaterialSurfaceOutline: Shape {
         ZStack {
             if foreground {
                 shape.fill(Color(nsColor:value.tint)).allowedDynamicRange(.standard)
-                if !value.masksOutlineExternally, let border = value.border,value.borderWidth > 0 {
-                    shape.stroke(Color(cgColor:border),lineWidth:value.borderWidth).allowedDynamicRange(.standard)
-                }
-            } else if value.glass, value.folderContour != nil {
-                ShelfGlassMotionSurface.folder(
-                    shape:shape,
-                    shapeBounds:CGRect(origin:.zero,size:size),
-                    containerSize:size,
-                    dark:scheme == .dark,
-                    opaque:opaque,
-                    includeShadow:true
-                )
             } else if value.glass, value.calibrated {
                 ShelfGlassMotionSurface.button(
                     shape:shape,
@@ -92,20 +74,16 @@ private struct MaterialSurfaceOutline: Shape {
     }
 }
 /// A stable owned CA/content boundary. Public SwiftUI authors every material,
-/// outline, tint and border; input/content never reparent when appearance changes.
+/// outline and tint; input/content never reparent when appearance changes.
 @MainActor final class MaterialSurface: NSView {
     private let state = MaterialSurfaceState()
     private let content = SurfaceContentView()
     private let host: ShelfPassiveTileHost<MaterialSurfaceContent>
     private let ink: ShelfPassiveTileHost<MaterialSurfaceContent>
     private var radius:CGFloat = 0
-    private(set) var folderContour:ConcentricCapsule?
-    var folderBorderColor:CGColor? { didSet { update() } }
-    var folderBorderWidth:CGFloat = 0 { didSet { update() } }
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
     var renderingMode:SurfaceRenderingMode = .normal { didSet { update() } }
     var calibratedGlass = false { didSet { update() } }
-    var masksOutlineExternally = false { didSet { update() } }
     var usesLiquidGlass:Bool { renderingMode.resolved == .liquidGlass }
     private(set) var backdropVisible = true
     var tintColor:NSColor = .clear { didSet { update() } }
@@ -125,7 +103,6 @@ private struct MaterialSurfaceOutline: Shape {
     override func layout() { super.layout(); update() }
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
     func setShape(radius:CGFloat) { self.radius = radius; update() }
-    func setFolderShape(_ contour:ConcentricCapsule) { folderContour = contour; update() }
     func setBackdropVisible(_ visible:Bool) {
         backdropVisible = visible
         host.isHidden = !visible
@@ -136,9 +113,9 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let tint = tintColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
-        let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,folderContour:folderContour,
-            glass:usesLiquidGlass,calibrated:calibratedGlass,tint:tint,border:folderBorderColor,borderWidth:folderBorderWidth,samplingOutset:backdropSamplingOutset,masksOutlineExternally:masksOutlineExternally)
-        ink.isHidden = value.tint.alphaComponent == 0 && (value.masksOutlineExternally || value.border == nil || value.borderWidth <= 0)
+        let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,glass:usesLiquidGlass,
+            calibrated:calibratedGlass,tint:tint,samplingOutset:backdropSamplingOutset)
+        ink.isHidden = value.tint.alphaComponent == 0
         guard state.value != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { state.value = value }

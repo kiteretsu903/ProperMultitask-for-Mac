@@ -20,7 +20,7 @@ private struct ShelfScalarMotion {
         var offset = CGSize.zero
         var opacity = 1.0
         var folderScale = 1.0
-        var artworkHidden = false
+        var flyingPreviews: Set<String>?
         var editing = false
         var revision = 0
     }
@@ -50,11 +50,6 @@ private struct ShelfScalarMotion {
         guard next != value else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { value = next }
-    }
-    func setArtworkHidden(_ hidden:Bool) {
-        guard value.artworkHidden != hidden else { return }
-        update { $0.artworkHidden = hidden }
-        activityChanged?()
     }
     func setOffset(_ target:CGSize, animated:Bool, at time:Double = CACurrentMediaTime()) {
         if target == value.offset {
@@ -96,7 +91,6 @@ private struct ShelfScalarMotion {
     // Glass effects ignore wrapper opacity. Remove them at the start of a lift,
     // even while the foreground is still evaluating its outgoing opacity curve.
     func concealed(at time:Double) -> Bool { value.opacity <= 0.001 || opacity(at:time) <= 0.001 }
-    func artworkVisible(at time:Double) -> Bool { !value.artworkHidden && !concealed(at:time) }
     func setEditing(_ enabled:Bool, animated:Bool, at time:Double = CACurrentMediaTime()) {
         let nextReduced = ShelfInteractionMotion.reduced
         guard value.editing != enabled || reduced != nextReduced || (!enabled && !animated && exitStart != nil) else { return }
@@ -202,7 +196,7 @@ struct ShelfBadgePaths {
 @MainActor enum ShelfOpticalGeometry {
     static func plate(state:ShelfTileFaceState, motion:ShelfTileMotionState,
                       origin:CGPoint, viewport:CGRect?, time:Double) -> CGPath? {
-        guard motion.artworkVisible(at:time), let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
+        guard !motion.concealed(at:time), let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
         let art = face.geometry.visibleArtworkFrame, pose = motion.pose(at:time), offset = motion.offset(at:time)
         var transform = CGAffineTransform(translationX:art.midX+pose.x+offset.width,y:art.midY+pose.y+offset.height)
             .rotated(by:pose.rotation).translatedBy(x:-art.midX,y:-art.midY)
@@ -310,20 +304,19 @@ struct ShelfBadgePaths {
                 ShelfEditingArtwork(pose:motion.pose(at:time),
                     anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                     content:ZStack(alignment:.topLeading) {
-                        if motion.artworkVisible(at:time) { ShelfTileShadowContent(face:face) }
-                        ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time))
+                        if !motion.concealed(at:time) { ShelfTileShadowContent(face:face) }
+                        ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews)
                         if let badge = face.item.notificationBadge, !badge.isEmpty,
-                           !motion.value.editing, motion.artworkVisible(at:time),
-                           face.item.presentation == .grid {
+                           !motion.value.editing, !motion.concealed(at:time),
+                           (motion.value.flyingPreviews == nil || !face.item.folder), face.item.presentation == .grid {
                             let badgeFrame = NotificationBadgeStyle.shelfGridBadgeFrame(for: badge, tileSize: face.size, artworkFrame: art)
                             ShelfNotificationBadgeView(text:badge)
                                 .position(x: badgeFrame.midX, y: badgeFrame.midY)
                         }
                     }.frame(width:face.size.width,height:face.size.height,alignment:.topLeading))
-                    .opacity(motion.value.artworkHidden ? 0 : 1)
                 ShelfTileLabelContent(face:face)
                 if let badge = face.item.notificationBadge, !badge.isEmpty,
-                   !motion.value.editing, motion.artworkVisible(at:time),
+                   !motion.value.editing, !motion.concealed(at:time),
                    face.item.presentation == .list {
                     HStack {
                         Spacer(minLength:0)
@@ -350,7 +343,7 @@ private struct ShelfScenePath: Shape {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if motion.artworkVisible(at:time), let face = state.face, face.glass, face.plateVisible {
+        if !motion.concealed(at:time), let face = state.face, face.glass, face.plateVisible {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
             let shape = ShelfTileOutline(frame:art,contour:geometry.folderContour)
             ShelfEditingArtwork(pose:motion.pose(at:time),
@@ -360,8 +353,7 @@ private struct ShelfScenePath: Shape {
                     shapeBounds:art,
                     containerSize:face.size,
                     dark:scheme == .dark,
-                    opaque:opaque,
-                    includeShadow:false
+                    opaque:opaque
                 ).frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
@@ -557,6 +549,7 @@ private struct ShelfScenePath: Shape {
     var foregroundLayer: CALayer { foregroundPlane.layer! }
     var defocusLayer: CALayer { defocusOverlay.layer! }
     var sceneSelection: String?
+    private var folderPagesPending = false
     private var preparing = false
     private var frozen = false
     private var presentationActive = true
@@ -606,6 +599,8 @@ private struct ShelfScenePath: Shape {
     func warmPageBatch(direction:Int,tracking:Bool,count:Int) -> Bool {
         guard !frozen, presentationActive, let canvas, canvas.content === self,
               window?.isVisible == true, !canvas.verticalList else { return false }
+        // Keep the warm request queued until the visible folder page is mounted.
+        if folderPagesPending { return true }
         let geometry = pageLayout.geometry
         let center = Int(canvas.offset.rounded())
         // Keep the second page ahead warm for the next swipe, but defer
@@ -644,6 +639,18 @@ private struct ShelfScenePath: Shape {
         if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
         else { tile.removeFromSuperview() }
     }
+    // Geometry and input adapters are needed synchronously for the entrance
+    // tracks. Let CA start before building SwiftUI while the grid is transparent.
+    func deferFolderPages() {
+        folderPagesPending = true
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.0/60) { [weak self] in self?.mountFolderPages() }
+    }
+    func mountFolderPages() {
+        guard folderPagesPending, let canvas else { return }
+        folderPagesPending = false
+        preparing = true; defer { preparing = false }
+        renderPages(in:canvas,changed:nil)
+    }
     func prepare(warming batch:[Int] = []) {
         guard !preparing, !frozen, let canvas else { return }
         preparing = true; defer { preparing = false }
@@ -656,7 +663,7 @@ private struct ShelfScenePath: Shape {
             let center = Int((viewport.minX/geometry.width).rounded())
             // Keep complete and partially warmed pages across handoffs. The
             // animation range pins its path independently of this window.
-            if preparedDataRevision != dataRevision, pageLayout.preparedPageRange == nil {
+            if !folderPagesPending, preparedDataRevision != dataRevision, pageLayout.preparedPageRange == nil {
                 for page in [center-1,center+1] where page >= 0 && page < geometry.pageCount {
                     indices.formUnion(geometry.indices(on:page))
                 }
@@ -702,7 +709,11 @@ private struct ShelfScenePath: Shape {
             tile.layoutSubtreeIfNeeded()
         }
         for tile in previous.values { retire(tile,canvas:canvas) }
-        let groups = Dictionary(grouping:indices.filter { values.indices.contains($0) }) { geometry.verticalList ? 0 : geometry.page(for:$0) }
+        if !folderPagesPending { renderPages(in:canvas,changed:unchanged ? changedPages : nil) }
+    }
+    private func renderPages(in canvas:ShelfCanvas,changed:Set<Int>?) {
+        let geometry = pageLayout.geometry
+        let groups = Dictionary(grouping:lastIndices.filter { values.indices.contains($0) }) { geometry.verticalList ? 0 : geometry.page(for:$0) }
         for page in Array(pages.keys) where groups[page] == nil {
             let removed = pages.removeValue(forKey:page)!
             removed.optical.removeFromSuperview()
@@ -710,7 +721,7 @@ private struct ShelfScenePath: Shape {
             removed.foreground.removeFromSuperview()
         }
         for (index,indices) in groups {
-            if unchanged && !changedPages.contains(index) { continue }
+            if let changed, !changed.contains(index) { continue }
             let page: Page
             if let existing = pages[index] { page = existing }
             else {
@@ -792,6 +803,7 @@ private struct ShelfScenePath: Shape {
             page.badges.layoutSubtreeIfNeeded()
         }
     }
+    func flushFolderPreviews() { foregroundPlane.layoutSubtreeIfNeeded() }
     func flushOpticalPages() {
         for page in pages.values {
             _ = updateLargeContainer(for:page)

@@ -219,7 +219,7 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
         large ? (dark ? 0.232 : 0.142) : (dark ? 0.055 : 0.048)
     }
 
-    static func folder(shape: S, shapeBounds: CGRect, containerSize: CGSize, dark: Bool, opaque: Bool, includeShadow: Bool = false) -> Self {
+    static func folder(shape: S, shapeBounds: CGRect, containerSize: CGSize, dark: Bool, opaque: Bool) -> Self {
         let bevel: ShelfGlassBevelProfile = dark
             ? .init(crestTop: 0.16, crestBottom: 0.10, crestWidth: 1.7, bloomTop: 0.055, bloomBottom: 0.045, bloomDepth: 7.5)
             : .init(crestTop: 0.38, crestBottom: 0.32, crestWidth: 1.8, bloomTop: 0.12, bloomBottom: 0.105, bloomDepth: 7.5)
@@ -233,9 +233,9 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
             outerRimTop: dark ? 0.00 : 0.09,
             outerRimSide: dark ? 0.36 : 0.34,
             outerRimBottom: dark ? 0.00 : 0.12,
-            shadowOpacity: includeShadow ? folderShadowOpacity(dark: dark) : 0,
-            shadowRadius: includeShadow ? folderShadowRadius : 0,
-            shadowY: includeShadow ? folderShadowY : 0,
+            shadowOpacity: 0,
+            shadowRadius: 0,
+            shadowY: 0,
             bevel: bevel
         )
     }
@@ -256,7 +256,7 @@ struct ShelfFolderGlassSlice {
 }
 
 /// Renders one unstretched 9-slice plate and optional exterior shadow matching
-/// `ShelfGlassMotionSurface.folder` for pure Core Animation folder transitions.
+/// `ShelfGlassMotionSurface.folder` for category density transitions.
 @MainActor enum ShelfFolderGlassSliceCache {
     private struct Key: Hashable {
         let dark: Bool
@@ -305,8 +305,7 @@ struct ShelfFolderGlassSlice {
             shapeBounds: bodyRect,
             containerSize: CGSize(width: plateCanvasW, height: plateCanvasH),
             dark: dark,
-            opaque: opaque,
-            includeShadow: false
+            opaque: opaque
         )
         .frame(width: plateCanvasW, height: plateCanvasH)
         .environment(\.colorScheme, dark ? .dark : .light)

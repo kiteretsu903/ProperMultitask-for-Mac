@@ -3,6 +3,12 @@ import XCTest
 import TaskbarCore
 @testable import MacTaskbar
 
+@MainActor func waitForFolder(_ canvas:ShelfCanvas) async throws {
+    let deadline = CACurrentMediaTime()+2
+    while canvas.contentMotionActive && CACurrentMediaTime() < deadline { try await Task.sleep(for:.milliseconds(10)) }
+    XCTAssertFalse(canvas.contentMotionActive)
+}
+
 final class ShelfBrowseTests: XCTestCase {
     @MainActor func testLargeFolderOutlineTracksCornerPreviews() {
         for size in ShelfFolderSize.allCases where size != .small {
@@ -29,7 +35,7 @@ final class ShelfBrowseTests: XCTestCase {
         }
     }
 
-    @MainActor func testFolderCornersFollowEveryRootFootprintThroughOpenResizeAndClose() async throws {
+    @MainActor func testFolderPreservesRootAndInputAcrossResizeCancellationAndClose() async throws {
         _ = NSApplication.shared
         let context = try XCTUnwrap(CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(NSColor.systemBlue.cgColor); context.fill(CGRect(x:0,y:0,width:2,height:2))
@@ -41,7 +47,6 @@ final class ShelfBrowseTests: XCTestCase {
             window.isReleasedWhenClosed = false; window.contentView = canvas
             defer { window.contentView = nil; window.close() }
             canvas.style(.init())
-            let restingOpacity = try XCTUnwrap(canvas.folderSurface.layer).opacity
             canvas.configureBrowse(mode:category ? .categories : .custom,size:size == .twentySeven ? .eighteen : size,alphabet:false)
             let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size,previewIDs:["app:0"],category:category)
             let apps = (0..<20).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
@@ -49,39 +54,17 @@ final class ShelfBrowseTests: XCTestCase {
             canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
             canvas.setOffset(1)
             let tile = try XCTUnwrap(canvas.content.tile(at:0))
-            canvas.applyArtwork([0:[decoded]])
-            XCTAssertTrue(tile.content?.artwork.first === decoded)
+            if !category { canvas.applyArtwork([0:[decoded]]) }
             _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
             let root = canvas.content
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
-            XCTAssertTrue(root.tile(at:0)?.content?.artwork.first === decoded,"Retaining the root must not restore placeholder artwork")
             canvas.animateScopeChange()
+            if category { canvas.applyArtwork([0:[decoded]]) }
+            XCTAssertTrue(tile.content?.artwork.first === decoded,"Retaining the root must preserve early and late artwork")
             window.layoutIfNeeded(); canvas.displayIfNeeded(); CATransaction.flush()
-            XCTAssertTrue(canvas.folderForegroundClip.layer?.contentsAreFlipped() == true,"The foreground must remain Y-down in its mounted layer hierarchy")
-            XCTAssertFalse(try XCTUnwrap(canvas.folderSurface.layer).contentsAreFlipped())
-            if !ShelfInteractionMotion.reduced {
-                let morph = try XCTUnwrap(canvas.folderMorph)
-                XCTAssertTrue(morph.overlay.layer?.contentsAreFlipped() == true)
-                XCTAssertTrue(canvas.folderSurface.masksOutlineExternally)
-                XCTAssertEqual(canvas.folderSurface.frame,canvas.bounds)
-                let mask = try XCTUnwrap(canvas.folderSurface.layer?.mask)
-                let animation = try XCTUnwrap(mask.animation(forKey:"shelf-folder-path") as? CAKeyframeAnimation)
-                let paths = try XCTUnwrap(animation.values as? [CGPath])
-                let first = try XCTUnwrap(paths.first).boundingBoxOfPath
-                let expanded = canvas.folderSurface.frame
-                let anchorRectInSurface = morph.anchor.offsetBy(dx:-expanded.minX,dy:-expanded.minY)
-                XCTAssertEqual(first.minY,expanded.height-anchorRectInSurface.maxY,accuracy:0.01,"Normal material masks must convert the canvas anchor into Y-up surface bounds")
-                XCTAssertGreaterThan(abs(first.minY-anchorRectInSurface.minY),1,"The fixture must distinguish Y-up from an uninverted top-left mask")
-            }
-            try await Task.sleep(for:.milliseconds(440))
-            window.layoutIfNeeded(); canvas.displayIfNeeded(); CATransaction.flush()
-            XCTAssertFalse(canvas.contentMotionActive)
-            XCTAssertFalse(canvas.folderSurface.masksOutlineExternally)
-            XCTAssertEqual(canvas.folderSurface.frame,canvas.folderFrame)
-            XCTAssertTrue(canvas.folderForegroundClip.layer?.contentsAreFlipped() == true)
-            XCTAssertNil(canvas.folderSurface.layer?.mask)
-            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.layer).opacity,restingOpacity)
-            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderContour),tile.folderContour)
+            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { $0.content?.folder == false })
+            try await waitForFolder(canvas)
+            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
             XCTAssertEqual(canvas.content.alphaValue,1)
             XCTAssertFalse(canvas.content.isHidden)
             window.setContentSize(NSSize(width:760,height:600))
@@ -90,7 +73,6 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(root.enclosingScrollView).contentView.bounds.minX,760,accuracy:0.01,"The retained root keeps its page across resize")
             let resizedTile = try XCTUnwrap(root.tile(at:0))
             XCTAssertTrue(resizedTile.content?.artwork.first === decoded,"Retained-root relayout must preserve decoded artwork")
-            XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.folderContour),resizedTile.folderContour)
             let point = NSPoint(x:canvas.heading.frame.midX,y:canvas.heading.frame.midY)
             let headingHit = try XCTUnwrap(canvas.hitTest(canvas.convert(point,to:canvas.superview)))
             XCTAssertTrue(headingHit === canvas.heading || headingHit.isDescendant(of:canvas.heading),"The reparented heading retains input routing")
@@ -106,7 +88,7 @@ final class ShelfBrowseTests: XCTestCase {
             var destination: NSView? = emptyHit
             while let view = destination, !view.registeredDraggedTypes.contains(ShelfCanvas.dragType) { destination = view.superview }
             XCTAssertTrue(destination === canvas.content,"Empty folder space must reach the registered content drag destination")
-            let outsidePoint = NSPoint(x:canvas.folderSurface.frame.minX/2,y:canvas.folderSurface.frame.midY)
+            let outsidePoint = NSPoint(x:canvas.folderFrame.minX/2,y:canvas.folderFrame.midY)
             XCTAssertTrue(hit(at:outsidePoint) === canvas,"Empty space outside the folder must close it through the canvas")
             var cancelledCloseCompleted = false
             if category {
@@ -132,21 +114,19 @@ final class ShelfBrowseTests: XCTestCase {
             XCTAssertNil(canvas.folderMorph)
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
             XCTAssertNotNil(canvas.folderMorph,"Restoring a scope must recreate its closing morph")
-            XCTAssertEqual(try XCTUnwrap(root.tile(at:0)).morphArtworkHidden,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             canvas.animateFolderClose(badgeText: nil) {
                 canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
                 canvas.setOffset(1)
             }
             if !ShelfInteractionMotion.reduced { XCTAssertNotNil(canvas.folderMorph?.overlay.superview,"Restored scopes must animate their close") }
-            try await Task.sleep(for:.milliseconds(380))
+            try await waitForFolder(canvas)
             XCTAssertFalse(cancelledCloseCompleted,"Reprojection must cancel the previous close completion")
             XCTAssertFalse(canvas.contentMotionActive)
             XCTAssertNil(canvas.folderMorph)
-            XCTAssertNil(canvas.folderSurface.layer?.mask)
             XCTAssertFalse(canvas.rootBackdrop.isHidden)
             XCTAssertEqual(canvas.rootBackdrop.alphaValue,1)
             XCTAssertFalse(canvas.rootBackdrop.layer?.shouldRasterize ?? true)
-            XCTAssertFalse(try XCTUnwrap(canvas.content.tile(at:0)).morphArtworkHidden)
+            XCTAssertFalse(try XCTUnwrap(canvas.content.tile(at:0)).inFolderFlight)
             if size == .nine && !category {
                 canvas.style(.init())
                 canvas.rootPositions = [folder.id:.init(page:3,column:0,row:0)]
@@ -157,33 +137,8 @@ final class ShelfBrowseTests: XCTestCase {
                 canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
                 canvas.animateScopeChange()
                 if !ShelfInteractionMotion.reduced {
-                    let fallbackMorph = try XCTUnwrap(canvas.folderMorph)
-                    XCTAssertNotNil(fallbackMorph.sourcePreviewLayer.contents,"Unprepared Normal fallback must retain its preview across animate's endMotion")
-                    let fillAlpha = fallbackMorph.sourcePlate.fillColor?.alpha ?? 0
-                    XCTAssertGreaterThan(fillAlpha,0,"Unprepared Normal fallback must retain a non-clear plate fill")
-                }
-                canvas.cancelContentMotion()
-                canvas.style(.init(renderingMode:.liquidGlass))
-                canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
-                canvas.setOffset(0)
-                XCTAssertNil(canvas.content.tile(at:0))
-                let anchor = try XCTUnwrap(canvas.folderAnchor(folder.id))
-                XCTAssertGreaterThan(anchor.minX,canvas.bounds.width)
-                XCTAssertNotNil(canvas.folderMorph,"Unprepared off-page tiles must retain a fallback folder morph")
-                canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
-                canvas.animateScopeChange()
-                if !ShelfInteractionMotion.reduced {
-                    if canvas.rendersLiquidGlass {
-                        XCTAssertTrue(canvas.folderSurface.isHidden)
-                        XCTAssertEqual(canvas.folderSurface.frame,canvas.folderFrame)
-                        XCTAssertFalse(canvas.folderSurface.masksOutlineExternally)
-                        let morph = try XCTUnwrap(canvas.folderMorph)
-                        XCTAssertTrue(morph.overlay.superview === canvas)
-                        XCTAssertNotNil(morph.glassPlate.animation(forKey:"shelf-folder-bounds"))
-                        XCTAssertNotNil(morph.glassPlate.animation(forKey:"shelf-folder-position"))
-                    } else {
-                        XCTAssertNotNil(canvas.folderSurface.layer?.mask)
-                    }
+                    XCTAssertTrue(canvas.folderMorph?.overlay.superview === canvas)
+                    XCTAssertGreaterThan(try XCTUnwrap(canvas.folderMorph).anchor.minX,canvas.bounds.width)
                 }
                 canvas.cancelContentMotion()
             }
@@ -576,14 +531,13 @@ final class ShelfBrowseTests: XCTestCase {
 
         let openingMorph = try XCTUnwrap(canvas.folderMorph)
         XCTAssertTrue(openingMorph.sourceBadgeLayer.superlayer === openingMorph.overlay.layer)
-        XCTAssertFalse(openingMorph.sourceBadgeLayer.superlayer === openingMorph.artwork)
         XCTAssertNotNil(openingMorph.sourceBadgeLayer.contents)
         let openingBadgeWidth = openingMorph.sourceBadgeLayer.bounds.width
         XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-opacity"))
         XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-transform"))
         XCTAssertNotNil(openingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-position"))
 
-        try await Task.sleep(for: .milliseconds(420))
+        try await waitForFolder(canvas)
         canvas.animateFolderClose(badgeText: "88") {
             canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
         }
@@ -592,20 +546,20 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertNotNil(closingMorph.sourceBadgeLayer.contents)
         XCTAssertGreaterThan(closingMorph.sourceBadgeLayer.bounds.width, openingBadgeWidth)
         XCTAssertNotNil(closingMorph.sourceBadgeLayer.animation(forKey: "shelf-folder-opacity"))
-        try await Task.sleep(for: .milliseconds(360))
+        try await waitForFolder(canvas)
 
         // Closing a folder whose unread count cleared to nil removes the closing corner badge.
         _ = canvas.folderAnchor(folder.id)
         canvas.project(apps, scope: folder.id, title: folder.name, searching: false, selection: nil)
         canvas.animateScopeChange()
-        try await Task.sleep(for: .milliseconds(420))
+        try await waitForFolder(canvas)
         canvas.animateFolderClose(badgeText: nil) {
             canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
         }
         let clearedMorph = try XCTUnwrap(canvas.folderMorph)
         XCTAssertNil(clearedMorph.sourceBadgeLayer.superlayer)
         XCTAssertNil(clearedMorph.sourceBadgeLayer.contents)
-        try await Task.sleep(for: .milliseconds(360))
+        try await waitForFolder(canvas)
 
         // Density morph (9 <-> 18) must include badge layers outside artworkContainer masks and preserve them across interruptions.
         canvas.setEditingApps(false)

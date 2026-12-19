@@ -54,7 +54,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         try hoverDrop(ids[3],folder)
         XCTAssertEqual(canvas.items.first(where:{$0.id == folder})?.name,"My tools")
         // Open, reorder children, then drag a child back out to the root.
-        canvas.activate?(folder); try await Task.sleep(nanoseconds:450_000_000)
+        canvas.activate?(folder); try await waitForFolder(canvas)
         XCTAssertEqual(canvas.scope,folder)
         let reorder = try start(ids[0])
         let end = NSPoint(x:canvas.pageLayout.geometry.width-45,y:canvas.pageLayout.geometry.height-20)

@@ -6,115 +6,81 @@ import TaskbarCore
 @MainActor final class LiquidGlassTests: XCTestCase {
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
-    func testFolderGlassTransformReversalAndMaterialSwitchRestoreRoot() async throws {
+    func testFolderFlightsReverseAndRestoreAcrossMaterialChanges() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
-        let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.nine)
-        let apps = (0..<12).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
+        let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false; window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        let apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
+        let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,
+            artwork:apps.prefix(12).flatMap(\.artwork),size:.nine,previewIDs:apps.prefix(12).map(\.id),category:true)
         canvas.style(.init(renderingMode:.liquidGlass))
-        canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
-        let root = canvas.content
-        let tile = try XCTUnwrap(root.tile(at:0))
-        @discardableResult func open() throws -> NSRect {
+        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
+        func root() { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
+        root()
+        let tile = try XCTUnwrap(canvas.content.tile(at:0))
+        func open() throws {
             _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
-            let frame = canvas.folderSurface.frame
             canvas.animateScopeChange()
-            return frame
         }
-        func close() {
-            canvas.animateFolderClose(badgeText: nil) { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
+        try open()
+        let morph = try XCTUnwrap(canvas.folderMorph)
+        let fixed = canvas.scroll.frame
+        if !ShelfInteractionMotion.reduced {
+            let carriers = try XCTUnwrap(morph.overlay.layer?.sublayers)
+            XCTAssertEqual(carriers.count,4)
+            for (i,layer) in carriers.enumerated() {
+                let flight = try XCTUnwrap(layer.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
+                let start = try XCTUnwrap((flight.values?.first as? NSValue)?.pointValue)
+                let expected = canvas.convert(tile.entrancePreviewFrame(i),from:tile)
+                XCTAssertEqual(start.x,expected.midX,accuracy:0.1)
+                XCTAssertEqual(start.y,expected.midY,accuracy:0.1)
+                let end = try XCTUnwrap((flight.values?.last as? NSValue)?.pointValue)
+                XCTAssertTrue(canvas.content.preparedTiles.contains { member in
+                    member.inFolderFlight && canvas.convert(member.appArtworkFrame,from:member).contains(end)
+                })
+            }
+            let decoded = try XCTUnwrap(NSImage(named:NSImage.applicationIconName)?.cgImage(forProposedRect:nil,context:nil,hints:nil))
+            canvas.applyArtwork([0:[decoded],8:[decoded]])
+            XCTAssertTrue(tile.content?.artwork[8] === decoded)
+            XCTAssertTrue(carriers.first?.sublayers?.first?.contents as AnyObject === decoded)
+            let activeImage = try XCTUnwrap(carriers.first?.sublayers?.last)
+            XCTAssertTrue(activeImage.contents as AnyObject === decoded)
+            try await Task.sleep(for:.milliseconds(115))
         }
-        canvas.escape = { close() }
-        // Includes the stationary Reduce Motion route when the system enables it.
-        for interruption in ["open", "settled", "appearance", "style"] {
-            let restingSurfaceFrame = try open()
-            XCTAssertTrue(canvas.contentMotionActive)
-            XCTAssertEqual(restingSurfaceFrame,canvas.folderFrame)
-            XCTAssertEqual(canvas.folderSurface.frame,canvas.folderFrame)
-            XCTAssertFalse(canvas.folderSurface.masksOutlineExternally)
-            XCTAssertNil(canvas.folderSurface.layer?.mask)
-            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.folderSurface.layer).transform))
-            XCTAssertFalse(canvas.rootBackdrop.layer?.shouldRasterize ?? true)
-            XCTAssertNotNil(canvas.rootBackdrop.layer?.animation(forKey:"shelf-root-retreat"))
-            XCTAssertTrue(tile.morphArtworkHidden || ShelfInteractionMotion.reduced,"Calibrated Glass must conceal source artwork inside one continuous moving card")
+        canvas.escape = { [unowned canvas] in canvas.animateFolderClose(badgeText:nil,completion:root) }
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"",isARepeat:false,keyCode:53))
+        XCTAssertTrue(canvas.key(escape))
+        canvas.escape = nil
+        XCTAssertTrue(canvas.closingFolder)
+        XCTAssertEqual(canvas.scroll.frame,fixed)
+        if !ShelfInteractionMotion.reduced {
+            let layer = try XCTUnwrap(morph.overlay.layer?.sublayers?.first)
+            let transforms = try XCTUnwrap((layer.animation(forKey:"shelf-folder-transform") as? CAKeyframeAnimation)?.values as? [NSValue])
+            let sizes = transforms.map { $0.caTransform3DValue.m11 }
+            XCTAssertLessThan(sizes[0],1)
+            XCTAssertGreaterThan(sizes[1],sizes[0],"Reversal carries opening velocity")
+            XCTAssertLessThan(try XCTUnwrap(sizes.last),sizes[0])
+        }
+        canvas.finishClosingFolder()
+        XCTAssertFalse(tile.inFolderFlight)
+        XCTAssertFalse(canvas.rootBackdrop.isHidden)
+        for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
+            try open()
+            canvas.style(.init(renderingMode:mode))
+            XCTAssertFalse(canvas.bodyInputBlocked)
+            XCTAssertNil(canvas.folderMorph?.overlay.superview)
+            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
+            canvas.setOffset(Double(canvas.pages-1))
+            canvas.animateFolderClose(badgeText:nil,completion:root)
             if !ShelfInteractionMotion.reduced {
-                XCTAssertTrue(canvas.folderSurface.isHidden)
-                let morph = try XCTUnwrap(canvas.folderMorph)
-                XCTAssertTrue(morph.overlay.superview === canvas)
-                XCTAssertTrue(morph.glassPlate.superlayer === morph.overlay.layer)
-                XCTAssertNotNil(morph.glassPlate.contents)
-                XCTAssertTrue(morph.glassPlate.animation(forKey:"shelf-folder-bounds") is CAKeyframeAnimation)
-                XCTAssertTrue(morph.glassPlate.animation(forKey:"shelf-folder-position") is CAKeyframeAnimation)
-                let clip = try XCTUnwrap(canvas.folderForegroundClip.layer?.mask?.animation(forKey:"shelf-folder-path") as? CAKeyframeAnimation)
-                let paths = try XCTUnwrap(clip.values as? [CGPath])
-                XCTAssertEqual(paths.first,tile.folderContour.path(in:morph.anchor))
-                XCTAssertNotNil(morph.sourcePreviewLayer.contents,"The concealed source preview must dissolve inside the single calibrated Glass card")
+                XCTAssertEqual(tile.visual.motion.value.flyingPreviews?.count,1,"Unpaired miniatures must return with the root grid")
             }
-            if interruption == "open" {
-                let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53))
-                try await Task.sleep(for:.milliseconds(60))
-                let morph = try XCTUnwrap(canvas.folderMorph)
-                let progress = morph.displayedProgress()
-                XCTAssertGreaterThan(progress,0)
-                XCTAssertTrue(canvas.key(escape))
-                if !ShelfInteractionMotion.reduced {
-                    XCTAssertTrue(canvas.closingFolder)
-                    let closeMorph = try XCTUnwrap(canvas.folderMorph)
-                    let boundsAnim = try XCTUnwrap(closeMorph.glassPlate.animation(forKey:"shelf-folder-bounds") as? CAKeyframeAnimation)
-                    let firstSize = try XCTUnwrap((boundsAnim.values?.first as? NSValue)?.rectValue.size)
-                    let expectedSize = closeMorph.outline(progress).size
-                    XCTAssertEqual(firstSize.width,expectedSize.width+2*closeMorph.glassPlatePad,accuracy:2.0)
-                    XCTAssertEqual(firstSize.height,expectedSize.height+2*closeMorph.glassPlatePad,accuracy:2.0)
-                }
-            } else {
-                try await Task.sleep(for:.milliseconds(440))
-                XCTAssertFalse(canvas.contentMotionActive)
-                XCTAssertFalse(canvas.bodyInputBlocked)
-                XCTAssertFalse(canvas.folderSurface.isHidden)
-                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.folderSurface.layer).transform))
-                XCTAssertEqual(canvas.folderSurface.frame,canvas.folderFrame)
-                if interruption == "settled" {
-                    let outsidePoint = NSPoint(x:max(1,canvas.folderFrame.minX/2),y:canvas.folderFrame.midY)
-                    XCTAssertTrue(canvas.hitTest(outsidePoint) === canvas,"Outside clicks must dismiss through canvas")
-                }
-                if interruption == "appearance" {
-                    canvas.style(.init(renderingMode:.liquidGlass),appearance:.light)
-                    XCTAssertFalse(canvas.contentMotionActive)
-                    XCTAssertNil(canvas.folderMorph?.overlay.superview)
-                }
-                if interruption == "style" {
-                    // Switch both ways during another opening, without its stale completion.
-                    close(); try await Task.sleep(for:.milliseconds(380)); try open()
-                    canvas.style(.init(renderingMode:.normal))
-                    XCTAssertFalse(canvas.contentMotionActive)
-                    XCTAssertFalse(canvas.folderSurface.usesLiquidGlass)
-                    XCTAssertFalse(canvas.rootBackdrop.layer?.shouldRasterize ?? true)
-                    XCTAssertNil(canvas.folderMorph?.overlay.superview)
-                    let normalOpacity = try XCTUnwrap(canvas.folderSurface.layer).opacity
-                    close()
-                    XCTAssertEqual(try XCTUnwrap(canvas.folderSurface.layer).opacity,normalOpacity,"Old Glass cleanup cannot overwrite the Normal resting alpha")
-                    try await Task.sleep(for:.milliseconds(380)); try open()
-                    canvas.style(.init(renderingMode:.liquidGlass))
-                    XCTAssertFalse(canvas.contentMotionActive)
-                    XCTAssertTrue(canvas.folderSurface.usesLiquidGlass)
-                    XCTAssertNil(canvas.folderMorph?.overlay.superview)
-                }
-                close()
-                if interruption == "settled", !ShelfInteractionMotion.reduced {
-                    XCTAssertTrue(tile.morphArtworkHidden)
-                    XCTAssertTrue(canvas.folderSurface.isHidden)
-                    XCTAssertNotNil(canvas.folderMorph?.glassPlate.animation(forKey:"shelf-folder-bounds"))
-                }
-            }
-            try await Task.sleep(for:.milliseconds(380))
-            XCTAssertFalse(canvas.contentMotionActive)
+            canvas.finishClosingFolder()
             XCTAssertNil(canvas.folderMorph)
-            XCTAssertFalse(canvas.rootBackdrop.layer?.shouldRasterize ?? true)
-            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.folderSurface.layer).transform))
-            XCTAssertFalse(tile.morphArtworkHidden)
-            XCTAssertFalse(canvas.rootBackdrop.isHidden)
         }
     }
 
@@ -152,11 +118,6 @@ import TaskbarCore
         let moving = try XCTUnwrap(plate(time+0.1)).boundingBoxOfPath
         if !ShelfInteractionMotion.reduced { XCTAssertGreaterThan(moving.width,resting.width) }
         XCTAssertGreaterThan(moving.midX,resting.midX)
-        tile.visual.setArtworkHidden(true)
-        XCTAssertNil(plate(time+0.1),"Folder morph owns the hidden artwork")
-        tile.visual.setArtworkHidden(false)
-        XCTAssertNotNil(plate(time+0.1))
-
         // Lifting a Liquid Glass folder mounts a live glass lift carrier in liftOverlay.
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1000,height:720),styleMask:[.borderless],backing:.buffered,defer:false)
         window.contentView = canvas
