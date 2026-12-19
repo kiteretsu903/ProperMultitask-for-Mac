@@ -561,99 +561,64 @@ final class StickyNotesRuntimeTests: XCTestCase {
 
     func testReorderMathDecouplesSourceSlotAndPreventsHysteresisPingPong() {
         // Dragged source card stays anchored at its source slot while bystanders shift around preview target.
-        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2) },
+        XCTAssertEqual((0..<4).map { StickyGridGeometry.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2) },
                        [0, 0, 1, 3])
-        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1) },
+        XCTAssertEqual((0..<4).map { StickyGridGeometry.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1) },
                        [0, 2, 3, 3])
         // During post-drop settle after immediate logical reorder, only the dropped card stays at sourceIndex.
-        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2, isSettling: true) },
+        XCTAssertEqual((0..<4).map { StickyGridGeometry.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2, isSettling: true) },
                        [0, 1, 0, 3])
-        XCTAssertEqual((0..<4).map { StickyGridReorderMath.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1, isSettling: true) },
+        XCTAssertEqual((0..<4).map { StickyGridGeometry.visualSlot(for: $0, sourceIndex: 3, targetIndex: 1, isSettling: true) },
                        [0, 3, 2, 3])
 
-        let cols = 4
-        let cardWidth: CGFloat = 244
-        let cardHeight: CGFloat = 290
-        let stepWidth: CGFloat = 254
-        let stepHeight: CGFloat = 302
-
-        var target = StickyGridReorderMath.updatedTargetIndex(
+        let grid = StickyGridGeometry(columns: 4, cardWidth: 244, cardHeight: 290)
+        var target = grid.updatedTargetIndex(
             currentTarget: 0,
             sourceIndex: 0,
-            translation: CGSize(width: stepWidth * 0.51, height: 0),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            translation: CGSize(width: grid.stepWidth * 0.51, height: 0),
+            noteCount: 6
         )
         XCTAssertEqual(target, 0)
 
-        target = StickyGridReorderMath.updatedTargetIndex(
+        target = grid.updatedTargetIndex(
             currentTarget: target,
             sourceIndex: 0,
-            translation: CGSize(width: stepWidth * 0.60, height: 0),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            translation: CGSize(width: grid.stepWidth * 0.60, height: 0),
+            noteCount: 6
         )
         XCTAssertEqual(target, 1)
 
         // Small backward tremor must not ping-pong back to 0 until crossing 1 - 0.56 = 0.44.
-        target = StickyGridReorderMath.updatedTargetIndex(
+        target = grid.updatedTargetIndex(
             currentTarget: target,
             sourceIndex: 0,
-            translation: CGSize(width: stepWidth * 0.48, height: 0),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            translation: CGSize(width: grid.stepWidth * 0.48, height: 0),
+            noteCount: 6
         )
         XCTAssertEqual(target, 1)
 
-        target = StickyGridReorderMath.updatedTargetIndex(
+        target = grid.updatedTargetIndex(
             currentTarget: target,
             sourceIndex: 0,
-            translation: CGSize(width: stepWidth * 0.38, height: 0),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            translation: CGSize(width: grid.stepWidth * 0.38, height: 0),
+            noteCount: 6
         )
         XCTAssertEqual(target, 0)
 
         // Short bottom-row round-trip: row 0 col 3 -> row 1 clamped col 1 (index 5) -> row 0 col 1..3.
-        let downTarget = StickyGridReorderMath.updatedTargetIndex(
+        let downTarget = grid.updatedTargetIndex(
             currentTarget: 3,
             sourceIndex: 3,
-            translation: CGSize(width: 0, height: stepHeight * 0.65),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            translation: CGSize(width: 0, height: grid.stepHeight * 0.65),
+            noteCount: 6
         )
         XCTAssertEqual(downTarget, 5)
 
-        let backUpTarget = StickyGridReorderMath.updatedTargetIndex(
+        let backUpTarget = grid.updatedTargetIndex(
             currentTarget: downTarget,
             sourceIndex: 3,
             translation: CGSize(width: 0, height: 0),
-            noteCount: 6,
-            columns: cols,
-            cardWidth: cardWidth,
-            cardHeight: cardHeight,
-            stepWidth: stepWidth,
-            stepHeight: stepHeight
+            noteCount: 6
         )
         XCTAssertEqual(backUpTarget, 3)
     }

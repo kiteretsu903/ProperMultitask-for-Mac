@@ -415,16 +415,7 @@ import TaskbarCore
         model.setNotes(document.notes)
         if model.style != style { model.style = style }
         if model.cardSize != cardSize { model.cardSize = cardSize }
-        if abs(model.cardBodyHeight - computed.layout.cardBodyHeight) > 0.5 {
-            model.cardBodyHeight = computed.layout.cardBodyHeight
-        }
-        if model.columns != computed.layout.columns { model.columns = computed.layout.columns }
-        if model.addButtonOnNewRow != computed.layout.addButtonOnNewRow {
-            model.addButtonOnNewRow = computed.layout.addButtonOnNewRow
-        }
-        if model.needsVerticalScroll != computed.layout.needsVerticalScroll {
-            model.needsVerticalScroll = computed.layout.needsVerticalScroll
-        }
+        model.applyLayout(computed.layout)
         if model.isLockedOpen != (targetMode == .locked) { model.isLockedOpen = (targetMode == .locked) }
         if model.loadError != loadError { model.loadError = loadError }
         if model.saveError != saveError { model.saveError = saveError }
@@ -749,6 +740,14 @@ import TaskbarCore
 
     // MARK: - Note Mutations
 
+    private func finishNoteCountChange() {
+        if isVisible {
+            repositionPanel()
+        }
+        scheduleDebouncedSave()
+        onDataChanged?()
+    }
+
     func createNewNote() {
         if !initialLoadDone {
             Task { @MainActor [weak self] in
@@ -763,11 +762,7 @@ import TaskbarCore
         if let created = document.notes.last {
             sceneModel?.setNotes(document.notes)
             sceneModel?.requestFocus(noteID: created.id)
-            if isVisible {
-                repositionPanel()
-            }
-            scheduleDebouncedSave()
-            onDataChanged?()
+            finishNoteCountChange()
         }
     }
 
@@ -793,11 +788,7 @@ import TaskbarCore
         let createdID = document.notes[lastIdx].id
         sceneModel?.setNotes(document.notes)
         syncFloatingWindows(focusNoteID: createdID)
-        if isVisible {
-            repositionPanel()
-        }
-        scheduleDebouncedSave()
-        onDataChanged?()
+        finishNoteCountChange()
     }
 
     func openSearch() {
@@ -1002,14 +993,18 @@ import TaskbarCore
         clearUndoState()
     }
 
-    func updateContent(noteID: UUID, content: String) {
-        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
-              document.notes[idx].content != content else { return }
-        document.notes[idx].content = content
+    private func didUpdateNote(at idx: Int) {
         document.notes[idx].updatedAt = Date()
         sceneModel?.updateSingleNote(document.notes[idx])
         syncFloatingWindow(for: document.notes[idx])
         scheduleDebouncedSave()
+    }
+
+    func updateContent(noteID: UUID, content: String) {
+        guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
+              document.notes[idx].content != content else { return }
+        document.notes[idx].content = content
+        didUpdateNote(at: idx)
     }
 
     func updateColor(noteID: UUID, color: StickyColor) {
@@ -1017,10 +1012,7 @@ import TaskbarCore
               document.notes[idx].color != color else { return }
         lastUsedColor = color
         document.notes[idx].color = color
-        document.notes[idx].updatedAt = Date()
-        sceneModel?.updateSingleNote(document.notes[idx])
-        syncFloatingWindow(for: document.notes[idx])
-        scheduleDebouncedSave()
+        didUpdateNote(at: idx)
     }
 
     func adjustFontSize(noteID: UUID, delta: Double) {
@@ -1029,20 +1021,14 @@ import TaskbarCore
         let next = min(StickyNote.fontSizeRange.upperBound, max(StickyNote.fontSizeRange.lowerBound, (current + delta).rounded()))
         guard document.notes[idx].fontSize != next else { return }
         document.notes[idx].fontSize = next
-        document.notes[idx].updatedAt = Date()
-        sceneModel?.updateSingleNote(document.notes[idx])
-        syncFloatingWindow(for: document.notes[idx])
-        scheduleDebouncedSave()
+        didUpdateNote(at: idx)
     }
 
     func resetFontSize(noteID: UUID) {
         guard let idx = document.notes.firstIndex(where: { $0.id == noteID }),
               document.notes[idx].fontSize != nil else { return }
         document.notes[idx].fontSize = nil
-        document.notes[idx].updatedAt = Date()
-        sceneModel?.updateSingleNote(document.notes[idx])
-        syncFloatingWindow(for: document.notes[idx])
-        scheduleDebouncedSave()
+        didUpdateNote(at: idx)
     }
 
     func previewCardHeight(_ proposedHeight: CGFloat) {
@@ -1087,11 +1073,7 @@ import TaskbarCore
         }
         sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
-        if isVisible {
-            repositionPanel()
-        }
-        scheduleDebouncedSave()
-        onDataChanged?()
+        finishNoteCountChange()
     }
 
     func undoDelete() {
@@ -1102,11 +1084,7 @@ import TaskbarCore
         sceneModel?.setNotes(document.notes)
         syncFloatingWindows()
         sceneModel?.requestFocus(noteID: state.note.id)
-        if isVisible {
-            repositionPanel()
-        }
-        scheduleDebouncedSave()
-        onDataChanged?()
+        finishNoteCountChange()
     }
 
     func reorderNote(noteID: UUID, toIndex: Int) {
@@ -1434,20 +1412,7 @@ import TaskbarCore
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen,
                                           cardSize: currentCardSize, customCardHeight: currentCustomCardHeight)
-        if let sceneModel {
-            if abs(sceneModel.cardBodyHeight - computed.layout.cardBodyHeight) > 0.5 {
-                sceneModel.cardBodyHeight = computed.layout.cardBodyHeight
-            }
-            if sceneModel.columns != computed.layout.columns {
-                sceneModel.columns = computed.layout.columns
-            }
-            if sceneModel.addButtonOnNewRow != computed.layout.addButtonOnNewRow {
-                sceneModel.addButtonOnNewRow = computed.layout.addButtonOnNewRow
-            }
-            if sceneModel.needsVerticalScroll != computed.layout.needsVerticalScroll {
-                sceneModel.needsVerticalScroll = computed.layout.needsVerticalScroll
-            }
-        }
+        sceneModel?.applyLayout(computed.layout)
         let targetFrame = computed.frame
         let currentTarget = targetPanelFrame ?? panel.frame
         guard !targetFrame.equalTo(currentTarget) else {
