@@ -88,7 +88,6 @@ final class ShelfPanel: NSPanel {
     func indices(in viewport:CGRect) -> [Int] {
         guard geometry.count > 0, geometry.width > 0 else { return [] }
         if geometry.verticalList { return geometry.listIndices(in:viewport) }
-        if geometry.verticalGrid { return geometry.verticalGridIndices(in:viewport) }
         let first = max(0,Int(floor(viewport.minX/geometry.width)))
         let last = Int(ceil(viewport.maxX/geometry.width))-1
         let lower = min(first,preparedPageRange?.lowerBound ?? first)
@@ -105,7 +104,7 @@ final class ShelfScrollView: NSScrollView {
         if let vertical, let activeSurface {
             activeList = vertical; targetContent = activeSurface
         } else {
-            guard let canvas, canvas.scroll === self, canvas.verticalScroll else {
+            guard let canvas, canvas.scroll === self, canvas.verticalList else {
                 layer?.mask = nil; return
             }
             activeList = true; targetContent = canvas.content
@@ -115,30 +114,14 @@ final class ShelfScrollView: NSScrollView {
         let top = contentView.bounds.minY > 1
         let bottom = contentView.bounds.minY < maximum-1
         guard top || bottom else { layer?.mask = nil; return }
-        let edgeFade: CGFloat = (vertical == nil && canvas?.folderPresented == true) ? 26 : 14
-        var topFade = top ? edgeFade : 0
-        var bottomFade = bottom ? edgeFade : 0
-        if vertical == nil, let canvas, canvas.folderPresented {
-            let rowHeight = canvas.pageLayout.geometry.rowHeight
-            let inset = canvas.pageLayout.geometry.verticalInset
-            let topIntoRow = (contentView.bounds.minY-inset).truncatingRemainder(dividingBy:rowHeight)
-            let topPartial = topIntoRow > 0.5 && topIntoRow < rowHeight-0.5 ? rowHeight-topIntoRow : 0
-            let bottomIntoRow = (contentView.bounds.maxY-inset).truncatingRemainder(dividingBy:rowHeight)
-            let bottomPartial = bottomIntoRow > 0.5 && bottomIntoRow < rowHeight-0.5 ? bottomIntoRow : 0
-            if top { topFade = min(edgeFade,topPartial) }
-            if bottom { bottomFade = min(edgeFade,bottomPartial) }
-            guard topFade > 0 || bottomFade > 0 else { layer?.mask = nil; return }
-        }
-        let height = max(1,bounds.height)
-        let topStop = min(0.5,topFade/height)
-        let bottomStop = max(topStop,1-min(0.5,bottomFade/height))
+        let fade = min(14,max(1,bounds.height/2))/max(1,bounds.height)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         listEdgeMask.frame = CGRect(origin:.zero,size:bounds.size)
         listEdgeMask.startPoint = CGPoint(x:0.5,y:isFlipped ? 0 : 1)
         listEdgeMask.endPoint = CGPoint(x:0.5,y:isFlipped ? 1 : 0)
-        listEdgeMask.locations = [0,NSNumber(value:Double(topStop)),NSNumber(value:Double(bottomStop)),1]
+        listEdgeMask.locations = [0,NSNumber(value:Double(fade)),NSNumber(value:Double(1-fade)),1]
         let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
-        listEdgeMask.colors = [topFade > 0 ? clear : opaque,opaque,opaque,bottomFade > 0 ? clear : opaque]
+        listEdgeMask.colors = [top ? clear : opaque,opaque,opaque,bottom ? clear : opaque]
         layer?.mask = listEdgeMask
         CATransaction.commit()
     }
@@ -152,7 +135,7 @@ final class ShelfScrollView: NSScrollView {
         guard let canvas else { return }
         canvas.suspendPointerLight()
         if canvas.routeWheel(event) { return }
-        if canvas.verticalScroll { scrollNatively(event) }
+        if canvas.verticalList { scrollNatively(event) }
     }
     func scrollNatively(_ event:NSEvent) {
         canvas?.noteNativeScrollEvent(event)
@@ -163,7 +146,7 @@ final class ShelfScrollView: NSScrollView {
         super.reflectScrolledClipView(clipView)
         if let canvas, canvas.scroll === self {
             canvas.content.prepare()
-            if canvas.verticalScroll { canvas.verticalScrolled() }
+            if canvas.verticalList { canvas.verticalScrolled() }
         }
         else { (documentView as? ShelfContentSurface)?.prepare() }
     }
@@ -795,7 +778,6 @@ final class ShelfTile: NSView {
     var showAlphabet: (() -> Void)?
     var verticalScrollChanged: (() -> Void)?
     var verticalList: Bool { browseMode == .list && !searching && !alphabetPresented }
-    var verticalScroll: Bool { verticalList || folderPresented }
     var listScrollY: CGFloat { scroll.contentView.bounds.minY }
     private var indexTargetLetter: String?
     func beginListScrolling() {
@@ -807,10 +789,6 @@ final class ShelfTile: NSView {
     func restoreListScroll(_ y:CGFloat) {
         guard verticalList else { return }
         beginListScrolling()
-        setListScroll(y)
-    }
-    func restoreFolderScroll(_ y:CGFloat) {
-        guard folderPresented else { return }
         setListScroll(y)
     }
     private func setListScroll(_ y:CGFloat) {
@@ -840,12 +818,6 @@ final class ShelfTile: NSView {
         glide.toValue = 0; glide.duration = 0.16
         glide.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
         layer.add(glide,forKey:"shelf-letter-jump")
-    }
-    private func scrollToVisibleFolderItem(_ id: String) {
-        guard folderPresented, let i = items.firstIndex(where:{ $0.id == id }), let frame = pageLayout.frame(at:i) else { return }
-        let visible = scroll.contentView.bounds
-        if frame.minY < visible.minY { setListScroll(frame.minY) }
-        else if frame.maxY > visible.maxY { setListScroll(frame.maxY - visible.height) }
     }
     func verticalScrolled() {
         pointerLightCache = nil
@@ -895,6 +867,8 @@ final class ShelfTile: NSView {
         updateRootHeaderVisibility()
     }
     let rootBackdrop = ShelfRootBackdrop()
+    private let folderPlateHost = ShelfDragOverlay()
+    let folderPlate = CALayer()
     let folderForegroundClip: NSView = ShelfPassThroughView()
     private var categoryFolder = false
     let heading = ShelfFolderHeading()
@@ -971,7 +945,7 @@ final class ShelfTile: NSView {
     private var liveListScrolling = false
     private var nativeScrollHoldUntil: TimeInterval = 0
     var nativeListScrollActive: Bool {
-        verticalScroll && (liveListScrolling || ProcessInfo.processInfo.systemUptime < nativeScrollHoldUntil)
+        verticalList && (liveListScrolling || ProcessInfo.processInfo.systemUptime < nativeScrollHoldUntil)
     }
     var pointerLightBlocked: (() -> Bool)?
     func clearPointerLight() { pointerLightOverlay.clear(animated: true) }
@@ -1417,7 +1391,13 @@ final class ShelfTile: NSView {
             })
         }
         folderForegroundClip.wantsLayer = true
-        [material,rootBackdrop,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        folderPlateHost.wantsLayer = true
+        folderPlateHost.isHidden = true
+        folderPlate.cornerCurve = .continuous
+        folderPlate.cornerRadius = 28
+        folderPlate.borderWidth = 0.75
+        folderPlateHost.layer!.addSublayer(folderPlate)
+        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -1499,7 +1479,6 @@ final class ShelfTile: NSView {
         let homeCellWidth = max(1,rootContentFrame.width-48)/CGFloat(rootGridColumns)
         let homeCellHeight = rootContentFrame.height/CGFloat(rootGridRows)
         let homeIconSide = ShelfTileGeometry.gridArtworkFrame(NSSize(width:homeCellWidth,height:homeCellHeight),category:false).width
-        let folderHeaderHeight: CGFloat = 64
         let incomingDragSlot = folderPresented && draggingProjection &&
             dragLiftID.map({ id in !items.contains(where: { $0.id == id }) }) == true ? 1 : 0
         let folderItemCount = items.count + incomingDragSlot
@@ -1511,36 +1490,30 @@ final class ShelfTile: NSView {
         let folderColumns = min(maxFolderColumns,max(min(3,maxFolderColumns),folderItemCount))
         let folderWidth = CGFloat(folderColumns)*folderCellWidth+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
-        let folderRowHeight = homeCellHeight
-        let overflows = naturalRows > rootGridRows
-        let folderRows = overflows ? rootGridRows : naturalRows
-        let folderHeight = overflows
-            ? max(84+folderHeaderHeight,bounds.height-16)
-            : CGFloat(folderRows)*folderRowHeight+folderHeaderHeight
-        let folderY = overflows ? 8 : max(8,(bounds.height-folderHeight)/2)
-        folderFrame = NSRect(x:(bounds.width-folderWidth)/2,y:folderY,width:folderWidth,height:folderHeight)
+        let folderRows = min(4,naturalRows,max(1,Int((bounds.height-144)/homeCellHeight)))
+        let folderHeight = CGFloat(folderRows)*homeCellHeight+96
+        folderFrame = NSRect(x:(bounds.width-folderWidth)/2,y:(bounds.height-folderHeight)/2,width:folderWidth,height:folderHeight)
+        folderPlateHost.frame = bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        folderPlate.frame = folderFrame
+        CATransaction.commit()
         layoutRetainedRoot()
         let oldGrid = (columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
         let gridVerticalBleed = (!folderPresented && !verticalList) ? rootGridVerticalBleed : 0
         scroll.frame = folderPresented
-            ? NSRect(x: folderFrame.minX,y: folderFrame.minY+folderHeaderHeight,width: max(120,folderFrame.width),height: max(84,folderFrame.height-folderHeaderHeight))
+            ? NSRect(x: folderFrame.minX,y: folderFrame.minY+56,width: max(120,folderFrame.width),height: folderFrame.height-96)
             : (verticalList ? listContentFrame : rootScrollFrame)
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.geometry.verticalList = verticalList
-        pageLayout.geometry.verticalGrid = folderPresented
         scroll.hasVerticalScroller = false
-        scroll.verticalScrollElasticity = verticalScroll ? .automatic : .none
+        scroll.verticalScrollElasticity = verticalList ? .automatic : .none
         pageLayout.geometry.horizontalInset = folderPresented ? 16 : 24
         pageLayout.geometry.verticalInset = gridVerticalBleed
         pageLayout.geometry.width = scroll.bounds.width; pageLayout.geometry.height = scroll.bounds.height
         if folderPresented {
             pageLayout.geometry.columns = folderColumns
             pageLayout.geometry.rows = folderRows
-            pageLayout.geometry.verticalRowHeight = folderRowHeight
-            pageLayout.geometry.reservedSlots = incomingDragSlot
         } else {
-            pageLayout.geometry.verticalRowHeight = 0
-            pageLayout.geometry.reservedSlots = 0
             if browseMode == .categories && !searching {
                 let dimensions = categoryGridDimensions
                 if categoryAnchorsGrid?.columns != dimensions.columns || categoryAnchorsGrid?.rows != dimensions.rows {
@@ -1557,11 +1530,7 @@ final class ShelfTile: NSView {
             }
         }
         pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
-        if folderPresented {
-            let maxScrollY = max(0,content.bounds.height-scroll.contentView.bounds.height)
-            if scroll.contentView.bounds.minY > maxScrollY { setListScroll(maxScrollY) }
-            layoutHeading()
-        }
+        if folderPresented { layoutHeading() }
         empty.frame = NSRect(x: 24,y: activeContentFrame.minY+24,width: bounds.width-48,height: 40)
         layoutIndicators(); reapplyOffset(); scroll.updateListEdges(); listSelection.update(animated:false)
         if oldGrid.columns != pageLayout.geometry.columns || oldGrid.rows != pageLayout.geometry.rows { geometryChanged?() }
@@ -1656,6 +1625,8 @@ final class ShelfTile: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
+            folderPlate.backgroundColor = NSColor(white:resolved.dark ? 0.10 : 1,alpha:resolved.dark ? 0.36 : 0.42).cgColor
+            folderPlate.borderColor = NSColor(white:1,alpha:resolved.dark ? 0.25 : 0.62).cgColor
             if motionMaterialFallback { resolved.renderingMode = .normal }
             // Snapshot only foreground counterparts; never recreate the live backing.
             if !motionMaterialFallback {
@@ -1760,9 +1731,8 @@ final class ShelfTile: NSView {
         if retained { retainRootPage() }
         if scope == nil, self.scope != nil { restoreRootPage() }
         if scopeChanged && !retained && !restored { dragEnteredFolder = false }
-        let targetFolderPresented = scope != nil && !searching
         let sceneChanged = browseChange == .replace || self.searching != searching || pageLayout.geometry.verticalList != verticalList ||
-            pageLayout.geometry.verticalGrid != targetFolderPresented || (scopeChanged && !retained && !restored)
+            (scopeChanged && !retained && !restored)
         clearDrop()
         // Avoid committing a half-attached page or resetting an already
         // finished close. Interrupted transitions still need their cleanup.
@@ -1777,7 +1747,7 @@ final class ShelfTile: NSView {
         animatingCategoryDensity = changes.densityOnly
         defer { animatingCategoryDensity = false }
         let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList ||
-            pageLayout.geometry.verticalGrid != targetFolderPresented || anchors != pageLayout.geometry.anchors || changes.layout
+            anchors != pageLayout.geometry.anchors || changes.layout
         let densityPreviewSizesChanged = changes.densityOnly && changes.size
         if densityPreviewSizesChanged && !draggingProjection {
             previewDensityRevision += 1
@@ -1792,10 +1762,10 @@ final class ShelfTile: NSView {
         items = values; self.scope = scope; self.searching = searching; selected = selection
         updateRootBackdrop(openingFolder:opening)
         heading.isHidden = !folderPresented
+        folderPlateHost.isHidden = !folderPresented
         heading.configure(title:title,editable:browseMode == .custom)
         if !folderPresented && heading.editing { cancelRename() }
         pageLayout.geometry.verticalList = verticalList
-        pageLayout.geometry.verticalGrid = folderPresented
         pageLayout.geometry.listHeaders = items.indices.filter { items[$0].presentation == .letterHeader }
         if !folderPresented { updateRootPackingDimensions() }
         pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count; pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
@@ -1868,7 +1838,7 @@ final class ShelfTile: NSView {
         let focused = window?.firstResponder === content
         let layout = ShelfPageLayout()
         layout.geometry.width = pageLayout.geometry.width; layout.geometry.height = pageLayout.geometry.height; layout.geometry.horizontalInset = pageLayout.geometry.horizontalInset; layout.geometry.verticalInset = pageLayout.geometry.verticalInset
-        layout.geometry.columns = pageLayout.geometry.columns; layout.geometry.rows = pageLayout.geometry.rows; layout.geometry.verticalList = verticalList; layout.geometry.verticalGrid = folderPresented; layout.geometry.verticalRowHeight = pageLayout.geometry.verticalRowHeight; layout.geometry.reservedSlots = 0
+        layout.geometry.columns = pageLayout.geometry.columns; layout.geometry.rows = pageLayout.geometry.rows; layout.geometry.verticalList = verticalList
         layout.geometry.listHeaders = pageLayout.geometry.listHeaders
         layout.geometry.count = items.count; layout.geometry.footprints = items.map { $0.size.footprint }; layout.geometry.anchors = pageLayout.geometry.anchors
         let replacement = ShelfContentSurface(layout:layout)
@@ -2010,7 +1980,7 @@ final class ShelfTile: NSView {
     }
     func reapplyOffset() { applyOffset(offset) }
     private func applyOffset(_ value: Double) {
-        guard !verticalScroll else { return }
+        guard !verticalList else { return }
         let clamped = min(Double(max(0,pages-1)),max(0,value))
         let moved = abs(clamped-offset) > 0.0001
         if moved { pointerLightCache = nil }
@@ -2217,6 +2187,11 @@ final class ShelfTile: NSView {
         if !reduced { folderMorph?.prepare(in:self,closing:closing) }
         let motion = ShelfFolderMotion(closing:closing,reduced:reduced,previous:previous)
         folderMotion = motion
+        if let anchor = folderMorph?.anchor, !reduced {
+            motion.animatePlate(folderPlate,from:anchor,to:folderFrame)
+        } else {
+            motion.animate(folderPlate,"opacity") { $0.position }
+        }
         if !reduced { folderMorph?.animate(in:self,motion:motion) }
         else {
             folderMorph?.restoreSource()
@@ -2349,6 +2324,7 @@ final class ShelfTile: NSView {
                 browseTransition.cancel()
             }
         }
+        folderPlate.removeAllAnimations()
         folderMorph?.endMotion()
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -2381,7 +2357,7 @@ final class ShelfTile: NSView {
         if activeContentFrame.contains(local), !scroll.isHidden {
             let gridPoint = content.convert(local,from: self)
             let candidates: [Int]
-            if pageLayout.geometry.verticalScroll {
+            if pageLayout.geometry.verticalList {
                 candidates = pageLayout.indices(in:scroll.documentVisibleRect)
             } else {
                 let page = Int(floor(gridPoint.x/max(1,pageLayout.geometry.width)))
@@ -2418,14 +2394,14 @@ final class ShelfTile: NSView {
     override func scrollWheel(with event: NSEvent) { wheel(event) }
     @discardableResult func routeWheel(_ event:NSEvent) -> Bool {
         guard modalDimmer == nil, !contentMotionActive else { return true }
-        return wheelInput?(event) ?? !verticalScroll
+        return wheelInput?(event) ?? !verticalList
     }
-    func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalScroll { scroll.scrollNatively(event) } }
+    func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
     func key(_ event: NSEvent) -> Bool {
         cancelCategoryDensityMotion()
         if contentMotionActive && event.keyCode != 53 { return true }
-        let pagingKey = (!verticalScroll && (event.keyCode == 121 || event.keyCode == 116)) ||
-            (!folderPresented && event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))
+        let pagingKey = (!verticalList && (event.keyCode == 121 || event.keyCode == 116)) ||
+            (event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))
         if browseTransition.active && event.keyCode != 53 {
             if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
             if !browseTransition.previewing && pagingKey { cancelBrowseTransition() }
@@ -2440,36 +2416,7 @@ final class ShelfTile: NSView {
         }
         if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
         if event.keyCode == 36 || event.keyCode == 49 { activateFocused?(); return true }
-        if verticalScroll && (event.keyCode == 121 || event.keyCode == 116) {
-            if verticalList {
-                let targetY = listScrollY + (event.keyCode == 121 ? 1 : -1)*scroll.bounds.height
-                restoreListScroll(targetY)
-            } else {
-                let rowHeight = pageLayout.geometry.rowHeight
-                let inset = pageLayout.geometry.verticalInset
-                let visible = scroll.contentView.bounds
-                let targetY: CGFloat
-                if event.keyCode == 121 {
-                    let nextRow = max(Int(floor((visible.minY-inset)/rowHeight))+1,
-                                      Int(floor((visible.maxY+0.5-inset)/rowHeight)))
-                    targetY = inset+CGFloat(nextRow)*rowHeight
-                } else {
-                    let firstFullRow = Int(ceil((visible.minY-0.5-inset)/rowHeight))
-                    targetY = min(listScrollY-rowHeight,inset+CGFloat(firstFullRow)*rowHeight-visible.height)
-                }
-                setListScroll(targetY)
-                let after = scroll.contentView.bounds
-                let candidates = pageLayout.indices(in:after).filter {
-                    guard let frame = pageLayout.frame(at:$0) else { return false }
-                    return frame.minY >= after.minY-0.5 && frame.maxY <= after.maxY+0.5
-                }
-                let currentVisible = items.firstIndex(where:{ $0.id == selected }).map(candidates.contains) ?? false
-                if !currentVisible, let target = (event.keyCode == 121 ? candidates.first : candidates.last) {
-                    select(items[target].id)
-                }
-            }
-            return true
-        }
+        if verticalList && (event.keyCode == 121 || event.keyCode == 116) { restoreListScroll(listScrollY + (event.keyCode == 121 ? 1 : -1)*scroll.bounds.height); return true }
         if pagingKey {
             let step = (event.keyCode == 121 || event.keyCode == 124) ? 1 : -1
             stepPage?(step)
@@ -2485,7 +2432,7 @@ final class ShelfTile: NSView {
         }
         let current = items.firstIndex { $0.id == selected } ?? min(items.count-1,(pageLayout.geometry.indices(on: targetPage).first ?? 0))
         let index = event.keyCode == 115 ? 0 : event.keyCode == 119 ? items.count-1 : verticalList ? max(0,min(items.count-1,current+([124,125].contains(event.keyCode) ? 1 : -1))) : pageLayout.geometry.neighbor(of: current,key: event.keyCode)
-        select(items[index].id); if verticalList { scrollToListItem(items[index].id) } else if folderPresented { scrollToVisibleFolderItem(items[index].id) } else { navigate?(pageLayout.geometry.page(for: index)) }; return true
+        select(items[index].id); if verticalList { scrollToListItem(items[index].id) } else { navigate?(pageLayout.geometry.page(for: index)) }; return true
     }
     private func showSettings() { if editingApps { setEditingApps(false) } else { openSettings?() } }
     func focusSearch(explicit: Bool = true) {
@@ -2503,10 +2450,10 @@ final class ShelfTile: NSView {
         let text = heading.editing ? heading.draft : heading.title
         let measured = (text as NSString).size(withAttributes:[.font:ShelfFolderHeading.font]).width
         let grid = pageLayout.geometry
-        let cell = CGSize(width:grid.gridWidth/CGFloat(grid.columns),height:grid.rowHeight)
+        let cell = CGSize(width:grid.gridWidth/CGFloat(grid.columns),height:grid.gridHeight/CGFloat(grid.rows))
         let leading = grid.horizontalInset+ShelfIconGeometry.body(in:ShelfTileGeometry.gridArtworkFrame(cell,category:false)).minX
         let x = folderFrame.minX+leading-14
-        let maxWidth = max(40,bounds.width-x-40)
+        let maxWidth = max(40,folderFrame.maxX-x-16)
         let width = heading.editing
             ? min(maxWidth,min(480,max(180,ceil(measured)+28)))
             : min(maxWidth,ceil(measured)+28)
@@ -2535,7 +2482,6 @@ final class ShelfTile: NSView {
         contextMenuPresenter.popUp(menu,with:event,for:self)
     }
     private var dragEnteredFolder = false
-    private var lastFolderEdgeScroll = 0.0
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard validDrag(sender) else { return [] }
         let point = convert(sender.draggingLocation,from: nil)
@@ -2676,27 +2622,15 @@ final class ShelfTile: NSView {
     /// Same resolver for native motion, hover ticks and the final mouse release.
     @discardableResult func updateDrop(source: String, point: NSPoint, time: Double, allowEdgeScroll: Bool = true) -> NSDragOperation {
         dropProposal = nil
-        var resolvedPoint = point
         let local = scroll.convert(point,from:content)
         let inside = activeContentFrame.contains(convert(point,from:content))
-        if folderPresented && inside {
-            dragEnteredFolder = true
-            if allowEdgeScroll, time-lastFolderEdgeScroll >= 0.05 {
-                let previousY = listScrollY
-                if local.y < 28 { setListScroll(previousY-18) }
-                else if local.y > scroll.bounds.height-28 { setListScroll(previousY+18) }
-                let deltaY = listScrollY-previousY
-                if abs(deltaY) > 0.001 {
-                    lastFolderEdgeScroll = time
-                    resolvedPoint.y += deltaY
-                }
-            }
-        } else if allowEdgeScroll {
+        if folderPresented && inside { dragEnteredFolder = true }
+        if allowEdgeScroll {
             let direction = inside ? (local.x < 24 ? -1 : local.x > scroll.bounds.width-24 ? 1 : 0) : 0
             if let step = dragEdge.update(direction:direction,time:time) { navigate?(targetPage+step) }
         }
         guard inside, abs(offset-Double(targetPage)) <= 0.01, !contentMotionActive else { resetDropFeedback(); return [] }
-        let point = dragVisualCenter(source:source,pointer:resolvedPoint)
+        let point = dragVisualCenter(source:source,pointer:point)
         let sourceIsFolder = dragSourceIsFolder?(source) == true
         let pageItems = pageLayout.geometry.indices(on:targetPage)
         if acceptedInsertion == nil, let original = pageItems.first(where: { items[$0].id == source }),
@@ -2828,19 +2762,12 @@ final class ShelfTile: NSView {
         if let old { order.remove(at:old) }
         let destination = max(0,min(order.count,index-((old ?? Int.max) < index ? 1 : 0)))
         order.insert(source,at:destination)
-        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.rowHeight)
+        let cell = NSSize(width:pageLayout.geometry.gridWidth/CGFloat(pageLayout.geometry.columns),height:pageLayout.geometry.gridHeight/CGFloat(pageLayout.geometry.rows))
         var offsets: [String:NSPoint] = [:]
         for (i,id) in items.map(\.id).enumerated() where id != source {
             guard let new = order.firstIndex(of:id), let attr = pageLayout.frame(at:i) else { continue }
-            let x: CGFloat
-            let y: CGFloat
-            if pageLayout.geometry.verticalGrid {
-                x = pageLayout.geometry.horizontalInset+CGFloat(new%pageLayout.geometry.columns)*cell.width
-                y = pageLayout.geometry.verticalInset+CGFloat(new/pageLayout.geometry.columns)*cell.height
-            } else {
-                x = CGFloat(new/capacity)*pageLayout.geometry.width+pageLayout.geometry.horizontalInset+CGFloat(new%pageLayout.geometry.columns)*cell.width
-                y = pageLayout.geometry.verticalInset+CGFloat(new%capacity/pageLayout.geometry.columns)*cell.height
-            }
+            let x = CGFloat(new/capacity)*pageLayout.geometry.width+pageLayout.geometry.horizontalInset+CGFloat(new%pageLayout.geometry.columns)*cell.width
+            let y = pageLayout.geometry.verticalInset+CGFloat(new%capacity/pageLayout.geometry.columns)*cell.height
             offsets[id] = NSPoint(x:x-attr.minX,y:y-attr.minY)
         }
         applyReflow(offsets)
@@ -3085,7 +3012,6 @@ final class ShelfTile: NSView {
         }
     }
     func clearDrop() {
-        lastFolderEdgeScroll = 0
         dropTimer?.invalidate(); dropTimer = nil; latestDrag = nil; dragEdge = ShelfDragEdge()
         resetDropFeedback()
     }

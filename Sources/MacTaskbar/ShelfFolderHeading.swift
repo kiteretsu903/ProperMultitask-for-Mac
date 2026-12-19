@@ -53,7 +53,7 @@ import SwiftUI
                     .accessibilityIdentifier("shelf-folder-title")
             }
         }
-        .font(.system(size:28,weight:.bold)).foregroundStyle(.primary)
+        .font(.system(size:20,weight:.semibold)).foregroundStyle(.primary)
         .padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
     }
 }
@@ -65,7 +65,7 @@ import SwiftUI
 /// One product heading, including its edit state. The framework supplies the
 /// text editor; public ownership and a session identify its input lifetime.
 @MainActor final class ShelfFolderHeading: NSView {
-    static let font = NSFont.systemFont(ofSize:28,weight:.bold)
+    static let font = NSFont.systemFont(ofSize:20,weight:.semibold)
     private let state = ShelfFolderHeadingState()
     private let host: ShelfFolderHeadingHost
     var renameRequested: (() -> Void)?

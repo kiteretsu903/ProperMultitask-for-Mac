@@ -259,7 +259,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var wheelInput = ShelfWheelInput()
     private var dragID: String?
     private var dragCommitted = false
-    private var dragOrigin: (String?,Int,String?,CGFloat?)?
+    private var dragOrigin: (String?,Int,String?)?
     private var renameID: String?
     private var contentProjectionRevision: UInt64 = 0
     private(set) var contentProjection = ShelfContentProjection()
@@ -2182,7 +2182,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         canvas.cancelOuterBounce()
         let direction = step > 0 ? 1 : -1
-        if !canvas.verticalScroll {
+        if !canvas.verticalList {
             let next = intent.target + step
             if next >= 0 && next < canvas.pages { navigate(next); return }
             if (direction > 0 && intent.target < canvas.pages - 1) || (direction < 0 && intent.target > 0) {
@@ -2208,7 +2208,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func navigate(_ page: Int) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
-        guard intent.wantsVisible, let canvas, !canvas.verticalScroll else { return }
+        guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
         canvas.cancelOuterBounce()
         canvas.cancelCategoryDensityMotion()
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
@@ -2274,7 +2274,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             browseGestureOwner = nil; pendingListEvents.removeAll()
             return true
         }
-        if canvas.folderPresented { return false }
         let list = canvas.verticalList
         let now = ProcessInfo.processInfo.systemUptime
         if !event.hasPreciseScrollingDeltas || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
@@ -2576,7 +2575,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.suspendPointerLight()
         canvas?.draggingProjection = true
         let nonce = UUID(); intent.drag = nonce; intent.armed = nil
-        dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus,intent.folder != nil ? canvas?.listScrollY : nil)
+        dragID = id; dragCommitted = false; dragOrigin = (intent.folder,intent.page,intent.focus)
         recordEvent("dragStarted",details:["id":id,"mode":browsePreferences.mode.rawValue]); return nonce
     }
     @discardableResult func reorderCategories(_ inputPositions: [String:ShelfGrid.Position], columns:Int, rows:Int) -> Bool {
@@ -2629,15 +2628,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if dragCommitted { intent.focus = dragID }
         canvas?.draggingProjection = false
         canvas?.clearDrop(); intent.cancelPointer(); dragID = nil; dragCommitted = false
-        let restoredScroll = shouldRestore && dragOrigin?.0 != nil ? dragOrigin?.3 : nil
         if shouldRestore, let origin = dragOrigin { intent.folder = origin.0; intent.page = origin.1; intent.target = origin.1; intent.offset = Double(origin.1); intent.focus = origin.2 }
         dragOrigin = nil
         flushDeferredPresentation()
         if occupied { project() }
-        if let restoredScroll {
-            canvas?.restoreFolderScroll(restoredScroll)
-            if let canvas { canvas.window?.makeFirstResponder(canvas.content) }
-        }
+        if shouldRestore, intent.folder != nil, let canvas { canvas.window?.makeFirstResponder(canvas.content) }
     }
     private func drop(_ id: String, scope: String?, index: Int, target: String?, positions: [String:ShelfGrid.Position]? = nil) -> Bool {
         guard intent.drag != nil, dragID == id, !dragCommitted else { return false }

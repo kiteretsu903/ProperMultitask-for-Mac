@@ -75,6 +75,20 @@ import AppKit
         layer.add(animation,forKey:"shelf-folder-"+key)
     }
 
+    func animatePlate(_ layer:CALayer,from source:CGRect,to target:CGRect) {
+        animate(layer,"position") {
+            NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,
+                                  y:source.midY+(target.midY-source.midY)*$0.position))
+        }
+        animate(layer,"bounds") {
+            NSValue(rect:CGRect(x:0,y:0,width:source.width+(target.width-source.width)*$0.size,
+                                height:source.height+(target.height-source.height)*$0.size))
+        }
+        let radius = min(source.width,source.height)*0.22
+        animate(layer,"cornerRadius") { radius+(layer.cornerRadius-radius)*$0.size }
+        animate(layer,"opacity") { ShelfFolderMorph.fade($0.size,from:0,to:0.24) }
+    }
+
     func scale(_ layer:CALayer,_ value:(Pose)->CGFloat) {
         animate(layer,"transform") { pose in
             let s = value(pose)
@@ -160,17 +174,7 @@ import AppKit
         let start = cluster.isNull ? art : cluster
         origin = CGPoint(x:start.midX+offset.x,y:start.midY+offset.y)
         let layout = canvas.pageLayout.geometry
-        let indices: [Int]
-        if layout.verticalGrid {
-            let visible = canvas.scroll.documentVisibleRect
-            let shown = (0..<layout.count).filter {
-                guard let frame = layout.frame(at:$0) else { return false }
-                return visible.isEmpty ? $0 < layout.capacity : (frame.minY >= visible.minY-0.5 && frame.maxY <= visible.maxY+0.5)
-            }
-            indices = shown.isEmpty ? Array(0..<min(layout.count,layout.capacity)) : shown
-        } else {
-            indices = layout.indices(on:Int(canvas.offset.rounded()))
-        }
+        let indices = layout.indices(on:Int(canvas.offset.rounded()))
         let columns = min(layout.columns,indices.count)
         var destinations = Array(indices.indices)
         if item.size != .small, item.directPreviewCount < item.previewIDs.count, columns >= 2 {

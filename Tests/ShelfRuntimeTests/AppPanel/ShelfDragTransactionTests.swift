@@ -100,7 +100,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         try await reopened.stop()
     }
 
-    @MainActor func testCancelledDragOutRestoresOverflowingFolderScroll() async throws {
+    @MainActor func testCancelledDragOutRestoresFolderPage() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
@@ -122,12 +122,17 @@ final class ShelfDragTransactionTests: XCTestCase {
         let canvas = try XCTUnwrap(portal.canvas)
         canvas.activate?(folderID); try await waitForFolder(canvas)
         XCTAssertEqual(canvas.scope,folderID)
-        let maxScroll = max(0,canvas.content.bounds.height-canvas.scroll.contentView.bounds.height)
-        XCTAssertGreaterThan(maxScroll,0)
-        canvas.scroll.contentView.scroll(to:NSPoint(x:0,y:maxScroll))
-        canvas.scroll.reflectScrolledClipView(canvas.scroll.contentView)
-        let scrolledY = canvas.listScrollY
-        XCTAssertGreaterThan(scrolledY,0)
+        let plate = canvas.folderPlate.frame
+        XCTAssertGreaterThan(canvas.pages,1)
+        canvas.navigate?(canvas.pages-1)
+        let deadline = CACurrentMediaTime()+2
+        while canvas.pageLayout.preparedPageRange != nil, CACurrentMediaTime() < deadline {
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        XCTAssertEqual(canvas.offset,Double(canvas.pages-1))
+        let scrolledX = canvas.scroll.contentView.bounds.minX
+        XCTAssertGreaterThan(scrolledX,0)
+        XCTAssertEqual(canvas.folderPlate.frame,plate)
         let draggedID = try XCTUnwrap(ids.last)
         let nonce = try XCTUnwrap(canvas.beginDrag?(draggedID))
         let native = canvas.nativeDragSource(id:draggedID,nonce:nonce)
@@ -138,7 +143,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         XCTAssertNil(canvas.scope)
         native.finished()
         XCTAssertEqual(canvas.scope,folderID)
-        XCTAssertEqual(canvas.listScrollY,scrolledY,accuracy:0.5)
+        XCTAssertEqual(canvas.scroll.contentView.bounds.minX,scrolledX,accuracy:0.5)
         XCTAssertNotNil(canvas.content.tile(at:ids.count-1))
         XCTAssertTrue(canvas.window?.firstResponder === canvas.content)
         try await portal.stop()
