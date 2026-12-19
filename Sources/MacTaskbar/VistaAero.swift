@@ -3,12 +3,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum VistaEdition: String, CaseIterable {
-    case origin, modern
+    case modern, origin
 
     var title: String {
         switch self {
-        case .origin: return "Vista Aero Origin"
         case .modern: return "Vista Aero Modern"
+        case .origin: return "Vista Aero Origin"
         }
     }
 }

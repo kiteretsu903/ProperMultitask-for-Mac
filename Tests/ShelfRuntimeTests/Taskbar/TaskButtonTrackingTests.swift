@@ -164,7 +164,8 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(panel.buttons.compactMap(\.pinnedBundleID),pins)
         if #available(macOS 26, *) {
             XCTAssertTrue(try XCTUnwrap(panel.shelfButton.controlPresentation).isOrb)
-            XCTAssertEqual(panel.shelfButton.style.vistaEdition, .origin)
+            XCTAssertEqual(panel.shelfButton.style.vistaEdition, .modern)
+            XCTAssertEqual(VistaEdition.allCases.first, panel.shelfButton.style.vistaEdition)
             let launcher = controller.screenRect(panel.shelfButton)
             let tip = NSPoint(x:launcher.midX,y:launcher.maxY-1)
             XCTAssertFalse(panel.passesThrough(at:tip))
@@ -173,10 +174,10 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertTrue(panel.passesThrough(at:halo))
             XCTAssertTrue(panel.passesThrough(at:NSPoint(x:launcher.minX+1,y:tip.y)))
             XCTAssertTrue(panel.passesThrough(at:NSPoint(x:panel.frame.midX,y:tip.y)))
-            controller.settings.chooseVistaEdition(.modern)
+            controller.settings.chooseVistaEdition(.origin)
             controller.renderPanel(panel, on: display, space: 1, preparing: true)
-            XCTAssertEqual(try XCTUnwrap(panel.shelfButton.controlPresentation).style.vistaEdition, .modern)
-            XCTAssertEqual(try XCTUnwrap(panel.buttons.first?.controlPresentation).style.vistaEdition, .modern)
+            XCTAssertEqual(try XCTUnwrap(panel.shelfButton.controlPresentation).style.vistaEdition, .origin)
+            XCTAssertEqual(try XCTUnwrap(panel.buttons.first?.controlPresentation).style.vistaEdition, .origin)
             XCTAssertEqual(controller.screenRect(panel.shelfButton), launcher)
         } else {
             XCTAssertEqual(panel.shelfButton.style, standard)
@@ -231,7 +232,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             bounds.fill()
             return true
         }
-        settings.chooseVistaEdition(.modern)
+        settings.chooseVistaEdition(.origin)
         XCTAssertTrue(settings.importVistaImage(source))
         let restored = Settings(suite:suite)
         guard #available(macOS 26, *) else {
@@ -240,9 +241,9 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertEqual(restored.barAlignment, restored.alignment)
             return
         }
-        XCTAssertEqual(restored.barStyle.vistaEdition,.modern)
-        restored.chooseVistaEdition(.origin)
         XCTAssertEqual(restored.barStyle.vistaEdition,.origin)
+        restored.chooseVistaEdition(.modern)
+        XCTAssertEqual(restored.barStyle.vistaEdition,.modern)
         XCTAssertEqual(restored.barStyle.vistaMark,.custom)
         XCTAssertNotNil(restored.barStyle.vistaImage)
         restored.removeVistaImage()

@@ -716,9 +716,6 @@ struct ShelfCategoryManagerData {
     private var taskbar: some View {
         Group {
             Section {
-                if SurfaceRenderingMode.supportsLiquidGlass {
-                    toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
-                }
                 if settings.vistaAero {
                     Picker("Style", selection: model.binding(\Settings.vistaEdition)) {
                         ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -754,6 +751,10 @@ struct ShelfCategoryManagerData {
                 }
                 .accessibilityIdentifier("taskbar-alignment")
                 .disabled(settings.vistaAero)
+
+                if SurfaceRenderingMode.supportsLiquidGlass {
+                    toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
+                }
             } header: {
                 sectionTitle("Appearance")
             }

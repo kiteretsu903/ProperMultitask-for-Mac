@@ -102,7 +102,7 @@ final class Settings {
         set { defaults.set(newValue,forKey:"vistaAero"); changed?() }
     }
     var vistaEdition: VistaEdition {
-        get { defaults.string(forKey:"vistaEdition").flatMap(VistaEdition.init(rawValue:)) ?? .origin }
+        get { defaults.string(forKey:"vistaEdition").flatMap(VistaEdition.init(rawValue:)) ?? .modern }
         set { defaults.set(newValue.rawValue,forKey:"vistaEdition"); changed?() }
     }
     func chooseVistaEdition(_ edition: VistaEdition) {

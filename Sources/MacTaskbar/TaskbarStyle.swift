@@ -40,7 +40,7 @@ struct TaskbarStyle: Equatable {
     var renderingMode: SurfaceRenderingMode = .normal
     var followsSystemAppearance = true
     var pointerLight = true
-    var vistaEdition: VistaEdition = .origin
+    var vistaEdition: VistaEdition = .modern
     var vistaMark: VistaMark?
     var vistaImage: NSImage?
     var isVista: Bool { vistaMark != nil }
