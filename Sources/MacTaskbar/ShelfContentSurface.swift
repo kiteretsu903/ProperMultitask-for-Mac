@@ -336,25 +336,101 @@ private struct ShelfScenePath: Shape {
     let outline: Path
     func path(in rect:CGRect) -> Path { outline }
 }
+/// The tile owns the plate. Its SwiftUI slot stays in the retained grid while
+/// the same layer travels behind the retreating page and back.
+@MainActor final class ShelfFolderGlass {
+    let layer = CALayer()
+    private weak var slot: CALayer?
+    private var thumbnail = CGRect.zero
+    private var expanded = false
+    private var fadingThumbnail: CALayer?
+    private(set) var pad: CGFloat = 0
+
+    func configure(contour:ConcentricCapsule, size:CGSize, dark:Bool, opaque:Bool, scale:CGFloat, appearance:NSAppearance) {
+        guard let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:size,dark:dark,opaque:opaque,
+                                                          scale:scale,appearance:appearance) else { return }
+        pad = slice.platePad
+        layer.contents = slice.plate
+        layer.contentsScale = scale
+        layer.contentsCenter = slice.plateCenter
+        layer.contentsFormat = .RGBA8Uint
+        if #available(macOS 26.0,*) { layer.preferredDynamicRange = .standard }
+    }
+
+    func mount(in slot:CALayer, frame:CGRect) {
+        self.slot = slot
+        thumbnail = frame
+        if !expanded { restore() }
+        else if let fadingThumbnail { placeThumbnail(fadingThumbnail) }
+    }
+
+    func expand(in host:CALayer, frame:CGRect) {
+        expanded = true
+        if layer.superlayer !== host { host.addSublayer(layer) }
+        layer.frame = frame.insetBy(dx:-pad,dy:-pad)
+    }
+
+    // Reduce Motion crossfades two stationary scenes. Share the cached image
+    // for that overlap only, leaving the moving plate as the sole owner otherwise.
+    func keepThumbnailDuringFade() {
+        let copy = CALayer()
+        copy.contents = layer.contents
+        copy.contentsCenter = layer.contentsCenter
+        copy.contentsScale = layer.contentsScale
+        fadingThumbnail = copy
+        placeThumbnail(copy)
+    }
+
+    func endFade() {
+        fadingThumbnail?.removeFromSuperlayer()
+        fadingThumbnail = nil
+    }
+
+    func restore() {
+        endFade()
+        expanded = false
+        placeThumbnail(layer)
+    }
+
+    private func placeThumbnail(_ layer:CALayer) {
+        guard let slot else { layer.removeFromSuperlayer(); return }
+        if layer.superlayer !== slot { slot.addSublayer(layer) }
+        layer.frame = thumbnail.insetBy(dx:-pad,dy:-pad)
+    }
+}
+
+private struct ShelfFolderPlateSlot: NSViewRepresentable {
+    let glass: ShelfFolderGlass
+    let art: CGRect
+    let contour: ConcentricCapsule
+    @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    func makeNSView(context:Context) -> ShelfDragOverlay {
+        let view = ShelfDragOverlay()
+        view.wantsLayer = true
+        view.clipsToBounds = false
+        return view
+    }
+    func updateNSView(_ view:ShelfDragOverlay,context:Context) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        glass.configure(contour:contour,size:art.size,dark:scheme == .dark,opaque:opaque,scale:scale,appearance:view.effectiveAppearance)
+        glass.mount(in:view.layer!,frame:art)
+        CATransaction.commit()
+    }
+}
+
 @MainActor private struct ShelfSceneMotionTile: View {
     @ObservedObject var state: ShelfTileFaceState
     @ObservedObject var motion: ShelfTileMotionState
     let time: Double
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         if !motion.concealed(at:time), let face = state.face, face.glass, face.plateVisible {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
-            let shape = ShelfTileOutline(frame:art,contour:geometry.folderContour)
             ShelfEditingArtwork(pose:motion.pose(at:time),
                 anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
-                content:ShelfGlassMotionSurface.folder(
-                    shape:shape,
-                    shapeBounds:art,
-                    containerSize:face.size,
-                    dark:scheme == .dark,
-                    opaque:opaque
-                ).frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
+                content:ShelfFolderPlateSlot(glass:state.folderGlass,art:art,contour:geometry.folderContour)
+                    .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                 .offset(motion.offset(at:time)).opacity(motion.opacity(at:time))

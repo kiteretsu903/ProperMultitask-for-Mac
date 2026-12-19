@@ -84,6 +84,7 @@ import AppKit
             NSValue(rect:CGRect(x:0,y:0,width:source.width+(target.width-source.width)*$0.size,
                                 height:source.height+(target.height-source.height)*$0.size))
         }
+        guard layer.contents == nil else { return }
         let radius = min(source.width,source.height)*0.22
         animate(layer,"cornerRadius") { radius+(layer.cornerRadius-radius)*$0.size }
         animate(layer,"opacity") { ShelfFolderMorph.fade($0.size,from:0,to:0.24) }
@@ -123,7 +124,7 @@ import AppKit
         let carrier, icon: CALayer
         let preview: CALayer?
     }
-    private let sourceTile: ShelfTile
+    let sourceTile: ShelfTile
     private var flights: [Flight] = []
     private var targets: [ShelfTile] = []
     let anchor: NSRect

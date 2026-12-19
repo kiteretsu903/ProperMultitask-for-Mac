@@ -225,6 +225,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
     @Published var value = Value()
 }
 @MainActor final class ShelfTileFaceState: ObservableObject {
+    lazy var folderGlass = ShelfFolderGlass()
     @Published var face: ShelfTileFace?
     var faceChanged: (() -> Void)?
     private var sourceOutline: (rect:CGRect,reference:ConcentricCapsule,path:CGPath)?

@@ -21,12 +21,26 @@ import TaskbarCore
         func root() { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
         root()
         let tile = try XCTUnwrap(canvas.content.tile(at:0))
+        window.layoutIfNeeded()
+        canvas.displayIfNeeded()
+        let plate = tile.visual.state.folderGlass.layer
+        let slot = try XCTUnwrap(plate.superlayer)
+        XCTAssertNotNil(plate.contents)
         func open() throws {
             _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
             canvas.animateScopeChange()
         }
         try open()
+        XCTAssertTrue(canvas.folderPlate === plate)
+        XCTAssertFalse(plate.superlayer === slot)
+        func checkStacking() throws {
+            let glassIndex = try XCTUnwrap(canvas.subviews.firstIndex { $0.layer === plate.superlayer })
+            let gridIndex = try XCTUnwrap(canvas.subviews.firstIndex(of:canvas.rootBackdrop))
+            XCTAssertLessThan(glassIndex,gridIndex)
+            XCTAssertEqual(slot.sublayers?.contains { $0.contents != nil } == true,ShelfInteractionMotion.reduced)
+        }
+        try checkStacking()
         let morph = try XCTUnwrap(canvas.folderMorph)
         let fixed = canvas.scroll.frame
         if !ShelfInteractionMotion.reduced {
@@ -61,6 +75,8 @@ import TaskbarCore
         XCTAssertTrue(canvas.key(escape))
         canvas.escape = nil
         XCTAssertTrue(canvas.closingFolder)
+        try checkStacking()
+        XCTAssertTrue(canvas.folderPlate === plate)
         XCTAssertEqual(canvas.scroll.frame,fixed)
         if !ShelfInteractionMotion.reduced {
             let layer = try XCTUnwrap(morph.overlay.layer?.sublayers?.first)
@@ -71,6 +87,7 @@ import TaskbarCore
             XCTAssertLessThan(try XCTUnwrap(sizes.last),sizes[0])
         }
         canvas.finishClosingFolder()
+        XCTAssertTrue(plate.superlayer === slot)
         XCTAssertFalse(tile.inFolderFlight)
         XCTAssertFalse(canvas.rootBackdrop.isHidden)
         try open()
