@@ -599,7 +599,7 @@ private struct ShelfScenePath: Shape {
     // each turn so an interrupted swipe cannot install stale tiles.
     func warmPageBatch(direction:Int,tracking:Bool,count:Int) -> Bool {
         guard !frozen, presentationActive, let canvas, canvas.content === self,
-              window?.isVisible == true, !canvas.verticalList else { return false }
+              window?.isVisible == true, !canvas.verticalScroll else { return false }
         // Keep the warm request queued until the visible folder page is mounted.
         if folderPagesPending { return true }
         let geometry = pageLayout.geometry
@@ -669,7 +669,7 @@ private struct ShelfScenePath: Shape {
         if foregroundPlane.frame != bounds { foregroundPlane.frame = bounds }
         let viewport = enclosingScrollView?.documentVisibleRect ?? bounds
         var indices = Set(pageLayout.indices(in:viewport))
-        if !geometry.verticalList && geometry.width > 0 {
+        if !geometry.verticalScroll && geometry.width > 0 {
             let center = Int((viewport.minX/geometry.width).rounded())
             // Keep complete and partially warmed pages across handoffs. The
             // animation range pins its path independently of this window.
@@ -724,7 +724,7 @@ private struct ShelfScenePath: Shape {
     }
     private func renderPages(in canvas:ShelfCanvas,changed:Set<Int>?) {
         let geometry = pageLayout.geometry
-        let groups = Dictionary(grouping:lastIndices.filter { values.indices.contains($0) }) { geometry.verticalList ? 0 : geometry.page(for:$0) }
+        let groups = Dictionary(grouping:lastIndices.filter { values.indices.contains($0) }) { geometry.verticalScroll ? 0 : geometry.page(for:$0) }
         for page in Array(pages.keys) where groups[page] == nil {
             let removed = pages.removeValue(forKey:page)!
             removed.optical.removeFromSuperview()
@@ -749,8 +749,8 @@ private struct ShelfScenePath: Shape {
                 addSubview(badges,positioned:.above,relativeTo:nil)
                 page = Page(state:state,optical:optical,foreground:foreground,badges:badges); pages[index] = page
             }
-            let size = CGSize(width:geometry.width,height:geometry.verticalList ? geometry.contentSize.height : geometry.height)
-            let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
+            let size = CGSize(width:geometry.width,height:geometry.verticalScroll ? geometry.contentSize.height : geometry.height)
+            let frame = CGRect(x:geometry.verticalScroll ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
             if page.optical.frame != frame { page.optical.frame = frame }
             if page.badges.frame != frame { page.badges.frame = frame }
             if page.foreground.frame != frame { page.foreground.frame = frame }
@@ -958,7 +958,7 @@ private struct ShelfScenePath: Shape {
     override func keyDown(with event:NSEvent) { if canvas?.key(event) != true { super.keyDown(with:event) } }
     override func scrollWheel(with event:NSEvent) {
         canvas?.suspendPointerLight()
-        if canvas?.verticalList == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) }
+        if canvas?.verticalScroll == true { enclosingScrollView?.scrollWheel(with:event) } else { canvas?.wheel(event) }
     }
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         guard !isHidden, !isAccessibilityHidden(), let window else { return nil }

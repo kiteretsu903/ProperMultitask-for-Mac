@@ -94,7 +94,7 @@ import TaskbarCore
             XCTAssertFalse(canvas.bodyInputBlocked)
             XCTAssertNil(canvas.folderMorph?.overlay.superview)
             XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
-            canvas.setOffset(Double(canvas.pages-1))
+            canvas.project([apps[0]],scope:folder.id,title:folder.name,searching:false,selection:nil)
             canvas.animateFolderClose(badgeText:nil,completion:root)
             if !ShelfInteractionMotion.reduced {
                 XCTAssertEqual(tile.visual.motion.value.flyingPreviews?.count,1,"Unpaired miniatures must return with the root grid")

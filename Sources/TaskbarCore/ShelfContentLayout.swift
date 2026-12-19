@@ -4,6 +4,8 @@ import Foundation
 /// view ranges and collection-view attributes belong to the rendering adapter.
 @MainActor public final class ShelfContentLayout {
     public var verticalList = false
+    public var verticalGrid = false
+    public var verticalScroll: Bool { verticalList || verticalGrid }
     public var width: CGFloat = 712 { didSet { if oldValue != width { listFrames = nil } } }
     public var height: CGFloat = 404
     public var horizontalInset: CGFloat = 0
@@ -13,6 +15,7 @@ import Foundation
     public var columns = 7 { didSet { precondition(columns >= 1); if oldValue != columns { packing = nil } } }
     public var rows = 4 { didSet { precondition(rows >= 1); if oldValue != rows { packing = nil } } }
     public var count = 0 { didSet { if oldValue != count { packing = nil; listFrames = nil } } }
+    public var reservedSlots = 0
     public var footprints: [ShelfGrid.Footprint] = [] { didSet { if oldValue != footprints { packing = nil } } }
     public var listHeaders: [Int] = [] { didSet { if oldValue != listHeaders { listFrames = nil } } }
     public var listColumns: Int { width >= 900 ? 2 : 1 }
@@ -53,29 +56,44 @@ import Foundation
         packing = value; return value
     }
     public func slot(for index: Int) -> Int {
+        if verticalGrid { return index }
         precondition(grid.placements.indices.contains(index))
         let p = grid.placements[index]; return p.page*capacity+p.row*columns+p.column
     }
     public func page(for index: Int) -> Int {
-        if verticalList { return 0 }
+        if verticalScroll { return 0 }
         precondition(grid.placements.indices.contains(index))
         return grid.placements[index].page
     }
-    public func indices(on page: Int) -> [Int] { verticalList ? (page == 0 ? Array(0..<count) : []) : grid.indices(on:page) }
+    public func indices(on page: Int) -> [Int] { verticalScroll ? (page == 0 ? Array(0..<count) : []) : grid.indices(on:page) }
     public func closestItem(on page: Int, to index: Int) -> Int? {
         let slot = slot(for:index)%capacity
         return indices(on:page).min { abs(self.slot(for:$0)%capacity-slot) < abs(self.slot(for:$1)%capacity-slot) }
     }
     public var capacity: Int { columns*rows }
-    public var pageCount: Int { verticalList ? 1 : grid.pageCount }
+    public var pageCount: Int { verticalScroll ? 1 : grid.pageCount }
     public var contentSize: CGSize {
         if verticalList { _ = prepareList(); return CGSize(width:width,height:max(height,listContentHeight)) }
+        if verticalGrid {
+            let rowHeight = gridHeight/CGFloat(rows)
+            let occupied = count+max(0,reservedSlots)
+            let totalRows = occupied == 0 ? rows : max(rows,(occupied+columns-1)/columns)
+            return CGSize(width:width,height:max(height,verticalInset*2+CGFloat(totalRows)*rowHeight))
+        }
         return CGSize(width:width*CGFloat(pageCount),height:height)
     }
     public func frame(at index: Int) -> CGRect? {
         if verticalList {
             guard (0..<count).contains(index) else { return nil }
             return prepareList()[index]
+        }
+        if verticalGrid {
+            guard (0..<count).contains(index) else { return nil }
+            let cellWidth = gridWidth/CGFloat(columns)
+            let cellHeight = gridHeight/CGFloat(rows)
+            return CGRect(x:horizontalInset+CGFloat(index%columns)*cellWidth,
+                          y:verticalInset+CGFloat(index/columns)*cellHeight,
+                          width:cellWidth,height:cellHeight)
         }
         guard grid.placements.indices.contains(index) else { return nil }
         let p = grid.placements[index]
@@ -106,5 +124,19 @@ import Foundation
         var end = low
         while end < frames.count && frames[end].minY <= upper { end += 1 }
         return Array(low..<end)
+    }
+    public func verticalGridIndices(in visible: CGRect) -> [Int] {
+        guard count > 0, width > 0, !visible.isNull, !visible.isEmpty,
+              visible.minY.isFinite, visible.maxY.isFinite else { return [] }
+        let cellHeight = max(1,gridHeight/CGFloat(rows))
+        let totalRows = (count+columns-1)/columns
+        let maxRow = CGFloat(totalRows-1)
+        let rawFirst = floor((visible.minY-verticalInset-cellHeight)/cellHeight)
+        let rawLast = floor((visible.maxY-verticalInset+cellHeight)/cellHeight)
+        guard rawFirst <= maxRow, rawLast >= 0 else { return [] }
+        let firstRow = Int(min(maxRow,max(0,rawFirst)))
+        let lastRow = Int(min(maxRow,max(0,rawLast)))
+        guard firstRow <= lastRow else { return [] }
+        return Array((firstRow*columns)...min(count-1,(lastRow+1)*columns-1))
     }
 }

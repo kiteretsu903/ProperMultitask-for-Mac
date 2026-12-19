@@ -2182,7 +2182,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         canvas.cancelOuterBounce()
         let direction = step > 0 ? 1 : -1
-        if !canvas.verticalList {
+        if !canvas.verticalScroll {
             let next = intent.target + step
             if next >= 0 && next < canvas.pages { navigate(next); return }
             if (direction > 0 && intent.target < canvas.pages - 1) || (direction < 0 && intent.target > 0) {
@@ -2208,7 +2208,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func navigate(_ page: Int) {
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("navigationHandler",since: start) }
-        guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
+        guard intent.wantsVisible, let canvas, !canvas.verticalScroll else { return }
         canvas.cancelOuterBounce()
         canvas.cancelCategoryDensityMotion()
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
@@ -2274,6 +2274,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             browseGestureOwner = nil; pendingListEvents.removeAll()
             return true
         }
+        if canvas.folderPresented { return false }
         let list = canvas.verticalList
         let now = ProcessInfo.processInfo.systemUptime
         if !event.hasPreciseScrollingDeltas || (event.phase.isEmpty && event.momentumPhase.isEmpty) {

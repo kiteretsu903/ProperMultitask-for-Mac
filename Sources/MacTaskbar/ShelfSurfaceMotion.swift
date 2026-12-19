@@ -160,7 +160,17 @@ import AppKit
         let start = cluster.isNull ? art : cluster
         origin = CGPoint(x:start.midX+offset.x,y:start.midY+offset.y)
         let layout = canvas.pageLayout.geometry
-        let indices = layout.indices(on:Int(canvas.offset.rounded()))
+        let indices: [Int]
+        if layout.verticalGrid {
+            let visible = canvas.scroll.documentVisibleRect
+            let shown = (0..<layout.count).filter {
+                guard let frame = layout.frame(at:$0) else { return false }
+                return visible.isEmpty ? $0 < layout.capacity : visible.contains(CGPoint(x:frame.midX,y:frame.midY))
+            }
+            indices = shown.isEmpty ? Array(0..<min(layout.count,layout.capacity)) : shown
+        } else {
+            indices = layout.indices(on:Int(canvas.offset.rounded()))
+        }
         let columns = min(layout.columns,indices.count)
         var destinations = Array(indices.indices)
         if item.size != .small, item.directPreviewCount < item.previewIDs.count, columns >= 2 {
