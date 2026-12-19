@@ -156,15 +156,8 @@ struct VistaOrb: View {
                 let angle = 2 * atan((0.5 - v) * 0.81 + 0.14 * lateral)
                 let panel = bell((angle - 0.60) / 0.46) * (0.65 + 0.35 * bell(lateral / 0.33))
                 let bounce = bell((angle + 0.81) / 0.18)
-                let broad = panel * (plate ? 0.118 : 0.32) + bounce * (plate ? 0.055 : 0.11)
-
-                var light = broad
-                if !plate {
-                    let d = min(v, 1 - v) * height
-                    let rim = bell((d - 0.95) / 0.44) + 0.32 * bell(d / 2.55)
-                    light += rim * (v < 0.5 ? 0.227 : 0.087)
-                }
-                let spec = min(0.90, light * (self == .selected || self == .pressed ? 0.42 : 1))
+                let light = panel * (plate ? 0.118 : 0.32) + bounce * (plate ? 0.055 : 0.025)
+                let spec = light * (self == .selected || self == .pressed ? 0.42 : 1)
                 let index = (j * w + i) * 4
                 pixels[index] = byte(spec * 0.98)
                 pixels[index + 1] = byte(spec * 0.995)
@@ -202,6 +195,10 @@ struct VistaBackdrop: View {
         return ZStack {
             if modern {
                 ModernReflection.bar.image(for: style)
+                VStack(spacing: 0) {
+                    Color.black.opacity(0.36).frame(height: 0.5)
+                    Spacer(minLength: 0)
+                }
             } else {
                 Rectangle().fill(LinearGradient(stops: [
                     .init(color: Color.white.opacity(0.55), location: 0),
@@ -231,7 +228,7 @@ struct VistaBackdrop: View {
                 Color(0x303d43)
             } else {
                 // Crop away the refracting rim without rasterizing the live backdrop.
-                Color.clear.glassEffect(modern ? .clear : .regular, in: Rectangle()).padding(-16).clipped()
+                Color.clear.glassEffect(.regular, in: Rectangle()).padding(-16).clipped()
                 Color.gray.opacity(0.04).blendMode(.saturation)
                 Color(0x090a0a).opacity(modern ? 0.24 : 0.22)
             }
