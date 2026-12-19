@@ -5,6 +5,7 @@ import AppKit
 @MainActor final class VistaLightView: NSView {
     private let bloom = CAGradientLayer()
     private let core = CAGradientLayer()
+    private let ambient: CAGradientLayer?
     private let reflection: CAGradientLayer?
     private var pointer: CGPoint?
     private var pressed = false
@@ -13,7 +14,8 @@ import AppKit
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    init(orb: Bool) {
+    init(orb: Bool, origin: Bool) {
+        ambient = origin ? CAGradientLayer() : nil
         reflection = orb ? CAGradientLayer() : nil
         super.init(frame: .zero)
         wantsLayer = true
@@ -21,7 +23,7 @@ import AppKit
         if !orb { layer?.mask = CAShapeLayer() }
         setAccessibilityElement(false)
         setAccessibilityHidden(true)
-        for light in [bloom, core] {
+        for light in [ambient, bloom, core].compactMap({ $0 }) {
             light.type = .radial
             light.startPoint = CGPoint(x: 0.5, y: 0.5)
             light.endPoint = CGPoint(x: 1, y: 1)
@@ -42,6 +44,13 @@ import AppKit
             reflection.colors = [0.48, 0.18, 0].map { NSColor.white.withAlphaComponent($0).cgColor }
             reflection.opacity = 0
             core.addSublayer(reflection)
+        } else if let ambient {
+            let slate = NSColor(srgbRed: 0.21, green: 0.42, blue: 0.74, alpha: 1)
+            ambient.colors = [0.60, 0.35, 0].map { slate.withAlphaComponent($0).cgColor }
+            bloom.colors = [0.86, 0.55, 0.19, 0].map { blue.withAlphaComponent($0).cgColor }
+            bloom.locations = [0, 0.28, 0.65, 1]
+            let ice = NSColor(srgbRed: 0.71, green: 0.96, blue: 1, alpha: 1)
+            core.colors = [0.97, 0.61, 0].map { ice.withAlphaComponent($0).cgColor }
         } else {
             let indigo = NSColor(srgbRed: 0.27, green: 0.50, blue: 0.98, alpha: 1)
             bloom.colors = [indigo.withAlphaComponent(0.76).cgColor, indigo.withAlphaComponent(0.43).cgColor,
@@ -90,10 +99,16 @@ import AppKit
                 mask.frame = bounds
                 mask.path = value.geometry.contour.inset(by: inset).path(in: bounds)
             }
-            bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
+            if let ambient {
+                ambient.bounds.size = CGSize(width: min(2 * size.width, 10 * h), height: h * 1.55)
+                bloom.bounds.size = CGSize(width: min(1.2 * size.width, 5.4 * h), height: h * 1.18)
+                core.bounds.size = CGSize(width: min(size.width, 4.4 * h), height: h * 0.085)
+            } else {
+                bloom.bounds.size = CGSize(width: min(1.3 * (size.width + h), 7.15 * h), height: h * 2.1)
+                core.bounds.size = CGSize(width: min(1.3 * size.width, 6 * h), height: h * 0.11)
+            }
             // Reserve the bottom edge of pinned icons for the running indicator.
             core.isHidden = value.geometry.title.isEmpty || value.showsRunningIndicator
-            core.bounds.size = CGSize(width: min(1.3 * size.width, 6 * h), height: h * 0.11)
             let tracking = PointerLight.enabled(value.style) && !fileDrag
             fixedHover = value.hovered && !tracking
             reflect(at: moved || !tracking ? nil : pointer, animated: !moved)
@@ -113,10 +128,12 @@ import AppKit
             let x = (local?.x ?? frame.midX) - frame.minX
             let y = (local?.y ?? frame.midY) - frame.minY
             bloom.position = CGPoint(x: x, y: bounds.maxY * 1.18 - y * 0.16)
+            ambient?.position = CGPoint(x: (x + bounds.midX) / 2, y: bounds.maxY * 1.13)
             core.position = CGPoint(x: x, y: bounds.maxY - 0.75)
         }
         let duration = !animated ? 0 : pressed ? 0.06 : lit ? 0.09 : 0.13
         transition(bloom, to: lit ? 1 : 0, duration: duration)
+        if let ambient { transition(ambient, to: lit ? 1 : 0, duration: duration) }
         transition(core, to: lit ? 1 : 0, duration: duration)
     }
 

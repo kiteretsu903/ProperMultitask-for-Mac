@@ -587,10 +587,13 @@ private struct TaskbarPlateShape: Shape {
             showsRunningIndicator:button.showsRunningIndicator,
             pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (button.style.isVista || geometry.isStandaloneIcon || !PointerLight.enabled(button.style))))
         if value.style.isVista {
-            if vistaLight == nil {
+            if vistaLight == nil || (!value.isOrb && state.value?.style.vistaEdition != value.style.vistaEdition) {
+                vistaLight?.removeFromSuperview()
                 light.clear(animated:false)
-                let glow = VistaLightView(orb:value.isOrb)
-                addSubview(glow,positioned:value.isOrb ? .above : .below,relativeTo:foreground)
+                let origin = value.style.vistaEdition == .origin && !value.isOrb
+                let glow = VistaLightView(orb:value.isOrb, origin:origin)
+                // Origin's silver reflection sits over the light inside the glass.
+                addSubview(glow,positioned:value.isOrb ? .above : .below,relativeTo:origin ? optics : foreground)
                 vistaLight = glow
             }
             vistaLight?.configure(value,moved:geometryChanged || originChanged,fileDrag:button.fileDragActive)
@@ -614,7 +617,7 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         ZStack(alignment:.topLeading) {
             if state.style.isVista {
-                VistaBackdrop(edition:state.style.vistaEdition)
+                VistaBackdrop(style:state.style)
                     .frame(height:state.style.metrics.barHeight)
                     .frame(maxHeight:.infinity,alignment:.bottom)
             } else if !state.style.layout.isFloating {

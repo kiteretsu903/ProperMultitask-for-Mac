@@ -123,22 +123,42 @@ struct VistaOrb: View {
     }
 }
 
-struct VistaBackdrop: View {
-    let edition: VistaEdition
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    private var modern: Bool { edition == .modern }
+private let originReflectionSplit: CGFloat = 0.47
 
-    // A single reflection spans the whole bar. Buttons only change local contrast.
-    private static let originReflection = LinearGradient(
-        stops: [
-            .init(color: Color(0xf0f8ff).opacity(0.34), location: 0),
-            .init(color: Color(0xe0f1fa).opacity(0.21), location: 0.13),
-            .init(color: Color(0xc1e0f5).opacity(0.10), location: 0.36),
-            .init(color: Color(0xb8d9f4).opacity(0.08), location: 0.406),
-            .init(color: Color(0x142336).opacity(0.08), location: 0.463),
-            .init(color: Color(0x030d1e).opacity(0.26), location: 0.72),
-            .init(color: Color(0x325478).opacity(0.075), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
+struct VistaBackdrop: View {
+    let style: TaskbarStyle
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    private var modern: Bool { style.vistaEdition == .modern }
+
+    private var originFinish: some View {
+        let height = style.metrics.barHeight
+        let x = style.metrics.leadingInset + style.launcherWidth(showLabel: false) / 2
+        let radius = style.orbDiameter / 2
+        let rim = 3.5 * style.size.scale
+        // Keep the reflection break soft at every bar size without blurring the outline.
+        let feather = 0.45 / height
+        return ZStack {
+            Rectangle().fill(LinearGradient(stops: [
+                .init(color: Color.white.opacity(0.55), location: 0),
+                .init(color: Color.white.opacity(0.42), location: 0.15),
+                .init(color: Color.white.opacity(0.28), location: originReflectionSplit - feather),
+                .init(color: Color.black.opacity(0.37), location: originReflectionSplit + feather),
+                .init(color: Color.black.opacity(0.43), location: 0.66),
+                .init(color: Color.black.opacity(0.30), location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            VStack(spacing: 0) {
+                Color.black.opacity(0.45).frame(height: 0.5)
+                Spacer(minLength: 0)
+                Color.white.opacity(0.16).frame(height: 0.5)
+            }
+            Circle().fill(vertical(Color(0x01040b), Color(0x080f1c), Color(0x426781)))
+                .overlay(Circle().strokeBorder(vertical(.black.opacity(0.64), .white.opacity(0.30),
+                                                        .white.opacity(0.68)), lineWidth: 0.85))
+                .frame(width: 2 * (radius + rim), height: 2 * (radius + rim))
+                .position(x: x, y: height - style.launcherHeight + radius)
+        }.clipped()
+    }
+
     private static let modernReflection = LinearGradient(
         stops: [
             .init(color: Color(0xe4f6ff).opacity(0.275), location: 0),
@@ -162,15 +182,19 @@ struct VistaBackdrop: View {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
                 }
-                Color.gray.opacity(modern ? 0.07 : 0.26).blendMode(.saturation)
-                Color(modern ? 0x081927 : 0x151718).opacity(modern ? 0.26 : 0.43)
+                Color.gray.opacity(modern ? 0.07 : 0.04).blendMode(.saturation)
+                Color(modern ? 0x081927 : 0x090a0a).opacity(modern ? 0.26 : 0.22)
             }
-            Rectangle().fill(modern ? Self.modernReflection : Self.originReflection)
-            VStack(spacing: 0) {
-                Color.black.opacity(modern ? 0.29 : 0.55).frame(height: 0.5)
-                Color.white.opacity(modern ? 0.48 : 0.44).frame(height: 0.5)
-                Spacer(minLength: 0)
-                Color.black.opacity(modern ? 0.21 : 0.50).frame(height: 0.5)
+            if modern {
+                Rectangle().fill(Self.modernReflection)
+                VStack(spacing: 0) {
+                    Color.black.opacity(0.29).frame(height: 0.5)
+                    Color.white.opacity(0.48).frame(height: 0.5)
+                    Spacer(minLength: 0)
+                    Color.black.opacity(0.21).frame(height: 0.5)
+                }
+            } else {
+                originFinish
             }
         }
     }
@@ -182,17 +206,29 @@ struct VistaButtonPlate: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var active: Bool { value.pressed || (value.selected && !value.inactive) }
-    private var sideAndBottomStrength: Double { active ? 1 : 0.70 }
 
-    private var outerRim: LinearGradient {
-        if value.pressed {
-            return vertical(.black.opacity(0.70), .black.opacity(0.50), .black.opacity(0.51))
-        }
+    @ViewBuilder private func originPlate(_ border: TaskbarControlShape) -> some View {
+        let metrics = value.style.metrics
+        let h = metrics.controlHeight
+        let barBreak = metrics.barHeight * originReflectionSplit - metrics.controlY
+        let lift: CGFloat = active ? 0.5 : 1
         if active {
-            return vertical(.black.opacity(0.38), .black.opacity(0.27), .black.opacity(0.28))
+            border.fill(Color.black.opacity(value.pressed ? 0.60 : 0.42))
+            border.fill(vertical(.black.opacity(0.32), .clear, .clear, .white.opacity(0.045)))
         }
-        return vertical(.black.opacity(0.18), .black.opacity(0.1368 * sideAndBottomStrength),
-                        .black.opacity(0.1656 * sideAndBottomStrength))
+        // Shade the exposed strip of the bar's highlight, then taper as the bar itself darkens.
+        border.fill(LinearGradient(stops: [
+            .init(color: Color.white.opacity(active ? 0 : 0.26), location: 0),
+            .init(color: Color.white.opacity(active ? 0 : 0.12), location: (barBreak - lift - 0.4) / h),
+            .init(color: Color.black.opacity(active ? 0.32 : 0.52), location: (barBreak - lift + 0.4) / h),
+            .init(color: Color.black.opacity(active ? 0 : 0.19), location: (barBreak + 0.45) / h),
+            .init(color: Color.black.opacity(active ? 0 : 0.10), location: 1),
+        ], startPoint: .top, endPoint: .bottom))
+        border.strokeBorder(.black.opacity(active ? 0.54 : 0.27), lineWidth: 0.8)
+        border.inset(by: 0.85).strokeBorder(
+            vertical(.white.opacity(active ? 0.04 : 0.32), .white.opacity(0.10),
+                     .white.opacity(active ? 0.30 : 0.15)), lineWidth: 0.7)
+            .blur(radius: 0.32)
     }
 
     @ViewBuilder private func modernPlate(_ border: TaskbarControlShape) -> some View {
@@ -225,14 +261,7 @@ struct VistaButtonPlate: View {
                 if value.style.vistaEdition == .modern {
                     modernPlate(border)
                 } else {
-                    border.fill(active ? Color(0x010a16).opacity(value.pressed ? 0.47 : 0.38) : Color(0xecf7ff).opacity(0.012))
-                    if active {
-                        border.fill(vertical(.black.opacity(0.38), .clear, .clear, .clear, .white.opacity(0.07)))
-                    }
-                    border.strokeBorder(outerRim, lineWidth: 0.8)
-                    border.inset(by: 0.8).strokeBorder(
-                        vertical(.white.opacity(active ? 0.035 : 0.14), .white.opacity(0.075 * sideAndBottomStrength),
-                                 .white.opacity(active ? 0.26 : 0.07 * sideAndBottomStrength)), lineWidth: 0.65)
+                    originPlate(border)
                 }
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
