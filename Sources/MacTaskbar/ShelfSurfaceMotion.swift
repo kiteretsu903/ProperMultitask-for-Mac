@@ -1,7 +1,7 @@
 import AppKit
 
-/// Sample once for all tracks. The independent center/width responses and
-/// optical offsets are fits to 60 Hz App Library footage, not system constants.
+/// Sample once for all tracks. The independent center/width responses are
+/// fits to 60 Hz App Library footage, not system constants.
 @MainActor struct ShelfFolderMotion {
     struct Pose {
         let position, size, image, background: Double
@@ -18,7 +18,7 @@ import AppKit
     }
 
     init(closing:Bool, reduced:Bool, previous:Self?) {
-        let length = reduced ? 0.10 : closing ? 0.63 : 0.65
+        let length = reduced ? 0.10 : closing ? 0.53 : 0.55
         duration = length
         let now = CACurrentMediaTime()
         start = now
@@ -29,9 +29,8 @@ import AppKit
         poses = (0...steps).map { i in
             let time = length*Double(i)/Double(steps)
             let fraction = time/length
-            func spring(_ omega:Double, _ damping:Double, _ offset:Double) -> Double {
-                let delay = previous == nil ? offset : 0
-                let value = Self.response(time-delay,omega,damping)
+            func spring(_ omega:Double, _ damping:Double) -> Double {
+                let value = Self.response(time,omega,damping)
                 // Settle the final sub-percent residual continuously.
                 return value+(1-value)*ShelfFolderMorph.fade(fraction,from:0.8,to:1)
             }
@@ -47,10 +46,10 @@ import AppKit
                 let p = travel(\.position,ShelfFolderMorph.fade(fraction,from:0,to:1))
                 return Pose(position:p,size:p,image:p,background:1-p)
             }
-            let position = travel(\.position,closing ? spring(15.729,1.0688,0.0353) : spring(11.879,0.9583,0.0117))
-            let size = travel(\.size,closing ? spring(13.168,1.0258,0.0288) : spring(12.551,0.9905,0.0107))
-            let mix = closing ? ShelfFolderMorph.fade(time,from:0.026,to:0.198) : ShelfFolderMorph.fade(time,from:0.100,to:0.211)
-            let background = closing ? pow(max(0,(time-0.133)/0.167),1.45) : pow(time/0.20,1.75)
+            let position = travel(\.position,closing ? spring(15.729,1.0688) : spring(11.879,0.9583))
+            let size = travel(\.size,closing ? spring(13.168,1.0258) : spring(12.551,0.9905))
+            let mix = closing ? ShelfFolderMorph.fade(time,from:0,to:0.17) : ShelfFolderMorph.fade(time,from:0.09,to:0.20)
+            let background = closing ? pow(max(0,(time-0.105)/0.165),1.45) : pow(time/0.20,1.75)
             return Pose(position:position,size:size,image:travel(\.image,mix),background:travel(\.background,min(1,background)))
         }
     }
@@ -104,13 +103,15 @@ import AppKit
 @MainActor final class ShelfFolderMorph {
     private struct Flight {
         let targetID, previewID: String
-        let tile: ShelfTile
+        let index: Int
+        let opacity: Double
         let from, to: CGRect
         let carrier, icon: CALayer
         let preview: CALayer?
     }
     private let sourceTile: ShelfTile
     private var flights: [Flight] = []
+    private var targets: [ShelfTile] = []
     let anchor: NSRect
     let overlay = ShelfDragOverlay()
     let sourceBadgeLayer = CALayer()
@@ -170,8 +171,11 @@ import AppKit
         }
         var flying = Set<String>()
         for (preview,slot) in zip(previews,destinations) {
-            guard let tile = canvas.content.tile(at:indices[slot]), let target = tile.content else { continue }
-            let to = canvas.convert(tile.appArtworkFrame,from:tile)
+            let index = indices[slot]
+            guard let cell = layout.frame(at:index) else { continue }
+            let target = canvas.items[index]
+            let art = ShelfTileGeometry(content:target,bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
+            let to = canvas.convert(art.offsetBy(dx:cell.minX,dy:cell.minY),from:canvas.content)
             let from = preview.frame.offsetBy(dx:offset.x,dy:offset.y)
             let carrier = CALayer()
             carrier.bounds = CGRect(origin:.zero,size:to.size)
@@ -180,11 +184,10 @@ import AppKit
             let old = identical ? nil : imageLayer(preview.image,in:carrier)
             let icon = imageLayer(target.artwork.first,in:carrier)
             flying.insert(preview.id)
-            tile.setFlyingPreviews([target.id])
-            flights.append(Flight(targetID:target.id,previewID:preview.id,tile:tile,from:from,to:to,carrier:carrier,icon:icon,preview:old))
+            flights.append(Flight(targetID:target.id,previewID:preview.id,index:index,opacity:target.artworkOpacity,from:from,to:to,carrier:carrier,icon:icon,preview:old))
         }
         sourceTile.setFlyingPreviews(flying)
-        canvas.flushRetainedRootPresentation()
+        hideTargets(in:canvas.content)
         let scale = canvas.window?.backingScaleFactor ?? 2
         let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         if !canvas.editingApps, let text = closing ? closingBadge : item.notificationBadge,
@@ -198,6 +201,14 @@ import AppKit
         }
     }
 
+    func hideTargets(in content:ShelfContentSurface) {
+        targets = flights.compactMap { flight in
+            guard let tile = content.tile(at:flight.index) else { return nil }
+            tile.setFlyingPreviews([flight.targetID])
+            return tile
+        }
+    }
+
     func animate(in canvas:ShelfCanvas,motion:ShelfFolderMotion) {
         for flight in flights {
             let a = flight.from, b = flight.to
@@ -205,7 +216,7 @@ import AppKit
                 NSValue(point:CGPoint(x:a.midX+(b.midX-a.midX)*$0.position,y:a.midY+(b.midY-a.midY)*$0.position))
             }
             motion.scale(flight.carrier) { (a.width+(b.width-a.width)*$0.size)/b.width }
-            let opacity = flight.tile.content!.artworkOpacity
+            let opacity = flight.opacity
             if let preview = flight.preview {
                 motion.animate(preview,"opacity") { 1-$0.image }
                 motion.animate(flight.icon,"opacity") { $0.image*opacity }
@@ -216,11 +227,11 @@ import AppKit
         if sourceBadgeLayer.superlayer != nil {
             let center = sourceBadgeLayer.position
             motion.animate(sourceBadgeLayer,"position") { pose in
-                NSValue(point:CGPoint(x:center.x+(canvas.bounds.midX-center.x)*0.2*pose.size,
-                                      y:center.y+(canvas.bounds.midY-center.y)*0.2*pose.size))
+                NSValue(point:CGPoint(x:center.x+(canvas.bounds.midX-center.x)*0.13*pose.size,
+                                      y:center.y+(canvas.bounds.midY-center.y)*0.13*pose.size))
             }
             motion.animate(sourceBadgeLayer,"opacity") { $0.background }
-            motion.scale(sourceBadgeLayer) { 1-0.2*$0.size }
+            motion.scale(sourceBadgeLayer) { 1-0.13*$0.size }
         }
         for view in canvas.folderForegroundViews where !view.isHidden {
             motion.transform(view,canvas:canvas,origin:origin) { max(0.001,$0.position) }
@@ -250,10 +261,9 @@ import AppKit
     }
 
     func endMotion() {
-        for flight in flights {
-            flight.tile.setFlyingPreviews(nil)
-            flight.carrier.removeFromSuperlayer()
-        }
+        for tile in targets { tile.setFlyingPreviews(nil) }
+        targets.removeAll()
+        for flight in flights { flight.carrier.removeFromSuperlayer() }
         flights.removeAll()
         sourceBadgeLayer.removeAllAnimations()
         sourceBadgeLayer.removeFromSuperlayer()

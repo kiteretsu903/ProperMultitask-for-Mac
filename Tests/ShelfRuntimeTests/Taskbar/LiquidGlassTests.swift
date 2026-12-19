@@ -32,15 +32,20 @@ import TaskbarCore
         if !ShelfInteractionMotion.reduced {
             let carriers = try XCTUnwrap(morph.overlay.layer?.sublayers)
             XCTAssertEqual(carriers.count,4)
+            XCTAssertTrue(canvas.content.preparedTiles.isEmpty)
+            try await Task.sleep(for:.milliseconds(115))
             for (i,layer) in carriers.enumerated() {
                 let flight = try XCTUnwrap(layer.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
-                let start = try XCTUnwrap((flight.values?.first as? NSValue)?.pointValue)
+                let positions = try XCTUnwrap(flight.values as? [NSValue]).map(\.pointValue)
+                let start = try XCTUnwrap(positions.first)
+                let next = try XCTUnwrap(positions.dropFirst().first)
+                XCTAssertNotEqual(next,start,"Opening flight must start moving immediately")
                 let expected = canvas.convert(tile.entrancePreviewFrame(i),from:tile)
                 XCTAssertEqual(start.x,expected.midX,accuracy:0.1)
                 XCTAssertEqual(start.y,expected.midY,accuracy:0.1)
-                let end = try XCTUnwrap((flight.values?.last as? NSValue)?.pointValue)
+                let end = try XCTUnwrap(positions.last)
                 XCTAssertTrue(canvas.content.preparedTiles.contains { member in
-                    member.inFolderFlight && canvas.convert(member.appArtworkFrame,from:member).contains(end)
+                    member.inFolderFlight && canvas.convert(member.artworkFrame,from:member).contains(end)
                 })
             }
             let decoded = try XCTUnwrap(NSImage(named:NSImage.applicationIconName)?.cgImage(forProposedRect:nil,context:nil,hints:nil))
@@ -49,7 +54,7 @@ import TaskbarCore
             XCTAssertTrue(carriers.first?.sublayers?.first?.contents as AnyObject === decoded)
             let activeImage = try XCTUnwrap(carriers.first?.sublayers?.last)
             XCTAssertTrue(activeImage.contents as AnyObject === decoded)
-            try await Task.sleep(for:.milliseconds(115))
+
         }
         canvas.escape = { [unowned canvas] in canvas.animateFolderClose(badgeText:nil,completion:root) }
         let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"",isARepeat:false,keyCode:53))
@@ -68,6 +73,21 @@ import TaskbarCore
         canvas.finishClosingFolder()
         XCTAssertFalse(tile.inFolderFlight)
         XCTAssertFalse(canvas.rootBackdrop.isHidden)
+        try open()
+        let closingContent = canvas.content
+        canvas.animateFolderClose(badgeText:nil,completion:root)
+        if !ShelfInteractionMotion.reduced {
+            XCTAssertTrue(closingContent.preparedTiles.isEmpty,"An immediate reversal must not force the page to mount")
+            let closeLayer = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers?.first)
+            let closePositions = try XCTUnwrap((closeLayer.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)?.values as? [NSValue]).map(\.pointValue)
+            XCTAssertNotEqual(try XCTUnwrap(closePositions.dropFirst().first),try XCTUnwrap(closePositions.first),"Closing flight must start moving immediately")
+            try await Task.sleep(for:.milliseconds(30))
+            XCTAssertTrue(closingContent.preparedTiles.isEmpty,"Cancelled deferred mount must not fire mid-close")
+        }
+        canvas.finishClosingFolder()
+        if !ShelfInteractionMotion.reduced {
+            XCTAssertTrue(closingContent.preparedTiles.isEmpty,"Finishing a close must not mount outgoing folder pages")
+        }
         for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
             try open()
             canvas.style(.init(renderingMode:mode))

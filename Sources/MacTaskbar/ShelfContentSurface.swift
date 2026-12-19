@@ -550,6 +550,7 @@ private struct ShelfScenePath: Shape {
     var defocusLayer: CALayer { defocusOverlay.layer! }
     var sceneSelection: String?
     private var folderPagesPending = false
+    private var folderPagesWork: DispatchWorkItem?
     private var preparing = false
     private var frozen = false
     private var presentationActive = true
@@ -639,20 +640,29 @@ private struct ShelfScenePath: Shape {
         if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
         else { tile.removeFromSuperview() }
     }
-    // Geometry and input adapters are needed synchronously for the entrance
-    // tracks. Let CA start before building SwiftUI while the grid is transparent.
+    // Fixed grid geometry drives the flights. Build the adapters and SwiftUI
+    // hosts together while the page is still transparent.
     func deferFolderPages() {
+        cancelDeferredFolderPages()
         folderPagesPending = true
-        DispatchQueue.main.asyncAfter(deadline:.now()+1.0/60) { [weak self] in self?.mountFolderPages() }
+        let interval = window?.screen?.minimumRefreshInterval ?? 1.0/60
+        let work = DispatchWorkItem { [weak self] in self?.mountFolderPages() }
+        folderPagesWork = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+interval,execute:work)
+    }
+    func cancelDeferredFolderPages() {
+        folderPagesWork?.cancel()
+        folderPagesWork = nil
     }
     func mountFolderPages() {
-        guard folderPagesPending, let canvas else { return }
+        guard folderPagesPending else { return }
+        folderPagesWork?.cancel()
+        folderPagesWork = nil
         folderPagesPending = false
-        preparing = true; defer { preparing = false }
-        renderPages(in:canvas,changed:nil)
+        prepare(mountingFolder:true)
     }
-    func prepare(warming batch:[Int] = []) {
-        guard !preparing, !frozen, let canvas else { return }
+    func prepare(warming batch:[Int] = [],mountingFolder:Bool = false) {
+        guard !folderPagesPending, !preparing, !frozen, let canvas else { return }
         preparing = true; defer { preparing = false }
         if canvas.content === self { values = canvas.items }
         let geometry = pageLayout.geometry
@@ -663,7 +673,7 @@ private struct ShelfScenePath: Shape {
             let center = Int((viewport.minX/geometry.width).rounded())
             // Keep complete and partially warmed pages across handoffs. The
             // animation range pins its path independently of this window.
-            if !folderPagesPending, preparedDataRevision != dataRevision, pageLayout.preparedPageRange == nil {
+            if !mountingFolder, preparedDataRevision != dataRevision, pageLayout.preparedPageRange == nil {
                 for page in [center-1,center+1] where page >= 0 && page < geometry.pageCount {
                     indices.formUnion(geometry.indices(on:page))
                 }
@@ -709,7 +719,8 @@ private struct ShelfScenePath: Shape {
             tile.layoutSubtreeIfNeeded()
         }
         for tile in previous.values { retire(tile,canvas:canvas) }
-        if !folderPagesPending { renderPages(in:canvas,changed:unchanged ? changedPages : nil) }
+        if mountingFolder { canvas.folderMorph?.hideTargets(in:self) }
+        renderPages(in:canvas,changed:unchanged ? changedPages : nil)
     }
     private func renderPages(in canvas:ShelfCanvas,changed:Set<Int>?) {
         let geometry = pageLayout.geometry
@@ -803,7 +814,6 @@ private struct ShelfScenePath: Shape {
             page.badges.layoutSubtreeIfNeeded()
         }
     }
-    func flushFolderPreviews() { foregroundPlane.layoutSubtreeIfNeeded() }
     func flushOpticalPages() {
         for page in pages.values {
             _ = updateLargeContainer(for:page)

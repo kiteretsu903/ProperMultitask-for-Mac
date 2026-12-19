@@ -551,7 +551,6 @@ final class ShelfTile: NSView {
         (superview as? ShelfContentSurface)?.accessibilityHitTest(point) ?? super.accessibilityHitTest(point)
     }
     private var geometry: ShelfTileGeometry { ShelfTileGeometry(content:content,bounds:bounds) }
-    var appArtworkFrame: NSRect { geometry.appArtworkFrame }
     static func gridArtworkFrame(_ size: NSSize, category: Bool) -> NSRect {
         ShelfTileGeometry.gridArtworkFrame(size,category:category)
     }
@@ -1435,6 +1434,9 @@ final class ShelfTile: NSView {
     }
     override func layout() {
         super.layout()
+        layoutCanvas()
+    }
+    private func layoutCanvas(openingFolder:Bool = false) {
         rootBackdrop.frame = bounds; liftOverlay.frame = bounds; folderForegroundClip.frame = bounds
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
         pointerLightCache = nil
@@ -1456,7 +1458,7 @@ final class ShelfTile: NSView {
         letterButton.frame = header.alphabet
         actionCenterButton.frame = header.actionCenter
         resizeSearchHeader(to:header.search,settingsFrame:header.settings,animated:!folderPresented && !ShelfInteractionMotion.reduced)
-        updateRootHeaderVisibility(forFolderClose:closingFolder)
+        updateRootHeaderVisibility(forFolderClose:closingFolder || openingFolder)
         let letterLabel = alphabetPresented ? "Back to application list" : "Choose letter"
         letterButton.configure(.text(alphabetPresented ? "Back" : "A–Z"),label:letterLabel,help:letterLabel)
         let listWidth = ShelfContentLayout.listBodyWidth(bounds.width)
@@ -1659,12 +1661,15 @@ final class ShelfTile: NSView {
         return (size && !density, density, size, light)
     }
 
-    private func updateRootBackdrop() {
+    private func updateRootBackdrop(openingFolder:Bool = false) {
         let visible = retainedRoot == nil
         rootBackdrop.interactive = visible
         rootBackdrop.setAccessibilityHidden(!visible)
-        rootBackdrop.isHidden = !visible
-        rootBackdrop.alphaValue = visible ? 1 : 0
+        // The grid remains visible until its outgoing animation completes.
+        if !openingFolder {
+            rootBackdrop.isHidden = !visible
+            rootBackdrop.alphaValue = visible ? 1 : 0
+        }
     }
 
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?, animateCategoryDensity: Bool = false) {
@@ -1696,12 +1701,20 @@ final class ShelfTile: NSView {
             categoryFolder = item.category
         }
         let opening = retained && folderMorph != nil && !ShelfInteractionMotion.reduced
+        let actionsDisabled = CATransaction.disableActions()
+        if opening { CATransaction.setDisableActions(true) }
+        defer { if opening { CATransaction.setDisableActions(actionsDisabled) } }
         if retained { retainRootPage() }
         if scope == nil, self.scope != nil { restoreRootPage() }
         let sceneChanged = browseChange == .replace || self.searching != searching || pageLayout.geometry.verticalList != verticalList ||
             (scopeChanged && !retained && !restored)
         clearDrop()
-        cancelContentMotion()
+        // Avoid committing a half-attached page or resetting an already
+        // finished close. Interrupted transitions still need their cleanup.
+        let folderHandoff = opening || (restored && !draggingProjection && browseChange == .none)
+        if !folderHandoff || contentMotionActive || browseTransition.active || categoryDensityMotionActive || outerBounceActive {
+            cancelContentMotion()
+        }
         let anchors = scope == nil && !searching ? values.map { rootPositions[$0.id] } : []
         if browseMode == .categories && scope == nil && !searching { categoryAnchorsGrid = categoryGridDimensions }
         let changes = compareTiles(values, allowDensity:animateCategoryDensity && browseMode == .categories &&
@@ -1719,9 +1732,10 @@ final class ShelfTile: NSView {
             previewDensityRevision += 1
             previewDensityAnimating = false
         }
+        let reuseRoot = restored && !sceneChanged && !draggingProjection && !changed && items == values
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
-        updateRootBackdrop()
+        updateRootBackdrop(openingFolder:opening)
         heading.isHidden = !folderPresented
         heading.configure(title:title,editable:browseMode == .custom)
         if !folderPresented && heading.editing { cancelRename() }
@@ -1731,12 +1745,18 @@ final class ShelfTile: NSView {
         pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count; pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
         if !retained {
             if sceneChanged && !draggingProjection { replaceProjectionView() }
-            else { content.present(items); listSelection.update() }
+            else {
+                if !reuseRoot { content.present(items) }
+                listSelection.update()
+            }
         }
         empty.isHidden = !items.isEmpty
         empty.text = searching ? "No matching applications" : "No applications in this view"
         letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
-        needsLayout = true; layoutSubtreeIfNeeded()
+        // The flight needs final page geometry, not a synchronous SwiftUI layout
+        // of the retained root, header and all their descendants.
+        if opening || restored { layoutCanvas(openingFolder:opening) }
+        else { needsLayout = true; layoutSubtreeIfNeeded() }
         if retained {
             scroll.documentView = content
             content.canvas = self
@@ -2076,6 +2096,8 @@ final class ShelfTile: NSView {
                              commitTakeover: ((ShelfBrowseScene) -> Void)?, update: () -> Void) {
         browseChange = retiredScene != nil ? .adopt : .replace
         defer { browseChange = .none }
+        // A section switch freezes the outgoing page before applying navigation.
+        if folderPresented && contentMotionActive { cancelContentMotion() }
         browseTransition.perform(to:mode,targetPages:targetPages,targetPage:targetPage,targetLetters:targetLetters,
                                  retired:retiredScene,reduced:ShelfInteractionMotion.reduced,
                                  finished:finished,commitTakeover:commitTakeover,update:update)
@@ -2122,13 +2144,15 @@ final class ShelfTile: NSView {
         folderMorph?.closingBadge = badgeText
         animateFolderTransition(closing:true,completion:completion)
     }
-    func flushRetainedRootPresentation() {
-        retainedRoot?.content.flushFolderPreviews()
-    }
     private func animateFolderTransition(closing: Bool, completion: (() -> Void)? = nil) {
         let previous = folderMotion
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        cancelContentMotion()
+        // Join AppKit's event transaction so a close doesn't force an early
+        // commit of every pending layer update in the window.
+        let disabled = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(disabled) }
+        if closing { content.cancelDeferredFolderPages() }
+        if closing || previous != nil { clearContentMotion() }
         closingFolder = closing
         suspendPointerLight()
         updateRootHeaderVisibility(forFolderClose:true)
@@ -2152,13 +2176,12 @@ final class ShelfTile: NSView {
         rootBackdrop.alphaValue = closing ? 1 : 0
         motion.animate(backdrop,"opacity") { $0.background }
         if !reduced {
-            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY)) { 1-0.20*$0.size }
+            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY)) { 1-0.13*$0.size }
         }
-        CATransaction.commit()
         let finishItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            self.cancelContentMotion()
+            if closing { self.clearContentMotion() } else { self.cancelContentMotion() }
             completion?()
             CATransaction.commit()
         }
@@ -2258,10 +2281,18 @@ final class ShelfTile: NSView {
         morph.teardown(restoring:scroll)
     }
     func cancelContentMotion() {
+        if contentMotionActive { content.mountFolderPages() }
+        clearContentMotion()
+    }
+    private func clearContentMotion() {
         cancelOuterBounce()
         cancelCategoryDensityMotion()
-        if browseChange == .none { cancelBrowseTransition() }
-        if contentMotionActive { content.mountFolderPages() }
+        if browseChange == .none {
+            cancelBrowseGesture?()
+            if browseTransition.active || browseTransition.previewing {
+                browseTransition.cancel()
+            }
+        }
         folderMorph?.endMotion()
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -2473,11 +2504,24 @@ final class ShelfTile: NSView {
     private func restoreRootPage() {
         guard let saved = retainedRoot else { return }
         folderMorph?.restoreSource(); folderMorph = nil
-        saved.content.flushFolderPreviews()
-        content.setPresentationActive(false)
-        scroll.isHidden = true
-        if draggingProjection { retiredDragScrolls.append(scroll) }
-        else { scroll.removeFromSuperview() }
+        let outgoingScroll = scroll
+        let outgoingContent = content
+        outgoingContent.cancelDeferredFolderPages()
+        outgoingScroll.isHidden = true
+        if draggingProjection {
+            outgoingContent.setPresentationActive(false)
+            retiredDragScrolls.append(outgoingScroll)
+        } else if browseChange == .none && outgoingScroll.superview === folderForegroundClip {
+            // Keep destruction of the outgoing hosting views out of the
+            // transaction that hands the last frame back to the grid.
+            DispatchQueue.main.async {
+                outgoingContent.setPresentationActive(false)
+                outgoingScroll.removeFromSuperview()
+            }
+        } else {
+            outgoingContent.setPresentationActive(false)
+            outgoingScroll.removeFromSuperview()
+        }
         scroll = saved.scroll; content = saved.content; pageLayout = saved.layout; items = saved.items
         retainedRoot = nil
         content.setPresentationActive(true)
