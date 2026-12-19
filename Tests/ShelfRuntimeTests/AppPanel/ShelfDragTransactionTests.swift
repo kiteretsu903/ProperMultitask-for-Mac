@@ -99,4 +99,48 @@ final class ShelfDragTransactionTests: XCTestCase {
         XCTAssertEqual(Set(reopened.canvas!.items.map(\.id)),Set(saved.root))
         try await reopened.stop()
     }
+
+    @MainActor func testCancelledDragOutRestoresOverflowingFolderScroll() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let ids = (0..<64).map { "app:\($0)" }
+        let folderID = "folder:scroll"
+        var tree = ShelfArrangement(root:[folderID],folders:[folderID:ShelfFolder(name:"Many",apps:ids)])
+        tree.applePresetApplied = true
+        try JSONEncoder().encode(tree).write(to:directory.appendingPathComponent("launcher-layout.json"))
+        let apps = ids.map { ShelfApplication(id:$0,name:$0,url:directory.appendingPathComponent($0+".app"),alternatives:[],revision:"1",keys:[],category:"public.app-category.utilities") }
+        try JSONEncoder().encode(apps).write(to:directory.appendingPathComponent("shelf-catalogue.json"))
+        let badRoot = directory.appendingPathComponent("not-a-directory")
+        try Data().write(to:badRoot)
+        let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[badRoot]))
+        portal.start(); try await Task.sleep(nanoseconds:180_000_000)
+        let screen = try XCTUnwrap(NSScreen.main)
+        portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:30,height:30),on:screen,style:.init())
+        try await Task.sleep(nanoseconds:450_000_000)
+        let canvas = try XCTUnwrap(portal.canvas)
+        canvas.activate?(folderID); try await waitForFolder(canvas)
+        XCTAssertEqual(canvas.scope,folderID)
+        let maxScroll = max(0,canvas.content.bounds.height-canvas.scroll.contentView.bounds.height)
+        XCTAssertGreaterThan(maxScroll,0)
+        canvas.scroll.contentView.scroll(to:NSPoint(x:0,y:maxScroll))
+        canvas.scroll.reflectScrolledClipView(canvas.scroll.contentView)
+        let scrolledY = canvas.listScrollY
+        XCTAssertGreaterThan(scrolledY,0)
+        let draggedID = try XCTUnwrap(ids.last)
+        let nonce = try XCTUnwrap(canvas.beginDrag?(draggedID))
+        let native = canvas.nativeDragSource(id:draggedID,nonce:nonce)
+        let inside = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.folderFrame.midY),to:nil)
+        let belowWindow = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.bounds.height+10),to:nil)
+        _ = canvas.content.draggingEntered(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:inside))
+        canvas.content.draggingExited(ShelfDragInfoStub(id:draggedID,nonce:nonce,location:belowWindow))
+        XCTAssertNil(canvas.scope)
+        native.finished()
+        XCTAssertEqual(canvas.scope,folderID)
+        XCTAssertEqual(canvas.listScrollY,scrolledY,accuracy:0.5)
+        XCTAssertNotNil(canvas.content.tile(at:ids.count-1))
+        XCTAssertTrue(canvas.window?.firstResponder === canvas.content)
+        try await portal.stop()
+    }
 }

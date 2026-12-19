@@ -5,7 +5,15 @@ import Foundation
 @MainActor public final class ShelfContentLayout {
     public var verticalList = false
     public var verticalGrid = false
+    public var verticalRowHeight: CGFloat = 0
     public var verticalScroll: Bool { verticalList || verticalGrid }
+    public var rowHeight: CGFloat {
+        if verticalGrid {
+            let raw = verticalRowHeight.isFinite && verticalRowHeight > 0 ? verticalRowHeight : gridHeight/CGFloat(rows)
+            return max(1,raw)
+        }
+        return gridHeight/CGFloat(rows)
+    }
     public var width: CGFloat = 712 { didSet { if oldValue != width { listFrames = nil } } }
     public var height: CGFloat = 404
     public var horizontalInset: CGFloat = 0
@@ -75,7 +83,6 @@ import Foundation
     public var contentSize: CGSize {
         if verticalList { _ = prepareList(); return CGSize(width:width,height:max(height,listContentHeight)) }
         if verticalGrid {
-            let rowHeight = gridHeight/CGFloat(rows)
             let occupied = count+max(0,reservedSlots)
             let totalRows = occupied == 0 ? rows : max(rows,(occupied+columns-1)/columns)
             return CGSize(width:width,height:max(height,verticalInset*2+CGFloat(totalRows)*rowHeight))
@@ -90,7 +97,7 @@ import Foundation
         if verticalGrid {
             guard (0..<count).contains(index) else { return nil }
             let cellWidth = gridWidth/CGFloat(columns)
-            let cellHeight = gridHeight/CGFloat(rows)
+            let cellHeight = rowHeight
             return CGRect(x:horizontalInset+CGFloat(index%columns)*cellWidth,
                           y:verticalInset+CGFloat(index/columns)*cellHeight,
                           width:cellWidth,height:cellHeight)
@@ -128,7 +135,8 @@ import Foundation
     public func verticalGridIndices(in visible: CGRect) -> [Int] {
         guard count > 0, width > 0, !visible.isNull, !visible.isEmpty,
               visible.minY.isFinite, visible.maxY.isFinite else { return [] }
-        let cellHeight = max(1,gridHeight/CGFloat(rows))
+        let cellHeight = rowHeight
+        guard cellHeight.isFinite, cellHeight > 0 else { return [] }
         let totalRows = (count+columns-1)/columns
         let maxRow = CGFloat(totalRows-1)
         let rawFirst = floor((visible.minY-verticalInset-cellHeight)/cellHeight)

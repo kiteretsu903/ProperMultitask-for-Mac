@@ -9,6 +9,33 @@ import TaskbarCore
     XCTAssertFalse(canvas.contentMotionActive)
 }
 
+final class ShelfDragInfoStub: NSObject, NSDraggingInfo {
+    let pasteboard: NSPasteboard
+    var draggingLocation: NSPoint
+    @MainActor init(id: String, nonce: UUID, location: NSPoint) {
+        let board = NSPasteboard(name:.init("shelf.browse.drag.\(UUID().uuidString)"))
+        board.clearContents()
+        board.setString(id,forType:ShelfCanvas.dragType)
+        board.setString(nonce.uuidString,forType:ShelfCanvas.nonceType)
+        pasteboard = board; draggingLocation = location
+    }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 0 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    var draggingFormation: NSDraggingFormation { get { .default } set {} }
+    var animatesToDestination: Bool { get { false } set {} }
+    var numberOfValidItemsForDrop: Int { get { 1 } set {} }
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey:Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+}
+
 final class ShelfBrowseTests: XCTestCase {
     @MainActor func testLargeFolderOutlineTracksCornerPreviews() {
         for size in ShelfFolderSize.allCases where size != .small {
@@ -36,32 +63,6 @@ final class ShelfBrowseTests: XCTestCase {
     }
 
     @MainActor func testFolderMatchesHomeIconSizeAndScrollsVertically() throws {
-        final class DragStub: NSObject, NSDraggingInfo {
-            let pasteboard: NSPasteboard
-            var draggingLocation: NSPoint
-            init(id: String, nonce: UUID, location: NSPoint) {
-                let board = NSPasteboard(name:.init("shelf.browse.drag.\(UUID().uuidString)"))
-                board.clearContents()
-                board.setString(id,forType:NSPasteboard.PasteboardType("app.mactaskbar.shelf.identity"))
-                board.setString(nonce.uuidString,forType:NSPasteboard.PasteboardType("app.mactaskbar.shelf.nonce"))
-                pasteboard = board; draggingLocation = location
-            }
-            var draggingDestinationWindow: NSWindow? { nil }
-            var draggingSourceOperationMask: NSDragOperation { .move }
-            var draggedImageLocation: NSPoint { draggingLocation }
-            var draggedImage: NSImage? { nil }
-            var draggingPasteboard: NSPasteboard { pasteboard }
-            var draggingSource: Any? { nil }
-            var draggingSequenceNumber: Int { 0 }
-            func slideDraggedImage(to screenPoint: NSPoint) {}
-            override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
-            var draggingFormation: NSDraggingFormation { get { .default } set {} }
-            var animatesToDestination: Bool { get { false } set {} }
-            var numberOfValidItemsForDrop: Int { get { 1 } set {} }
-            func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey:Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
-            var springLoadingHighlight: NSSpringLoadingHighlight { .none }
-            func resetSpringLoading() {}
-        }
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
@@ -84,6 +85,7 @@ final class ShelfBrowseTests: XCTestCase {
             .union(canvas.convert(sparseSecond.artworkFrame,from:sparseSecond))
         XCTAssertGreaterThan(sparseBounds.minX,canvas.bounds.width*0.25)
         XCTAssertLessThan(sparseBounds.maxX,canvas.bounds.width*0.75)
+        XCTAssertEqual(canvas.scroll.bounds.height,canvas.pageLayout.geometry.rowHeight,accuracy:0.5)
         XCTAssertLessThan(canvas.heading.frame.maxY,canvas.scroll.frame.minY)
         XCTAssertTrue(canvas.pageIndicators.isHidden)
 
@@ -95,13 +97,13 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.dragBackAction = { backedOut += 1 }
         let outside = NSPoint(x:max(1,canvas.folderFrame.minX/2),y:canvas.folderFrame.midY)
         let inside = NSPoint(x:canvas.folderFrame.midX,y:canvas.folderFrame.midY)
-        _ = canvas.draggingEntered(DragStub(id:"app:incoming",nonce:nonce,location:outside))
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:outside))
         XCTAssertEqual(backedOut,0)
-        _ = canvas.draggingEntered(DragStub(id:"app:incoming",nonce:nonce,location:inside))
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:inside))
         XCTAssertEqual(backedOut,0)
-        canvas.dragExited(DragStub(id:"app:incoming",nonce:nonce,location:outside))
+        canvas.dragExited(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:outside))
         XCTAssertEqual(backedOut,0)
-        _ = canvas.draggingEntered(DragStub(id:"app:incoming",nonce:nonce,location:outside))
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:outside))
         XCTAssertEqual(backedOut,1)
         canvas.clearDrop()
 
@@ -135,14 +137,22 @@ final class ShelfBrowseTests: XCTestCase {
         let fortyApps = (0..<40).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
         canvas.project(fortyApps,scope:"folder:forty",title:"Many",searching:false,selection:nil)
         canvas.layoutSubtreeIfNeeded()
-        let rowHeight = canvas.pageLayout.geometry.gridHeight/CGFloat(canvas.pageLayout.geometry.rows)
+        let rowHeight = canvas.pageLayout.geometry.rowHeight
         XCTAssertEqual(canvas.content.bounds.height,rowHeight*6,accuracy:0.5)
         dragSource.finished()
         canvas.finishLiftImmediately()
         canvas.draggingProjection = false
 
-        // Large folders scroll vertically with the same icon size, no page dots, and PageDown updates focus.
-        let fullApps = (0..<35).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
+        // Measure the real root list viewport bottom edge so folder overflow alignment tracks the panel inset.
+        canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+        canvas.project([sampleApp],scope:nil,title:"",searching:false,selection:nil)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertFalse(canvas.folderPresented)
+        let listMaxY = canvas.scroll.frame.maxY
+        canvas.configureBrowse(mode:.custom,size:.nine,alphabet:false)
+
+        // Overflowing folders flush to the bottom inner edge, peek the next row, hide page dots, and PageDown steps by full rows.
+        let fullApps = (0..<88).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
         canvas.project(fullApps,scope:"folder:full",title:"Productivity",searching:false,selection:"app:0")
         canvas.layoutSubtreeIfNeeded()
         let fullTile = try XCTUnwrap(canvas.content.tile(at:0))
@@ -152,13 +162,92 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(canvas.pages,1)
         XCTAssertTrue(canvas.pageLayout.geometry.verticalGrid)
         XCTAssertTrue(canvas.pageIndicators.isHidden)
+        XCTAssertEqual(canvas.scroll.frame.maxY,listMaxY,accuracy:0.5)
+        let fullRowHeight = canvas.pageLayout.geometry.rowHeight
+        let fullRows = canvas.pageLayout.geometry.rows
+        let initialVisible = canvas.scroll.contentView.bounds
+        let peekFrame = try XCTUnwrap(canvas.pageLayout.frame(at:fullRows*canvas.pageLayout.geometry.columns))
+        XCTAssertLessThan(peekFrame.minY,initialVisible.maxY)
+        XCTAssertGreaterThan(peekFrame.maxY,initialVisible.maxY)
         XCTAssertGreaterThan(canvas.content.bounds.height,canvas.scroll.bounds.height)
         XCTAssertLessThan(canvas.heading.frame.maxY,canvas.scroll.frame.minY)
         let pageDown = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:121))
         XCTAssertTrue(canvas.key(pageDown))
-        XCTAssertGreaterThan(canvas.listScrollY,0)
+        let maxScroll = max(0,canvas.content.bounds.height-canvas.scroll.bounds.height)
+        XCTAssertLessThan(canvas.listScrollY,maxScroll)
+        XCTAssertEqual(canvas.listScrollY,CGFloat(fullRows)*fullRowHeight,accuracy:0.5)
+        XCTAssertEqual(canvas.listScrollY,peekFrame.minY,accuracy:0.5)
         XCTAssertNotEqual(canvas.selected,"app:0")
-        XCTAssertNotNil(canvas.content.tile(at:34))
+
+        // Free-scrolling partway down before PageDown still snaps to the partially visible row without skipping it.
+        canvas.scroll.contentView.scroll(to:NSPoint(x:0,y:20))
+        canvas.scroll.reflectScrolledClipView(canvas.scroll.contentView)
+        canvas.select("app:0")
+        XCTAssertTrue(canvas.key(pageDown))
+        XCTAssertEqual(canvas.listScrollY,peekFrame.minY,accuracy:0.5)
+        XCTAssertEqual(canvas.selected,"app:40")
+
+        // Dragging down past the bottom strip or out of the panel window dismisses an overflowing folder.
+        let beforeBottomDrag = backedOut
+        let insideFolder = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.folderFrame.midY),to:nil)
+        let bottomStrip = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.bounds.height-2),to:nil)
+        let belowWindow = canvas.convert(NSPoint(x:canvas.folderFrame.midX,y:canvas.bounds.height+10),to:nil)
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:insideFolder))
+        XCTAssertEqual(backedOut,beforeBottomDrag)
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:bottomStrip))
+        XCTAssertEqual(backedOut,beforeBottomDrag+1)
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:insideFolder))
+        XCTAssertEqual(backedOut,beforeBottomDrag+1)
+        canvas.content.draggingExited(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:belowWindow))
+        XCTAssertEqual(backedOut,beforeBottomDrag+2)
+        // A drag originating inside an open folder dismisses immediately even without a prior inside-folder callback.
+        canvas.startLift(tile:fullTile,point:NSPoint(x:fullTile.frame.midX,y:fullTile.frame.midY))
+        _ = canvas.draggingEntered(ShelfDragInfoStub(id:"app:incoming",nonce:nonce,location:bottomStrip))
+        XCTAssertEqual(backedOut,beforeBottomDrag+3)
+        canvas.finishLiftImmediately()
+        canvas.clearDrop()
+
+        // At row-aligned keyboard stops, the edge fade leaves the focused bottom row's caption fully opaque.
+        let endKey = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:119))
+        let pageUp = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:116))
+        XCTAssertTrue(canvas.key(endKey))
+        XCTAssertTrue(canvas.key(pageUp))
+        let edgeMask = try XCTUnwrap(canvas.scroll.layer?.mask as? CAGradientLayer)
+        let maskColors = try XCTUnwrap(edgeMask.colors as? [CGColor])
+        XCTAssertEqual(maskColors.first?.alpha ?? 1,0,accuracy:0.001)
+        XCTAssertEqual(maskColors.last?.alpha ?? 0,1,accuracy:0.001)
+
+        // At 1000×600 with 48 apps, partially clipped rows stay excluded from PageUp focus and closing flights.
+        window.setContentSize(NSSize(width:1000,height:600))
+        window.layoutIfNeeded()
+        canvas.project(Array(fullApps.prefix(48)),scope:"folder:short",title:"Compact",searching:false,selection:"app:0")
+        canvas.needsLayout = true; canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.key(endKey))
+        XCTAssertEqual(canvas.selected,"app:47")
+        XCTAssertTrue(canvas.key(pageUp))
+        XCTAssertNotEqual(canvas.selected,"app:47")
+        let focusedIndex = try XCTUnwrap(canvas.items.firstIndex(where:{ $0.id == canvas.selected }))
+        let focusedFrame = try XCTUnwrap(canvas.pageLayout.frame(at:focusedIndex))
+        let topVisible = canvas.scroll.contentView.bounds
+        XCTAssertGreaterThanOrEqual(focusedFrame.minY,topVisible.minY-0.5)
+        XCTAssertLessThanOrEqual(focusedFrame.maxY,topVisible.maxY+0.5)
+        XCTAssertTrue(canvas.key(endKey))
+        let bottomVisible = canvas.scroll.contentView.bounds
+        let clippedTopFrame = try XCTUnwrap(canvas.pageLayout.frame(at:0))
+        XCTAssertLessThan(clippedTopFrame.minY,bottomVisible.minY)
+        let sourceItem = ShelfTileContent(id:"folder:short",name:"Compact",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:.nine,previewIDs:["app:0","app:1","app:2","app:3"])
+        let sourceTile = ShelfTile(frame:NSRect(x:0,y:0,width:144,height:144))
+        sourceTile.configure(sourceItem,canvas:canvas)
+        let morph = ShelfFolderMorph(tile:sourceTile,anchor:NSRect(x:100,y:100,width:64,height:64),canvas:canvas)
+        morph.prepare(in:canvas,closing:true)
+        defer { morph.restoreSource() }
+        XCTAssertEqual(canvas.content.tile(at:0)?.inFolderFlight,false)
+        let flyingTiles = canvas.content.preparedTiles.filter { $0.inFolderFlight }
+        XCTAssertFalse(flyingTiles.isEmpty)
+        for tile in flyingTiles {
+            XCTAssertGreaterThanOrEqual(tile.frame.minY,bottomVisible.minY-0.5)
+            XCTAssertLessThanOrEqual(tile.frame.maxY,bottomVisible.maxY+0.5)
+        }
     }
 
     @MainActor func testFolderPreservesRootAndInputAcrossResizeCancellationAndClose() async throws {

@@ -165,7 +165,7 @@ import AppKit
             let visible = canvas.scroll.documentVisibleRect
             let shown = (0..<layout.count).filter {
                 guard let frame = layout.frame(at:$0) else { return false }
-                return visible.isEmpty ? $0 < layout.capacity : visible.contains(CGPoint(x:frame.midX,y:frame.midY))
+                return visible.isEmpty ? $0 < layout.capacity : (frame.minY >= visible.minY-0.5 && frame.maxY <= visible.maxY+0.5)
             }
             indices = shown.isEmpty ? Array(0..<min(layout.count,layout.capacity)) : shown
         } else {
