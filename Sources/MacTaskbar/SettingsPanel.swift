@@ -216,18 +216,6 @@ struct ShelfCategoryManagerData {
         controller.shortcutNeedsRecovery
     }
 
-    var hasAttentionIssues: Bool {
-        let limited = !accessibilityGranted || (settings.previews && !screenRecordingGranted)
-        let inputIssue = shortcutNeedsRecovery ||
-            (settings.shelfGestureEnabled && controller.globalGesture.needsAttention && controller.globalGesture.status != "Paused") ||
-            (settings.windowGestureSettings.enabled && controller.windowGesture.needsAttention && controller.windowGesture.status != "Paused")
-        return limited || inputIssue || controller.loginLaunch.needsApproval || controller.loginLaunch.error != nil
-    }
-
-    var runningSummary: String {
-        hasAttentionIssues ? "Attention needed" : "Running"
-    }
-
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { controller.snapshots.permitted }
     var status: String { controller.notice }
@@ -270,8 +258,7 @@ struct ShelfCategoryManagerData {
             hiddenIDs.joined(separator: "|"),
             s.dismissedSetupAlerts.sorted().joined(separator: "|"),
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
-            rectangleSummary, status, runningSummary, controller.loginLaunch.status,
-            "\(controller.displays.count)|\(controller.panels.count)",
+            rectangleSummary, status, controller.loginLaunch.status,
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
@@ -356,7 +343,7 @@ struct ShelfCategoryManagerData {
                         Text("Privacy")
                             .fontWeight(.medium)
                             .foregroundStyle(.primary)
-                        Text("All data, previews, and preferences stay locally on your Mac.")
+                        Text("All data, previews, and settings stay locally on your Mac.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -375,10 +362,10 @@ struct ShelfCategoryManagerData {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
-                    privacyNote("Mac Taskbar includes no analytics, tracking, or telemetry. It never collects, logs, or uploads personal data, keystrokes, window contents, or screen captures.")
-                    privacyNote("Screen Recording renders live hover previews in memory only; nothing is ever recorded or written to disk.")
-                    privacyNote("\(WindowControlPermission.name) is used solely to manage windows, read Dock badge counts in memory when notification badges are enabled, and listen for configured global keyboard shortcuts and gestures.")
-                    privacyNote("Preferences, layouts, and app lists stay locally on your Mac. Optional app update checks, if enabled in a future release, will not collect or upload user data.")
+                    privacyNote("No analytics, tracking, or telemetry. Keystrokes, window contents, and screen captures are never logged or uploaded.")
+                    privacyNote("Screen Recording renders live previews in memory only, never recorded or saved to disk.")
+                    privacyNote("\(WindowControlPermission.name) is used only for window management, Dock badges, shortcuts, and gestures.")
+                    privacyNote("Preferences and app lists stay local. Future optional update checks will not send user data.")
                 }
                 .padding(.top, 10)
                 .padding(.leading, 28)
@@ -467,40 +454,59 @@ struct ShelfCategoryManagerData {
         }
     }
 
-    private func statusLabel(ok: Bool, okText: String, issueText: String, neutral: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            if !ok && !neutral {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 12))
+    private enum StatusBadgeState {
+        case ok(String)
+        case off(String)
+        case issue(String)
+    }
+
+    private func statusLabel(_ state: StatusBadgeState) -> some View {
+        Group {
+            switch state {
+            case .ok(let label):
+                Circle()
+                    .fill(Color(nsColor: .systemGreen))
+                    .frame(width: 7, height: 7)
+                    .padding(4)
+                    .contentShape(Rectangle())
+                    .help(label)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(label)
+            case .off(let label):
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color(nsColor: .tertiaryLabelColor))
+                        .frame(width: 7, height: 7)
+                    Text(label)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            case .issue(let label):
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: 12))
+                    Text(label)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                }
             }
-            Text(ok ? okText : issueText)
-                .font(.callout)
-                .foregroundStyle(ok || neutral ? .secondary : .primary)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 
     private func requirementLabel(_ title: String) -> some View {
         Text(title)
-            .font(.caption)
-            .foregroundStyle(.secondary.opacity(0.75))
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Color(nsColor: .quaternaryLabelColor), in: Capsule())
     }
 
     private var general: some View {
         Group {
             Section {
-                HStack {
-                    Text("Service status")
-                    Spacer()
-                    statusLabel(
-                        ok: !model.hasAttentionIssues,
-                        okText: "Running",
-                        issueText: "Attention needed"
-                    )
-                    .accessibilityIdentifier("runtime-summary")
-                }
-                LabeledContent("Active surfaces", value: "\(model.controller.displays.count) displays, \(model.controller.panels.count) taskbars")
                 HStack {
                     Text("Keyboard shortcuts")
                     Spacer()
@@ -548,7 +554,7 @@ struct ShelfCategoryManagerData {
                     .disabled(!login.allowed)
                 if !login.allowed || login.needsApproval || login.error != nil {
                     HStack(alignment: .center, spacing: 8) {
-                        statusLabel(ok: false, okText: "", issueText: login.status, neutral: !login.allowed)
+                        statusLabel(login.allowed ? .issue(login.status) : .off(login.status))
                             .accessibilityIdentifier("login-startup-status")
                         Spacer(minLength: 8)
                         if login.needsApproval {
@@ -586,10 +592,8 @@ struct ShelfCategoryManagerData {
                 permissionDetailRow(
                     title: WindowControlPermission.name,
                     required: true,
-                    granted: model.accessibilityGranted,
-                    okText: "Enabled",
-                    missingText: "Not enabled",
-                    description: "Needed for window management, maximized-window work area, fullscreen detection, Dock badges, global shortcuts, and trackpad gestures.",
+                    status: model.accessibilityGranted ? .ok("Enabled") : .issue("Not enabled"),
+                    description: "Needed for window management, Dock badges, shortcuts, and gestures.",
                     id: "general-permission-window-control"
                 ) {
                     SettingsWindow.openAX()
@@ -598,10 +602,7 @@ struct ShelfCategoryManagerData {
                 permissionDetailRow(
                     title: "Screen Recording",
                     required: false,
-                    granted: model.screenRecordingGranted,
-                    okText: "Enabled",
-                    missingText: settings.previews ? "Not enabled" : "Off",
-                    neutralWhenMissing: !settings.previews,
+                    status: model.screenRecordingGranted ? .ok("Enabled") : (settings.previews ? .issue("Not enabled") : .off("Off")),
                     description: "Only needed for live window previews when hovering over taskbar items.",
                     id: "general-permission-screen-recording"
                 ) {
@@ -623,20 +624,15 @@ struct ShelfCategoryManagerData {
                 permissionDetailRow(
                     title: "Trackpad Gestures",
                     required: false,
-                    granted: !conflict,
-                    okText: anyActive ? "Ready" : "Off",
-                    missingText: "Conflict",
-                    neutralWhenMissing: !anyActive,
+                    status: conflict ? .issue("Conflict") : (anyActive ? .ok("Ready") : .off("Off")),
                     description: gestureSummary,
                     id: "general-open-trackpad-settings"
                 ) {
                     SettingsWindow.openTrackpadSettings()
                 }
-
+            } header: {
                 HStack(alignment: .center, spacing: 8) {
-                    Text("Status updates automatically when returning from System Settings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    sectionTitle("Permissions & System")
                     Spacer(minLength: 8)
                     if !settings.dismissedSetupAlerts.isEmpty {
                         Button("Restore Alerts") {
@@ -655,8 +651,10 @@ struct ShelfCategoryManagerData {
                     .controlSize(.small)
                     .accessibilityIdentifier("refresh-setup-status")
                 }
-            } header: {
-                sectionTitle("Permissions & System")
+            } footer: {
+                Text("Status updates automatically when returning from System Settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -674,10 +672,7 @@ struct ShelfCategoryManagerData {
     private func permissionDetailRow(
         title: String,
         required: Bool,
-        granted: Bool,
-        okText: String,
-        missingText: String,
-        neutralWhenMissing: Bool = false,
+        status: StatusBadgeState,
         description: String,
         id: String,
         action: @escaping () -> Void
@@ -693,7 +688,7 @@ struct ShelfCategoryManagerData {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 10) {
-                statusLabel(ok: granted, okText: okText, issueText: missingText, neutral: neutralWhenMissing)
+                statusLabel(status)
                 Button("Settings…", action: action)
                     .controlSize(.small)
                     .accessibilityIdentifier(id)

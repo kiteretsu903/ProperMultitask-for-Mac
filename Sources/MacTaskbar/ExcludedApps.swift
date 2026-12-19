@@ -339,19 +339,29 @@ extension SettingsPanelModel {
     let actionHelp: String
     let accessibilityLabel: String
     let accessibilityID: String
+    var muted: Bool = false
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            if let icon = app.icon {
-                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
-            } else {
-                Image(systemName: "app").frame(width: 22, height: 22)
+            Group {
+                if let icon = app.icon {
+                    Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "app").frame(width: 22, height: 22)
+                }
             }
-            Text(app.name).lineLimit(1).help(app.id)
+            .saturation(muted ? 0.5 : 1)
+            .opacity(muted ? 0.8 : 1)
+
+            Text(app.name)
+                .lineLimit(1)
+                .foregroundStyle(muted ? .secondary : .primary)
+                .help(app.id)
             Spacer()
             Button(action: action) {
                 Image(systemName: actionSymbol)
+                    .foregroundStyle(muted ? .secondary : .primary)
             }
             .buttonStyle(.borderless)
             .help(actionHelp)
@@ -664,7 +674,8 @@ extension SettingsPanelModel {
                             actionSymbol: "plus.circle",
                             actionHelp: "Exclude \(app.name)",
                             accessibilityLabel: "Exclude \(app.name)",
-                            accessibilityID: accessibilityPrefix + app.id
+                            accessibilityID: accessibilityPrefix + app.id,
+                            muted: true
                         ) {
                             onExclude(app.id)
                         }
