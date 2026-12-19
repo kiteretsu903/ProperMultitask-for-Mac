@@ -206,9 +206,12 @@ final class WindowGestureRuntime: @unchecked Sendable {
     private var hasReadSystemSettings = false
     private var activeSettings: WindowGestureSettings?
     private var activeOccupiedFingers = Set<Int>()
-    private var lastObservedRectangleInstalled: Bool?
-    private var lastObservedRectangleRunning: Bool?
-    private var lastObservedEngine: WindowSnapResolvedEngine?
+    private struct EngineState: Equatable {
+        let installed: Bool
+        let running: Bool
+        let engine: WindowSnapResolvedEngine
+    }
+    private var lastObserved: EngineState?
     private var desktopObserving = false
     private var ignoringDesktopChanges = false
     private var isReconfiguring = false
@@ -226,13 +229,13 @@ final class WindowGestureRuntime: @unchecked Sendable {
     var deviceCount: Int { runtime.deviceCount }
     var rectangleInstalled: Bool { rectangleInstalledProvider() }
     var rectangleRunning: Bool { rectangleRunningProvider() }
-    var resolvedEngine: WindowSnapResolvedEngine {
-        WindowSnapResolvedEngine.resolve(
-            mode: requestedSettings.snapMode,
-            rectangleInstalled: rectangleInstalled,
-            rectangleRunning: rectangleRunning,
-            supportsMacOSTiling: supportsMacOSTiling
-        )
+    var resolvedEngine: WindowSnapResolvedEngine { engineState(for: requestedSettings.snapMode).engine }
+
+    private func engineState(for mode: WindowGestureSnapMode) -> EngineState {
+        let installed = rectangleInstalled, running = rectangleRunning
+        return EngineState(installed: installed, running: running, engine: .resolve(
+            mode: mode, rectangleInstalled: installed, rectangleRunning: running,
+            supportsMacOSTiling: supportsMacOSTiling))
     }
 
     var needsEngineAlert: Bool {
@@ -320,7 +323,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
             if self.runtime.healthy {
                 self.captureFailed = false
             }
-            self.updateRuntimeStatus()
+            self.updateRuntimeStatus(engine: self.resolvedEngine)
         }
     }
 
@@ -340,14 +343,12 @@ final class WindowGestureRuntime: @unchecked Sendable {
         paused: Bool = false
     ) {
         let normalized = settings.normalized
-        let needsRectangleCache = normalized.enabled && resolvedEngine(for: normalized.snapMode) == .rectangle
-        if needsRectangleCache {
-            refreshRectangleIgnoredApps()
-        }
+        let state = normalized.enabled ? engineState(for: normalized.snapMode) : nil
+        if state?.engine == .rectangle { refreshRectangleIgnoredApps() }
         self.requestedSettings = normalized
         self.excludedBundles = excludedApps
         self.paused = paused
-        reconfigure()
+        reconfigure(state: state)
     }
 
     func refreshSystemSettings() {
@@ -363,30 +364,20 @@ final class WindowGestureRuntime: @unchecked Sendable {
     }
 
     func refreshEngineStateIfChanged() {
-        let installed = rectangleInstalled
-        let running = rectangleRunning
-        let engine = WindowSnapResolvedEngine.resolve(
-            mode: requestedSettings.snapMode,
-            rectangleInstalled: installed,
-            rectangleRunning: running,
-            supportsMacOSTiling: supportsMacOSTiling
-        )
-        guard installed != lastObservedRectangleInstalled
-                || running != lastObservedRectangleRunning
-                || engine != lastObservedEngine else { return }
-        refreshEngineState()
+        let state = engineState(for: requestedSettings.snapMode)
+        if state != lastObserved { refreshEngineState(state) }
     }
 
     func refreshEngineState() {
+        refreshEngineState(engineState(for: requestedSettings.snapMode))
+    }
+
+    private func refreshEngineState(_ state: EngineState) {
         lastEngineCheck = ProcessInfo.processInfo.systemUptime
-        lastObservedRectangleInstalled = rectangleInstalled
-        lastObservedRectangleRunning = rectangleRunning
-        lastObservedEngine = resolvedEngine
+        lastObserved = state
         guard requestedSettings.enabled else { changed?(); return }
-        if lastObservedEngine == .rectangle {
-            refreshRectangleIgnoredApps()
-        }
-        reconfigure()
+        if state.engine == .rectangle { refreshRectangleIgnoredApps() }
+        reconfigure(state: state)
     }
 
     func refreshDevicesIfMissing() {
@@ -421,7 +412,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
                 changed?()
             } else if captureFailed {
                 captureFailed = false
-                updateRuntimeStatus()
+                updateRuntimeStatus(engine: resolvedEngine)
             }
         }
     }
@@ -443,15 +434,6 @@ final class WindowGestureRuntime: @unchecked Sendable {
         changed?()
     }
 
-    private func resolvedEngine(for mode: WindowGestureSnapMode) -> WindowSnapResolvedEngine {
-        WindowSnapResolvedEngine.resolve(
-            mode: mode,
-            rectangleInstalled: rectangleInstalled,
-            rectangleRunning: rectangleRunning,
-            supportsMacOSTiling: supportsMacOSTiling
-        )
-    }
-
     private func refreshRectangleIgnoredApps() {
         let ignored = RectanglePreferences().ignoredApps()
         rectangleDisabledApps = ignored.disabled
@@ -469,7 +451,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
         reconfigure()
     }
 
-    private func reconfigure(forceRestart: Bool = false) {
+    private func reconfigure(forceRestart: Bool = false, state: EngineState? = nil) {
         guard !isReconfiguring else {
             pendingReconfigure = true
             return
@@ -507,18 +489,10 @@ final class WindowGestureRuntime: @unchecked Sendable {
         let occupied = systemSettings.occupiedSwipeFingers
         systemConflict = occupied.contains(requestedSettings.fingers)
 
-        let installed = rectangleInstalled
-        let running = rectangleRunning
-        let engine = WindowSnapResolvedEngine.resolve(
-            mode: requestedSettings.snapMode,
-            rectangleInstalled: installed,
-            rectangleRunning: running,
-            supportsMacOSTiling: supportsMacOSTiling
-        )
+        let current = state ?? engineState(for: requestedSettings.snapMode)
         lastEngineCheck = ProcessInfo.processInfo.systemUptime
-        lastObservedRectangleInstalled = installed
-        lastObservedRectangleRunning = running
-        lastObservedEngine = engine
+        lastObserved = current
+        let engine = current.engine
         var blocked: String?
         if shelfVisible {
             blocked = "Paused while App Panel is open."
@@ -587,10 +561,9 @@ final class WindowGestureRuntime: @unchecked Sendable {
                 accessibilityTrusted: true
             ) { [weak self] bundleID in
                 guard let self else { return false }
-                if self.resolvedEngine == .rectangle {
-                    self.refreshRectangleIgnoredApps()
-                }
-                return self.allowsGestures(for: bundleID)
+                let engine = self.resolvedEngine
+                if engine == .rectangle { self.refreshRectangleIgnoredApps() }
+                return self.allowsGestures(for: bundleID, engine: engine)
             }
             guard started else {
                 teardownRuntime()
@@ -609,7 +582,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
             runtime.recheck(accessibilityTrusted: true)
             captureFailed = !runtime.healthy
         }
-        updateRuntimeStatus()
+        updateRuntimeStatus(engine: engine)
     }
 
     private func teardownRuntime(keepDesktopObserver: Bool = false) {
@@ -638,13 +611,13 @@ final class WindowGestureRuntime: @unchecked Sendable {
         }
     }
 
-    private func updateRuntimeStatus() {
+    private func updateRuntimeStatus(engine: WindowSnapResolvedEngine) {
         guard activeSettings != nil else { return }
         if runtime.deviceCount == 0 {
             status = "No trackpad connected"
         } else if !runtime.healthy {
             status = "Gesture capture is unavailable. Gestures are paused."
-        } else if resolvedEngine == .macOS && requestedSettings.hasRectangleOnlyAction {
+        } else if engine == .macOS && requestedSettings.hasRectangleOnlyAction {
             status = requestedSettings.snapMode == .macOS
                 ? "Some mapped actions require Rectangle. Switch Snap with to Automatic or Rectangle."
                 : "Ready (some actions require Rectangle)"
@@ -654,11 +627,11 @@ final class WindowGestureRuntime: @unchecked Sendable {
         changed?()
     }
 
-    private func allowsGestures(for bundleID: String?) -> Bool {
+    private func allowsGestures(for bundleID: String?, engine: WindowSnapResolvedEngine) -> Bool {
         WindowGestureAppFilter.allowsGestures(
             bundleID: bundleID,
             userExcluded: excludedBundles,
-            usingRectangle: resolvedEngine == .rectangle,
+            usingRectangle: engine == .rectangle,
             rectangleDisabled: rectangleDisabledApps,
             rectangleFullIgnorePrefixes: rectangleFullIgnorePrefixes
         )
@@ -678,7 +651,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
               let app = NSRunningApplication(processIdentifier: target.pid),
               !app.isTerminated,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              allowsGestures(for: app.bundleIdentifier) else { return }
+              allowsGestures(for: app.bundleIdentifier, engine: engine) else { return }
 
         let actionToken = actionEpoch.bump()
         let runtime = self.runtime

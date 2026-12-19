@@ -415,52 +415,18 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
         source.invalidateSession()
     }
 
-    func receive(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout {
-            let (eventGeneration, pendingPrefix) = stateLock.withLock { () -> (UInt, [CGEvent]) in
-                guard capture.decision == .pending else { return (generation, []) }
-                let copy = prefix
-                prefix = []
-                return (generation, copy)
-            }
-            for item in pendingPrefix { item.tapPostEvent(proxy) }
-            let notifications = resetInterruptedSession(expectedGeneration: eventGeneration)
-            deliverDecisions(notifications, expectedGeneration: eventGeneration)
-
-            let reenabled = stateLock.withLock { () -> Bool in
-                guard generation == eventGeneration, let tap else { return false }
-                CGEvent.tapEnable(tap: tap, enable: true)
-                return CGEvent.tapIsEnabled(tap: tap)
-            }
-            if !reenabled {
-                if Thread.isMainThread {
-                    let recovered = lifecycleLock.withLock { () -> Bool in
-                        guard stateLock.withLock({ self.generation == eventGeneration }) else { return true }
-                        return reenableOrRecreateLocked()
-                    }
-                    if !recovered {
-                        stop()
-                        deliverFailed(expectedGeneration: nil)
-                    }
-                } else {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        let outcome: (stale: Bool, recovered: Bool) = self.lifecycleLock.withLock {
-                            guard self.stateLock.withLock({ self.generation == eventGeneration }) else { return (true, true) }
-                            if self.reenableOrRecreateLocked() { return (false, true) }
-                            self.stopLocked()
-                            return (false, false)
-                        }
-                        if !outcome.stale, !outcome.recovered {
-                            self.deliverFailed(expectedGeneration: nil)
-                        }
-                    }
-                }
-            }
-            return Unmanaged.passUnretained(event)
+    @MainActor private func finishInterruption(generation expected: UInt, retry: Bool) {
+        let shouldFail = lifecycleLock.withLock { () -> Bool in
+            guard stateLock.withLock({ generation == expected }) else { return false }
+            if retry && reenableOrRecreateLocked() { return false }
+            stopLocked()
+            return true
         }
+        if shouldFail { failed?() }
+    }
 
-        if type == .tapDisabledByUserInput {
+    func receive(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let (eventGeneration, pendingPrefix) = stateLock.withLock { () -> (UInt, [CGEvent]) in
                 guard capture.decision == .pending else { return (generation, []) }
                 let copy = prefix
@@ -470,18 +436,21 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
             for item in pendingPrefix { item.tapPostEvent(proxy) }
             let notifications = resetInterruptedSession(expectedGeneration: eventGeneration)
             deliverDecisions(notifications, expectedGeneration: eventGeneration)
+
+            let timedOut = type == .tapDisabledByTimeout
+            if timedOut {
+                let reenabled = stateLock.withLock { () -> Bool in
+                    guard generation == eventGeneration, let tap else { return false }
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                    return CGEvent.tapIsEnabled(tap: tap)
+                }
+                if reenabled { return Unmanaged.passUnretained(event) }
+            }
             if Thread.isMainThread {
-                stop()
-                deliverFailed(expectedGeneration: nil)
+                MainActor.assumeIsolated { finishInterruption(generation: eventGeneration, retry: timedOut) }
             } else {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    let shouldFail = self.lifecycleLock.withLock { () -> Bool in
-                        guard self.stateLock.withLock({ self.generation == eventGeneration }) else { return false }
-                        self.stopLocked()
-                        return true
-                    }
-                    if shouldFail { self.deliverFailed(expectedGeneration: nil) }
+                    self?.finishInterruption(generation: eventGeneration, retry: timedOut)
                 }
             }
             return Unmanaged.passUnretained(event)
@@ -614,18 +583,6 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
                         self.decisionChanged?(decision, token)
                     }
                 }
-            }
-        }
-    }
-
-    private func deliverFailed(expectedGeneration: UInt?) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { failed?() }
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if let expectedGeneration, !self.stateLock.withLock({ self.generation == expectedGeneration }) { return }
-                MainActor.assumeIsolated { self.failed?() }
             }
         }
     }

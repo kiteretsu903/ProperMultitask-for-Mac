@@ -137,25 +137,6 @@ final class TrackpadMultitouchBus: @unchecked Sendable {
         }
     }
 
-    func unregisterShelf(_ client: ShelfTrackpadSource) {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        let shouldStopHardware = deliveryLock.withLock {
-            stateLock.withLock { () -> Bool in
-                guard shelfClient === client else { return false }
-                shelfClient = nil
-                if sessionOwner == .shelfPinch { sessionOwner = .undecided }
-                guard windowClient == nil else { return false }
-                accepting = false
-                callbackEpoch &+= 1
-                activeDeviceContacts.removeAll()
-                sessionOwner = .undecided
-                return true
-            }
-        }
-        if shouldStopHardware { stopHardwareLocked() }
-    }
-
     func registerWindow(_ client: WindowTrackpadSource) -> Bool {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
@@ -169,15 +150,24 @@ final class TrackpadMultitouchBus: @unchecked Sendable {
         return true
     }
 
+    func unregisterShelf(_ client: ShelfTrackpadSource) {
+        unregister(client, at: \.shelfClient, owner: .shelfPinch)
+    }
+
     func unregisterWindow(_ client: WindowTrackpadSource) {
+        unregister(client, at: \.windowClient, owner: .windowSwipe)
+    }
+
+    private func unregister<Client: AnyObject>(_ client: Client,
+        at slot: ReferenceWritableKeyPath<TrackpadMultitouchBus, Client?>, owner: SessionOwner) {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         let shouldStopHardware = deliveryLock.withLock {
             stateLock.withLock { () -> Bool in
-                guard windowClient === client else { return false }
-                windowClient = nil
-                if sessionOwner == .windowSwipe { sessionOwner = .undecided }
-                guard shelfClient == nil else { return false }
+                guard self[keyPath: slot] === client else { return false }
+                self[keyPath: slot] = nil
+                if sessionOwner == owner { sessionOwner = .undecided }
+                guard shelfClient == nil, windowClient == nil else { return false }
                 accepting = false
                 callbackEpoch &+= 1
                 activeDeviceContacts.removeAll()

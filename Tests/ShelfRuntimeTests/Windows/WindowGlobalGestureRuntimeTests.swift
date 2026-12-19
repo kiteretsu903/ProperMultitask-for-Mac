@@ -47,9 +47,11 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
         XCTAssertEqual(windowFrames.count, 6)
 
         shelfSource.stop()
+        assertAcceptingCallbacks(bus, true)
         bus.deliver(device: 1, contacts: initialContacts, time: 1.50)
         XCTAssertEqual(windowFrames.count, 7, "Stopping pinch keeps window swipe bus active")
         windowSource.stop()
+        assertAcceptingCallbacks(bus, false)
     }
 
     func testShelfPinchRecognizesAfterSessionInvalidationAndEligibilityChange() {
@@ -66,6 +68,10 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
             }
         }
 
+        let windowSource = WindowTrackpadSource(bus: bus)
+        XCTAssertTrue(windowSource.start())
+        windowSource.stop()
+        assertAcceptingCallbacks(bus, true)
         shelfSource.invalidateSession()
         shelfSource.updateEligibility(inward: false, outward: true)
         shelfSource.updateEligibility(inward: true, outward: true)
@@ -88,6 +94,14 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
         wait(for: [expectation], timeout: 1.0)
         XCTAssertTrue(received.contains { $0.direction == .inward })
         shelfSource.stop()
+        assertAcceptingCallbacks(bus, false)
+    }
+
+    private func assertAcceptingCallbacks(_ bus: TrackpadMultitouchBus, _ expected: Bool,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let epoch = bus.beginCallback()
+        if epoch != nil { bus.endCallback() }
+        XCTAssertEqual(epoch != nil, expected, file: file, line: line)
     }
 
     @MainActor func testWindowGlobalGestureLifecycleEngineTransitionsAndPersistence() {
