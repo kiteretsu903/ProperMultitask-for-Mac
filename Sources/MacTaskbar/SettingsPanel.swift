@@ -440,8 +440,27 @@ struct ShelfCategoryManagerData {
         Text(title).font(.headline)
     }
 
-    private func toggle(_ title: String, _ key: ReferenceWritableKeyPath<Settings, Bool>, id: String) -> some View {
-        Toggle(title, isOn: model.binding(key)).toggleStyle(.switch).accessibilityIdentifier(id)
+    private func toggle(
+        _ title: String,
+        _ key: ReferenceWritableKeyPath<Settings, Bool>,
+        subtitle: String? = nil,
+        id: String
+    ) -> some View {
+        Toggle(isOn: model.binding(key)) {
+            if let subtitle {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(title)
+            }
+        }
+        .toggleStyle(.switch)
+        .accessibilityIdentifier(id)
     }
 
     private func slider(
@@ -600,12 +619,14 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                toggle("Liquid Glass", \Settings.liquidGlassEnabled, id: "liquid-glass")
-                    .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
-                if !SurfaceRenderingMode.supportsLiquidGlass {
-                    note("Requires macOS 26 or later.")
-                }
-                toggle("Pointer light", \Settings.pointerLight, id: "pointer-light")
+                toggle(
+                    "Liquid Glass",
+                    \Settings.liquidGlassEnabled,
+                    subtitle: SurfaceRenderingMode.supportsLiquidGlass ? nil : "Requires macOS 26 or later.",
+                    id: "liquid-glass"
+                )
+                .disabled(!SurfaceRenderingMode.supportsLiquidGlass)
+                toggle("Cursor glow", \Settings.pointerLight, id: "pointer-light")
             } header: {
                 sectionTitle("Appearance & Effects")
             }
@@ -631,10 +652,12 @@ struct ShelfCategoryManagerData {
                     model.owner?.openSC()
                 }
             } header: {
-                HStack(alignment: .center, spacing: 8) {
+                if settings.dismissedSetupAlerts.isEmpty {
                     sectionTitle("Permissions & System")
-                    Spacer(minLength: 8)
-                    if !settings.dismissedSetupAlerts.isEmpty {
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        sectionTitle("Permissions & System")
+                        Spacer(minLength: 8)
                         Button("Restore Alerts") {
                             model.controller.restoreIgnoredSetupAlerts()
                             model.refresh()
@@ -642,14 +665,6 @@ struct ShelfCategoryManagerData {
                         .controlSize(.small)
                         .accessibilityIdentifier("restore-ignored-alerts")
                     }
-                    Button("Refresh") {
-                        model.controller.windowGesture.refreshSystemSettings()
-                        model.controller.loginLaunch.refresh()
-                        model.controller.refreshSetupAlerts()
-                        model.refresh()
-                    }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("refresh-setup-status")
                 }
             } footer: {
                 Text("Status updates automatically when returning from System Settings.")
@@ -763,8 +778,12 @@ struct ShelfCategoryManagerData {
                     toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
                 }
 
-                toggle("Show notification badges", \Settings.taskbarNotificationBadges, id: "taskbar-notification-badges")
-                note("Only available for apps shown in the Dock (pinned or running).")
+                toggle(
+                    "Show notification badges",
+                    \Settings.taskbarNotificationBadges,
+                    subtitle: "Only available for apps shown in the Dock (pinned or running).",
+                    id: "taskbar-notification-badges"
+                )
             } header: {
                 sectionTitle("Capsules")
             }
@@ -778,8 +797,12 @@ struct ShelfCategoryManagerData {
             Section {
                 toggle("Auto-hide taskbar", \Settings.autoHideTaskbar, id: "auto-hide")
                 slider("Reveal delay", model.revealDelay, range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
-                toggle("Reserve space for taskbar", \Settings.keepTaskbarSpaceClear, id: "work-area")
-                note("Prevents maximized windows from overlapping the taskbar.")
+                toggle(
+                    "Reserve space for taskbar",
+                    \Settings.keepTaskbarSpaceClear,
+                    subtitle: "Prevents maximized windows from overlapping the taskbar.",
+                    id: "work-area"
+                )
                 if !model.status.isEmpty { note(model.status) }
             } header: {
                 sectionTitle("Auto-Hide & Work Area")
@@ -917,8 +940,12 @@ struct ShelfCategoryManagerData {
 
                 slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
                 toggle("Smooth preview-to-window transition", \Settings.previewSmoothTransition, id: "preview-smooth-transition")
-                toggle("Stage Manager compatibility", \Settings.previewStageManagerProtection, id: "preview-stage-manager-protection")
-                note("Prevents distorted previews when Stage Manager is active.")
+                toggle(
+                    "Stage Manager compatibility",
+                    \Settings.previewStageManagerProtection,
+                    subtitle: "Prevents distorted previews when Stage Manager is active.",
+                    id: "preview-stage-manager-protection"
+                )
                 if model.controller.snapshots.protectedPreviewCount > 0 {
                     LabeledContent(
                         "Protected preview images",
@@ -963,36 +990,6 @@ struct ShelfCategoryManagerData {
     private var launchpad: some View {
         Group {
             Section {
-                HStack {
-                    Text("Keyboard shortcut")
-                    Spacer()
-                    Text(model.controller.globalShortcut.appPanelSummaryStatus)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("shelf-shortcut-status")
-
-                Button("Configure in Shortcuts…") {
-                    model.owner?.navigation.select(.shortcuts)
-                }
-                .accessibilityIdentifier("shelf-open-shortcuts-tab")
-
-                HStack {
-                    Text("Pinch gesture")
-                    Spacer()
-                    Text(settings.shelfGestureEnabled ? model.controller.globalGesture.status : "Off")
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("shelf-gesture-status")
-
-                Button("Configure in Gestures…") {
-                    model.owner?.navigation.select(.gestures)
-                }
-                .accessibilityIdentifier("shelf-open-gestures-tab")
-            } header: {
-                sectionTitle("Shortcuts & Gestures")
-            }
-
-            Section {
                 Picker("Appearance", selection: model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -1001,8 +998,12 @@ struct ShelfCategoryManagerData {
                     ForEach(ShelfAnimation.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("shelf-animation")
-                toggle("Show notification badges", \Settings.shelfNotificationBadges, id: "shelf-notification-badges")
-                note("Only available for apps shown in the Dock (pinned or running).")
+                toggle(
+                    "Show notification badges",
+                    \Settings.shelfNotificationBadges,
+                    subtitle: "Only available for apps shown in the Dock (pinned or running).",
+                    id: "shelf-notification-badges"
+                )
             } header: {
                 sectionTitle("Appearance")
             }
@@ -1121,8 +1122,12 @@ struct ShelfCategoryManagerData {
     private var stickies: some View {
         Group {
             Section {
-                toggle("Enable Stickies", \Settings.stickiesEnabled, id: "stickies-enabled")
-                note("Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.")
+                toggle(
+                    "Enable Stickies",
+                    \Settings.stickiesEnabled,
+                    subtitle: "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.",
+                    id: "stickies-enabled"
+                )
             } header: {
                 sectionTitle("Stickies")
             }
