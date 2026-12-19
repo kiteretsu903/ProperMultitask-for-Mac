@@ -51,12 +51,8 @@ struct ShelfCategoryManagerData {
         Binding(get: { self.settings.groupItemsByApp }, set: { self.controller.setGroupItemsByApp($0) })
     }
 
-    var overlay: Binding<Double> {
-        Binding(get: { self.settings.backgroundOpacity * 100 }, set: { self.settings.backgroundOpacity = $0 / 100 })
-    }
-
-    var selectionStrength: Binding<Double> {
-        Binding(get: { self.settings.selectionStrength * 100 }, set: { self.settings.selectionStrength = $0 / 100 })
+    func scaled(_ key: ReferenceWritableKeyPath<Settings, Double>, by factor: Double) -> Binding<Double> {
+        Binding(get: { self.settings[keyPath: key] * factor }, set: { self.settings[keyPath: key] = $0 / factor })
     }
 
     var selectionColor: Binding<Color> {
@@ -64,10 +60,6 @@ struct ShelfCategoryManagerData {
             get: { Color(nsColor: SelectionTint.color(hex: self.settings.selectionCustomColor) ?? .controlAccentColor) },
             set: { self.settings.selectionCustomColor = SelectionTint.hex(NSColor($0)) }
         )
-    }
-
-    var revealDelay: Binding<Double> {
-        Binding(get: { self.settings.fullscreenRevealDelay * 1000 }, set: { self.settings.fullscreenRevealDelay = $0 / 1000 })
     }
 
     var fullPreviewDelay: Binding<Double> {
@@ -85,25 +77,8 @@ struct ShelfCategoryManagerData {
     }
 
     func grid(_ key: WritableKeyPath<ShelfConfiguration, Int>) -> Binding<Double> {
-        Binding(
-            get: { Double(self.settings.shelfConfiguration[keyPath: key]) },
-            set: { value in
-                var config = self.settings.shelfConfiguration
-                config[keyPath: key] = Int(value.rounded())
-                self.settings.shelfConfiguration = config
-            }
-        )
-    }
-
-    func dimension(_ key: WritableKeyPath<ShelfConfiguration, Double>) -> Binding<Double> {
-        Binding(
-            get: { self.settings.shelfConfiguration[keyPath: key] },
-            set: { value in
-                var config = self.settings.shelfConfiguration
-                config[keyPath: key] = value
-                self.settings.shelfConfiguration = config
-            }
-        )
+        Binding(get: { Double(self.settings.shelfConfiguration[keyPath: key]) },
+                set: { self.settings.shelfConfiguration[keyPath: key] = Int($0.rounded()) })
     }
 
     func resetGrid() { settings.shelfConfiguration = .init() }
@@ -731,7 +706,7 @@ struct ShelfCategoryManagerData {
                     }
                     .accessibilityIdentifier("taskbar-theme")
 
-                    slider("Background opacity", model.overlay, range: 0...100, unit: "%", id: "overlay-opacity")
+                    slider("Background opacity", model.scaled(\Settings.backgroundOpacity, by: 100), range: 0...100, unit: "%", id: "overlay-opacity")
 
                     Picker("Style", selection: model.binding(\Settings.layout)) {
                         ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -799,7 +774,7 @@ struct ShelfCategoryManagerData {
 
             Section {
                 toggle("Auto-hide taskbar", \Settings.autoHideTaskbar, id: "auto-hide")
-                slider("Reveal delay", model.revealDelay, range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
+                slider("Reveal delay", model.scaled(\Settings.fullscreenRevealDelay, by: 1000), range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
                 toggle(
                     "Reserve space for taskbar",
                     \Settings.keepTaskbarSpaceClear,
@@ -823,7 +798,7 @@ struct ShelfCategoryManagerData {
                                 .accessibilityIdentifier("selection-tint-color")
                         }
                         if settings.selectionTintMode != .disabled {
-                            slider("Tint strength", model.selectionStrength, range: 0...100, unit: "%", id: "selection-tint-strength")
+                            slider("Tint strength", model.scaled(\Settings.selectionStrength, by: 100), range: 0...100, unit: "%", id: "selection-tint-strength")
                         }
                     }
                 }
@@ -1059,8 +1034,8 @@ struct ShelfCategoryManagerData {
 
             Section {
                 SettingsDisclosure(title: "Panel size", symbol: "arrow.up.left.and.arrow.down.right") {
-                    slider("Width", model.dimension(\ShelfConfiguration.width), range: 760...1440, step: 10, id: "shelf-setting-2")
-                    slider("Height", model.dimension(\ShelfConfiguration.height), range: 570...1000, step: 10, id: "shelf-setting-3")
+                    slider("Width", model.binding(\Settings.shelfConfiguration.width), range: 760...1440, step: 10, id: "shelf-setting-2")
+                    slider("Height", model.binding(\Settings.shelfConfiguration.height), range: 570...1000, step: 10, id: "shelf-setting-3")
                     Button("Reset Size & Grid") { model.resetGrid() }
                         .accessibilityIdentifier("shelf-reset-grid")
                 }

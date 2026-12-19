@@ -1237,21 +1237,37 @@ import TaskbarCore
         settings.groupItemsByApp = enabled
         writeStatus()
     }
+    private func reorderSlots(on panel: BarPanel, pinned: Bool) -> [TaskbarOrderSlot]? {
+        guard reorderDisplayID == panel.displayID, panel.targetPresented, !panel.isSliding else { return nil }
+        return panel.buttons.compactMap { button in
+            guard (button.pinnedBundleID != nil) == pinned, let item = button.reorderItem else { return nil }
+            return TaskbarOrderSlot(item:item,minX:button.frame.minX,maxX:button.frame.maxX)
+        }
+    }
+
+    private func commitReorder(on panel: BarPanel, offset: NSPoint?,
+                               moving: (TaskButton) -> Bool, apply: () -> Void) {
+        var origins = Dictionary(uniqueKeysWithValues: panels.map { ($0.key,$0.value.reorderOrigins()) })
+        if let offset {
+            // Land from the drag image while displaced neighbors slide from their old slots.
+            for button in panel.buttons where moving(button) {
+                origins[panel.displayID]?[button.accessibilityIdentifier()] = button.frame.offsetBy(dx:offset.x,dy:offset.y)
+            }
+        }
+        apply()
+        // Finish AppKit's drop before replacing or repositioning its views.
+        DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
+    }
+
     func reorder(_ source: TaskButton, on panel: BarPanel, at x: CGFloat, commit: Bool) -> CGFloat? {
         guard let item = source.draggedItem else { return nil }
         if let pinnedID = source.pinnedBundleID {
-            guard reorderDisplayID == panel.displayID, panel.targetPresented, !panel.isSliding else { return nil }
-            let slots = panel.buttons.compactMap { button -> TaskbarOrderSlot? in
-                guard button.pinnedBundleID != nil, let slotItem = button.reorderItem else { return nil }
-                return TaskbarOrderSlot(item: slotItem,minX: button.frame.minX,maxX: button.frame.maxX)
-            }
+            guard let slots = reorderSlots(on:panel,pinned:true) else { return nil }
             guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: true) else { return nil }
             let targetApp = destination.target.app
             if targetApp != pinnedID {
-                let dragOffset: NSPoint? = {
-                    source.showGroupReorderPreview(true)
-                    return source.reorderPreviewOffset()
-                }()
+                source.showGroupReorderPreview(true)
+                let dragOffset = source.reorderPreviewOffset()
                 guard let fromIndex = settings.pinnedTaskbarApps.firstIndex(of: pinnedID) else { return nil }
                 var updated = settings.pinnedTaskbarApps
                 updated.remove(at: fromIndex)
@@ -1264,22 +1280,14 @@ import TaskbarCore
                 updated.insert(pinnedID,at: min(max(0,insertAt),updated.count))
                 guard updated != settings.pinnedTaskbarApps else { return nil }
                 if commit {
-                    var origins = Dictionary(uniqueKeysWithValues: panels.map { ($0.key,$0.value.reorderOrigins()) })
-                    if let offset = dragOffset {
-                        for button in panel.buttons where button.pinnedBundleID == pinnedID {
-                            origins[panel.displayID]?[button.accessibilityIdentifier()] = button.frame.offsetBy(dx: offset.x,dy: offset.y)
-                        }
+                    commitReorder(on:panel, offset:dragOffset, moving:{ $0.pinnedBundleID == pinnedID }) {
+                        settings.pinnedTaskbarApps = updated
                     }
-                    settings.pinnedTaskbarApps = updated
-                    DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
                 }
-                return destination.markerX
             } else {
                 guard !item.windows.isEmpty else { return nil }
-                let dragOffset: NSPoint? = {
-                    source.showGroupReorderPreview(false)
-                    return source.reorderPreviewOffset()
-                }()
+                source.showGroupReorderPreview(false)
+                let dragOffset = source.reorderPreviewOffset()
                 var updated = windowOrder
                 guard updated.move(item,to: destination.target,groupByApp: settings.groupItemsByApp) else { return nil }
                 let appItems = slots.filter { $0.item.app == pinnedID }.map(\.item)
@@ -1287,19 +1295,14 @@ import TaskbarCore
                 let afterTokens = updated.arranged(appItems,groupByApp: settings.groupItemsByApp).flatMap(\.windows)
                 guard afterTokens != beforeTokens else { return nil }
                 if commit {
-                    var origins = Dictionary(uniqueKeysWithValues: panels.map { ($0.key,$0.value.reorderOrigins()) })
-                    if let offset = dragOffset {
-                        for button in panel.buttons {
-                            guard let member = button.reorderItem,
-                                  member.windows.contains(where: { item.windows.contains($0) }) else { continue }
-                            origins[panel.displayID]?[button.accessibilityIdentifier()] = button.frame.offsetBy(dx: offset.x,dy: offset.y)
-                        }
+                    commitReorder(on:panel, offset:dragOffset, moving:{ button in
+                        button.reorderItem?.windows.contains(where:item.windows.contains) == true
+                    }) {
+                        windowOrder = updated; persistWindowOrder()
                     }
-                    windowOrder = updated; persistWindowOrder()
-                    DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
                 }
-                return destination.markerX
             }
+            return destination.markerX
         }
         return reorder(item,on:panel,at:x,commit:commit) { group in
             source.showGroupReorderPreview(group)
@@ -1310,31 +1313,19 @@ import TaskbarCore
     /// shared ordering transaction. Preview cannot mutate or save the order.
     func reorder(_ item: LayoutItem, on panel: BarPanel, at x: CGFloat, commit: Bool,
                  updateDragPreview: (Bool) -> NSPoint?) -> CGFloat? {
-        guard reorderDisplayID == panel.displayID,
-              panel.targetPresented, !panel.isSliding else { return nil }
-        let slots = panel.buttons.filter { $0.pinnedBundleID == nil }.compactMap { button -> TaskbarOrderSlot? in
-            guard let item = button.reorderItem else { return nil }
-            return TaskbarOrderSlot(item: item,minX: button.frame.minX,maxX: button.frame.maxX)
-        }
+        guard let slots = reorderSlots(on:panel,pinned:false) else { return nil }
         guard let destination = TaskbarReorder.destination(source: item,x: x,slots: slots,groupByApp: settings.groupItemsByApp) else { return nil }
-        let dragOffset = updateDragPreview(settings.groupItemsByApp && destination.target.app != item.app)
+        let movingApp = settings.groupItemsByApp && destination.target.app != item.app
+        let dragOffset = updateDragPreview(movingApp)
         var updated = windowOrder
         guard updated.move(item,to: destination.target,groupByApp: settings.groupItemsByApp) else { return nil }
         if commit {
-            var origins = Dictionary(uniqueKeysWithValues: panels.map { ($0.key,$0.value.reorderOrigins()) })
-            if let offset = dragOffset {
-                let movingApp = settings.groupItemsByApp && destination.target.app != item.app
-                for button in panel.buttons {
-                    guard let member = button.reorderItem, member.app == item.app,
-                          movingApp || member.windows.contains(where: { item.windows.contains($0) }) else { continue }
-                    // Land from the actual drag image, while displaced neighbors
-                    // slide from their old slots. All app members move in sync.
-                    origins[panel.displayID]?[button.accessibilityIdentifier()] = button.frame.offsetBy(dx: offset.x,dy: offset.y)
-                }
+            commitReorder(on:panel, offset:dragOffset, moving:{ button in
+                guard let member = button.reorderItem, member.app == item.app else { return false }
+                return movingApp || member.windows.contains(where:item.windows.contains)
+            }) {
+                windowOrder = updated; persistWindowOrder()
             }
-            windowOrder = updated; persistWindowOrder()
-            // Finish AppKit's drop before replacing/repositioning its views.
-            DispatchQueue.main.async { [weak self] in self?.render(reorderFrom: origins); self?.writeStatus() }
         }
         return destination.markerX
     }
@@ -2292,15 +2283,7 @@ import TaskbarCore
         let id = current.identity
         // Rapid toggles follow the latest requested state while AX is catching up.
         if focusFeedback == .minimized(id) { activate(current); return }
-        if focusFeedback == .focused(id) {
-            let feedback = presentFocusFeedback(.minimized(id))
-            Task {
-                guard self.capsuleActionRevision == revision else { return }
-                _ = await self.action(id,"minimize",feedbackRevision: feedback)
-                self.refresh()
-            }
-            return
-        }
+        if focusFeedback == .focused(id) { minimizeFromCapsule(id,revision:revision); return }
         guard !current.minimized, !current.appHidden,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else {
             activate(current); return
@@ -2311,12 +2294,15 @@ import TaskbarCore
             guard focused, NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else {
                 self.activate(current); return
             }
-            let feedback = self.presentFocusFeedback(.minimized(id))
-            Task {
-                guard self.capsuleActionRevision == revision else { return }
-                _ = await self.action(id,"minimize",feedbackRevision: feedback)
-                self.refresh()
-            }
+            self.minimizeFromCapsule(id,revision:revision)
+        }
+    }
+    private func minimizeFromCapsule(_ id: WindowIdentity, revision: Int) {
+        let feedback = presentFocusFeedback(.minimized(id))
+        Task {
+            guard capsuleActionRevision == revision else { return }
+            _ = await action(id,"minimize",feedbackRevision:feedback)
+            refresh()
         }
     }
     func activateFromPreview(_ window: TrackedWindow) {
