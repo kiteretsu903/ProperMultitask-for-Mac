@@ -1151,9 +1151,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     pendingRevealFocus = firstPresentation && !animation.usesGenie && !wasOccupied
                     if !pendingRevealFocus { canvas?.focusSearch(explicit:false) }
                 }
-                // Commit an active editor and native warp sources while hidden.
-                // A first flat opening draws just once, with its moving plane.
-                if !pendingRevealFocus && revealHost?.isRevealing != true {
+                // Prepare the material and canvas while hidden so the first
+                // draw cannot consume the start of the Scale spring.
+                let prepareScale = animation.usesScale && !wasOccupied && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                if prepareScale {
+                    let (seed,final) = Self.revealCoordinates(opener,destination,in:revealEnvelope)
+                    revealHost?.prepareScale(animation,seed:seed,final:final)
+                }
+                if prepareScale || (!pendingRevealFocus && revealHost?.isRevealing != true) {
                     measureGesturePreparation("drawAndFlush") {
                         panel?.displayIfNeeded(); CATransaction.flush()
                     }

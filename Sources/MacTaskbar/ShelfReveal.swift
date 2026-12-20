@@ -49,8 +49,25 @@ enum ShelfReveal {
     private var scalePlans: [Bool:ShelfScalePlan] = [:]
     private var movingGrid: (layer:CALayer, scale:CGFloat, raster:CGFloat)?
 
+    // Leave the actual button visible where the moving material overlaps it.
+    // This contour stays in window coordinates while the panel tilts and shrinks.
+    private let launcherMask = CAShapeLayer()
+    private func exposeLauncher(_ seed: CGRect) {
+        let shape = ConcentricCapsule.launcher(height:seed.height)
+        let cutout = CGMutablePath()
+        cutout.addRect(bounds)
+        cutout.addPath(shape.path(in:seed))
+        launcherMask.bounds = bounds
+        launcherMask.position = CGPoint(x:bounds.midX,y:bounds.midY)
+        launcherMask.contentsScale = window?.backingScaleFactor ?? 2
+        launcherMask.fillRule = .evenOdd
+        launcherMask.path = cutout
+        layer?.mask = launcherMask
+    }
+
     private func stopScale() {
         guard let grid = movingGrid else { return }
+        layer?.mask = nil
         grid.layer.removeAnimation(forKey:ShelfScalePlan.gridKey)
         grid.layer.contentsScale = grid.scale
         grid.layer.rasterizationScale = grid.raster
@@ -142,6 +159,7 @@ enum ShelfReveal {
     private func playScale(_ motion:ShelfRevealMotion,seed:CGRect,final:CGRect) {
         let plate = flatPlate.layer!, plane = motionView.layer!, content = canvas.layer!
         let plan = scalePlan(motion,seed:seed,final:final)
+        exposeLauncher(seed)
         let scale = window?.backingScaleFactor ?? 2
         let bounds = CGRect(origin:.zero,size:logicalSize)
         for layer in [softShadow,outlineMask,plane] {
@@ -153,7 +171,7 @@ enum ShelfReveal {
         plane.opacity = 1
         content.anchorPoint = .zero; content.position = .zero; content.transform = CATransform3DIdentity
         content.opacity = plan.alpha
-        plate.opacity = plan.alpha
+        plate.opacity = 1
         if let mask = plan.liveMask {
             flatPlate.setShape(radius:18)
             plate.transform = plan.surface
@@ -170,7 +188,7 @@ enum ShelfReveal {
         softShadow.add(plan.shadow,forKey:"shelf-reveal")
         outlineMask.add(plan.mask,forKey:"shelf-reveal")
         plane.add(plan.movement,forKey:"shelf-reveal")
-        plate.add(plan.plate,forKey:"shelf-reveal")
+        if let surface = plan.plate { plate.add(surface,forKey:"shelf-reveal") }
         content.add(plan.art,forKey:"shelf-reveal")
         let grid = canvas.scroll.layer!
         movingGrid = (grid,grid.contentsScale,grid.rasterizationScale)

@@ -78,6 +78,20 @@ final class ShelfAnimationModeTests: XCTestCase {
                     let mask = try XCTUnwrap(clip.layer?.mask?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let paths = try XCTUnwrap((mask.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "path" }?.values as? [CGPath])
                     XCTAssertEqual(paths,shadows)
+                    if animation.usesScale {
+                        let panel = try XCTUnwrap(host.window)
+                        let button = host.convert(panel.convertFromScreen(anchor),from:nil)
+                        let aperture = try XCTUnwrap(host.layer?.mask as? CAShapeLayer)
+                        let cutout = try XCTUnwrap(aperture.path)
+                        let rule:CGPathFillRule = aperture.fillRule == .evenOdd ? .evenOdd : .winding
+                        XCTAssertFalse(cutout.contains(CGPoint(x:button.midX,y:button.midY),using:rule))
+                        XCTAssertTrue(cutout.contains(CGPoint(x:button.midX,y:button.minY-4),using:rule))
+                        let parent = host.canvas.usesLiquidGlass ? host : host.canvas.superview
+                        let plate = try XCTUnwrap(parent?.subviews.compactMap { $0 as? MaterialSurface }.first?.layer)
+                        let group = plate.animation(forKey:"shelf-reveal") as? CAAnimationGroup
+                        XCTAssertEqual(plate.opacity,1)
+                        XCTAssertFalse(group?.animations?.contains { ($0 as? CAPropertyAnimation)?.keyPath == "opacity" } == true)
+                    }
                     if host.canvas.usesLiquidGlass {
                         let plate = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
                         let layer = try XCTUnwrap(plate.layer)
@@ -142,6 +156,13 @@ final class ShelfAnimationModeTests: XCTestCase {
                     let filters = try XCTUnwrap(content.animations as? [CAKeyframeAnimation])
                     let blur = filters.first { $0.keyPath == ShelfRevealHost.focusPath }
                     XCTAssertEqual(blur != nil,animation.usesSoftFocus)
+                    if animation.usesScale {
+                        let opacity = try XCTUnwrap(filters.first { $0.keyPath == "opacity" }?.values as? [NSNumber])
+                        let full = try XCTUnwrap(heights.max())
+                        let mid = try XCTUnwrap(heights.firstIndex { (0.6...0.7).contains($0 / full) })
+                        XCTAssertEqual(opacity[seed].doubleValue,0)
+                        XCTAssertEqual(opacity[mid].doubleValue,1)
+                    }
                     if let blur {
                         let values = try XCTUnwrap(blur.values as? [NSNumber])
                         XCTAssertEqual(values.count,widths.count)
@@ -152,6 +173,7 @@ final class ShelfAnimationModeTests: XCTestCase {
                     }
                     try await self.waitUntil("Panel did not settle") { !portal.presentationAnimating }
                     XCTAssertEqual(portal.revealProgress,closing ? 0 : 1)
+                    XCTAssertNil(host.layer?.mask)
                 }
             }
         }

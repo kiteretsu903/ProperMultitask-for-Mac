@@ -13,8 +13,8 @@ import SwiftUI
     let geometry: Geometry
     let duration: Double
     let to: CGPoint, transform: CATransform3D, surface: CATransform3D, alpha: Float, contour: CGPath
-    let movement, shadow, mask, plate, art: CAAnimationGroup
-    let liveMask: CAAnimationGroup?
+    let movement, shadow, mask, art: CAAnimationGroup
+    let plate, liveMask: CAAnimationGroup?
     private let meshValues: [Any], meshTimes: [NSNumber]
     init(_ motion: ShelfRevealMotion, _ geometry: Geometry) {
         self.geometry = geometry
@@ -52,11 +52,10 @@ import SwiftUI
         let move: [CAAnimation] = [track("position", positions), track("transform", transforms)]
         movement = group(move)
         alpha = Float(samples[last].size)
-        let shadowFade = track("opacity", samples.map { min(1, $0.size * 8) })
-        // Start the plate on the launcher. Icons and shadow still emerge from zero.
-        let seedAlpha = motion.fullTravel && !motion.closing ? 0.68 : 0
-        let fade = track("opacity", samples.map { min(1, seedAlpha + (1 - seedAlpha) * $0.size * 8) })
-        art = group([track("opacity", samples.map { $0.size })])
+        // Keep the material live at full strength in both directions. Only the
+        // foreground and cast shadow emerge as the launcher grows.
+        let shadowFade = track("opacity", samples.map { ShelfFolderMorph.fade($0.size, from: 0, to: 0.48) })
+        art = group([track("opacity", samples.map { ShelfFolderMorph.fade($0.size, from: 0, to: 0.54) })])
         let shapes = samples.map {
             launcher.expanded(toRadius: 18, progress: ShelfFolderMorph.fade($0.size, from: 0, to: 0.60))
         }
@@ -75,7 +74,7 @@ import SwiftUI
                 NSValue(caTransform3D: $0.transform(target.size, anchor, position, art: false))
             }
             surface = projected[last].caTransform3DValue
-            plate = group([fade, track("transform", projected)])
+            plate = group([track("transform", projected)])
             let r = CGRect(origin: .zero, size: target.size)
             let curves = frames.indices.map { i -> CGPath in
                 let f = frames[i]
@@ -91,7 +90,7 @@ import SwiftUI
             liveMask = group([track("path", curves)])
         } else {
             surface = CATransform3DIdentity
-            plate = group([fade])
+            plate = nil
             liveMask = nil
         }
         // Keep the complete spring on all planar tracks. Thin mesh samples
@@ -149,7 +148,7 @@ import SwiftUI
 private struct Projection {
     // Fit vs the two existing normalized coordinates, never wall-clock time.
     static let pull: [(Double, Double)] = [
-        (0, 0), (0.04, 0.05), (0.244, 0.210), (0.293, 0.228), (0.429, 0.261), (0.543, 0.261), (0.64, 0.244),
+        (0, 0), (0.05, 0.004), (0.23, 0.069), (0.41, 0.168), (0.60, 0.247), (0.64, 0.244),
         (0.722, 0.216), (0.788, 0.184), (0.839, 0.154), (0.88, 0.125), (0.911, 0.099), (0.934, 0.080), (0.952, 0.062),
         (0.974, 0.038), (0.99, 0.017), (1, 0),
     ]
@@ -187,12 +186,11 @@ private struct Projection {
         // A square or icon-only launcher can be taller than the uniform artwork.
         scale = max(w / final.width, h / final.height)
         cx = seed.midX + (final.midX - seed.midX) * p
-        // Grow from the lower edge of Apps, then join the lifted path at
-        // its original position and velocity. Keep both spring responses intact.
-        let attached = seed.maxY + (final.maxY - seed.maxY) * s - h / 2
-        let lifted = seed.midY + (final.midY - seed.midY) * (p + Self.curve(Self.pull, p))
-        let release = ShelfFolderMorph.fade(p, from: 0.06, to: 0.44)
-        cy = attached + (lifted - attached) * release
+        // Start attached to Apps. Blend the two base spring coordinates
+        // before applying lift, so the release never amplifies the lift velocity.
+        let release = ShelfFolderMorph.fade(p, from: 0, to: 0.60)
+        let travel = s + (p - s) * release + Self.curve(Self.pull, p)
+        cy = seed.midY + (final.midY - seed.midY) * travel
         let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
         strength = Self.curve(Self.tilt, s)
         lean = side * w * strength / 2
