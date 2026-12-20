@@ -6,6 +6,8 @@ import TaskbarCore
 enum ShelfSpring {
     struct Pose {
         let position, size: Double
+        // Scale can reverse while its lower edge is still attached to Apps.
+        var attachment: Double = 0
     }
 
     static let openingInteractionDelay = 0.55
@@ -42,22 +44,24 @@ enum ShelfSpring {
                     size:spring(time,duration:duration,omega:closing ? 13.168 : 12.551,damping:closing ? 1.0258 : 0.9905))
     }
 
-    // A fresh Scale launch leaves Apps along the return path in reverse.
-    // Compress the long settling tail, then match the original spring with
-    // zero blend velocity at both ends. Fast playback uses the same poses.
+    // Leave Apps along the compressed return path. Give the top edge
+    // immediate motion while the base is pinned, then join the original
+    // spring at the same position and velocity. Fast reuses these poses.
     static let scaleOpening: [Pose] = {
         let origin = Pose(position:0,size:0)
         let duration = Self.duration(closing:false)
         var poses = samples(closing:false,duration:duration,from:origin,prior:origin)
         for i in poses.indices {
             let time = duration*Double(i)/Double(poses.count-1)
-            guard time < 0.20 else { break }
+            guard time < 0.22 else { break }
             let stretch = 1+time/0.12
             let back = response(at:Self.duration(closing:true)/(stretch*stretch),closing:true)
-            let blend = ShelfFolderMorph.fade(time,from:1.0/30,to:0.20)
+            let blend = ShelfFolderMorph.fade(time,from:1.0/30,to:0.22)
             let position = 1-back.position, size = 1-back.size
+            let rise = time*(1-ShelfFolderMorph.fade(time,from:0,to:0.085))
             poses[i] = Pose(position:position+(poses[i].position-position)*blend,
-                            size:size+(poses[i].size-size)*blend)
+                            size:size+(poses[i].size-size)*blend+rise,
+                            attachment:1-ShelfFolderMorph.fade(time,from:0.05,to:0.17))
         }
         return poses
     }()
@@ -69,11 +73,14 @@ enum ShelfSpring {
             let time = reference*Double(i)/Double(steps)
             let fraction = time/reference
             let progress = response(at:time,closing:closing)
-            func value(_ key:KeyPath<Pose,Double>) -> Double {
-                travel(from:from[keyPath:key],prior:prior[keyPath:key],to:closing ? 0 : 1,
-                       progress:progress[keyPath:key],elapsed:duration*fraction,referenceTime:time,fraction:fraction)
+            let target = closing ? 0.0 : 1.0
+            func value(_ key:KeyPath<Pose,Double>,to:Double,progress:Double) -> Double {
+                travel(from:from[keyPath:key],prior:prior[keyPath:key],to:to,
+                       progress:progress,elapsed:duration*fraction,referenceTime:time,fraction:fraction)
             }
-            return Pose(position:value(\.position),size:value(\.size))
+            return Pose(position:value(\.position,to:target,progress:progress.position),
+                        size:value(\.size,to:target,progress:progress.size),
+                        attachment:value(\.attachment,to:0,progress:progress.size))
         }
     }
 
@@ -126,6 +133,7 @@ final class ShelfRevealMotion {
         let index = min(1,max(0,(time-start)/duration))*Double(poses.count-1)
         let i = min(Int(index),poses.count-2)
         let a = poses[i], b = poses[i+1], t = index-Double(i)
-        return .init(position:a.position+(b.position-a.position)*t,size:a.size+(b.size-a.size)*t)
+        return .init(position:a.position+(b.position-a.position)*t,size:a.size+(b.size-a.size)*t,
+                     attachment:a.attachment+(b.attachment-a.attachment)*t)
     }
 }

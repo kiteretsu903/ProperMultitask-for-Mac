@@ -55,7 +55,21 @@ import SwiftUI
         // Keep the material live at full strength in both directions. Only the
         // foreground and cast shadow emerge as the launcher grows.
         let shadowFade = track("opacity", samples.map { ShelfFolderMorph.fade($0.size, from: 0, to: 0.48) })
-        art = group([track("opacity", samples.map { ShelfFolderMorph.fade($0.size, from: 0, to: 0.54) })])
+        var foreground = [track("opacity", samples.map {
+            ShelfFolderMorph.fade($0.size * (1 + 0.6 * $0.attachment), from: 0, to: 0.54)
+        })]
+        if frames.contains(where: { $0.artScale < $0.scale }) {
+            // The material covers the tall aperture. Fit the icon grid to
+            // its opening width without stretching or clipping outer columns.
+            foreground.append(track("transform", frames.map { f in
+                let k = f.artScale / f.scale
+                var m = CATransform3DMakeScale(k, k, 1)
+                m.m41 = (1 - k) * W / 2
+                m.m42 = (1 - k) * H / 2
+                return NSValue(caTransform3D: m)
+            }))
+        }
+        art = group(foreground)
         let shapes = samples.map {
             launcher.expanded(toRadius: 18, progress: ShelfFolderMorph.fade($0.size, from: 0, to: 0.60))
         }
@@ -108,7 +122,7 @@ import SwiftUI
             var index = a
             for k in (a + 1)..<b {
                 let t = Double(k - a) / Double(b - a)
-                let scale = frames[k].scale * (1 + frames[k].strength)
+                let scale = frames[k].artScale * (1 + frames[k].strength)
                 for j in vertices[k].indices {
                     let v = vertices[k][j]
                     let p = vertices[a][j]
@@ -176,23 +190,28 @@ private struct Projection {
         }
         return a + (b - a) * u * u * (3 - 2 * u) + h * u * (1 - u) * ((1 - u) * slope(i) - u * slope(j))
     }
-    let cx, cy, w, h, strength, lean, scale: Double
+    let cx, cy, w, h, strength, lean, scale, artScale: Double
     let bend: Bend
     init(_ pose: ShelfSpring.Pose, _ seed: CGRect, _ final: CGRect) {
         let p = pose.position
         let s = pose.size
-        w = seed.width + (final.width - seed.width) * s
+        let free = 1 - pose.attachment
+        let spread = s * (1 - 0.60 * pose.attachment)
+        w = seed.width + (final.width - seed.width) * spread
         h = seed.height + (final.height - seed.height) * s
         // A square or icon-only launcher can be taller than the uniform artwork.
         scale = max(w / final.width, h / final.height)
-        cx = seed.midX + (final.midX - seed.midX) * p
-        // Start attached to Apps. Blend the two base spring coordinates
-        // before applying lift, so the release never amplifies the lift velocity.
+        let artHeight = seed.height + (final.height - seed.height) * spread
+        artScale = max(w / final.width, artHeight / final.height)
+        cx = seed.midX + (final.midX - seed.midX) * p * free
+        // Grow away from the taskbar before releasing the edge nearest it.
+        // Interpolate centers so plate, mask and uniform artwork travel together.
         let release = ShelfFolderMorph.fade(p, from: 0, to: 0.60)
         let travel = s + (p - s) * release + Self.curve(Self.pull, p)
-        cy = seed.midY + (final.midY - seed.midY) * travel
+        let pinned = (final.midY < seed.midY ? -0.5 : 0.5) * (h - seed.height)
+        cy = seed.midY + pinned * pose.attachment + (final.midY - seed.midY) * travel * free
         let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
-        strength = Self.curve(Self.tilt, s)
+        strength = Self.curve(Self.tilt, spread) * (1 - pose.attachment * pose.attachment)
         lean = side * w * strength / 2
         let gain = min(1, strength / 0.166) * min(1, s / 0.30)
         bend = Bend(depth: gain, side: side)
@@ -279,10 +298,10 @@ private enum Grid {
             let x = point.x
             let bell = 4 * y * (1 - y)
             let dv = p.bend.depth * 0.065 * bell * bell
-            let v = min(1, max(0, 0.5 + (grid.minY + (y + dv) * grid.height - panel.height / 2) * p.scale / p.h))
+            let v = min(1, max(0, 0.5 + (grid.minY + (y + dv) * grid.height - panel.height / 2) * p.artScale / p.h))
             return CGPoint(
-                x: x + p.bend.dx(0.5 + (grid.minX + x * grid.width - panel.width / 2) * p.scale / p.w, v) * p.w
-                    / (grid.width * p.scale), y: y + dv)
+                x: x + p.bend.dx(0.5 + (grid.minX + x * grid.width - panel.width / 2) * p.artScale / p.w, v) * p.w
+                    / (grid.width * p.artScale), y: y + dv)
         }
     }
 }

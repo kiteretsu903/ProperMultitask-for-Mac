@@ -138,26 +138,26 @@ final class ShelfAnimationModeTests: XCTestCase {
                         return y(rect.maxY)-y(rect.minY)
                     }
                     if animation.usesScale && !closing {
-                        // The panel must still overlap Apps when it first doubles in height.
-                        let early = try XCTUnwrap(heights.firstIndex { $0 >= anchor.height * 2 })
+                        // During the vertical rise, the base stays pinned and the
+                        // opening grows more in height than in width.
+                        let early = try XCTUnwrap(heights.firstIndex { $0 >= anchor.height * 1.5 })
                         let positions = try XCTUnwrap(travel.first { $0.keyPath == "position" }?.values as? [NSValue])
                         func bottom(_ i: Int) -> Double {
                             let v = paths[i].boundingBoxOfPath.maxY
                             let m = samples[i].caTransform3DValue
                             return positions[i].pointValue.y + (v*m.m22+m.m42)/(v*m.m24+m.m44)
                         }
-                        XCTAssertGreaterThan(bottom(early),bottom(seed)-anchor.height)
+                        XCTAssertEqual(bottom(early),bottom(seed),accuracy:0.5)
+                        let width = paths[early].boundingBoxOfPath.width * widths[early]
+                        XCTAssertLessThan(width-anchor.width,heights[early]-anchor.height)
                     }
                     if let expected = reference[closing] {
                         XCTAssertEqual(heights.count,expected.count)
-                        let differentLaunch = !closing && animation.usesSoftFocus
-                        if differentLaunch {
-                            // Scale stays closer to Apps during lift-off than the unmodified spring.
-                            let lift = heights.count/16
-                            XCTAssertLessThan(expected[lift]-expected[0],(heights[lift]-heights[0])/2)
+                        // Only the initial Scale rise differs from the shared spring.
+                        let start = !closing && animation.usesSoftFocus ? Int(ceil(Double(heights.count-1)*0.22/folder.duration)) : 0
+                        for (actual,baseline) in zip(heights,expected).dropFirst(start) {
+                            XCTAssertEqual(actual,baseline,accuracy:0.01)
                         }
-                        let start = differentLaunch ? heights.count/4 : 0
-                        for i in start..<heights.count { XCTAssertEqual(heights[i],expected[i],accuracy:0.01) }
                     } else { reference[closing] = heights }
                     let content = try XCTUnwrap(host.canvas.layer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let filters = try XCTUnwrap(content.animations as? [CAKeyframeAnimation])
@@ -168,6 +168,20 @@ final class ShelfAnimationModeTests: XCTestCase {
                         let full = try XCTUnwrap(heights.max())
                         let mid = try XCTUnwrap(heights.firstIndex { (0.6...0.7).contains($0 / full) })
                         XCTAssertEqual(opacity[seed].doubleValue,0)
+                        if !closing {
+                            let rise = try XCTUnwrap(heights.firstIndex { $0 >= anchor.height * 2 })
+                            XCTAssertGreaterThan(opacity[rise].doubleValue,0.05)
+                            let fit = filters.first { $0.keyPath == "transform" }?.values as? [NSValue]
+                            let transforms = fit?.map { $0.caTransform3DValue } ?? Array(repeating:CATransform3DIdentity,count:paths.count)
+                            XCTAssertEqual(transforms.count,paths.count)
+                            for (m,path) in zip(transforms,paths) {
+                                XCTAssertEqual(m.m11,m.m22,accuracy:0.001)
+                                // Allow for the slight bend of the two vertical edges.
+                                let aperture = path.boundingBoxOfPath.insetBy(dx:-host.canvas.bounds.width*0.01,dy:0)
+                                XCTAssertGreaterThanOrEqual(m.m41,aperture.minX)
+                                XCTAssertLessThanOrEqual(m.m41+host.canvas.bounds.width*m.m11,aperture.maxX)
+                            }
+                        }
                         XCTAssertEqual(opacity[mid].doubleValue,1)
                     }
                     if let blur {
