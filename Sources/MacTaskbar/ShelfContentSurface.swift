@@ -313,10 +313,19 @@ struct ShelfBadgePaths {
                 ShelfEditingArtwork(pose:motion.pose(at:time),
                     anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                     content:ZStack(alignment:.topLeading) {
-                        if !motion.concealed(at:time), !face.glass || motion.value.flyingPreviews == nil {
+                        if !motion.concealed(at:time), motion.value.flyingPreviews == nil {
                             ShelfTileShadowContent(face:face)
                         }
-                        ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews)
+                        // Normal plates share the foreground's browse defocus and
+                        // leave this slot only while the folder is expanded.
+                        if face.item.folder && !face.glass && !motion.concealed(at:time) {
+                            ShelfFolderPlateSlot(plate:state.folderPlate(liquidGlass:false),largeShadow:false,
+                                                 art:art,contour:face.geometry.folderContour)
+                                .frame(width:face.size.width,height:face.size.height)
+                                .scaleEffect(motion.folderScale(at:time))
+                                .allowsHitTesting(false)
+                        }
+                        ShelfTileArtworkContent(face:face,includePlate:!face.item.folder,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews)
                         if let badge = face.item.notificationBadge, !badge.isEmpty,
                            !motion.value.editing, !motion.concealed(at:time),
                            (motion.value.flyingPreviews == nil || !face.item.folder), face.item.presentation == .grid {
@@ -347,10 +356,38 @@ private struct ShelfScenePath: Shape {
     let outline: Path
     func path(in rect:CGRect) -> Path { outline }
 }
+struct ShelfFolderMaterial {
+    static let expandedRadius: CGFloat = 28
+    let contour: ConcentricCapsule
+    let style: ShelfFolderPlateStyle
+    let opaqueFill: CGColor?
+
+    // Use the same cubic segments at both ends so the corners can interpolate
+    // independently of the straight edges, even on wide cards.
+    func path(in rect:CGRect,progress:CGFloat) -> CGPath {
+        // The icon template's effective radius is about 22% of its side.
+        let iconSide = contour.iconSide+(Self.expandedRadius/0.22-contour.iconSide)*progress
+        return ConcentricCapsule(iconSide:iconSide,padding:contour.padding*(1-progress)).path(in:rect)
+    }
+
+    func apply(to layer:CAShapeLayer,expanded:Bool) {
+        let progress:CGFloat = expanded ? 1 : 0
+        layer.path = path(in:layer.bounds,progress:progress)
+        layer.fillColor = opaqueFill ?? style.fill(at:progress).cgColor
+        layer.strokeColor = style.stroke(at:progress).cgColor
+        layer.lineWidth = ShelfFolderPlateStyle.width(at:progress)
+    }
+}
+
 /// The tile owns the plate. Its SwiftUI slot stays in the retained grid while
 /// the same layer travels above the retreating page and back.
-@MainActor final class ShelfFolderGlass {
-    let layer = CALayer()
+@MainActor final class ShelfFolderPlate {
+    let layer: CALayer
+    init(liquidGlass:Bool) {
+        layer = liquidGlass ? CALayer() : CAShapeLayer()
+    }
+
+    private(set) var material: ShelfFolderMaterial?
     private weak var slot: CALayer?
     private var thumbnail = CGRect.zero
     private var expanded = false
@@ -359,6 +396,16 @@ private struct ShelfScenePath: Shape {
     var pad: CGFloat { slice?.platePad ?? 0 }
 
     func configure(contour:ConcentricCapsule, size:CGSize, largeShadow:Bool, dark:Bool, opaque:Bool, scale:CGFloat, appearance:NSAppearance) {
+        if layer is CAShapeLayer {
+            let style = ShelfFolderPlateStyle(dark:dark,opaque:opaque)
+            var opaqueFill: CGColor?
+            if opaque {
+                appearance.performAsCurrentDrawingAppearance { opaqueFill = style.fill.cgColor }
+            }
+            material = ShelfFolderMaterial(contour:contour,style:style,opaqueFill:opaqueFill)
+            layer.contentsScale = scale
+            return
+        }
         guard let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:size,largeShadow:largeShadow,dark:dark,opaque:opaque,
                                                           scale:scale,appearance:appearance) else { return }
         self.slice = slice
@@ -380,12 +427,12 @@ private struct ShelfScenePath: Shape {
         expanded = true
         if layer.superlayer !== host { host.addSublayer(layer) }
         layer.frame = frame.insetBy(dx:-pad,dy:-pad)
+        if let shape = layer as? CAShapeLayer { material?.apply(to:shape,expanded:true) }
     }
 
-    // Reduce Motion crossfades two stationary scenes. Share the cached image
-    // for that overlap only, leaving the moving plate as the sole owner otherwise.
+    // Only Reduce Motion needs a second, stationary plate during the crossfade.
     func keepThumbnailDuringFade() {
-        let copy = CALayer()
+        let copy = layer is CAShapeLayer ? CAShapeLayer() : CALayer()
         copy.contents = layer.contents
         copy.contentsCenter = layer.contentsCenter
         copy.contentsScale = layer.contentsScale
@@ -408,11 +455,12 @@ private struct ShelfScenePath: Shape {
         guard let slot else { layer.removeFromSuperlayer(); return }
         if layer.superlayer !== slot { slot.addSublayer(layer) }
         layer.frame = thumbnail.insetBy(dx:-pad,dy:-pad)
+        if let shape = layer as? CAShapeLayer { material?.apply(to:shape,expanded:false) }
     }
 }
 
 private struct ShelfFolderPlateSlot: NSViewRepresentable {
-    let glass: ShelfFolderGlass
+    let plate: ShelfFolderPlate
     let largeShadow: Bool
     let art: CGRect
     let contour: ConcentricCapsule
@@ -427,8 +475,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     }
     func updateNSView(_ view:ShelfDragOverlay,context:Context) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        glass.configure(contour:contour,size:art.size,largeShadow:largeShadow,dark:scheme == .dark,opaque:opaque,scale:scale,appearance:view.effectiveAppearance)
-        glass.mount(in:view.layer!,frame:art)
+        plate.configure(contour:contour,size:art.size,largeShadow:largeShadow,dark:scheme == .dark,opaque:opaque,scale:scale,appearance:view.effectiveAppearance)
+        plate.mount(in:view.layer!,frame:art)
         CATransaction.commit()
     }
 }
@@ -443,7 +491,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
             ShelfEditingArtwork(pose:motion.pose(at:time),
                 anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
-                content:ShelfFolderPlateSlot(glass:state.folderGlass,largeShadow:largeShadow,art:art,contour:geometry.folderContour)
+                content:ShelfFolderPlateSlot(plate:state.folderPlate(liquidGlass:true),largeShadow:largeShadow,art:art,contour:geometry.folderContour)
                     .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)

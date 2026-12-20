@@ -876,9 +876,9 @@ final class ShelfTile: NSView {
     }
     let rootBackdrop = ShelfRootBackdrop()
     private let folderPlateHost = ShelfDragOverlay()
-    private let plainFolderPlate = CALayer()
-    private var expandedGlass: ShelfFolderGlass?
-    var folderPlate: CALayer { expandedGlass?.layer ?? plainFolderPlate }
+    private let unanchoredPlate = CALayer()
+    private var expandedPlate: ShelfFolderPlate?
+    var folderPlate: CALayer { expandedPlate?.layer ?? unanchoredPlate }
     let folderForegroundClip: NSView = ShelfPassThroughView()
     private var categoryFolder = false
     let heading = ShelfFolderHeading()
@@ -1411,10 +1411,10 @@ final class ShelfTile: NSView {
         folderForegroundClip.wantsLayer = true
         folderPlateHost.wantsLayer = true
         folderPlateHost.isHidden = true
-        plainFolderPlate.cornerCurve = .continuous
-        plainFolderPlate.cornerRadius = 28
-        plainFolderPlate.borderWidth = 0.75
-        folderPlateHost.layer!.addSublayer(plainFolderPlate)
+        unanchoredPlate.cornerCurve = .continuous
+        unanchoredPlate.cornerRadius = ShelfFolderMaterial.expandedRadius
+        unanchoredPlate.borderWidth = ShelfFolderPlateStyle.width(at:1)
+        folderPlateHost.layer!.addSublayer(unanchoredPlate)
         [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
@@ -1640,8 +1640,9 @@ final class ShelfTile: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
-            plainFolderPlate.backgroundColor = NSColor(white:resolved.dark ? 0.10 : 1,alpha:resolved.dark ? 0.36 : 0.42).cgColor
-            plainFolderPlate.borderColor = NSColor(white:1,alpha:resolved.dark ? 0.25 : 0.62).cgColor
+            let plate = ShelfFolderPlateStyle(dark:resolved.dark)
+            unanchoredPlate.backgroundColor = plate.fill(at:1).cgColor
+            unanchoredPlate.borderColor = plate.stroke(at:1).cgColor
             if motionMaterialFallback { resolved.renderingMode = .normal }
             // Snapshot only foreground counterparts; never recreate the live backing.
             if !motionMaterialFallback {
@@ -2225,11 +2226,16 @@ final class ShelfTile: NSView {
         folderMotion = motion
         if let folderMorph, !reduced {
             let anchor = folderMorph.anchor
-            let pad = expandedGlass?.pad ?? 0
+            let pad = expandedPlate?.pad ?? 0
             motion.animatePlate(folderPlate,from:anchor.insetBy(dx:-pad,dy:-pad),to:folderPlate.frame)
-            if let expandedGlass { folderMorph.animateShadows(of:expandedGlass,to:folderFrame,motion:motion) }
+            if let expandedPlate {
+                if let material = expandedPlate.material {
+                    motion.animateMaterial(material,on:folderPlate,from:anchor.size,to:folderFrame.size)
+                }
+                folderMorph.animateShadows(of:expandedPlate,to:folderFrame,motion:motion)
+            }
         } else {
-            expandedGlass?.keepThumbnailDuringFade()
+            expandedPlate?.keepThumbnailDuringFade()
             motion.animate(folderPlate,"opacity") { $0.position }
         }
         if !reduced { folderMorph?.animate(in:self,motion:motion) }
@@ -2389,7 +2395,7 @@ final class ShelfTile: NSView {
                 browseTransition.cancel()
             }
         }
-        expandedGlass?.endFade()
+        expandedPlate?.endFade()
         folderPlate.removeAllAnimations()
         folderMorph?.endMotion()
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
@@ -2580,23 +2586,23 @@ final class ShelfTile: NSView {
         _ = dragUpdate(sender,allowEdgeScroll:false); return drop(sender)
     }
     private func updateFolderPlate() {
-        let tile = folderPresented && rendersLiquidGlass ? folderMorph?.sourceTile : nil
-        let glass = tile?.visual.state.folderGlass
+        let tile = folderPresented ? folderMorph?.sourceTile : nil
+        let plate = tile?.visual.state.folderPlate(liquidGlass:rendersLiquidGlass)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        if expandedGlass !== glass {
-            expandedGlass?.layer.removeAllAnimations()
-            expandedGlass?.restore()
-            expandedGlass = glass
+        if expandedPlate !== plate {
+            expandedPlate?.layer.removeAllAnimations()
+            expandedPlate?.restore()
+            expandedPlate = plate
         }
-        plainFolderPlate.isHidden = glass != nil
-        plainFolderPlate.frame = folderFrame
-        if let tile, let glass {
-            glass.configure(contour:tile.folderContour,size:tile.visibleArtworkFrame.size,
+        unanchoredPlate.isHidden = plate != nil
+        unanchoredPlate.frame = folderFrame
+        if let tile, let plate {
+            plate.configure(contour:tile.folderContour,size:tile.visibleArtworkFrame.size,
                             largeShadow:retainedRoot?.content.usesLargeGlassShadow(for:tile) ?? (tile.content?.size != .small),
                             dark:effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua,
                             opaque:NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                             scale:window?.backingScaleFactor ?? 2,appearance:effectiveAppearance)
-            glass.expand(in:folderPlateHost.layer!,frame:folderFrame)
+            plate.expand(in:folderPlateHost.layer!,frame:folderFrame)
         }
         CATransaction.commit()
     }

@@ -101,10 +101,20 @@ import SwiftUI
             NSValue(rect:CGRect(x:0,y:0,width:source.width+(target.width-source.width)*$0.size,
                                 height:source.height+(target.height-source.height)*$0.size))
         }
-        guard layer.contents == nil else { return }
-        let radius = min(source.width,source.height)*0.22
-        animate(layer,"cornerRadius") { radius+(layer.cornerRadius-radius)*$0.size }
-        animate(layer,"opacity") { ShelfFolderMorph.fade($0.size,from:0,to:0.24) }
+    }
+
+    func animateMaterial(_ material:ShelfFolderMaterial,on layer:CALayer,from source:CGSize,to target:CGSize) {
+        animate(layer,"path") {
+            let size = CGSize(width:source.width+(target.width-source.width)*$0.size,
+                              height:source.height+(target.height-source.height)*$0.size)
+            return material.path(in:CGRect(origin:.zero,size:size),progress:$0.size)
+        }
+        let style = material.style
+        if style.dark && !style.opaque {
+            animate(layer,"fillColor") { style.fill(at:$0.size).cgColor }
+        }
+        animate(layer,"strokeColor") { style.stroke(at:$0.size).cgColor }
+        animate(layer,"lineWidth") { ShelfFolderPlateStyle.width(at:$0.size) }
     }
 
     func scale(_ layer:CALayer,_ value:(Pose)->CGFloat) {
@@ -320,18 +330,18 @@ import SwiftUI
 
     // Carry both resting shadows with the rim, preserving their fixed outsets.
     // The settled panel has no drop shadow. Size also tracks mid-flight reversals.
-    func animateShadows(of glass:ShelfFolderGlass,to frame:CGRect,motion:ShelfFolderMotion) {
-        guard let slice = glass.slice, let host = glass.layer.superlayer else { return }
+    func animateShadows(of plate:ShelfFolderPlate,to frame:CGRect,motion:ShelfFolderMotion) {
+        guard let host = plate.layer.superlayer else { return }
         func attach(_ shadow:CALayer, pad:CGFloat, opacity:Double) {
-            host.insertSublayer(shadow,below:glass.layer)
+            host.insertSublayer(shadow,below:plate.layer)
             shadows.append(shadow)
             motion.animatePlate(shadow,from:anchor.insetBy(dx:-pad,dy:-pad),to:shadow.frame)
             motion.animate(shadow,"opacity") { opacity*(1-$0.size) }
         }
-        if let image = slice.shadow {
+        if let slice = plate.slice, let image = slice.shadow {
             let shadow = CALayer()
             shadow.contents = image
-            shadow.contentsScale = glass.layer.contentsScale
+            shadow.contentsScale = plate.layer.contentsScale
             shadow.contentsCenter = slice.shadowCenter
             shadow.frame = frame.insetBy(dx:-slice.shadowPad,dy:-slice.shadowPad)
             attach(shadow,pad:slice.shadowPad,opacity:1)
@@ -340,7 +350,7 @@ import SwiftUI
             let shadow = CALayer()
             let span = sourceTile.folderContour.span
             ShelfIconGeometry.configureShadow(shadow,body:frame,cornerReference:span)
-            let opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:sourceTile.content?.size != .small)
+            let opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:plate.slice != nil,large:sourceTile.content?.size != .small)
             attach(shadow,pad:span*ShelfIconGeometry.outsetFraction,opacity:Double(opacity))
         }
     }

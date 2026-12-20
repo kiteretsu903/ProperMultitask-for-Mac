@@ -27,7 +27,7 @@ import TaskbarCore
         let tile = try XCTUnwrap(canvas.content.tile(at:0))
         window.layoutIfNeeded()
         canvas.displayIfNeeded()
-        let plate = tile.visual.state.folderGlass.layer
+        let plate = tile.visual.state.folderPlate(liquidGlass:true).layer
         let slot = try XCTUnwrap(plate.superlayer)
         XCTAssertNotNil(plate.contents)
         func open() throws {
@@ -52,7 +52,7 @@ import TaskbarCore
             let overlay = try XCTUnwrap(canvas.folderMorph?.overlay)
             XCTAssertLessThan(glassIndex,try XCTUnwrap(canvas.subviews.firstIndex(of:overlay)))
             let shadows = (host.sublayers ?? []).prefix { $0 !== plate }.filter { $0.contents != nil }
-            let slice = try XCTUnwrap(tile.visual.state.folderGlass.slice)
+            let slice = try XCTUnwrap(tile.visual.state.folderPlate(liquidGlass:true).slice)
             XCTAssertEqual(shadows.count,[slice.shadow,ShelfIconGeometry.shadowImage].compactMap { $0 }.count)
             for shadow in shadows {
                 func samples(_ layer:CALayer,_ key:String) throws -> [NSValue] {
@@ -212,6 +212,101 @@ import TaskbarCore
             }
             canvas.finishClosingFolder()
             XCTAssertNil(canvas.folderMorph)
+        }
+    }
+
+    func testOpaqueFolderUsesPanelAppearanceEvenOutsideDrawing() throws {
+        _ = NSApplication.shared
+        let panel = try XCTUnwrap(NSAppearance(named:.darkAqua))
+        let desktop = try XCTUnwrap(NSAppearance(named:.aqua))
+        let plate = ShelfFolderPlate(liquidGlass:false)
+        let shape = try XCTUnwrap(plate.layer as? CAShapeLayer)
+        let slot = CALayer(), host = CALayer()
+        var expected: CGColor?
+        panel.performAsCurrentDrawingAppearance { expected = NSColor.controlBackgroundColor.cgColor }
+        desktop.performAsCurrentDrawingAppearance {
+            plate.configure(contour:ConcentricCapsule(iconSide:60,padding:0),size:CGSize(width:60,height:60),
+                            largeShadow:false,dark:true,opaque:true,scale:2,appearance:panel)
+            plate.mount(in:slot,frame:CGRect(x:0,y:0,width:60,height:60))
+            plate.expand(in:host,frame:CGRect(x:0,y:0,width:600,height:400))
+            XCTAssertEqual(shape.fillColor,expected)
+            plate.restore()
+            XCTAssertEqual(shape.fillColor,expected)
+        }
+    }
+
+    func testPlainFolderCarriesItsPlateAndMaterialBackToThePreview() async throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false; window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        let apps = (0..<24).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true) }
+        for dark in [true,false] {
+            let size:ShelfFolderSize = dark ? .eighteen : .small
+            canvas.style(.init(renderingMode:.normal),appearance:dark ? .dark : .light)
+            canvas.configureBrowse(mode:dark ? .categories : .custom,size:size,alphabet:false)
+            var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:size,category:dark)
+            folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
+            folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
+            func root() { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
+            root()
+            window.layoutIfNeeded(); canvas.displayIfNeeded()
+            let tile = try XCTUnwrap(canvas.content.tile(at:0))
+            let plate = try XCTUnwrap(tile.visual.state.folderPlate(liquidGlass:false).layer as? CAShapeLayer)
+            let slot = try XCTUnwrap(plate.superlayer)
+            let fill = try XCTUnwrap(plate.fillColor), stroke = try XCTUnwrap(plate.strokeColor)
+            let path = try XCTUnwrap(plate.path)
+            let surface = canvas.content
+            surface.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
+            surface.setForegroundDefocus(ShelfContentSurface.defocusMaxRadius)
+            XCTAssertNotNil(surface.defocusLayer.contents)
+            XCTAssertTrue(sequence(first:plate as CALayer,next:{ $0.superlayer }).contains { $0 === surface.foregroundLayer })
+            XCTAssertEqual(surface.foregroundLayer.opacity,0)
+            surface.restoreForegroundFocus()
+            _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+            canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
+            canvas.animateScopeChange()
+            XCTAssertTrue(canvas.folderPlate === plate)
+            XCTAssertFalse(plate.superlayer === slot)
+            func samples<T>(_ key:String,as type:T.Type) throws -> [T] {
+                let track = try XCTUnwrap(plate.animation(forKey:"shelf-folder-"+key) as? CAKeyframeAnimation)
+                return try XCTUnwrap(track.values as? [T])
+            }
+            if !ShelfInteractionMotion.reduced {
+                XCTAssertNil(plate.animation(forKey:"shelf-folder-opacity"))
+                let paths = try samples("path",as:CGPath.self)
+                let first = try XCTUnwrap(paths.first).boundingBoxOfPath
+                XCTAssertEqual(first.width,path.boundingBoxOfPath.width,accuracy:0.01)
+                XCTAssertEqual(first.height,path.boundingBoxOfPath.height,accuracy:0.01)
+                XCTAssertEqual(paths.last,plate.path)
+                let edges = try samples("strokeColor",as:CGColor.self)
+                XCTAssertEqual(edges.first,stroke)
+                XCTAssertEqual(edges.last,plate.strokeColor)
+                XCTAssertGreaterThan(Set(edges.map(\.alpha)).count,2)
+                if dark && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                    let fills = try samples("fillColor",as:CGColor.self)
+                    XCTAssertEqual(fills.first,fill)
+                    XCTAssertEqual(fills.last,plate.fillColor)
+                    XCTAssertGreaterThan(Set(fills.map(\.alpha)).count,2)
+                } else {
+                    XCTAssertEqual(fill,plate.fillColor)
+                }
+                try await Task.sleep(for:.milliseconds(110))
+            }
+            canvas.animateFolderClose(badgeText:nil,completion:root)
+            XCTAssertTrue(canvas.folderPlate === plate)
+            if !ShelfInteractionMotion.reduced {
+                let edges = try samples("strokeColor",as:CGColor.self)
+                XCTAssertGreaterThan(try XCTUnwrap(edges.first).alpha,stroke.alpha)
+                XCTAssertLessThan(try XCTUnwrap(edges.first).alpha,try XCTUnwrap(plate.strokeColor).alpha)
+                XCTAssertEqual(edges.last,stroke)
+            }
+            canvas.finishClosingFolder()
+            XCTAssertTrue(plate.superlayer === slot)
+            XCTAssertEqual(plate.fillColor,fill)
+            XCTAssertEqual(plate.path,path)
+            XCTAssertNil(plate.animationKeys())
         }
     }
 

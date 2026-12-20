@@ -78,12 +78,25 @@ extension ShelfTileContent {
 }
 
 struct ShelfFolderPlateStyle {
-    let fill: NSColor
-    let stroke: NSColor
+    let dark: Bool
+    let opaque: Bool
+    var fill: NSColor { fill(at:0) }
+    var stroke: NSColor { stroke(at:0) }
     static let lineWidth: CGFloat = 0.5
     init(dark:Bool, opaque:Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) {
-        fill = opaque ? .controlBackgroundColor : .white.withAlphaComponent(dark ? 0.16 : 0.43)
-        stroke = .white.withAlphaComponent(dark ? 0.13 : 0.28)
+        self.dark = dark
+        self.opaque = opaque
+    }
+    func fill(at progress:CGFloat) -> NSColor {
+        if opaque { return .controlBackgroundColor }
+        if !dark { return .white.withAlphaComponent(0.42) }
+        return NSColor(white:1-0.90*progress,alpha:0.16+0.20*progress)
+    }
+    func stroke(at progress:CGFloat) -> NSColor {
+        .white.withAlphaComponent(dark ? 0.13+0.12*progress : 0.28+0.34*progress)
+    }
+    static func width(at progress:CGFloat) -> CGFloat {
+        lineWidth+0.25*progress
     }
 }
 
@@ -225,7 +238,9 @@ private struct ShelfPreviewInsertion: ViewModifier {
     @Published var value = Value()
 }
 @MainActor final class ShelfTileFaceState: ObservableObject {
-    lazy var folderGlass = ShelfFolderGlass()
+    private lazy var glassPlate = ShelfFolderPlate(liquidGlass:true)
+    private lazy var plainPlate = ShelfFolderPlate(liquidGlass:false)
+    func folderPlate(liquidGlass:Bool) -> ShelfFolderPlate { liquidGlass ? glassPlate : plainPlate }
     @Published var face: ShelfTileFace?
     var faceChanged: (() -> Void)?
     private var sourceOutline: (rect:CGRect,reference:ConcentricCapsule,path:CGPath)?
