@@ -36,19 +36,44 @@ enum ShelfSpring {
         return min(1,max(0,from+(to-from)*progress+carry))
     }
 
+    private static func response(at time:Double,closing:Bool) -> Pose {
+        let duration = Self.duration(closing:closing)
+        return Pose(position:spring(time,duration:duration,omega:closing ? 15.729 : 11.879,damping:closing ? 1.0688 : 0.9583),
+                    size:spring(time,duration:duration,omega:closing ? 13.168 : 12.551,damping:closing ? 1.0258 : 0.9905))
+    }
+
+    // A fresh Scale launch leaves Apps along the return path in reverse.
+    // Compress the long settling tail, then match the original spring with
+    // zero blend velocity at both ends. Fast playback uses the same poses.
+    static let scaleOpening: [Pose] = {
+        let origin = Pose(position:0,size:0)
+        let duration = Self.duration(closing:false)
+        var poses = samples(closing:false,duration:duration,from:origin,prior:origin)
+        for i in poses.indices {
+            let time = duration*Double(i)/Double(poses.count-1)
+            guard time < 0.20 else { break }
+            let stretch = 1+time/0.12
+            let back = response(at:Self.duration(closing:true)/(stretch*stretch),closing:true)
+            let blend = ShelfFolderMorph.fade(time,from:1.0/30,to:0.20)
+            let position = 1-back.position, size = 1-back.size
+            poses[i] = Pose(position:position+(poses[i].position-position)*blend,
+                            size:size+(poses[i].size-size)*blend)
+        }
+        return poses
+    }()
+
     static func samples(closing:Bool,duration:Double,from:Pose,prior:Pose) -> [Pose] {
         let reference = Self.duration(closing:closing)
         let steps = Int(ceil(reference*120))
         return (0...steps).map { i in
             let time = reference*Double(i)/Double(steps)
             let fraction = time/reference
-            func value(_ key:KeyPath<Pose,Double>,_ omega:Double,_ damping:Double) -> Double {
+            let progress = response(at:time,closing:closing)
+            func value(_ key:KeyPath<Pose,Double>) -> Double {
                 travel(from:from[keyPath:key],prior:prior[keyPath:key],to:closing ? 0 : 1,
-                       progress:spring(time,duration:reference,omega:omega,damping:damping),
-                       elapsed:duration*fraction,referenceTime:time,fraction:fraction)
+                       progress:progress[keyPath:key],elapsed:duration*fraction,referenceTime:time,fraction:fraction)
             }
-            return Pose(position:value(\.position,closing ? 15.729 : 11.879,closing ? 1.0688 : 0.9583),
-                        size:value(\.size,closing ? 13.168 : 12.551,closing ? 1.0258 : 0.9905))
+            return Pose(position:value(\.position),size:value(\.size))
         }
     }
 
@@ -92,7 +117,8 @@ final class ShelfRevealMotion {
             let endpoint = closing ? 1.0 : 0.0
             fullTravel = source.position == endpoint && source.size == endpoint &&
                 prior.position == endpoint && prior.size == endpoint
-            poses = ShelfSpring.samples(closing:closing,duration:duration,from:source,prior:prior)
+            poses = spatial && !closing && fullTravel ? ShelfSpring.scaleOpening :
+                ShelfSpring.samples(closing:closing,duration:duration,from:source,prior:prior)
         }
     }
 

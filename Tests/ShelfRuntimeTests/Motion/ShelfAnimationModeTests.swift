@@ -40,7 +40,7 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
-    @MainActor func testPanelModesShareSpringAndFastPlaybackThroughTheCompositor() async throws {
+    @MainActor func testPanelModesShareLandingReturnAndFastPlaybackThroughTheCompositor() async throws {
         var reference: [Bool:[Double]] = [:]
         for animation in [ShelfAnimation.scale,.scaleFast,.softFocus,.softFocusFast] {
             try await withPortal(animation:animation) { portal,screen,anchor in
@@ -150,7 +150,14 @@ final class ShelfAnimationModeTests: XCTestCase {
                     }
                     if let expected = reference[closing] {
                         XCTAssertEqual(heights.count,expected.count)
-                        for (a,b) in zip(heights,expected) { XCTAssertEqual(a,b,accuracy:0.01) }
+                        let differentLaunch = !closing && animation.usesSoftFocus
+                        if differentLaunch {
+                            // Scale stays closer to Apps during lift-off than the unmodified spring.
+                            let lift = heights.count/16
+                            XCTAssertLessThan(expected[lift]-expected[0],(heights[lift]-heights[0])/2)
+                        }
+                        let start = differentLaunch ? heights.count/4 : 0
+                        for i in start..<heights.count { XCTAssertEqual(heights[i],expected[i],accuracy:0.01) }
                     } else { reference[closing] = heights }
                     let content = try XCTUnwrap(host.canvas.layer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let filters = try XCTUnwrap(content.animations as? [CAKeyframeAnimation])
