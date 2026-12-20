@@ -16,6 +16,12 @@ struct ConcentricCapsule: Hashable {
         return Self(iconSide:side,padding:(height-side)/2)
     }
 
+    // The template's effective radius is about 22% of its side. Keep the
+    // same cubic segments as the straight edges grow around the corners.
+    func expanded(toRadius radius: CGFloat, progress: CGFloat) -> Self {
+        Self(iconSide:iconSide+(radius/0.22-iconSide)*progress,padding:padding*(1-progress))
+    }
+
     // Core Animation interpolates corresponding points. A path union can reorder
     // them as the card grows. Keep the template's cubics and offset each by the
     // unit normal arc between its endpoint tangents, computed once at unit scale.

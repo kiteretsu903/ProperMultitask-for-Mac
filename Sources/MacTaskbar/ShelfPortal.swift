@@ -1478,7 +1478,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             NSRect(x:frame.minX-envelope.minX-ShelfReveal.shadowInset,
                    y:envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width:frame.width,height:frame.height)
         }
-        let origin = local(ShelfReveal.frame(progress:0,anchor:opener,destination:revealFrame))
+        // A shortcut can arrive before AppKit lays out the launcher. Keep
+        // the first transform invertible until the real button has a frame.
+        let origin = local(opener.isEmpty
+            ? NSRect(x:opener.midX-0.5,y:opener.midY-0.5,width:1,height:1)
+            : opener)
         let destination = local(revealFrame)
         canvas?.suspendPointerLight()
         // Coalesce synchronous toggles before committing. CA starts every

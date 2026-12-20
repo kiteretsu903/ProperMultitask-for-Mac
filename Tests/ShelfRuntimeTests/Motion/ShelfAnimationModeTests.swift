@@ -44,6 +44,7 @@ final class ShelfAnimationModeTests: XCTestCase {
         var reference: [Bool:[CGFloat]] = [:]
         for animation in [ShelfAnimation.scale,.scaleFast,.softFocus,.softFocusFast] {
             try await withPortal(animation:animation) { portal,screen,anchor in
+                let anchor = anchor.insetBy(dx:-30,dy:0)
                 let fast = animation == .scaleFast || animation == .softFocusFast
                 let style = TaskbarStyle(renderingMode:fast ? .liquidGlass : .normal)
                 portal.toggle(at:anchor,on:screen,style:style)
@@ -63,6 +64,17 @@ final class ShelfAnimationModeTests: XCTestCase {
                         XCTAssertEqual(values,tracks.first { $0.keyPath == key }?.values as? [NSValue])
                     }
                     let widths = samples.map { $0.caTransform3DValue.m11 }
+                    XCTAssertTrue(samples.allSatisfy { $0.caTransform3DValue.m11 == $0.caTransform3DValue.m22 })
+                    if !host.canvas.usesLiquidGlass {
+                        let mask = try XCTUnwrap(host.outlineMask.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                        let paths = try XCTUnwrap((mask.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "path" }?.values as? [CGPath])
+                        let seed = closing ? paths.count-1 : 0
+                        let rect = paths[seed].boundingBoxOfPath
+                        XCTAssertEqual(rect.width*widths[seed],anchor.width,accuracy:0.01)
+                        XCTAssertEqual(rect.height*widths[seed],anchor.height,accuracy:0.01)
+                        let shadows = try XCTUnwrap(tracks.first { $0.keyPath == "shadowPath" }?.values as? [CGPath])
+                        XCTAssertEqual(paths,shadows)
+                    }
                     if let expected = reference[closing] { XCTAssertEqual(widths,expected) }
                     else { reference[closing] = widths }
                     let content = try XCTUnwrap(host.canvas.layer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
@@ -72,7 +84,10 @@ final class ShelfAnimationModeTests: XCTestCase {
                     if let blur {
                         let values = try XCTUnwrap(blur.values as? [NSNumber])
                         XCTAssertEqual(values.count,widths.count)
-                        XCTAssertTrue(values.contains { $0.doubleValue > 0 && $0.doubleValue < 10 })
+                        let alpha = try XCTUnwrap(filters.first { $0.keyPath == "opacity" }?.values as? [NSNumber])
+                        let peak = try XCTUnwrap(values.map(\.doubleValue).max())
+                        XCTAssertTrue(zip(alpha,values).contains { $0.doubleValue > 0 && $1.doubleValue == peak })
+                        XCTAssertTrue(zip(alpha,values).contains { $0.doubleValue == 1 && $1.doubleValue > 0 })
                     }
                     try await self.waitUntil("Panel did not settle") { !portal.presentationAnimating }
                     XCTAssertEqual(portal.revealProgress,closing ? 0 : 1)
@@ -257,6 +272,7 @@ final class ShelfAnimationModeTests: XCTestCase {
 
     @MainActor func testReverseBeforeFirstScaleFrameAndImmediateDismissCannotCompleteStaleIntent() async throws {
         try await withPortal(animation:.scale) { portal,screen,anchor in
+            let anchor = NSRect(origin:anchor.origin,size:.zero)
             portal.toggle(at:anchor,on:screen,style:.init())
             let panel = try XCTUnwrap(portal.panel)
             XCTAssertTrue(panel.collectionBehavior.contains(.moveToActiveSpace))

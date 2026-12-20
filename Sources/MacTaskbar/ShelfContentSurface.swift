@@ -362,12 +362,8 @@ struct ShelfFolderMaterial {
     let style: ShelfFolderPlateStyle
     let opaqueFill: CGColor?
 
-    // Use the same cubic segments at both ends so the corners can interpolate
-    // independently of the straight edges, even on wide cards.
     func path(in rect:CGRect,progress:CGFloat) -> CGPath {
-        // The icon template's effective radius is about 22% of its side.
-        let iconSide = contour.iconSide+(Self.expandedRadius/0.22-contour.iconSide)*progress
-        return ConcentricCapsule(iconSide:iconSide,padding:contour.padding*(1-progress)).path(in:rect)
+        contour.expanded(toRadius:Self.expandedRadius,progress:progress).path(in:rect)
     }
 
     func apply(to layer:CAShapeLayer,expanded:Bool) {

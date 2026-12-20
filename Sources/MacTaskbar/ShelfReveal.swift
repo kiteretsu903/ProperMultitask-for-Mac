@@ -8,19 +8,12 @@ enum ShelfReveal {
     // rectangles first so resizing the animation envelope cannot move its top.
     static let shadowInset: CGFloat = 32
     static func envelope(anchor: NSRect, destination: NSRect) -> NSRect {
-        destination.union(anchor).union(frame(progress: 0, anchor: anchor, destination: destination))
-            .insetBy(dx:-shadowInset,dy:-shadowInset).integral
+        // Native glass expands at panel aspect ratio even for a wide launcher.
+        let glassHeight = destination.height*anchor.width/destination.width
+        let glassSeed = anchor.insetBy(dx:0,dy:(anchor.height-glassHeight)/2)
+        return destination.union(anchor).union(glassSeed).insetBy(dx:-shadowInset,dy:-shadowInset).integral
     }
 
-    static func frame(progress: Double, anchor: NSRect, destination: NSRect) -> NSRect {
-        let p = min(1,max(0,progress))
-        let seedScale = min(1,max(1,anchor.width)/max(1,destination.width))
-        let scale = seedScale+(1-seedScale)*p
-        let size = NSSize(width: destination.width*scale,height: destination.height*scale)
-        let center = NSPoint(x: anchor.midX+(destination.midX-anchor.midX)*p,
-                             y: anchor.midY+(destination.midY-anchor.midY)*p)
-        return NSRect(x: center.x-size.width/2,y: center.y-size.height/2,width: size.width,height: size.height)
-    }
     // Monotonic fitted response. No overshoot or terminal bounce;
     // sampled by Core Animation, never by a per-frame AppKit layout timer.
     static func ease(_ fraction: Double) -> Double {
@@ -51,7 +44,7 @@ enum ShelfReveal {
     // Keep native backdrop and cached artwork in one flat local stacking order.
     // Scale moves this common parent without changing native control geometry.
     private let motionView = ShelfRevealClipView()
-    let outlineMask = CALayer()
+    let outlineMask = CAShapeLayer()
     private var shadowRasterization: (enabled: Bool, scale: CGFloat)?
     private var rasterizedSurface: (layer: CALayer, enabled: Bool, scale: CGFloat)?
     private var savedFocusFilters: [Any]?
@@ -127,10 +120,6 @@ enum ShelfReveal {
         clipView.frame = NSRect(origin:.zero,size:logicalSize)
         clipView.wantsLayer = true; clipView.clipsToBounds = false
         clipView.autoresizingMask = []
-        outlineMask.backgroundColor = NSColor.white.cgColor
-        outlineMask.cornerCurve = .continuous
-        outlineMask.masksToBounds = true
-        outlineMask.contentsScale = 2
         motionView.frame = clipView.bounds
         motionView.wantsLayer = true; motionView.clipsToBounds = false
         motionView.autoresizingMask = []
@@ -383,18 +372,19 @@ enum ShelfReveal {
             // only when that cache is released at settlement.
             content.shouldRasterize = !canvas.usesLiquidGlass && !softFocus
         }
-        if shadowRasterization == nil {
+        if canvas.usesLiquidGlass && shadowRasterization == nil {
             shadowRasterization = (softShadow.shouldRasterize,softShadow.rasterizationScale)
             softShadow.rasterizationScale = window?.backingScaleFactor ?? 2
             softShadow.shouldRasterize = true
         }
         updateShadowShape()
-        // One transform carries the glass, icons and header together. The
-        // foreground can resolve in focus without a second moving aperture.
+        // Cover the changing aperture without stretching the icons. Native
+        // glass keeps its width-based scale and its own unmasked edge.
+        let widthScale = seed.width/final.width
+        let seedScale = canvas.usesLiquidGlass ? widthScale : max(widthScale,seed.height/final.height)
         let transforms = poses.map { pose in
-            NSValue(caTransform3D:CATransform3DMakeScale(
-                (seed.width+(final.width-seed.width)*pose.size)/logicalSize.width,
-                (seed.height+(final.height-seed.height)*pose.size)/logicalSize.height,1))
+            let scale = seedScale+(1-seedScale)*pose.size
+            return NSValue(caTransform3D:CATransform3DMakeScale(scale,scale,1))
         }
         let positions = poses.indices.map { i in
             let scale = transforms[i].caTransform3DValue
@@ -413,20 +403,39 @@ enum ShelfReveal {
             layer.opacity = Float(alpha[last])
             return track("opacity") { alpha[$0] }
         }
-        play(softShadow,moving(softShadow)+[fade(softShadow)])
+        var shadowTracks = moving(softShadow)+[fade(softShadow)]
         content.anchorPoint = .zero; content.position = .zero; content.transform = CATransform3DIdentity
         motionPlane.opacity = 1
         clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
         if !canvas.usesLiquidGlass {
+            // Author the contour in screen points, then undo the shared scale
+            // so that the mask and its shadow land on the same moving edge.
+            let launcher = ConcentricCapsule.launcher(height:seed.height)
+            let paths = poses.indices.map { i -> CGPath in
+                let p = poses[i].size
+                let width = seed.width+(final.width-seed.width)*p
+                let height = seed.height+(final.height-seed.height)*p
+                let scale = transforms[i].caTransform3DValue.m11
+                let rect = CGRect(x:(logicalSize.width*scale-width)/2,y:(logicalSize.height*scale-height)/2,
+                                  width:width,height:height)
+                let corner = ShelfFolderMorph.fade(p,from:0,to:0.60)
+                var inverse = CGAffineTransform(scaleX:1/scale,y:1/scale)
+                return launcher.expanded(toRadius:18,progress:corner).path(in:rect).copy(using:&inverse)!
+            }
             outlineMask.bounds = canonical
-            outlineMask.cornerRadius = 18
-            play(outlineMask,moving(outlineMask))
+            outlineMask.contentsScale = window?.backingScaleFactor ?? 2
+            outlineMask.path = paths[last]
+            softShadow.shadowPath = paths[last]
+            play(outlineMask,moving(outlineMask)+[track("path") { paths[$0] }])
+            shadowTracks.append(track("shadowPath") { paths[$0] })
         }
+        play(softShadow,shadowTracks)
         play(motionPlane,moving(motionPlane))
         let plate = revealPlate!.layer!
         play(plate,[fade(plate)])
-        content.opacity = Float(poses[last].size)
-        let artwork = track("opacity") { poses[$0].size }
+        let visibility = poses.map { softFocus ? ShelfFolderMorph.fade($0.size,from:0.50,to:0.88) : $0.size }
+        content.opacity = Float(visibility[last])
+        let artwork = track("opacity") { visibility[$0] }
         guard softFocus else { play(content,[artwork]); return }
         if !focusInstalled {
             let filter = CIFilter.gaussianBlur()
@@ -435,8 +444,9 @@ enum ShelfReveal {
             canvas.layerUsesCoreImageFilters = true
             content.filters = (content.filters ?? [])+[filter]; focusInstalled = true
         }
-        content.setValue(10*(1-poses[last].size),forKeyPath:Self.focusPath)
-        play(content,[artwork,track(Self.focusPath) { 10*(1-poses[$0].size) }])
+        let blur = poses.map { 12*(1-ShelfFolderMorph.fade($0.size,from:0.60,to:0.99)) }
+        content.setValue(blur[last],forKeyPath:Self.focusPath)
+        play(content,[artwork,track(Self.focusPath) { blur[$0] }])
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard departure == nil, glassDeparture == nil, !isTrackingGesture, !isRevealing else { return nil }
