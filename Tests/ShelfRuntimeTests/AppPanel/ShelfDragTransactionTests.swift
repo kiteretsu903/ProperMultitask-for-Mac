@@ -125,6 +125,44 @@ final class ShelfDragTransactionTests: XCTestCase {
         try await portal.stop()
     }
 
+    @MainActor func testFolderTailInputKeepsSelectionSmoothAndRoutesRootShortcuts() async throws {
+        try await withFolder(40) { canvas,folderID,_ in
+            let panel = try XCTUnwrap(canvas.window)
+            @MainActor func key(_ code:UInt16,_ text:String = "",_ modifiers:NSEvent.ModifierFlags = []) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:modifiers,timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:panel.windowNumber,context:nil,characters:text,charactersIgnoringModifiers:text,isARepeat:false,keyCode:code))
+            }
+            canvas.activate?(folderID)
+            try await Task.sleep(for:.milliseconds(600))
+            let blank = canvas.convert(NSPoint(x:canvas.folderFrame.minX+20,y:canvas.folderFrame.minY+30),to:nil)
+            panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with:.leftMouseDown,location:blank,modifierFlags:[],timestamp:0,
+                windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)))
+            XCTAssertTrue(canvas.key(try key(124)))
+            XCTAssertEqual(canvas.selected,canvas.items[1].id)
+            if !ShelfInteractionMotion.reduced { XCTAssertTrue(canvas.contentMotionActive) }
+            XCTAssertTrue(canvas.key(try key(121)))
+            XCTAssertEqual(canvas.targetPage,1)
+            XCTAssertFalse(canvas.contentMotionActive)
+            canvas.goBack?()
+            try await Task.sleep(for:.milliseconds(600))
+            if !ShelfInteractionMotion.reduced { XCTAssertTrue(canvas.closingFolder) }
+            NSApp.sendEvent(try key(3,"f",.command))
+            XCTAssertNil(canvas.scope)
+            try await Task.sleep(for:.milliseconds(100))
+            XCTAssertNotNil(canvas.search.activeEditor)
+            canvas.activate?(folderID)
+            try await waitForFolder(canvas)
+            canvas.goBack?()
+            try await Task.sleep(for:.milliseconds(600))
+            if !ShelfInteractionMotion.reduced { XCTAssertTrue(canvas.closingFolder) }
+            NSApp.sendEvent(try key(53,"\u{1b}"))
+            XCTAssertNil(canvas.scope)
+            let deadline = CACurrentMediaTime()+2
+            while panel.isVisible, CACurrentMediaTime() < deadline { try await Task.sleep(for:.milliseconds(10)) }
+            XCTAssertFalse(panel.isVisible)
+        }
+    }
+
     @MainActor func testDropIntoFullFolderRevealsNewPage() async throws {
         try await withFolder(32) { canvas,folderID,source in
             let nonce = try XCTUnwrap(canvas.beginDrag?(source))
@@ -133,7 +171,8 @@ final class ShelfDragTransactionTests: XCTestCase {
             let tile = try XCTUnwrap(canvas.content.tile(at:index))
             canvas.startLift(tile:tile,point:canvas.convert(tile.artworkFrame,from:tile).origin)
             canvas.activate?(folderID)
-            try await waitForFolder(canvas)
+            try await Task.sleep(for:.milliseconds(600))
+            if !ShelfInteractionMotion.reduced { XCTAssertTrue(canvas.contentMotionActive) }
             XCTAssertEqual(canvas.pages,1)
             let last = try XCTUnwrap(canvas.pageLayout.frame(at:canvas.items.count-1))
             let point = NSPoint(x:last.maxX-4,y:last.midY)

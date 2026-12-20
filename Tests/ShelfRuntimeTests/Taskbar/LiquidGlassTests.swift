@@ -78,8 +78,9 @@ import TaskbarCore
                 let next = try XCTUnwrap(positions.dropFirst().first)
                 XCTAssertNotEqual(next,start,"Opening flight must start moving immediately")
                 let expected = canvas.convert(tile.entrancePreviewFrame(i),from:tile)
-                XCTAssertEqual(start.x,expected.midX,accuracy:0.1)
-                XCTAssertEqual(start.y,expected.midY,accuracy:0.1)
+                let halfPixel = 0.5/window.backingScaleFactor
+                XCTAssertEqual(start.x,expected.midX,accuracy:halfPixel)
+                XCTAssertEqual(start.y,expected.midY,accuracy:halfPixel)
                 let end = try XCTUnwrap(positions.last)
                 XCTAssertTrue(canvas.content.preparedTiles.contains { member in
                     member.inFolderFlight && canvas.convert(member.artworkFrame,from:member).contains(end)
@@ -129,6 +130,28 @@ import TaskbarCore
         canvas.finishClosingFolder()
         if !ShelfInteractionMotion.reduced {
             XCTAssertTrue(closingContent.preparedTiles.isEmpty,"Finishing a close must not mount outgoing folder pages")
+            func checkLanding() throws {
+                let carrier = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers?.first)
+                let track = try XCTUnwrap(carrier.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
+                let points = try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
+                let steps = zip(points,points.dropFirst()).map { hypot($1.x-$0.x,$1.y-$0.y) }
+                let tail = steps.suffix(steps.count/2)
+                XCTAssertTrue(zip(tail,tail.dropFirst()).allSatisfy { $0 >= $1 },"Icons must not accelerate again before landing")
+            }
+            try open()
+            try checkLanding()
+            try await Task.sleep(for:.milliseconds(600))
+            XCTAssertTrue(canvas.contentMotionActive)
+            canvas.animateFolderClose(badgeText:nil,completion:root)
+            try checkLanding()
+            try await Task.sleep(for:.milliseconds(600))
+            XCTAssertTrue(canvas.closingFolder)
+            var scrolledRoot = false
+            canvas.wheelInput = { [unowned canvas] _ in scrolledRoot = !canvas.folderPresented; return true }
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:10,wheel3:0))
+            XCTAssertTrue(canvas.routeWheel(try XCTUnwrap(NSEvent(cgEvent:cg))))
+            XCTAssertTrue(scrolledRoot)
+            XCTAssertFalse(canvas.contentMotionActive)
         }
         for mode in [SurfaceRenderingMode.normal,.liquidGlass] {
             try open()

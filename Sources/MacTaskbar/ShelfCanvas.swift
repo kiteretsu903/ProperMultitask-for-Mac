@@ -43,6 +43,9 @@ final class ShelfPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         // Keep one complete pointer sequence on the layout-selected native input
         // adapter while the SwiftUI page scenes and CA viewport move beneath it.
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            productCanvas?.finishCloseForPointer(at:event.locationInWindow)
+        }
         if event.type == .leftMouseDown {
             if let search = productCanvas?.search, !search.bounds.contains(search.convert(event.locationInWindow,from:nil)) {
                 search.cancelPendingInput()
@@ -1506,7 +1509,7 @@ final class ShelfTile: NSView {
         let oldGrid = (columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
         let gridVerticalBleed = (!folderPresented && !verticalList) ? rootGridVerticalBleed : 0
         scroll.frame = folderPresented
-            ? NSRect(x: folderFrame.minX,y: folderFrame.minY+56,width: max(120,folderFrame.width),height: folderFrame.height-96)
+            ? backingAlignedRect(NSRect(x:folderFrame.minX,y:folderFrame.minY+56,width:max(120,folderFrame.width),height:folderFrame.height-96),options:.alignAllEdgesNearest)
             : (verticalList ? listContentFrame : rootScrollFrame)
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.geometry.verticalList = verticalList
@@ -2030,7 +2033,7 @@ final class ShelfTile: NSView {
     private enum BrowseChange { case none, replace, adopt }
     private var browseChange = BrowseChange.none
     var bodyInputBlocked: Bool {
-        contentMotionActive || browseTransition.active || outerBounceActive || inputAnimating || !content.isDescendant(of:self)
+        folderBlocksInput || browseTransition.active || outerBounceActive || inputAnimating || !content.isDescendant(of:self)
     }
     func cancelBrowseTransition() { cancelOuterBounce(); cancelBrowseGesture?(); browseTransition.cancel() }
     func withPreparedBrowseChange(_ update:() -> Void) {
@@ -2246,6 +2249,22 @@ final class ShelfTile: NSView {
         contentMotionEnd = finishItem
         DispatchQueue.main.asyncAfter(deadline:.now()+motion.duration,execute:finishItem)
     }
+    // Opening already owns the destination page. Allow hits and selection
+    // without truncating the spring. Closing must first restore the root.
+    private var folderBlocksInput: Bool {
+        guard let folderMotion else { return false }
+        return closingFolder || CACurrentMediaTime() < folderMotion.interactiveAt
+    }
+    func finishCloseForPointer(at point:NSPoint) {
+        guard closingFolder else { return }
+        if let root = retainedRoot, root.scroll.bounds.contains(root.scroll.convert(point,from:nil)),
+           !root.content.preparedTiles.contains(where:{ $0.containsPointerTarget($0.convert(point,from:nil)) }) { return }
+        finishFolderTailForInput()
+    }
+    func finishFolderTailForInput() {
+        guard let folderMotion, CACurrentMediaTime() >= folderMotion.interactiveAt else { return }
+        contentMotionEnd?.perform()
+    }
     func finishClosingFolder() {
         guard closingFolder else { return }
         // The close owns pending navigation. A geometry change completes that
@@ -2379,7 +2398,7 @@ final class ShelfTile: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point,from: superview)
         if let modalDimmer { return bounds.contains(local) ? modalDimmer : nil }
-        if contentMotionActive { return bounds.contains(local) ? self : nil }
+        if folderBlocksInput { return bounds.contains(local) ? self : nil }
         if categoryDensityMotionActive && activeContentFrame.contains(local) { return bounds.contains(local) ? self : nil }
         if (browseTransition.active || outerBounceActive || inputAnimating) && local.y >= min(rootContentFrame.minY,listContentFrame.minY) { return bounds.contains(local) ? self : nil }
         // AppKit's private content section can intercept hits on horizontal pages.
@@ -2424,13 +2443,17 @@ final class ShelfTile: NSView {
     func release(_ id: String, inside: Bool) { releaseInput?(id,inside) }
     override func scrollWheel(with event: NSEvent) { wheel(event) }
     @discardableResult func routeWheel(_ event:NSEvent) -> Bool {
+        if event.momentumPhase.isEmpty && (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0) {
+            finishFolderTailForInput()
+        }
         guard modalDimmer == nil, !contentMotionActive else { return true }
         return wheelInput?(event) ?? !verticalList
     }
     func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
     func key(_ event: NSEvent) -> Bool {
         cancelCategoryDensityMotion()
-        if contentMotionActive && event.keyCode != 53 { return true }
+        if closingFolder { finishFolderTailForInput() }
+        if folderBlocksInput && event.keyCode != 53 { return true }
         let pagingKey = (!verticalList && (event.keyCode == 121 || event.keyCode == 116)) ||
             (event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))
         if browseTransition.active && event.keyCode != 53 {
@@ -2507,7 +2530,7 @@ final class ShelfTile: NSView {
         if !closingFolder && folderPresented && !folderFrame.contains(convert(event.locationInWindow,from: nil)) { goBack?() }
     }
     override func rightMouseDown(with event: NSEvent) {
-        guard folderPresented, browseMode == .custom, !contentMotionActive,
+        guard folderPresented, browseMode == .custom, !folderBlocksInput,
               !composing, !draggingProjection, let scope,
               let menu = contextMenuForItem?(scope) else { return }
         contextMenuPresenter.popUp(menu,with:event,for:self)
@@ -2676,7 +2699,10 @@ final class ShelfTile: NSView {
         dropProposal = nil
         let local = scroll.convert(point,from:content)
         let inside = activeContentFrame.contains(convert(point,from:content))
-        if folderPresented && inside { dragEnteredFolder = true }
+        if folderPresented && inside {
+            dragEnteredFolder = true
+            if !closingFolder { finishFolderTailForInput() }
+        }
         if allowEdgeScroll {
             let direction = inside ? (local.x < 24 ? -1 : local.x > scroll.bounds.width-24 ? 1 : 0) : 0
             if let step = dragEdge.update(direction:direction,time:time) { navigate?(targetPage+step) }

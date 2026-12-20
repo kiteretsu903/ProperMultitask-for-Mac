@@ -9,20 +9,32 @@ import SwiftUI
     }
     let start: CFTimeInterval
     let duration: Double
+    let interactiveAt: CFTimeInterval
     private let poses: [Pose]
 
-    nonisolated private static func response(_ time:Double, _ omega:Double, _ damping:Double) -> Double {
-        let t = max(0,time)*omega
+    // Follow the fitted spring, then join its position and velocity to a
+    // cubic that coasts to rest. No late acceleration to meet a deadline.
+    nonisolated private static func spring(_ time:Double, duration:Double, omega:Double, damping:Double) -> Double {
+        let tail = 0.20
+        let join = duration-tail
+        let t = min(time,join)*omega
         let k = sqrt(abs(damping*damping-1))
-        let wave = damping < 1 ? cos(t*k)+damping/k*sin(t*k) : cosh(t*k)+damping/k*sinh(t*k)
-        return 1-exp(-damping*t)*wave
+        let sine = (damping < 1 ? sin(t*k) : sinh(t*k))/k
+        let cosine = damping < 1 ? cos(t*k) : cosh(t*k)
+        let decay = exp(-damping*t)
+        let value = 1-decay*(cosine+damping*sine)
+        guard time > join else { return value }
+        let velocity = omega*decay*sine
+        let u = (time-join)/tail
+        return value+(1-value)*u*u*(3-2*u)+velocity*tail*u*(1-u)*(1-u)
     }
 
     init(closing:Bool, reduced:Bool, previous:Self?) {
-        let length = reduced ? 0.10 : closing ? 0.53 : 0.55
+        let length = reduced ? 0.10 : closing ? 0.775 : 0.80
         duration = length
         let now = CACurrentMediaTime()
         start = now
+        interactiveAt = now + (reduced ? length : closing ? 0.53 : 0.55)
         let steps = Int(ceil(length*120))
         let initial = closing ? Pose(position:1,size:1,image:1,background:0) : Pose(position:0,size:0,image:0,background:1)
         let source = previous?.sample(at:now) ?? initial
@@ -31,9 +43,7 @@ import SwiftUI
             let time = length*Double(i)/Double(steps)
             let fraction = time/length
             func spring(_ omega:Double, _ damping:Double) -> Double {
-                let value = Self.response(time,omega,damping)
-                // Settle the final sub-percent residual continuously.
-                return value+(1-value)*ShelfFolderMorph.fade(fraction,from:0.8,to:1)
+                Self.spring(time,duration:length,omega:omega,damping:damping)
             }
             // Preserve velocity when Escape reverses an opening in flight.
             func travel(_ key:KeyPath<Pose,Double>,_ progress:Double) -> Double {
@@ -153,7 +163,7 @@ import SwiftUI
     private func imageLayer(_ image:CGImage?,in parent:CALayer,frame:CGRect? = nil) -> CALayer {
         let layer = CALayer()
         layer.frame = frame ?? parent.bounds
-        layer.contentsGravity = .resizeAspect
+        layer.contentsGravity = .resize
         layer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
         if let image, image !== ShelfTileContent.placeholder { layer.contents = image }
@@ -177,6 +187,11 @@ import SwiftUI
             !$0.entrance && ($0.target == item.id || item.previewIDs.count <= item.directPreviewCount)
         }
         let offset = CGPoint(x:anchor.minX-art.minX,y:anchor.minY-art.minY)
+        // Match the grid's backing-pixel edges, including rectangular rounding
+        // of a square icon. Keep the two axes independent during the flight.
+        func previewRect(_ preview:ShelfPreview) -> CGRect {
+            canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
+        }
         let cluster = previews.reduce(CGRect.null) { $0.union($1.frame) }
         let start = cluster.isNull ? art : cluster
         origin = CGPoint(x:start.midX+offset.x,y:start.midY+offset.y)
@@ -190,14 +205,19 @@ import SwiftUI
             var seen = Set<Int>()
             destinations = (corners+destinations).filter { indices.indices.contains($0) && seen.insert($0).inserted }
         }
+        let scale = canvas.window?.backingScaleFactor ?? 2
+        func pixel(_ value:CGFloat) -> CGFloat { (value*scale).rounded()/scale }
         var flying = Set<String>()
         for (preview,slot) in zip(previews,destinations) {
             let index = indices[slot]
             guard let cell = layout.frame(at:index) else { continue }
             let target = canvas.items[index]
             let art = ShelfTileGeometry(content:target,bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
-            let to = canvas.convert(art.offsetBy(dx:cell.minX,dy:cell.minY),from:canvas.content)
-            let from = preview.frame.offsetBy(dx:offset.x,dy:offset.y)
+            let targetRect = canvas.convert(art.offsetBy(dx:cell.minX,dy:cell.minY),from:canvas.content)
+            // SwiftUI rounds the grid image's origin and proposed size separately.
+            let to = CGRect(x:pixel(targetRect.minX),y:pixel(targetRect.minY),
+                            width:pixel(art.width),height:pixel(art.height))
+            let from = previewRect(preview)
             let carrier = CALayer()
             carrier.bounds = CGRect(origin:.zero,size:to.size)
             overlay.layer!.addSublayer(carrier)
@@ -207,7 +227,6 @@ import SwiftUI
             flying.insert(preview.id)
             flights.append(Flight(targetID:target.id,previewID:preview.id,index:index,opacity:target.artworkOpacity,from:from,to:to,carrier:carrier,icon:icon,preview:old))
         }
-        let scale = canvas.window?.backingScaleFactor ?? 2
         let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         // Unpaired previews retreat with Home, but must stay above their own
         // glass until handoff. Otherwise its tint pops on and off over them.
@@ -222,7 +241,8 @@ import SwiftUI
                     renderer.scale = scale
                     image = renderer.cgImage
                 }
-                retreatingIcons[preview.id] = imageLayer(image,in:retreating,frame:preview.frame)
+                let frame = previewRect(preview).offsetBy(dx:-offset.x,dy:-offset.y)
+                retreatingIcons[preview.id] = imageLayer(image,in:retreating,frame:frame)
                 flying.insert(preview.id)
             }
             if !retreatingIcons.isEmpty { host.insertSublayer(retreating,above:canvas.folderPlate) }
@@ -281,7 +301,11 @@ import SwiftUI
             motion.animate(flight.carrier,"position") {
                 NSValue(point:CGPoint(x:a.midX+(b.midX-a.midX)*$0.position,y:a.midY+(b.midY-a.midY)*$0.position))
             }
-            motion.scale(flight.carrier) { (a.width+(b.width-a.width)*$0.size)/b.width }
+            motion.animate(flight.carrier,"transform") {
+                let sx = (a.width+(b.width-a.width)*$0.size)/b.width
+                let sy = (a.height+(b.height-a.height)*$0.size)/b.height
+                return NSValue(caTransform3D:CATransform3DMakeScale(sx,sy,1))
+            }
             let opacity = flight.opacity
             if let preview = flight.preview {
                 motion.animate(preview,"opacity") { 1-$0.image }

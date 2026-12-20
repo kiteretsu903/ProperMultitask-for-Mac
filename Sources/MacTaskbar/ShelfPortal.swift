@@ -1773,6 +1773,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     return nil
                 }
             }
+            if self.canvas?.closingFolder == true { self.canvas?.finishFolderTailForInput() }
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { self.canvas?.focusSearch(); return nil }
             if event.keyCode == 53 { self.escape(); return nil }
             return event
@@ -2212,6 +2213,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.wantsVisible, let canvas, !canvas.verticalList else { return }
         canvas.cancelOuterBounce()
         canvas.cancelCategoryDensityMotion()
+        if page != canvas.targetPage { canvas.finishFolderTailForInput() }
         if intent.drag != nil { recordEvent("dragPageRequested",details:["page":page]) }
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         intent.focus = canvas.selected; intent.navigate(to: page,pages: canvas.pages,visual: intent.offset)
