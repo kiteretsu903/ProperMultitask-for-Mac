@@ -21,6 +21,7 @@ import SwiftUI
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
         HStack(spacing:10) {
             Image(systemName:"magnifyingglass").font(.system(size:14)).accessibilityHidden(true)
@@ -63,7 +64,11 @@ import SwiftUI
                 let shape = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
                 shape.fill(Color.white.opacity(colorScheme == .dark ? 0.055 : 0.30))
                     .overlay {
-                        if contrast == .increased { shape.strokeBorder(Color.primary,lineWidth:2) }
+                        if contrast == .increased {
+                            shape.strokeBorder(Color.primary,lineWidth:2)
+                        } else if opaque && colorScheme == .light {
+                            shape.strokeBorder(Color.primary.opacity(0.55),lineWidth:1)
+                        }
                     }
                     .allowsHitTesting(false)
             }

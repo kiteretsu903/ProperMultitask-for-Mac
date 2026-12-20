@@ -194,11 +194,13 @@ private struct ShelfPreviewInsertion: ViewModifier {
         let item = face.item, size = face.size
         ZStack(alignment:.topLeading) {
             if item.presentation == .grid {
-                if face.focus {
+                let dropOutline = face.folderTarget && face.reduced && !face.glass
+                if face.focus || dropOutline {
                     let contour = face.geometry.folderContour
                     ShelfTileOutline(frame:face.geometry.visibleArtworkFrame.insetBy(dx:-2,dy:-2),
                                      contour:ConcentricCapsule(iconSide:contour.iconSide,padding:contour.padding+2))
-                        .stroke(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:1.5)
+                        .stroke(dropOutline ? Color.primary.opacity(0.8) : Color(nsColor:.keyboardFocusIndicatorColor),
+                                lineWidth:dropOutline ? 2 : 1.5)
                 }
                 ShelfTileCaption(item:item,size:face.captionFrame.size)
                     .position(x:face.captionFrame.midX,y:face.captionFrame.midY)
