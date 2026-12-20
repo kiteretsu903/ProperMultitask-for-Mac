@@ -116,7 +116,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let perPage = max(1, cols * rows)
         let mode = browsePreferences.mode
         let targetPage = max(0, browseBookmarks[mode]?.page ?? 0)
-        if mode == .categories && canvas == nil {
+        if mode == .categories && (canvas == nil || contentProjection.artworkIDs.isEmpty) {
             var ids = Set(visibleCatalogue.prefix(perPage).map(\.id))
             if customCategories, let custom = categorySnapshot.state.custom {
                 for group in custom.groups {
@@ -131,16 +131,34 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let tree = browsing(mode: mode)
         let rootItems = tree.visibleItems(in: nil, hiding: hiddenApplications)
-        let start = min(rootItems.count, targetPage * perPage)
-        let end = min(rootItems.count, start + perPage)
+        let candidatePages = Set([0, targetPage])
         var ids = Set<String>()
-        for itemID in rootItems[start..<end] {
-            if let folder = tree.folders[itemID] {
-                let members = folder.apps.filter { !hiddenApplications.contains($0) }
-                let previewCount = folder.size == .small ? 9 : folder.size == .eighteen ? 18 : 9
-                ids.formUnion(members.prefix(previewCount))
+        if let canvas, !contentProjection.artworkIDs.isEmpty {
+            let geometry = canvas.pageLayout.geometry
+            if geometry.verticalList {
+                for index in 0..<min(contentProjection.artworkIDs.count, perPage) {
+                    ids.formUnion(contentProjection.artworkIDs[index])
+                }
             } else {
-                ids.insert(itemID)
+                for pageIndex in candidatePages {
+                    for index in geometry.indices(on: pageIndex) where contentProjection.artworkIDs.indices.contains(index) {
+                        ids.formUnion(contentProjection.artworkIDs[index])
+                    }
+                }
+            }
+            ids.formUnion(canvas.retainedRootArtworkIDs(pages: candidatePages))
+        }
+        if !ids.isEmpty { return ids }
+        for pageIndex in candidatePages {
+            let start = min(rootItems.count, pageIndex * perPage)
+            let end = min(rootItems.count, start + perPage)
+            for itemID in rootItems[start..<end] {
+                if let folder = tree.folders[itemID] {
+                    let members = folder.apps.filter { !hiddenApplications.contains($0) }
+                    ids.formUnion(members.prefix(folder.size.previewCapacity))
+                } else {
+                    ids.insert(itemID)
+                }
             }
         }
         return ids
@@ -155,11 +173,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                       self.intent.lifecycle == .running else { return }
                 let retained = self.entryPageArtworkIDs()
                 let entryPage = max(0, self.browseBookmarks[self.browsePreferences.mode]?.page ?? 0)
-                self.canvas?.reclaimIdleMemory(entryPage: entryPage)
+                self.artwork.setPanelOpen(false, retainedIDs: retained)
+                var trimmedUpdates: [Int: [CGImage]] = [:]
+                for index in self.contentProjection.items.indices {
+                    guard self.contentProjection.artworkIDs[index].contains(where: { !retained.contains($0) }) else { continue }
+                    self.refreshArtwork(at: index, updates: &trimmedUpdates)
+                }
+                if !trimmedUpdates.isEmpty {
+                    self.canvas?.applyArtwork(trimmedUpdates)
+                }
+                self.canvas?.reclaimIdleMemory(entryPage: entryPage, retainedArtworkIDs: retained)
+                self.hiddenContentPrepared = false
                 self.invalidateBrowseSceneCache()
                 self.retiringBrowseScene = nil
                 self.browsePreview = nil
-                self.artwork.setPanelOpen(false, retainedIDs: retained)
             }
         }
         idleReclaimWork = work
@@ -1836,7 +1863,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealHost?.setHeaderVisible(false); revealHost?.finishClosedReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
         revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
-        scheduleIdleReclamation()
         if let deferred = deferredOpeningGesture {
             clearDeferredOpening()
             if intent.lifecycle == .running, ProcessInfo.processInfo.systemUptime <= deferred.expires {
@@ -2002,6 +2028,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
         cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
+        if intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
         guard let canvas else { return }

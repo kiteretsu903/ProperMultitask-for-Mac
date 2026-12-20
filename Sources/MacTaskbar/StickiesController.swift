@@ -256,8 +256,6 @@ import TaskbarCore
 
     func scheduleHover(anchor: NSRect, screen: NSScreen, style: TaskbarStyle,
                        cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval) {
-        idleReleaseWork?.cancel()
-        idleReleaseWork = nil
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID { return }
         if mode == .hover && displayID == targetDisplayID {

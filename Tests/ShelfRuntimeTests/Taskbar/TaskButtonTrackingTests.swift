@@ -484,18 +484,13 @@ final class TaskButtonTrackingTests: XCTestCase {
             }
         }
         let cache = TaskbarIconCache()
-        let directApp = TaskbarAppIdentity(pid: 901, launched: 1)
-        let firstDirect = try XCTUnwrap(cache.image(for: directApp, now: 100, load: { bitmap(color: .systemRed) }))
-        let refreshedDirect = try XCTUnwrap(cache.image(for: directApp, now: 170, load: { bitmap(color: .systemRed) }))
-        XCTAssertTrue(firstDirect === refreshedDirect, "Identical bitmap must keep NSImage instance")
-        let changedDirect = try XCTUnwrap(cache.image(for: directApp, now: 240, load: { bitmap(color: .systemBlue) }))
-        XCTAssertFalse(changedDirect === firstDirect, "Changed bitmap must replace NSImage instance")
-
         let preparedApp = TaskbarAppIdentity(pid: 902, launched: 1)
         let firstPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 100, preparedFrom: { bitmap(color: .systemGreen) }))
         let refreshedPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 170, preparedFrom: { bitmap(color: .systemGreen) }))
         XCTAssertTrue(firstPrepared === refreshedPrepared, "Identical source must preserve prepared NSImage instance")
-        let changedPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 240, preparedFrom: { bitmap(color: .systemOrange) }))
+        let fallbackPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 240, preparedFrom: { nil }))
+        XCTAssertTrue(fallbackPrepared === firstPrepared, "Transient nil lookup must preserve previous NSImage instance")
+        let changedPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 310, preparedFrom: { bitmap(color: .systemOrange) }))
         XCTAssertFalse(changedPrepared === firstPrepared, "Changed source must replace prepared NSImage instance")
     }
 

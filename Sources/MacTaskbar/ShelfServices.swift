@@ -245,6 +245,7 @@ actor ApplicationIndex {
         guard !panelOpen, !entryPageIDs.isEmpty else { return }
         cache = cache.filter { entryPageIDs.contains($0.key.id) }
         latest = latest.filter { entryPageIDs.contains($0.key) }
+        cachedKey = cachedKey.filter { entryPageIDs.contains($0.key) }
     }
     func preload(_ applications: [ShelfApplication]) {
         guard catalogue != applications else { return }

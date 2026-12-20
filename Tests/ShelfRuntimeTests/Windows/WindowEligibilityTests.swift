@@ -71,4 +71,24 @@ final class WindowEligibilityTests: XCTestCase {
         XCTAssertEqual(desktops["Ext"], [21])
         XCTAssertNil(desktops["Weird"])
     }
+
+    func testConfirmedClearWindowRemainsExcludedAcrossAllowAndUnavailable() throws {
+        var admission = ContentWindowAdmission()
+        XCTAssertEqual(admission.inspection(for: id), .inspect)
+        for round in 0..<6 {
+            XCTAssertEqual(admission.inspection(for: id), .inspect)
+            let decision = admission.includes(id, suspect: true, onScreen: true, hidden: false, minimized: false, now: Double(round) * 2)
+            XCTAssertFalse(decision.include)
+            let token = try XCTUnwrap(decision.request)
+            XCTAssertTrue(admission.complete(id, token: token, evidence: .clear, now: Double(round) * 2))
+        }
+        XCTAssertEqual(admission.inspection(for: id), .exclude)
+        admission.allow(id)
+        XCTAssertEqual(admission.inspection(for: id), .exclude, "AX rescan allow() must not erase confirmed transparency")
+        let next = admission.includes(id, suspect: true, onScreen: true, hidden: false, minimized: false, now: 20)
+        XCTAssertFalse(next.include)
+        XCTAssertNil(next.request)
+        admission.retain([])
+        XCTAssertEqual(admission.inspection(for: id), .inspect)
+    }
 }

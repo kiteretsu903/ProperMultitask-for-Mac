@@ -106,6 +106,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     private var slotHoldWork: DispatchWorkItem?
     private var slotReleaseSafetyTimer: Timer?
     private var doubleTapState: DoubleTapState = .idle
+    private var doubleTapExpiryWork: DispatchWorkItem?
 
     private var configured = false
     private var recording = false
@@ -142,6 +143,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         MainActor.assumeIsolated {
             slotHoldWork?.cancel()
             slotReleaseSafetyTimer?.invalidate()
+            doubleTapExpiryWork?.cancel()
             if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
             if let localMonitor { NSEvent.removeMonitor(localMonitor) }
             if let secondaryGlobalMonitor { NSEvent.removeMonitor(secondaryGlobalMonitor) }
@@ -500,7 +502,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         }
         guard kind == UInt32(kEventHotKeyPressed), !pressedHotKeyIDs.contains(id) else { return false }
         pressedHotKeyIDs.insert(id)
-        doubleTapState = .idle
+        setDoubleTapState(.idle)
         if case .taskbarSlot = trigger, !slotOverlayVisible {
             slotHoldWork?.cancel()
             slotHoldWork = nil
@@ -509,6 +511,31 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         syncSecondaryCancelMonitors()
         onTrigger?(trigger)
         return true
+    }
+
+    private func setDoubleTapState(_ next: DoubleTapState) {
+        doubleTapExpiryWork?.cancel()
+        doubleTapExpiryWork = nil
+        doubleTapState = next
+        let delay: TimeInterval?
+        switch next {
+        case .idle:
+            delay = nil
+        case .firstDown, .secondDown:
+            delay = Self.maxTapHold + 0.05
+        case .firstUp:
+            delay = Self.maxDoubleTapGap + 0.05
+        }
+        guard let delay else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.doubleTapExpiryWork = nil
+            guard self.doubleTapState == next else { return }
+            self.doubleTapState = .idle
+            self.syncSecondaryCancelMonitors()
+        }
+        doubleTapExpiryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func handleDoubleTapInput(
@@ -522,7 +549,8 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
               appPanelRegistered else { return }
         switch type {
         case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
-            doubleTapState = .idle
+            setDoubleTapState(.idle)
+            syncSecondaryCancelMonitors()
             return
         case .flagsChanged:
             break
@@ -530,40 +558,41 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             return
         }
         guard keyCode == Self.rightCommandKeyCode else {
-            doubleTapState = .idle
+            setDoubleTapState(.idle)
+            syncSecondaryCancelMonitors()
             return
         }
         let relevant = modifierFlags.intersection(Self.relevantModifiers)
         if relevant == [.command] {
             switch doubleTapState {
             case .idle:
-                doubleTapState = .firstDown(at: timestamp)
+                setDoubleTapState(.firstDown(at: timestamp))
             case .firstUp(let upTime):
                 let gap = timestamp - upTime
-                doubleTapState = (gap >= 0 && gap <= Self.maxDoubleTapGap)
+                setDoubleTapState((gap >= 0 && gap <= Self.maxDoubleTapGap)
                     ? .secondDown(at: timestamp)
-                    : .firstDown(at: timestamp)
+                    : .firstDown(at: timestamp))
             case .firstDown, .secondDown:
-                doubleTapState = .idle
+                setDoubleTapState(.idle)
             }
         } else if relevant.isEmpty {
             switch doubleTapState {
             case .firstDown(let downTime):
                 let hold = timestamp - downTime
-                doubleTapState = (hold >= 0 && hold <= Self.maxTapHold)
+                setDoubleTapState((hold >= 0 && hold <= Self.maxTapHold)
                     ? .firstUp(at: timestamp)
-                    : .idle
+                    : .idle)
             case .secondDown(let downTime):
                 let hold = timestamp - downTime
-                doubleTapState = .idle
+                setDoubleTapState(.idle)
                 if hold >= 0 && hold <= Self.maxTapHold {
                     onTrigger?(.action(.toggleAppPanel))
                 }
             case .idle, .firstUp:
-                doubleTapState = .idle
+                setDoubleTapState(.idle)
             }
         } else {
-            doubleTapState = .idle
+            setDoubleTapState(.idle)
         }
         syncSecondaryCancelMonitors()
     }
@@ -765,7 +794,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         triggerByID.removeAll()
         pressedHotKeyIDs.removeAll()
         registeredSlotNumbers.removeAll()
-        doubleTapState = .idle
+        setDoubleTapState(.idle)
     }
 
     private static func errorDescription(for status: OSStatus) -> String {

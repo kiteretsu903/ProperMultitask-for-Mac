@@ -226,6 +226,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
     private(set) var systemConflict = false
 
     var desktopMode: ShelfDesktopMode { desktop.mode }
+    var awaitingDesktopRecovery: Bool { desktopObserving && desktop.mode != .normal }
     var deviceCount: Int { runtime.deviceCount }
     var rectangleInstalled: Bool { rectangleInstalledProvider() }
     var rectangleRunning: Bool { rectangleRunningProvider() }

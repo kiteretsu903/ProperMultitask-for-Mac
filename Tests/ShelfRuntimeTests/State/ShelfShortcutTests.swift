@@ -505,4 +505,37 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertTrue(failing.ownsSystemHotKeyLease, "Failed rollback must still keep watchdog ownership active")
         fixture.allowSetEnabled = true
     }
+
+    func testDoubleTapRightCommandCancellationAndExpiryResetState() async throws {
+        let dir = directory()
+        let fixture = SystemHotKeyFixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let global = GlobalShortcutManager(
+            directory: dir,
+            allowSystemOverride: true,
+            control: fixture,
+            permission: { true },
+            registerHotKey: { _, _, _ in (noErr, {}) }
+        )
+        defer { global.stop() }
+
+        var triggers: [GlobalShortcutTrigger] = []
+        global.onTrigger = { triggers.append($0) }
+        global.configure(settings: ShortcutSettings(appPanelMode: .doubleTapRightCommand), stickiesEnabled: true)
+
+        // Cancelling after the first tap via keyDown/scrollWheel prevents the next tap from triggering open.
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 1.0)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.05)
+        global.handleDoubleTapInput(type: .scrollWheel, keyCode: 0, modifierFlags: [], timestamp: 1.10)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 1.15)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.20)
+        XCTAssertTrue(triggers.isEmpty)
+
+        // Waiting beyond the double-tap window expires the first-tap state cleanly.
+        try await Task.sleep(for: .milliseconds(500))
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 2.0)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 2.05)
+        XCTAssertTrue(triggers.isEmpty)
+    }
 }

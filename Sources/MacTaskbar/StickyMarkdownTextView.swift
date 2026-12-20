@@ -776,7 +776,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         let nextActiveLine = forceInactive ? nil : currentActiveLineRange()
         activeLineRange = nextActiveLine
 
-        if !textChanged && !forceFullRestyle {
+        if !textChanged && editRange == nil && !forceFullRestyle {
             guard previousActiveLine != nextActiveLine else { return }
             let changedSpans: Set<HiddenSpan> = {
                 var newHidden = previousHiddenSpans
@@ -817,7 +817,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             return
         }
 
-        if textChanged && !forceFullRestyle, let edited = editRange {
+        if (textChanged || editRange != nil) && !forceFullRestyle, let edited = editRange {
             let nsString = string as NSString
             let probeStart = min(max(0, edited.location), nsString.length)
             let probeLen = min(edited.length + 1, max(0, nsString.length - probeStart))

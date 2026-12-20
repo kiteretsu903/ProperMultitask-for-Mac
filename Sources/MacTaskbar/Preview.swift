@@ -265,8 +265,8 @@ enum PreviewAction: CaseIterable, Hashable {
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        snapshots.displayedThumbnails = Set(windows.map(\.identity))
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
+            snapshots.displayedThumbnails = Set(windows.map(\.identity))
             if style != presentationStyle { applyStyle(style) }
             cancelRefreshTasks()
             for (window,card) in zip(windows,cards) {
@@ -291,6 +291,7 @@ enum PreviewAction: CaseIterable, Hashable {
             teardownPanels(animated: false)
             interruptedPose = nil
         }
+        snapshots.displayedThumbnails = Set(windows.map(\.identity))
         let token = generation
         let layout = PreviewLayout(windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
                                    height: previewHeight,availableWidth: screen.visibleFrame.width-16,

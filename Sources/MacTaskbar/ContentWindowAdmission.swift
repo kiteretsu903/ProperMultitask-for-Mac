@@ -4,6 +4,8 @@ import TaskbarCore
 
 enum WindowContentEvidence { case clear, visible, unavailable }
 
+enum ContentWindowInspection: Equatable { case exclude, include, inspect }
+
 // Guarded across AX worker and MainActor via LockedContentAdmission.
 // An unknown capture is never proof of transparency; a confirmed-clear candidate remains retryable.
 struct ContentWindowAdmission {
@@ -15,11 +17,16 @@ struct ContentWindowAdmission {
     }
     private var admitted = Set<WindowIdentity>()
     private var excluded = Set<WindowIdentity>()
+    private var confirmedClear = Set<WindowIdentity>()
     private var pending: [WindowIdentity:Pending] = [:]
-    func needsInspection(_ id: WindowIdentity) -> Bool { !excluded.contains(id) && !admitted.contains(id) }
+    func inspection(for id: WindowIdentity) -> ContentWindowInspection {
+        if excluded.contains(id) || confirmedClear.contains(id) { return .exclude }
+        if admitted.contains(id) { return .include }
+        return .inspect
+    }
     mutating func includes(_ id: WindowIdentity, suspect: Bool, onScreen: Bool?, hidden: Bool,
                            minimized: Bool, now: TimeInterval) -> (include: Bool, request: UUID?) {
-        guard !excluded.contains(id) else { return (false,nil) }
+        guard !excluded.contains(id), !confirmedClear.contains(id) else { return (false,nil) }
         if admitted.contains(id) || minimized {
             admitted.insert(id); pending[id] = nil; return (true,nil)
         }
@@ -45,7 +52,7 @@ struct ContentWindowAdmission {
             state.clear = true; state.clearReads += 1
             if state.clearReads >= 6 {
                 pending[id] = nil
-                excluded.insert(id)
+                confirmedClear.insert(id)
             } else {
                 state.nextAttempt = now + (state.clearReads < 3 ? 0.5 : 1.5)
                 pending[id] = state
@@ -64,6 +71,7 @@ struct ContentWindowAdmission {
     mutating func allow(_ id: WindowIdentity) { excluded.remove(id) }
     mutating func retain(_ ids: Set<WindowIdentity>) {
         excluded.formIntersection(ids)
+        confirmedClear.formIntersection(ids)
         admitted.formIntersection(ids); pending = pending.filter { ids.contains($0.key) }
     }
 }

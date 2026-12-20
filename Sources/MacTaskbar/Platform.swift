@@ -336,7 +336,12 @@ final class WindowService {
                     guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
                                                   minimized: minimized,appHidden: app.isHidden,
                                                   now: ProcessInfo.processInfo.systemUptime) else { continue }
-                    if self.contentAdmission.needsInspection(identity) {
+                    switch self.contentAdmission.inspection(for: identity) {
+                    case .exclude:
+                        continue
+                    case .include:
+                        break
+                    case .inspect:
                         // Only undecorated, AX-empty standard windows are candidates.
                         // Failure to read structure is not evidence of a helper.
                         let suspect = subrole == kAXStandardWindowSubrole &&
@@ -460,7 +465,7 @@ final class WindowService {
             "queued":contentBroker!.waitingCount,"active":contentBroker!.activeCount])
         contentBroker!.enqueue(id,token: token) { [weak self] evidence in
             guard let self, self.contentAdmission.complete(id,token: token,evidence: evidence,now: ProcessInfo.processInfo.systemUptime) else { return }
-            if !self.contentAdmission.needsInspection(id) { self.emit(.init(.content,window: id)) }
+            if self.contentAdmission.inspection(for: id) != .inspect { self.emit(.init(.content,window: id)) }
             else { self.scheduleContentRetry(id) }
         }
     }
@@ -475,7 +480,7 @@ final class WindowService {
     }
     @MainActor private func retryContent(_ id: WindowIdentity) {
         contentRetries[id] = nil
-        guard !contentStopped, contentAdmission.needsInspection(id), let app = NSRunningApplication(processIdentifier: id.pid),
+        guard !contentStopped, contentAdmission.inspection(for: id) == .inspect, let app = NSRunningApplication(processIdentifier: id.pid),
               ProcessLaunch.matches(id,app: app), !app.isHidden else { return }
         let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id.windowID) as? [[String:Any]] ?? []
         guard let row = rows.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id.windowID &&
@@ -824,7 +829,20 @@ final class WindowService {
     // Bounded at 50% of maximumCacheBytes (or 20 MiB micro-cap when budget is Off).
     private var protectedPreviews: [WindowIdentity:ProtectedThumbnail] = [:]
     var displayedThumbnails: Set<WindowIdentity> = []
-    var preferredThumbnailHeight: CGFloat? = nil
+    var preferredThumbnailHeight: CGFloat? = nil {
+        didSet {
+            guard oldValue != preferredThumbnailHeight else { return }
+            cache = cache.filter { $0.key.fullSize }
+            reclaimOnRelease = reclaimOnRelease.filter { $0.fullSize }
+            let retired = requests.values.filter { !$0.key.fullSize }
+            for request in retired {
+                requests[request.key] = nil
+                finishRetiredRequest(request)
+            }
+            waiting.removeAll { requests[$0.key] !== $0 }
+            armExpirySweep()
+        }
+    }
     var maximumProtectedBytes: Int {
         guard protectionActive else { return 0 }
         return maximumCacheBytes > 0 ? maximumCacheBytes / 2 : 20 * 1024 * 1024

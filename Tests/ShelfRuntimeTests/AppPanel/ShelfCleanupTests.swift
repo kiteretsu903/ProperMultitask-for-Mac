@@ -89,4 +89,39 @@ final class ShelfCleanupTests: XCTestCase {
         XCTAssertEqual(portal.persistenceState.accepted,0)
         try await portal.stop()
     }
+
+    @MainActor func testImmediateDismissalReclaimsOffPageProjectionArtworkAfterIdle() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for i in 0..<65 {
+            let name = String(format: "App%02d", i)
+            _ = try fixture(directory, name, id: "test.reclaim.\(i)")
+        }
+        let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: [directory]))
+        portal.configure(.init(), alignment: .center, animation: .softFocusFast)
+        portal.start()
+        for _ in 0..<300 where portal.categoryApplications.count < 65 { try await Task.sleep(for: .milliseconds(20)) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY, width: 32, height: 32)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        for _ in 0..<300 where (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 65 || portal.presentationAnimating {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertGreaterThanOrEqual(portal.canvas?.pages ?? 0, 2)
+        XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 65)
+        XCTAssertTrue(portal.contentProjection.items.last?.artwork.first !== ShelfTileContent.placeholder)
+
+        portal.dismiss(.spaceChanged)
+        XCTAssertFalse(portal.occupied)
+        for _ in 0..<180 where (portal.artworkDiagnostics["cacheEntries"] ?? 65) >= 65 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let remaining = try XCTUnwrap(portal.artworkDiagnostics["cacheEntries"])
+        XCTAssertLessThan(remaining, 65, "Immediate dismissal must schedule idle artwork reclamation")
+        XCTAssertTrue(portal.contentProjection.items.first?.artwork.first !== ShelfTileContent.placeholder, "Entry-page artwork must remain resident")
+        XCTAssertTrue(portal.contentProjection.items.last?.artwork.first === ShelfTileContent.placeholder, "Off-page projection artwork must release CGImage references")
+        try await portal.stop()
+    }
 }

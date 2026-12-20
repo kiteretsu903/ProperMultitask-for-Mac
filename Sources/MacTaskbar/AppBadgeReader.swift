@@ -27,11 +27,26 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
 }
 
 @MainActor final class AppBadgeReader {
+    private enum PendingRefresh {
+        case none
+        case filtered(Set<String>)
+        case unfiltered
+
+        mutating func add(_ bundleIDs: Set<String>?) {
+            switch (self, bundleIDs) {
+            case (.unfiltered, _), (_, nil):
+                self = .unfiltered
+            case (.none, .some(let ids)):
+                self = .filtered(ids)
+            case (.filtered(let existing), .some(let ids)):
+                self = .filtered(existing.union(ids))
+            }
+        }
+    }
     private let queue = DispatchQueue(label:"app.mactaskbar.dock-badges",qos:.utility)
     private let notificationTransport = WindowNotificationTransport()
     private var inFlight = false
-    private var pendingRefresh = false
-    private var pendingBundleIDs: Set<String>?
+    private var pendingRefresh: PendingRefresh = .none
     private var completions: [() -> Void] = []
     private let generationBox = DockGenerationBox()
     private let workerCache = DockBadgeCacheBox()
@@ -84,12 +99,7 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
             return
         }
         if inFlight {
-            pendingRefresh = true
-            if let bundleIDs {
-                if let existing = pendingBundleIDs { pendingBundleIDs = existing.union(bundleIDs) }
-            } else {
-                pendingBundleIDs = nil
-            }
+            pendingRefresh.add(bundleIDs)
             return
         }
         inFlight = true
@@ -128,14 +138,19 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
                 let didChange = self.badges != next
                 self.badges = next
                 let callbacks = self.completions
-                let shouldRunAgain = self.pendingRefresh
-                let nextFilter = self.pendingBundleIDs
+                let nextPending = self.pendingRefresh
                 self.completions.removeAll()
-                self.pendingRefresh = false
-                self.pendingBundleIDs = nil
+                self.pendingRefresh = .none
                 if didChange { self.changed?() }
                 callbacks.forEach { $0() }
-                if shouldRunAgain { self.refresh(for: nextFilter) }
+                switch nextPending {
+                case .none:
+                    break
+                case .filtered(let ids):
+                    self.refresh(for: ids)
+                case .unfiltered:
+                    self.refresh(for: nil)
+                }
             }
         }
     }
@@ -271,14 +286,20 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
         for app in runningApps { urlToBundle[app.url] = app.id }
         var lists: [AXUIElement] = []
         var itemsByBundle: [String: [AXUIElement]] = [:]
+        var complete = true
         for list in children {
+            AXUIElementSetMessagingTimeout(list, 0.15)
             var roleValue: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(list, kAXRoleAttribute as CFString, &roleValue) == .success,
-                  (roleValue as? String) == kAXListRole else { continue }
+            let roleError = AXUIElementCopyAttributeValue(list, kAXRoleAttribute as CFString, &roleValue)
+            guard roleError == .success else { complete = false; continue }
+            guard (roleValue as? String) == kAXListRole else { continue }
             lists.append(list)
             var itemsRef: CFTypeRef?
             guard AXUIElementCopyAttributeValue(list, kAXChildrenAttribute as CFString, &itemsRef) == .success,
-                  let items = itemsRef as? [AXUIElement] else { continue }
+                  let items = itemsRef as? [AXUIElement] else {
+                complete = false
+                continue
+            }
             for item in items {
                 AXUIElementSetMessagingTimeout(item, 0.15)
                 var urlRef: CFTypeRef?
@@ -306,9 +327,21 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
                 }
             }
         }
-        cache.dockPID = dockPID
-        cache.generation = generation
         cache.lists = lists
-        cache.itemsByBundle = itemsByBundle
+        if complete {
+            cache.dockPID = dockPID
+            cache.generation = generation
+            cache.itemsByBundle = itemsByBundle
+        } else {
+            if cache.dockPID == dockPID {
+                for (bundleID, items) in itemsByBundle {
+                    cache.itemsByBundle[bundleID] = items
+                }
+            } else {
+                cache.dockPID = dockPID
+                cache.itemsByBundle = itemsByBundle
+            }
+            cache.generation = 0
+        }
     }
 }

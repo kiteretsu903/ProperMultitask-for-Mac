@@ -119,6 +119,7 @@ import TaskbarCore
     private var validityTimerInterval: TimeInterval = 0
     private var validityBurstUntil: TimeInterval = 0
     private var badgeTimerInterval: TimeInterval = 0
+    private var lastBadgeRefreshAt: TimeInterval = 0
     private var lastActivityAt: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var systemAsleep = false
     private var watchdogStarted = false
@@ -320,8 +321,16 @@ import TaskbarCore
         if shelf.gestureDiagnosticsEnabled {
             globalGesture.diagnostic = { [weak self] name, details in self?.shelf.recordGestureDiagnostic(name,details:details) }
         }
-        globalGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
-        windowGesture.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
+        globalGesture.changed = { [weak self] in
+            self?.startValidityChecks()
+            self?.writeStatus()
+            self?.refreshSetupAlerts()
+        }
+        windowGesture.changed = { [weak self] in
+            self?.startValidityChecks()
+            self?.writeStatus()
+            self?.refreshSetupAlerts()
+        }
         windowGesture.onMacOSTileDispatched = { [weak self] target, initialFrame, isCurrent in
             guard let self else { return }
             self.workArea.expediteNativeTile(target: target, initialFrame: initialFrame, controller: self, isCurrent: isCurrent)
@@ -431,9 +440,10 @@ import TaskbarCore
             tokens.append(workspace.addObserver(forName:wake,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.resumeOpeningInputs(sleep)
+                    guard !self.openingInputSuspended else { return }
                     self.systemAsleep = false
                     self.recordActivity()
-                    self.resumeOpeningInputs(sleep)
                     self.scheduleCalibrationTimer()
                     self.scheduleBadgeTimerIfNeeded()
                     self.triggerValidityBurst()
@@ -933,7 +943,9 @@ import TaskbarCore
             !openingInputsStopped && !openingInputSuspended && !shortcutRecording && (
                 globalShortcut.needsPermissionRetry ||
                 (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
-                (settings.windowGestureSettings.enabled && !windowGesture.registered && windowGesture.awaitingPermission)
+                (settings.shelfGestureEnabled && globalGesture.registered && globalGesture.desktopMode != .normal) ||
+                (settings.windowGestureSettings.enabled && !windowGesture.registered && windowGesture.awaitingPermission) ||
+                (settings.windowGestureSettings.enabled && windowGesture.awaitingDesktopRecovery)
             )
         )
     }
@@ -1336,6 +1348,7 @@ import TaskbarCore
     private func refreshNotificationBadges() {
         guard !inventoryStopped, !systemAsleep else { return }
         guard settings.taskbarNotificationBadges || (settings.shelfNotificationBadges && shelf.intent.wantsVisible) else { return }
+        lastBadgeRefreshAt = ProcessInfo.processInfo.systemUptime
         badgeReader.refresh(for: displayedBadgeBundleIDs())
     }
     private func scheduleBadgeTimerIfNeeded() {
@@ -1351,6 +1364,7 @@ import TaskbarCore
             badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
             return
         }
+        let wasStopped = badgeTimer == nil
         let interval: TimeInterval = (shelfActive || ProcessInfo.processInfo.systemUptime - lastActivityAt < 15) ? 3 : 15
         if badgeTimer?.isValid == true && badgeTimerInterval == interval { return }
         badgeTimer?.invalidate()
@@ -1364,6 +1378,9 @@ import TaskbarCore
         }
         timer.tolerance = interval <= 3 ? 0.5 : 3.0
         badgeTimer = timer
+        if wasStopped && ProcessInfo.processInfo.systemUptime - lastBadgeRefreshAt >= 3.0 {
+            refreshNotificationBadges()
+        }
     }
     func updateFullscreen(_ result: WindowScan) {
         let retainedSpaces = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0.spaces) })
@@ -1660,6 +1677,7 @@ import TaskbarCore
                         leavingFullscreen: leavingFullscreen,reorderFrom: reorderFrom[display.geometry.id])
         }
         updateMousePassthrough()
+        scheduleBadgeTimerIfNeeded()
         settingsWindow?.updateStatus()
         scheduleDesktopPreparation()
     }

@@ -259,7 +259,13 @@ struct PreviewCardGeometry {
     func makeNSView(context: Context) -> PreviewSelectionInput {
         let view = PreviewSelectionInput(); view.card = card; card.selectionInput = view; return view
     }
-    func updateNSView(_ view: PreviewSelectionInput, context: Context) {}
+    func updateNSView(_ view: PreviewSelectionInput, context: Context) {
+        guard view.card !== card else { return }
+        view.cancelPress()
+        if view.card?.selectionInput === view { view.card?.selectionInput = nil }
+        view.card = card
+        card.selectionInput = view
+    }
     static func dismantleNSView(_ view: PreviewSelectionInput, coordinator: ()) {
         view.cancelPress()
         if view.card?.selectionInput === view { view.card?.selectionInput = nil }

@@ -18,26 +18,6 @@ final class TaskbarIconCache {
     }
     private var entries: [TaskbarAppIdentity:Entry] = [:]
     func image(for app: TaskbarAppIdentity, now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-               load: () -> NSImage?) -> NSImage? {
-        if let entry = entries[app], now-entry.checked < 60 { return entry.image }
-        // Periodic refresh supports changing app artwork without clearing a live
-        // icon first. A transient lookup failure preserves the previous image.
-        guard let candidate = load() else {
-            if let existing = entries[app] {
-                entries[app] = Entry(image: existing.image, checked: now, digest: existing.digest)
-                return existing.image
-            }
-            return nil
-        }
-        let digest = Self.digest(of: candidate)
-        if let existing = entries[app], existing.digest == digest {
-            entries[app] = Entry(image: existing.image, checked: now, digest: digest)
-            return existing.image
-        }
-        entries[app] = Entry(image: candidate, checked: now, digest: digest)
-        return candidate
-    }
-    func image(for app: TaskbarAppIdentity, now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                preparedFrom source: () -> NSImage?) -> NSImage? {
         if let entry = entries[app], now-entry.checked < 60 { return entry.image }
         guard let prepared = Self.prepareWithDigest(source()) else {

@@ -2694,11 +2694,44 @@ final class ShelfTile: NSView {
         content.setPresentationActive(true)
         scroll.isHidden = false
     }
-    func reclaimIdleMemory(entryPage: Int) {
+    func retainedRootArtworkIDs(pages: Set<Int>) -> Set<String> {
+        guard let root = retainedRoot else { return [] }
+        let geometry = root.layout.geometry
+        var ids = Set<String>()
+        if geometry.verticalList {
+            for item in root.items.prefix(max(1, geometry.columns * geometry.rows)) {
+                ids.formUnion(item.folder ? item.previewIDs : [item.id])
+            }
+            return ids
+        }
+        for pageIndex in pages {
+            for index in geometry.indices(on: pageIndex) where root.items.indices.contains(index) {
+                let item = root.items[index]
+                ids.formUnion(item.folder ? item.previewIDs : [item.id])
+            }
+        }
+        return ids
+    }
+    func reclaimIdleMemory(entryPage: Int, retainedArtworkIDs: Set<String> = []) {
         endNativeListScroll()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }
         retiredDragScrolls.removeAll()
         if scope == nil { retainedRoot = nil }
+        else if !retainedArtworkIDs.isEmpty, var root = retainedRoot {
+            var trimmed: [Int: [CGImage]] = [:]
+            for index in root.items.indices {
+                let item = root.items[index]
+                let itemIDs = item.folder ? item.previewIDs : [item.id]
+                guard itemIDs.contains(where: { !retainedArtworkIDs.contains($0) }) else { continue }
+                let updated = zip(itemIDs, item.artwork).map { id, image in
+                    retainedArtworkIDs.contains(id) ? image : ShelfTileContent.placeholder
+                }
+                root.items[index].artwork = updated
+                trimmed[index] = updated
+            }
+            if !trimmed.isEmpty { root.content.applyArtwork(trimmed) }
+            retainedRoot = root
+        }
         content.collapseIdlePages(keeping: scope == nil ? entryPage : 0, canvas: self)
         retainedRoot?.content.collapseIdlePages(keeping: entryPage, canvas: self)
     }

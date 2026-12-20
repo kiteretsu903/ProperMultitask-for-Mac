@@ -343,4 +343,43 @@ import XCTest
         XCTAssertEqual(WindowService.matchNewWindowMenuItem(title: "Renew Window", cmdChar: "N", cmdModifiers: 0), .none)
     }
 
+    func testPreviewChromeReuseRebindsSelectionInputAndPreferredHeightInvalidation() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let itemA = window(201), itemB = window(202), itemC = window(203)
+        let thumbA = NSImage(size: itemA.frame.size)
+        let thumbB = NSImage(size: itemB.frame.size)
+        let thumbC = NSImage(size: itemC.frame.size)
+        let images: [WindowIdentity: NSImage] = [itemA.identity: thumbA, itemB.identity: thumbB, itemC.identity: thumbC]
+        let snapshots = SnapshotService(captureImage: { id, _ in images[id] }, permission: { true }, stageManagerEnabled: { false })
+        snapshots.preferredThumbnailHeight = 180
+        for item in [itemA, itemB, itemC] { _ = await snapshots.capture(item.identity) }
+
+        let preview = PreviewController()
+        defer { preview.hide(animated: false) }
+        try show(preview, [itemA, itemB], snapshots)
+        for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        let firstCardA = try XCTUnwrap(preview.cards.first)
+        let inputA = try XCTUnwrap(firstCardA.selectionInput)
+        XCTAssertTrue(inputA.card === firstCardA)
+        XCTAssertEqual(snapshots.displayedThumbnails, [itemA.identity, itemB.identity])
+
+        try show(preview, [itemA, itemC], snapshots)
+        for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        let reboundCardA = try XCTUnwrap(preview.cards.first)
+        XCTAssertFalse(reboundCardA === firstCardA)
+        let reboundInput = try XCTUnwrap(reboundCardA.selectionInput)
+        XCTAssertTrue(reboundInput.card === reboundCardA, "Reused SwiftUI bridge must rebind new card instance")
+        XCTAssertEqual(snapshots.displayedThumbnails, [itemA.identity, itemC.identity])
+
+        snapshots.preferredThumbnailHeight = 320
+        XCTAssertNil(snapshots.cached(itemA.identity), "Changing preview height must invalidate cached thumbnails")
+    }
+
 }
