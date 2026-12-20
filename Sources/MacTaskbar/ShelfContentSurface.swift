@@ -187,7 +187,7 @@ struct ShelfBadgePaths {
 @MainActor private struct ShelfTileShadowContent: View {
     let face: ShelfTileFace
     var body: some View {
-        if face.plateVisible, let image = ShelfIconGeometry.shadowImage {
+        if face.glass, face.plateVisible, let image = ShelfIconGeometry.shadowImage {
             let reference = face.geometry.folderContour.span
             let scale = 128*ShelfIconGeometry.bodyFraction/reference
             let cap = 63.5/scale
@@ -196,7 +196,7 @@ struct ShelfBadgePaths {
                 .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
                 .frame(width:frame.width,height:frame.height)
                 .position(x:frame.midX,y:frame.midY)
-                .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:face.glass,large:face.item.size != .small)))
+                .opacity(Double(ShelfIconGeometry.glassShadowOpacity(large:face.item.size != .small)))
         }
     }
 }

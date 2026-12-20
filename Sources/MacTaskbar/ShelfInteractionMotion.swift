@@ -33,8 +33,6 @@ import SwiftUI
     let motion = ShelfTileMotionState()
     private var retireWork: DispatchWorkItem?
     var face: ShelfTileFace? { state.face }
-    private(set) var plateFillColor = NSColor.clear.cgColor
-    private(set) var plateStrokeColor = NSColor.clear.cgColor
     static let previewDuration: Double = 0.30
     func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
     func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }
@@ -48,11 +46,6 @@ import SwiftUI
                                   folderTarget:tile.folderTarget,concealedPreview:item.folder ? tile.canvas?.dragLiftID : nil,
                                   focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.inFolderFlight,
                                   glass:tile.canvas?.rendersLiquidGlass == true,reduced:ShelfInteractionMotion.reduced)
-        tile.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = tile.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-            let style = ShelfFolderPlateStyle(dark:dark)
-            plateFillColor = style.fill.cgColor; plateStrokeColor = style.stroke.cgColor
-        }
         present(value,animateLayout:animateLayout,animated:animated)
     }
     func present(_ presentation:ShelfTileFace, animateLayout:Bool, animated:Bool = true) {

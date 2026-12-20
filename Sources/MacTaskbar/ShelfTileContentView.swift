@@ -81,22 +81,20 @@ struct ShelfFolderPlateStyle {
     let dark: Bool
     let opaque: Bool
     var fill: NSColor { fill(at:0) }
-    var stroke: NSColor { stroke(at:0) }
-    static let lineWidth: CGFloat = 0.5
     init(dark:Bool, opaque:Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency) {
         self.dark = dark
         self.opaque = opaque
     }
     func fill(at progress:CGFloat) -> NSColor {
         if opaque { return .controlBackgroundColor }
-        if !dark { return .white.withAlphaComponent(0.42) }
-        return NSColor(white:1-0.90*progress,alpha:0.16+0.20*progress)
+        if !dark { return .white.withAlphaComponent(0.26+0.16*progress) }
+        return NSColor(white:1-0.90*progress,alpha:0.10+0.26*progress)
     }
     func stroke(at progress:CGFloat) -> NSColor {
-        .white.withAlphaComponent(dark ? 0.13+0.12*progress : 0.28+0.34*progress)
+        .white.withAlphaComponent((dark ? 0.25 : 0.62)*progress)
     }
     static func width(at progress:CGFloat) -> CGFloat {
-        lineWidth+0.25*progress
+        0.5+0.25*progress
     }
 }
 
@@ -153,8 +151,6 @@ private struct ShelfPreviewInsertion: ViewModifier {
                 let outline = ShelfTileOutline(frame:geometry.visibleArtworkFrame,contour:geometry.folderContour)
                 outline
                     .fill(Color(nsColor:plate.fill))
-                    .overlay(outline
-                        .stroke(Color(nsColor:plate.stroke),lineWidth:ShelfFolderPlateStyle.lineWidth))
                     .opacity(face.plateVisible ? 1 : 0)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : 0.22),value:face.plateVisible)
             }

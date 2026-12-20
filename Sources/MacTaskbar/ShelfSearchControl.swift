@@ -19,6 +19,8 @@ import SwiftUI
 @MainActor private struct ShelfSearchContent: View {
     @ObservedObject var state: ShelfSearchState
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         HStack(spacing:10) {
             Image(systemName:"magnifyingglass").font(.system(size:14)).accessibilityHidden(true)
@@ -56,10 +58,13 @@ import SwiftUI
             }
         }
         .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
-        .overlay {
+        .background {
             if state.controlStyle == .normal && focused && state.revealsCaret {
-                RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
-                    .strokeBorder(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:2)
+                let shape = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                shape.fill(Color.white.opacity(colorScheme == .dark ? 0.055 : 0.30))
+                    .overlay {
+                        if contrast == .increased { shape.strokeBorder(Color.primary,lineWidth:2) }
+                    }
                     .allowsHitTesting(false)
             }
         }

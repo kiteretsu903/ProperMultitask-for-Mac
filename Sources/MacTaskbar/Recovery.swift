@@ -204,13 +204,14 @@ final class Settings {
         get { PreviewLayout.normalizedHeight(defaults.object(forKey: "previewHeight") as? Double ?? PreviewLayout.defaultHeight) }
         set { defaults.set(newValue,forKey: "previewHeight"); changed?() }
     }
-    var floatingCapsuleGap: Double {
-        get { bounded("floatingCapsuleGap",in: 0...TaskbarSpacing.maximumCapsuleGap,fallback: TaskbarSpacing.defaultCapsuleGap).rounded() }
-        set { defaults.set(newValue,forKey: "floatingCapsuleGap"); changed?() }
+    private var spacingPrefix: String { floatingCapsules ? "floating" : "continuous" }
+    var capsuleGap: Double {
+        get { bounded("\(spacingPrefix).capsuleGap",in: 0...TaskbarSpacing.maximumCapsuleGap,fallback: TaskbarSpacing.defaultCapsuleGap).rounded() }
+        set { defaults.set(newValue,forKey: "\(spacingPrefix).capsuleGap"); changed?() }
     }
-    var floatingGap: Double {
-        get { bounded("floatingGap",in: 0...24,fallback: TaskbarSpacing.defaultGap) }
-        set { defaults.set(newValue,forKey: "floatingGap"); changed?() }
+    var outerMargin: Double {
+        get { bounded("\(spacingPrefix).outerMargin",in: 0...24,fallback: layout.defaultOuterMargin) }
+        set { defaults.set(newValue,forKey: "\(spacingPrefix).outerMargin"); changed?() }
     }
     var keepTaskbarSpaceClear: Bool {
         get { defaults.bool(forKey: "keepTaskbarSpaceClear") }

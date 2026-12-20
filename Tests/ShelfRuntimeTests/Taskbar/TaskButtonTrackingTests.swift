@@ -95,7 +95,6 @@ final class TaskButtonTrackingTests: XCTestCase {
         controller.settings.autoHideTaskbar = false
         controller.settings.groupItemsByApp = true
         controller.settings.mergeMode = .never
-        controller.settings.floatingCapsuleGap = 0
         controller.settings.pinnedTaskbarApps = ["test.pinned.running", "test.pinned.remote"]
         controller.windows = [
             TrackedWindow(identity: .init(pid: 101, launched: 1, windowID: 1), appName: "Pinned", bundleID: "test.pinned.running",
@@ -117,6 +116,7 @@ final class TaskButtonTrackingTests: XCTestCase {
 
         for floating in [false, true] {
             controller.settings.floatingCapsules = floating
+            controller.settings.capsuleGap = 0
             controller.renderPanel(panel, on: display, space: 1, preparing: true)
 
             let pinnedButtons = panel.buttons.filter { $0.pinnedBundleID != nil }
@@ -221,6 +221,28 @@ final class TaskButtonTrackingTests: XCTestCase {
             button.applyStyle(TaskbarStyle())
             XCTAssertNil(surface.vistaLight)
         }
+    }
+
+    @MainActor func testSpacingPersistsPerLayoutAcrossRenderingModes() {
+        let suite = UUID().uuidString
+        let settings = Settings(suite:suite)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        let continuous = settings.barStyle.metrics
+        settings.outerMargin = 8
+        settings.capsuleGap = 0
+        settings.chooseStandardLayout(.floating)
+        XCTAssertLessThan(settings.barStyle.metrics.controlY,continuous.controlY)
+        XCTAssertEqual(settings.barStyle.metrics.spacing,continuous.spacing)
+        settings.outerMargin = 2
+        settings.capsuleGap = 11
+
+        let restored = Settings(suite:suite)
+        restored.renderingMode = .liquidGlass
+        XCTAssertEqual(restored.barStyle.metrics.controlY,2)
+        XCTAssertEqual(restored.barStyle.metrics.spacing,11)
+        restored.chooseStandardLayout(.continuous)
+        XCTAssertEqual(restored.barStyle.metrics.controlY,8)
+        XCTAssertEqual(restored.barStyle.metrics.spacing,0)
     }
 
     @MainActor func testVistaCustomMarkRoundTripAndRemoval() throws {

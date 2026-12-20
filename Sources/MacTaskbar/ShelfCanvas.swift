@@ -256,7 +256,7 @@ private struct ShelfLiftOutline: Shape {
                     Image(decorative:shadow,scale:scale)
                         .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
                         .frame(width:size.width+outset*2,height:size.height+outset*2)
-                        .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:value.tileLarge)))
+                        .opacity(Double(ShelfIconGeometry.glassShadowOpacity(large:value.tileLarge)))
                 }
             }
         }
@@ -891,7 +891,6 @@ final class ShelfTile: NSView {
     let empty = ShelfEmptyMessage(frame:.zero)
     let liftOverlay = ShelfDragOverlay()
     let liftLayer = CALayer()
-    let liftRestingShadowLayer = CALayer()
     private(set) var glassLiftView: ShelfGlassLiftView?
     private var liftAnchorPoint = CGPoint(x:0.5,y:0.5)
     private var liftBoundsSize = CGSize.zero
@@ -2341,7 +2340,7 @@ final class ShelfTile: NSView {
                 }
                 cards.append(.init(id:item.id,size:item.size,tileFrame:tileFrame,artworkRect:artworkRect,captionRect:captionRect,
                                    contour:tile.folderContour,previewImage:tile.folderPreviewImage(),
-                                   captionImage:captionRenderer.cgImage,plateFillColor:tile.visual.plateFillColor,plateStrokeColor:tile.visual.plateStrokeColor,
+                                   captionImage:captionRenderer.cgImage,
                                    previewCrossfading:false,captionCrossfading:false,
                                    badgeText:badgeText,badgeRect:badgeRect,badgeImage:badgeImage,badgeCrossfading:false,
                                    initialOpacity:1,initialScale:1))
@@ -2949,7 +2948,6 @@ final class ShelfTile: NSView {
         } else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             liftLayer.removeAllAnimations(); liftLayer.contents = image; liftLayer.contentsGravity = .resizeAspect
-            liftRestingShadowLayer.removeAllAnimations(); liftRestingShadowLayer.removeFromSuperlayer()
             liftLayer.bounds = CGRect(origin:.zero,size:liftStartFrame.size)
             liftLayer.anchorPoint = liftAnchorPoint
             liftLayer.position = point; liftLayer.opacity = 1
@@ -2977,7 +2975,6 @@ final class ShelfTile: NSView {
         var fadesIntoFolder = false
         var targetItem: ShelfTileContent?
         var targetTile: ShelfTile?
-        var targetCornerReference: CGFloat?
         for (i,item) in items.enumerated() {
             guard item.id == id || item.previewIDs.contains(id) || item.id == committedFolderTarget, let attr = pageLayout.frame(at:i) else { continue }
             let geometry = ShelfTileGeometry(content:item,bounds:attr)
@@ -2993,7 +2990,6 @@ final class ShelfTile: NSView {
             }
             targetItem = item
             targetTile = content.tile(at:i)
-            targetCornerReference = (targetTile?.folderContour ?? geometry.folderContour).span
             destination = convert(art.offsetBy(dx:attr.minX,dy:attr.minY),from:content); break
         }
         let end = destination ?? liftStartFrame
@@ -3027,21 +3023,11 @@ final class ShelfTile: NSView {
             let targetTransform = CATransform3DMakeScale(scaleX,scaleY,1)
             let oldShadowOpacity = liftLayer.presentation()?.shadowOpacity ?? liftLayer.shadowOpacity
             let oldOpacity = liftLayer.presentation()?.opacity ?? liftLayer.opacity
-            let restingOpacity = returningFolder.map { ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:$0.size != .small) }
             CATransaction.begin(); CATransaction.setDisableActions(true)
             liftLayer.position = position
             liftLayer.transform = targetTransform
             liftLayer.shadowOpacity = 0
             if fadesIntoFolder { liftLayer.opacity = 0 }
-            if let restingOpacity, let cornerRef = targetCornerReference {
-                liftRestingShadowLayer.removeAllAnimations()
-                ShelfIconGeometry.configureShadow(liftRestingShadowLayer,body:CGRect(origin:.zero,size:liftBoundsSize),cornerReference:cornerRef)
-                liftRestingShadowLayer.opacity = restingOpacity
-                if liftRestingShadowLayer.superlayer !== liftLayer { liftLayer.addSublayer(liftRestingShadowLayer) }
-            } else {
-                liftRestingShadowLayer.removeAllAnimations()
-                liftRestingShadowLayer.removeFromSuperlayer()
-            }
             CATransaction.commit()
             if oldPosition != position {
                 let move = CABasicAnimation(keyPath:"position")
@@ -3063,11 +3049,6 @@ final class ShelfTile: NSView {
                 fade.fromValue = oldOpacity; fade.toValue = Float(0)
                 pin(fade,on:liftLayer,key:"shelf-opacity")
             }
-            if let restingOpacity {
-                let fade = CABasicAnimation(keyPath:"opacity")
-                fade.fromValue = Float(0); fade.toValue = restingOpacity
-                pin(fade,on:liftRestingShadowLayer,key:"shelf-opacity")
-            }
         }
         CATransaction.commit()
     }
@@ -3085,7 +3066,6 @@ final class ShelfTile: NSView {
         content.prepareForDisplay()
         content.displayIfNeeded()
         glassLiftView?.teardown(); glassLiftView = nil
-        liftRestingShadowLayer.removeAllAnimations(); liftRestingShadowLayer.removeFromSuperlayer()
         liftLayer.removeAllAnimations(); liftLayer.removeFromSuperlayer()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }; retiredDragScrolls.removeAll()
         CATransaction.commit()

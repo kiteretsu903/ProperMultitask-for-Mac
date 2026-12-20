@@ -8,6 +8,7 @@ struct TaskbarControlGeometry: Equatable {
     let badge: CGRect
     let notificationBadge: CGRect
     let titleFont: CGFloat
+    let titleBaselineFromCenter: CGFloat?
     let badgeFont: CGFloat
     let notificationBadgeFont: CGFloat
     let isVista: Bool
@@ -78,15 +79,35 @@ struct TaskbarControlGeometry: Equatable {
         let end = !badge.isEmpty ? badge.minX-8*scale : (!self.notificationBadge.isEmpty ? self.notificationBadge.minX-8*scale : farRight)
         let gap = (launcher ? 5.0 : 6.0)*scale
         let available = max(0,end-inset-canvasSide-gap)
-        let titleWidth = showsTitle ? (launcher ? min(available,ceil(Self.textSize(text,font:.systemFont(ofSize:titleFont,weight:.medium)).width)+4*scale) : available) : 0
-        let iconX = showsTitle && launcher ? (size.width-canvasSide-gap-titleWidth)/2 : (!showsTitle && text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset)
+        let font = NSFont.systemFont(ofSize:titleFont,weight:.medium)
+        let titleWidth: CGFloat, iconX: CGFloat
+        if showsTitle && launcher {
+            // The grid's leading clear space exceeds the final "s" bearing by
+            // about 8% of its canvas. Exclude that and the truncation allowance.
+            let measured = Self.textSize(text,font:font).width
+            let gridInset = canvasSide*0.08
+            titleWidth = min(available,ceil(measured)+4*scale)
+            iconX = (size.width-canvasSide-gap-min(measured,titleWidth)-gridInset)/2
+        } else {
+            titleWidth = showsTitle ? available : 0
+            iconX = text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset
+        }
         // Title and badge spacing reserve the full canvas. Center its opaque face separately.
         let body = style.isVista ? h*16.8/26 : canvasSide * (824 / 1024)
         let padding = !appIcon ? (h-canvasSide)/2 : (edgeIcon ? 0 : ((h-body)/2 * displayScale).rounded()/displayScale)
         let side = h - 2*padding
         icon = CGRect(x:iconX+(canvasSide-side)/2,y:padding,width:side,height:side)
         contour = !appIcon ? .launcher(height:h) : ConcentricCapsule(iconSide:side,padding:padding)
-        let lineHeight = Self.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation,weight:.medium)).height*scale
+        let lineHeight: CGFloat
+        if style.usesLiquidGlass || isVista {
+            titleBaselineFromCenter = nil
+            lineHeight = Self.textSize(text,font:.systemFont(ofSize:12*style.size.textCompensation,weight:.medium)).height*scale
+        } else {
+            // Snap the baseline in button coordinates, including fractional control heights.
+            let baseline = (h+font.capHeight)/2
+            titleBaselineFromCenter = (baseline*displayScale).rounded()/displayScale - h/2
+            lineHeight = h
+        }
         title = CGRect(x:iconX+canvasSide+gap,y:(h-lineHeight)/2,width:titleWidth,height:lineHeight)
         let outer = style.layout.cornerRadius(for:size,roundedSquare:roundedSquare)
         badgeRadius = badgeSize*outer/max(1,h)
@@ -262,6 +283,10 @@ private struct TaskbarPlateShape: Shape {
                     .shadow(color:geometry.isVista ? .black.opacity(0.6) : .clear,radius:0.65,y:0.5)
                     .foregroundStyle(value.inactive ? (geometry.isVista ? Color.white.opacity(0.75) : .secondary) : .primary)
                     .lineLimit(1).truncationMode(.tail)
+                    .alignmentGuide(VerticalAlignment.center) { dimensions in
+                        guard let baseline = geometry.titleBaselineFromCenter else { return dimensions[VerticalAlignment.center] }
+                        return dimensions[.firstTextBaseline] - baseline
+                    }
                     .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
                     .position(x:geometry.title.midX,y:geometry.title.midY)
             }

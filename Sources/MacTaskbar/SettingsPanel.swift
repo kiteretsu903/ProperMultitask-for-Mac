@@ -240,7 +240,7 @@ struct ShelfCategoryManagerData {
         let values: [String] = [
             "\(s.vistaAero)|\(s.vistaEdition)|\(s.vistaMark)|\(String(describing:s.vistaImage.map(ObjectIdentifier.init)))",
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
-            "\(s.floatingGap)|\(s.floatingCapsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
+            "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller.snapshots.cachedBytes)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)",
@@ -805,8 +805,8 @@ struct ShelfCategoryManagerData {
 
                 Section {
                     SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
-                        slider("Outer margins", model.binding(\Settings.floatingGap), range: 0...24, id: "outer-margins")
-                        slider("Between capsules", model.binding(\Settings.floatingCapsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
+                        slider("Outer margins", model.binding(\Settings.outerMargin), range: 0...24, id: "outer-margins")
+                        slider("Between capsules", model.binding(\Settings.capsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
                         toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
                     }
                 }

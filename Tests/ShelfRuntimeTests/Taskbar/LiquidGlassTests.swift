@@ -284,7 +284,7 @@ import TaskbarCore
                 XCTAssertEqual(edges.first,stroke)
                 XCTAssertEqual(edges.last,plate.strokeColor)
                 XCTAssertGreaterThan(Set(edges.map(\.alpha)).count,2)
-                if dark && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                     let fills = try samples("fillColor",as:CGColor.self)
                     XCTAssertEqual(fills.first,fill)
                     XCTAssertEqual(fills.last,plate.fillColor)
@@ -639,7 +639,7 @@ import TaskbarCore
         XCTAssertEqual(glassTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
         XCTAssertNotNil(ShelfOpticalGeometry.plate(state:glassTile.visual.state,motion:glassTile.visual.motion,origin:.zero,viewport:nil,time:CACurrentMediaTime()))
 
-        // Regular apps and Normal-mode folders stay on the bitmap liftLayer path, with Normal folder settle preserving resting shadow.
+        // Regular apps and Normal folders use the bitmap carrier. Only the lift casts a shadow.
         let appTile = ShelfTile(frame:NSRect(x:120,y:0,width:100,height:120))
         appTile.configure(.init(id:"app:test",name:"App",detail:"",folder:false,available:true),canvas:canvas)
         canvas.content.addSubview(appTile)
@@ -658,16 +658,12 @@ import TaskbarCore
         XCTAssertNil(canvas.glassLiftView)
         XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
         normalSource.finished()
-        XCTAssertTrue(canvas.liftRestingShadowLayer.superlayer === canvas.liftLayer)
-        XCTAssertGreaterThan(canvas.liftRestingShadowLayer.opacity,0)
-        if !ShelfInteractionMotion.reduced {
-            XCTAssertNotNil(canvas.liftRestingShadowLayer.animation(forKey:"shelf-opacity"))
-        }
+        XCTAssertEqual(canvas.liftLayer.shadowOpacity,0)
+        XCTAssertTrue(canvas.liftLayer.sublayers?.isEmpty ?? true)
         for _ in 0..<50 where canvas.liftLayer.superlayer != nil {
             try await Task.sleep(for:.milliseconds(20))
         }
         XCTAssertNil(canvas.liftLayer.superlayer)
-        XCTAssertNil(canvas.liftRestingShadowLayer.superlayer)
         XCTAssertNil(canvas.dragLiftID)
         XCTAssertEqual(normalTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
     }

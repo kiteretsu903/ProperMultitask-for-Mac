@@ -2,7 +2,6 @@ import Foundation
 
 /// Shared capsule sizing with separate outer margins and inter-capsule spacing.
 public struct TaskbarSpacing {
-    public static let defaultGap: Double = 1
     public static let defaultCapsuleGap: Double = 5
     public static let maximumCapsuleGap: Double = 16
     public let scale: Double

@@ -12,6 +12,7 @@ enum TaskbarLayout: Int, CaseIterable {
     case continuous, floating
     var title: String { self == .floating ? "Floating capsules" : "Continuous bar" }
     var isFloating: Bool { self == .floating }
+    var defaultOuterMargin: Double { isFloating ? 1 : 3 }
     func cornerRadius(for size: CGSize, roundedSquare: Bool = false) -> CGFloat {
         size.height * (!roundedSquare && abs(size.width-size.height) < 2 ? 0.5 : 0.375)
     }
@@ -32,7 +33,7 @@ struct TaskbarStyle: Equatable {
     var dark = true
     var tintOpacity: Double = 0
     var size: TaskbarSize = .s
-    var floatingGap: CGFloat = TaskbarSpacing.defaultGap
+    var outerMargin: CGFloat?
     var capsuleGap: CGFloat = TaskbarSpacing.defaultCapsuleGap
     var edgeToEdgeAppIcons = false
     var selectionCustomColor: String?
@@ -55,7 +56,7 @@ struct TaskbarStyle: Equatable {
     }
     var usesLiquidGlass: Bool { renderingMode == .liquidGlass }
     var metrics: TaskbarSpacing {
-        TaskbarSpacing(scale: size.scale,gap: floatingGap,spacing: capsuleGap)
+        TaskbarSpacing(scale: size.scale,gap: outerMargin ?? layout.defaultOuterMargin,spacing: capsuleGap)
     }
 
     var appearance: NSAppearance? {
@@ -91,7 +92,7 @@ extension Settings {
     var barStyle: TaskbarStyle {
         guard vistaAero else { return style }
         let size = barSize, mark = vistaMark
-        return TaskbarStyle(dark:true,size:size,floatingGap:2.5*size.scale,capsuleGap:4*size.scale,
+        return TaskbarStyle(dark:true,size:size,outerMargin:2.5*size.scale,capsuleGap:4*size.scale,
                             renderingMode:.liquidGlass,followsSystemAppearance:false,
                             pointerLight:pointerLight,vistaEdition:vistaEdition,vistaMark:mark,vistaImage:mark == .custom ? vistaImage : nil)
     }
@@ -102,6 +103,6 @@ extension Settings {
     }
     var style: TaskbarStyle {
         let mode = renderingMode.resolved
-        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,floatingGap:floatingGap,capsuleGap:floatingCapsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,selectionCustomColor:selectionTintMode == .custom ? selectionCustomColor : nil,selectionStrength:selectionTintMode == .disabled ? 0 : selectionStrength,renderingMode:mode,followsSystemAppearance:theme == "system",pointerLight:pointerLight)
+        return TaskbarStyle(layout:layout,dark:dark,tintOpacity:backgroundOpacity,size:barSize,outerMargin:outerMargin,capsuleGap:capsuleGap,edgeToEdgeAppIcons:edgeToEdgeAppIcons,selectionCustomColor:selectionTintMode == .custom ? selectionCustomColor : nil,selectionStrength:selectionTintMode == .disabled ? 0 : selectionStrength,renderingMode:mode,followsSystemAppearance:theme == "system",pointerLight:pointerLight)
     }
 }

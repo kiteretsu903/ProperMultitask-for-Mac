@@ -40,10 +40,23 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
 }
 @MainActor private struct ShelfHeaderActionGlyph: View {
     let content: ShelfHeaderActionContent
+    let style: ShelfControlStyle
+    private func symbolSize(_ name: String) -> CGFloat {
+        guard style == .normal else { return 16 }
+        // Balance the wide folder and the denser grids against the gear.
+        return switch name {
+        case "folder.badge.gearshape": 18.5
+        case "square.grid.2x2": 14.5
+        case "square.grid.3x3": 13.5
+        case "rectangle.grid.3x2": 15
+        default: 16
+        }
+    }
     var body: some View {
         switch content {
         case .symbol(let name):
-            Image(systemName:name).resizable().scaledToFit().frame(width:16,height:16)
+            let side = symbolSize(name)
+            Image(systemName:name).resizable().scaledToFit().frame(width:side,height:side)
         case .text(let title):
             Text(title).font(.system(size:12))
         }
@@ -74,11 +87,12 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     @ObservedObject var state: ShelfHeaderActionState
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
         let dark = colorScheme == .dark
-        let label = ShelfHeaderActionGlyph(content:value.content)
+        let label = ShelfHeaderActionGlyph(content:value.content,style:value.style)
             .foregroundStyle(.primary)
             .frame(width:value.size.width,height:value.size.height)
             .contentShape(value.style.hitShape(normalRadius:ShelfHeaderGeometry.controlRadius))
@@ -122,7 +136,14 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                         .overlay(Capsule().stroke(Color.primary.opacity(0.10),lineWidth:0.5))
                 }
             } else {
-                control
+                control.background {
+                    let plate = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                    let ink = dark ? Color.white : Color.black
+                    plate.fill(opaque ? Color(nsColor:.controlBackgroundColor) : ink.opacity(dark ? 0.075 : 0.06))
+                        .overlay(plate.strokeBorder(ink.opacity(contrast == .increased ? 0.6 : 0.14),
+                                                    lineWidth:contrast == .increased ? 1 : 0.5))
+                        .allowsHitTesting(false)
+                }
             }
         }
         .overlay {

@@ -2399,7 +2399,7 @@ import TaskbarCore
             "scans":scanCount,"notice":notice,"allSpaces":settings.allSpaces,
             "backgroundOpacity":NSNumber(value: settings.backgroundOpacity),
             "layout":settings.vistaAero ? "vista" : (settings.floatingCapsules ? "floating" : "continuous"),"alignment":settings.barAlignment.rawValue,
-            "floatingGap":settings.barStyle.metrics.gap,"capsuleGap":settings.barStyle.metrics.spacing,"previewHeight":settings.previewHeight,"barHeight":settings.barStyle.metrics.barHeight,
+            "outerMargin":settings.barStyle.metrics.gap,"capsuleGap":settings.barStyle.metrics.spacing,"previewHeight":settings.previewHeight,"barHeight":settings.barStyle.metrics.barHeight,
             "spaceTransition":lastSpaceTransition,
             "launcherArtwork":shelf.artworkDiagnostics,
             "launcherAnimation":shelf.animationDiagnostics,
