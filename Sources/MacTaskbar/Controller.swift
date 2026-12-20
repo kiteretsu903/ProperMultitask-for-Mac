@@ -522,7 +522,7 @@ import TaskbarCore
         )
     }
     private func configureOpeningGestureInput() {
-        if settings.shelfGestureEnabled {
+        if settings.shelfGestureEnabled || settings.shelfAnimation.usesScale {
             shelf.prepareGesturePresentation(target:{ [weak self] in
                 guard let self, let target = self.shelfOpeningTarget(self.settings.shelfGestureDisplay) else { return nil }
                 return (self.screenRect(target.bar.shelfButton),target.display.screen)

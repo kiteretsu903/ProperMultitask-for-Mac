@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(name: "TaskbarCore"),
         .target(name: "TrackpadInput"),
-        .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore", "TrackpadInput", .product(name: "GenieWarpMesh", package: "GenieWarpMesh")],
+        .executableTarget(name: "MacTaskbar", dependencies: ["TaskbarCore", "TrackpadInput", .product(name: "GenieWarpMesh", package: "GenieWarpMesh"), .product(name: "CGSPrivate", package: "GenieWarpMesh")],
                           linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ScreenCaptureKit")]),
         .executableTarget(name: "TaskbarFixture"),
         .executableTarget(name: "TaskbarTrash", dependencies:["TaskbarCore"],linkerSettings:[.linkedFramework("SystemConfiguration"),.linkedFramework("AppKit")]),

@@ -1,4 +1,5 @@
 import AppKit
+import TaskbarCore
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
@@ -44,6 +45,160 @@ enum ShelfReveal {
     // The foreground scales uniformly. Native glass is a sibling with independent axes.
     private let motionView = ShelfRevealClipView()
     private let outlineMask = CAShapeLayer()
+    private let glassMask = CAShapeLayer()
+    private var scalePlans: [Bool:ShelfScalePlan] = [:]
+    private var movingGrid: (layer:CALayer, scale:CGFloat, raster:CGFloat)?
+
+    private func stopScale() {
+        guard let grid = movingGrid else { return }
+        grid.layer.removeAnimation(forKey:ShelfScalePlan.gridKey)
+        grid.layer.contentsScale = grid.scale
+        grid.layer.rasterizationScale = grid.raster
+        movingGrid = nil
+        for layer in [outlineMask,glassMask,softShadow] {
+            layer.beginTime = 0
+            layer.removeAnimation(forKey:"shelf-reveal")
+        }
+        revealPlate?.layer?.mask = nil
+    }
+
+    private func scalePlan(_ motion:ShelfRevealMotion,seed:CGRect,final:CGRect) -> ShelfScalePlan {
+        let geometry = ShelfScalePlan.Geometry(seed:seed,final:final,grid:canvas.scroll.frame,
+            glass:canvas.usesLiquidGlass,anchor:flatPlate.layer!.anchorPoint)
+        if motion.fullTravel, let plan = scalePlans[motion.closing],
+           plan.geometry == geometry, plan.duration == motion.duration { return plan }
+        let plan = ShelfScalePlan(motion,geometry)
+        if motion.fullTravel {
+            let key = motion.scaleKey
+            for layer in [outlineMask,glassMask,softShadow] { layer.removeAnimation(forKey:key) }
+            scalePlans[motion.closing] = plan
+        }
+        return plan
+    }
+
+    private func preparePlate(_ final:CGRect) {
+        let glass = canvas.usesLiquidGlass, content = canvas.layer!
+        if revealPlate == nil {
+            savedBorder = content.borderWidth; savedBackground = content.backgroundColor
+            canvas.material.wantsLayer = true
+            savedMaterialOpacity = canvas.material.layer!.opacity
+            let plate = flatPlate
+            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
+            plate.renderingMode = canvas.material.renderingMode
+            plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
+            // Rasterizing a live NSVisualEffectView caches its rectangular
+            // WindowServer backing outside the moving contour. Keep this
+            // plate live while the separate icon plane remains rasterized.
+            plate.setBackdropVisible(!canvas.material.isHidden)
+            if canvas.material.isHidden {
+                plate.tintColor = savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor
+            } else {
+                plate.tintColor = canvas.material.tintColor
+            }
+            plate.layer?.shouldRasterize = false
+            revealPlate = plate
+        }
+        let parent = glass ? self : motionView
+        if flatPlate.superview !== parent {
+            flatPlate.removeFromSuperview()
+            parent.addSubview(flatPlate,positioned:.below,relativeTo:glass ? clipView : canvas)
+        }
+        if !glass { flatPlate.setShape(radius:0) }
+        flatPlate.frame = glass ? final : CGRect(origin:.zero,size:logicalSize)
+        flatPlate.layer?.zPosition = glass ? 0 : -1
+        content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
+        canvas.material.layer?.opacity = 0
+        // Native backdrop planes can survive a zero layer opacity inside a
+        // rasterized ancestor. Exclude the resting material from the moving
+        // icon plane; the live sibling plate owns blur until handoff.
+        if savedCompositorMaterialHidden == nil {
+            savedCompositorMaterialHidden = canvas.material.isHidden
+        }
+        canvas.material.isHidden = true
+    }
+
+    // Only a completed Scale close can carry its attached material into
+    // the next button opening. Cancellation, gestures and Genie release it.
+    func finishClosedReveal() {
+        let preserve = movingGrid != nil
+        cancelReveal(keepingFlatBackdrop:preserve)
+        if preserve {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            motionView.layer?.transform = CATransform3DIdentity
+            motionView.layer?.position = .zero
+            flatPlate.layer?.transform = CATransform3DIdentity
+            flatPlate.layer?.opacity = 1
+            CATransaction.commit()
+        }
+    }
+
+    func prepareScale(_ animation:ShelfAnimation,seed:CGRect,final:CGRect) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        canvas.layoutSubtreeIfNeeded()
+        preparePlate(final)
+        if canvas.usesLiquidGlass { flatPlate.setShape(radius:18) }
+        CATransaction.commit()
+        let motion = ShelfRevealMotion(animation:animation,closing:false,reduced:false,from:0,previous:nil)
+        _ = scalePlan(motion,seed:seed,final:final)
+    }
+
+    // Install long-lived tracks on childless layers only. Start their
+    // clocks after any first-frame AppKit drawing and just before commit.
+    func startReveal(_ motion:ShelfRevealMotion) {
+        motion.start = CACurrentMediaTime()
+        guard motion.spatial, motion.fullTravel else { return }
+        let origin = motion.start-motion.scaleSlot
+        softShadow.beginTime = origin
+        outlineMask.beginTime = origin
+        if flatPlate.layer?.mask === glassMask { glassMask.beginTime = origin }
+    }
+
+    private func playScale(_ motion:ShelfRevealMotion,seed:CGRect,final:CGRect) {
+        let plate = flatPlate.layer!, plane = motionView.layer!, content = canvas.layer!
+        let plan = scalePlan(motion,seed:seed,final:final)
+        let scale = window?.backingScaleFactor ?? 2
+        let bounds = CGRect(origin:.zero,size:logicalSize)
+        func playLeaf(_ layer:CALayer,_ group:CAAnimationGroup) {
+            guard motion.fullTravel else {
+                layer.add(group,forKey:"shelf-reveal")
+                return
+            }
+            let key = motion.scaleKey
+            if layer.animation(forKey:key) == nil {
+                group.fillMode = .removed
+                group.beginTime = motion.scaleSlot
+                layer.add(group,forKey:key)
+            }
+        }
+        for layer in [softShadow,outlineMask,plane] {
+            layer.anchorPoint = .zero; layer.position = plan.to; layer.transform = plan.transform
+        }
+        softShadow.bounds = bounds; softShadow.shadowPath = plan.contour; softShadow.opacity = plan.alpha
+        outlineMask.bounds = bounds; outlineMask.contentsScale = scale; outlineMask.path = plan.contour
+        clipView.layer?.mask = outlineMask
+        plane.opacity = 1
+        content.anchorPoint = .zero; content.position = .zero; content.transform = CATransform3DIdentity
+        content.opacity = plan.alpha
+        plate.opacity = plan.alpha
+        if let mask = plan.liveMask {
+            flatPlate.setShape(radius:18)
+            plate.transform = plan.surface
+            glassMask.frame = bounds; glassMask.contentsScale = scale
+            glassMask.path = CGPath(rect:bounds,transform:nil)
+            plate.mask = glassMask
+            playLeaf(glassMask,mask)
+        }
+        playLeaf(softShadow,plan.shadow)
+        playLeaf(outlineMask,plan.mask)
+        plane.add(plan.movement,forKey:"shelf-reveal")
+        plate.add(plan.plate,forKey:"shelf-reveal")
+        content.add(plan.art,forKey:"shelf-reveal")
+        let grid = canvas.scroll.layer!
+        movingGrid = (grid,grid.contentsScale,grid.rasterizationScale)
+        grid.rasterizationScale = scale; grid.contentsScale = scale
+        plan.playGrid(on:grid)
+    }
+
     private var cornerPulse: ShelfDisplayPulse?
     private var rasterizedSurface: (layer: CALayer, enabled: Bool, scale: CGFloat)?
     private var savedFocusFilters: [Any]?
@@ -69,6 +224,7 @@ enum ShelfReveal {
         guard keepsFlatSurface, let motion = motionView.layer else { return false }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stopCornerUpdates()
+        stopScale()
         for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
@@ -243,8 +399,8 @@ enum ShelfReveal {
             departure = ShelfLaunchDeparture(canvas:canvas,reduced:reduced,speed:speed,lead:reduced ? 0 : lead,nativeBackdrop:nativeBackdrop,completion:completion)
         }
     }
-    func present(_ frame: NSRect) {
-        cancelDeparture(); cancelReveal()
+    func present(_ frame: NSRect, preparingScale: Bool = false) {
+        cancelDeparture(); cancelReveal(keepingFlatBackdrop:preparingScale && keepsFlatSurface)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         clipView.frame = NSRect(origin:.zero,size:logicalSize)
         motionView.frame = NSRect(origin:.zero,size:logicalSize)
@@ -266,8 +422,9 @@ enum ShelfReveal {
             rasterizedSurface = nil
         }
         stopCornerUpdates()
+        stopScale()
         if keepingFlatBackdrop { restorePlateContour() }
-        outlineMask.removeAllAnimations(); clipView.layer?.mask = nil
+        outlineMask.removeAnimation(forKey:"shelf-reveal"); clipView.layer?.mask = nil
         motionView.layer?.removeAnimation(forKey:"shelf-reveal")
         if !keepingFlatBackdrop {
             motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
@@ -329,48 +486,17 @@ enum ShelfReveal {
         // A reversal starts directly at the sampled pose, without first
         // sending the retained plate through the fully open shape.
         stopCornerUpdates()
+        stopScale()
         let canonical = NSRect(origin:.zero,size:logicalSize)
         clipView.frame = canonical
         motionPlane.bounds = canonical
         if canvas.frame != canonical { canvas.frame = canonical }
         canvas.layoutSubtreeIfNeeded()
-        if revealPlate == nil {
-            savedBorder = content.borderWidth; savedBackground = content.backgroundColor
-            canvas.material.wantsLayer = true
-            savedMaterialOpacity = canvas.material.layer!.opacity
-            let plate = flatPlate
-            plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
-            plate.renderingMode = canvas.material.renderingMode
-            plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
-            // Rasterizing a live NSVisualEffectView caches its rectangular
-            // WindowServer backing outside the moving contour. Keep this
-            // plate live while the separate icon plane remains rasterized.
-            plate.setBackdropVisible(!canvas.material.isHidden)
-            if canvas.material.isHidden {
-                plate.tintColor = savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor
-            } else {
-                plate.tintColor = canvas.material.tintColor
-            }
-            plate.layer?.shouldRasterize = false
-            revealPlate = plate
+        preparePlate(final)
+        if motion.spatial {
+            playScale(motion,seed:seed,final:final)
+            return
         }
-        let parent = glass ? self : motionView
-        if flatPlate.superview !== parent {
-            flatPlate.removeFromSuperview()
-            parent.addSubview(flatPlate,positioned:.below,relativeTo:glass ? clipView : canvas)
-        }
-        if !glass { flatPlate.setShape(radius:0) }
-        flatPlate.frame = glass ? final : canonical
-        flatPlate.layer?.zPosition = glass ? 0 : -1
-        content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
-        canvas.material.layer?.opacity = 0
-        // Native backdrop planes can survive a zero layer opacity inside a
-        // rasterized ancestor. Exclude the resting material from the moving
-        // icon plane; the live sibling plate owns blur until handoff.
-        if savedCompositorMaterialHidden == nil {
-            savedCompositorMaterialHidden = canvas.material.isHidden
-        }
-        canvas.material.isHidden = true
         // Freeze the native tree once, then animate compositor properties only.
         if rasterizedSurface == nil {
             rasterizedSurface = (content,content.shouldRasterize,content.rasterizationScale)

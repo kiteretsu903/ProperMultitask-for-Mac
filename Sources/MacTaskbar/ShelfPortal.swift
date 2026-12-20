@@ -1121,7 +1121,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     if panel?.frame != frame { panel?.setFrame(frame,display:false) }
                 }
                 revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
-                revealHost?.present(NSRect(origin: .zero,size: revealFrame.size))
+                revealHost?.present(NSRect(origin: .zero,size: revealFrame.size),
+                                    preparingScale:animation.usesScale && !wasOccupied && reuseWindow && !styleChanged)
             }
             measureGesturePreparation("style") {
                 if !reuseWindow || styleChanged || canvas?.calibratedGlassControls != animation.usesGenie {
@@ -1243,6 +1244,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 : ShelfGestureOverpull.envelope(frame:frame,limit:0.1,shadowInset:ShelfGestureOverpull.shadowPadding)
             self.revealHost?.place(frame,in:envelope,opacity:0,draw:false)
             self.project(); self.revealHost?.setHeaderVisible(true)
+            if !reduced, let hint, self.animation.usesScale {
+                let window = ShelfReveal.envelope(anchor:hint.anchor,destination:frame)
+                let (seed,target) = Self.revealCoordinates(hint.anchor,frame,in:window)
+                self.revealHost?.prepareScale(self.animation,seed:seed,final:target)
+            }
             // Ordering at alpha zero primes the native backing without taking
             // key status or accepting clicks. It is ordered out in this turn.
             panel.orderFrontRegardless(); panel.displayIfNeeded(); CATransaction.flush()
@@ -1459,6 +1465,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealSubmission = nil
     }
 
+    private static func revealCoordinates(_ opener:NSRect,_ frame:NSRect,in envelope:NSRect) -> (NSRect,NSRect) {
+        func local(_ frame:NSRect) -> NSRect {
+            NSRect(x:frame.minX-envelope.minX-ShelfReveal.shadowInset,
+                   y:envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width:frame.width,height:frame.height)
+        }
+        // A shortcut can arrive before AppKit lays out the launcher. Keep
+        // the first transform invertible until the real button has a frame.
+        let origin = local(opener.isEmpty
+            ? NSRect(x:opener.midX-0.5,y:opener.midY-0.5,width:1,height:1)
+            : opener)
+        let destination = local(frame)
+        return (origin,destination)
+    }
     private func animateVisibility() {
         cancelRevealSubmission()
         guard let panel else { return }
@@ -1474,16 +1493,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
         let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
         if panel.frame != envelope { panel.setFrame(envelope,display:false) }
-        func local(_ frame:NSRect) -> NSRect {
-            NSRect(x:frame.minX-envelope.minX-ShelfReveal.shadowInset,
-                   y:envelope.maxY-frame.maxY-ShelfReveal.shadowInset,width:frame.width,height:frame.height)
-        }
-        // A shortcut can arrive before AppKit lays out the launcher. Keep
-        // the first transform invertible until the real button has a frame.
-        let origin = local(opener.isEmpty
-            ? NSRect(x:opener.midX-0.5,y:opener.midY-0.5,width:1,height:1)
-            : opener)
-        let destination = local(revealFrame)
+        let (origin,destination) = Self.revealCoordinates(opener,revealFrame,in:envelope)
         canvas?.suspendPointerLight()
         // CA owns completion. The glass plate samples this same clock after commit.
         let submit = DispatchWorkItem { [weak self] in
@@ -1506,7 +1516,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             host.animate(motion,origin:origin,destination:destination,softFocus:self.animation.usesSoftFocus)
             if opening && self.pendingRevealFocus { self.panel?.displayIfNeeded() }
             self.panel?.alphaValue = 1
-            motion.start = CACurrentMediaTime()
+            host.startReveal(motion)
             self.revealMotion = motion
             CATransaction.commit()
             CATransaction.flush()
@@ -1740,7 +1750,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealMotion = nil
         canvas?.keyboardFocusVisible = false
         canvas?.suspendPointerLight()
-        panel?.alphaValue = 0; panel?.orderOut(nil); cancelGenie(resetWarp:false); revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
+        panel?.alphaValue = 0; panel?.orderOut(nil); cancelGenie(resetWarp:false)
+        revealHost?.setHeaderVisible(false); revealHost?.finishClosedReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
         revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
         if let deferred = deferredOpeningGesture {

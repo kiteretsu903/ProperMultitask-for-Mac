@@ -61,17 +61,29 @@ enum ShelfSpring {
     }
 }
 
+extension ShelfAnimation {
+    var usesScale: Bool { self == .scale || self == .scaleFast }
+}
+
 final class ShelfRevealMotion {
     var start: CFTimeInterval
     let duration: Double
-    let reduced: Bool
+    let reduced, spatial, closing, fullTravel: Bool
     let poses: [ShelfSpring.Pose]
+
+    // Disjoint intervals on the same local clock. Idle uses media time,
+    // beyond both intervals, and never freezes an interactive subtree.
+    var scaleSlot: Double { closing ? 1 : 5 }
+    var scaleKey: String { closing ? "shelf-scale-close" : "shelf-scale-open" }
 
     init(animation:ShelfAnimation,closing:Bool,reduced:Bool,from:Double,previous:ShelfRevealMotion?) {
         let now = CACurrentMediaTime()
         start = now
         self.reduced = reduced
+        self.closing = closing
+        spatial = animation.usesScale
         if reduced {
+            fullTravel = false
             duration = 0.10
             poses = (0...12).map { i in
                 let p = from+((closing ? 0.0 : 1.0)-from)*ShelfReveal.ease(Double(i)/12)
@@ -82,6 +94,9 @@ final class ShelfRevealMotion {
             duration = ShelfSpring.duration(closing:closing)/rate
             let source = previous?.sample(at:now) ?? .init(position:from,size:from)
             let prior = previous?.sample(at:now-1.0/120) ?? source
+            let endpoint = closing ? 1.0 : 0.0
+            fullTravel = source.position == endpoint && source.size == endpoint &&
+                prior.position == endpoint && prior.size == endpoint
             poses = ShelfSpring.samples(closing:closing,duration:duration,from:source,prior:prior)
         }
     }
