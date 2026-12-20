@@ -5,6 +5,8 @@ struct ConcentricCapsule: Hashable {
     let iconSide: CGFloat
     let padding: CGFloat
     var span: CGFloat { iconSide + 2 * padding }
+    private static let templateRadius: CGFloat = 0.22
+    var effectiveRadius: CGFloat { iconSide * Self.templateRadius + padding }
     var cornerExtent: CGFloat { iconSide * (373 / 1024) + padding }
 
     func inset(by amount: CGFloat) -> Self {
@@ -19,7 +21,7 @@ struct ConcentricCapsule: Hashable {
     // The template's effective radius is about 22% of its side. Keep the
     // same cubic segments as the straight edges grow around the corners.
     func expanded(toRadius radius: CGFloat, progress: CGFloat) -> Self {
-        Self(iconSide:iconSide+(radius/0.22-iconSide)*progress,padding:padding*(1-progress))
+        Self(iconSide:iconSide+(radius/Self.templateRadius-iconSide)*progress,padding:padding*(1-progress))
     }
 
     // Core Animation interpolates corresponding points. A path union can reorder

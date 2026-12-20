@@ -8,10 +8,10 @@ enum ShelfReveal {
     // rectangles first so resizing the animation envelope cannot move its top.
     static let shadowInset: CGFloat = 32
     static func envelope(anchor: NSRect, destination: NSRect) -> NSRect {
-        // Native glass expands at panel aspect ratio even for a wide launcher.
-        let glassHeight = destination.height*anchor.width/destination.width
-        let glassSeed = anchor.insetBy(dx:0,dy:(anchor.height-glassHeight)/2)
-        return destination.union(anchor).union(glassSeed).insetBy(dx:-shadowInset,dy:-shadowInset).integral
+        // The artwork scales uniformly even when the launcher is wider than the panel aspect ratio.
+        let artworkHeight = destination.height*anchor.width/destination.width
+        let artworkSeed = anchor.insetBy(dx:0,dy:(anchor.height-artworkHeight)/2)
+        return destination.union(anchor).union(artworkSeed).insetBy(dx:-shadowInset,dy:-shadowInset).integral
     }
 
     // Monotonic fitted response. No overshoot or terminal bounce;
@@ -41,11 +41,10 @@ enum ShelfReveal {
     // A separate parent mask clips the cached plane without invalidating its
     // texture every frame. It is removed before native hit testing resumes.
     private let clipView = ShelfRevealClipView()
-    // Keep native backdrop and cached artwork in one flat local stacking order.
-    // Scale moves this common parent without changing native control geometry.
+    // The foreground scales uniformly. Native glass is a sibling with independent axes.
     private let motionView = ShelfRevealClipView()
     let outlineMask = CAShapeLayer()
-    private var shadowRasterization: (enabled: Bool, scale: CGFloat)?
+    private var glassPulse: ShelfDisplayPulse?
     private var rasterizedSurface: (layer: CALayer, enabled: Bool, scale: CGFloat)?
     private var savedFocusFilters: [Any]?
     private var savedFocusUsesCI = false
@@ -55,11 +54,17 @@ enum ShelfReveal {
     private lazy var flatPlate = MaterialSurface(frame:canvas.bounds)
     private var revealPlate: MaterialSurface?
     var keepsFlatSurface: Bool { revealPlate != nil }
-    // Keep the very same live blur and cached shadow through the final frame.
+    private func stopGlassMotion() {
+        guard let glassPulse else { return }
+        glassPulse.invalidate(); self.glassPulse = nil
+        flatPlate.setRevealFrame(nil,radius:canvas.usesLiquidGlass ? 18 : 0)
+    }
+    // Keep the very same live blur and shadow through the final frame.
     // Only release artwork rasterization so native controls can resume drawing.
     @discardableResult func settleFlatReveal() -> Bool {
         guard keepsFlatSurface, let motion = motionView.layer else { return false }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        stopGlassMotion()
         for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
@@ -74,7 +79,7 @@ enum ShelfReveal {
         }
         // Glass has the same unclipped native glow during motion and at rest.
         // Normal keeps its contour mask.
-        if canvas.usesLiquidGlass { clipView.layer?.mask = nil }
+        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
         CATransaction.commit()
         return true
     }
@@ -86,8 +91,10 @@ enum ShelfReveal {
         savedBackground = canvas.layer?.backgroundColor
         plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
         plate.renderingMode = canvas.material.renderingMode
-        plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
-        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
+        if glassPulse == nil {
+            plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
+            clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
+        }
         plate.setBackdropVisible(!canvas.material.isHidden)
         plate.tintColor = canvas.material.isHidden
             ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
@@ -259,10 +266,7 @@ enum ShelfReveal {
             saved.layer.rasterizationScale = saved.scale
             rasterizedSurface = nil
         }
-        if let saved = shadowRasterization {
-            softShadow.shouldRasterize = saved.enabled; softShadow.rasterizationScale = saved.scale
-            shadowRasterization = nil
-        }
+        stopGlassMotion()
         outlineMask.removeAllAnimations(); clipView.layer?.mask = nil
         motionView.layer?.removeAnimation(forKey:"shelf-reveal")
         if !keepingFlatBackdrop {
@@ -309,6 +313,7 @@ enum ShelfReveal {
             layer.add(group,forKey:"shelf-reveal")
         }
         if motion.reduced {
+            cancelReveal()
             canvas.frame = NSRect(origin:.zero,size:logicalSize)
             canvas.layoutSubtreeIfNeeded()
             updateShadowShape()
@@ -320,6 +325,11 @@ enum ShelfReveal {
             }
             return
         }
+        let glass = canvas.usesLiquidGlass
+        // A reversal starts directly at the sampled pose, without first
+        // sending the retained plate through the fully open shape.
+        if glass { glassPulse?.invalidate(); glassPulse = nil }
+        else { stopGlassMotion() }
         let canonical = NSRect(origin:.zero,size:logicalSize)
         clipView.frame = canonical
         motionPlane.bounds = canonical
@@ -330,7 +340,6 @@ enum ShelfReveal {
             canvas.material.wantsLayer = true
             savedMaterialOpacity = canvas.material.layer!.opacity
             let plate = flatPlate
-            plate.frame = canonical
             plate.wantsLayer = true; plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
             plate.renderingMode = canvas.material.renderingMode
             plate.backdropSamplingOutset = canvas.material.backdropSamplingOutset
@@ -347,12 +356,15 @@ enum ShelfReveal {
             // curved edge so the settled corner includes the system highlight.
             plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
             plate.layer?.shouldRasterize = false
-            // The native backdrop stays behind the artwork while their common
-            // parent carries the flat Scale transform.
-            plate.layer?.zPosition = -1
-            motionView.addSubview(plate,positioned:.below,relativeTo:canvas)
             revealPlate = plate
         }
+        let parent = glass ? clipView : motionView
+        if flatPlate.superview !== parent {
+            flatPlate.removeFromSuperview()
+            parent.addSubview(flatPlate,positioned:.below,relativeTo:glass ? motionView : canvas)
+        }
+        flatPlate.frame = glass ? final : canonical
+        flatPlate.layer?.zPosition = glass ? 0 : -1
         content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
         canvas.material.layer?.opacity = 0
         // Native backdrop planes can survive a zero layer opacity inside a
@@ -372,16 +384,10 @@ enum ShelfReveal {
             // only when that cache is released at settlement.
             content.shouldRasterize = !canvas.usesLiquidGlass && !softFocus
         }
-        if canvas.usesLiquidGlass && shadowRasterization == nil {
-            shadowRasterization = (softShadow.shouldRasterize,softShadow.rasterizationScale)
-            softShadow.rasterizationScale = window?.backingScaleFactor ?? 2
-            softShadow.shouldRasterize = true
-        }
         updateShadowShape()
-        // Cover the changing aperture without stretching the icons. Native
-        // glass keeps its width-based scale and its own unmasked edge.
+        // Keep the icons uniform as the aperture changes aspect ratio.
         let widthScale = seed.width/final.width
-        let seedScale = canvas.usesLiquidGlass ? widthScale : max(widthScale,seed.height/final.height)
+        let seedScale = glass ? widthScale : max(widthScale,seed.height/final.height)
         let transforms = poses.map { pose in
             let scale = seedScale+(1-seedScale)*pose.size
             return NSValue(caTransform3D:CATransform3DMakeScale(scale,scale,1))
@@ -406,28 +412,44 @@ enum ShelfReveal {
         var shadowTracks = moving(softShadow)+[fade(softShadow)]
         content.anchorPoint = .zero; content.position = .zero; content.transform = CATransform3DIdentity
         motionPlane.opacity = 1
-        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
-        if !canvas.usesLiquidGlass {
-            // Author the contour in screen points, then undo the shared scale
-            // so that the mask and its shadow land on the same moving edge.
-            let launcher = ConcentricCapsule.launcher(height:seed.height)
-            let paths = poses.indices.map { i -> CGPath in
-                let p = poses[i].size
-                let width = seed.width+(final.width-seed.width)*p
-                let height = seed.height+(final.height-seed.height)*p
-                let scale = transforms[i].caTransform3DValue.m11
-                let rect = CGRect(x:(logicalSize.width*scale-width)/2,y:(logicalSize.height*scale-height)/2,
-                                  width:width,height:height)
-                let corner = ShelfFolderMorph.fade(p,from:0,to:0.60)
-                var inverse = CGAffineTransform(scaleX:1/scale,y:1/scale)
-                return launcher.expanded(toRadius:18,progress:corner).path(in:rect).copy(using:&inverse)!
+        let launcher = ConcentricCapsule.launcher(height:seed.height)
+        func contour(_ p: Double) -> (CGSize,ConcentricCapsule) {
+            let size = CGSize(width:seed.width+(final.width-seed.width)*p,
+                              height:seed.height+(final.height-seed.height)*p)
+            return (size,launcher.expanded(toRadius:18,progress:ShelfFolderMorph.fade(p,from:0,to:0.60)))
+        }
+        // Undo the artwork scale for the shadow and Normal mask. Native glass
+        // draws its own unmasked edge at the same size in screen points.
+        let paths = poses.indices.map { i -> CGPath in
+            let (size,shape) = contour(poses[i].size)
+            let scale = transforms[i].caTransform3DValue.m11
+            let rect = CGRect(x:(logicalSize.width*scale-size.width)/2,y:(logicalSize.height*scale-size.height)/2,
+                              width:size.width,height:size.height)
+            var inverse = CGAffineTransform(scaleX:1/scale,y:1/scale)
+            return shape.path(in:rect).copy(using:&inverse)!
+        }
+        softShadow.shadowPath = paths[last]
+        shadowTracks.append(track("shadowPath") { paths[$0] })
+        clipView.layer?.mask = glass ? nil : outlineMask
+        outlineMask.bounds = canonical
+        outlineMask.contentsScale = window?.backingScaleFactor ?? 2
+        outlineMask.path = paths[last]
+        let maskMotion = moving(outlineMask)
+        if glass {
+            let plate = flatPlate
+            func display(_ pose: ShelfSpring.Pose) {
+                let (size,shape) = contour(pose.size)
+                let rect = CGRect(x:(seed.midX-final.midX)*(1-pose.position)+(final.width-size.width)/2,
+                                  y:(seed.midY-final.midY)*(1-pose.position)+(final.height-size.height)/2,
+                                  width:size.width,height:size.height)
+                plate.setRevealFrame(rect,radius:shape.effectiveRadius)
             }
-            outlineMask.bounds = canonical
-            outlineMask.contentsScale = window?.backingScaleFactor ?? 2
-            outlineMask.path = paths[last]
-            softShadow.shadowPath = paths[last]
-            play(outlineMask,moving(outlineMask)+[track("path") { paths[$0] }])
-            shadowTracks.append(track("shadowPath") { paths[$0] })
+            display(poses[0])
+            glassPulse = ShelfDisplayPulse(window:window!,owner:self) { link in
+                display(motion.sample(at:link.targetTimestamp))
+            }
+        } else {
+            play(outlineMask,maskMotion+[track("path") { paths[$0] }])
         }
         play(softShadow,shadowTracks)
         play(motionPlane,moving(motionPlane))

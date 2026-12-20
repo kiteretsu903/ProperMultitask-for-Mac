@@ -29,6 +29,7 @@ struct NormalPanelFill<S: Shape>: View {
 @MainActor private final class MaterialSurfaceState: ObservableObject {
     struct Value: Equatable {
         var size = CGSize.zero
+        var offset = CGSize.zero
         var radius:CGFloat = 0
         var glass = false
         var calibrated = false
@@ -58,6 +59,7 @@ private struct MaterialSurfaceOutline: Shape {
         let value = state.value
         surfaceLayer(value:value,shape:MaterialSurfaceOutline(outline:value.outline),size:value.size)
             .frame(width:value.size.width,height:value.size.height,alignment:.topLeading)
+            .offset(value.offset)
             .environment(\.appearsActive,true).accessibilityHidden(true)
     }
     @ViewBuilder private func surfaceLayer<S: Shape>(value: MaterialSurfaceState.Value, shape: S, size: CGSize) -> some View {
@@ -90,6 +92,7 @@ private struct MaterialSurfaceOutline: Shape {
     private let host: ShelfPassiveTileHost<MaterialSurfaceContent>
     private let ink: ShelfPassiveTileHost<MaterialSurfaceContent>
     private var radius:CGFloat = 0
+    private var revealFrame: CGRect?
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
     var renderingMode:SurfaceRenderingMode = .normal { didSet { update() } }
     var calibratedGlass = false { didSet { update() } }
@@ -112,6 +115,13 @@ private struct MaterialSurfaceOutline: Shape {
     override func layout() { super.layout(); update() }
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
     func setShape(radius:CGFloat) { self.radius = radius; update() }
+    // Only the SwiftUI material and its tint move inside the fixed AppKit host.
+    // At rest the same glass effect continues sampling the same window.
+    func setRevealFrame(_ frame: CGRect?, radius: CGFloat) {
+        revealFrame = frame
+        setShape(radius:radius)
+        layoutSubtreeIfNeeded()
+    }
     func setBackdropVisible(_ visible:Bool) {
         backdropVisible = visible
         host.isHidden = !visible
@@ -122,7 +132,9 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let tint = tintColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
-        let value = MaterialSurfaceState.Value(size:bounds.size,radius:radius,glass:usesLiquidGlass,
+        let rect = revealFrame ?? bounds
+        let offset = CGSize(width:rect.midX-bounds.midX,height:rect.midY-bounds.midY)
+        let value = MaterialSurfaceState.Value(size:rect.size,offset:offset,radius:radius,glass:usesLiquidGlass,
             calibrated:calibratedGlass,tint:tint,samplingOutset:backdropSamplingOutset)
         ink.isHidden = value.tint.alphaComponent == 0
         guard state.value != value else { return }

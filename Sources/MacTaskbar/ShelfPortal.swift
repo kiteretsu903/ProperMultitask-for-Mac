@@ -1485,8 +1485,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             : opener)
         let destination = local(revealFrame)
         canvas?.suspendPointerLight()
-        // Coalesce synchronous toggles before committing. CA starts every
-        // layer at commit and signals completion without a display-link loop.
+        // CA owns completion. The glass plate samples this same clock after commit.
         let submit = DispatchWorkItem { [weak self] in
             guard let self, let host = self.revealHost, self.intent.presentationEpoch == epoch else { return }
             self.revealSubmission = nil
