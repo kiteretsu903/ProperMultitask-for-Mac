@@ -74,6 +74,39 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testHiddenPanelSurvivesFlatRevealsWithoutRestoringTheLastSearch() async throws {
+        try await withPortal(animation:.softFocusFast) { portal,screen,anchor in
+            try await self.waitUntil("Panel was not prepared after discovery") { portal.panel != nil }
+            let panel = try XCTUnwrap(portal.panel)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(panel.isKeyWindow)
+            XCTAssertNil(portal.canvas?.search.activeEditor)
+            XCTAssertFalse(portal.occupied)
+            portal.toggle(at:anchor,on:screen,style:.init())
+            XCTAssertTrue(portal.panel === panel)
+            try await self.waitUntil("Opening did not settle") { !portal.presentationAnimating }
+            let canvas = try XCTUnwrap(portal.canvas)
+            XCTAssertNotNil(canvas.search.activeEditor)
+            canvas.search.text = "Calendar"
+            canvas.queryChanged?("Calendar")
+            try await self.waitUntil("Search was not projected") { canvas.searching }
+            portal.dismiss(.escape)
+            try await self.waitUntil("Panel did not close") { !portal.occupied }
+
+            let glass = TaskbarStyle(renderingMode:.liquidGlass)
+            portal.configure(.init(),alignment:.center,animation:.scaleFast,style:glass)
+            portal.toggle(at:anchor,on:screen,style:glass)
+            XCTAssertTrue(portal.panel === panel)
+            XCTAssertTrue(canvas.usesLiquidGlass)
+            XCTAssertFalse(canvas.searching)
+            XCTAssertEqual(canvas.search.text,"")
+            try await self.waitUntil("Reopening did not settle") { !portal.presentationAnimating }
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertTrue(portal.intent.query.isEmpty)
+            XCTAssertEqual(canvas.search.activeEditor?.string,"")
+        }
+    }
+
     @MainActor func testBothPanelStylesReverseFromTheMovingPlate() async throws {
         for animation in [ShelfAnimation.scaleFast,.softFocus] {
             try await withPortal(animation:animation) { portal,screen,anchor in
