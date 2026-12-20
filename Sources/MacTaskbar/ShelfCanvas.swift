@@ -584,7 +584,7 @@ final class ShelfTile: NSView {
                NotificationBadgeStyle.shelfGridBadgePath(for: badge, tileSize: bounds.size, artworkFrame: visibleArtworkFrame).path.contains(point) {
                 return item.id
             }
-            for index in 0..<min(item.previewIDs.count,item.directPreviewCount) where previewFrame(index).contains(point) { return item.previewIDs[index] }
+            for index in 0..<item.directPreviewCount where previewFrame(index).contains(point) { return item.previewIDs[index] }
         }
         return item.id
     }
@@ -1102,7 +1102,7 @@ final class ShelfTile: NSView {
                                      badgePath:overlayBadgePath,outline:outline,radius:radius)
                 }
                 if item.presentation == .grid, item.folder, item.size != .small {
-                    let directCount = min(item.previewIDs.count, item.directPreviewCount)
+                    let directCount = item.directPreviewCount
                     let previewSide = min(tile.previewFrame(0).width, tile.previewFrame(0).height)
                     let subIconRadius = previewSide > 0 ? min(85, 0.95 * previewSide) : nil
                     let previewHoles = darkAppearance ? CGMutablePath() : nil
@@ -1330,6 +1330,12 @@ final class ShelfTile: NSView {
                           height:rootContentFrame.height/CGFloat(grid.rows)*2)
         return 24+ShelfTile.gridArtworkFrame(size,category:true).minX
     }
+    private var folderCellHeight: CGFloat { rootContentFrame.height/CGFloat(rootGridRows) }
+    var folderLimits: (columns:Int,rows:Int) {
+        let width = bounds.width-80-32
+        let height = bounds.height-ShelfFolderHeading.reservedHeight-96
+        return (min(8,rootGridColumns,max(1,Int(width/72))),min(4,max(1,Int(height/folderCellHeight))))
+    }
     var rootGridColumns: Int { max(4,min(configuration.columns,Int(max(88,bounds.width-48)/72))) }
     var rootGridRows: Int { max(2,min(configuration.rows,Int(rootDensityHeight/84))) }
     var capacity: Int { pageLayout.geometry.capacity }
@@ -1488,21 +1494,20 @@ final class ShelfTile: NSView {
         let indexHeight = min(listFrame.height,CGFloat(letterIndex.letters.count)*19)
         letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:listFrame.minY+(listFrame.height-indexHeight)/2,width:26,height:indexHeight)
         let homeCellWidth = max(1,rootContentFrame.width-48)/CGFloat(rootGridColumns)
-        let homeCellHeight = rootContentFrame.height/CGFloat(rootGridRows)
+        let limits = folderLimits
         let incomingDragSlot = folderPresented && draggingProjection &&
             dragLiftID.map({ id in !items.contains(where: { $0.id == id }) }) == true ? 1 : 0
         let folderItemCount = items.count + incomingDragSlot
         let maxFolderWidth = max(120,bounds.width-80)
         let maxGridWidth = max(72,maxFolderWidth-32)
         layoutRetainedRoot()
-        let maxColumns = min(8,rootGridColumns,max(1,Int(maxGridWidth/72)))
-        let preferred = folderMorph?.preferredColumns(for:folderItemCount) ?? max(3,folderItemCount)
-        let folderColumns = min(maxColumns,preferred)
+        let folderColumns = folderMorph?.sourceTile.content?.folderColumns(count:folderItemCount,limit:limits.columns)
+            ?? min(limits.columns,max(3,folderItemCount))
         let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*homeCellWidth)+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
         let headingSpace = ShelfFolderHeading.reservedHeight
-        let folderRows = min(4,naturalRows,max(1,Int((bounds.height-headingSpace-96)/homeCellHeight)))
-        let gridHeight = CGFloat(folderRows)*homeCellHeight
+        let folderRows = min(naturalRows,limits.rows)
+        let gridHeight = CGFloat(folderRows)*folderCellHeight
         let folderHeight = gridHeight+16+(naturalRows > folderRows ? 40 : 16)
         folderFrame = NSRect(x:(bounds.width-folderWidth)/2,y:(bounds.height+headingSpace-folderHeight)/2,width:folderWidth,height:folderHeight)
         folderPlateHost.frame = bounds
@@ -1689,7 +1694,7 @@ final class ShelfTile: NSView {
             guard old.id == new.id, old.presentation == new.presentation else { return replacement }
             density = density && old.category && new.category && old.size.footprint == new.size.footprint
             size = size || old.size != new.size
-            light = light || min(old.previewIDs.count,old.directPreviewCount) != min(new.previewIDs.count,new.directPreviewCount)
+            light = light || old.directPreviewCount != new.directPreviewCount || old.previewRowWidth != new.previewRowWidth
                 || (old.presentation == .grid && old.notificationBadge != new.notificationBadge)
         }
         return (size && !density, density, size, light)
@@ -2963,7 +2968,7 @@ final class ShelfTile: NSView {
             let geometry = ShelfTileGeometry(content:item,bounds:attr)
             var art = geometry.artworkFrame
             if item.id != id, let slot = item.previewIDs.firstIndex(of:id) {
-                let last = item.size.previewCapacity-1
+                let last = item.directPreviewCount
                 let body = item.size == .small || slot < item.directPreviewCount ? geometry.previewFrame(min(slot,item.size.previewCapacity-1)) : geometry.entrancePreviewFrame(min(slot-last,3))
                 art = body.insetBy(dx:-body.width*ShelfIconGeometry.outsetFraction,dy:-body.height*ShelfIconGeometry.outsetFraction)
             }

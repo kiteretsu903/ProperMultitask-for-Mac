@@ -442,7 +442,7 @@ import TaskbarCore
         let growableAfter = ShelfTileContent(
             id: "folder:grow", name: "Grow", detail: "", folder: true, available: true,
             artwork: Array(repeating: ShelfTileContent.placeholder, count: 10),
-            size: .nine, previewIDs: tenIds, category: true
+            size: .nine, previewIDs: tenIds, miniatureCount: 2, category: true
         )
         growthCanvas.style(.init(), appearance: .dark)
         growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)

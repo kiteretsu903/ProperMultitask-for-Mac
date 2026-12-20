@@ -40,14 +40,15 @@ import TaskbarCore
         content?.folder == true ? artworkFrame : ShelfIconGeometry.body(in:artworkFrame)
     }
     var labelY: CGFloat { content?.category == true ? artworkFrame.maxY+6 : appArtworkFrame.maxY+4+cellSize.height*CGFloat((content?.folder == true ? content!.size.footprint.rows : 1)-1) }
-    static func previewColumns(size:ShelfFolderSize,count:Int) -> Int {
+    nonisolated static func previewColumns(size:ShelfFolderSize,count:Int) -> Int {
         if size == .small && count > 1 { return min(3,Int(ceil(sqrt(Double(count))))) }
         return size.previewColumns
     }
     func previewFrame(_ index: Int) -> NSRect {
         let art = artworkFrame
         let small = content?.size == .small
-        let columns = Self.previewColumns(size:content?.size ?? .four,count:content?.previewIDs.count ?? 0)
+        let columns = small ? max(2,content?.previewRowWidth ?? Self.previewColumns(size:.small,count:content?.previewIDs.count ?? 0))
+                            : content?.size.previewColumns ?? 2
         let rows = small ? columns : (content?.size.previewRows ?? 2)
         let side: CGFloat
         let inset: CGFloat
@@ -63,8 +64,11 @@ import TaskbarCore
         // Leave equal margins on all four edges. Extra width belongs between columns.
         let dx = (art.width-2*inset-side)/CGFloat(columns-1)
         let dy = (art.height-2*inset-side)/CGFloat(rows-1)
-        return NSRect(x:art.minX+inset+CGFloat(index%columns)*dx,
-                      y:art.minY+inset+CGFloat(index/columns)*dy,width:side,height:side)
+        // On narrow screens the expanded grid may have fewer columns than
+        // the card. The overflow entrance stays in the card's last corner.
+        let stride = index == (content?.size.previewCapacity ?? 0)-1 ? columns : content?.previewRowWidth ?? columns
+        return NSRect(x:art.minX+inset+CGFloat(index%stride)*dx,
+                      y:art.minY+inset+CGFloat(index/stride)*dy,width:side,height:side)
     }
 
     func entrancePreviewFrame(_ index: Int) -> NSRect {

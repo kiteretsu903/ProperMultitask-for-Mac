@@ -49,7 +49,7 @@ extension ShelfTileContent {
                          frame:rect.insetBy(dx:-rect.width*ShelfIconGeometry.outsetFraction,dy:-rect.height*ShelfIconGeometry.outsetFraction),
                          target:!direct || item.size == .small ? item.id : item.previewIDs[index])
         }
-        if item.size != .small && !item.category && item.artwork.count <= item.size.previewCapacity-1 {
+        if item.size != .small && !item.category && item.miniatureCount == 0 {
             let rect = geometry.previewFrame(item.size.previewCapacity-1)
             result.append(.init(id:"entrance:"+item.id,image:nil,frame:rect.insetBy(dx:rect.width*0.28,dy:rect.height*0.28),target:item.id,entrance:true))
         }

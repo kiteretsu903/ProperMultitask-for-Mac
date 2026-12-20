@@ -10,21 +10,47 @@ struct ShelfTileContent: Equatable {
     var artwork: [CGImage] = []
     var size: ShelfFolderSize = .small
     var previewIDs: [String] = []
+    var miniatureCount = 0
+    var previewRowWidth: Int?
     var presentation: ShelfTilePresentation = .grid
     var category = false
     var notificationBadge: String? = nil
     static func == (a:Self,b:Self) -> Bool {
         a.id == b.id && a.name == b.name && a.detail == b.detail && a.folder == b.folder && a.available == b.available &&
         a.size == b.size && a.previewIDs == b.previewIDs && a.presentation == b.presentation && a.category == b.category &&
-        a.notificationBadge == b.notificationBadge &&
+        a.notificationBadge == b.notificationBadge && a.miniatureCount == b.miniatureCount && a.previewRowWidth == b.previewRowWidth &&
         a.artwork.count == b.artwork.count && zip(a.artwork,b.artwork).allSatisfy { $0 === $1 }
     }
-    // Categories use the last full-size slot too, until there are more apps
-    // than fit. Custom folders keep their dedicated entrance unchanged.
-    var directPreviewCount: Int {
-        if size == .small { return 0 }
-        let capacity = size.previewCapacity
-        return category && previewIDs.count <= capacity ? previewIDs.count : capacity-1
+    var directPreviewCount: Int { size == .small ? 0 : previewIDs.count-miniatureCount }
+
+    func folderColumns(count:Int,limit:Int) -> Int {
+        // A complete preview already fits. Larger folders use the full available width.
+        let capacity = size.previewCapacity - (category || size == .small ? 0 : 1)
+        if count <= capacity {
+            let columns = ShelfTileGeometry.previewColumns(size:size,count:count)
+            return min(limit,columns,max(3,count))
+        }
+        return min(limit,max(3,count))
+    }
+
+    mutating func projectPreview(members:[String],limits:(columns:Int,rows:Int)) {
+        let columns = folderColumns(count:members.count,limit:limits.columns)
+        let width = min(columns,size.previewColumns)
+        let rows = min(limits.rows,size.previewRows)
+        previewRowWidth = size == .small || width < size.previewColumns ? width : nil
+        let cells = width*rows
+        let entrance = size != .small && (!category || members.count > cells)
+        let reserved = entrance && cells == size.previewCapacity ? 1 : 0
+        // Sample the same rows and columns the expanded page will show.
+        let indices = (0..<(cells-reserved)).map { ($0/width)*columns + $0%width }.prefix { $0 < members.count }
+        previewIDs = indices.map { members[$0] }
+        miniatureCount = 0
+        if entrance {
+            let visible = Set(indices)
+            let extra = members.indices.lazy.filter { !visible.contains($0) }.prefix(4)
+            previewIDs.append(contentsOf:extra.map { members[$0] })
+            miniatureCount = previewIDs.count-indices.count
+        }
     }
     // Preserve artwork positions even before decoding or when an app is unavailable.
     static let placeholder: CGImage = CGContext(data: nil,width: 1,height: 1,bitsPerComponent: 8,bytesPerRow: 4,space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
@@ -49,7 +75,7 @@ struct ShelfContentProjection {
     init(tree: ShelfArrangement, applications: [String:ShelfApplication], visibleCatalogue: [ShelfApplication],
          parents: [String:String], mode: ShelfBrowseMode, folder: String?, query: String,
          selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])], alphabet: Bool,
-         badges: [String:String] = [:]) {
+         folderLimits:(columns:Int,rows:Int), badges: [String:String]) {
         scope = folder; title = folder.flatMap { tree.folders[$0]?.name } ?? ""
         self.query = query; self.mode = mode; self.alphabet = alphabet; positions = tree.positions ?? [:]
         let list = mode == .list && query.isEmpty
@@ -74,11 +100,12 @@ struct ShelfContentProjection {
                 artworkIDs.append([])
             } else if let folder = tree.folders[id] {
                 let members = tree.visibleItems(in:id,hiding:hidden)
-                let previews = Array(members.prefix(folder.size == .small ? 9 : folder.size.previewCapacity+3))
                 let badge = AppBadgeAggregation.aggregate(members.compactMap { badges[$0] })
-                items.append(ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,
-                                              size:folder.size,previewIDs:previews,category:mode == .categories,notificationBadge:badge))
-                artworkIDs.append(previews)
+                var tile = ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,
+                                            size:folder.size,category:mode == .categories,notificationBadge:badge)
+                tile.projectPreview(members:members,limits:folderLimits)
+                items.append(tile)
+                artworkIDs.append(tile.previewIDs)
             } else {
                 let app = applications[id], parent = parents[id].flatMap { tree.folders[$0]?.name }
                 items.append(ShelfTileContent(id:id,name:app?.name ?? id,detail:app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",

@@ -1878,7 +1878,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
                                                    sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented,
-                                                   badges:activeBadges)
+                                                   folderLimits:canvas.folderLimits,badges:activeBadges)
         intent.focus = contentProjection.selection
         canvas.rootPositions = contentProjection.positions
         artworkUsers.removeAll(keepingCapacity: true)
@@ -2057,7 +2057,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
-            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false,badges:activeBadges)
+            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false,folderLimits:canvas.folderLimits,badges:activeBadges)
         populateArtwork(&projection)
         let requestedPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:Int.max) } ?? (bookmark?.page ?? 0)
         let scene = canvas.makeBrowseScene(mode:mode,page:requestedPage,listScrollY:listY,
