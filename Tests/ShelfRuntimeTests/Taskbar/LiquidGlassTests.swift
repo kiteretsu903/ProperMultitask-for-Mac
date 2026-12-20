@@ -73,34 +73,58 @@ import TaskbarCore
         if !ShelfInteractionMotion.reduced {
             let layers = try XCTUnwrap(morph.overlay.layer?.sublayers)
             XCTAssertGreaterThan(canvas.pageLayout.geometry.columns,folder.size.previewColumns)
-            XCTAssertEqual(layers.count,visible.count+1)
+            let page = canvas.pageLayout.geometry.indices(on:0)
+            XCTAssertEqual(layers.count,page.count+1)
             let cluster = try XCTUnwrap(layers.last)
             XCTAssertEqual(cluster.sublayers?.count,4)
             func opacity(_ layer:CALayer?) throws -> [NSNumber] {
                 let track = try XCTUnwrap(layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
                 return try XCTUnwrap(track.values as? [NSNumber])
             }
-            let handoff = zip(try opacity(cluster),try opacity(canvas.scroll.layer))
-            XCTAssertTrue(handoff.allSatisfy { $0.doubleValue > 0 || $1.doubleValue > 0 })
+            let corner = try opacity(layers[18])
+            let labels = try opacity(canvas.scroll.layer)
+            XCTAssertTrue(zip(try opacity(cluster),corner).allSatisfy { $0.doubleValue > 0 || $1.doubleValue > 0 })
+            XCTAssertTrue(zip(corner,labels).contains { $0.doubleValue > 0 && $1.doubleValue == 0 })
+            func centers(_ index:Int) throws -> [CGPoint] {
+                let track = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
+                return try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
+            }
+            // Check across both seams, including the additional bottom row.
+            let a = try centers(9), b = try centers(10), c = try centers(11)
+            let d = try centers(17), e = try centers(25)
+            for i in a.indices {
+                XCTAssertEqual(c[i].x-b[i].x,b[i].x-a[i].x,accuracy:1)
+                XCTAssertEqual(c[i].y,a[i].y,accuracy:1)
+                XCTAssertEqual(e[i].y-d[i].y,d[i].y-a[i].y,accuracy:1)
+                XCTAssertEqual(e[i].x,a[i].x,accuracy:1)
+            }
+            for index in page where !visible.contains(index) {
+                let values = try opacity(layers[index]).map(\.doubleValue)
+                XCTAssertEqual(values.first,0)
+                XCTAssertEqual(values.last,1)
+                XCTAssertTrue(zip(values,values.dropFirst()).allSatisfy { $0 <= $1 })
+            }
             XCTAssertTrue(canvas.content.preparedTiles.isEmpty)
             try await Task.sleep(for:.milliseconds(115))
             let decoded = try XCTUnwrap(NSImage(named:NSImage.applicationIconName)?.cgImage(forProposedRect:nil,context:nil,hints:nil))
-            canvas.applyArtwork([0:[decoded],8:[decoded]])
+            canvas.applyArtwork([0:[decoded],3:[decoded],8:[decoded]])
             XCTAssertTrue(tile.content?.artwork[3] === decoded)
             XCTAssertTrue(layers[0].contents as AnyObject === decoded)
+            XCTAssertTrue(layers[8].contents as AnyObject === decoded)
             XCTAssertTrue(layers[3].contents as AnyObject === decoded)
+            XCTAssertTrue(cluster.sublayers?.first?.contents as AnyObject === decoded)
             for (slot,index) in visible.enumerated() {
                 let member = try XCTUnwrap(canvas.content.tile(at:index))
                 XCTAssertTrue(member.inFolderFlight)
                 let rect = tile.previewFrame(slot)
                 XCTAssertEqual(tile.target(at:NSPoint(x:rect.midX,y:rect.midY)),member.content?.id)
-                XCTAssertNil(layers[slot].animation(forKey:"shelf-folder-opacity"))
-                let track = try XCTUnwrap(layers[slot].animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
+                XCTAssertNil(layers[index].animation(forKey:"shelf-folder-opacity"))
+                let track = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
                 let points = try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
                 XCTAssertTrue(canvas.convert(rect,from:tile).contains(try XCTUnwrap(points.first)))
                 XCTAssertTrue(canvas.convert(member.artworkFrame,from:member).contains(try XCTUnwrap(points.last)))
             }
-            XCTAssertFalse(try XCTUnwrap(canvas.content.tile(at:3)).inFolderFlight)
+            XCTAssertTrue(try XCTUnwrap(canvas.content.tile(at:3)).inFolderFlight)
         }
         canvas.escape = { [unowned canvas] in canvas.animateFolderClose(badgeText:nil,completion:root) }
         let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"",isARepeat:false,keyCode:53))
@@ -148,6 +172,24 @@ import TaskbarCore
             try open()
             try checkLanding()
             try await Task.sleep(for:.milliseconds(600))
+            XCTAssertTrue(canvas.contentMotionActive)
+            let pressed = try XCTUnwrap(canvas.content.tile(at:3))
+            let point = pressed.convert(NSPoint(x:pressed.artworkFrame.midX,y:pressed.artworkFrame.midY),to:nil)
+            func mouse(_ type:NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:0,
+                    windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1))
+            }
+            pressed.mouseDown(with:try mouse(.leftMouseDown))
+            XCTAssertFalse(pressed.inFolderFlight)
+            XCTAssertTrue(pressed.visual.face?.pressed == true)
+            pressed.mouseUp(with:try mouse(.leftMouseUp))
+            let right = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
+                windowNumber:window.windowNumber,context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:124))
+            XCTAssertTrue(canvas.key(right))
+            let focused = try XCTUnwrap(canvas.content.tile(at:4))
+            XCTAssertFalse(focused.inFolderFlight)
+            XCTAssertTrue(focused.visual.face?.focus == true)
+            XCTAssertTrue(try XCTUnwrap(canvas.content.tile(at:5)).inFolderFlight)
             XCTAssertTrue(canvas.contentMotionActive)
             canvas.animateFolderClose(badgeText:nil,completion:root)
             try checkLanding()
@@ -211,6 +253,42 @@ import TaskbarCore
             XCTAssertTrue(member.inFolderFlight)
             XCTAssertTrue(canvas.convert(tile.previewFrame(i),from:tile).contains(try XCTUnwrap(points.first)))
             XCTAssertTrue(canvas.convert(member.artworkFrame,from:member).contains(try XCTUnwrap(points.last)))
+        }
+    }
+
+    func testOuterIconsPrecedeLabelsAcrossNarrowPreviews() throws {
+        _ = NSApplication.shared
+        guard !ShelfInteractionMotion.reduced else { return }
+        let apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
+        for size in [ShelfFolderSize.four,.nine,.eighteen] {
+            let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+            var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:size)
+            folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
+            folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
+            canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
+            _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+            canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
+            func checkReveal() throws {
+                func samples(_ layer:CALayer?) throws -> [Double] {
+                    let track = try XCTUnwrap(layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
+                    return try XCTUnwrap(track.values as? [NSNumber]).map(\.doubleValue)
+                }
+                let layers = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers)
+                let labels = try samples(canvas.scroll.layer)
+                let page = canvas.pageLayout.geometry.indices(on:0)
+                for index in [canvas.pageLayout.geometry.columns-1,try XCTUnwrap(page.last)] {
+                    let icon = try samples(layers[index])
+                    XCTAssertTrue(zip(icon,labels).allSatisfy { $0 > 0 || $1 == 0 })
+                    XCTAssertTrue(zip(icon,labels).contains { $0 > 0 && $1 == 0 })
+                    XCTAssertEqual(icon.max(),1)
+                }
+            }
+            canvas.animateScopeChange()
+            try checkReveal()
+            canvas.cancelContentMotion()
+            canvas.animateFolderClose(badgeText:nil,completion:{})
+            try checkReveal()
+            canvas.finishClosingFolder()
         }
     }
 

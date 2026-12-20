@@ -2246,7 +2246,10 @@ final class ShelfTile: NSView {
         rootBackdrop.alphaValue = closing ? 1 : 0
         motion.animate(backdrop,"opacity") { $0.background }
         if !reduced {
-            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY),travel:.zero) { 1-0.13*$0.size }
+            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY),travel:.zero) { pose in
+                let scale = 1-0.13*pose.size
+                return CGSize(width:scale,height:scale)
+            }
         }
         let finishItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -2448,7 +2451,10 @@ final class ShelfTile: NSView {
         if editingApps, hit == nil || hit === scroll || hit === scroll.contentView || hit === content || hit === rootBackdrop { return bounds.contains(local) ? self : nil }
         return hit
     }
-    func select(_ id: String) { selected = id; selectionChanged?(id); content.refreshTileState(); listSelection.update() }
+    func select(_ id: String) {
+        if contentMotionActive && !folderBlocksInput { folderMorph?.handOff(id,in:content) }
+        selected = id; selectionChanged?(id); content.refreshTileState(); listSelection.update()
+    }
     func arm(_ id: String) {
         armInput?(id)
         // Direct-launch previews still select their containing tile for keyboard and drag restoration.
