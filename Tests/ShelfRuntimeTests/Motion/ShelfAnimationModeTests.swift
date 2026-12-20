@@ -70,10 +70,27 @@ final class ShelfAnimationModeTests: XCTestCase {
                     let rect = shadows[seed].boundingBoxOfPath
                     XCTAssertEqual(rect.width*widths[seed],anchor.width,accuracy:0.01)
                     XCTAssertEqual(rect.height*widths[seed],anchor.height,accuracy:0.01)
-                    if !host.canvas.usesLiquidGlass {
-                        let mask = try XCTUnwrap(host.outlineMask.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
-                        let paths = try XCTUnwrap((mask.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "path" }?.values as? [CGPath])
-                        XCTAssertEqual(paths,shadows)
+                    let clip = try XCTUnwrap(host.canvas.superview?.superview)
+                    let mask = try XCTUnwrap(clip.layer?.mask?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                    let paths = try XCTUnwrap((mask.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "path" }?.values as? [CGPath])
+                    XCTAssertEqual(paths,shadows)
+                    if host.canvas.usesLiquidGlass {
+                        let plate = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
+                        let layer = try XCTUnwrap(plate.layer)
+                        let group = try XCTUnwrap(layer.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                        let glass = try XCTUnwrap((group.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "transform" }?.values as? [NSValue])
+                        let origins = try XCTUnwrap(travel.first { $0.keyPath == "position" }?.values as? [NSValue])
+                        XCTAssertEqual(group.duration,grid.duration)
+                        XCTAssertEqual(glass.count,paths.count)
+                        for (i,value) in glass.enumerated() {
+                            let bounds = paths[i].boundingBoxOfPath.applying(CATransform3DGetAffineTransform(samples[i].caTransform3DValue))
+                            let expected = bounds.offsetBy(dx:origins[i].pointValue.x,dy:origins[i].pointValue.y)
+                            let local = layer.bounds.offsetBy(dx:-layer.anchorPoint.x*layer.bounds.width,dy:-layer.anchorPoint.y*layer.bounds.height)
+                            let actual = local.applying(CATransform3DGetAffineTransform(value.caTransform3DValue))
+                                .offsetBy(dx:layer.position.x,dy:layer.position.y)
+                            XCTAssertTrue(expected.insetBy(dx:-0.01,dy:-0.01).contains(actual) &&
+                                          actual.insetBy(dx:-0.01,dy:-0.01).contains(expected), "Glass \(actual) vs mask \(expected) at \(i)")
+                        }
                     }
                     if let expected = reference[closing] { XCTAssertEqual(widths,expected) }
                     else { reference[closing] = widths }
@@ -103,21 +120,23 @@ final class ShelfAnimationModeTests: XCTestCase {
             let panel = try XCTUnwrap(portal.panel)
             let host = try XCTUnwrap(panel.contentView as? ShelfRevealHost)
             try await self.waitUntil("No opening progress") { portal.revealProgress > 0.1 }
-            let parent = try XCTUnwrap(host.canvas.superview?.superview)
-            let glass = try XCTUnwrap(parent.subviews.compactMap { $0 as? MaterialSurface }.first)
+            let clip = try XCTUnwrap(host.canvas.superview?.superview)
+            let glass = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
             let full = host.canvas.bounds.size
-            XCTAssertLessThan(glass.genieOpticalOutline.boundingBoxOfPath.height,full.height)
+            XCTAssertEqual(glass.bounds.size,full)
+            XCTAssertNotNil(clip.layer?.mask)
             let track = try XCTUnwrap(host.canvas.layer?.animation(forKey:"shelf-reveal"))
             try await self.waitUntil("No landing") { CACurrentMediaTime()-track.beginTime > track.duration*0.75 }
             try self.sendKey(125,"\u{f701}",to:panel)
             XCTAssertFalse(portal.presentationAnimating)
-            XCTAssertTrue(glass.superview === parent)
-            XCTAssertEqual(glass.genieOpticalOutline.boundingBoxOfPath.size,full)
+            XCTAssertTrue(glass.superview === host)
+            XCTAssertNil(clip.layer?.mask)
+            XCTAssertNil(glass.layer?.animation(forKey:"shelf-reveal"))
             XCTAssertTrue(host.canvas.material.isHidden)
-            XCTAssertEqual(glass.frame,host.canvas.convert(host.canvas.bounds,to:parent))
+            XCTAssertEqual(glass.frame,host.canvas.convert(host.canvas.bounds,to:host))
             portal.dismiss(.escape)
-            try await self.waitUntil("Glass did not contract") { glass.genieOpticalOutline.boundingBoxOfPath.width < full.width/2 }
-            XCTAssertTrue(glass.superview === parent)
+            try await self.waitUntil("Glass did not contract") { (glass.layer?.presentation()?.transform.m11 ?? 1) < 0.5 }
+            XCTAssertTrue(glass.superview === host)
             portal.dismiss(.settings)
             XCTAssertNil(glass.superview)
             XCTAssertFalse(host.canvas.material.isHidden)

@@ -29,20 +29,15 @@ struct NormalPanelFill<S: Shape>: View {
 @MainActor private final class MaterialSurfaceState: ObservableObject {
     struct Value: Equatable {
         var size = CGSize.zero
-        var offset = CGSize.zero
-        var radius:CGFloat = 0
+        var corners = CGSize.zero
         var glass = false
         var calibrated = false
         var tint = NSColor.clear
         var samplingOutset:CGFloat = 0
-        func glassCornerRadius(for size: CGSize) -> CGFloat {
-            let side = min(size.width,size.height)
-            return min(side/2,radius)
+        var shape: RoundedRectangle {
+            RoundedRectangle(cornerSize:corners,style:.continuous)
         }
-        var outline:Path {
-            let rect = CGRect(origin:.zero,size:size)
-            return RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:rect)
-        }
+        var outline:Path { shape.path(in:CGRect(origin:.zero,size:size)) }
     }
     @Published var value = Value()
 }
@@ -59,7 +54,6 @@ private struct MaterialSurfaceOutline: Shape {
         let value = state.value
         surfaceLayer(value:value,shape:MaterialSurfaceOutline(outline:value.outline),size:value.size)
             .frame(width:value.size.width,height:value.size.height,alignment:.topLeading)
-            .offset(value.offset)
             .environment(\.appearsActive,true).accessibilityHidden(true)
     }
     @ViewBuilder private func surfaceLayer<S: Shape>(value: MaterialSurfaceState.Value, shape: S, size: CGSize) -> some View {
@@ -75,7 +69,7 @@ private struct MaterialSurfaceOutline: Shape {
                     opaque:opaque
                 )
             } else if value.glass, #available(macOS 26,*) {
-                Color.clear.glassEffect(.regular,in:RoundedRectangle(cornerRadius:value.glassCornerRadius(for:size),style:.continuous))
+                Color.clear.glassEffect(.regular,in:value.shape)
             } else {
                 NormalPanelFill(shape:Rectangle(),brightenLight:true)
                     .frame(width:size.width+2*value.samplingOutset,height:size.height+2*value.samplingOutset)
@@ -91,8 +85,7 @@ private struct MaterialSurfaceOutline: Shape {
     private let content = SurfaceContentView()
     private let host: ShelfPassiveTileHost<MaterialSurfaceContent>
     private let ink: ShelfPassiveTileHost<MaterialSurfaceContent>
-    private var radius:CGFloat = 0
-    private var revealFrame: CGRect?
+    private var corners = CGSize.zero
     var backdropSamplingOutset:CGFloat = 0 { didSet { update() } }
     var renderingMode:SurfaceRenderingMode = .normal { didSet { update() } }
     var calibratedGlass = false { didSet { update() } }
@@ -114,12 +107,16 @@ private struct MaterialSurfaceOutline: Shape {
     required init?(coder:NSCoder) { fatalError() }
     override func layout() { super.layout(); update() }
     func addContent(_ view:NSView) { if view.superview !== content { content.addSubview(view) } }
-    func setShape(radius:CGFloat) { self.radius = radius; update() }
-    // Only the SwiftUI material and its tint move inside the fixed AppKit host.
-    // At rest the same glass effect continues sampling the same window.
-    func setRevealFrame(_ frame: CGRect?, radius: CGFloat) {
-        revealFrame = frame
-        setShape(radius:radius)
+    func setShape(radius:CGFloat) {
+        corners = CGSize(width:radius,height:radius)
+        update()
+    }
+    // The compositor scales the fixed plate. Compensate its two axes so
+    // the native highlight still follows a round corner in screen points.
+    func setRevealCorners(_ size: CGSize) {
+        guard corners != size else { return }
+        corners = size
+        update()
         layoutSubtreeIfNeeded()
     }
     func setBackdropVisible(_ visible:Bool) {
@@ -132,9 +129,7 @@ private struct MaterialSurfaceOutline: Shape {
     }
     private func update() {
         let tint = tintColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
-        let rect = revealFrame ?? bounds
-        let offset = CGSize(width:rect.midX-bounds.midX,height:rect.midY-bounds.midY)
-        let value = MaterialSurfaceState.Value(size:rect.size,offset:offset,radius:radius,glass:usesLiquidGlass,
+        let value = MaterialSurfaceState.Value(size:bounds.size,corners:corners,glass:usesLiquidGlass,
             calibrated:calibratedGlass,tint:tint,samplingOutset:backdropSamplingOutset)
         ink.isHidden = value.tint.alphaComponent == 0
         guard state.value != value else { return }

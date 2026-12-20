@@ -43,8 +43,8 @@ enum ShelfReveal {
     private let clipView = ShelfRevealClipView()
     // The foreground scales uniformly. Native glass is a sibling with independent axes.
     private let motionView = ShelfRevealClipView()
-    let outlineMask = CAShapeLayer()
-    private var glassPulse: ShelfDisplayPulse?
+    private let outlineMask = CAShapeLayer()
+    private var cornerPulse: ShelfDisplayPulse?
     private var rasterizedSurface: (layer: CALayer, enabled: Bool, scale: CGFloat)?
     private var savedFocusFilters: [Any]?
     private var savedFocusUsesCI = false
@@ -54,17 +54,21 @@ enum ShelfReveal {
     private lazy var flatPlate = MaterialSurface(frame:canvas.bounds)
     private var revealPlate: MaterialSurface?
     var keepsFlatSurface: Bool { revealPlate != nil }
-    private func stopGlassMotion() {
-        guard let glassPulse else { return }
-        glassPulse.invalidate(); self.glassPulse = nil
-        flatPlate.setRevealFrame(nil,radius:canvas.usesLiquidGlass ? 18 : 0)
+    private func stopCornerUpdates() {
+        cornerPulse?.invalidate(); cornerPulse = nil
+    }
+    private func restorePlateContour() {
+        // An appearance change can leave the retained plate outside the
+        // foreground mask until the next animation.
+        flatPlate.setShape(radius:canvas.usesLiquidGlass || flatPlate.superview === self ? 18 : 0)
+        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
     }
     // Keep the very same live blur and shadow through the final frame.
     // Only release artwork rasterization so native controls can resume drawing.
     @discardableResult func settleFlatReveal() -> Bool {
         guard keepsFlatSurface, let motion = motionView.layer else { return false }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        stopGlassMotion()
+        stopCornerUpdates()
         for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
@@ -77,9 +81,7 @@ enum ShelfReveal {
             saved.layer.rasterizationScale = saved.scale
             rasterizedSurface = nil
         }
-        // Glass has the same unclipped native glow during motion and at rest.
-        // Normal keeps its contour mask.
-        clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
+        restorePlateContour()
         CATransaction.commit()
         return true
     }
@@ -91,10 +93,7 @@ enum ShelfReveal {
         savedBackground = canvas.layer?.backgroundColor
         plate.appearance = canvas.usesLiquidGlass ? canvas.appearance : canvas.effectiveAppearance
         plate.renderingMode = canvas.material.renderingMode
-        if glassPulse == nil {
-            plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
-            clipView.layer?.mask = canvas.usesLiquidGlass ? nil : outlineMask
-        }
+        if !isRevealing { restorePlateContour() }
         plate.setBackdropVisible(!canvas.material.isHidden)
         plate.tintColor = canvas.material.isHidden
             ? (savedBackground.flatMap { NSColor(cgColor:$0) } ?? .windowBackgroundColor)
@@ -266,13 +265,15 @@ enum ShelfReveal {
             saved.layer.rasterizationScale = saved.scale
             rasterizedSurface = nil
         }
-        stopGlassMotion()
+        stopCornerUpdates()
+        if keepingFlatBackdrop { restorePlateContour() }
         outlineMask.removeAllAnimations(); clipView.layer?.mask = nil
         motionView.layer?.removeAnimation(forKey:"shelf-reveal")
         if !keepingFlatBackdrop {
             motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
             motionView.layer?.transform = CATransform3DIdentity; motionView.layer?.opacity = 1
         }
+        revealPlate?.layer?.removeAnimation(forKey:"shelf-reveal")
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         softShadow.removeAnimation(forKey:"shelf-reveal")
         restoreFocusFilter()
@@ -283,7 +284,6 @@ enum ShelfReveal {
             canvas.layer?.borderWidth = savedBorder
             canvas.layer?.backgroundColor = savedBackground
             canvas.material.layer?.opacity = savedMaterialOpacity
-            revealPlate?.layer?.removeAnimation(forKey:"shelf-reveal")
             revealPlate?.removeFromSuperview(); revealPlate = nil
         }
         CATransaction.commit()
@@ -328,8 +328,7 @@ enum ShelfReveal {
         let glass = canvas.usesLiquidGlass
         // A reversal starts directly at the sampled pose, without first
         // sending the retained plate through the fully open shape.
-        if glass { glassPulse?.invalidate(); glassPulse = nil }
-        else { stopGlassMotion() }
+        stopCornerUpdates()
         let canonical = NSRect(origin:.zero,size:logicalSize)
         clipView.frame = canonical
         motionPlane.bounds = canonical
@@ -352,17 +351,15 @@ enum ShelfReveal {
             } else {
                 plate.tintColor = canvas.material.tintColor
             }
-            // Normal relies on the moving mask. Glass needs its own native
-            // curved edge so the settled corner includes the system highlight.
-            plate.setShape(radius:canvas.usesLiquidGlass ? 18 : 0)
             plate.layer?.shouldRasterize = false
             revealPlate = plate
         }
-        let parent = glass ? clipView : motionView
+        let parent = glass ? self : motionView
         if flatPlate.superview !== parent {
             flatPlate.removeFromSuperview()
-            parent.addSubview(flatPlate,positioned:.below,relativeTo:glass ? motionView : canvas)
+            parent.addSubview(flatPlate,positioned:.below,relativeTo:glass ? clipView : canvas)
         }
+        if !glass { flatPlate.setShape(radius:0) }
         flatPlate.frame = glass ? final : canonical
         flatPlate.layer?.zPosition = glass ? 0 : -1
         content.borderWidth = 0; content.backgroundColor = NSColor.clear.cgColor
@@ -418,7 +415,7 @@ enum ShelfReveal {
                               height:seed.height+(final.height-seed.height)*p)
             return (size,launcher.expanded(toRadius:18,progress:ShelfFolderMorph.fade(p,from:0,to:0.60)))
         }
-        // Undo the artwork scale for the shadow and Normal mask. Native glass
+        // Undo the artwork scale for the shadow and foreground mask. Native glass
         // draws its own unmasked edge at the same size in screen points.
         let paths = poses.indices.map { i -> CGPath in
             let (size,shape) = contour(poses[i].size)
@@ -430,31 +427,41 @@ enum ShelfReveal {
         }
         softShadow.shadowPath = paths[last]
         shadowTracks.append(track("shadowPath") { paths[$0] })
-        clipView.layer?.mask = glass ? nil : outlineMask
+        // Only the foreground crosses this mask in Glass mode. Keep the
+        // native highlight outside the clipped subtree throughout playback.
+        clipView.layer?.mask = outlineMask
         outlineMask.bounds = canonical
         outlineMask.contentsScale = window?.backingScaleFactor ?? 2
         outlineMask.path = paths[last]
-        let maskMotion = moving(outlineMask)
-        if glass {
-            let plate = flatPlate
-            func display(_ pose: ShelfSpring.Pose) {
-                let (size,shape) = contour(pose.size)
-                let rect = CGRect(x:(seed.midX-final.midX)*(1-pose.position)+(final.width-size.width)/2,
-                                  y:(seed.midY-final.midY)*(1-pose.position)+(final.height-size.height)/2,
-                                  width:size.width,height:size.height)
-                plate.setRevealFrame(rect,radius:shape.effectiveRadius)
-            }
-            display(poses[0])
-            glassPulse = ShelfDisplayPulse(window:window!,owner:self) { link in
-                display(motion.sample(at:link.targetTimestamp))
-            }
-        } else {
-            play(outlineMask,maskMotion+[track("path") { paths[$0] }])
-        }
+        play(outlineMask,moving(outlineMask)+[track("path") { paths[$0] }])
         play(softShadow,shadowTracks)
         play(motionPlane,moving(motionPlane))
-        let plate = revealPlate!.layer!
-        play(plate,[fade(plate)])
+        let plate = flatPlate.layer!
+        var plateTracks = [fade(plate)]
+        if glass {
+            // Keep AppKit's frame and anchor untouched. Both axes and the
+            // center travel with the foreground even if the main thread stalls.
+            let anchor = plate.anchorPoint
+            plateTracks.append(track("transform") { i in
+                let pose = poses[i]
+                let (size,_) = contour(pose.size)
+                var transform = CATransform3DMakeScale(size.width/final.width,size.height/final.height,1)
+                transform.m41 = (seed.midX-final.midX)*(1-pose.position)+(final.width-size.width)*(0.5-anchor.x)
+                transform.m42 = (seed.midY-final.midY)*(1-pose.position)+(final.height-size.height)*(0.5-anchor.y)
+                return NSValue(caTransform3D:transform)
+            })
+            let surface = flatPlate
+            func correctCorners(_ pose: ShelfSpring.Pose) {
+                let (size,shape) = contour(pose.size)
+                surface.setRevealCorners(CGSize(width:shape.effectiveRadius*final.width/size.width,
+                                                height:shape.effectiveRadius*final.height/size.height))
+            }
+            correctCorners(poses[0])
+            cornerPulse = ShelfDisplayPulse(window:window!,owner:self) { link in
+                correctCorners(motion.sample(at:link.targetTimestamp))
+            }
+        }
+        play(plate,plateTracks)
         let visibility = poses.map { softFocus ? ShelfFolderMorph.fade($0.size,from:0.50,to:0.88) : $0.size }
         content.opacity = Float(visibility[last])
         let artwork = track("opacity") { visibility[$0] }
