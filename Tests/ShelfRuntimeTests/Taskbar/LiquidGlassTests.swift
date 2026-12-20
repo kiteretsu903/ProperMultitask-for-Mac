@@ -68,17 +68,18 @@ import TaskbarCore
         let fixed = canvas.scroll.frame
         if !ShelfInteractionMotion.reduced {
             let layers = try XCTUnwrap(morph.overlay.layer?.sublayers)
-            XCTAssertEqual(layers.count,1,"Overflow previews must move as one grid")
-            let previews = try XCTUnwrap(layers.first?.sublayers)
-            XCTAssertEqual(previews.count,folder.previewIDs.count)
+            XCTAssertEqual(layers.count,folder.directPreviewCount+1)
+            let previews = try XCTUnwrap(layers.last?.sublayers)
+            XCTAssertEqual(previews.count,folder.previewIDs.count-folder.directPreviewCount)
             XCTAssertTrue(previews.allSatisfy { $0.animationKeys() == nil })
             XCTAssertTrue(canvas.content.preparedTiles.isEmpty)
             try await Task.sleep(for:.milliseconds(115))
             let decoded = try XCTUnwrap(NSImage(named:NSImage.applicationIconName)?.cgImage(forProposedRect:nil,context:nil,hints:nil))
             canvas.applyArtwork([0:[decoded],8:[decoded]])
             XCTAssertTrue(tile.content?.artwork[8] === decoded)
-            XCTAssertTrue(previews[8].contents as AnyObject === decoded)
-            XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
+            XCTAssertTrue(previews.first?.contents as AnyObject === decoded)
+            XCTAssertTrue(layers.first?.contents as AnyObject === decoded)
+            XCTAssertTrue(try XCTUnwrap(canvas.content.tile(at:0)).inFolderFlight)
         }
         canvas.escape = { [unowned canvas] in canvas.animateFolderClose(badgeText:nil,completion:root) }
         let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:0,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"",isARepeat:false,keyCode:53))
@@ -144,7 +145,8 @@ import TaskbarCore
             XCTAssertFalse(canvas.bodyInputBlocked)
             XCTAssertNil(canvas.folderMorph?.overlay.superview)
             XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
-            canvas.setOffset(Double(canvas.pages-1))
+            // A partial swipe must keep clipped icons inside the scroll view.
+            canvas.setOffset(mode == .liquidGlass ? 0.4 : Double(canvas.pages-1))
             canvas.animateFolderClose(badgeText:nil,completion:root)
             if !ShelfInteractionMotion.reduced {
                 let group = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers?.first)
@@ -163,9 +165,9 @@ import TaskbarCore
         let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
         window.isReleasedWhenClosed = false; window.contentView = canvas
         defer { window.contentView = nil; window.close() }
-        let apps = (0..<11).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
-        let folder = ShelfTileContent(id:"folder:dev",name:"Developer Tools",detail:"",folder:true,available:true,
-            artwork:apps.flatMap(\.artwork),size:.eighteen,previewIDs:apps.map(\.id),category:true)
+        let apps = (0..<48).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
+        let folder = ShelfTileContent(id:"folder:dev",name:"Productivity",detail:"",folder:true,available:true,
+            artwork:apps.prefix(21).flatMap(\.artwork),size:.eighteen,previewIDs:apps.prefix(21).map(\.id),category:true)
         canvas.style(.init(renderingMode:.liquidGlass))
         canvas.configureBrowse(mode:.categories,size:.eighteen,alphabet:false)
         canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
@@ -178,9 +180,20 @@ import TaskbarCore
         XCTAssertEqual(canvas.pageLayout.geometry.columns,folder.size.previewColumns)
         guard !ShelfInteractionMotion.reduced else { return }
         let icons = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers)
-        XCTAssertEqual(icons.count,apps.count)
+        XCTAssertEqual(icons.count,folder.directPreviewCount+1)
+        func opacity(_ layer:CALayer?) throws -> [NSNumber] {
+            let track = try XCTUnwrap(layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
+            return try XCTUnwrap(track.values as? [NSNumber])
+        }
+        let handoff = zip(try opacity(icons.last),try opacity(canvas.scroll.layer))
+        XCTAssertTrue(handoff.allSatisfy { $0.doubleValue > 0 || $1.doubleValue > 0 })
         try await Task.sleep(for:.milliseconds(180))
-        for (i,icon) in icons.enumerated() {
+        let page = canvas.pageLayout.geometry.indices(on:0)
+        for i in page.dropFirst(folder.directPreviewCount) {
+            XCTAssertFalse(try XCTUnwrap(canvas.content.tile(at:i)).inFolderFlight)
+        }
+        for (i,icon) in icons.dropLast().enumerated() {
+            XCTAssertNil(icon.animation(forKey:"shelf-folder-opacity"))
             let track = try XCTUnwrap(icon.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
             let points = try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
             let member = try XCTUnwrap(canvas.content.tile(at:i))
@@ -188,6 +201,20 @@ import TaskbarCore
             XCTAssertTrue(canvas.convert(tile.previewFrame(i),from:tile).contains(try XCTUnwrap(points.first)))
             XCTAssertTrue(canvas.convert(member.artworkFrame,from:member).contains(try XCTUnwrap(points.last)))
         }
+    }
+
+    func testNarrowFolderContainsAllPageButtons() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        canvas.configuration.columns = 12
+        let apps = (0..<120).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true) }
+        let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.four)
+        canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
+        _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+        canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
+        XCTAssertEqual(canvas.pageLayout.geometry.columns,folder.size.previewColumns)
+        XCTAssertFalse(canvas.pageIndicators.frame.isEmpty)
+        XCTAssertTrue(canvas.folderFrame.contains(canvas.pageIndicators.frame))
     }
 
     func testFolderDragOmitsOpticsImmediatelyAndRestoresWithoutFade() async throws {

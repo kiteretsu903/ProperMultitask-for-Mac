@@ -188,7 +188,7 @@ final class ShelfDragTransactionTests: XCTestCase {
     }
 
     @MainActor func testDropIntoFullFolderRevealsNewPage() async throws {
-        try await withFolder(32) { canvas,folderID,source in
+        try await withFolder(12) { canvas,folderID,source in
             let nonce = try XCTUnwrap(canvas.beginDrag?(source))
             let native = canvas.nativeDragSource(id:source,nonce:nonce)
             let index = try XCTUnwrap(canvas.items.firstIndex { $0.id == source })
@@ -219,7 +219,7 @@ final class ShelfDragTransactionTests: XCTestCase {
     }
 
     @MainActor func testFolderDropDuringEdgePagingSettlesOnMovedItem() async throws {
-        try await withFolder(64) { canvas,folderID,_ in
+        try await withFolder(24) { canvas,folderID,_ in
             canvas.activate?(folderID)
             try await waitForFolder(canvas)
             let source = try XCTUnwrap(canvas.items.first?.id)

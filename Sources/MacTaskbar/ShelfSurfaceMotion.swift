@@ -144,13 +144,9 @@ import SwiftUI
     let overlay = ShelfDragOverlay()
     let sourceBadgeLayer = CALayer()
     var closingBadge: String?
-    func previewColumns(for count:Int) -> Int? {
-        let item = sourceTile.content!
-        // An open folder can gain or lose members while its root tile is retained.
-        let reservesEntrance = item.size != .small && !item.category
-        guard count > 0, count <= item.size.previewCapacity-(reservesEntrance ? 1 : 0) else { return nil }
-        let columns = ShelfTileGeometry.previewColumns(size:item.size,count:count)
-        return min(columns,max(3,count))
+    private var entranceTarget: CGRect?
+    func previewColumns(for count:Int) -> Int {
+        ShelfTileGeometry.previewColumns(size:sourceTile.content!.size,count:count)
     }
 
     init(tile:ShelfTile,anchor:NSRect? = nil,canvas:ShelfCanvas) {
@@ -194,20 +190,31 @@ import SwiftUI
         func pixel(_ value:CGFloat) -> CGFloat { (value*scale).rounded()/scale }
         let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let offset = CGPoint(x:anchor.minX-art.minX,y:anchor.minY-art.minY)
-        let matched = previewColumns(for:canvas.items.count) == layout.columns &&
-            indices.count == item.previewIDs.count &&
-            zip(indices,item.previewIDs).allSatisfy { canvas.items[$0].id == $1 }
-        previewGrid.frame = anchor
+        let direct = item.size == .small ? item.previewIDs.count : item.directPreviewCount
+        let shared = min(direct,indices.count,item.previewIDs.count)
+        // A fractional page still needs the scroll view's clipping.
+        let matched = shared > 0 && canvas.offset == 0 &&
+            ShelfTileGeometry.previewColumns(size:item.size,count:item.previewIDs.count) == layout.columns &&
+            zip(indices.prefix(shared),item.previewIDs).allSatisfy { canvas.items[$0].id == $1 }
+        func destination(_ index:Int) -> CGRect {
+            let cell = layout.frame(at:index)!
+            let art = ShelfTileGeometry(content:canvas.items[index],bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
+            let rect = canvas.convert(art.offsetBy(dx:cell.minX,dy:cell.minY),from:canvas.content)
+            // SwiftUI rounds the origin and proposed size separately.
+            return CGRect(x:pixel(rect.minX),y:pixel(rect.minY),width:pixel(art.width),height:pixel(art.height))
+        }
+        // The miniature cluster belongs to one slot. Keep it there as it
+        // fades, even when the expanded grid has an extra row.
+        let cluster = matched && item.size != .small && indices.indices.contains(direct) && artwork.count > direct
+        let groupFrame = cluster ? sourceTile.previewFrame(direct).offsetBy(dx:offset.x,dy:offset.y) : anchor
+        entranceTarget = cluster ? destination(indices[direct]) : nil
+        previewGrid.frame = groupFrame
         for (slot,preview) in artwork.enumerated() {
             let from = canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
-            if matched && !preview.entrance {
+            if matched && slot < shared && !preview.entrance {
                 let index = indices[slot]
-                let cell = layout.frame(at:index)!
                 let target = canvas.items[index]
-                let art = ShelfTileGeometry(content:target,bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
-                let rect = canvas.convert(art.offsetBy(dx:cell.minX,dy:cell.minY),from:canvas.content)
-                // SwiftUI rounds the origin and proposed size separately.
-                let to = CGRect(x:pixel(rect.minX),y:pixel(rect.minY),width:pixel(art.width),height:pixel(art.height))
+                let to = destination(index)
                 let icon = imageLayer(target.artwork.first ?? preview.image,in:overlay.layer!,frame:to)
                 icons[preview.id] = icon
                 flights.append(Flight(id:preview.id,index:index,from:from,to:to,icon:icon))
@@ -220,7 +227,7 @@ import SwiftUI
                     renderer.scale = scale
                     image = renderer.cgImage
                 }
-                let frame = from.offsetBy(dx:-anchor.minX,dy:-anchor.minY)
+                let frame = from.offsetBy(dx:-groupFrame.minX,dy:-groupFrame.minY)
                 icons[preview.id] = imageLayer(image,in:previewGrid,frame:frame)
             }
         }
@@ -290,6 +297,10 @@ import SwiftUI
         let frame = canvas.folderFrame
         let center = CGPoint(x:frame.midX,y:frame.midY)
         let travel = CGSize(width:anchor.midX-center.x,height:anchor.midY-center.y)
+        let hasSharedIcons = !flights.isEmpty
+        func pageOpacity(_ pose:ShelfFolderMotion.Pose) -> Double {
+            hasSharedIcons ? Self.fade(pose.position,from:0.68,to:0.91) : Self.fade(pose.image,from:0.22,to:1)
+        }
         if previewGrid.superlayer != nil {
             // A miniature should never grow past a full-size app while
             // dissolving over a differently packed page.
@@ -297,12 +308,17 @@ import SwiftUI
             let cell = CGSize(width:grid.gridWidth/CGFloat(grid.columns),height:grid.gridHeight/CGFloat(grid.rows))
             let iconSide = ShelfTileGeometry.gridArtworkFrame(cell,category:false).width
             let previewSide = sourceTile.previewFrame(0).width*(1+2*ShelfIconGeometry.outsetFraction)
-            let fit = min(frame.width/anchor.width,frame.height/anchor.height,iconSide/previewSide)
+            let source = previewGrid.frame
+            let target = entranceTarget ?? frame
+            let fit = min(target.width/source.width,target.height/source.height,iconSide/previewSide)
             motion.animate(previewGrid,"position") {
-                NSValue(point:CGPoint(x:anchor.midX-travel.width*$0.position,y:anchor.midY-travel.height*$0.position))
+                NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,y:source.midY+(target.midY-source.midY)*$0.position))
             }
             motion.scale(previewGrid) { 1+(fit-1)*$0.size }
-            motion.animate(previewGrid,"opacity") { 1-Self.fade($0.image,from:0,to:0.72) }
+            let replacesCluster = entranceTarget != nil
+            motion.animate(previewGrid,"opacity") {
+                replacesCluster ? 1-pageOpacity($0) : 1-Self.fade($0.image,from:0,to:0.72)
+            }
         }
         if sourceBadgeLayer.superlayer != nil {
             let layer = sourceBadgeLayer
@@ -325,10 +341,7 @@ import SwiftUI
                 }
             } else {
                 motion.transform(view,canvas:canvas,origin:center,travel:travel) { fit+(1-fit)*$0.size }
-                let labelsOnly = !flights.isEmpty
-                motion.animate(layer,"opacity") {
-                    labelsOnly ? Self.fade($0.position,from:0.68,to:0.91) : Self.fade($0.image,from:0.22,to:1)
-                }
+                motion.animate(layer,"opacity",pageOpacity)
             }
         }
     }

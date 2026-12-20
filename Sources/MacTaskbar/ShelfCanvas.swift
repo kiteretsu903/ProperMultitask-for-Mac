@@ -1489,21 +1489,16 @@ final class ShelfTile: NSView {
         letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:listFrame.minY+(listFrame.height-indexHeight)/2,width:26,height:indexHeight)
         let homeCellWidth = max(1,rootContentFrame.width-48)/CGFloat(rootGridColumns)
         let homeCellHeight = rootContentFrame.height/CGFloat(rootGridRows)
-        let homeIconSide = ShelfTileGeometry.gridArtworkFrame(NSSize(width:homeCellWidth,height:homeCellHeight),category:false).width
         let incomingDragSlot = folderPresented && draggingProjection &&
             dragLiftID.map({ id in !items.contains(where: { $0.id == id }) }) == true ? 1 : 0
         let folderItemCount = items.count + incomingDragSlot
         let maxFolderWidth = max(120,bounds.width-80)
         let maxGridWidth = max(72,maxFolderWidth-32)
-        let minCellWidth = max(72,homeIconSide+12)
-        let maxFolderColumns = max(1,min(rootGridColumns,Int(maxGridWidth/minCellWidth)))
-        let folderCellWidth = min(homeCellWidth,maxGridWidth/CGFloat(maxFolderColumns))
         layoutRetainedRoot()
-        // Keep complete previews in their original rows. Larger folders use
-        // the available width and dissolve between the two grid layouts.
-        let preferred = folderMorph?.previewColumns(for:folderItemCount) ?? max(3,folderItemCount)
-        let folderColumns = min(maxFolderColumns,preferred)
-        let folderWidth = CGFloat(folderColumns)*folderCellWidth+32
+        // Preserve the preview pitch in slots even for a nine-column category
+        // on an eight-column Home. Shrink cells before introducing another wrap.
+        let folderColumns = folderMorph?.previewColumns(for:folderItemCount) ?? min(rootGridColumns,max(3,folderItemCount))
+        let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*homeCellWidth)+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
         let headingSpace = ShelfFolderHeading.reservedHeight
         let folderRows = min(4,naturalRows,max(1,Int((bounds.height-headingSpace-96)/homeCellHeight)))
@@ -2027,7 +2022,8 @@ final class ShelfTile: NSView {
     }
     func indicatorLayout(for pageCount: Int, target: Int) -> NSRect {
         let shown = min(15,max(1,pageCount))
-        let width: CGFloat = min(18,max(12,(bounds.width-128)/CGFloat(shown)))
+        let available = folderPresented ? folderFrame.width-32 : max(12*CGFloat(shown),bounds.width-128)
+        let width = min(18,available/CGFloat(shown))
         return NSRect(x:(bounds.width-CGFloat(shown)*width)/2,
                       y:folderPresented ? folderFrame.maxY-32 : bounds.height-38,
                       width:CGFloat(shown)*width,height:24)
