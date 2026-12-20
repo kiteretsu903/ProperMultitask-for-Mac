@@ -728,8 +728,8 @@ import TaskbarCore
 
         XCTAssertTrue(canvas.calibratedGlassControls)
         XCTAssertFalse(canvas.material.calibratedGlass)
-        XCTAssertTrue(canvas.search.calibratedGlass)
-        XCTAssertTrue(canvas.modePicker.calibratedGlass)
+        XCTAssertEqual(canvas.search.controlStyle,.calibratedGlass)
+        XCTAssertEqual(canvas.modePicker.controlStyle,.calibratedGlass)
 
         let appTile = ShelfTileContent(id:"app:0",name:"Alpha",detail:"",folder:false,available:true)
         canvas.removalKind = { _ in .ordinary }
@@ -745,16 +745,16 @@ import TaskbarCore
         canvas.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
         XCTAssertFalse(canvas.calibratedGlassControls)
-        XCTAssertFalse(canvas.search.calibratedGlass)
-        XCTAssertFalse(canvas.modePicker.calibratedGlass)
-        XCTAssertFalse(canvas.settingsButton.calibratedGlass)
+        XCTAssertEqual(canvas.search.controlStyle,.glass)
+        XCTAssertEqual(canvas.modePicker.controlStyle,.glass)
+        XCTAssertEqual(canvas.settingsButton.controlStyle,.glass)
         XCTAssertFalse(canvas.letterIndex.markerSurface.calibratedGlass)
         XCTAssertFalse(tile.removeButton.calibratedGlass)
 
         // Switching back to Genie Fast restores calibrated controls cleanly.
         portal.configure(.init(),alignment:.center,animation:.genieFast,style:.init(renderingMode:.liquidGlass))
         XCTAssertTrue(canvas.calibratedGlassControls)
-        XCTAssertTrue(canvas.search.calibratedGlass)
+        XCTAssertEqual(canvas.search.controlStyle,.calibratedGlass)
         XCTAssertTrue(tile.removeButton.calibratedGlass)
 
         // Pointer feedback and I-beam cursor remain suppressed throughout active Genie playback.

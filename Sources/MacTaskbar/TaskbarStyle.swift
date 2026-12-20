@@ -64,7 +64,7 @@ struct TaskbarStyle: Equatable {
     }
     var tintColor: NSColor { (dark ? NSColor.black : .white).withAlphaComponent(tintOpacity) }
     var selectionColor: NSColor { SelectionTint.color(hex:selectionCustomColor) ?? .controlAccentColor }
-    func controlTint(selected: Bool) -> NSColor {
+    func glassTint(selected: Bool) -> NSColor {
         guard selected else { return tintColor }
         // Keep a faint SDR tone visible when an inactive native glass loses tint.
         let accent = selectionColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0.478, blue: 1, alpha: 1)
@@ -76,8 +76,12 @@ struct TaskbarStyle: Equatable {
     }
     var shadowOpacity: Float { dark ? 0.14 : 0.07 }
     func interactionFill(pressed: Bool, hovered: Bool) -> NSColor {
-        let opacity: CGFloat = pressed ? (dark ? 0.11 : 0.09) :
-            hovered ? (dark ? 0.045 : 0.035) : 0
+        let opacity: CGFloat
+        if usesLiquidGlass {
+            opacity = pressed ? (dark ? 0.11 : 0.09) : hovered ? (dark ? 0.045 : 0.035) : 0
+        } else {
+            opacity = pressed ? (dark ? 0.15 : 0.11) : hovered ? (dark ? 0.08 : 0.06) : 0
+        }
         return (dark ? NSColor.white : .black).withAlphaComponent(opacity)
     }
 }

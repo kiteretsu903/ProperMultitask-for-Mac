@@ -8,8 +8,7 @@ enum ShelfHeaderActionContent: Equatable { case symbol(String), text(String) }
         var label: String
         var help: String
         var enabled = true
-        var glass = false
-        var calibrated = false
+        var style = ShelfControlStyle.normal
         var size = CGSize.zero
         var menuRevision: UInt64 = 0
         var badgeCount: Int = 0
@@ -58,7 +57,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         let dark = colorScheme == .dark
         let inset = ShelfControlPlate.shadowInset
         Group {
-            if value.glass, value.size.width > 0, value.size.height > 0 {
+            if value.style.usesGlass, value.size.width > 0, value.size.height > 0 {
                 ShelfExteriorShadow(
                     shape:Capsule(),
                     opacity:dark ? 0.25 : 0.14,
@@ -82,7 +81,7 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         let label = ShelfHeaderActionGlyph(content:value.content)
             .foregroundStyle(.primary)
             .frame(width:value.size.width,height:value.size.height)
-            .contentShape(Capsule())
+            .contentShape(value.style.hitShape(normalRadius:ShelfHeaderGeometry.controlRadius))
         let control = Group {
             if let menu = state.menu {
                 Menu {
@@ -92,21 +91,21 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
-                .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) })
+                .buttonStyle(ShelfHeaderActionStyle(glass:value.style.usesGlass) { state.pressedChanged?($0) })
             } else {
                 Button { state.activate?() } label: {
                     label
                 }
-                .buttonStyle(ShelfHeaderActionStyle(glass:value.glass) { state.pressedChanged?($0) })
+                .buttonStyle(ShelfHeaderActionStyle(glass:value.style.usesGlass) { state.pressedChanged?($0) })
             }
         }
         .disabled(!value.enabled)
         .focused($focused).focusEffectDisabled()
 
         Group {
-            if #available(macOS 26.0,*), value.glass, !value.calibrated {
+            if #available(macOS 26.0,*), value.style == .glass {
                 control.glassEffect(.regular.interactive(value.enabled),in:Capsule())
-            } else if value.glass {
+            } else if value.style == .calibratedGlass {
                 control.background {
                     ShelfGlassMotionSurface.button(
                         shape:Capsule(),
@@ -116,16 +115,22 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                         opaque:opaque
                     )
                 }
-            } else {
+            } else if value.style == .glassSnapshot {
                 control.background {
                     Capsule()
                         .fill(Color.white.opacity(dark ? 0.12 : 0.8))
                         .overlay(Capsule().stroke(Color.primary.opacity(0.10),lineWidth:0.5))
                 }
+            } else {
+                control
             }
         }
         .overlay {
-            if focused {
+            if focused && value.style == .normal {
+                RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                    .strokeBorder(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:2)
+                    .allowsHitTesting(false)
+            } else if focused {
                 Capsule().stroke(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:1)
                     .padding(3).allowsHitTesting(false)
             }
@@ -168,9 +173,11 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private(set) var isHovered = false
     private var isPressed = false
     private(set) var motionSuppressed = false
-    private(set) var calibratedGlass = false
-    private(set) var renderingMode: SurfaceRenderingMode = .normal
-    var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
+    var controlStyle = ShelfControlStyle.normal {
+        didSet {
+            if oldValue != controlStyle { updateGeometry() }
+        }
+    }
     var action: (() -> Void)?
     var popupMenu: AppMenu? { state.menu }
     var enabled: Bool {
@@ -220,11 +227,6 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
         state.update(value)
     }
     func activate() { guard enabled else { return }; action?() }
-    func style(_ mode:SurfaceRenderingMode, calibratedGlass: Bool = false) {
-        renderingMode = mode
-        self.calibratedGlass = calibratedGlass
-        updateGeometry()
-    }
     override func layout() { super.layout(); updateGeometry() }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -267,28 +269,27 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
     private func updateInteractionState(animated: Bool) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let active = !motionSuppressed && !isHidden && window != nil
-        let calibratedPress = usesLiquidGlass && calibratedGlass && isPressed && enabled && active
+        let showPress = (controlStyle == .normal || controlStyle == .calibratedGlass) && isPressed && enabled && active
         let showHover = isHovered && enabled && !isPressed && active
         let color = (dark ? NSColor.white : NSColor.black)
-            .withAlphaComponent(calibratedPress ? (dark ? 0.18 : 0.11) : (dark ? 0.11 : 0.065)).cgColor
+            .withAlphaComponent(showPress ? (dark ? 0.18 : 0.11) : (dark ? 0.11 : 0.065)).cgColor
         CATransaction.begin(); CATransaction.setDisableActions(true)
         hoverLayer.frame = bounds
-        hoverLayer.cornerRadius = bounds.height/2
+        hoverLayer.cornerRadius = controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
         hoverLayer.backgroundColor = color
         CATransaction.commit()
-        ShelfHeaderHover.setOpacity((calibratedPress || showHover) ? 1 : 0,on:hoverLayer,animated:animated)
-        if let layer { ShelfHeaderHover.setPressScale(calibratedPress ? 0.97 : 1,on:layer,animated:animated) }
+        ShelfHeaderHover.setOpacity((showPress || showHover) ? 1 : 0,on:hoverLayer,animated:animated)
+        if let layer { ShelfHeaderHover.setPressScale(controlStyle == .calibratedGlass && showPress ? 0.97 : 1,on:layer,animated:animated) }
     }
     private func updateGeometry() {
-        shadowHost.isHidden = !usesLiquidGlass
+        shadowHost.isHidden = !controlStyle.usesGlass
         let inset = ShelfControlPlate.shadowInset
         let shadowFrame = bounds.insetBy(dx:-inset,dy:-inset)
         if shadowHost.frame != shadowFrame { shadowHost.frame = shadowFrame }
         if foreground.frame != bounds { foreground.frame = bounds }
         var value = state.presentation
         value.size = bounds.size
-        value.glass = usesLiquidGlass
-        value.calibrated = calibratedGlass
+        value.style = controlStyle
         state.update(value)
         updateInteractionState(animated:false)
     }

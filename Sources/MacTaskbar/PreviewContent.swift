@@ -271,22 +271,25 @@ struct PreviewCardGeometry {
     let radius: CGFloat
     var interactive = false
     var brightenedLightSurface = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
         Group {
             if style.usesLiquidGlass, #available(macOS 26,*) {
                 Color.clear.glassEffect(interactive ? .regular.interactive() : .regular,in:shape)
-            } else if reduceTransparency { shape.fill(style.dark ? Color.black : .white) }
-            else if !style.dark && brightenedLightSurface {
-                shape.fill(.regularMaterial)
-                    .overlay(shape.fill(Color.white.opacity(NormalLightSurface.baseWhiteOpacity)).allowedDynamicRange(.standard))
-            } else { shape.fill(.ultraThinMaterial) }
+            } else if interactive {
+                shape.fill(Color(nsColor:.controlBackgroundColor))
+            } else {
+                NormalPanelFill(shape:shape,brightenLight:brightenedLightSurface)
+            }
         }
         .overlay(shape.fill(Color(nsColor:style.tintColor)).allowedDynamicRange(.standard))
         .overlay {
-            if !style.usesLiquidGlass { shape.strokeBorder(Color.primary.opacity(style.dark ? 0.10 : 0.14),lineWidth:0.5) }
-        }.environment(\.controlActiveState,.active)
+            if !style.usesLiquidGlass {
+                let increased = contrast == .increased
+                shape.strokeBorder(increased ? Color.primary.opacity(0.55) : Color(nsColor:.separatorColor),lineWidth:increased ? 1 : 0.5)
+            }
+        }.environment(\.appearsActive,true)
     }
 }
 
@@ -488,7 +491,10 @@ private struct TrafficLightGlyph: View {
                 .lineLimit(1).truncationMode(.middle).padding(.horizontal,12)
                 .frame(width:geometry.title.width,height:geometry.title.height)
                 .allowedDynamicRange(.standard)
-                .background(PreviewPlate(style:card.style,radius:16)).help(card.displayName)
+                .background {
+                    if card.style.usesLiquidGlass { PreviewPlate(style:card.style,radius:16) }
+                }
+                .contentShape(Rectangle()).help(card.displayName)
                 .position(position(geometry.title))
             HStack(spacing:0) {
                 ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }

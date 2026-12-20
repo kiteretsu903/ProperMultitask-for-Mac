@@ -195,6 +195,12 @@ struct StickyGridGeometry {
         CGPoint(x: CGFloat(index % columns) * stepWidth, y: CGFloat(index / columns) * stepHeight)
     }
 
+    func addButtonOrigin(noteCount: Int, newRow: Bool) -> CGPoint {
+        guard noteCount > 0 else { return .zero }
+        let last = slotOrigin(index: noteCount - 1)
+        return newRow ? CGPoint(x: 0, y: last.y + stepHeight) : CGPoint(x: last.x + stepWidth, y: last.y)
+    }
+
     static func visualSlot(for subviewIndex: Int, sourceIndex: Int, targetIndex: Int, isSettling: Bool = false) -> Int {
         if isSettling {
             return subviewIndex == targetIndex ? sourceIndex : subviewIndex
@@ -746,7 +752,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
     private var isExpanded = false
-    private var dark = false
+    private var style = TaskbarStyle()
+    private var reduceTransparency = false
+    private var increasedContrast = false
     private var currentExpandedWidth: CGFloat = 236
     private var currentQuery = ""
     private var currentMatchCount = 0
@@ -773,8 +781,6 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         setAccessibilityElement(false)
 
         pillLayer.cornerCurve = .continuous
-        pillLayer.cornerRadius = Self.cornerRadius
-        pillLayer.borderWidth = 0.5
         pillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
         pillLayer.position = CGPoint(x: 0, y: Self.collapsedSize / 2)
         pillLayer.bounds = CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
@@ -904,7 +910,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         query: String,
         focusToken: UUID,
         resetToken: UUID,
-        dark: Bool,
+        style: TaskbarStyle,
+        reduceTransparency: Bool,
+        increasedContrast: Bool,
         isFiltering: Bool,
         matchCount: Int,
         totalCount: Int
@@ -921,7 +929,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         currentIsFiltering = isFiltering
         currentMatchCount = matchCount
         currentTotalCount = totalCount
-        self.dark = dark
+        self.style = style
+        self.reduceTransparency = reduceTransparency
+        self.increasedContrast = increasedContrast
 
         if (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true && searchField.stringValue != query {
             searchField.stringValue = query
@@ -938,7 +948,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         }
 
         layoutExpandedContent()
-        applySurfaceColors()
+        defer { applySurfaceColors() }
 
         if !hasAppliedInitialState || resetChanged {
             hasAppliedInitialState = true
@@ -1011,26 +1021,41 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
 
     private func applySurfaceColors() {
         let hoveredRest = !isExpanded && isHovered
-        let fillAlpha: CGFloat = isExpanded
-            ? (dark ? 0.14 : 0.075)
-            : (hoveredRest ? (dark ? 0.17 : 0.10) : (dark ? 0.10 : 0.055))
-        let borderAlpha: CGFloat = isExpanded
-            ? (dark ? 0.18 : 0.12)
-            : (hoveredRest ? (dark ? 0.22 : 0.15) : (dark ? 0.14 : 0.09))
-        let baseColor = dark ? NSColor.white : NSColor.black
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pillLayer.backgroundColor = baseColor.withAlphaComponent(fillAlpha).cgColor
-        pillLayer.borderColor = baseColor.withAlphaComponent(borderAlpha).cgColor
+        if style.usesLiquidGlass {
+            let dark = style.dark
+            let fillAlpha: CGFloat = isExpanded
+                ? (dark ? 0.14 : 0.075)
+                : (hoveredRest ? (dark ? 0.17 : 0.10) : (dark ? 0.10 : 0.055))
+            let borderAlpha: CGFloat = isExpanded
+                ? (dark ? 0.18 : 0.12)
+                : (hoveredRest ? (dark ? 0.22 : 0.15) : (dark ? 0.14 : 0.09))
+            let baseColor = dark ? NSColor.white : NSColor.black
+            pillLayer.cornerRadius = Self.cornerRadius
+            pillLayer.borderWidth = 0.5
+            pillLayer.backgroundColor = baseColor.withAlphaComponent(fillAlpha).cgColor
+            pillLayer.borderColor = baseColor.withAlphaComponent(borderAlpha).cgColor
+            toggleButton.contentTintColor = isExpanded
+                ? .controlAccentColor
+                : NSColor.labelColor.withAlphaComponent(hoveredRest ? 0.88 : 0.68)
+            searchField.textColor = dark ? .white : .labelColor
+        } else {
+            let visible = isHovered || contentContainer.superview === self
+            let fill = reduceTransparency ? NSColor.textBackgroundColor : NSColor.labelColor.withAlphaComponent(0.075)
+            pillLayer.cornerRadius = 7
+            pillLayer.borderWidth = visible ? (increasedContrast ? 1 : reduceTransparency ? 0.5 : 0) : 0
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                pillLayer.backgroundColor = visible ? fill.cgColor : nil
+                pillLayer.borderColor = NSColor.labelColor.withAlphaComponent(increasedContrast ? 0.55 : 0.15).cgColor
+            }
+            toggleButton.contentTintColor = isExpanded ? .controlAccentColor : .labelColor
+            searchField.textColor = .labelColor
+        }
         CATransaction.commit()
 
-        toggleButton.contentTintColor = isExpanded
-            ? NSColor.controlAccentColor
-            : NSColor.labelColor.withAlphaComponent(hoveredRest ? 0.88 : 0.68)
         clearButton.contentTintColor = NSColor.secondaryLabelColor
         countLabel.textColor = NSColor.secondaryLabelColor
-        searchField.textColor = dark ? .white : .labelColor
     }
 
     private func applyImmediatePose(expanded: Bool) {
@@ -1119,6 +1144,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                 guard let self, !self.isExpanded else { return }
                 self.collapseWork = nil
                 self.contentContainer.removeFromSuperview()
+                self.applySurfaceColors()
                 self.window?.invalidateCursorRects(for: self)
             }
             collapseWork = work
@@ -1174,7 +1200,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     let query: String
     let focusToken: UUID
     let resetToken: UUID
-    let dark: Bool
+    let style: TaskbarStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let isFiltering: Bool
     let matchCount: Int
     let totalCount: Int
@@ -1206,7 +1234,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             query: query,
             focusToken: focusToken,
             resetToken: resetToken,
-            dark: dark,
+            style: style,
+            reduceTransparency: reduceTransparency,
+            increasedContrast: contrast == .increased,
             isFiltering: isFiltering,
             matchCount: matchCount,
             totalCount: totalCount
@@ -1225,6 +1255,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     @State private var expectedCommitOrder: [UUID]?
     @State private var lastOuterScrollMinY: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var increasedContrast: Bool { !model.style.usesLiquidGlass && contrast == .increased }
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
@@ -1313,7 +1345,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                             query: model.searchQuery,
                             focusToken: model.searchFocusToken,
                             resetToken: model.interactionResetToken,
-                            dark: model.style.dark,
+                            style: model.style,
                             isFiltering: model.isFiltering,
                             matchCount: visibleCards.count,
                             totalCount: model.orderedCards.count,
@@ -1354,9 +1386,11 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private func resizeGrabber(hitWidth: CGFloat) -> some View {
-        ZStack {
+        let active = resizeHovered || resizeStartMouseY != nil
+        let opacity = increasedContrast ? (active ? 0.78 : 0.52) : (active ? 0.34 : 0.16)
+        return ZStack {
             Capsule(style: .continuous)
-                .fill(Color.primary.opacity(resizeHovered || resizeStartMouseY != nil ? 0.34 : 0.16))
+                .fill(Color.primary.opacity(opacity))
                 .frame(width: 38, height: 4)
         }
         .frame(width: hitWidth, height: StickyStripLayout.topBarHeight)
@@ -1452,7 +1486,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     .background(shape.fill(Color.primary.opacity(emptyHovered ? (dark ? 0.10 : 0.07) : (dark ? 0.05 : 0.03))))
                     .overlay(
                         shape.strokeBorder(
-                            Color.primary.opacity(emptyHovered ? (dark ? 0.24 : 0.20) : (dark ? 0.14 : 0.12)),
+                            addButtonBorder(hovered: emptyHovered),
                             style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                         )
                     )
@@ -1560,6 +1594,12 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         }
     }
 
+    private func addButtonBorder(hovered: Bool) -> Color {
+        if increasedContrast { return .primary.opacity(hovered ? 0.78 : 0.52) }
+        let dark = model.style.dark
+        return .primary.opacity(hovered ? (dark ? 0.24 : 0.20) : (dark ? 0.14 : 0.12))
+    }
+
     private var addStickyButton: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let dark = model.style.dark
@@ -1575,7 +1615,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             .background(shape.fill(Color.primary.opacity(addHovered ? (dark ? 0.13 : 0.09) : (dark ? 0.07 : 0.04))))
             .overlay(
                 shape.strokeBorder(
-                    Color.primary.opacity(addHovered ? (dark ? 0.24 : 0.20) : (dark ? 0.14 : 0.12)),
+                    addButtonBorder(hovered: addHovered),
                     style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                 )
             )
@@ -1610,8 +1650,12 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule(style: .continuous))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
+        .background {
+            let shape = Capsule(style: .continuous)
+            if model.style.usesLiquidGlass { shape.fill(.regularMaterial) }
+            else { shape.fill(Color(nsColor: .controlBackgroundColor)) }
+        }
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(increasedContrast ? 0.55 : 0.14), lineWidth: increasedContrast ? 1 : 0.5))
         .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
     }
 
@@ -1749,7 +1793,6 @@ private struct StickyGridLayout: Layout {
     private func computePositions(count subviewCount: Int) -> [CGRect] {
         guard subviewCount > 0 else { return [] }
         let noteCount = hasTrailingAddButton ? max(0, subviewCount - 1) : subviewCount
-        let cols = grid.columns
         var rects: [CGRect] = []
         rects.reserveCapacity(subviewCount)
 
@@ -1769,18 +1812,8 @@ private struct StickyGridLayout: Layout {
         }
 
         if hasTrailingAddButton && subviewCount > noteCount {
-            let addRow: Int
-            let addCol: Int
-            if addButtonOnNewRow {
-                addRow = (noteCount + cols - 1) / cols
-                addCol = 0
-            } else {
-                addRow = max(0, (noteCount - 1) / cols)
-                addCol = noteCount % cols
-            }
-            let x = CGFloat(addCol) * grid.stepWidth
-            let y = CGFloat(addRow) * grid.stepHeight
-            rects.append(CGRect(x: x, y: y, width: StickyStripLayout.addButtonWidth, height: grid.cardHeight))
+            let origin = grid.addButtonOrigin(noteCount: noteCount, newRow: addButtonOnNewRow)
+            rects.append(CGRect(origin: origin, size: CGSize(width: StickyStripLayout.addButtonWidth, height: grid.cardHeight)))
         }
         return rects
     }

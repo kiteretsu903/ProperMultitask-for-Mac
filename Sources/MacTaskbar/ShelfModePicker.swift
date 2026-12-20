@@ -6,8 +6,7 @@ import SwiftUI
     struct Presentation: Equatable {
         var mode = ShelfBrowseMode.custom
         var size = CGSize.zero
-        var glass = false
-        var calibrated = false
+        var style = ShelfControlStyle.normal
     }
     @Published var presentation = Presentation()
     var choose: ((ShelfBrowseMode) -> Void)?
@@ -35,10 +34,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let buttons = HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
             ForEach(ShelfBrowseMode.allCases,id:\.self) { mode in
                 Button { state.choose?(mode) } label: {
-                    Text(mode.title).font(.system(size:value.glass ? 13 : 12,weight:.medium))
-                        .foregroundStyle(value.glass ? glassInk : (value.mode == mode ? Color.primary : Color.secondary))
+                    Text(mode.title).font(.system(size:value.style.usesGlass ? 13 : 12,weight:.medium))
+                        .foregroundStyle(value.style.usesGlass ? glassInk : (value.mode == mode ? Color.primary : Color.secondary))
                         .frame(width:segmentWidth,height:segmentHeight)
-                        .contentShape(Capsule())
+                        .contentShape(value.style.hitShape(normalRadius:ShelfHeaderGeometry.segmentRadius))
                 }
                 .buttonStyle(ShelfModeButtonStyle { state.pressedChanged?(mode,$0) })
                 .accessibilityIdentifier("shelf-mode-"+mode.rawValue)
@@ -50,9 +49,9 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         .frame(width:value.size.width,height:value.size.height)
 
         Group {
-            if #available(macOS 26.0,*), value.glass, !value.calibrated {
+            if #available(macOS 26.0,*), value.style == .glass {
                 buttons.glassEffect(.regular.interactive(),in:Capsule())
-            } else if value.glass {
+            } else if value.style == .calibratedGlass {
                 buttons.background {
                     ShelfGlassMotionSurface.button(
                         shape:Capsule(),
@@ -79,7 +78,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let dark = colorScheme == .dark
         let inset = ShelfControlPlate.shadowInset
         Group {
-            if value.glass {
+            if value.style.usesGlass {
                 ShelfExteriorShadow(
                     shape:Capsule(),
                     opacity:dark ? 0.25 : 0.14,
@@ -123,7 +122,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         glassSelectionLayer.cornerRadius = face.height/2
         glassSelectionLayer.backgroundColor = fill
     }
-    func updateHover(face: CGRect?, dark: Bool, pressed: Bool = false, animated: Bool) {
+    func updateHover(face: CGRect?, dark: Bool, pressed: Bool, normal: Bool, animated: Bool) {
         let alpha: CGFloat = pressed ? (dark ? 0.16 : 0.10) : (dark ? 0.08 : 0.05)
         let color = (dark ? NSColor.white : NSColor.black).withAlphaComponent(alpha).cgColor
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -133,8 +132,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 hoverFaceFrame = face
                 hoverLayer.bounds = CGRect(origin:.zero,size:face.size)
                 hoverLayer.position = CGPoint(x:face.midX,y:face.midY)
-                hoverLayer.cornerRadius = face.height/2
             }
+            hoverLayer.cornerRadius = normal ? ShelfHeaderGeometry.segmentRadius : face.height/2
         }
         CATransaction.commit()
         ShelfHeaderHover.setOpacity(face != nil ? 1 : 0,on:hoverLayer,animated:animated)
@@ -158,15 +157,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     private var pendingChangeGeneration = 0
     private var interactiveTransition = false
     var changed: ((ShelfBrowseMode) -> Void)?
-    var usesLiquidGlass: Bool { renderingMode.resolved == .liquidGlass }
-    var calibratedGlass = false {
+    private var usesLiquidGlass: Bool { controlStyle.usesGlass }
+    var controlStyle = ShelfControlStyle.normal {
         didSet {
-            if oldValue != calibratedGlass { update(animated:false) }
-        }
-    }
-    var renderingMode: SurfaceRenderingMode = .normal {
-        didSet {
-            guard oldValue != renderingMode else { return }
+            guard oldValue != controlStyle else { return }
             update(animated:false)
         }
     }
@@ -328,18 +322,11 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     private func refreshHover(animated: Bool) {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let active = !motionSuppressed && !interactiveTransition && !isHidden && window != nil
-        let calibratedPress = usesLiquidGlass && calibratedGlass && active ? pressedMode : nil
-        if let calibratedPress {
-            indicatorView.updateHover(face:frame(for:calibratedPress),dark:dark,pressed:true,animated:animated)
-        } else {
-            let face: CGRect? = if let hoveredMode, hoveredMode != mode, !isPressed, active {
-                frame(for:hoveredMode)
-            } else {
-                nil
-            }
-            indicatorView.updateHover(face:face,dark:dark,pressed:false,animated:animated)
-        }
-        if let layer { ShelfHeaderHover.setPressScale(calibratedPress != nil ? 0.975 : 1,on:layer,animated:animated) }
+        let press = active && (controlStyle == .normal || controlStyle == .calibratedGlass) ? pressedMode : nil
+        let hover = active && !isPressed && hoveredMode != mode ? hoveredMode : nil
+        indicatorView.updateHover(face:(press ?? hover).map { frame(for:$0) },dark:dark,
+                                  pressed:press != nil,normal:controlStyle == .normal,animated:animated)
+        if let layer { ShelfHeaderHover.setPressScale(controlStyle == .calibratedGlass && press != nil ? 0.975 : 1,on:layer,animated:animated) }
     }
     private func update(animated:Bool) {
         let glass = usesLiquidGlass
@@ -349,17 +336,15 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         if foreground.frame != bounds { foreground.frame = bounds }
         if indicatorView.frame != bounds { indicatorView.frame = bounds }
         var value = state.presentation
-        value.mode = mode; value.size = bounds.size; value.glass = glass; value.calibrated = calibratedGlass
+        value.mode = mode; value.size = bounds.size; value.style = controlStyle
         if state.presentation != value {
             var transaction = Transaction(); transaction.disablesAnimations = true
             withTransaction(transaction) { state.presentation = value }
         }
-        let trackPath = CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil)
         let face = frame(for:mode)
-        let pillPath = CGPath(roundedRect:face,cornerWidth:face.height/2,cornerHeight:face.height/2,transform:nil)
+        trackOptics.isHidden = glass
+        selectionOptics.isHidden = glass
         if glass {
-            trackOptics.present(trackPath,glass:false,visible:false)
-            selectionOptics.present(pillPath,glass:false,visible:false)
             shadowHost.isHidden = false
             let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
             let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -391,7 +376,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         shadowHost.isHidden = true
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         indicatorView.presentSelection(face,visible:false,dark:dark,opaque:false)
-        trackOptics.present(trackPath,glass:false,visible:true)
+        let radius = controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
+        trackOptics.present(CGPath(roundedRect:bounds,cornerWidth:radius,cornerHeight:radius,transform:nil),style:controlStyle)
         if interactiveTransition {
             refreshHover(animated:false)
             return
@@ -399,7 +385,8 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let previous = displayedPillPosition
         let moved = selectionOptics.faceFrame != face
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        selectionOptics.present(pillPath,glass:false,visible:true)
+        let segmentRadius = controlStyle == .normal ? ShelfHeaderGeometry.segmentRadius : face.height/2
+        selectionOptics.present(CGPath(roundedRect:face,cornerWidth:segmentRadius,cornerHeight:segmentRadius,transform:nil),style:controlStyle)
         CATransaction.commit()
         if moved && animated {
             let motion = CABasicAnimation(keyPath:"position")

@@ -30,6 +30,8 @@ struct ShelfHeaderGeometry {
         actionCenter = CGRect(x:settings.maxX+8,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
     }
 
+    static let controlRadius: CGFloat = 7
+    static let segmentRadius: CGFloat = 5
     static let modeSegmentSpacing: CGFloat = 4
 
     static func modeSegmentWidth(for totalWidth: CGFloat) -> CGFloat {

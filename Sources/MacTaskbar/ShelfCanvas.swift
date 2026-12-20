@@ -1649,14 +1649,16 @@ final class ShelfTile: NSView {
                 material.renderingMode = resolved.renderingMode
                 material.tintColor = resolved.tintColor
             }
-            modePicker.renderingMode = resolved.renderingMode
-            modePicker.calibratedGlass = calibratedGlassControls
+            let headerStyle: ShelfControlStyle = if motionMaterialFallback { .glassSnapshot }
+                else if !resolved.usesLiquidGlass { .normal }
+                else { calibratedGlassControls ? .calibratedGlass : .glass }
+            modePicker.controlStyle = headerStyle
             letterIndex.renderingMode = resolved.renderingMode
             letterIndex.calibratedGlass = calibratedGlassControls
             for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton] {
-                button.style(resolved.renderingMode,calibratedGlass:calibratedGlassControls)
+                button.controlStyle = headerStyle
             }
-            search.style(resolved.renderingMode,calibratedGlass:calibratedGlassControls)
+            search.controlStyle = headerStyle
             material.isHidden = false
             // Live Glass can paint a zero-alpha backing pixel that WindowServer
             // passes through. Keep input coverage on the rounded body already

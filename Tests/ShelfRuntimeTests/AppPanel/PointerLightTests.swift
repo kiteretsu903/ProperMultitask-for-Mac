@@ -118,15 +118,18 @@ import TaskbarCore
         XCTAssertNil(light.target)
         XCTAssertFalse(light.edgesVisible)
 
-        let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
         button.hovered = true
-        button.applyStyle(TaskbarStyle(pointerLight: true))
-        XCTAssertEqual(surface.presentation?.hovered, false)
+        button.applyStyle(TaskbarStyle())
+        XCTAssertEqual(button.controlPresentation?.hovered, true)
         button.highlight(true)
-        XCTAssertEqual(surface.presentation?.pressed, true)
+        XCTAssertEqual(button.controlPresentation?.pressed, true)
         button.highlight(false)
-        button.applyStyle(TaskbarStyle(pointerLight: false))
-        XCTAssertEqual(surface.presentation?.hovered, true)
+        if #available(macOS 26, *) {
+            button.applyStyle(TaskbarStyle(renderingMode: .liquidGlass))
+            XCTAssertEqual(button.controlPresentation?.hovered, false)
+            button.applyStyle(TaskbarStyle(renderingMode: .liquidGlass, pointerLight: false))
+            XCTAssertEqual(button.controlPresentation?.hovered, true)
+        }
     }
 
     func testKeyboardListScrollAndRepeatedAnimatedClearBehavior() throws {
@@ -206,14 +209,11 @@ import TaskbarCore
 
         let tile4 = try XCTUnwrap(canvas.content.tile(at: 4))
         let center4 = tile4.convert(NSPoint(x: tile4.visibleArtworkFrame.midX, y: tile4.visibleArtworkFrame.midY), to: nil)
-        let mouse = NSEvent.mouseLocation
-        panel.setFrameOrigin(NSPoint(x: mouse.x - center4.x, y: mouse.y - center4.y))
+        panel.mockedMouse = center4
         panel.orderFront(nil)
 
         canvas.updatePointerLight(at: panel.mouseLocationOutsideOfEventStream)
-        guard canvas.pointerLight.target == "app:4" else {
-            throw XCTSkip("Pointer outside virtual screen test frame")
-        }
+        XCTAssertEqual(canvas.pointerLight.target, "app:4")
         XCTAssertEqual(canvas.pointerLight.window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]), .aqua)
 
         canvas.style(.init(), appearance: .dark)

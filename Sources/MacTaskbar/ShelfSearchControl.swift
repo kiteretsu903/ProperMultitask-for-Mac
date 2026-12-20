@@ -5,6 +5,7 @@ import SwiftUI
     @Published var text = ""
     @Published var focusRequest = 0
     @Published var revealsCaret = false
+    @Published var controlStyle = ShelfControlStyle.normal
     var revealCaret: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
     var composing: (() -> Bool)?
@@ -55,6 +56,13 @@ import SwiftUI
             }
         }
         .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)
+        .overlay {
+            if state.controlStyle == .normal && focused && state.revealsCaret {
+                RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
+                    .strokeBorder(Color(nsColor:.keyboardFocusIndicatorColor),lineWidth:2)
+                    .allowsHitTesting(false)
+            }
+        }
         .onChange(of:state.focusRequest, initial:true) { _, value in if value > 0 { focused = true } }
         .onChange(of:focused) { _, value in state.focusChanged?(value) }
     }
@@ -85,8 +93,17 @@ import SwiftUI
     private var resignObservation: NSObjectProtocol?
     private var windowObservation: NSObjectProtocol?
     private var pendingInput: [NSEvent] = []
-    private(set) var renderingMode: SurfaceRenderingMode = .normal
-    private(set) var calibratedGlass = false
+    var controlStyle: ShelfControlStyle {
+        get { state.controlStyle }
+        set {
+            guard state.controlStyle != newValue else { return }
+            state.controlStyle = newValue
+            updateGeometry()
+        }
+    }
+    private var cornerRadius: CGFloat {
+        controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
+    }
     private(set) var motionSuppressed = false
     var changed: ((String) -> Void)?
     var submit: (() -> Void)?
@@ -276,7 +293,7 @@ import SwiftUI
         let clearColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.15 : 0.09).cgColor
         CATransaction.begin(); CATransaction.setDisableActions(true)
         searchHoverLayer.frame = bounds
-        searchHoverLayer.cornerRadius = bounds.height/2
+        searchHoverLayer.cornerRadius = cornerRadius
         searchHoverLayer.backgroundColor = barColor
         clearHoverLayer.frame = clearButtonFrame
         clearHoverLayer.cornerRadius = 12
@@ -327,15 +344,10 @@ import SwiftUI
         window?.invalidateCursorRects(for:self)
     }
     override func accessibilityHitTest(_ point:NSPoint) -> Any? { foreground.accessibilityHitTest(point) }
-    func style(_ mode:SurfaceRenderingMode, calibratedGlass: Bool = false) {
-        renderingMode = mode
-        self.calibratedGlass = calibratedGlass
-        updateGeometry()
-    }
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        optics.present(CGPath(roundedRect:bounds,cornerWidth:bounds.height/2,cornerHeight:bounds.height/2,transform:nil),glass:renderingMode.resolved == .liquidGlass,calibrated:calibratedGlass)
+        optics.present(CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil),style:controlStyle)
         refreshHoverAppearance()
         window?.invalidateCursorRects(for:self)
     }

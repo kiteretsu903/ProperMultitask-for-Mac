@@ -175,30 +175,45 @@ private struct TaskbarPlateShape: Shape {
             }
         }
         .frame(width:width ?? value.geometry.size.width,height:value.geometry.size.height)
-        .environment(\.controlActiveState,.active)
+        .environment(\.appearsActive,true)
     }
 
     private var standardPlate: some View {
         let shape = TaskbarPlateShape(geometry:value.geometry)
+        let style = value.style
         return Group {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
-            } else if value.style.usesLiquidGlass, #available(macOS 26,*) {
-                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:value.style.selectionColor.withAlphaComponent(value.style.selectionStrength)) : nil),in:shape)
+            } else if style.usesLiquidGlass, #available(macOS 26,*) {
+                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:style.selectionColor.withAlphaComponent(style.selectionStrength)) : nil),in:shape)
+            } else if !style.layout.isFloating {
+                // Continuous controls share one material and one opacity overlay on the bar.
+                Color.clear
             } else if reduceTransparency {
-                shape.fill(value.style.dark ? Color.black : .white)
+                shape.fill(Color(nsColor:.windowBackgroundColor))
             } else {
-                shape.fill(.ultraThinMaterial)
+                shape.fill(.thinMaterial)
             }
         }
-        .overlay(shape.fill(Color(nsColor:value.style.controlTint(selected:value.selectionVisible))))
-        .overlay(shape.fill(Color(nsColor:value.style.interactionFill(pressed:value.pressed,hovered:value.hovered))))
         .overlay {
-            if !value.style.usesLiquidGlass && !value.style.layout.isFloating && !value.geometry.edgeIcon {
-                shape.stroke(Color.primary.opacity(contrast == .increased ? 0.12 : 0.06),lineWidth:1)
+            if style.usesLiquidGlass {
+                shape.fill(Color(nsColor:style.glassTint(selected:value.selectionVisible)))
+            } else {
+                if style.layout.isFloating || dragImage { shape.fill(Color(nsColor:style.tintColor)) }
+                if value.selectionVisible {
+                    shape.fill(Color.primary.opacity(style.dark ? 0.14 : 0.10))
+                    // Lift subtle tints while retaining enough contrast at maximum strength.
+                    shape.fill(Color(nsColor:style.selectionColor).opacity(0.28 * sqrt(style.selectionStrength)))
+                }
             }
         }
-        .shadow(color:.black.opacity(value.style.layout.isFloating ? 0 : Double(value.style.shadowOpacity)),radius:5.5*value.style.size.scale,y:1.5*value.style.size.scale)
+        .overlay(shape.fill(Color(nsColor:style.interactionFill(pressed:value.pressed,hovered:value.hovered))))
+        .overlay {
+            if !style.usesLiquidGlass && contrast == .increased {
+                shape.stroke(Color.primary.opacity(value.selectionVisible ? 0.70 : 0.32),lineWidth:1)
+            }
+        }
+        .shadow(color:.black.opacity(style.usesLiquidGlass && !style.layout.isFloating ? Double(style.shadowOpacity) : 0),radius:5.5*style.size.scale,y:1.5*style.size.scale)
     }
 }
 
@@ -252,7 +267,7 @@ private struct TaskbarPlateShape: Shape {
             }
             if value.count > 1 {
                 BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
-                    .foregroundStyle(Color(white:value.style.dark ? 0.84 : 0.36))
+                    .foregroundStyle(value.style.usesLiquidGlass || value.style.isVista ? Color(white:value.style.dark ? 0.84 : 0.36) : Color.primary)
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
                     .background((value.style.dark ? Color.white : .black).opacity(value.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:geometry.badgeRadius))
                     .overlay(RoundedRectangle(cornerRadius:geometry.badgeRadius).strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
@@ -288,7 +303,7 @@ private struct TaskbarPlateShape: Shape {
                         .accessibilityHidden(true)
                 }
             }
-            .allowedDynamicRange(.standard).environment(\.controlActiveState,.active)
+            .allowedDynamicRange(.standard).environment(\.appearsActive,true)
     }
 }
 
@@ -494,6 +509,8 @@ private struct TaskbarPlateShape: Shape {
     func update(button: TaskButton, animatedWidth: Bool = false) {
         frame = button.bounds; optics.frame = bounds; light.frame = bounds; foreground.frame = bounds
         appearance = button.style.appearance
+        // Normal keeps a steady hover fill under the moving highlight.
+        light.alphaValue = button.style.usesLiquidGlass ? 1 : 0.5
         let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
             notificationBadge:button.notificationBadge,
             compact:button.compactContent,launcher:button.isLaunchpadGrid,appIcon:button.reorderItem != nil,roundedSquare:button.roundedSquare,
@@ -528,6 +545,7 @@ private struct TaskbarPlateShape: Shape {
                 light.clear(animated:false)
             }
         }
+        let glassHover = button.style.usesLiquidGlass && !button.style.isVista && !geometry.isStandaloneIcon && PointerLight.enabled(button.style)
         let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
             icon:button.icon,
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
@@ -535,7 +553,7 @@ private struct TaskbarPlateShape: Shape {
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
             showsRunningIndicator:button.showsRunningIndicator,
-            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && (button.style.isVista || geometry.isStandaloneIcon || !PointerLight.enabled(button.style))))
+            pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !glassHover))
         if value.style.isVista {
             if vistaLight == nil || (!value.isOrb && state.value?.style.vistaEdition != value.style.vistaEdition) {
                 vistaLight?.removeFromSuperview()
@@ -573,11 +591,11 @@ private struct TaskbarPlateShape: Shape {
             } else if !state.style.layout.isFloating {
                 if state.style.usesLiquidGlass, #available(macOS 26,*) {
                     Color.clear.glassEffect(.regular,in:Rectangle())
-                } else if reduceTransparency { (state.style.dark ? Color.black : .white) }
-                else { Rectangle().fill(.ultraThinMaterial) }
+                } else if reduceTransparency { Color(nsColor:.windowBackgroundColor) }
+                else { Rectangle().fill(.thinMaterial) }
                 Rectangle().fill(Color(nsColor:state.style.tintColor))
             }
-        }.frame(width:state.size.width,height:state.size.height).environment(\.controlActiveState,.active)
+        }.frame(width:state.size.width,height:state.size.height).environment(\.appearsActive,true)
     }
 }
 @MainActor private struct TaskbarMarkerView: View {
@@ -633,9 +651,9 @@ private struct TaskbarPlateShape: Shape {
                     if state.style.usesLiquidGlass, #available(macOS 26,*) {
                         Color.clear.glassEffect(.regular,in:Capsule())
                     } else if reduceTransparency {
-                        Capsule().fill(state.style.dark ? Color.black : .white)
+                        Capsule().fill(Color(nsColor:.windowBackgroundColor))
                     } else {
-                        Capsule().fill(.ultraThinMaterial)
+                        Capsule().fill(.thinMaterial)
                     }
                 }
                 .overlay(Capsule().fill(Color(nsColor:state.style.tintColor)))
@@ -652,7 +670,7 @@ private struct TaskbarPlateShape: Shape {
             }
         }
         .frame(width:state.size.width,height:state.size.height)
-        .environment(\.controlActiveState,.active)
+        .environment(\.appearsActive,true)
     }
 }
 

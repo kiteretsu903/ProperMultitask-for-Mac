@@ -209,6 +209,7 @@ struct SetupAlertItem: Identifiable, Equatable {
     let onIgnoreAll: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -277,19 +278,16 @@ struct SetupAlertItem: Identifiable, Equatable {
                         .shadow(color: .black.opacity(dark ? 0.32 : 0.16), radius: 14, y: 5)
                 }
                 .overlay(shape.stroke(Color.primary.opacity(dark ? 0.14 : 0.10), lineWidth: 0.5).allowsHitTesting(false))
-                .environment(\.controlActiveState, .active)
+                .environment(\.appearsActive, true)
         } else {
-            let fill = opaque
-                ? Color(nsColor: .windowBackgroundColor)
-                : (dark ? Color(white: 0.14).opacity(0.95) : Color.white.opacity(0.95))
+            let increased = contrast == .increased
             content
                 .clipShape(shape)
                 .background {
-                    shape.fill(fill)
-                        .background(.ultraThinMaterial, in: shape)
+                    NormalPanelFill(shape: shape, brightenLight: true)
                         .shadow(color: .black.opacity(dark ? 0.32 : 0.16), radius: 14, y: 5)
                 }
-                .overlay(shape.stroke(Color.primary.opacity(dark ? 0.16 : 0.10), lineWidth: 0.5).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(increased ? Color.primary.opacity(0.55) : Color(nsColor: .separatorColor), lineWidth: increased ? 1 : 0.5).allowsHitTesting(false))
         }
     }
 }

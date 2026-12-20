@@ -517,7 +517,8 @@ import SwiftUI
         displayPulse?.invalidate(); displayPulse = nil
     }
     private func present(_ rect:CGRect) {
-        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),glass:true,calibrated:canvas.calibratedGlassControls)
+        surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),
+                        style:canvas.calibratedGlassControls ? .calibratedGlass : .glass)
     }
     func update(animated:Bool = true) {
         let tile = canvas.content.preparedTiles.first {

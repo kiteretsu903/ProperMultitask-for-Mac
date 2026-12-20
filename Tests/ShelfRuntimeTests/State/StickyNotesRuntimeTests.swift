@@ -559,6 +559,19 @@ final class StickyNotesRuntimeTests: XCTestCase {
         await controller.flush()
     }
 
+    func testNewStickyButtonClearsLastCardOnFullAndPartialRows() {
+        for (count, width) in [(1, 900), (3, 900), (4, 900), (3, 800)] {
+            let layout = StickyStripLayout(noteCount: count, cardSize: .standard, availableWidth: CGFloat(width), availableHeight: 900)
+            let grid = StickyGridGeometry(columns: layout.columns, cardWidth: StickyCardSize.standard.cardWidth, cardHeight: layout.rowHeight)
+            let button = CGRect(origin: grid.addButtonOrigin(noteCount: count, newRow: layout.addButtonOnNewRow),
+                                size: CGSize(width: StickyStripLayout.addButtonWidth, height: grid.cardHeight))
+            XCTAssertTrue(CGRect(origin: .zero, size: layout.documentSize).contains(button))
+            for index in 0..<count {
+                XCTAssertFalse(button.intersects(CGRect(origin: grid.slotOrigin(index: index), size: CGSize(width: grid.cardWidth, height: grid.cardHeight))))
+            }
+        }
+    }
+
     func testReorderMathDecouplesSourceSlotAndPreventsHysteresisPingPong() {
         // Dragged source card stays anchored at its source slot while bystanders shift around preview target.
         XCTAssertEqual((0..<4).map { StickyGridGeometry.visualSlot(for: $0, sourceIndex: 0, targetIndex: 2) },

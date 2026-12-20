@@ -7,8 +7,23 @@ private final class SurfaceContentView: NSView {
     }
 }
 
-enum NormalLightSurface {
-    static let baseWhiteOpacity: Double = 0.24
+struct NormalPanelFill<S: Shape>: View {
+    let shape: S
+    let brightenLight: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        if opaque {
+            shape.fill(Color(nsColor:.windowBackgroundColor))
+        } else {
+            shape.fill(.regularMaterial).overlay {
+                if brightenLight && scheme == .light {
+                    shape.fill(Color.white.opacity(0.24)).allowedDynamicRange(.standard)
+                }
+            }
+        }
+    }
 }
 
 @MainActor private final class MaterialSurfaceState: ObservableObject {
@@ -43,7 +58,7 @@ private struct MaterialSurfaceOutline: Shape {
         let value = state.value
         surfaceLayer(value:value,shape:MaterialSurfaceOutline(outline:value.outline),size:value.size)
             .frame(width:value.size.width,height:value.size.height,alignment:.topLeading)
-            .environment(\.controlActiveState,.active).accessibilityHidden(true)
+            .environment(\.appearsActive,true).accessibilityHidden(true)
     }
     @ViewBuilder private func surfaceLayer<S: Shape>(value: MaterialSurfaceState.Value, shape: S, size: CGSize) -> some View {
         ZStack {
@@ -60,14 +75,8 @@ private struct MaterialSurfaceOutline: Shape {
             } else if value.glass, #available(macOS 26,*) {
                 Color.clear.glassEffect(.regular,in:RoundedRectangle(cornerRadius:value.glassCornerRadius(for:size),style:.continuous))
             } else {
-                ZStack {
-                    if opaque { scheme == .dark ? Color.black : Color.white }
-                    else if scheme == .dark { Rectangle().fill(.ultraThinMaterial) }
-                    else {
-                        Rectangle().fill(.regularMaterial)
-                        Color.white.opacity(NormalLightSurface.baseWhiteOpacity).allowedDynamicRange(.standard)
-                    }
-                }.frame(width:size.width+2*value.samplingOutset,height:size.height+2*value.samplingOutset)
+                NormalPanelFill(shape:Rectangle(),brightenLight:true)
+                    .frame(width:size.width+2*value.samplingOutset,height:size.height+2*value.samplingOutset)
                     .frame(width:size.width,height:size.height).clipShape(shape)
             }
         }
