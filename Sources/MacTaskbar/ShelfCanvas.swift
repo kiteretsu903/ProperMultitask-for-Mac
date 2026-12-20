@@ -1498,19 +1498,24 @@ final class ShelfTile: NSView {
         let minCellWidth = max(72,homeIconSide+12)
         let maxFolderColumns = max(1,min(rootGridColumns,Int(maxGridWidth/minCellWidth)))
         let folderCellWidth = min(homeCellWidth,maxGridWidth/CGFloat(maxFolderColumns))
-        let folderColumns = min(maxFolderColumns,max(min(3,maxFolderColumns),folderItemCount))
+        layoutRetainedRoot()
+        // Keep complete previews in their original rows. Larger folders use
+        // the available width and dissolve between the two grid layouts.
+        let preferred = folderMorph?.previewColumns(for:folderItemCount) ?? max(3,folderItemCount)
+        let folderColumns = min(maxFolderColumns,preferred)
         let folderWidth = CGFloat(folderColumns)*folderCellWidth+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
-        let folderRows = min(4,naturalRows,max(1,Int((bounds.height-144)/homeCellHeight)))
-        let folderHeight = CGFloat(folderRows)*homeCellHeight+96
-        folderFrame = NSRect(x:(bounds.width-folderWidth)/2,y:(bounds.height-folderHeight)/2,width:folderWidth,height:folderHeight)
+        let headingSpace = ShelfFolderHeading.reservedHeight
+        let folderRows = min(4,naturalRows,max(1,Int((bounds.height-headingSpace-96)/homeCellHeight)))
+        let gridHeight = CGFloat(folderRows)*homeCellHeight
+        let folderHeight = gridHeight+16+(naturalRows > folderRows ? 40 : 16)
+        folderFrame = NSRect(x:(bounds.width-folderWidth)/2,y:(bounds.height+headingSpace-folderHeight)/2,width:folderWidth,height:folderHeight)
         folderPlateHost.frame = bounds
-        layoutRetainedRoot()
         updateFolderPlate()
         let oldGrid = (columns:pageLayout.geometry.columns,rows:pageLayout.geometry.rows)
         let gridVerticalBleed = (!folderPresented && !verticalList) ? rootGridVerticalBleed : 0
         scroll.frame = folderPresented
-            ? backingAlignedRect(NSRect(x:folderFrame.minX,y:folderFrame.minY+56,width:max(120,folderFrame.width),height:folderFrame.height-96),options:.alignAllEdgesNearest)
+            ? backingAlignedRect(NSRect(x:folderFrame.minX,y:folderFrame.minY+16,width:folderFrame.width,height:gridHeight),options:.alignAllEdgesNearest)
             : (verticalList ? listContentFrame : rootScrollFrame)
         // Keep resting grid margins inside each page, not in the clipping viewport.
         pageLayout.geometry.verticalList = verticalList
@@ -2240,7 +2245,7 @@ final class ShelfTile: NSView {
         rootBackdrop.alphaValue = closing ? 1 : 0
         motion.animate(backdrop,"opacity") { $0.background }
         if !reduced {
-            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY)) { 1-0.13*$0.size }
+            motion.transform(rootBackdrop,canvas:self,origin:CGPoint(x:bounds.midX,y:bounds.midY),travel:.zero) { 1-0.13*$0.size }
         }
         let finishItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -2519,7 +2524,7 @@ final class ShelfTile: NSView {
         let width = heading.editing
             ? min(maxWidth,min(480,max(180,ceil(measured)+28)))
             : min(maxWidth,ceil(measured)+28)
-        heading.frame = NSRect(x:x,y:folderFrame.minY+12,width:width,height:38)
+        heading.frame = NSRect(x:x,y:folderFrame.minY-ShelfFolderHeading.reservedHeight,width:width,height:ShelfFolderHeading.height)
     }
     func cancelRename() {
         if heading.editing { renameEvent?("cancel") }

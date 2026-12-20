@@ -125,6 +125,23 @@ final class ShelfDragTransactionTests: XCTestCase {
         try await portal.stop()
     }
 
+    @MainActor func testMoveOutKeepsTheSameGridAsReopening() async throws {
+        try await withFolder(8) { canvas,folderID,_ in
+            canvas.activate?(folderID)
+            try await waitForFolder(canvas)
+            let member = try XCTUnwrap(canvas.items.first)
+            let move = try XCTUnwrap(canvas.contextMenuForItem?(member.id).items.first { $0.title == "Move Out of Folder" })
+            move.perform()
+            XCTAssertEqual(canvas.items.count,7)
+            let columns = canvas.pageLayout.geometry.columns
+            canvas.goBack?()
+            try await waitForFolder(canvas)
+            canvas.activate?(folderID)
+            try await waitForFolder(canvas)
+            XCTAssertEqual(canvas.pageLayout.geometry.columns,columns)
+        }
+    }
+
     @MainActor func testFolderTailInputKeepsSelectionSmoothAndRoutesRootShortcuts() async throws {
         try await withFolder(40) { canvas,folderID,_ in
             let panel = try XCTUnwrap(canvas.window)

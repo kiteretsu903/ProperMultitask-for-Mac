@@ -758,8 +758,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     private func mountFolderBatch() {
         guard folderPagesPending else { return }
         let visible = pageLayout.indices(in:enclosingScrollView?.documentVisibleRect ?? bounds)
-        let targets = canvas?.folderMorph?.flightIndices ?? []
-        let missing = (targets + visible.filter { !targets.contains($0) }).filter { indexedTiles[$0] == nil }
+        let missing = visible.filter { indexedTiles[$0] == nil }
         // Mount a row per turn. Each publication also lays out the previously
         // mounted icons, so short batches delay the last row into the fade.
         let batch = Array(missing.prefix(min(8,pageLayout.geometry.columns)))

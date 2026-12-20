@@ -40,19 +40,21 @@ import TaskbarCore
         content?.folder == true ? artworkFrame : ShelfIconGeometry.body(in:artworkFrame)
     }
     var labelY: CGFloat { content?.category == true ? artworkFrame.maxY+6 : appArtworkFrame.maxY+4+cellSize.height*CGFloat((content?.folder == true ? content!.size.footprint.rows : 1)-1) }
+    static func previewColumns(size:ShelfFolderSize,count:Int) -> Int {
+        if size == .small && count > 1 { return min(3,Int(ceil(sqrt(Double(count))))) }
+        return size.previewColumns
+    }
     func previewFrame(_ index: Int) -> NSRect {
         let art = artworkFrame
         let small = content?.size == .small
-        let previewCount = content?.previewIDs.count ?? 0
-        let dimension = small && previewCount > 1 ? min(3,Int(ceil(sqrt(Double(previewCount))))) : 3
-        let columns = small ? dimension : (content?.size.previewColumns ?? 2)
-        let rows = small ? dimension : (content?.size.previewRows ?? 2)
+        let columns = Self.previewColumns(size:content?.size ?? .four,count:content?.previewIDs.count ?? 0)
+        let rows = small ? columns : (content?.size.previewRows ?? 2)
         let side: CGFloat
         let inset: CGFloat
         if small {
             let length = min(art.width,art.height)
             inset = length*0.15
-            side = (length-2*inset-CGFloat(dimension-1)*length*0.07)/CGFloat(dimension)
+            side = (length-2*inset-CGFloat(columns-1)*length*0.07)/CGFloat(columns)
         } else {
             let contour = folderContour
             inset = contour.padding
