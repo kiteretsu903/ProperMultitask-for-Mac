@@ -40,6 +40,79 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testPanelModesShareSpringAndFastPlaybackThroughTheCompositor() async throws {
+        var reference: [Bool:[CGFloat]] = [:]
+        for animation in [ShelfAnimation.scale,.scaleFast,.softFocus,.softFocusFast] {
+            try await withPortal(animation:animation) { portal,screen,anchor in
+                let fast = animation == .scaleFast || animation == .softFocusFast
+                let style = TaskbarStyle(renderingMode:fast ? .liquidGlass : .normal)
+                portal.toggle(at:anchor,on:screen,style:style)
+                let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
+                for closing in [false,true] {
+                    if closing { portal.dismiss(.escape) }
+                    try await self.waitUntil("No compositor tracks") { host.isRevealing }
+                    let shadow = try XCTUnwrap(host.softShadow.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                    XCTAssertEqual(shadow.duration,(closing ? 0.50 : 0.60)/(fast ? 1.3 : 1),accuracy:0.00001)
+                    let tracks = try XCTUnwrap(shadow.animations as? [CAKeyframeAnimation])
+                    let samples = try XCTUnwrap(tracks.first { $0.keyPath == "transform" }?.values as? [NSValue])
+                    let widths = samples.map { $0.caTransform3DValue.m11 }
+                    if let expected = reference[closing] { XCTAssertEqual(widths,expected) }
+                    else { reference[closing] = widths }
+                    let content = try XCTUnwrap(host.canvas.layer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                    let filters = try XCTUnwrap(content.animations as? [CAKeyframeAnimation])
+                    let blur = filters.first { $0.keyPath == ShelfRevealHost.focusPath }
+                    XCTAssertEqual(blur != nil,animation.usesSoftFocus)
+                    if let blur {
+                        let values = try XCTUnwrap(blur.values as? [NSNumber])
+                        XCTAssertEqual(values.count,widths.count)
+                        XCTAssertTrue(values.contains { $0.doubleValue > 0 && $0.doubleValue < 10 })
+                    }
+                    try await self.waitUntil("Panel did not settle") { !portal.presentationAnimating }
+                    XCTAssertEqual(portal.revealProgress,closing ? 0 : 1)
+                }
+            }
+        }
+    }
+
+    @MainActor func testBothPanelStylesReverseFromTheMovingPlate() async throws {
+        for animation in [ShelfAnimation.scaleFast,.softFocus] {
+            try await withPortal(animation:animation) { portal,screen,anchor in
+                portal.toggle(at:anchor,on:screen,style:.init())
+                let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
+                try await self.waitUntil("No opening progress") { portal.revealProgress > 0.1 }
+                portal.dismiss(.escape)
+                try await self.waitUntil("No closing trajectory") {
+                    guard let group = host.softShadow.animation(forKey:"shelf-reveal") as? CAAnimationGroup,
+                          let tracks = group.animations as? [CAKeyframeAnimation],
+                          let values = tracks.first(where:{ $0.keyPath == "transform" })?.values as? [NSValue],
+                          let first = values.first, let last = values.last,
+                          last.caTransform3DValue.m11 < first.caTransform3DValue.m11 else { return false }
+                    XCTAssertGreaterThan(values[1].caTransform3DValue.m11,first.caTransform3DValue.m11)
+                    return true
+                }
+                try await self.waitUntil("Reversed close did not finish") { !portal.occupied }
+            }
+        }
+    }
+
+    @MainActor func testCancellingBeforeTheFirstTickDoesNotPlayStationaryTracks() async throws {
+        for animation in [ShelfAnimation.softFocusFast,.scale] {
+            try await withPortal(animation:animation) { portal,screen,anchor in
+                portal.toggle(at:anchor,on:screen,style:.init())
+                portal.dismiss(.escape)
+                try await self.waitUntil("Cancelled opening kept the panel occupied",timeout:0.25) { !portal.occupied }
+                XCTAssertFalse(portal.presentationAnimating)
+                portal.toggle(at:anchor,on:screen,style:.init())
+                try await self.waitUntil("Opening did not settle") { !portal.presentationAnimating }
+                portal.dismiss(.escape)
+                portal.toggle(at:anchor,on:screen,style:.init())
+                try await self.waitUntil("Cancelled close blocked input",timeout:0.25) { !portal.presentationAnimating }
+                XCTAssertEqual(portal.revealProgress,1)
+                XCTAssertTrue(portal.panel?.isVisible == true)
+            }
+        }
+    }
+
     @MainActor func testReverseBeforeFirstScaleFrameAndImmediateDismissCannotCompleteStaleIntent() async throws {
         try await withPortal(animation:.scale) { portal,screen,anchor in
             portal.toggle(at:anchor,on:screen,style:.init())

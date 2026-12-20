@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Sample once for all tracks. The independent center/width responses are
-/// fits to 60 Hz App Library footage, not system constants.
 @MainActor struct ShelfFolderMotion {
     struct Pose {
         let position, size, image, background: Double
@@ -12,25 +10,8 @@ import SwiftUI
     let interactiveAt: CFTimeInterval
     fileprivate let poses: [Pose]
 
-    // Follow the fitted spring, then join its position and velocity to a
-    // cubic that coasts to rest. No late acceleration to meet a deadline.
-    nonisolated private static func spring(_ time:Double, duration:Double, omega:Double, damping:Double) -> Double {
-        let tail = 0.20
-        let join = duration-tail
-        let t = min(time,join)*omega
-        let k = sqrt(abs(damping*damping-1))
-        let sine = (damping < 1 ? sin(t*k) : sinh(t*k))/k
-        let cosine = damping < 1 ? cos(t*k) : cosh(t*k)
-        let decay = exp(-damping*t)
-        let value = 1-decay*(cosine+damping*sine)
-        guard time > join else { return value }
-        let velocity = omega*decay*sine
-        let u = (time-join)/tail
-        return value+(1-value)*u*u*(3-2*u)+velocity*tail*u*(1-u)*(1-u)
-    }
-
     init(closing:Bool, reduced:Bool, previous:Self?) {
-        let length = reduced ? 0.10 : closing ? 0.775 : 0.80
+        let length = reduced ? 0.10 : ShelfSpring.duration(closing:closing)
         duration = length
         let now = CACurrentMediaTime()
         start = now
@@ -39,31 +20,24 @@ import SwiftUI
         let initial = closing ? Pose(position:1,size:1,image:1,background:0) : Pose(position:0,size:0,image:0,background:1)
         let source = previous?.sample(at:now) ?? initial
         let prior = previous?.sample(at:now-1.0/120) ?? source
+        let geometry = reduced ? [] : ShelfSpring.samples(closing:closing,duration:length,
+            from:.init(position:source.position,size:source.size),prior:.init(position:prior.position,size:prior.size))
         poses = (0...steps).map { i in
             let time = length*Double(i)/Double(steps)
             let fraction = time/length
-            func spring(_ omega:Double, _ damping:Double) -> Double {
-                Self.spring(time,duration:length,omega:omega,damping:damping)
-            }
-            // Preserve velocity when Escape reverses an opening in flight.
             func travel(_ key:KeyPath<Pose,Double>,_ progress:Double) -> Double {
-                let from = source[keyPath:key]
-                let end = 1-initial[keyPath:key]
-                let velocity = (from-prior[keyPath:key])*120
-                let carry = velocity*time*exp(-22*time)*(1-fraction)
-                return min(1,max(0,from+(end-from)*progress+carry))
+                ShelfSpring.travel(from:source[keyPath:key],prior:prior[keyPath:key],to:1-initial[keyPath:key],
+                                   progress:progress,elapsed:time,referenceTime:time,fraction:fraction)
             }
             if reduced {
                 let p = travel(\.position,ShelfFolderMorph.fade(fraction,from:0,to:1))
                 return Pose(position:p,size:p,image:p,background:1-p)
             }
-            let position = travel(\.position,closing ? spring(15.729,1.0688) : spring(11.879,0.9583))
-            let size = travel(\.size,closing ? spring(13.168,1.0258) : spring(12.551,0.9905))
             // Visibility has its own time domain. Reusing position compresses
             // the closing reveal into just a couple of display frames.
             let mix = closing ? ShelfFolderMorph.fade(time,from:0.01,to:0.19) : ShelfFolderMorph.fade(time,from:0.065,to:0.34)
             let background = closing ? pow(max(0,(time-0.105)/0.165),1.45) : pow(time/0.20,1.75)
-            return Pose(position:position,size:size,image:closing ? source.image*(1-mix) : mix,background:travel(\.background,min(1,background)))
+            return Pose(position:geometry[i].position,size:geometry[i].size,image:closing ? source.image*(1-mix) : mix,background:travel(\.background,min(1,background)))
         }
     }
 
@@ -82,10 +56,7 @@ import SwiftUI
     }
 
     fileprivate func animate(_ layer:CALayer,_ key:String,values:[Any]) {
-        let animation = CAKeyframeAnimation(keyPath:key)
-        animation.values = values
-        animation.calculationMode = .linear
-        animation.duration = duration
+        let animation = ShelfSpring.track(key,values:values,duration:duration)
         animation.beginTime = layer.convertTime(start,from:nil)
         animation.fillMode = .both; animation.isRemovedOnCompletion = false
         ShelfMotionRate.configure(animation)

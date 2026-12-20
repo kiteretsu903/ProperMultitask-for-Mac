@@ -52,11 +52,17 @@ public enum ShelfAppearance: String, CaseIterable, Sendable {
 
 /// Existing explicit choices remain available; settings default to Soft Focus Fast.
 public enum ShelfAnimation: String, CaseIterable, Sendable {
-    case genie, genieFast, scale, softFocus, softFocusFast
+    case genie, genieFast, scale, scaleFast, softFocus, softFocusFast
     public var usesGenie: Bool { self == .genie || self == .genieFast }
     public var usesSoftFocus: Bool { self == .softFocus || self == .softFocusFast }
-    public var playbackRate: Double { self == .genieFast ? 1.25 : 1 }
+    public var playbackRate: Double {
+        switch self {
+        case .genieFast: return 1.25
+        case .softFocusFast, .scaleFast: return 1.3
+        default: return 1
+        }
+    }
     public var title: String {
-        switch self { case .genie: return "Genie"; case .genieFast: return "Genie Fast"; case .scale: return "Scale"; case .softFocus: return "Soft Focus"; case .softFocusFast: return "Soft Focus Fast" }
+        switch self { case .genie: return "Genie"; case .genieFast: return "Genie Fast"; case .scale: return "Scale"; case .scaleFast: return "Scale Fast"; case .softFocus: return "Soft Focus"; case .softFocusFast: return "Soft Focus Fast" }
     }
 }
