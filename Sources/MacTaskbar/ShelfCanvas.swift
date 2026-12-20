@@ -884,6 +884,7 @@ final class ShelfTile: NSView {
     let heading = ShelfFolderHeading()
     private(set) var scroll = ShelfScrollView()
     private var retainedRoot: (scroll: ShelfScrollView, content: ShelfContentSurface, layout: ShelfPageLayout, items: [ShelfTileContent])?
+    private var readyFolder: (scroll:ShelfScrollView,content:ShelfContentSurface)?
     private var retiredDragScrolls: [ShelfScrollView] = []
     private(set) var pageLayout = ShelfPageLayout()
     private(set) lazy var content = ShelfContentSurface(layout:pageLayout)
@@ -1698,15 +1699,21 @@ final class ShelfTile: NSView {
         let visible = retainedRoot == nil
         rootBackdrop.interactive = visible
         rootBackdrop.setAccessibilityHidden(!visible)
-        // The grid remains visible until its outgoing animation completes.
-        if !openingFolder {
-            rootBackdrop.isHidden = !visible
-            rootBackdrop.alphaValue = visible ? 1 : 0
-        }
+        // Keep the retained grid mounted at zero opacity. Unhiding the
+        // whole subtree on close would compete with the first flight frame.
+        if !openingFolder { rootBackdrop.alphaValue = visible ? 1 : 0 }
     }
 
     func project(_ values: [ShelfTileContent], scope: String?, title: String, searching: Bool, selection: String?, animateCategoryDensity: Bool = false) {
         pointerLightCache = nil
+        if scope == nil, readyFolder == nil, values.contains(where: \.folder) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.folderPresented, self.readyFolder == nil else { return }
+                let page = self.makeFolderPage()
+                page.scroll.setAccessibilityHidden(true)
+                self.readyFolder = page
+            }
+        }
         if browseChange == .adopt, scope == nil, !searching, self.scope == nil, !self.searching {
             clearDrop()
             cancelContentMotion()
@@ -1804,7 +1811,6 @@ final class ShelfTile: NSView {
         } else if opening || restored { layoutCanvas(openingFolder:opening) }
         else { needsLayout = true; layoutSubtreeIfNeeded() }
         if retained {
-            scroll.documentView = content
             content.canvas = self
             if opening { content.deferFolderPages() }
             content.present(items)
@@ -2157,6 +2163,10 @@ final class ShelfTile: NSView {
     }
     private var folderMotion: ShelfFolderMotion?
     var contentMotionActive: Bool { folderMotion != nil }
+    var folderGridAppearing: Bool {
+        guard let folderMotion else { return false }
+        return CACurrentMediaTime()-folderMotion.start < 0.14
+    }
     private(set) var categoryDensityMorph: ShelfCategoryDensityMorph?
     var categoryDensityMotionActive: Bool { categoryDensityMorph != nil }
     private var contentMotionEnd: DispatchWorkItem?
@@ -2202,7 +2212,6 @@ final class ShelfTile: NSView {
         closingFolder = closing
         suspendPointerLight()
         updateRootHeaderVisibility(forFolderClose:true)
-        rootBackdrop.isHidden = false
         let reduced = ShelfInteractionMotion.reduced || folderMorph == nil
         if !reduced { folderMorph?.prepare(in:self,closing:closing) }
         let motion = ShelfFolderMotion(closing:closing,reduced:reduced,previous:previous)
@@ -2392,7 +2401,6 @@ final class ShelfTile: NSView {
         updateRootHeaderVisibility()
         let backdropAlpha: CGFloat = retainedRoot == nil ? 1 : 0
         rootBackdrop.alphaValue = backdropAlpha; rootBackdrop.layer?.opacity = Float(backdropAlpha)
-        rootBackdrop.isHidden = retainedRoot != nil
         CATransaction.commit()
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -2579,20 +2587,29 @@ final class ShelfTile: NSView {
         }
         CATransaction.commit()
     }
+    // Keep one empty document attached at zero size. It has no canvas or
+    // tiles until selected, so clip reflection cannot project the root into it.
+    private func makeFolderPage() -> (scroll:ShelfScrollView,content:ShelfContentSurface) {
+        let scroll = ShelfScrollView(frame:.zero)
+        scroll.wantsLayer = true; scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false; scroll.hasVerticalScroller = false
+        scroll.horizontalScrollElasticity = .none; scroll.verticalScrollElasticity = .none
+        let content = ShelfContentSurface(layout:ShelfPageLayout())
+        content.prepareFolderHost()
+        scroll.documentView = content
+        folderForegroundClip.addSubview(scroll)
+        return (scroll,content)
+    }
     private func retainRootPage() {
         guard retainedRoot == nil else { return }
         dragEnteredFolder = false
         content.setPresentationActive(false)
         retainedRoot = (scroll,content,pageLayout,items)
-        scroll = ShelfScrollView()
-        scroll.wantsLayer = true; scroll.canvas = self; scroll.drawsBackground = false
-        scroll.hasHorizontalScroller = false; scroll.hasVerticalScroller = false
-        scroll.horizontalScrollElasticity = .none; scroll.verticalScrollElasticity = .none
-        folderForegroundClip.addSubview(scroll)
-        // Installing a document view calls reflectScrolledClipView immediately.
-        // Attach it only after project has selected the new items and final grid.
-        pageLayout = ShelfPageLayout()
-        content = ShelfContentSurface(layout:pageLayout)
+        (scroll,content) = readyFolder ?? makeFolderPage()
+        readyFolder = nil
+        scroll.setAccessibilityHidden(false)
+        scroll.canvas = self
+        pageLayout = content.pageLayout
         offset = 0
     }
     /// Keep the concealed source in the same root geometry a later close uses.

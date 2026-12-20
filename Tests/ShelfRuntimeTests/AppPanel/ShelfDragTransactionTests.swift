@@ -133,7 +133,12 @@ final class ShelfDragTransactionTests: XCTestCase {
                     windowNumber:panel.windowNumber,context:nil,characters:text,charactersIgnoringModifiers:text,isARepeat:false,keyCode:code))
             }
             canvas.activate?(folderID)
+            if !ShelfInteractionMotion.reduced {
+                XCTAssertTrue(canvas.content.preparedTiles.isEmpty,"Opening must not build tiles synchronously")
+            }
             try await Task.sleep(for:.milliseconds(600))
+            let next = try XCTUnwrap(canvas.pageLayout.geometry.indices(on:1).first)
+            XCTAssertEqual(canvas.content.tile(at:next)?.content?.id,canvas.items[next].id,"The next page must warm before paging")
             let blank = canvas.convert(NSPoint(x:canvas.folderFrame.minX+20,y:canvas.folderFrame.minY+30),to:nil)
             panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with:.leftMouseDown,location:blank,modifierFlags:[],timestamp:0,
                 windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)))
@@ -152,6 +157,8 @@ final class ShelfDragTransactionTests: XCTestCase {
             XCTAssertNotNil(canvas.search.activeEditor)
             canvas.activate?(folderID)
             try await waitForFolder(canvas)
+            XCTAssertEqual(canvas.rootBackdrop.alphaValue,0)
+            XCTAssertNil(canvas.rootBackdrop.hitTest(NSPoint(x:canvas.bounds.midX,y:canvas.bounds.midY)))
             canvas.goBack?()
             try await Task.sleep(for:.milliseconds(600))
             if !ShelfInteractionMotion.reduced { XCTAssertTrue(canvas.closingFolder) }

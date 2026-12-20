@@ -121,6 +121,27 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         }
     }
 
+    @MainActor func testFirstCategoryFolderUsesPreparedPageFromHomeAndList() async throws {
+        for start in [ShelfBrowseMode.custom,.list] {
+            try await withPortal(glass:true) { _,canvas,_ in
+                if start == .list {
+                    canvas.modePicker.choose(.list)
+                    try await wait("List did not settle") { canvas.browseMode == .list && !canvas.browseTransition.active }
+                }
+                XCTAssertFalse(canvas.items.contains(where: \.folder))
+                canvas.modePicker.choose(.categories)
+                try await wait("Categories did not settle") { canvas.browseMode == .categories && !canvas.browseTransition.active }
+                let folder = try XCTUnwrap(canvas.items.first(where: \.folder))
+                let page = try XCTUnwrap(canvas.folderForegroundClip.subviews.compactMap { $0 as? ShelfScrollView }.first)
+                canvas.activate?(folder.id)
+                XCTAssertTrue(canvas.scroll === page)
+                try await waitForFolder(canvas)
+                XCTAssertEqual(canvas.scope,folder.id)
+                XCTAssertNotNil(canvas.content.tile(at:0))
+            }
+        }
+    }
+
     @MainActor func testResizeRetiresPickerTransitionBeforeReversal() async throws {
         try await withPortal(glass:false) { portal,canvas,_ in
             let home = canvas.scroll

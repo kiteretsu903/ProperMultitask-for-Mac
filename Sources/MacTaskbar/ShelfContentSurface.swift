@@ -599,14 +599,19 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     let pageLayout: ShelfPageLayout
     private var values: [ShelfTileContent] = []
     private var indexedTiles: [Int:ShelfTile] = [:]
-    private final class Page {
+    @MainActor private final class Page {
         let state: ShelfPageState
         let optical: NSView?
         let foreground: NSView
         var badges: NSView?
         var motionValues: [ShelfTileMotionState.Value] = []
-        init(state:ShelfPageState,optical:NSView?,foreground:NSView) {
-            self.state = state; self.optical = optical; self.foreground = foreground
+        init(state:ShelfPageState,optical:NSView?,plane:NSView) {
+            self.state = state
+            self.optical = optical
+            let host = NSHostingView(rootView:ShelfRenderedForegroundItems(state:state))
+            host.sizingOptions = []; host.wantsLayer = true; host.clipsToBounds = false
+            plane.addSubview(host)
+            foreground = host
         }
     }
     private struct DefocusSnapshot {
@@ -690,8 +695,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     func warmPageBatch(direction:Int,tracking:Bool,count:Int) -> Bool {
         guard !frozen, presentationActive, let canvas, canvas.content === self,
               window?.isVisible == true, !canvas.verticalList else { return false }
-        // Keep the warm request queued until the visible folder page is mounted.
-        if folderPagesPending { return true }
+        // A second SwiftUI host competes with the visible page during its fade-in.
+        if folderPagesPending || canvas.folderGridAppearing { return true }
         let geometry = pageLayout.geometry
         let center = Int(canvas.offset.rounded())
         // Keep the second page ahead warm for the next swipe, but defer
@@ -731,8 +736,11 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
         else { tile.removeFromSuperview() }
     }
-    // Mount the opening page in small turns. Keep ordinary layout and
-    // adjacent-page warming from pulling the rest in synchronously.
+    // An empty host can join the window before opening. Attaching it on
+    // the first row may block on the in-flight Core Animation transaction.
+    func prepareFolderHost() {
+        pages[0] = Page(state:ShelfPageState(),optical:nil,plane:foregroundPlane)
+    }
     func deferFolderPages() {
         folderPagesPending = true
         scheduleFolderBatch()
@@ -741,8 +749,10 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         let work = DispatchWorkItem { [weak self] in self?.mountFolderBatch() }
         folderPagesWork = work
         if indexedTiles.isEmpty {
+            // Leave the first two refreshes to the flight layers. The grid
+            // is still transparent, and can mount before it fades in.
             let interval = window?.screen?.minimumRefreshInterval ?? 1.0/60
-            DispatchQueue.main.asyncAfter(deadline:.now()+interval,execute:work)
+            DispatchQueue.main.asyncAfter(deadline:.now()+min(1.0/30,2*interval),execute:work)
         } else { DispatchQueue.main.async(execute:work) }
     }
     private func mountFolderBatch() {
@@ -822,7 +832,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             if tile.content != values[index] { tile.configure(values[index],canvas:canvas) }
             tile.chosen = values[index].id == preparedSelection
             tile.setPageAccessible(accessiblePage == geometry.page(for:index))
-            tile.layoutSubtreeIfNeeded()
+            // Opening uses the final grid geometry and configure has already
+            // built the visual. Let AppKit lay out the row in a single pass.
+            if !mountingFolder { tile.layoutSubtreeIfNeeded() }
         }
         for tile in previous.values { retire(tile,canvas:canvas) }
         if mountingFolder { canvas.folderMorph?.hideTargets(in:self) }
@@ -850,10 +862,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                     optical.setAccessibilityHidden(true)
                     addSubview(optical,positioned:.below,relativeTo:foregroundPlane)
                 }
-                let foreground = NSHostingView(rootView:ShelfRenderedForegroundItems(state:state))
-                foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
-                foregroundPlane.addSubview(foreground)
-                page = Page(state:state,optical:optical,foreground:foreground); pages[index] = page
+                page = Page(state:state,optical:optical,plane:foregroundPlane)
+                pages[index] = page
             }
             let size = CGSize(width:geometry.width,height:geometry.verticalList ? geometry.contentSize.height : geometry.height)
             let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
