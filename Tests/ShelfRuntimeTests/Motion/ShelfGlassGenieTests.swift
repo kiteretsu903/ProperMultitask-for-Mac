@@ -5,6 +5,38 @@ import XCTest
 
 @MainActor final class ShelfGlassGenieTests: XCTestCase {
 
+    func testOffCenterGenieOpensWithoutPullingTheRightEdgeBackIn() {
+        let source = CGRect(x:8,y:10,width:1064,height:784)
+        let target = ShelfPortal.genieTarget(anchor:CGRect(x:226,y:12,width:58,height:22),
+                                            direction:.bottom,backingScale:2)
+        let corrected = GenieEffect().computeCorrectedFrame(sourceFrame:source,targetFrame:target,direction:.bottom)
+        let trajectory = GenieLayerTrajectory(source:source,viewport:CGRect(x:0,y:0,width:1080,height:860),
+            target:target,direction:.bottom,corrected:corrected,pixel:0.5,easing:.easeInOutQuart)
+        let body = CGRect(origin:.zero,size:source.size).insetBy(dx:32,dy:32)
+        let outline = CGPath(roundedRect:body,cornerWidth:18,cornerHeight:18,transform:nil)
+        for glass in [false,true] {
+            // Track the same screen scanlines as the panel passes through the neck.
+            var furthest = [Int:CGFloat]()
+            for frame in 8...16 {
+                let p = 1-Double(frame)/30
+                let mesh = trajectory.points(at:p)
+                let path = glass
+                    ? trajectory.nativeMaterialOutline(outline,at:p,mesh:mesh)
+                    : trajectory.materialOutline(mesh:mesh,inset:32,radius:18)
+                for y in stride(from:630,through:790,by:20) {
+                    var lo = target.midX, hi = source.maxX
+                    XCTAssertTrue(path.contains(CGPoint(x:lo,y:CGFloat(y))))
+                    while hi-lo > 0.05 {
+                        let mid = (lo+hi)/2
+                        if path.contains(CGPoint(x:mid,y:CGFloat(y))) { lo = mid } else { hi = mid }
+                    }
+                    XCTAssertGreaterThanOrEqual(lo+trajectory.pixel,furthest[y] ?? lo)
+                    furthest[y] = max(lo,furthest[y] ?? lo)
+                }
+            }
+        }
+    }
+
     func testLiveReversalUsesSubmittedPoseAndCancelsOldCompletion() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
