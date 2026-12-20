@@ -67,7 +67,7 @@ import SwiftUI
         }
     }
 
-    private func sample(at time:Double) -> Pose {
+    fileprivate func sample(at time:Double) -> Pose {
         let index = min(1,max(0,(time-start)/duration))*Double(poses.count-1)
         let i = min(Int(index),poses.count-2)
         func value(_ key:KeyPath<Pose,Double>) -> Double {
@@ -131,6 +131,26 @@ import SwiftUI
     }
 }
 
+// Core Animation moves the label page. Only the difference between each
+// actual origin and that uniform grid needs correcting in local coordinates.
+@MainActor struct ShelfFolderLabels {
+    let motion: ShelfFolderMotion
+    let initialScale: CGSize
+    let offsets: [String:CGSize]
+
+    func position(_ center:CGPoint,for id:String,factor:CGSize) -> CGPoint {
+        guard let d = offsets[id] else { return center }
+        return CGPoint(x:center.x+d.width*factor.width,y:center.y+d.height*factor.height)
+    }
+
+    func factor(at time:Double) -> CGSize {
+        let p = motion.sample(at:time).position
+        let remaining = 1-p
+        return CGSize(width:remaining/(p+initialScale.width*remaining),
+                      height:remaining/(p+initialScale.height*remaining))
+    }
+}
+
 /// Carry the visible crop to its matching cells. A different page or an
 /// interrupted swipe keeps its clipped content inside the scroll view.
 @MainActor final class ShelfFolderMorph {
@@ -139,32 +159,18 @@ import SwiftUI
         let index: Int
         let to: CGRect
         let icon: CALayer
+        let from: CGPoint
         let revealed: Bool
-        let miniature: CGRect?
+        let compact: Bool
     }
 
-    // A single sampled grid drives both the icon layers and the page of
-    // labels underneath. Before all columns fit, only expose cells inside
-    // the moving rim. Keep at least the artwork body plus a small gap.
-    private struct GridSample {
-        let first: CGPoint
-        let step: CGSize
-        let side: CGFloat
-        let right, bottom: CGFloat
-        let reveal: Double
-
-        func point(_ column:Int,_ row:Int) -> CGPoint {
-            CGPoint(x:first.x+CGFloat(column)*step.width,y:first.y+CGFloat(row)*step.height)
-        }
-        func visibility(at point:CGPoint) -> Double {
-            let clearance = min(right-point.x,bottom-point.y)/side
-            return reveal*fade(clearance,from:0.47,to:0.72)
-        }
-    }
     let sourceTile: ShelfTile
     private var flights: [Flight] = []
     private var firstIcon = CGRect.zero
-    private var pitch = CGSize.zero
+    private var labelPitch = CGSize.zero
+    private var labelPage: ShelfContentSurface?
+    private var compactSide: CGFloat = 0
+    private var compactPitch: CGFloat = 0
     private var shadows: [CALayer] = []
     private let previewGrid = CALayer()
     private var icons: [String:CALayer] = [:]
@@ -236,13 +242,29 @@ import SwiftUI
         var carried = Set<String>()
         previewGrid.frame = groupFrame
         if matched {
-            // Extend the preview lattice beyond the card. Every first-page
-            // icon follows the same interpolated spacing, even before mount.
+            // Precompute one fixed origin for every icon, including cells
+            // outside the crop. The moving rim controls visibility only.
             let origin = sourceTile.previewFrame(0)
             let outset = origin.width*ShelfIconGeometry.outsetFraction
             firstIcon = origin.insetBy(dx:-outset,dy:-outset).offsetBy(dx:offset.x,dy:offset.y)
-            pitch = CGSize(width:sourceTile.previewFrame(1).midX-origin.midX,
-                           height:sourceTile.previewFrame(width).midY-origin.midY)
+            let mini = sourceTile.entrancePreviewFrame(0)
+            compactSide = cluster ? mini.width*(1+2*ShelfIconGeometry.outsetFraction) : firstIcon.width
+            compactPitch = cluster ? sourceTile.entrancePreviewFrame(1).midX-mini.midX : firstIcon.width
+            let dx = sourceTile.previewFrame(1).midX-origin.midX
+            let dy = sourceTile.previewFrame(width).midY-origin.midY
+            let rows = min(item.size.previewRows,layout.rows)
+            // Unseen cells begin in the margin, not beyond the rim. A long
+            // row must not wait for the plate to catch up to a distant icon.
+            func axis(_ count:Int,_ visible:Int,_ pitch:CGFloat,_ span:CGFloat) -> [CGFloat] {
+                let last = CGFloat(visible-1)*pitch
+                let step = min(compactPitch,(span-last)/CGFloat(max(1,count-visible)))
+                return (0..<count).map { $0 < visible ? CGFloat($0)*pitch : last+CGFloat($0-visible+1)*step }
+            }
+            let xs = axis(layout.columns,width,dx,anchor.maxX-firstIcon.midX)
+            let ys = axis(layout.rows,rows,dy,anchor.maxY-firstIcon.midY)
+            // The label page is a single layer. Match its outer cell centers.
+            labelPitch = CGSize(width:xs.count > 1 ? xs.last!/CGFloat(xs.count-1) : dx,
+                                height:ys.count > 1 ? ys.last!/CGFloat(ys.count-1) : dy)
             for (cell,index) in indices.enumerated() {
                 let row = cell/layout.columns, column = cell%layout.columns
                 let slot = row*width+column
@@ -255,8 +277,10 @@ import SwiftUI
                 let image = target.artwork.first ?? (shared ? artwork[slot].image : mini?.image)
                 let icon = imageLayer(image,in:overlay.layer!,frame:to)
                 icon.isHidden = target.id == canvas.dragLiftID
-                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,revealed:!shared && mini == nil,
-                                      miniature:mini?.frame.offsetBy(dx:offset.x,dy:offset.y)))
+                let from = mini.map { CGPoint(x:$0.frame.midX+offset.x,y:$0.frame.midY+offset.y) }
+                    ?? CGPoint(x:firstIcon.midX+xs[column],y:firstIcon.midY+ys[row])
+                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,from:from,
+                                      revealed:!shared && mini == nil,compact:!shared))
             }
         }
         for preview in artwork.dropFirst(matched ? direct : 0) where !carried.contains(preview.id) {
@@ -334,64 +358,57 @@ import SwiftUI
         if let first = flights.first {
             let origin = CGPoint(x:first.to.midX,y:first.to.midY)
             let delta = CGSize(width:firstIcon.midX-origin.x,height:firstIcon.midY-origin.y)
-            func sample(_ pose:ShelfFolderMotion.Pose) -> GridSample {
-                let remaining = 1-pose.position
-                let start = CGPoint(x:origin.x+delta.width*remaining,y:origin.y+delta.height*remaining)
-                let right = center.x+travel.width*remaining+(anchor.width+(frame.width-anchor.width)*pose.size)/2
-                let bottom = center.y+travel.height*remaining+(anchor.height+(frame.height-anchor.height)*pose.size)/2
-                let side = firstIcon.width+(first.to.width-firstIcon.width)*pose.size
-                func spacing(_ source:CGFloat,_ target:CGFloat,_ span:CGFloat,_ count:Int) -> CGFloat {
-                    let nominal = target+(source-target)*remaining
-                    guard count > 1 else { return nominal }
-                    let fitted = max(0.93*side,(span-0.74*side)/CGFloat(count-1))
-                    return nominal-max(0,nominal-fitted)*Self.fade(pose.position,from:0,to:0.68)
-                }
-                let step = CGSize(width:spacing(pitch.width,cell.width,right-start.x,grid.columns),
-                                  height:spacing(pitch.height,cell.height,bottom-start.y,grid.rows))
-                return GridSample(first:start,step:step,side:side,right:right,bottom:bottom,reveal:pose.image)
+            let poses = motion.poses
+            let regular: [CGFloat] = poses.map { firstIcon.width+(first.to.width-firstIcon.width)*$0.size }
+            // Grow the corner and newly exposed icons together. Ease out the
+            // initial size difference, limited by space between moving centers.
+            let compact: [CGFloat] = zip(poses,regular).map { pose,side in
+                let remaining = (1-pose.size)*(1-Self.fade(pose.size,from:0,to:0.68))
+                let desired: CGFloat = side-(firstIcon.width-compactSide)*remaining
+                let separation: CGFloat = compactPitch+(min(cell.width,cell.height)-compactPitch)*pose.position
+                return min(desired,separation/(1.08*ShelfIconGeometry.bodyFraction))
             }
-            let samples = motion.poses.map(sample)
-            let transforms = samples.map { NSValue(caTransform3D:CATransform3DMakeScale($0.side/first.to.width,$0.side/first.to.height,1)) }
-            var visibility = samples.map(\.reveal)
-            let entrance = flights.first { $0.miniature != nil }?.miniature
-            for (slot,flight) in flights.enumerated() {
-                let column = slot%grid.columns, row = slot/grid.columns
-                let offset = CGPoint(x:flight.to.midX-origin.x-CGFloat(column)*cell.width,
-                                     y:flight.to.midY-origin.y-CGFloat(row)*cell.height)
-                // Carry the same per-cell pixel rounding as the resting page.
-                let source = CGPoint(x:firstIcon.midX+CGFloat(column)*pitch.width,y:firstIcon.midY+CGFloat(row)*pitch.height)
-                let points = zip(samples,motion.poses).map { sample,pose in
-                    var p = sample.point(column,row)
-                    if let mini = flight.miniature, let entrance {
-                        let remaining = 1-pose.position
-                        let side = mini.width+(flight.to.width-mini.width)*pose.size
-                        // The glass can compress the grid while the miniature pair
-                        // is still separating. Preserve a gap between visible bodies.
-                        let minimum = side*ShelfIconGeometry.bodyFraction*1.08
-                        func displacement(_ start:CGFloat,_ base:CGFloat,_ origin:CGFloat,_ pitch:CGFloat,_ step:CGFloat) -> CGFloat {
-                            let shift = (start-origin)*remaining
-                            guard start > base else { return shift }
-                            let separation = step+(start-base-pitch)*remaining
-                            return shift+max(0,minimum-separation)
-                        }
-                        p.x += displacement(mini.midX,entrance.midX,source.x,pitch.width,sample.step.width)
-                        p.y += displacement(mini.midY,entrance.midY,source.y,pitch.height,sample.step.height)
-                    }
-                    return CGPoint(x:p.x+offset.x*pose.position,y:p.y+offset.y*pose.position)
+            func transforms(_ sides:[CGFloat]) -> [NSValue] {
+                sides.map { NSValue(caTransform3D:CATransform3DMakeScale($0/first.to.width,$0/first.to.height,1)) }
+            }
+            let normalScale = transforms(regular), compactScale = transforms(compact)
+            let rim = poses.map { pose in
+                CGPoint(x:center.x+travel.width*(1-pose.position)+(anchor.width+(frame.width-anchor.width)*pose.size)/2,
+                        y:center.y+travel.height*(1-pose.position)+(anchor.height+(frame.height-anchor.height)*pose.size)/2)
+            }
+            // Fade the additional cells in together once their tightest
+            // horizontal and vertical gaps leave room for their neighbors.
+            var gap = CGSize(width:cell.width,height:cell.height)
+            for (slot,flight) in flights.enumerated() where flight.revealed {
+                if slot%grid.columns > 0 {
+                    gap.width = min(gap.width,flight.from.x-flights[slot-1].from.x)
                 }
+                if slot >= grid.columns {
+                    gap.height = min(gap.height,flight.from.y-flights[slot-grid.columns].from.y)
+                }
+            }
+            let reveal = poses.indices.map { i in
+                let t = poses[i].position
+                let spacing = min(gap.width+(cell.width-gap.width)*t,gap.height+(cell.height-gap.height)*t)
+                let span = (regular[i]+compact[i])*0.5*ShelfIconGeometry.bodyFraction
+                return poses[i].image*Self.fade(spacing/span,from:1,to:1.12)
+            }
+            var visibility = poses.map(\.image)
+            for flight in flights {
+                let dx = flight.to.midX-flight.from.x, dy = flight.to.midY-flight.from.y
+                let points = poses.map { CGPoint(x:flight.from.x+dx*$0.position,y:flight.from.y+dy*$0.position) }
                 motion.animate(flight.icon,"position",values:points.map { NSValue(point:$0) })
-                if let mini = flight.miniature {
-                    motion.scale(flight.icon) { (mini.width+(flight.to.width-mini.width)*$0.size)/flight.to.width }
-                } else {
-                    motion.animate(flight.icon,"transform",values:transforms)
-                }
+                motion.animate(flight.icon,"transform",values:flight.compact ? compactScale : normalScale)
                 let opacity = canvas.items[flight.index].artworkOpacity
                 if flight.revealed {
-                    var alpha = zip(samples,points).map { $0.visibility(at:$1) }
+                    var alpha = poses.indices.map { i in
+                        let clearance = min(rim[i].x-points[i].x,rim[i].y-points[i].y)/compact[i]
+                        return reveal[i]*Self.fade(clearance,from:0.47,to:0.72)
+                    }
                     // A fast-moving rim can clear an entire cell in one tick.
                     // Ease over the visible portion, never past the rim.
                     if let start = alpha.firstIndex(where:{ $0 > 0 }), let end = alpha.lastIndex(where:{ $0 > 0 }) {
-                        let span = min(Double(end-start+1),0.11*Double(samples.count-1)/motion.duration)
+                        let span = min(Double(end-start+1),0.11*Double(poses.count-1)/motion.duration)
                         for i in start...end {
                             let distance = canvas.closingFolder ? end-i+1 : i-start+1
                             alpha[i] = min(alpha[i],Self.fade(Double(distance),from:0,to:span))
@@ -406,9 +423,20 @@ import SwiftUI
             // Let the last visible icon lead its label on both paths.
             let labels = visibility.map { Self.fade($0,from:0.42,to:1) }
             motion.animate(canvas.scroll.layer!,"opacity",values:labels)
+            let scale = CGSize(width:labelPitch.width/cell.width,height:labelPitch.height/cell.height)
             motion.transform(canvas.scroll,canvas:canvas,origin:origin,travel:delta) { pose in
-                let step = sample(pose).step
-                return CGSize(width:step.width/cell.width,height:step.height/cell.height)
+                CGSize(width:pose.position+scale.width*(1-pose.position),
+                       height:pose.position+scale.height*(1-pose.position))
+            }
+            var offsets: [String:CGSize] = [:]
+            for flight in flights {
+                let dx = flight.from.x-firstIcon.midX-(flight.to.midX-origin.x)*scale.width
+                let dy = flight.from.y-firstIcon.midY-(flight.to.midY-origin.y)*scale.height
+                if abs(dx) > 0.5 || abs(dy) > 0.5 { offsets[flight.id] = CGSize(width:dx,height:dy) }
+            }
+            if !offsets.isEmpty {
+                labelPage = canvas.content
+                canvas.content.folderLabels = ShelfFolderLabels(motion:motion,initialScale:scale,offsets:offsets)
             }
         }
         if previewGrid.superlayer != nil {
@@ -477,6 +505,8 @@ import SwiftUI
     }
 
     func endMotion() {
+        labelPage?.folderLabels = nil
+        labelPage = nil
         for shadow in shadows { shadow.removeFromSuperlayer() }
         shadows.removeAll()
         previewGrid.removeFromSuperlayer()

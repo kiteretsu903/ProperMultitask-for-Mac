@@ -85,15 +85,6 @@ import TaskbarCore
                 let track = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
                 return try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
             }
-            // Check across both seams, including the additional bottom row.
-            let a = try centers(9), b = try centers(10), c = try centers(11)
-            let d = try centers(17), e = try centers(25)
-            for i in a.indices {
-                XCTAssertEqual(c[i].x-b[i].x,b[i].x-a[i].x,accuracy:1)
-                XCTAssertEqual(c[i].y,a[i].y,accuracy:1)
-                XCTAssertEqual(e[i].y-d[i].y,d[i].y-a[i].y,accuracy:1)
-                XCTAssertEqual(e[i].x,a[i].x,accuracy:1)
-            }
             for (slot,index) in adjacent.enumerated() {
                 let rect = tile.entrancePreviewFrame(slot)
                 XCTAssertEqual(tile.target(at:CGPoint(x:rect.midX,y:rect.midY)),folder.id)
@@ -258,7 +249,49 @@ import TaskbarCore
         }
     }
 
-    func testOuterIconsPrecedeLabelsAcrossNarrowPreviews() throws {
+    func testWideFolderCaptionAndBadgeStayWithTheirIcon() throws {
+        _ = NSApplication.shared
+        guard !ShelfInteractionMotion.reduced else { return }
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1440,height:1000))
+        canvas.configuration.columns = 8
+        canvas.configuration.rows = 5
+        canvas.configureBrowse(mode:.categories,size:.eighteen,alphabet:false)
+        var apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
+        apps[5].notificationBadge = "2"
+        var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.eighteen,category:true)
+        folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
+        folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
+        canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
+        _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+        canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
+        func checkAlignment() throws {
+            let labels = try XCTUnwrap(canvas.content.folderLabels)
+            let scroll = try XCTUnwrap(canvas.scroll.layer)
+            let zoom = try XCTUnwrap(scroll.animation(forKey:"shelf-folder-transform") as? CAKeyframeAnimation)
+            let transforms = try XCTUnwrap(zoom.values as? [NSValue])
+            let icon = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers?[5])
+            let travel = try XCTUnwrap(icon.animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
+            let points = try XCTUnwrap(travel.values as? [NSValue]).map(\.pointValue)
+            let anchor = canvas.scroll.frame.minX+scroll.anchorPoint.x*scroll.bounds.width
+            let errors = points.indices.map { i in
+                let t = zoom.beginTime+zoom.duration*Double(i)/Double(points.count-1)
+                let local = labels.position(icon.position,for:apps[5].id,factor:labels.factor(at:t))
+                let transform = transforms[i].caTransform3DValue
+                let x = anchor+(local.x-anchor)*transform.m11+transform.m41
+                return abs(x-points[i].x)
+            }
+            XCTAssertLessThan(try XCTUnwrap(errors.max()),1)
+        }
+        canvas.animateScopeChange()
+        try checkAlignment()
+        canvas.cancelContentMotion()
+        XCTAssertNil(canvas.content.folderLabels)
+        canvas.animateFolderClose(badgeText:nil,completion:{})
+        try checkAlignment()
+        canvas.finishClosingFolder()
+    }
+
+    func testFolderIconsMoveTogetherOnStraightPathsAndLeadTheirLabels() throws {
         _ = NSApplication.shared
         guard !ShelfInteractionMotion.reduced else { return }
         let apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
@@ -278,6 +311,32 @@ import TaskbarCore
                 let layers = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers)
                 let labels = try samples(canvas.scroll.layer)
                 let page = canvas.pageLayout.geometry.indices(on:0)
+                func track(_ index:Int,_ key:String) throws -> [NSValue] {
+                    let animation = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-"+key) as? CAKeyframeAnimation)
+                    return try XCTUnwrap(animation.values as? [NSValue])
+                }
+                let paths = try page.map { try track($0,"position").map(\.pointValue) }
+                // A common progress must reconstruct every center on the line
+                // between its endpoints, even for the four entrance icons.
+                let reference = paths[0]
+                let start = try XCTUnwrap(reference.first), end = try XCTUnwrap(reference.last)
+                let length = hypot(end.x-start.x,end.y-start.y)
+                XCTAssertGreaterThan(length,0)
+                let progress = reference.map { hypot($0.x-start.x,$0.y-start.y)/length }
+                XCTAssertTrue(zip(progress,progress.dropFirst()).allSatisfy { $0 <= $1 })
+                for path in paths {
+                    let a = try XCTUnwrap(path.first), b = try XCTUnwrap(path.last)
+                    let deviation = zip(path,progress).map { point,t in
+                        hypot(point.x-a.x-(b.x-a.x)*t,point.y-a.y-(b.y-a.y)*t)
+                    }
+                    XCTAssertLessThan(try XCTUnwrap(deviation.max()),0.01)
+                }
+                let corner = (size.previewRows-1)*canvas.pageLayout.geometry.columns+size.previewColumns-1
+                let small = try track(corner,"transform")
+                XCTAssertEqual(small,try track(corner+2,"transform"))
+                let regular = try track(0,"transform")
+                let middle = try XCTUnwrap(progress.indices.min { abs(progress[$0]-0.5) < abs(progress[$1]-0.5) })
+                XCTAssertEqual(small[middle].caTransform3DValue.m11,regular[middle].caTransform3DValue.m11,accuracy:0.1)
                 for index in [canvas.pageLayout.geometry.columns-1,try XCTUnwrap(page.last)] {
                     let icon = try samples(layers[index])
                     XCTAssertTrue(zip(icon,labels).allSatisfy { $0 > 0 || $1 == 0 })

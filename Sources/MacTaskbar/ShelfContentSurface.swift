@@ -151,6 +151,15 @@ struct ShelfBadgePaths {
     }
     @Published private(set) var entries: [Entry] = []
     @Published var motionActive = false
+    @Published var folderLabels: ShelfFolderLabels?
+    var animateItems: Bool { presentationActive && (motionActive || folderLabels != nil) }
+
+    func position(_ entry:Entry, factor:CGSize) -> CGPoint {
+        let center = CGPoint(x:entry.frame.midX,y:entry.frame.midY)
+        guard let labels = folderLabels else { return center }
+        return labels.position(center,for:entry.id,factor:factor)
+    }
+
     @Published var plateMotionActive = false
     @Published var presentationActive = true
     @Published var largeContainer = false
@@ -470,13 +479,14 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
 @MainActor private struct ShelfRenderedForegroundItems: View {
     @ObservedObject var state: ShelfPageState
     var body: some View {
-        TimelineView(.animation(paused:!state.presentationActive || !state.motionActive)) { context in
+        TimelineView(.animation(paused:!state.animateItems)) { context in
             let time = CACurrentMediaTime()+context.date.timeIntervalSinceNow
+            let factor = state.folderLabels?.factor(at:time) ?? .zero
             ZStack(alignment:.topLeading) {
                 ForEach(state.entries) { entry in
                     ShelfAccessibleTile(tile:entry.tile,semantics:entry.tile.semantics,removal:entry.tile.removeButton.presentation,time:entry.tile.visual.motion.animating ? time : 0)
                         .frame(width:entry.frame.width,height:entry.frame.height)
-                        .position(x:entry.frame.midX,y:entry.frame.midY)
+                        .position(state.position(entry,factor:factor))
                 }
             }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
         }.accessibilityHidden(!state.presentationActive)
@@ -571,7 +581,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
 @MainActor private struct ShelfRenderedBadgePage: View {
     @ObservedObject var state: ShelfPageState
     var body: some View {
-        TimelineView(.animation(paused:!state.presentationActive || !state.motionActive)) { context in
+        TimelineView(.animation(paused:!state.animateItems)) { context in
             let time = CACurrentMediaTime()+context.date.timeIntervalSinceNow
             Group {
                 if !state.calibratedGlassBadges, #available(macOS 26.0,*) { GlassEffectContainer(spacing:0) { content(at:time) } }
@@ -581,11 +591,12 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
     private func content(at time:Double) -> some View {
-        ZStack(alignment:.topLeading) {
+        let factor = state.folderLabels?.factor(at:time) ?? .zero
+        return ZStack(alignment:.topLeading) {
             ForEach(state.entries) { entry in
                 ShelfSceneRemovalBadge(state:entry.tile.removeButton.presentation,motion:entry.tile.visual.motion,time:time)
                     .frame(width:entry.frame.width,height:entry.frame.height)
-                    .position(x:entry.frame.midX,y:entry.frame.midY)
+                    .position(state.position(entry,factor:factor))
             }
         }.frame(width:state.size.width,height:state.size.height,alignment:.topLeading)
     }
@@ -735,6 +746,16 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     private func retire(_ tile:ShelfTile,canvas:ShelfCanvas) {
         if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
         else { tile.removeFromSuperview() }
+    }
+    var folderLabels: ShelfFolderLabels? {
+        get { pages[0]?.state.folderLabels }
+        set {
+            // Match the flying-preview transaction so publishing label offsets
+            // does not flush the entire page during the close request.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { pages[0]?.state.folderLabels = newValue }
+        }
     }
     // An empty host can join the window before opening. Attaching it on
     // the first row may block on the in-flight Core Animation transaction.
