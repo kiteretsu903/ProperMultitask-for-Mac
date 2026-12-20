@@ -139,18 +139,56 @@ import CGSPrivate
         let duration = max(0.001,duration)
         let prepare = CACurrentMediaTime()
         let count = max(2,Int(ceil(duration*240))+1)
-        var values: [AnyObject] = [], paths: [CGPath] = [], times: [NSNumber] = []
-        values.reserveCapacity(count); paths.reserveCapacity(count); times.reserveCapacity(count)
+        var rawPoints = [[CGPoint]]()
+        rawPoints.reserveCapacity(count)
         for i in 0..<count {
             let t = Double(i)/Double(count-1), p = from+(to-from)*t
-            let points = trajectory.points(at:p)
-            guard let mesh = trajectory.mesh(points:points) else { cancel(); return false }
-            values.append(mesh); times.append(NSNumber(value:t))
-            if mask != nil {
-                var flip = CGAffineTransform(a:1,b:0,c:0,d:-1,tx:0,ty:trajectory.viewport.height)
-                paths.append(trajectory.materialOutline(mesh:points,inset:maskInset,radius:maskRadius).copy(using:&flip)!)
+            rawPoints.append(trajectory.points(at:p))
+        }
+        var keep = [Bool](repeating:false,count:count)
+        keep[0] = true; keep[count-1] = true
+        let maxErrorSq = trajectory.pixel*trajectory.pixel
+        let vw = trajectory.viewport.width, vh = trajectory.viewport.height
+        func simplify(_ lo: Int, _ hi: Int) {
+            guard hi-lo > 1 else { return }
+            let start = rawPoints[lo], end = rawPoints[hi], span = Double(hi-lo)
+            var worstIndex = -1, worstErrorSq = maxErrorSq
+            for k in (lo+1)..<hi {
+                let alpha = CGFloat(Double(k-lo)/span)
+                let mid = rawPoints[k]
+                var frameErrorSq: CGFloat = 0
+                for v in mid.indices {
+                    let ix = start[v].x+(end[v].x-start[v].x)*alpha
+                    let iy = start[v].y+(end[v].y-start[v].y)*alpha
+                    let dx = (mid[v].x-ix)*vw
+                    let dy = (mid[v].y-iy)*vh
+                    let errSq = dx*dx+dy*dy
+                    if errSq > frameErrorSq { frameErrorSq = errSq }
+                }
+                if frameErrorSq > worstErrorSq {
+                    worstErrorSq = frameErrorSq
+                    worstIndex = k
+                }
+            }
+            if worstIndex != -1 {
+                keep[worstIndex] = true
+                simplify(lo,worstIndex)
+                simplify(worstIndex,hi)
             }
         }
+        simplify(0,count-1)
+        var values: [AnyObject] = [], times: [NSNumber] = [], keptMeshes: [[CGPoint]] = []
+        let keptCount = keep.filter { $0 }.count
+        values.reserveCapacity(keptCount); times.reserveCapacity(keptCount)
+        if mask != nil { keptMeshes.reserveCapacity(keptCount) }
+        for i in 0..<count where keep[i] {
+            let t = Double(i)/Double(count-1)
+            let points = rawPoints[i]
+            guard let mesh = trajectory.mesh(points:points) else { cancel(); return false }
+            values.append(mesh); times.append(NSNumber(value:t))
+            if mask != nil { keptMeshes.append(points) }
+        }
+        let paths = mask != nil ? trajectory.flippedMaterialOutlines(meshes:keptMeshes,inset:maskInset,radius:maskRadius) : []
         generation += 1; let token = generation
         arm?.invalidate(); arm = nil; pending = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -160,7 +198,7 @@ import CGSPrivate
         CATransaction.commit()
         self.completion = completion; startProgress = from; endProgress = to; span = duration
         started = nil; isAnimating = true; requested = CACurrentMediaTime(); firstCallbackDelay = 0
-        keyframeCount = count; preparationDuration = requested-prepare
+        keyframeCount = values.count; preparationDuration = requested-prepare
         let playback: () -> Void = { [weak self, weak layer] in
             guard let self, let layer, self.generation == token else { return }
             CATransaction.begin(); CATransaction.setDisableActions(true)

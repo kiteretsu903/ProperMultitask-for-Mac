@@ -84,11 +84,12 @@ enum ShelfSpring {
         }
     }
 
-    static func track(_ key:String,values:[Any],duration:Double) -> CAKeyframeAnimation {
+    @MainActor static func track(_ key:String,values:[Any],duration:Double) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath:key)
         animation.values = values
         animation.calculationMode = .linear
         animation.duration = duration
+        ShelfMotionRate.configure(animation)
         return animation
     }
 }

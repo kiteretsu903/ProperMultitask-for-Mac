@@ -120,4 +120,22 @@ final class DesktopTransitionTests: XCTestCase {
         }
     }
 
+    @MainActor func testUnchangedScanRecoversOrderedOutActiveDesktopBar() throws {
+        try withController { c, displays, spaces in
+            let display = displays[0], space = spaces.states[display.uuid]!.id
+            let item = window(1, on: display, space: space)
+            let surface = FullscreenSurface(id: 1, pid: 42, frame: item.frame, ordinary: true)
+            let stable = scan([item], spaces: spaces, surfaces: [surface])
+            XCTAssertTrue(c.acceptScan(stable, spaceRevision: c.spaceRevision)); cancelWork(c)
+            let panel = try XCTUnwrap(c.panels[display.geometry.id])
+            XCTAssertTrue(panel.isVisible)
+            panel.orderOut(nil)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertTrue(panel.targetPresented)
+            XCTAssertFalse(panel.desktopArrivalPending)
+            XCTAssertTrue(c.acceptScan(stable, spaceRevision: c.spaceRevision)); cancelWork(c)
+            XCTAssertTrue(panel.isVisible, "Unchanged scan must recover an ordered-out active desktop bar")
+        }
+    }
+
 }

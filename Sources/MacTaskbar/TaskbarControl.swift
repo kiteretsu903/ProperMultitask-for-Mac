@@ -505,34 +505,63 @@ private struct TaskbarPlateShape: Shape {
 /// optical width geometry, independently of the target foreground layout.
 @MainActor final class ControlSurface: NSView {
     private let state = TaskbarControlState()
-    private let optics: NSHostingView<TaskbarControlOptics>
+    private var optics: NSHostingView<TaskbarControlOptics>?
     let light = PointerLightView()
     private(set) var vistaLight: VistaLightView?
     private let foreground: NSHostingView<TaskbarControlForeground>
-    private let shortcutBadgeOverlay = TaskbarShortcutBadgeOverlay(frame: .zero)
+    private var shortcutBadgeOverlay: TaskbarShortcutBadgeOverlay?
     private var outlineOrigin: CGPoint?
     private var outlineGeometry: TaskbarControlGeometry?
+    private var needsEdgeFadeMask = false
+    private var edgeFadeStart: CGFloat = 0
     private(set) var outline: CGPath = CGPath(rect: .zero, transform: nil)
     var presentation: TaskbarControlPresentation? { state.value }
     override var isFlipped: Bool { true }
     init(frame: NSRect, onActivate: @escaping () -> Void) {
-        optics = NSHostingView(rootView:TaskbarControlOptics(state:state))
         foreground = NSHostingView(rootView:TaskbarControlForeground(state:state))
         super.init(frame:frame); clipsToBounds = false; setAccessibilityElement(false)
         state.activate = onActivate
-        for host in [optics as NSView,foreground] { host.clipsToBounds = false }
-        optics.wantsLayer = true
-        optics.sizingOptions = []; foreground.sizingOptions = []
+        foreground.clipsToBounds = false
+        foreground.sizingOptions = []
         light.autoresizingMask = [.width,.height]
-        addSubview(optics); addSubview(light); addSubview(foreground); addSubview(shortcutBadgeOverlay)
+        addSubview(light); addSubview(foreground)
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    private func ensureOptics() -> NSHostingView<TaskbarControlOptics> {
+        if let optics { return optics }
+        let host = NSHostingView(rootView: TaskbarControlOptics(state: state))
+        host.clipsToBounds = false
+        host.wantsLayer = true
+        host.sizingOptions = []
+        host.frame = bounds
+        addSubview(host, positioned: .below, relativeTo: light)
+        optics = host
+        return host
+    }
+    private func ensureShortcutBadgeOverlay() -> TaskbarShortcutBadgeOverlay {
+        if let shortcutBadgeOverlay { return shortcutBadgeOverlay }
+        let overlay = TaskbarShortcutBadgeOverlay(frame: .zero)
+        addSubview(overlay)
+        shortcutBadgeOverlay = overlay
+        return overlay
+    }
+    private static func needsOpticsHost(value: TaskbarControlPresentation, geometry: TaskbarControlGeometry) -> Bool {
+        if geometry.isStandaloneIcon || value.isOrb { return false }
+        if value.style.isVista || value.style.usesLiquidGlass || value.style.layout.isFloating { return true }
+        return value.selectionVisible || value.pressed || value.hovered ||
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
     func setShortcutBadge(_ number: Int?, animated: Bool) {
-        shortcutBadgeOverlay.setNumber(number, animated: animated)
+        guard number != nil || shortcutBadgeOverlay != nil else { return }
+        let overlay = ensureShortcutBadgeOverlay()
+        if let value = state.value {
+            overlay.updateLayout(iconFrame: value.geometry.icon, containerBounds: bounds, style: value.style)
+        }
+        overlay.setNumber(number, animated: animated)
     }
     func update(button: TaskButton, animatedWidth: Bool = false) {
-        frame = button.bounds; optics.frame = bounds; light.frame = bounds; foreground.frame = bounds
+        frame = button.bounds; optics?.frame = bounds; light.frame = bounds; foreground.frame = bounds
         appearance = button.style.appearance
         // Normal keeps a steady hover fill under the moving highlight.
         light.alphaValue = button.style.usesLiquidGlass ? 1 : 0.5
@@ -540,23 +569,19 @@ private struct TaskbarPlateShape: Shape {
             notificationBadge:button.notificationBadge,
             compact:button.compactContent,launcher:button.isLaunchpadGrid,appIcon:button.reorderItem != nil,roundedSquare:button.roundedSquare,
             displayScale:button.window?.backingScaleFactor ?? button.layer?.contentsScale ?? 1)
-        shortcutBadgeOverlay.updateLayout(iconFrame: geometry.icon, containerBounds: bounds, style: button.style)
-        shortcutBadgeOverlay.setNumber(button.shortcutBadgeNumber, animated: false)
+        if let overlay = shortcutBadgeOverlay {
+            overlay.updateLayout(iconFrame: geometry.icon, containerBounds: bounds, style: button.style)
+            overlay.setNumber(button.shortcutBadgeNumber, animated: false)
+        } else if let number = button.shortcutBadgeNumber {
+            let overlay = ensureShortcutBadgeOverlay()
+            overlay.updateLayout(iconFrame: geometry.icon, containerBounds: bounds, style: button.style)
+            overlay.setNumber(number, animated: false)
+        }
         let originChanged = outlineOrigin != button.frame.origin
         let geometryChanged = outlineGeometry != geometry
         if geometryChanged {
-            // Fade only the material and its shadow. Leave room outside the plate for the glass rim.
-            if geometry.edgeIcon && !geometry.isStandaloneIcon {
-                let fade = CAGradientLayer()
-                fade.frame = bounds.insetBy(dx:-bounds.height,dy:-bounds.height)
-                let start = geometry.icon.midX-fade.frame.minX
-                fade.startPoint = CGPoint(x:start/fade.frame.width,y:0.5)
-                fade.endPoint = CGPoint(x:(start+3)/fade.frame.width,y:0.5)
-                fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-                optics.layer?.mask = fade
-            } else {
-                optics.layer?.mask = nil
-            }
+            needsEdgeFadeMask = geometry.edgeIcon && !geometry.isStandaloneIcon
+            edgeFadeStart = geometry.icon.midX
             light.isHidden = geometry.isStandaloneIcon
             outlineGeometry = geometry
             outline = TaskbarPlateShape(geometry:geometry).path(in:CGRect(origin:.zero,size:bounds.size)).cgPath
@@ -579,6 +604,25 @@ private struct TaskbarPlateShape: Shape {
             selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
             showsRunningIndicator:button.showsRunningIndicator,
             pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !glassHover))
+        if Self.needsOpticsHost(value: value, geometry: geometry) {
+            let host = ensureOptics()
+            host.frame = bounds
+            // Fade only the material and its shadow. Leave room outside the plate for the glass rim.
+            if needsEdgeFadeMask {
+                let fade = (host.layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
+                fade.frame = bounds.insetBy(dx:-bounds.height,dy:-bounds.height)
+                let start = edgeFadeStart - fade.frame.minX
+                fade.startPoint = CGPoint(x:start/fade.frame.width,y:0.5)
+                fade.endPoint = CGPoint(x:(start+3)/fade.frame.width,y:0.5)
+                fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
+                host.layer?.mask = fade
+            } else {
+                host.layer?.mask = nil
+            }
+        } else if let optics {
+            optics.removeFromSuperview()
+            self.optics = nil
+        }
         if value.style.isVista {
             if vistaLight == nil || (!value.isOrb && state.value?.style.vistaEdition != value.style.vistaEdition) {
                 vistaLight?.removeFromSuperview()
@@ -586,7 +630,8 @@ private struct TaskbarPlateShape: Shape {
                 let origin = value.style.vistaEdition == .origin && !value.isOrb
                 let glow = VistaLightView(orb:value.isOrb, origin:origin)
                 // Origin's silver reflection sits over the light inside the glass.
-                addSubview(glow,positioned:value.isOrb ? .above : .below,relativeTo:origin ? optics : foreground)
+                let anchorView: NSView = (origin ? optics : nil) ?? foreground
+                addSubview(glow,positioned:value.isOrb ? .above : .below,relativeTo:anchorView)
                 vistaLight = glow
             }
             vistaLight?.configure(value,moved:geometryChanged || originChanged,fileDrag:button.fileDragActive)
@@ -623,35 +668,64 @@ private struct TaskbarPlateShape: Shape {
         }.frame(width:state.size.width,height:state.size.height).environment(\.appearsActive,true)
     }
 }
-@MainActor private struct TaskbarMarkerView: View {
-    @ObservedObject var state: TaskbarBackdropState
-    var body: some View {
-        ZStack(alignment:.topLeading) {
-            if let marker = state.marker {
-                let height = state.style.metrics.barHeight
-                Capsule().fill(Color.accentColor).frame(width:3,height:max(0,height-12))
-                    .position(x:marker,y:state.size.height-height/2)
+@MainActor private final class TaskbarReorderMarkerView: NSView {
+    private let pill = CALayer()
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        setAccessibilityElement(false)
+        setAccessibilityHidden(true)
+        pill.isHidden = true
+        pill.cornerCurve = .continuous
+        layer?.addSublayer(pill)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func configure(x: CGFloat?, style: TaskbarStyle, size: CGSize, appearance: NSAppearance) {
+        if frame.size != size { frame.size = size }
+        guard let x else {
+            if !pill.isHidden {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                pill.isHidden = true
+                CATransaction.commit()
             }
-        }.frame(width:state.size.width,height:state.size.height)
+            return
+        }
+        let barHeight = style.metrics.barHeight
+        let h = max(0, barHeight - 12)
+        var accentCG: CGColor = NSColor.controlAccentColor.cgColor
+        appearance.performAsCurrentDrawingAppearance {
+            accentCG = NSColor.controlAccentColor.cgColor
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        pill.frame = CGRect(x: x - 1.5, y: (barHeight - h) / 2, width: 3, height: h)
+        pill.cornerRadius = 1.5
+        pill.backgroundColor = accentCG
+        pill.isHidden = false
+        CATransaction.commit()
     }
 }
 @MainActor final class TaskbarBackdrop: NSView {
     private let state = TaskbarBackdropState()
     private let host: NSHostingView<TaskbarBackdropView>
-    private let marker: NSHostingView<TaskbarMarkerView>
+    private let marker = TaskbarReorderMarkerView()
     var markerView: NSView { marker }
     override init(frame: NSRect) {
         host = NSHostingView(rootView:TaskbarBackdropView(state:state))
-        marker = PassiveTaskbarHost(rootView:TaskbarMarkerView(state:state)); marker.sizingOptions = []
         super.init(frame:frame); setAccessibilityElement(false); host.sizingOptions = []; addSubview(host)
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ style: TaskbarStyle, size: CGSize) {
-        frame.size = size; host.frame = bounds; marker.frame = bounds; appearance = style.appearance
+        frame.size = size; host.frame = bounds; appearance = style.appearance
+        marker.configure(x: state.marker, style: style, size: size, appearance: style.appearance ?? effectiveAppearance)
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { if state.style != style { state.style = style }; if state.size != size { state.size = size } }
     }
-    func setMarker(_ x: CGFloat?) { if state.marker != x { state.marker = x } }
+    func setMarker(_ x: CGFloat?) {
+        guard state.marker != x else { return }
+        state.marker = x
+        marker.configure(x: x, style: state.style, size: state.size, appearance: appearance ?? effectiveAppearance)
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

@@ -12,10 +12,14 @@ enum WindowControlPermission {
 
 enum AX {
     static let messagingTimeout: Float = 0.18
-    static func value(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    static func valueWithError(_ e: AXUIElement, _ attribute: String) -> (CFTypeRef?, AXError) {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(e, attribute as CFString, &value) == .success else { return nil }
-        return value
+        let error = AXUIElementCopyAttributeValue(e, attribute as CFString, &value)
+        guard error == .success else { return (nil, error) }
+        return (value, .success)
+    }
+    static func value(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        valueWithError(e, attribute).0
     }
     static func element(_ e: AXUIElement, _ attribute: String, timeout: Float = messagingTimeout) -> AXUIElement? {
         guard let v = value(e, attribute), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
@@ -33,13 +37,19 @@ enum AX {
     }
     static func bool(_ e: AXUIElement, _ attr: String) -> Bool { (value(e, attr) as? NSNumber)?.boolValue ?? false }
     static func isNativeFullscreen(_ e: AXUIElement) -> Bool? { (value(e, "AXFullScreen") as? NSNumber)?.boolValue }
-    static func frame(_ e: AXUIElement) -> CGRect? {
-        guard let p = value(e, kAXPositionAttribute), let s = value(e, kAXSizeAttribute),
-              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    static func frameWithError(_ e: AXUIElement) -> (CGRect?, AXError) {
+        let (p, pErr) = valueWithError(e, kAXPositionAttribute)
+        guard let p else { return (nil, pErr) }
+        let (s, sErr) = valueWithError(e, kAXSizeAttribute)
+        guard let s else { return (nil, sErr) }
+        guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return (nil, .failure) }
         var point = CGPoint.zero, size = CGSize.zero
         guard AXValueGetValue(unsafeBitCast(p, to: AXValue.self), .cgPoint, &point),
-              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size) else { return nil }
-        return CGRect(origin: point, size: size)
+              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size) else { return (nil, .failure) }
+        return (CGRect(origin: point, size: size), .success)
+    }
+    static func frame(_ e: AXUIElement) -> CGRect? {
+        frameWithError(e).0
     }
     static func position(_ e: AXUIElement, _ point: CGPoint) -> Bool {
         var p = point
@@ -171,6 +181,9 @@ final class WindowScanPublicationGate {
 final class WindowService {
     let scanPublication = WindowScanPublicationGate()
     private let queue = DispatchQueue(label: "app.mactaskbar.accessibility", qos: .userInitiated)
+    private let menuQueue = DispatchQueue(label: "app.mactaskbar.menu-probe", qos: .utility)
+    private let menuCacheLock = NSLock()
+    private var canCreateWindowCache: [TaskbarAppIdentity: (allowed: Bool, expires: TimeInterval)] = [:]
     private var elements: [WindowIdentity: AXUIElement] = [:]
     private var observers: [Int32: AXObserver] = [:] // Main-thread owned.
     private var observedWindows: [Int32:[UInt32:(element: AXUIElement,lifetime: WindowNotificationLifetime)]] = [:]
@@ -254,14 +267,20 @@ final class WindowService {
                 successful.insert(pid)
                 let focused = AX.element(element, kAXFocusedWindowAttribute).flatMap { PrivateWindowAPI.shared.id($0) }
                 for w in windows {
-                    guard let role = AX.value(w, kAXRoleAttribute) as? String else {
-                        successful.remove(pid); continue
+                    let (roleValue, roleError) = AX.valueWithError(w, kAXRoleAttribute)
+                    guard let role = roleValue as? String else {
+                        successful.remove(pid)
+                        if roleError == .cannotComplete || roleError == .apiDisabled { break }
+                        continue
                     }
                     // Finder includes AXDesktop (an AXScrollArea) in AXWindows.
                     // Non-window elements have no window ID; skip them before requiring one.
                     guard role == kAXWindowRole else { continue }
-                    guard let frame = AX.frame(w), let id = PrivateWindowAPI.shared.id(w) else {
-                        successful.remove(pid); continue
+                    let (frame, frameError) = AX.frameWithError(w)
+                    guard let frame, let id = PrivateWindowAPI.shared.id(w) else {
+                        successful.remove(pid)
+                        if frameError == .cannotComplete || frameError == .apiDisabled { break }
+                        continue
                     }
                     let identity = WindowIdentity(pid: pid, launched: launched, windowID: id)
                     // AX enumeration happens after the bulk CG snapshot. A newly created
@@ -348,19 +367,24 @@ final class WindowService {
             self.contentAdmission.retain(Set(self.elements.keys))
             self.eligibilityHistory.retain(Set(self.elements.keys))
             let retainedIdentities = Set(self.elements.keys).subtracting(excluded.keys)
-            let appKeys = launches.map { TaskbarAppIdentity(pid: $0.key,launched: $0.value) }
-            self.taskbarIcons.retain(Set(appKeys))
+            let appKeys = Set(launches.map { TaskbarAppIdentity(pid: $0.key,launched: $0.value) })
+            self.taskbarIcons.retain(appKeys)
+            self.menuCacheLock.withLock {
+                let now = ProcessInfo.processInfo.systemUptime
+                self.canCreateWindowCache = self.canCreateWindowCache.filter { appKeys.contains($0.key) && $0.value.expires > now }
+            }
             var appIcons: [TaskbarAppIdentity:NSImage] = [:]
             for app in apps {
                 guard let launched = launches[app.processIdentifier] else { continue }
                 let key = TaskbarAppIdentity(pid: app.processIdentifier,launched: launched)
-                appIcons[key] = self.taskbarIcons.image(for: key) { TaskbarIconCache.prepare(app.icon) }
+                appIcons[key] = self.taskbarIcons.image(for: key, preparedFrom: { app.icon })
             }
-            let spaceStates = PrivateWindowAPI.shared.activeSpaceStates()
+            let spaceSnapshot = PrivateWindowAPI.shared.activeSpaceSnapshot()
+            let spaceStates = spaceSnapshot.states
             let result = WindowScan(windows: all, successfulPIDs: successful, runningPIDs: pids, activeSpaces: spaceStates.mapValues(\.id),confirmedClosed: closed,serverWindowIDs: serverIDs,
                                     fullscreenSurfaces: surfaces, frontPID: frontPID,
                                     presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
-                                    desktopSpaces: PrivateWindowAPI.shared.desktopSpaceIDs(),needsAdmissionFollowup: self.admission.needsFollowup || eligibilityFollowup,
+                                    desktopSpaces: spaceSnapshot.desktops,needsAdmissionFollowup: self.admission.needsFollowup || eligibilityFollowup,
                                     processLaunches: launches,scannedPIDs: requestedPIDs,excludedCandidates: excluded)
             DispatchQueue.main.async {
                 self.scanPublication.submit {
@@ -707,8 +731,13 @@ final class WindowService {
         return (hasNew && hasWindow) ? .fallback : .none
     }
 
-    private func newWindowCommand(_ identity: WindowIdentity, request: WindowCommandRequest? = nil) -> AXUIElement? {
-        guard resolve(identity) != nil, request?.isCancelled != true else { return nil }
+    private func newWindowCommand(_ identity: WindowIdentity, request: WindowCommandRequest? = nil, verifyElement: Bool = true) -> AXUIElement? {
+        if verifyElement {
+            guard resolve(identity) != nil else { return nil }
+        } else {
+            guard matchesProcess(identity) else { return nil }
+        }
+        guard request?.isCancelled != true else { return nil }
         let app = AXUIElementCreateApplication(identity.pid)
         AXUIElementSetMessagingTimeout(app,0.1)
         guard let menu = AX.element(app,kAXMenuBarAttribute) else { return nil }
@@ -737,13 +766,25 @@ final class WindowService {
         return shortcut
     }
     func canCreateWindow(_ identity: WindowIdentity) async -> Bool {
+        let appKey = TaskbarAppIdentity(pid: identity.pid, launched: identity.launched)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = menuCacheLock.withLock({ canCreateWindowCache[appKey] }), cached.expires > now {
+            return cached.allowed
+        }
         let request = WindowCommandRequest()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 request.setCompletion { continuation.resume(returning:$0) }
-                queue.async {
+                menuQueue.async {
                     guard !request.isCancelled else { return }
-                    request.complete(self.newWindowCommand(identity,request:request) != nil)
+                    let allowed = self.newWindowCommand(identity, request: request, verifyElement: false) != nil
+                    if !request.isCancelled {
+                        let resolvedNow = ProcessInfo.processInfo.systemUptime
+                        self.menuCacheLock.withLock {
+                            self.canCreateWindowCache[appKey] = (allowed, resolvedNow + 30)
+                        }
+                    }
+                    request.complete(allowed)
                 }
             }
         } onCancel: { request.cancel() }
@@ -774,17 +815,51 @@ final class WindowService {
     }
     private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64; let guardApproved: Bool; let focusRevision: UInt64 }
     private var cache: [Key:Cached] = [:]
-    private struct ProtectedKey: Hashable { let id: WindowIdentity; let fullSize: Bool }
-    // Latest normal thumbnail and full-size image per live window. These are
-    // shared NSImage references, exempt from ordinary cache eviction while active.
-    private var protectedPreviews: [ProtectedKey:NSImage] = [:]
+    private struct ProtectedThumbnail {
+        let image: NSImage
+        let bytes: Int
+        var accessed: Date
+    }
+    // Latest verified thumbnail per live window under Stage Manager protection.
+    // Bounded at 50% of maximumCacheBytes (or 20 MiB micro-cap when budget is Off).
+    private var protectedPreviews: [WindowIdentity:ProtectedThumbnail] = [:]
+    var displayedThumbnails: Set<WindowIdentity> = []
+    var preferredThumbnailHeight: CGFloat? = nil
+    var maximumProtectedBytes: Int {
+        guard protectionActive else { return 0 }
+        return maximumCacheBytes > 0 ? maximumCacheBytes / 2 : 20 * 1024 * 1024
+    }
     var protectedPreviewCount: Int { protectedPreviews.count }
     var protectedPreviewBytes: Int {
         var seen=Set<ObjectIdentifier>()
-        return protectedPreviews.values.reduce(0) { bytes,image in
-            guard seen.insert(ObjectIdentifier(image)).inserted else { return bytes }
-            let rep=image.representations.first
-            return bytes+max(1,rep?.pixelsWide ?? Int(image.size.width))*max(1,rep?.pixelsHigh ?? Int(image.size.height))*4
+        return protectedPreviews.values.reduce(0) { bytes,item in
+            guard seen.insert(ObjectIdentifier(item.image)).inserted else { return bytes }
+            return bytes+item.bytes
+        }
+    }
+    private static func imageBytes(_ image: NSImage) -> Int {
+        // Measure backing CGImage pixels rather than NSCGImageSnapshotRep's virtual
+        // pixelsWide, which scales logical point size instead of underlying storage.
+        let rep = image.representations.first
+        if rep != nil, !(rep is NSCustomImageRep),
+           let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return max(1, cg.width) * max(1, cg.height) * 4
+        }
+        return max(1, rep?.pixelsWide ?? Int(image.size.width)) * max(1, rep?.pixelsHigh ?? Int(image.size.height)) * 4
+    }
+    private func storeProtectedThumbnail(_ image: NSImage, for id: WindowIdentity) {
+        guard protectionActive else { return }
+        protectedPreviews[id] = ProtectedThumbnail(image: image, bytes: Self.imageBytes(image), accessed: now())
+        trimProtectedPreviews()
+    }
+    private func trimProtectedPreviews() {
+        let cap = maximumProtectedBytes
+        guard cap > 0 else { protectedPreviews.removeAll(); return }
+        while protectedPreviewBytes > cap, !protectedPreviews.isEmpty {
+            let candidates = protectedPreviews.filter { !displayedThumbnails.contains($0.key) }
+            let pool = candidates.isEmpty ? protectedPreviews : candidates
+            guard let victim = pool.min(by: { $0.value.accessed < $1.value.accessed })?.key else { break }
+            protectedPreviews.removeValue(forKey: victim)
         }
     }
     func stopProtectedPreviews() {
@@ -822,9 +897,10 @@ final class WindowService {
         if enabled {
             // Verified regular images can predate Stage Manager activation.
             // Protect its reference before a fresh cache hit or trim bypasses capture.
-            for (key,entry) in cache.sorted(by:{ $0.value.generation < $1.value.generation }) {
-                protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)]=entry.image
+            for (key,entry) in cache.sorted(by:{ $0.value.generation < $1.value.generation }) where !key.fullSize {
+                protectedPreviews[key.id] = ProtectedThumbnail(image: entry.image, bytes: entry.bytes, accessed: entry.accessed)
             }
+            trimProtectedPreviews()
             queueFocusedRefresh(focusedWindows)
         }
         trimCache()
@@ -859,7 +935,7 @@ final class WindowService {
         if protectionActive && rejectedWindows.contains(id) { return "Bring this window to the front once" }
         return "Preview unavailable"
     }
-    var cacheLifespan: Double = 30
+    var cacheLifespan: Double = 30 { didSet { armExpirySweep() } }
     var maximumCacheBytes = PreviewCacheBudget.economical.bytes { didSet { trimCache() } }
     private var minimizedWindows: Set<WindowIdentity> = []
     private var nativeFullscreenWindows: Set<WindowIdentity> = []
@@ -887,6 +963,7 @@ final class WindowService {
     private var cacheGeneration: UInt64 = 0
     private var reclaimOnRelease: Set<Key> = []
     private var memoryPressure: DispatchSourceMemoryPressure?
+    private var expirySweepWork: DispatchWorkItem?
     var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
     var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var cacheEntryCount: Int { cache.count }
@@ -921,10 +998,16 @@ final class WindowService {
         self.systemStageManagerEnabled=stageManagerEnabled
         self.captureTimeout = captureTimeout
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
-        pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.releaseUnusedImages() } }
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let event = DispatchSource.MemoryPressureEvent(rawValue: self.memoryPressure?.data ?? 0)
+                self.handleMemoryPressure(event)
+            }
+        }
         memoryPressure = pressure; pressure.resume()
     }
-    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel() }
+    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel(); expirySweepWork?.cancel() }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
@@ -983,10 +1066,14 @@ final class WindowService {
                 .min(by:{ $0.value.accessed < $1.value.accessed })?.key else { break }
             cache[oldest] = nil
         }
+        trimProtectedPreviews()
+        armExpirySweep()
     }
     func clearCachedImages() {
         focusRefreshTask?.cancel(); focusRefreshTask=nil
+        expirySweepWork?.cancel(); expirySweepWork = nil
         cache.removeAll(); reclaimOnRelease.removeAll()
+        content = nil; contentDate = .distantPast
         // Clear affects the refresh cache, not protected last-good image references.
         // An already submitted screenshot can finish after Clear. Retire its
         // request so that completion cannot repopulate the cleared cache.
@@ -994,11 +1081,63 @@ final class WindowService {
         requests.removeAll(); waiting.removeAll()
         for request in retired { finishRetiredRequest(request) }
     }
+    func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        releaseUnusedImages()
+        guard event.contains(.critical) else { return }
+        content = nil; contentDate = .distantPast
+        protectedPreviews = protectedPreviews.filter { id, _ in
+            displayedThumbnails.contains(id) || protections.values.contains { $0.id == id }
+        }
+        armExpirySweep()
+    }
     func releaseUnusedImages() {
         let protected = Set(protections.values)
         reclaimOnRelease.formUnion(protected)
         cache = cache.filter { protected.contains($0.key) }
+        content = nil; contentDate = .distantPast
         trimCache()
+    }
+    func purgeExpiredCache() {
+        let currentTime = now()
+        if cacheLifespan > 0 {
+            let activeProtected = Set(protections.values)
+            cache = cache.filter { key, entry in
+                activeProtected.contains(key) || currentTime.timeIntervalSince(entry.captured) < cacheLifespan
+            }
+        }
+        let contentTTL = max(5.0, cacheLifespan)
+        if content != nil && currentTime.timeIntervalSince(contentDate) >= contentTTL {
+            content = nil; contentDate = .distantPast
+        }
+        armExpirySweep()
+    }
+    private func armExpirySweep() {
+        expirySweepWork?.cancel()
+        expirySweepWork = nil
+        let currentTime = now()
+        var nextDeadline: Date?
+        if cacheLifespan > 0, !cache.isEmpty {
+            let activeProtected = Set(protections.values)
+            let earliestCaptured = cache.filter { !activeProtected.contains($0.key) }.values.map(\.captured).min()
+            if let earliestCaptured {
+                nextDeadline = earliestCaptured.addingTimeInterval(cacheLifespan)
+            }
+        }
+        if content != nil {
+            let contentExpiry = contentDate.addingTimeInterval(max(5.0, cacheLifespan))
+            nextDeadline = nextDeadline.map { min($0, contentExpiry) } ?? contentExpiry
+        }
+        guard let nextDeadline else { return }
+        let delay = max(0.05, nextDeadline.timeIntervalSince(currentTime))
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.expirySweepWork = nil
+                self.purgeExpiredCache()
+            }
+        }
+        expirySweepWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
     func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
                  fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil) async -> NSImage? {
@@ -1042,8 +1181,10 @@ final class WindowService {
     }
     private func fallback(_ key: Key) -> NSImage? {
         if let image=cached(key.id,quality:key.quality,fullSize:key.fullSize,size:key.size) { return image }
-        guard protectionActive else { return nil }
-        return protectedPreviews[ProtectedKey(id:key.id,fullSize:key.fullSize)]
+        guard protectionActive, !key.fullSize, var protected = protectedPreviews[key.id] else { return nil }
+        protected.accessed = now()
+        protectedPreviews[key.id] = protected
+        return protected.image
     }
     private func cancel(_ key: Key, waiter: UUID) {
         guard let request = requests[key] else { return }
@@ -1093,8 +1234,8 @@ final class WindowService {
                     }
                 }
                 if guarded && image == nil { rejected=true }
-                if guarded, let image, requests[request.key] === request {
-                    protectedPreviews[ProtectedKey(id:request.id,fullSize:request.key.fullSize)]=image
+                if guarded, !request.key.fullSize, let image, requests[request.key] === request {
+                    storeProtectedThumbnail(image, for: request.id)
                 }
                 active -= 1
                 request.task = nil
@@ -1108,10 +1249,8 @@ final class WindowService {
                     // retain() removes retired requests, so closed windows cannot
                     // be resurrected by this completion.
                     if let image, maximumCacheBytes > 0 {
-                        let rep = image.representations.first
-                        let width = rep?.pixelsWide ?? Int(image.size.width), height = rep?.pixelsHigh ?? Int(image.size.height)
                         cacheGeneration &+= 1
-                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:max(1,width)*max(1,height)*4,generation:cacheGeneration,guardApproved:approved,focusRevision:focusRevision)
+                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:Self.imageBytes(image),generation:cacheGeneration,guardApproved:approved,focusRevision:focusRevision)
                         if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
                         trimCache()
                     }
@@ -1170,22 +1309,33 @@ final class WindowService {
             let x = a.frame.intersection(nsFrame), y = b.frame.intersection(nsFrame)
             return (x.isNull ? 0 : x.width*x.height) < (y.isNull ? 0 : y.width*y.height)
         }
-        let pixels = quality.pixels(for:logicalSize ?? window.frame.size,scale:screen?.backingScaleFactor ?? 1)
+        let captureLogical: CGSize
+        let baseLogical = logicalSize ?? window.frame.size
+        if size == nil, let maxH = preferredThumbnailHeight, maxH > 0, baseLogical.height > maxH {
+            let scaleDown = maxH / baseLogical.height
+            captureLogical = CGSize(width: max(1, baseLogical.width * scaleDown), height: maxH)
+        } else {
+            captureLogical = baseLogical
+        }
+        let pixels = quality.pixels(for: captureLogical, scale: screen?.backingScaleFactor ?? 1)
         config.width = Int(pixels.width); config.height = Int(pixels.height)
         config.showsCursor = false; config.ignoreShadowsSingleWindow = true
         guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
-        return NSImage(cgImage:cg,size:logicalSize ?? window.frame.size)
+        armExpirySweep()
+        return NSImage(cgImage:cg,size:baseLogical)
     }
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
         windowSizes = windowSizes.filter { ids.contains($0.key) }
         rejectedWindows.formIntersection(ids); focusedWindows.formIntersection(ids)
+        displayedThumbnails.formIntersection(ids)
         focusRevisions=focusRevisions.filter { ids.contains($0.key) }
         if focusedWindows.isEmpty { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         cache = cache.filter { ids.contains($0.key.id) }
-        protectedPreviews=protectedPreviews.filter { ids.contains($0.key.id) }
+        protectedPreviews = protectedPreviews.filter { ids.contains($0.key) }
         protections = protections.filter { ids.contains($0.value.id) }
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
+        armExpirySweep()
         for (key,request) in requests where !ids.contains(key.id) {
             requests[key] = nil
             finishRetiredRequest(request)

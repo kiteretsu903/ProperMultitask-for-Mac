@@ -156,6 +156,7 @@ import AppKit
         animation.toValue = Double(to)
         animation.duration = duration
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ShelfMotionRate.configure(animation)
         light.add(animation, forKey: key)
     }
 }

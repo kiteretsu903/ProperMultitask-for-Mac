@@ -19,6 +19,7 @@ import SwiftUI
         let motion = CABasicAnimation(keyPath:key); motion.fromValue = old; motion.toValue = value
         motion.duration = reduced ? 0.10 : duration
         motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        ShelfMotionRate.configure(motion)
         layer.add(motion,forKey:"shelf-"+key)
     }
     static func transform(x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1) -> NSValue {

@@ -62,6 +62,7 @@ import AppKit
             let fade = CABasicAnimation(keyPath:"opacity")
             fade.fromValue = start; fade.toValue = end; fade.duration = duration
             fade.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
+            ShelfMotionRate.configure(fade)
             view.layer?.add(fade,forKey:Self.animationKey)
         }
         CATransaction.commit()

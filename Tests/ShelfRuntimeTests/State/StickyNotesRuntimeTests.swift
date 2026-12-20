@@ -760,4 +760,92 @@ final class StickyNotesRuntimeTests: XCTestCase {
         controller.hide(animated: false)
         await controller.flush()
     }
+
+    @MainActor
+    func testIncrementalEditingAndCursorSwitchMatchFreshFullRestyle() {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 220),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        let refPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 220),
+                               styleMask: [.borderless], backing: .buffered, defer: false)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 220))
+        let refContainer = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 220))
+        let edited = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 200))
+        let reference = StickyMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 200))
+        container.addSubview(edited)
+        refContainer.addSubview(reference)
+        let editedLayout = StickyLayoutManagerDelegate()
+        let referenceLayout = StickyLayoutManagerDelegate()
+        edited.layoutManager?.delegate = editedLayout
+        reference.layoutManager?.delegate = referenceLayout
+        panel.contentView = container
+        refPanel.contentView = refContainer
+        panel.makeKeyAndOrderFront(nil)
+        refPanel.orderFront(nil)
+        defer {
+            panel.makeFirstResponder(nil); panel.orderOut(nil); panel.contentView = nil
+            refPanel.makeFirstResponder(nil); refPanel.orderOut(nil); refPanel.contentView = nil
+        }
+
+        // Start on plain note: desiredCursor skips attribute scan (!hasInteractiveSpans).
+        edited.string = "Plain first line\nSecond plain line"
+        edited.applyMarkdownStyling()
+        XCTAssertEqual(edited.desiredCursor(at: NSPoint(x: 12, y: 10), modifierFlags: []), .iBeam)
+
+        // Transition into rich markdown via incremental edits + caret switches.
+        XCTAssertTrue(panel.makeFirstResponder(edited))
+        edited.setSelectedRange(NSRange(location: 0, length: 0))
+        let storage = edited.textStorage!
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "# ")
+        edited.didChangeText()
+
+        let tailLoc = (edited.string as NSString).length
+        edited.setSelectedRange(NSRange(location: tailLoc, length: 0))
+        storage.replaceCharacters(in: NSRange(location: tailLoc, length: 0), with: "\n- [ ] call https://example.com\n> **bold** ~~strike~~")
+        edited.didChangeText()
+        edited.setSelectedRange(NSRange(location: 2, length: 0))
+
+        // Delete newline in middle and move cursor to last line.
+        let nsBefore = edited.string as NSString
+        let sepLoc = nsBefore.range(of: "\nSecond").location
+        storage.replaceCharacters(in: NSRange(location: sepLoc, length: 1), with: " ")
+        edited.didChangeText()
+        let endLoc = (edited.string as NSString).length
+        edited.setSelectedRange(NSRange(location: endLoc, length: 0))
+
+        // Compare focused active-line attributes against a fresh full-restyle view.
+        reference.updateExternalText(edited.string)
+        XCTAssertTrue(refPanel.isVisible)
+        XCTAssertTrue(refPanel.makeFirstResponder(reference))
+        reference.setSelectedRange(edited.selectedRange())
+        reference.applyMarkdownStyling()
+
+        let keys: [NSAttributedString.Key] = [
+            .font, .foregroundColor, .paragraphStyle, .strikethroughStyle,
+            StickyMarkdownTextView.linkAttributeKey,
+            StickyMarkdownTextView.checkboxAttributeKey,
+            StickyMarkdownTextView.blockquoteAttributeKey,
+            StickyMarkdownTextView.hiddenSyntaxAttributeKey,
+        ]
+        func assertAttributesMatch(phase: String) {
+            let len = (edited.string as NSString).length
+            let refStorage = reference.textStorage!
+            XCTAssertEqual(storage.length, refStorage.length, phase)
+            for idx in 0..<len {
+                let eAttrs = storage.attributes(at: idx, effectiveRange: nil)
+                let rAttrs = refStorage.attributes(at: idx, effectiveRange: nil)
+                for key in keys {
+                    let lhs = eAttrs[key] as? NSObject
+                    let rhs = rAttrs[key] as? NSObject
+                    XCTAssertEqual(lhs, rhs, "\(phase): Mismatch for \(key.rawValue) at utf16 index \(idx)")
+                }
+            }
+        }
+        assertAttributesMatch(phase: "focused")
+
+        // Also verify unfocused incremental resign symmetry.
+        panel.makeFirstResponder(nil)
+        refPanel.makeFirstResponder(nil)
+        assertAttributesMatch(phase: "unfocused")
+    }
 }

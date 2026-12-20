@@ -256,6 +256,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                                           canDrag:model.customCategories && model.categoryControlsReady,
                                           enabled:model.categoryControlsReady,
                                           label:allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected category",
+                                          iconForApp:{ model.controller.shelf.cachedCategoryIcon(for: $0) },
                                           moveApp:{ appID, targetID in
                                               model.changeCategories(.edit(.moveApps([appID],to:targetID))) { success in
                                                   if success { selectedApps.remove(appID) }

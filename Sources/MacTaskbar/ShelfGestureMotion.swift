@@ -78,36 +78,107 @@ enum ShelfGestureOverpull {
     }
 }
 
-/// Exact critical-damping step. Updating a target preserves displayed position
-/// and velocity; it does not restart a timed animation on each input packet.
+/// Exact critical-damping step (with optional continuous speed saturation).
+/// Updating a target preserves displayed position and velocity without restarting.
 private enum ShelfGestureFollower {
     @discardableResult static func advance(position: inout Double, velocity: inout Double, target: Double,
                         seconds: Double, frequency: Double, maximumSpeed: Double = .infinity,
                         bounds: ClosedRange<Double>? = nil) -> Bool {
-        // Bound the attracting error, rather than clipping the resulting speed.
-        // This preserves the displayed velocity when a large target step arrives.
-        let reach = 2*maximumSpeed/frequency
-        // A limited goal moves with the current position. Recompute it within
-        // the frame; freezing it for a whole 60 Hz frame falsely damps the
-        // terminal velocity almost to rest before the next goal moves again.
-        // This is a numerical resolution, not an additional animation duration.
-        let count = maximumSpeed.isFinite ? max(1,Int(ceil(seconds*frequency*128))) : 1
-        let step = seconds/Double(count), decay = exp(-frequency*step)
-        var bounded = false
-        for _ in 0..<count {
-            let goal = position+min(reach,max(-reach,target-position))
-            let error = position-goal, coefficient = velocity+frequency*error
-            position = goal+(error+coefficient*step)*decay
-            velocity = (velocity-frequency*coefficient*step)*decay
+        var remaining = max(0,seconds), bounded = false
+        let hasCap = maximumSpeed.isFinite
+        let reach = hasCap ? 2*maximumSpeed/frequency : Double.infinity
+        for _ in 0..<16 where remaining > 1e-11 {
             if let bounds {
-                if position > bounds.upperBound {
+                if position >= bounds.upperBound && (velocity > 0 || (velocity == 0 && target > bounds.upperBound)) {
                     position = bounds.upperBound
                     if velocity > 0 { velocity = 0; bounded = true }
+                    if target >= bounds.upperBound { break }
                 }
-                if position < bounds.lowerBound {
+                if position <= bounds.lowerBound && (velocity < 0 || (velocity == 0 && target < bounds.lowerBound)) {
                     position = bounds.lowerBound
                     if velocity < 0 { velocity = 0; bounded = true }
+                    if target <= bounds.lowerBound { break }
                 }
+            }
+            let diff = target-position
+            let saturated: Bool
+            if !hasCap {
+                saturated = false
+            } else if abs(diff) > reach+1e-12 {
+                saturated = true
+            } else if abs(diff) < reach-1e-12 {
+                saturated = false
+            } else {
+                // On the regime boundary: stay saturated only when velocity drives away from target.
+                saturated = (diff > 0 && velocity < 0) || (diff < 0 && velocity > 0)
+            }
+            let x0 = position, v0 = velocity
+            let dir = diff >= 0 ? 1.0 : -1.0
+            let vLim = dir*maximumSpeed
+            func eval(_ dt: Double) -> (x: Double, v: Double) {
+                if saturated {
+                    let e2 = exp(-2*frequency*dt)
+                    let dv = v0-vLim
+                    return (x0+vLim*dt+dv/(2*frequency)*(1-e2),vLim+dv*e2)
+                } else {
+                    let d = exp(-frequency*dt)
+                    let err = x0-target, coeff = v0+frequency*err
+                    return (target+(err+coeff*dt)*d,(v0-frequency*coeff*dt)*d)
+                }
+            }
+            var stepDt = remaining
+            if saturated {
+                if (dir > 0 && v0 < 0) || (dir < 0 && v0 > 0) {
+                    let tStar = log(1-v0/vLim)/(2*frequency)
+                    if tStar > 1e-11 && tStar < stepDt { stepDt = tStar }
+                }
+            } else {
+                let coeff = v0+frequency*(x0-target)
+                if abs(coeff) > 1e-14 {
+                    let tStar = v0/(frequency*coeff)
+                    if tStar > 1e-11 && tStar < stepDt { stepDt = tStar }
+                }
+            }
+            let end = eval(stepDt)
+            var hitTime: Double? = nil
+            var hitThreshold = 0.0
+            var hitIsBound = false
+            func testCrossing(_ threshold: Double, isBound: Bool) {
+                guard (x0 < threshold && end.x > threshold) || (x0 > threshold && end.x < threshold) else { return }
+                var lo = 0.0, hi = stepDt
+                let rising = end.x > x0
+                for _ in 0..<22 {
+                    let mid = 0.5*(lo+hi)
+                    let xm = eval(mid).x
+                    if abs(xm-threshold) <= 1e-12 { lo = mid; hi = mid; break }
+                    if (rising && xm < threshold) || (!rising && xm > threshold) { lo = mid } else { hi = mid }
+                }
+                let tc = 0.5*(lo+hi)
+                if hitTime == nil || tc < hitTime! {
+                    hitTime = tc; hitThreshold = threshold; hitIsBound = isBound
+                }
+            }
+            if hasCap {
+                if saturated {
+                    testCrossing(dir > 0 ? target-reach : target+reach,isBound:false)
+                } else {
+                    testCrossing(target-reach,isBound:false)
+                    testCrossing(target+reach,isBound:false)
+                }
+            }
+            if let bounds {
+                testCrossing(bounds.lowerBound,isBound:true)
+                testCrossing(bounds.upperBound,isBound:true)
+            }
+            if let tc = hitTime {
+                let stopped = eval(tc)
+                position = hitThreshold
+                velocity = hitIsBound ? 0 : stopped.v
+                if hitIsBound { bounded = true }
+                remaining -= tc
+            } else {
+                position = end.x; velocity = end.v
+                remaining -= stepDt
             }
         }
         if abs(position-target) < 0.000001, abs(velocity) < 0.0001 {

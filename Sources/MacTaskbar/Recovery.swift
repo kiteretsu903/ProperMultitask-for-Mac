@@ -28,13 +28,45 @@ enum ShortcutRecovery {
     }
 
     static func watchdog(parent: Int32, directory: URL) {
-        while kill(parent, 0) == 0 { usleep(500_000) }
+        waitForProcessExit(parent)
         let lease = ShelfSystemHotKeyLease(directory:directory)
         for _ in 0..<5 {
             // A successor might already own the shortcut. run() also checks
             // ownership under the state-directory lock before restoring it.
             guard lease.owned(by:parent) else { return }
             if run(directory:directory,expectedOwner:parent) { return }
+            usleep(500_000)
+        }
+    }
+
+    private static func waitForProcessExit(_ pid: Int32) {
+        guard pid > 0, kill(pid, 0) == 0 || errno != ESRCH else { return }
+        let kq = kqueue()
+        guard kq >= 0 else {
+            while kill(pid, 0) == 0 || errno != ESRCH { usleep(500_000) }
+            return
+        }
+        defer { close(kq) }
+        var event = kevent(
+            ident: UInt(pid),
+            filter: Int16(EVFILT_PROC),
+            flags: UInt16(EV_ADD | EV_ONESHOT),
+            fflags: UInt32(NOTE_EXIT),
+            data: 0,
+            udata: nil
+        )
+        if kevent(kq, &event, 1, nil, 0, nil) < 0 {
+            if errno == ESRCH { return }
+            while kill(pid, 0) == 0 || errno != ESRCH { usleep(500_000) }
+            return
+        }
+        if kill(pid, 0) != 0 && errno == ESRCH { return }
+        while true {
+            var out = kevent()
+            let count = kevent(kq, nil, 0, &out, 1, nil)
+            if count > 0 { break }
+            if count < 0 && errno == EINTR { continue }
+            if kill(pid, 0) != 0 && errno == ESRCH { break }
             usleep(500_000)
         }
     }

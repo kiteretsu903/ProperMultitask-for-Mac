@@ -344,7 +344,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     }
 }
 
-@MainActor final class StickyMarkdownTextView: NSTextView {
+@MainActor final class StickyMarkdownTextView: NSTextView, NSTextStorageDelegate {
     nonisolated static let linkAttributeKey = NSAttributedString.Key("StickyMarkdownLinkURL")
     nonisolated static let hiddenSyntaxAttributeKey = NSAttributedString.Key("StickyMarkdownHiddenSyntax")
     nonisolated static let blockquoteAttributeKey = NSAttributedString.Key("StickyMarkdownBlockquote")
@@ -359,6 +359,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         baseFontSize = newFontSize
         insertionPointColor = newPalette.ink
         if changed {
+            forceFullRestyle = true
             applyMarkdownStyling()
         }
     }
@@ -421,9 +422,14 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     }
 
     private var isApplyingStyling = false
+    private var forceFullRestyle = true
     private var activeLineRange: NSRange?
     private var lastStyledText = ""
     private var previousHiddenSpans: Set<HiddenSpan> = []
+    private var cachedRuns: [StickyMarkdownRun] = []
+    private var hasInteractiveSpans = false
+    private var pendingEditRange: NSRange?
+    private var pendingEditDelta = 0
     private var cachedTypography: CachedTypography?
     private var pointerTrackingArea: NSTrackingArea?
     private var cursorTrackingArea: NSTrackingArea?
@@ -463,7 +469,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
 
     func desiredCursor(at localPoint: NSPoint, modifierFlags: NSEvent.ModifierFlags) -> NSCursor {
         guard visibleRect.contains(localPoint) else { return .arrow }
-        guard let layoutManager, let textContainer else { return .iBeam }
+        guard hasInteractiveSpans, let layoutManager, let textContainer else { return .iBeam }
         let containerPoint = NSPoint(x: localPoint.x - textContainerOrigin.x, y: localPoint.y - textContainerOrigin.y)
         var fraction: CGFloat = 0
         let index = layoutManager.characterIndex(for: containerPoint, in: textContainer, fractionOfDistanceBetweenInsertionPoints: &fraction)
@@ -546,9 +552,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             onEditingChanged?(true)
         }
         if ok && !hasMarkedText() {
-            let next = currentActiveLineRange()
-            if activeLineRange != next {
-                activeLineRange = next
+            if activeLineRange != currentActiveLineRange() {
                 applyMarkdownStyling()
             }
         }
@@ -561,7 +565,6 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             onEditingChanged?(false)
         }
         if ok && !hasMarkedText() && activeLineRange != nil {
-            activeLineRange = nil
             applyMarkdownStyling(forceInactive: true)
         }
         return ok
@@ -570,9 +573,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
         guard !stillSelectingFlag, !isApplyingStyling, !hasMarkedText() else { return }
-        let next = currentActiveLineRange()
-        if activeLineRange != next {
-            activeLineRange = next
+        if activeLineRange != currentActiveLineRange() {
             applyMarkdownStyling()
         }
     }
@@ -591,19 +592,24 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
     }
 
     override func didChangeText() {
+        ensureTextStorageDelegate()
         super.didChangeText()
         if !hasMarkedText() {
             applyMarkdownStyling()
+        } else {
+            forceFullRestyle = true
         }
         onContentChanged?(string)
     }
 
     override func unmarkText() {
         super.unmarkText()
+        forceFullRestyle = true
         applyMarkdownStyling()
     }
 
     func updateExternalText(_ text: String) {
+        ensureTextStorageDelegate()
         guard string != text, !hasMarkedText() else { return }
         let selected = selectedRange()
         breakUndoCoalescing()
@@ -613,45 +619,44 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         let clampedLoc = min(selected.location, maxLen)
         let clampedLen = min(selected.length, maxLen - clampedLoc)
         setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+        forceFullRestyle = true
         applyMarkdownStyling()
     }
 
-    func applyMarkdownStyling(forceInactive: Bool = false) {
-        guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage else { return }
-        isApplyingStyling = true
-        defer { isApplyingStyling = false }
-
-        let totalRange = NSRange(location: 0, length: storage.length)
-        let typo = typography()
-        let baseFont = typo.baseFont
-        let baseParagraph = typo.baseParagraph
-
-        typingAttributes = [
-            .font: baseFont,
-            .foregroundColor: palette.ink,
-            .paragraphStyle: baseParagraph,
-        ]
-
-        let textChanged = lastStyledText != string
-        lastStyledText = string
-
-        guard totalRange.length > 0 else {
-            previousHiddenSpans = []
-            return
+    private func ensureTextStorageDelegate() {
+        if let storage = textStorage, storage.delegate !== self {
+            storage.delegate = self
+            forceFullRestyle = true
         }
+    }
 
-        let selected = selectedRange()
-        activeLineRange = forceInactive ? nil : currentActiveLineRange()
-        storage.beginEditing()
-        storage.setAttributes([
-            .font: baseFont,
-            .foregroundColor: palette.ink,
-            .paragraphStyle: baseParagraph,
-        ], range: totalRange)
+    nonisolated func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        MainActor.assumeIsolated {
+            guard !isApplyingStyling else { return }
+            if pendingEditRange != nil || hasMarkedText() {
+                forceFullRestyle = true
+                pendingEditRange = nil
+                pendingEditDelta = 0
+            } else {
+                pendingEditRange = editedRange
+                pendingEditDelta = delta
+            }
+        }
+    }
 
-        let runs = StickyMarkdown.parse(string)
+    private static func isInteractive(_ kind: StickyMarkdownRun.Kind) -> Bool {
+        switch kind {
+        case .checkbox, .link: return true
+        default: return false
+        }
+    }
 
-        for run in runs where run.range.location + run.range.length <= totalRange.length {
+    private static func applyRunStyling(_ runs: [StickyMarkdownRun], to storage: NSTextStorage, totalLength: Int,
+                                        typo: CachedTypography, palette: StickyColorPalette,
+                                        activeLineRange: NSRange?, outHiddenSpans: inout Set<HiddenSpan>) {
+        let baseFont = typo.baseFont
+        for run in runs where run.range.location + run.range.length <= totalLength {
             switch run.kind {
             case .heading(let level):
                 let headingFont = level == 1 ? typo.h1Font : typo.h2Font
@@ -665,7 +670,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             case .listItem:
                 storage.addAttribute(.paragraphStyle, value: typo.listParagraph, range: run.range)
             case .checkbox(let checked, let boxRange):
-                if boxRange.location + boxRange.length <= totalRange.length {
+                if boxRange.location + boxRange.length <= totalLength {
                     storage.addAttributes([
                         .font: typo.checkboxFont,
                         .foregroundColor: checked ? palette.checkboxAccent : palette.ink.withAlphaComponent(0.75),
@@ -677,7 +682,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             }
         }
 
-        for run in runs where run.range.location + run.range.length <= totalRange.length {
+        for run in runs where run.range.location + run.range.length <= totalLength {
             switch run.kind {
             case .bold:
                 storage.enumerateAttribute(.font, in: run.range) { value, subrange, _ in
@@ -712,8 +717,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
             }
         }
 
-        var newHiddenSpans: Set<HiddenSpan> = []
-        for run in runs where run.range.location + run.range.length <= totalRange.length {
+        for run in runs where run.range.location + run.range.length <= totalLength {
             switch run.kind {
             case .listMarker:
                 storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
@@ -722,7 +726,7 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
                 if reveal {
                     storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
                 } else {
-                    newHiddenSpans.insert(HiddenSpan(run.range))
+                    outHiddenSpans.insert(HiddenSpan(run.range))
                     storage.addAttributes([
                         .foregroundColor: NSColor.clear,
                         Self.hiddenSyntaxAttributeKey: true,
@@ -732,7 +736,197 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
                 break
             }
         }
+    }
 
+    func applyMarkdownStyling(forceInactive: Bool = false) {
+        ensureTextStorageDelegate()
+        guard !isApplyingStyling, !hasMarkedText(), let storage = textStorage else { return }
+        isApplyingStyling = true
+        defer { isApplyingStyling = false }
+
+        let totalRange = NSRange(location: 0, length: storage.length)
+        let typo = typography()
+        let baseFont = typo.baseFont
+        let baseParagraph = typo.baseParagraph
+
+        typingAttributes = [
+            .font: baseFont,
+            .foregroundColor: palette.ink,
+            .paragraphStyle: baseParagraph,
+        ]
+
+        let textChanged = lastStyledText != string
+        lastStyledText = string
+        let editRange = pendingEditRange
+        let editDelta = pendingEditDelta
+        pendingEditRange = nil
+        pendingEditDelta = 0
+
+        guard totalRange.length > 0 else {
+            cachedRuns = []
+            hasInteractiveSpans = false
+            previousHiddenSpans = []
+            forceFullRestyle = false
+            activeLineRange = nil
+            return
+        }
+
+        let selected = selectedRange()
+        let previousActiveLine = activeLineRange
+        let nextActiveLine = forceInactive ? nil : currentActiveLineRange()
+        activeLineRange = nextActiveLine
+
+        if !textChanged && !forceFullRestyle {
+            guard previousActiveLine != nextActiveLine else { return }
+            let changedSpans: Set<HiddenSpan> = {
+                var newHidden = previousHiddenSpans
+                storage.beginEditing()
+                for run in cachedRuns where run.kind == .syntaxMarker && run.range.location + run.range.length <= totalRange.length {
+                    let nearOld = previousActiveLine.map { NSIntersectionRange($0, run.range).length > 0 } ?? false
+                    let nearNew = nextActiveLine.map { NSIntersectionRange($0, run.range).length > 0 } ?? false
+                    guard nearOld || nearNew else { continue }
+                    let span = HiddenSpan(run.range)
+                    let reveal = nearNew
+                    if reveal {
+                        newHidden.remove(span)
+                        storage.removeAttribute(Self.hiddenSyntaxAttributeKey, range: run.range)
+                        storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
+                    } else {
+                        newHidden.insert(span)
+                        storage.addAttributes([
+                            .foregroundColor: NSColor.clear,
+                            Self.hiddenSyntaxAttributeKey: true,
+                        ], range: run.range)
+                    }
+                }
+                storage.endEditing()
+                let diff = previousHiddenSpans.symmetricDifference(newHidden)
+                previousHiddenSpans = newHidden
+                return diff
+            }()
+            if !changedSpans.isEmpty {
+                for span in changedSpans {
+                    let intersected = NSIntersectionRange(span.nsRange, totalRange)
+                    guard intersected.length > 0 else { continue }
+                    layoutManager?.invalidateGlyphs(forCharacterRange: intersected, changeInLength: 0, actualCharacterRange: nil)
+                    layoutManager?.invalidateLayout(forCharacterRange: intersected, actualCharacterRange: nil)
+                }
+                needsDisplay = true
+            }
+            if selectedRange() != selected { setSelectedRange(selected) }
+            return
+        }
+
+        if textChanged && !forceFullRestyle, let edited = editRange {
+            let nsString = string as NSString
+            let probeStart = min(max(0, edited.location), nsString.length)
+            let probeLen = min(edited.length + 1, max(0, nsString.length - probeStart))
+            let dirtyRange = nsString.lineRange(for: NSRange(location: probeStart, length: probeLen))
+            let dirtyEndPost = NSMaxRange(dirtyRange)
+            let oldDirtyEnd = max(edited.location, dirtyEndPost - editDelta)
+            let shiftedOldActive = previousActiveLine.map { oldActive -> NSRange in
+                if oldActive.location >= oldDirtyEnd {
+                    return NSRange(location: max(0, oldActive.location + editDelta), length: oldActive.length)
+                }
+                return oldActive
+            }
+
+            var updatedRuns: [StickyMarkdownRun] = []
+            updatedRuns.reserveCapacity(cachedRuns.count + 8)
+            var updatedHidden: Set<HiddenSpan> = []
+            for run in cachedRuns {
+                let rEnd = NSMaxRange(run.range)
+                if rEnd <= dirtyRange.location {
+                    updatedRuns.append(run)
+                } else if run.range.location >= oldDirtyEnd {
+                    let shifted = NSRange(location: max(0, run.range.location + editDelta), length: run.range.length)
+                    updatedRuns.append(StickyMarkdownRun(range: shifted, kind: run.kind))
+                }
+            }
+            var oldHiddenInDirty: Set<HiddenSpan> = []
+            for span in previousHiddenSpans {
+                let sEnd = span.location + span.length
+                if sEnd <= dirtyRange.location {
+                    updatedHidden.insert(span)
+                } else if span.location >= oldDirtyEnd {
+                    updatedHidden.insert(HiddenSpan(NSRange(location: max(0, span.location + editDelta), length: span.length)))
+                } else {
+                    let clampedLoc = min(span.location, totalRange.length)
+                    let clampedLen = min(span.length, totalRange.length - clampedLoc)
+                    if clampedLen > 0 { oldHiddenInDirty.insert(HiddenSpan(NSRange(location: clampedLoc, length: clampedLen))) }
+                }
+            }
+
+            let localRuns = StickyMarkdown.parse(string, in: dirtyRange)
+            var localHidden: Set<HiddenSpan> = []
+            storage.beginEditing()
+            if dirtyRange.length > 0 {
+                storage.setAttributes([
+                    .font: baseFont,
+                    .foregroundColor: palette.ink,
+                    .paragraphStyle: baseParagraph,
+                ], range: dirtyRange)
+                Self.applyRunStyling(localRuns, to: storage, totalLength: totalRange.length,
+                                     typo: typo, palette: palette, activeLineRange: nextActiveLine,
+                                     outHiddenSpans: &localHidden)
+            }
+            var activeToggleDiff: Set<HiddenSpan> = []
+            for run in updatedRuns where run.kind == .syntaxMarker && run.range.location + run.range.length <= totalRange.length {
+                let nearOld = shiftedOldActive.map { NSIntersectionRange($0, run.range).length > 0 } ?? false
+                let nearNew = nextActiveLine.map { NSIntersectionRange($0, run.range).length > 0 } ?? false
+                guard nearOld || nearNew else { continue }
+                let span = HiddenSpan(run.range)
+                if nearNew {
+                    if updatedHidden.remove(span) != nil { activeToggleDiff.insert(span) }
+                    storage.removeAttribute(Self.hiddenSyntaxAttributeKey, range: run.range)
+                    storage.addAttribute(.foregroundColor, value: palette.syntaxMarker, range: run.range)
+                } else {
+                    if updatedHidden.insert(span).inserted { activeToggleDiff.insert(span) }
+                    storage.addAttributes([
+                        .foregroundColor: NSColor.clear,
+                        Self.hiddenSyntaxAttributeKey: true,
+                    ], range: run.range)
+                }
+            }
+            storage.endEditing()
+
+            updatedRuns.append(contentsOf: localRuns)
+            updatedRuns.sort {
+                $0.range.location != $1.range.location ? $0.range.location < $1.range.location : $0.range.length < $1.range.length
+            }
+            cachedRuns = updatedRuns
+            hasInteractiveSpans = updatedRuns.contains { Self.isInteractive($0.kind) }
+            let diffInDirty = oldHiddenInDirty.symmetricDifference(localHidden)
+            let changedSpans = diffInDirty.union(activeToggleDiff)
+            previousHiddenSpans = updatedHidden.union(localHidden)
+            if !changedSpans.isEmpty {
+                for span in changedSpans {
+                    let intersected = NSIntersectionRange(span.nsRange, totalRange)
+                    guard intersected.length > 0 else { continue }
+                    layoutManager?.invalidateGlyphs(forCharacterRange: intersected, changeInLength: 0, actualCharacterRange: nil)
+                    layoutManager?.invalidateLayout(forCharacterRange: intersected, actualCharacterRange: nil)
+                }
+                needsDisplay = true
+            }
+            if selectedRange() != selected { setSelectedRange(selected) }
+            return
+        }
+
+        forceFullRestyle = false
+        storage.beginEditing()
+        storage.setAttributes([
+            .font: baseFont,
+            .foregroundColor: palette.ink,
+            .paragraphStyle: baseParagraph,
+        ], range: totalRange)
+
+        let runs = StickyMarkdown.parse(string)
+        cachedRuns = runs
+        hasInteractiveSpans = runs.contains { Self.isInteractive($0.kind) }
+        var newHiddenSpans: Set<HiddenSpan> = []
+        Self.applyRunStyling(runs, to: storage, totalLength: totalRange.length,
+                             typo: typo, palette: palette, activeLineRange: nextActiveLine,
+                             outHiddenSpans: &newHiddenSpans)
         storage.endEditing()
         if textChanged || newHiddenSpans != previousHiddenSpans {
             let changedSpans = textChanged

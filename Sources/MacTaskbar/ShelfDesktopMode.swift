@@ -7,11 +7,11 @@ enum ShelfDesktopMode: String { case unknown, normal, showDesktop, missionContro
 struct ShelfGestureSystemSettings: Equatable {
     var occupiedSwipeFingers: Set<Int> = []
 
-    static func read() -> Self {
-        Self(occupiedSwipeFingers: readOccupiedSwipeFingers())
+    static func read(sync: Bool = true) -> Self {
+        Self(occupiedSwipeFingers: readOccupiedSwipeFingers(sync: sync))
     }
 
-    private static func readOccupiedSwipeFingers() -> Set<Int> {
+    private static func readOccupiedSwipeFingers(sync: Bool) -> Set<Int> {
         let keys = [
             ("TrackpadThreeFingerHorizSwipeGesture", 3),
             ("TrackpadThreeFingerVertSwipeGesture", 3),
@@ -39,7 +39,7 @@ struct ShelfGestureSystemSettings: Equatable {
             if let builtIn = (IORegistryEntryCreateCFProperty(device, "MT Built-In" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber)?.boolValue {
                 let name = builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad"
                 let domain = (builtIn ? "com.apple.AppleMultitouchTrackpad" : "com.apple.driver.AppleBluetoothMultitouch.trackpad") as CFString
-                if synchronizedDomains.insert(name).inserted {
+                if sync, synchronizedDomains.insert(name).inserted {
                     CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
                     CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
                 }
@@ -358,7 +358,7 @@ private let shelfDesktopCallback: AXObserverCallback = { _, _, name, context in
     nonisolated func allowsInterception() -> Bool {
         let (currentAX, observed, provider) = stateLock.withLock { (axMode, observedMode, targetDisplayProvider) }
         let displayID = provider?()
-        switch ShelfDesktopProbe.shared.probe(displayID: displayID, maxAge: 0) {
+        switch ShelfDesktopProbe.shared.probe(displayID: displayID, maxAge: 0.12) {
         case .displaced:
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {

@@ -703,6 +703,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     private var preparedSelection: String?
     private var accessiblePage: Int?
     private var lastIndices: Set<Int> = []
+    private var preparedListBand: CGRect?
     override var isFlipped: Bool { true }
     var preparedTiles: [ShelfTile] { indexedTiles.keys.sorted().compactMap { indexedTiles[$0] } }
     init(layout:ShelfPageLayout) {
@@ -718,19 +719,24 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     required init?(coder:NSCoder) { fatalError() }
     func updateBadgeVisibility(editing: Bool) {
         for page in pages.values {
-            if editing && page.badges == nil {
-                let badges = ShelfPassiveTileHost(rootView:ShelfRenderedBadgePage(state:page.state))
-                badges.sizingOptions = []; badges.wantsLayer = true; badges.clipsToBounds = false
-                badges.setAccessibilityHidden(true)
-                badges.frame = page.foreground.frame
-                addSubview(badges,positioned:.above,relativeTo:nil)
-                page.badges = badges
+            if editing {
+                if page.badges == nil {
+                    let badges = ShelfPassiveTileHost(rootView:ShelfRenderedBadgePage(state:page.state))
+                    badges.sizingOptions = []; badges.wantsLayer = true; badges.clipsToBounds = false
+                    badges.setAccessibilityHidden(true)
+                    badges.frame = page.foreground.frame
+                    addSubview(badges,positioned:.above,relativeTo:nil)
+                    page.badges = badges
+                }
+                if page.badges?.isHidden == true { page.badges?.isHidden = false }
+                page.badges?.layoutSubtreeIfNeeded()
+            } else if let badges = page.badges {
+                badges.removeFromSuperview()
+                page.badges = nil
             }
-            if page.badges?.isHidden == editing { page.badges?.isHidden = !editing }
-            if editing { page.badges?.layoutSubtreeIfNeeded() }
         }
     }
-    func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; cachedDefocus = nil; needsLayout = true; prepare() }
+    func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; cachedDefocus = nil; preparedListBand = nil; needsLayout = true; prepare() }
     /// Keep the retained page snapshot current when later layout prepares its tiles.
     func applyArtwork(_ updates: [Int:[CGImage]]) {
         guard !updates.isEmpty else { return }
@@ -848,7 +854,15 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         let geometry = pageLayout.geometry
         if foregroundPlane.frame != bounds { foregroundPlane.frame = bounds }
         let viewport = enclosingScrollView?.documentVisibleRect ?? bounds
-        var indices = folderPagesPending ? Set(batch) : Set(pageLayout.indices(in:viewport))
+        let targetListBand: CGRect?
+        if geometry.verticalList {
+            let minY = max(0, floor(viewport.minY - 240))
+            let maxY = min(geometry.contentSize.height, ceil(viewport.maxY + 240))
+            targetListBand = CGRect(x: 0, y: minY, width: geometry.width, height: max(1, maxY - minY))
+        } else {
+            targetListBand = nil
+        }
+        var indices = folderPagesPending ? Set(batch) : Set(pageLayout.indices(in: targetListBand ?? viewport))
         if !geometry.verticalList && geometry.width > 0 {
             let center = Int((viewport.minX/geometry.width).rounded())
             // Keep complete and partially warmed pages across handoffs. The
@@ -863,18 +877,38 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         }
         if let id = canvas.dragLiftID, let source = values.firstIndex(where:{$0.id == id}), indexedTiles[source] != nil { indices.insert(source) }
         let unchanged = preparedRevision == pageLayout.revision && preparedDataRevision == dataRevision
+        var listBandChanged = false
+        if geometry.verticalList {
+            let covered: Bool
+            if let existingBand = preparedListBand, unchanged {
+                let topSafe = existingBand.minY == 0 ? 0 : existingBand.minY + 40
+                let bottomSafe = existingBand.maxY >= geometry.contentSize.height ? geometry.contentSize.height : existingBand.maxY - 40
+                covered = viewport.minY >= topSafe && viewport.maxY <= bottomSafe
+            } else {
+                covered = false
+            }
+            if !covered {
+                listBandChanged = preparedListBand != targetListBand
+                preparedListBand = targetListBand
+            } else if let existingBand = preparedListBand {
+                indices = Set(pageLayout.indices(in: existingBand))
+            }
+        } else if preparedListBand != nil {
+            preparedListBand = nil
+        }
         let ordered: [Int]
         var previous: [String:ShelfTile] = [:]
         var changedPages = Set<Int>()
         if unchanged {
             refreshTileState()
-            guard lastIndices != indices else { return }
+            guard lastIndices != indices || listBandChanged else { return }
             ordered = indices.subtracting(lastIndices).sorted()
             for index in lastIndices.subtracting(indices) {
                 if let tile = indexedTiles.removeValue(forKey:index) { retire(tile,canvas:canvas) }
-                changedPages.insert(geometry.page(for:index))
+                changedPages.insert(geometry.verticalList ? 0 : geometry.page(for:index))
             }
-            for index in ordered { changedPages.insert(geometry.page(for:index)) }
+            for index in ordered { changedPages.insert(geometry.verticalList ? 0 : geometry.page(for:index)) }
+            if listBandChanged { changedPages.insert(0) }
         } else {
             // A repack or reorder must preserve item identity and drag state.
             previous = Dictionary(uniqueKeysWithValues:indexedTiles.values.compactMap { tile in tile.content.map { ($0.id,tile) } })
@@ -929,14 +963,15 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                 page = Page(state:state,optical:optical,plane:foregroundPlane)
                 pages[index] = page
             }
-            let size = CGSize(width:geometry.width,height:geometry.verticalList ? geometry.contentSize.height : geometry.height)
-            let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
+            let bandRect = geometry.verticalList ? (preparedListBand ?? CGRect(x:0,y:0,width:geometry.width,height:max(1,geometry.contentSize.height))) : nil
+            let size = CGSize(width:geometry.width,height:bandRect?.height ?? geometry.height)
+            let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:bandRect?.minY ?? 0,width:size.width,height:size.height)
             if page.optical?.frame != frame { page.optical?.frame = frame }
             if page.badges?.frame != frame { page.badges?.frame = frame }
             if page.foreground.frame != frame { page.foreground.frame = frame }
             let entries = indices.sorted().compactMap { position -> ShelfPageState.Entry? in
-                guard let tile = indexedTiles[position], let frame = geometry.frame(at:position) else { return nil }
-                return .init(index:position,tile:tile,frame:frame.offsetBy(dx:-CGFloat(index)*geometry.width,dy:0))
+                guard let tile = indexedTiles[position], let itemFrame = geometry.frame(at:position) else { return nil }
+                return .init(index:position,tile:tile,frame:itemFrame.offsetBy(dx:geometry.verticalList ? 0 : -CGFloat(index)*geometry.width,dy:-(bandRect?.minY ?? 0)))
             }
             if page.state.presentationActive != presentationActive { page.state.presentationActive = presentationActive }
             let entriesChanged = page.state.present(entries,size:size)
@@ -1043,7 +1078,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         let rawSample = viewport.insetBy(dx:-20,dy:-20).intersection(foreground.frame).integral
         guard !rawSample.isEmpty else { return }
         let localSample = foreground.convert(rawSample,from:self)
-        let pixelWidth = Int(rawSample.width), pixelHeight = Int(rawSample.height)
+        let sampleScale: CGFloat = 0.5
+        let pixelWidth = max(1,Int((rawSample.width*sampleScale).rounded()))
+        let pixelHeight = max(1,Int((rawSample.height*sampleScale).rounded()))
         guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixelWidth,pixelsHigh:pixelHeight,
                                          bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,
                                          colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
@@ -1054,8 +1091,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         }
         guard let sharp = rep.cgImage else { return }
         let source = CIImage(cgImage:sharp)
-        let filtered = source.applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:Self.defocusMaxRadius])
-        let outputExtent = source.extent.insetBy(dx:-Self.defocusPad,dy:-Self.defocusPad)
+        let filtered = source.applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:Self.defocusMaxRadius*sampleScale])
+        let scaledPad = Self.defocusPad*sampleScale
+        let outputExtent = source.extent.insetBy(dx:-scaledPad,dy:-scaledPad)
         guard let blurred = Self.blurContext.createCGImage(filtered,from:outputExtent) else { return }
         cachedDefocus = DefocusSnapshot(image:blurred,frame:rawSample.insetBy(dx:-Self.defocusPad,dy:-Self.defocusPad),
                                         viewport:viewport,dataRevision:dataRevision,layoutRevision:pageLayout.revision,
@@ -1106,6 +1144,24 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     }
     func clearDefocusCache() {
         cachedDefocus = nil
+    }
+    func collapseIdlePages(keeping page: Int, canvas: ShelfCanvas) {
+        cachedDefocus = nil
+        releaseRetiredInputs()
+        guard !pageLayout.geometry.verticalList else { return }
+        let geometry = pageLayout.geometry
+        for (index, tile) in indexedTiles where geometry.page(for: index) != page {
+            indexedTiles.removeValue(forKey: index)
+            lastIndices.remove(index)
+            retire(tile, canvas: canvas)
+        }
+        for (pageIndex, removed) in pages where pageIndex != page {
+            pages.removeValue(forKey: pageIndex)
+            removed.optical?.removeFromSuperview()
+            removed.badges?.removeFromSuperview()
+            removed.foreground.removeFromSuperview()
+        }
+        preparedRevision = -1
     }
     func setPresentationActive(_ active:Bool) {
         guard presentationActive != active else { return }

@@ -43,8 +43,13 @@ struct ContentWindowAdmission {
             pending[id] = nil; admitted.insert(id)
         case .clear:
             state.clear = true; state.clearReads += 1
-            state.nextAttempt = now + (state.clearReads < 10 ? 0.5 : 0.75)
-            pending[id] = state
+            if state.clearReads >= 6 {
+                pending[id] = nil
+                excluded.insert(id)
+            } else {
+                state.nextAttempt = now + (state.clearReads < 3 ? 0.5 : 1.5)
+                pending[id] = state
+            }
         case .unavailable:
             if state.clear { state.nextAttempt = now + 2; pending[id] = state }
             else { pending[id] = nil; admitted.insert(id) }
@@ -67,20 +72,68 @@ enum WindowContentCapture {
     @MainActor private static var catalog: SCShareableContent?
     @MainActor private static var catalogTime: Double = 0
     @MainActor private static var catalogRequest: Task<SCShareableContent,Error>?
+    @MainActor private static var catalogExpiryWork: DispatchWorkItem?
+    @MainActor private static func scheduleCatalogExpiry() {
+        catalogExpiryWork?.cancel()
+        let work = DispatchWorkItem {
+            catalog = nil
+            catalogTime = 0
+            catalogExpiryWork = nil
+        }
+        catalogExpiryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
     @MainActor private static func shareableContent(force: Bool = false) async throws -> SCShareableContent {
-        if !force, let catalog, ProcessInfo.processInfo.systemUptime-catalogTime < 0.25 { return catalog }
+        if !force, let catalog, ProcessInfo.processInfo.systemUptime-catalogTime < 0.25 {
+            scheduleCatalogExpiry()
+            return catalog
+        }
         if let request = catalogRequest { return try await request.value }
         let request = Task { try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true) }
         catalogRequest = request
         defer { catalogRequest = nil }
         let value = try await request.value
         catalog = value; catalogTime = ProcessInfo.processInfo.systemUptime
+        scheduleCatalogExpiry()
         RefreshDiagnostics.shared.record("content.catalog-refreshed")
         return value
+    }
+    private static func directAlphaOffset(for image: CGImage) -> Int? {
+        if image.alphaInfo == .alphaOnly { return image.bitsPerPixel == 8 ? 0 : nil }
+        guard image.bitsPerPixel == 32 else { return nil }
+        let order = image.byteOrderInfo
+        switch image.alphaInfo {
+        case .first, .premultipliedFirst:
+            if order == .order32Big { return 0 }
+            if order == .order32Little { return 3 }
+        case .last, .premultipliedLast:
+            if order == .order32Big { return 3 }
+            if order == .order32Little { return 0 }
+        default:
+            break
+        }
+        return nil
     }
     static func classify(_ image: CGImage) -> WindowContentEvidence {
         guard [.premultipliedFirst,.premultipliedLast,.first,.last,.alphaOnly].contains(image.alphaInfo),
               image.bitsPerComponent == 8 else { return .unavailable }
+        if image.width <= 0 || image.height <= 0 { return .clear }
+        if let alphaOffset = directAlphaOffset(for: image),
+           let data = image.dataProvider?.data,
+           let base = CFDataGetBytePtr(data) {
+            let bytesPerPixel = image.bitsPerPixel / 8
+            let bytesPerRow = image.bytesPerRow
+            let needed = (image.height - 1) * bytesPerRow + image.width * bytesPerPixel
+            if bytesPerPixel >= 1, bytesPerRow >= image.width * bytesPerPixel, CFDataGetLength(data) >= needed {
+                for y in 0..<image.height {
+                    let row = base.advanced(by: y * bytesPerRow)
+                    for x in 0..<image.width {
+                        if row[x * bytesPerPixel + alphaOffset] != 0 { return .visible }
+                    }
+                }
+                return .clear
+            }
+        }
         // Native size, no grid sampling or percentage threshold: sparse visible
         // content must not become a supposedly empty window.
         guard let context = CGContext(data: nil,width: image.width,height: image.height,bitsPerComponent: 8,

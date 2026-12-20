@@ -11,19 +11,33 @@ struct GenieLayerTrajectory {
     let corrected: CGRect?
     let pixel: CGFloat
     let easing: EasingType
-    var timing: GenieTimingProfile = .standard
+    var timing: GenieTimingProfile
     private static let axialSamples = 80
     var columns: Int { vertical ? 2 : Self.axialSamples }
     var rows: Int { vertical ? Self.axialSamples : 2 }
     private var vertical: Bool { direction == .bottom || direction == .top || direction == .auto }
+    let from: [CGPoint]
+    init(source: CGRect, viewport: CGRect, target: CGRect, direction: GenieDirection,
+         corrected: CGRect?, pixel: CGFloat, easing: EasingType, timing: GenieTimingProfile = .standard) {
+        self.source = source
+        self.viewport = viewport
+        self.target = target
+        self.direction = direction
+        self.corrected = corrected
+        self.pixel = pixel
+        self.easing = easing
+        self.timing = timing
+        let isVertical = direction == .bottom || direction == .top || direction == .auto
+        let cols = isVertical ? 2 : Self.axialSamples
+        let rows = isVertical ? Self.axialSamples : 2
+        self.from = (0..<cols*rows).map { i in
+            let px = source.minX+CGFloat(i%cols)/CGFloat(cols-1)*source.width
+            let py = -source.maxY+CGFloat(i/cols)/CGFloat(rows-1)*source.height
+            return CGPoint(x:(px-viewport.minX)/viewport.width,y:(py+viewport.maxY)/viewport.height)
+        }
+    }
     func local(_ point: CGPoint) -> CGPoint {
         CGPoint(x:(point.x-viewport.minX)/viewport.width,y:(point.y+viewport.maxY)/viewport.height)
-    }
-    var from: [CGPoint] {
-        (0..<columns*rows).map { i in
-            local(CGPoint(x:source.minX+CGFloat(i%columns)/CGFloat(columns-1)*source.width,
-                          y:-source.maxY+CGFloat(i/columns)/CGFloat(rows-1)*source.height))
-        }
     }
     func points(at progress: Double) -> [CGPoint] {
         let progress = timing.value(progress)
@@ -77,6 +91,68 @@ struct GenieLayerTrajectory {
             }
         }
         return path
+    }
+    /// Precomputes outline sample weights once and emits Y-flipped CGPaths for kept meshes.
+    func flippedMaterialOutlines(meshes: [[CGPoint]], inset: CGFloat, radius: CGFloat) -> [CGPath] {
+        guard !meshes.isEmpty else { return [] }
+        struct Sample { let i00: Int; let w00, w01, w10, w11: CGFloat }
+        let cols = columns, rowsCount = rows
+        let maxCol = CGFloat(cols - 1), maxRow = CGFloat(rowsCount - 1)
+        var samples: [Sample] = []
+        samples.reserveCapacity(140)
+        func sampleWeight(_ p: CGPoint) -> Sample {
+            let x = min(1, max(0, p.x / source.width)) * maxCol
+            let y = min(1, max(0, p.y / source.height)) * maxRow
+            let col = min(cols - 2, Int(x)), row = min(rowsCount - 2, Int(y))
+            let tx = x - CGFloat(col), ty = y - CGFloat(row)
+            return Sample(i00: row * cols + col, w00: (1 - tx) * (1 - ty), w01: tx * (1 - ty), w10: (1 - tx) * ty, w11: tx * ty)
+        }
+        let rect = CGRect(origin: .zero, size: source.size).insetBy(dx: inset, dy: inset)
+        let outline = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        var last = CGPoint.zero, first = CGPoint.zero
+        outline.applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint:
+                last = e.points[0]; first = last; samples.append(sampleWeight(last))
+            case .addLineToPoint, .closeSubpath:
+                let end = e.type == .closeSubpath ? first : e.points[0]
+                for i in 1...24 {
+                    let t = CGFloat(i) / 24
+                    samples.append(sampleWeight(CGPoint(x: last.x + (end.x - last.x) * t, y: last.y + (end.y - last.y) * t)))
+                }
+                last = end
+            case .addCurveToPoint:
+                let a = last, b = e.points[0], c = e.points[1], d = e.points[2]
+                for i in 1...8 {
+                    let t = CGFloat(i) / 8, u = 1 - t
+                    samples.append(sampleWeight(CGPoint(
+                        x: u*u*u*a.x + 3*u*u*t*b.x + 3*u*t*t*c.x + t*t*t*d.x,
+                        y: u*u*u*a.y + 3*u*u*t*b.y + 3*u*t*t*c.y + t*t*t*d.y
+                    )))
+                }
+                last = d
+            default: break
+            }
+        }
+        let vw = viewport.width, vh = viewport.height
+        var mapped = [CGPoint](repeating: .zero, count: samples.count)
+        var paths: [CGPath] = []
+        paths.reserveCapacity(meshes.count)
+        for mesh in meshes {
+            for k in samples.indices {
+                let s = samples[k]
+                let a = mesh[s.i00], b = mesh[s.i00 + 1], c = mesh[s.i00 + cols], d = mesh[s.i00 + cols + 1]
+                let px = a.x * s.w00 + b.x * s.w01 + c.x * s.w10 + d.x * s.w11
+                let py = a.y * s.w00 + b.y * s.w01 + c.y * s.w10 + d.y * s.w11
+                mapped[k] = CGPoint(x: px * vw, y: (1 - py) * vh)
+            }
+            let path = CGMutablePath()
+            path.addLines(between: mapped)
+            path.closeSubpath()
+            paths.append(path)
+        }
+        return paths
     }
     /// A live pose shares the same points with its foreground mesh and all optics.
     func nativeMaterialOutline(_ outline: CGPath, at progress: Double, mesh: [CGPoint]) -> CGPath {
@@ -182,8 +258,9 @@ struct GenieLayerTrajectory {
         func flushLine() {
             if let end=lineEnd { path.addLine(to:end); lineEnd=nil }
         }
+        let tangents = points.indices.map(tangent)
         for i in points.indices {
-            let j=(i+1)%points.count,a=points[i],b=points[j],ta=tangent(i),tb=tangent(j)
+            let j=(i+1)%points.count,a=points[i],b=points[j],ta=tangents[i],tb=tangents[j]
             let c=CGPoint(x:a.x+ta.x/3,y:a.y+ta.y/3),d=CGPoint(x:b.x-tb.x/3,y:b.y-tb.y/3)
             if onSegment(c,from:a,to:b) && onSegment(d,from:a,to:b) {
                 if lineEnd != nil && collinear(a,from:lineStart,to:b) &&

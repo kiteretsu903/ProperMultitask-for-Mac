@@ -289,7 +289,8 @@ struct ShelfCategoryDensitySnapshot {
         let beforeMap = Dictionary(uniqueKeysWithValues:before.cards.map { ($0.id,$0) })
         let afterMap = Dictionary(uniqueKeysWithValues:after.cards.map { ($0.id,$0) })
 
-        var pendingAnimations: [(CALayer, String, CAKeyframeAnimation)] = []
+        var pendingAnimations: [(CALayer, String, CAPropertyAnimation)] = []
+        let baseTiming = reduced ? CAMediaTimingFunction(name:.linear) : CAMediaTimingFunction(controlPoints:1.0/3.0,1.0,2.0/3.0,1.0)
 
         CATransaction.begin(); CATransaction.setDisableActions(true)
         overlay.frame = canvas.rootBackdrop.bounds
@@ -299,7 +300,7 @@ struct ShelfCategoryDensitySnapshot {
 
         func makeCurve(_ key: String, _ values: (Double) -> Any) -> CAKeyframeAnimation {
             let anim = CAKeyframeAnimation(keyPath:key)
-            let steps = reduced ? 24 : 120
+            let steps = reduced ? 24 : 36
             anim.values = (0...steps).map { step in
                 let fraction = Double(step)/Double(steps)
                 return values(reduced ? fraction : Self.easeOut(fraction))
@@ -314,6 +315,18 @@ struct ShelfCategoryDensitySnapshot {
 
         func queue(_ layer: CALayer, _ key: String, _ values: (Double) -> Any) {
             pendingAnimations.append((layer,key,makeCurve(key,values)))
+        }
+
+        func queueLinear(_ layer: CALayer, _ key: String, from: Any, to: Any) {
+            let anim = CABasicAnimation(keyPath:key)
+            anim.fromValue = from
+            anim.toValue = to
+            anim.duration = activeDuration
+            anim.timingFunction = baseTiming
+            anim.fillMode = .both
+            anim.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(anim)
+            pendingAnimations.append((layer,key,anim))
         }
 
         func configuredImageLayer(image: CGImage?, size: NSSize) -> CALayer {
@@ -353,14 +366,12 @@ struct ShelfCategoryDensitySnapshot {
                         if #available(macOS 26.0, *) { shadowLayer.preferredDynamicRange = .standard }
                         let sp = slice.shadowPad
                         if animatedMorph {
-                            queue(shadowLayer,"bounds") {
-                                let r = Self.lerp(oldRect,newRect,$0)
-                                return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*sp,height:r.height+2*sp))
-                            }
-                            queue(shadowLayer,"position") {
-                                let r = Self.lerp(oldRect,newRect,$0)
-                                return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                            }
+                            queueLinear(shadowLayer,"bounds",
+                                        from:NSValue(rect:NSRect(x:0,y:0,width:oldRect.width+2*sp,height:oldRect.height+2*sp)),
+                                        to:NSValue(rect:NSRect(x:0,y:0,width:newRect.width+2*sp,height:newRect.height+2*sp)))
+                            queueLinear(shadowLayer,"position",
+                                        from:NSValue(point:NSPoint(x:oldRect.midX,y:oldRect.midY)),
+                                        to:NSValue(point:NSPoint(x:newRect.midX,y:newRect.midY)))
                         } else {
                             shadowLayer.bounds = NSRect(x:0,y:0,width:oldRect.width+2*sp,height:oldRect.height+2*sp)
                             shadowLayer.position = NSPoint(x:oldRect.midX,y:oldRect.midY)
@@ -376,14 +387,12 @@ struct ShelfCategoryDensitySnapshot {
                     if #available(macOS 26.0, *) { plateLayer.preferredDynamicRange = .standard }
                     let pp = slice.platePad
                     if animatedMorph {
-                        queue(plateLayer,"bounds") {
-                            let r = Self.lerp(oldRect,newRect,$0)
-                            return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pp,height:r.height+2*pp))
-                        }
-                        queue(plateLayer,"position") {
-                            let r = Self.lerp(oldRect,newRect,$0)
-                            return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                        }
+                        queueLinear(plateLayer,"bounds",
+                                    from:NSValue(rect:NSRect(x:0,y:0,width:oldRect.width+2*pp,height:oldRect.height+2*pp)),
+                                    to:NSValue(rect:NSRect(x:0,y:0,width:newRect.width+2*pp,height:newRect.height+2*pp)))
+                        queueLinear(plateLayer,"position",
+                                    from:NSValue(point:NSPoint(x:oldRect.midX,y:oldRect.midY)),
+                                    to:NSValue(point:NSPoint(x:newRect.midX,y:newRect.midY)))
                     } else {
                         plateLayer.bounds = NSRect(x:0,y:0,width:oldRect.width+2*pp,height:oldRect.height+2*pp)
                         plateLayer.position = NSPoint(x:oldRect.midX,y:oldRect.midY)
@@ -432,8 +441,8 @@ struct ShelfCategoryDensitySnapshot {
                 let newBadgeLayer = new.badgeImage.flatMap { img in new.badgeRect.map { configuredBadgeLayer(image:img,rect:$0) } }
                 if let newBadgeLayer { newGroup.addSublayer(newBadgeLayer) }
 
-                queue(oldGroup,"opacity") { Double(old.initialOpacity)*(1-$0) }
-                queue(newGroup,"opacity") { $0 }
+                queueLinear(oldGroup,"opacity",from:Double(old.initialOpacity),to:Double(0))
+                queueLinear(newGroup,"opacity",from:Double(0),to:Double(1))
                 rootLayer.addSublayer(oldGroup); rootLayer.addSublayer(newGroup)
                 ownedLayers.append(contentsOf:[oldGroup,newGroup])
                 activeCards.append(.init(id:new.id,size:new.size,fromContour:old.contour,toContour:new.contour,
@@ -460,11 +469,10 @@ struct ShelfCategoryDensitySnapshot {
                 group.bounds = bounds
                 group.anchorPoint = CGPoint(x:new.tileFrame.midX/max(1,bounds.width),y:new.tileFrame.midY/max(1,bounds.height))
                 group.position = CGPoint(x:new.tileFrame.midX,y:new.tileFrame.midY)
-                queue(group,"opacity") { Double(old.initialOpacity)+(1-Double(old.initialOpacity))*$0 }
-                queue(group,"transform") { p in
-                    let s = old.initialScale+(1-old.initialScale)*CGFloat(p)
-                    return NSValue(caTransform3D:CATransform3DMakeScale(s,s,1))
-                }
+                queueLinear(group,"opacity",from:Double(old.initialOpacity),to:Double(1))
+                queueLinear(group,"transform",
+                            from:NSValue(caTransform3D:CATransform3DMakeScale(old.initialScale,old.initialScale,1)),
+                            to:NSValue(caTransform3D:CATransform3DIdentity))
                 rootLayer.addSublayer(group); ownedLayers.append(group)
                 hostLayer = group; cardGroup = group
             } else {
@@ -479,7 +487,8 @@ struct ShelfCategoryDensitySnapshot {
                     backing.frame = overlay.bounds
                     hostLayer.addSublayer(backing); ownedLayers.append(backing)
                     installCardBackings(in:backing,from:old.artworkRect,to:new.artworkRect,contour:card.contour,endContour:card.contour,animatedMorph:true)
-                    queue(backing,"opacity") { card.contour == old.contour ? 1-$0 : $0 }
+                    let isOld = card.contour == old.contour
+                    queueLinear(backing,"opacity",from:Double(isOld ? 1 : 0),to:Double(isOld ? 0 : 1))
                 }
             } else {
                 installCardBackings(in:hostLayer,from:old.artworkRect,to:new.artworkRect,contour:old.contour,endContour:new.contour,animatedMorph:true)
@@ -487,45 +496,48 @@ struct ShelfCategoryDensitySnapshot {
 
             let artworkContainer = CALayer()
             artworkContainer.frame = overlay.bounds
-            let mask = CAShapeLayer()
-            queue(mask,"path") {
-                let rect = Self.lerp(old.artworkRect,new.artworkRect,$0)
-                return Self.lerp(old.contour,new.contour,$0).path(in:CGRect(origin:.zero,size:rect.size))
-            }
-            queue(mask,"bounds") { NSValue(rect:NSRect(origin:.zero,size:Self.lerp(old.artworkRect,new.artworkRect,$0).size)) }
-            queue(mask,"position") {
-                let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
-                return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-            }
-            artworkContainer.mask = mask
-
             let samePreviewWithoutCrossfade = !old.previewCrossfading && old.size == new.size &&
                 abs(old.artworkRect.width-new.artworkRect.width) < 0.5 &&
                 abs(old.artworkRect.height-new.artworkRect.height) < 0.5
+            let mask: CAShapeLayer?
+            if samePreviewWithoutCrossfade && old.contour == new.contour {
+                mask = nil
+            } else {
+                let shapeMask = CAShapeLayer()
+                queue(shapeMask,"path") {
+                    let rect = Self.lerp(old.artworkRect,new.artworkRect,$0)
+                    return Self.lerp(old.contour,new.contour,$0).path(in:CGRect(origin:.zero,size:rect.size))
+                }
+                queueLinear(shapeMask,"bounds",
+                            from:NSValue(rect:NSRect(origin:.zero,size:old.artworkRect.size)),
+                            to:NSValue(rect:NSRect(origin:.zero,size:new.artworkRect.size)))
+                queueLinear(shapeMask,"position",
+                            from:NSValue(point:NSPoint(x:old.artworkRect.midX,y:old.artworkRect.midY)),
+                            to:NSValue(point:NSPoint(x:new.artworkRect.midX,y:new.artworkRect.midY)))
+                artworkContainer.mask = shapeMask
+                mask = shapeMask
+            }
             let oldPreviewLayer: CALayer?
             let newPreviewLayer: CALayer
             if samePreviewWithoutCrossfade {
                 let previewLayer = configuredImageLayer(image:new.previewImage ?? old.previewImage,size:new.artworkRect.size)
-                queue(previewLayer,"position") {
-                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
-                    return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
-                }
+                queueLinear(previewLayer,"position",
+                            from:NSValue(point:NSPoint(x:old.artworkRect.minX+new.artworkRect.width/2,y:old.artworkRect.minY+new.artworkRect.height/2)),
+                            to:NSValue(point:NSPoint(x:new.artworkRect.minX+new.artworkRect.width/2,y:new.artworkRect.minY+new.artworkRect.height/2)))
                 artworkContainer.addSublayer(previewLayer)
                 oldPreviewLayer = nil; newPreviewLayer = previewLayer
             } else {
                 let oldLayer = configuredImageLayer(image:old.previewImage,size:old.artworkRect.size)
-                queue(oldLayer,"position") {
-                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
-                    return NSValue(point:NSPoint(x:r.minX+old.artworkRect.width/2,y:r.minY+old.artworkRect.height/2))
-                }
+                queueLinear(oldLayer,"position",
+                            from:NSValue(point:NSPoint(x:old.artworkRect.minX+old.artworkRect.width/2,y:old.artworkRect.minY+old.artworkRect.height/2)),
+                            to:NSValue(point:NSPoint(x:new.artworkRect.minX+old.artworkRect.width/2,y:new.artworkRect.minY+old.artworkRect.height/2)))
                 queue(oldLayer,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.65) }
                 artworkContainer.addSublayer(oldLayer)
 
                 let newLayer = configuredImageLayer(image:new.previewImage,size:new.artworkRect.size)
-                queue(newLayer,"position") {
-                    let r = Self.lerp(old.artworkRect,new.artworkRect,$0)
-                    return NSValue(point:NSPoint(x:r.minX+new.artworkRect.width/2,y:r.minY+new.artworkRect.height/2))
-                }
+                queueLinear(newLayer,"position",
+                            from:NSValue(point:NSPoint(x:old.artworkRect.minX+new.artworkRect.width/2,y:old.artworkRect.minY+new.artworkRect.height/2)),
+                            to:NSValue(point:NSPoint(x:new.artworkRect.minX+new.artworkRect.width/2,y:new.artworkRect.minY+new.artworkRect.height/2)))
                 queue(newLayer,"opacity") { ShelfFolderMorph.fade($0,from:0.20,to:1.0) }
                 artworkContainer.addSublayer(newLayer)
                 oldPreviewLayer = oldLayer; newPreviewLayer = newLayer
@@ -540,27 +552,24 @@ struct ShelfCategoryDensitySnapshot {
             let activeCaption: CALayer
             if sameCaptionWithoutCrossfade {
                 let captionLayer = positionedImageLayer(image:new.captionImage ?? old.captionImage,rect:new.captionRect)
-                queue(captionLayer,"position") {
-                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
-                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                }
+                queueLinear(captionLayer,"position",
+                            from:NSValue(point:NSPoint(x:old.captionRect.midX,y:old.captionRect.midY)),
+                            to:NSValue(point:NSPoint(x:new.captionRect.midX,y:new.captionRect.midY)))
                 hostLayer.addSublayer(captionLayer)
                 if cardGroup == nil { ownedLayers.append(captionLayer) }
                 oldCaptionLayer = nil; activeCaption = captionLayer
             } else {
                 let oldCaption = positionedImageLayer(image:old.captionImage,rect:old.captionRect)
-                queue(oldCaption,"position") {
-                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
-                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                }
+                queueLinear(oldCaption,"position",
+                            from:NSValue(point:NSPoint(x:old.captionRect.midX,y:old.captionRect.midY)),
+                            to:NSValue(point:NSPoint(x:new.captionRect.midX,y:new.captionRect.midY)))
                 queue(oldCaption,"opacity") { 1-ShelfFolderMorph.fade($0,from:0.0,to:0.55) }
                 hostLayer.addSublayer(oldCaption)
 
                 let newCaption = positionedImageLayer(image:new.captionImage,rect:new.captionRect)
-                queue(newCaption,"position") {
-                    let r = Self.lerp(old.captionRect,new.captionRect,$0)
-                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                }
+                queueLinear(newCaption,"position",
+                            from:NSValue(point:NSPoint(x:old.captionRect.midX,y:old.captionRect.midY)),
+                            to:NSValue(point:NSPoint(x:new.captionRect.midX,y:new.captionRect.midY)))
                 queue(newCaption,"opacity") { ShelfFolderMorph.fade($0,from:0.20,to:1.0) }
                 hostLayer.addSublayer(newCaption)
                 if cardGroup == nil { ownedLayers.append(contentsOf:[oldCaption,newCaption]) }
@@ -575,10 +584,9 @@ struct ShelfCategoryDensitySnapshot {
                 old.badgeRect != nil && new.badgeRect != nil
             if sameBadgeWithoutCrossfade, let oldRect = old.badgeRect, let newRect = new.badgeRect {
                 let badgeLayer = configuredBadgeLayer(image:new.badgeImage ?? old.badgeImage,rect:newRect)
-                queue(badgeLayer,"position") {
-                    let r = Self.lerp(oldRect,newRect,$0)
-                    return NSValue(point:NSPoint(x:r.midX,y:r.midY))
-                }
+                queueLinear(badgeLayer,"position",
+                            from:NSValue(point:NSPoint(x:oldRect.midX,y:oldRect.midY)),
+                            to:NSValue(point:NSPoint(x:newRect.midX,y:newRect.midY)))
                 hostLayer.addSublayer(badgeLayer)
                 if cardGroup == nil { ownedLayers.append(badgeLayer) }
                 oldBadgeLayer = nil; newBadgeLayer = badgeLayer

@@ -158,6 +158,7 @@ enum PreviewAction: CaseIterable, Hashable {
             retiring.removeAll(); isDismissing = false
         }
         guard let old = panel else { return }
+        observedSnapshots?.displayedThumbnails = []
         panel = nil; cards.forEach { $0.retire() }; cards = []; cancelMotion(old)
         old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
@@ -171,6 +172,7 @@ enum PreviewAction: CaseIterable, Hashable {
     }
 
     func hide(animated: Bool = true, preservingActivation id: WindowIdentity? = nil) {
+        observedSnapshots?.displayedThumbnails = []
         replayShow = nil; stopObservingProtection?(); stopObservingProtection = nil; observedSnapshots = nil
         teardownPanels(animated: animated, preservingActivation: id)
     }
@@ -263,6 +265,7 @@ enum PreviewAction: CaseIterable, Hashable {
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        snapshots.displayedThumbnails = Set(windows.map(\.identity))
         if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
             if style != presentationStyle { applyStyle(style) }
             cancelRefreshTasks()
@@ -345,13 +348,22 @@ enum PreviewAction: CaseIterable, Hashable {
             refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
         }
         let documentSize = CGSize(width:width-2*CGFloat(PreviewLayout.chromeInset),height:layout.size.height-2*CGFloat(PreviewLayout.chromeInset))
-        let chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
-        chrome.identifier = NSUserInterfaceItemIdentifier("preview-content")
+        let chrome: PreviewChrome
+        let needsReplacementChrome: Bool
+        if let existingChrome = existing?.contentView as? PreviewChrome {
+            existingChrome.update(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
+            chrome = existingChrome
+            needsReplacementChrome = false
+        } else {
+            chrome = PreviewChrome(frame:NSRect(origin:.zero,size:finalFrame.size),style:style,cards:cards,documentSize:documentSize)
+            chrome.identifier = NSUserInterfaceItemIdentifier("preview-content")
+            needsReplacementChrome = true
+        }
         chrome.onScrollReconcile = { [weak self] in self?.reconcileFullSizeHover() }
         panel = p; displayID = destinationID
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            p.contentView = chrome
+            if needsReplacementChrome { p.contentView = chrome }
             p.setFrame(finalFrame,display: true); p.alphaValue = 1
             chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return
         }
@@ -359,7 +371,7 @@ enum PreviewAction: CaseIterable, Hashable {
             isSwitching = true
             animate(p,to: finalFrame,alpha: 1,
                     curve: .spring(perceptualDuration: 0.19,bounce: 0.04,fadeDuration: 0.18),
-                    from: interruptedPose,content: chrome) { [weak self] in
+                    from: interruptedPose,content: needsReplacementChrome ? chrome : nil) { [weak self] in
                 if self?.generation == token { self?.isSwitching = false }
             }
             p.orderFrontRegardless()

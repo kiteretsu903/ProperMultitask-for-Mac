@@ -307,6 +307,7 @@ enum ShelfReveal {
                 fade.fromValue = current; fade.toValue = visible ? 1 : 0
                 fade.duration = duration; fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
                 fade.fillMode = .both
+                ShelfMotionRate.configure(fade)
                 layer.add(fade,forKey:Self.headerAnimationKey)
             }
         }
@@ -385,6 +386,7 @@ enum ShelfReveal {
         let fade = CABasicAnimation(keyPath:"opacity")
         fade.fromValue = softShadow.presentation()?.opacity ?? softShadow.opacity; fade.toValue = 0
         fade.duration = 0.08/max(1,speed); fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+        ShelfMotionRate.configure(fade)
         softShadow.opacity = 0; softShadow.add(fade,forKey:"shelf-shadow-departure")
         CATransaction.commit()
         if let handoff {
@@ -574,10 +576,14 @@ enum ShelfReveal {
                 return NSValue(caTransform3D:transform)
             })
             let surface = flatPlate
+            var lastCorners = CGSize(width:-1,height:-1)
             func correctCorners(_ pose: ShelfSpring.Pose) {
                 let (size,shape) = contour(pose.size)
-                surface.setRevealCorners(CGSize(width:shape.effectiveRadius*final.width/size.width,
-                                                height:shape.effectiveRadius*final.height/size.height))
+                let next = CGSize(width:shape.effectiveRadius*final.width/size.width,
+                                  height:shape.effectiveRadius*final.height/size.height)
+                guard abs(next.width-lastCorners.width) > 0.05 || abs(next.height-lastCorners.height) > 0.05 else { return }
+                lastCorners = next
+                surface.setRevealCorners(next)
             }
             correctCorners(poses[0])
             cornerPulse = ShelfDisplayPulse(window:window!,owner:self) { link in

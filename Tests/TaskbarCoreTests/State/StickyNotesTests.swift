@@ -230,4 +230,24 @@ final class StickyNotesTests: XCTestCase {
         XCTAssertEqual(imported.document.notes.count, 1)
         XCTAssertNil(imported.document.notes[0].floatingFrame)
     }
+
+    func testRangeScopedMarkdownParseMatchesFullDocumentForTargetLines() {
+        let doc = "# Header\n**bold** *ital* `code`\n- [ ] task https://example.com\n> quote _under_\n1. **ordered**"
+        let ns = doc as NSString
+        let full = StickyMarkdown.parse(doc)
+        var offset = 0
+        while offset < ns.length {
+            var start = 0, end = 0, contentsEnd = 0
+            ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: offset, length: 0))
+            let lineRange = NSRange(location: start, length: contentsEnd - start)
+            let probe = NSRange(location: min(start + max(0, lineRange.length / 2), ns.length), length: 0)
+            let scoped = StickyMarkdown.parse(doc, in: probe)
+            let expected = full.filter { run in
+                let r = run.range
+                return r.location >= start && NSMaxRange(r) <= contentsEnd
+            }
+            XCTAssertEqual(scoped, expected)
+            offset = max(end, offset + 1)
+        }
+    }
 }

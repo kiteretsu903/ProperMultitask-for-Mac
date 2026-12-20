@@ -186,6 +186,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
 
     private var failedCallback: (@MainActor () -> Void)?
     private var decisionChangedCallback: (@MainActor (ShelfPinchCapture.Decision, UInt) -> Void)?
+    private var lastDeliveredDecision: (decision: ShelfPinchCapture.Decision, token: UInt)?
 
     var failed: (@MainActor () -> Void)? {
         get { stateLock.withLock { failedCallback } }
@@ -206,7 +207,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
 
     init(
         source: any ShelfTrackpadInputProviding,
-        desktopAllowsInterception: @escaping @Sendable () -> Bool = { ShelfDesktopProbe.shared.probe(maxAge: 0) != .displaced }
+        desktopAllowsInterception: @escaping @Sendable () -> Bool = { ShelfDesktopProbe.shared.probe(maxAge: 0.12) != .displaced }
     ) {
         self.source = source
         self.desktopAllowsInterception = desktopAllowsInterception
@@ -244,6 +245,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
             generation &+= 1
             self.decoder = decoder
             self.tapBox = box
+            self.lastDeliveredDecision = nil
             return generation
         }
 
@@ -358,6 +360,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
             captureToken = nil
             ownedToken = nil
             sessionCaptureAllowed = true
+            lastDeliveredDecision = nil
             return (false, activeCaptureToken, rawToken)
         }
         guard !tokens.stale else { return [] }
@@ -408,6 +411,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
             sessionCaptureAllowed = true
             panelActive = false
             outwardSuppressUntil = 0
+            lastDeliveredDecision = nil
         }
     }
 
@@ -568,10 +572,22 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
     }
 
     private func deliverDecisions(_ items: [(ShelfPinchCapture.Decision, UInt)], expectedGeneration: UInt) {
-        guard !items.isEmpty else { return }
+        let filtered: [(ShelfPinchCapture.Decision, UInt)] = stateLock.withLock {
+            guard generation == expectedGeneration else { return [] }
+            var out: [(ShelfPinchCapture.Decision, UInt)] = []
+            for item in items {
+                if let last = lastDeliveredDecision, last.decision == item.0 && last.token == item.1 {
+                    continue
+                }
+                lastDeliveredDecision = item
+                out.append(item)
+            }
+            return out
+        }
+        guard !filtered.isEmpty else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                for (decision, token) in items {
+                for (decision, token) in filtered {
                     decisionChanged?(decision, token)
                 }
             }
@@ -579,7 +595,7 @@ final class ShelfPinchEventTap: ShelfGestureCapture, @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.stateLock.withLock({ self.generation == expectedGeneration }) else { return }
                 MainActor.assumeIsolated {
-                    for (decision, token) in items {
+                    for (decision, token) in filtered {
                         self.decisionChanged?(decision, token)
                     }
                 }

@@ -496,21 +496,20 @@ private struct TrafficLightGlyph: View {
                 }
                 .contentShape(Rectangle()).help(card.displayName)
                 .position(position(geometry.title))
-            HStack(spacing:0) {
-                ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
-            }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
-                .background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
-                .opacity(card.actionsPresented ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
-                .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.newWindowAvailable)
-                .allowsHitTesting(card.actionsPresented)
-                .position(position(leftRect))
-            QuitActionControl(card:card)
-                .opacity(card.actionsPresented ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
-                .allowsHitTesting(card.actionsPresented)
-                .position(position(geometry.quitAction))
+            if card.actionsPresented {
+                HStack(spacing:0) {
+                    ForEach(visibleTrafficLights,id:\.self) { TrafficLightActionControl(card:card,kind:$0) }
+                }.padding(.horizontal,3.5).frame(width:leftRect.width,height:leftRect.height)
+                    .background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .position(position(leftRect))
+                QuitActionControl(card:card)
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .position(position(geometry.quitAction))
+            }
         }.frame(width:geometry.size.width,height:geometry.size.height)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.actionsPresented)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.13),value:card.newWindowAvailable)
             .disabled(!card.active).allowsHitTesting(card.active).accessibilityHidden(!card.active)
             .onHover { inside in
                 guard card.active else { return }
@@ -521,13 +520,26 @@ private struct TrafficLightGlyph: View {
 }
 
 @MainActor private final class PreviewSceneState: ObservableObject {
-    let cards: [PreviewCard]
-    let rows: [[PreviewCard]]
-    let documentSize: CGSize
-    @Published var style: TaskbarStyle
+    private(set) var cards: [PreviewCard]
+    private(set) var rows: [[PreviewCard]]
+    private(set) var documentSize: CGSize
+    var style: TaskbarStyle
     init(cards:[PreviewCard],documentSize:CGSize,style:TaskbarStyle) {
         self.cards = cards; self.documentSize = documentSize; self.style = style
-        rows = Dictionary(grouping:cards,by:{ $0.frame.minY }).sorted { $0.key > $1.key }.map { $0.value.sorted { $0.frame.minX < $1.frame.minX } }
+        rows = Self.groupedRows(cards)
+    }
+    func update(cards:[PreviewCard],documentSize:CGSize,style:TaskbarStyle) {
+        objectWillChange.send()
+        self.cards = cards; self.documentSize = documentSize; self.style = style
+        rows = Self.groupedRows(cards)
+    }
+    func updateStyle(_ style: TaskbarStyle) {
+        guard self.style != style else { return }
+        objectWillChange.send()
+        self.style = style
+    }
+    private static func groupedRows(_ cards:[PreviewCard]) -> [[PreviewCard]] {
+        Dictionary(grouping:cards,by:{ $0.frame.minY }).sorted { $0.key > $1.key }.map { $0.value.sorted { $0.frame.minX < $1.frame.minX } }
     }
 }
 
@@ -617,7 +629,18 @@ private struct TrafficLightGlyph: View {
         }
         onScrollReconcile?()
     }
-    func applyStyle(_ style:TaskbarStyle) { if state.style != style { state.style = style }; state.cards.forEach { $0.applyStyle(style) } }
+    func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
+        state.cards.forEach { $0.container = nil }
+        self.frame = frame
+        host.frame = bounds
+        state.update(cards:cards,documentSize:documentSize,style:style)
+        cards.forEach { $0.container = self }
+        if let clipView = observedClipView ?? findScrollView(in: host)?.contentView {
+            clipView.scroll(to: .zero)
+        }
+        needsLayout = true
+    }
+    func applyStyle(_ style:TaskbarStyle) { state.updateStyle(style); state.cards.forEach { $0.applyStyle(style) } }
 }
 
 @MainActor struct FullSizePreviewContent: View {

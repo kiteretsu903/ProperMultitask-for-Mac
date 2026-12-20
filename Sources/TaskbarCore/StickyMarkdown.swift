@@ -44,6 +44,7 @@ public enum StickyMarkdown {
     private static let strikePattern = try! NSRegularExpression(pattern: #"~~([^~\n]+?)~~"#)
     private static let italicPattern = try! NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)([^\*\n]+?)(?<!\*)\*(?!\*)"#)
     private static let underscoreItalicPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])"#)
+    private static let openUnderscorePattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_(?![\s_])"#)
     private static let orderedListPattern = try! NSRegularExpression(pattern: #"^(\d+)\.\s+(.*)$"#)
 
     public static func checkboxChecked(in source: NSString, lineStart: Int, contentEnd: Int) -> Bool? {
@@ -66,13 +67,23 @@ public enum StickyMarkdown {
 
     public static func parse(_ text: String) -> [StickyMarkdownRun] {
         let source = text as NSString
+        return parse(text, in: NSRange(location: 0, length: source.length))
+    }
+
+    public static func parse(_ text: String, in targetRange: NSRange) -> [StickyMarkdownRun] {
+        let source = text as NSString
         let totalLength = source.length
         guard totalLength > 0 else { return [] }
+        let clampedLocation = min(max(0, targetRange.location), totalLength)
+        let clampedLength = min(max(0, targetRange.length), totalLength - clampedLocation)
+        let expanded = source.lineRange(for: NSRange(location: clampedLocation, length: clampedLength))
+        let scanEnd = min(totalLength, NSMaxRange(expanded))
+        guard expanded.length > 0, expanded.location < scanEnd else { return [] }
 
         var runs: [StickyMarkdownRun] = []
-        var offset = 0
+        var offset = expanded.location
 
-        while offset < totalLength {
+        while offset < scanEnd {
             var lineStart = 0
             var lineEnd = 0
             var contentEnd = 0
@@ -237,9 +248,7 @@ public enum StickyMarkdown {
             lastEnd = NSMaxRange(match.range)
         }
         let trailing = nsPrefix.substring(from: lastEnd) as NSString
-        if let openRegex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])_(?![\s_])"#) {
-            depth = openRegex.numberOfMatches(in: trailing as String, range: NSRange(location: 0, length: trailing.length))
-        }
+        depth = openUnderscorePattern.numberOfMatches(in: trailing as String, range: NSRange(location: 0, length: trailing.length))
         return depth % 2 == 1
     }
 

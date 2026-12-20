@@ -84,4 +84,37 @@ final class ShelfGestureMotionTests: XCTestCase {
         }
     }
 
+    func testAnalyticalFollowerMatchesStepHalvingAcrossFreeSaturatedAndBoundedRegimes() {
+        var coarse = ShelfGesturePlayback(visibility: 0, progress: 0, velocity: 0, direction: .inward, reduced: false, limit: 0.1)
+        var fine = coarse
+        coarse.track(amount: 0.45); coarse.beginFreshInwardDisplay()
+        fine.track(amount: 0.45); fine.beginFreshInwardDisplay()
+        let hidden = coarse.progress
+
+        let dtCoarse = 1.0 / 60.0
+        let dtFine = 1.0 / 120.0
+        for step in 0..<24 {
+            _ = coarse.advance(seconds: dtCoarse)
+            _ = fine.advance(seconds: dtFine)
+            _ = fine.advance(seconds: dtFine)
+            XCTAssertEqual(coarse.progress, fine.progress, accuracy: 1e-5, "step \(step)")
+            XCTAssertEqual(coarse.visibility, fine.visibility, accuracy: 1e-5, "step \(step)")
+            XCTAssertEqual(coarse.velocity, fine.velocity, accuracy: 1e-4, "step \(step)")
+        }
+
+        // Reverse under bounded velocity and settle to hidden baseline.
+        coarse.settle(to: 0, velocity: 0, paceVelocity: 0, releaseMotion: nil)
+        fine.settle(to: 0, velocity: 0, paceVelocity: 0, releaseMotion: nil)
+        for _ in 0..<90 {
+            let doneCoarse = coarse.advance(seconds: dtCoarse)
+            _ = fine.advance(seconds: dtFine)
+            let doneFine = fine.advance(seconds: dtFine)
+            XCTAssertEqual(coarse.progress, fine.progress, accuracy: 1e-5)
+            XCTAssertGreaterThanOrEqual(coarse.progress, hidden - 1e-9)
+            if doneCoarse && doneFine { break }
+        }
+        XCTAssertEqual(coarse.progress, hidden, accuracy: 1e-9)
+        XCTAssertEqual(coarse.visibility, 0, accuracy: 1e-9)
+    }
+
 }

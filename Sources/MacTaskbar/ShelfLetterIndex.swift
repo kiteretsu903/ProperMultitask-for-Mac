@@ -210,6 +210,7 @@ import SwiftUI
         let motion = CABasicAnimation(keyPath:"opacity")
         motion.fromValue = old; motion.toValue = bubble.opacity
         motion.duration = ShelfInteractionMotion.reduced ? 0.08 : (visible ? 0.12 : 0.15)
+        ShelfMotionRate.configure(motion)
         bubble.add(motion,forKey:"index-bubble")
     }
     private func updateMarker(animated:Bool) {
@@ -230,6 +231,7 @@ import SwiftUI
             let motion = CABasicAnimation(keyPath:"position")
             motion.fromValue = NSValue(point:old); motion.toValue = NSValue(point:layer.position)
             motion.duration = 0.12; motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+            ShelfMotionRate.configure(motion)
             layer.add(motion,forKey:"index-position")
         }
     }

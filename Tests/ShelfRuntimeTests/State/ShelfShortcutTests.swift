@@ -474,4 +474,35 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertTrue(global.slotOverlayVisible)
         global.handleSlotHoldInput(type: .flagsChanged, modifierFlags: [])
     }
+
+    func testLeaseRecoveryStaysArmedBeforeDisableAndOnFailedRollback() {
+        let dir = directory()
+        let fixture = SystemHotKeyFixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var armedBeforeDisable = false
+        var settings = ShortcutSettings(appPanelMode: .custom)
+        settings.assign(.defaultAppPanelCustom, to: .toggleAppPanel)
+
+        // Wrap registration via a failing Carbon registrar that breaks subsequent rollback.
+        let failing = GlobalShortcutManager(
+            directory: dir,
+            allowSystemOverride: true,
+            control: fixture,
+            permission: { true },
+            registerHotKey: { _, _, _ in
+                fixture.allowSetEnabled = false
+                return (OSStatus(eventHotKeyExistsErr), nil)
+            }
+        )
+        defer { failing.stop() }
+        failing.onWillAcquireSystemHotKeyLease = {
+            armedBeforeDisable = fixture.state.enabled
+        }
+        failing.configure(settings: settings, stickiesEnabled: true)
+        XCTAssertTrue(armedBeforeDisable, "Watchdog hook must fire before disabling Launchpad")
+        XCTAssertTrue(failing.restorationRequired)
+        XCTAssertTrue(failing.ownsSystemHotKeyLease, "Failed rollback must still keep watchdog ownership active")
+        fixture.allowSetEnabled = true
+    }
 }

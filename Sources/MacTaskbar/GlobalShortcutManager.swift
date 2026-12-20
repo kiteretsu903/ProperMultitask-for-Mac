@@ -85,6 +85,8 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var secondaryGlobalMonitor: Any?
+    private var secondaryLocalMonitor: Any?
     private let lease: ShelfSystemHotKeyLease
     private let allowSystemOverride: Bool
     private let permission: () -> Bool
@@ -117,6 +119,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     var onTrigger: ((GlobalShortcutTrigger) -> Void)?
     var onSlotOverlayChanged: ((Bool) -> Void)?
+    var onWillAcquireSystemHotKeyLease: (() -> Void)?
     var changed: (() -> Void)?
 
     init(
@@ -139,8 +142,14 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         MainActor.assumeIsolated {
             slotHoldWork?.cancel()
             slotReleaseSafetyTimer?.invalidate()
+            if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+            if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+            if let secondaryGlobalMonitor { NSEvent.removeMonitor(secondaryGlobalMonitor) }
+            if let secondaryLocalMonitor { NSEvent.removeMonitor(secondaryLocalMonitor) }
         }
     }
+
+    var ownsSystemHotKeyLease: Bool { leasedHotKeyID != nil || lease.owned(by: getpid()) }
 
     var restorationRequired: Bool {
         !recording && !paused && lease.pending && (leaseReleaseError || !hasActiveLeaseConsumer)
@@ -302,6 +311,9 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             } else if lease.pending {
                 leaseAcquisitionError = "Launchpad shortcut needs restoration."
             } else {
+                if allowSystemOverride, currentSystemHotKey?.enabled == true {
+                    onWillAcquireSystemHotKeyLease?()
+                }
                 do {
                     try lease.acquire(match.combo, allowed: allowSystemOverride)
                     leaseReleaseError = false
@@ -476,6 +488,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             slotOverlayVisible = false
             onSlotOverlayChanged?(false)
         }
+        syncSecondaryCancelMonitors()
     }
 
     @discardableResult
@@ -493,6 +506,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             slotHoldWork = nil
             slotHoldCancelled = true
         }
+        syncSecondaryCancelMonitors()
         onTrigger?(trigger)
         return true
     }
@@ -551,6 +565,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         } else {
             doubleTapState = .idle
         }
+        syncSecondaryCancelMonitors()
     }
 
     func handleSlotHoldInput(type: NSEvent.EventType, modifierFlags: NSEvent.ModifierFlags) {
@@ -589,6 +604,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         default:
             break
         }
+        syncSecondaryCancelMonitors()
     }
 
     private func showSlotOverlay() {
@@ -637,9 +653,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     }
 
     private func installEventMonitors() -> Bool {
-        let mask: NSEvent.EventTypeMask = [
-            .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel
-        ]
+        let mask: NSEvent.EventTypeMask = [.flagsChanged]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             MainActor.assumeIsolated { self?.handleNSEvent(event) }
         }
@@ -652,9 +666,38 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             if let localMonitor { NSEvent.removeMonitor(localMonitor) }
             globalMonitor = nil
             localMonitor = nil
+            removeSecondaryCancelMonitors()
             return false
         }
+        syncSecondaryCancelMonitors()
         return true
+    }
+
+    private func syncSecondaryCancelMonitors() {
+        let needsCancel = configured && !paused && !recording && globalMonitor != nil && localMonitor != nil && (
+            (requestedSettings.appPanelMode == .doubleTapRightCommand && appPanelRegistered && doubleTapState != .idle) ||
+            (requestedSettings.taskbarSlotModifier != .off && (slotHoldWork != nil || slotOverlayVisible))
+        )
+        if needsCancel {
+            guard secondaryGlobalMonitor == nil, secondaryLocalMonitor == nil else { return }
+            let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+            secondaryGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+                MainActor.assumeIsolated { self?.handleNSEvent(event) }
+            }
+            secondaryLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                MainActor.assumeIsolated { self?.handleNSEvent(event) }
+                return event
+            }
+        } else {
+            removeSecondaryCancelMonitors()
+        }
+    }
+
+    private func removeSecondaryCancelMonitors() {
+        if let secondaryGlobalMonitor { NSEvent.removeMonitor(secondaryGlobalMonitor) }
+        if let secondaryLocalMonitor { NSEvent.removeMonitor(secondaryLocalMonitor) }
+        secondaryGlobalMonitor = nil
+        secondaryLocalMonitor = nil
     }
 
     private func registerSingleHotKey(
@@ -718,6 +761,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         globalMonitor = nil
         localMonitor = nil
+        removeSecondaryCancelMonitors()
         triggerByID.removeAll()
         pressedHotKeyIDs.removeAll()
         registeredSlotNumbers.removeAll()

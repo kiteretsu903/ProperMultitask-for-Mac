@@ -349,6 +349,7 @@ private struct ShelfLiftOutline: Shape {
         fade.fromValue = old; fade.toValue = Float(target)
         fade.duration = ShelfInteractionMotion.reduced ? 0.10 : duration
         fade.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        ShelfMotionRate.configure(fade)
         shadowLayer.add(fade,forKey:"shelf-opacity")
     }
 
@@ -423,6 +424,7 @@ private struct ShelfLiftOutline: Shape {
             animation.timingFunction = timing
             animation.fillMode = .forwards
             animation.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(animation)
             targetLayer.add(animation,forKey:key)
         }
 
@@ -614,6 +616,7 @@ final class ShelfTile: NSView {
         if animated, let layer {
             let fade = CABasicAnimation(keyPath:"opacity"); fade.fromValue = old; fade.toValue = hidden ? Float(0) : Float(1)
             fade.duration = 0.10; fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+            ShelfMotionRate.configure(fade)
             layer.add(fade,forKey:"shelf-caption")
         } else { layer?.removeAnimation(forKey:"shelf-caption") }
     }
@@ -821,6 +824,7 @@ final class ShelfTile: NSView {
         glide.fromValue = max(-18,min(18,displayed+(listScrollY > previous ? 14 : -14)))
         glide.toValue = 0; glide.duration = 0.16
         glide.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        ShelfMotionRate.configure(glide)
         layer.add(glide,forKey:"shelf-letter-jump")
     }
     func verticalScrolled() {
@@ -2168,6 +2172,7 @@ final class ShelfTile: NSView {
         let fade = CABasicAnimation(keyPath:"opacity")
         fade.fromValue = Float(0.72); fade.toValue = Float(1); fade.duration = 0.16
         fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
+        ShelfMotionRate.configure(fade)
         layer.add(fade,forKey:"shelf-browse-fade")
     }
     private var folderMotion: ShelfFolderMotion?
@@ -2689,6 +2694,14 @@ final class ShelfTile: NSView {
         content.setPresentationActive(true)
         scroll.isHidden = false
     }
+    func reclaimIdleMemory(entryPage: Int) {
+        endNativeListScroll()
+        retiredDragScrolls.forEach { $0.removeFromSuperview() }
+        retiredDragScrolls.removeAll()
+        if scope == nil { retainedRoot = nil }
+        content.collapseIdlePages(keeping: scope == nil ? entryPage : 0, canvas: self)
+        retainedRoot?.content.collapseIdlePages(keeping: entryPage, canvas: self)
+    }
     func validDrag(_ info: NSDraggingInfo) -> Bool {
         guard !searching, let id = info.draggingPasteboard.string(forType: Self.dragType), let raw = info.draggingPasteboard.string(forType: Self.nonceType), let nonce = UUID(uuidString: raw) else { return false }
         return dragValid?(id,nonce) == true
@@ -3016,6 +3029,7 @@ final class ShelfTile: NSView {
             func pin(_ animation: CABasicAnimation, on layer: CALayer, key: String) {
                 animation.duration = duration; animation.timingFunction = timing
                 animation.fillMode = .forwards; animation.isRemovedOnCompletion = false
+                ShelfMotionRate.configure(animation)
                 layer.add(animation,forKey:key)
             }
             let oldPosition = liftLayer.presentation()?.position ?? liftLayer.position

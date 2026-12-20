@@ -42,7 +42,7 @@ import XCTest
                     XCTAssertEqual(reads,2)
                     XCTAssertTrue(result === good)
                     XCTAssertTrue(service.cached(identity,fullSize:fullSize) === good)
-                    XCTAssertEqual(service.protectedPreviewCount,1)
+                    XCTAssertEqual(service.protectedPreviewCount, fullSize ? 0 : 1)
                     XCTAssertEqual(captures,1)
                     XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
                 } else {
@@ -54,10 +54,12 @@ import XCTest
             }
         }
     }
-    func testProtectedMemorySurvivesZeroBudgetExpiryClearAndPressure() async throws {
+    func testProtectedMemorySurvivesZeroBudgetExpiryClearAndCriticalPressureAndBounds() async throws {
         let good=try image(); var candidate: NSImage?=good
-        let service=SnapshotService(captureImage:{ _,_ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true})
+        var currentNow = Date()
+        let service=SnapshotService(captureImage:{ _,_ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true},now:{ currentNow })
         service.stageManagerProtection=true; service.updateWindowStates([tracked()]); service.maximumCacheBytes=0; service.cacheLifespan=0
+        XCTAssertEqual(service.maximumProtectedBytes, 20 * 1024 * 1024)
         _=await service.capture(identity,fresh:true)
         XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,1)
         XCTAssertGreaterThan(service.protectedPreviewBytes,0)
@@ -75,6 +77,34 @@ import XCTest
         }
         let noFallback=await service.capture(identity,fresh:true,allowStale:false); XCTAssertNil(noFallback)
         let nilCapture=await service.capture(identity,fresh:true); XCTAssertNotNil(nilCapture)
+
+        // 50% cap enforcement & critical pressure eviction keeping displayedThumbnails only
+        let id2 = WindowIdentity(pid:43,launched:1,windowID:11)
+        let id3 = WindowIdentity(pid:44,launched:1,windowID:12)
+        func trackedFor(_ id: WindowIdentity) -> TrackedWindow {
+            .init(identity:id,appName:"Fixture",bundleID:"fixture",title:"W",frame:CGRect(x:0,y:0,width:800,height:600),spaces:[1],minimized:false,appHidden:false,focused:false)
+        }
+        service.updateWindowStates([tracked(), trackedFor(id2), trackedFor(id3)])
+        service.maximumCacheBytes = 512 * 1024 // 50% protected cap = 256 KiB = exactly 1x 256x256 RGBA image
+        XCTAssertEqual(service.maximumProtectedBytes, 256 * 1024)
+        candidate = try image()
+        service.displayedThumbnails = [identity]
+        _ = await service.capture(id2, fresh: true)
+        XCTAssertLessThanOrEqual(service.protectedPreviewBytes, 256 * 1024)
+        XCTAssertNotNil(service.cached(id2))
+        service.maximumCacheBytes = 4 * 1024 * 1024
+        service.cacheLifespan = 10
+        _ = await service.capture(identity, fresh: true)
+        _ = await service.capture(id3, fresh: true)
+        XCTAssertEqual(service.protectedPreviewCount, 2)
+        XCTAssertGreaterThan(service.cacheEntryCount, 0)
+        currentNow = currentNow.addingTimeInterval(12)
+        service.purgeExpiredCache()
+        XCTAssertEqual(service.cacheEntryCount, 0)
+        XCTAssertEqual(service.protectedPreviewCount, 2)
+        service.handleMemoryPressure(.critical)
+        XCTAssertEqual(service.protectedPreviewCount, 1)
+
         service.retain([]); XCTAssertEqual(service.protectedPreviewCount,0)
         let retired=await service.capture(identity,fresh:true); XCTAssertNil(retired)
     }

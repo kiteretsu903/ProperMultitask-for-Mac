@@ -1,6 +1,12 @@
 import AppKit
+import CoreServices
 import GenieWarpMesh
 import TaskbarCore
+
+private final class WeakShelfPortalBox {
+    weak var portal: ShelfPortal?
+    init(_ portal: ShelfPortal) { self.portal = portal }
+}
 
 struct ShelfPresence: Equatable {
     let displayID: CGDirectDisplayID?
@@ -97,8 +103,68 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var discovery: Task<Void,Never>?
     private var queryWork: DispatchWorkItem?
     private var rescanWork: DispatchWorkItem?
-    private var refreshTimer: Timer?
-    private var badgeTimer: Timer?
+    private var idleReclaimWork: DispatchWorkItem?
+    var allBundleIDs: Set<String> { Set(apps.keys) }
+    private var appRootStream: FSEventStreamRef?
+    func cachedCategoryIcon(for app: ShelfApplication) -> NSImage? {
+        guard let cg = artwork.cachedCGImage(for: app) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: 28, height: 28))
+    }
+    private func entryPageArtworkIDs() -> Set<String> {
+        let cols = max(1, rootGridDimensions.columns)
+        let rows = max(1, rootGridDimensions.rows)
+        let perPage = max(1, cols * rows)
+        let mode = browsePreferences.mode
+        let targetPage = max(0, browseBookmarks[mode]?.page ?? 0)
+        if mode == .categories && canvas == nil {
+            var ids = Set(visibleCatalogue.prefix(perPage).map(\.id))
+            if customCategories, let custom = categorySnapshot.state.custom {
+                for group in custom.groups {
+                    let members = visibleCatalogue.filter { custom.assignments[$0.id] == group.id }.map(\.id)
+                    ids.formUnion(members.prefix(9))
+                }
+            } else {
+                let groups = Dictionary(grouping: visibleCatalogue) { $0.category ?? "" }
+                for members in groups.values { ids.formUnion(members.prefix(9).map(\.id)) }
+            }
+            return ids
+        }
+        let tree = browsing(mode: mode)
+        let rootItems = tree.visibleItems(in: nil, hiding: hiddenApplications)
+        let start = min(rootItems.count, targetPage * perPage)
+        let end = min(rootItems.count, start + perPage)
+        var ids = Set<String>()
+        for itemID in rootItems[start..<end] {
+            if let folder = tree.folders[itemID] {
+                let members = folder.apps.filter { !hiddenApplications.contains($0) }
+                let previewCount = folder.size == .small ? 9 : folder.size == .eighteen ? 18 : 9
+                ids.formUnion(members.prefix(previewCount))
+            } else {
+                ids.insert(itemID)
+            }
+        }
+        return ids
+    }
+    private func scheduleIdleReclamation() {
+        idleReclaimWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.idleReclaimWork = nil
+                guard !self.occupied, !self.intent.wantsVisible, !self.presentationAnimating,
+                      self.intent.lifecycle == .running else { return }
+                let retained = self.entryPageArtworkIDs()
+                let entryPage = max(0, self.browseBookmarks[self.browsePreferences.mode]?.page ?? 0)
+                self.canvas?.reclaimIdleMemory(entryPage: entryPage)
+                self.invalidateBrowseSceneCache()
+                self.retiringBrowseScene = nil
+                self.browsePreview = nil
+                self.artwork.setPanelOpen(false, retainedIDs: retained)
+            }
+        }
+        idleReclaimWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+    }
     private var diagnosticsTimer: Timer?
     private var tokens: [(NotificationCenter,NSObjectProtocol)] = []
     private var localMonitor: Any?
@@ -446,8 +512,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let presentationChanged = catalogue.count != values.count || !zip(catalogue,values).allSatisfy { $0.hasSamePresentation(as: $1) }
         if changed {
             catalogue = values; browsingSnapshot = nil
-            artwork.preload(values)
             apps = Dictionary(values.map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
+            if !occupied && !intent.wantsVisible {
+                artwork.setPanelOpen(false, retainedIDs: entryPageArtworkIDs())
+            }
+            artwork.preload(values)
         }
         if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, !layout.applePresetApplied, !values.isEmpty {
@@ -457,6 +526,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if intent.folder == nil && intent.query.isEmpty {
                 intent.rootPage = 0; intent.rootFocus = nil; intent.page = 0; intent.target = 0; intent.offset = 0; intent.focus = nil
             }
+        }
+        if !occupied && !intent.wantsVisible {
+            artwork.setPanelOpen(false, retainedIDs: entryPageArtworkIDs())
         }
         if occupied && !launchDepartureActive {
             if presentationChanged || needsPreset || organizationChanged { project() } else { deliverArtwork() }
@@ -1088,6 +1160,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         if !intent.wantsVisible { invalidateBrowseSceneCache(); canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion() }
         if intent.wantsVisible { alphabetPresented = false }
+        if intent.wantsVisible {
+            idleReclaimWork?.cancel()
+            idleReclaimWork = nil
+            artwork.setPanelOpen(true, retainedIDs: entryPageArtworkIDs())
+        }
         if intent.wantsVisible {
             // A native warp failure belongs to that window session. A fresh
             // opening gets a new window and one new attempt, not a permanent
@@ -1759,6 +1836,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         revealHost?.setHeaderVisible(false); revealHost?.finishClosedReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
         revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
+        scheduleIdleReclamation()
         if let deferred = deferredOpeningGesture {
             clearDeferredOpening()
             if intent.lifecycle == .running, ProcessInfo.processInfo.systemUptime <= deferred.expires {
@@ -1853,9 +1931,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if event.keyCode == 53 { self.escape(); return nil }
             return event
         }
-        let timer = Timer(timeInterval: 4,repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.requestScan() } }
-        refreshTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode: .common)
-        scheduleBadgeTimerIfNeeded()
+        startAppRootWatcher()
+        requestScan()
         if notificationBadgesEnabled { requestBadgeRefresh?() }
         onRefreshSetupAlerts?()
         if metrics.enabled {
@@ -1922,7 +1999,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         deferredBadgeProjection = false
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
-        refreshTimer?.invalidate(); refreshTimer = nil; badgeTimer?.invalidate(); badgeTimer = nil; diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
+        stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
         cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
     }
@@ -3113,8 +3190,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         catalogueAdmissionOrder.removeAll()
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
+        idleReclaimWork?.cancel(); idleReclaimWork = nil
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); badgeTimer?.invalidate(); badgeTimer = nil; await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
+        artwork.stop(); stopAppRootWatcher(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }
@@ -3130,7 +3208,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let changed = notificationBadgesEnabled != enabled || notificationBadges != badges
         notificationBadgesEnabled = enabled
         notificationBadges = badges
-        if intent.wantsVisible { scheduleBadgeTimerIfNeeded() }
         if enabled && intent.wantsVisible { requestBadgeRefresh?() }
         guard changed else { return }
         projectBadgeChanges()
@@ -3150,16 +3227,51 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             deferredBadgeProjection = true
         }
     }
-    private func scheduleBadgeTimerIfNeeded() {
-        badgeTimer?.invalidate(); badgeTimer = nil
-        guard intent.wantsVisible, notificationBadgesEnabled else { return }
-        let timer = Timer(timeInterval:2,repeats:true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.intent.wantsVisible, self.notificationBadgesEnabled else { return }
-                self.requestBadgeRefresh?()
-            }
+    private func startAppRootWatcher() {
+        guard appRootStream == nil else { return }
+        let paths = index.watchedRoots.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.path)
+        guard !paths.isEmpty else { return }
+        let box = WeakShelfPortalBox(self)
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passRetained(box).toOpaque(),
+            retain: { info in
+                guard let info else { return nil }
+                _ = Unmanaged<WeakShelfPortalBox>.fromOpaque(info).retain()
+                return info
+            },
+            release: { info in
+                guard let info else { return }
+                Unmanaged<WeakShelfPortalBox>.fromOpaque(info).release()
+            },
+            copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let box = Unmanaged<WeakShelfPortalBox>.fromOpaque(info).takeUnretainedValue()
+            MainActor.assumeIsolated { box.portal?.requestScan() }
         }
-        badgeTimer = timer; timer.tolerance = 0.5; RunLoop.main.add(timer,forMode:.common)
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
+        guard let stream = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else {
+            Unmanaged<WeakShelfPortalBox>.fromOpaque(context.info!).release()
+            return
+        }
+        Unmanaged<WeakShelfPortalBox>.fromOpaque(context.info!).release()
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
+        if FSEventStreamStart(stream) {
+            appRootStream = stream
+        } else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+    }
+    private func stopAppRootWatcher() {
+        guard let stream = appRootStream else { return }
+        appRootStream = nil
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
     var gestureDiagnosticsEnabled: Bool { metrics.enabled || callbackTrace.enabled }
     func recordGestureDiagnostic(_ name: String, details: @autoclosure () -> [String:Any]) { recordEvent(name,details:details()) }

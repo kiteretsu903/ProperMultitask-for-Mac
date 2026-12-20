@@ -135,12 +135,19 @@ enum PointerLight {
             }
             passes = built
         }
-        guard !outlines.isEmpty || !overlayOutlines.isEmpty, scale > 0, !passes.isEmpty else { return nil }
+        let nonEmptyOutlines = outlines.filter { !$0.isEmpty }
+        let nonEmptyOverlays = overlayOutlines.filter { !$0.isEmpty }
+        guard (!nonEmptyOutlines.isEmpty || !nonEmptyOverlays.isEmpty), scale > 0, !passes.isEmpty else { return nil }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        if nonEmptyOverlays.isEmpty, nonEmptyOutlines.count == 1, let single = nonEmptyOutlines.first,
+           let stamp = innerRimStamp(for: single, scale: scale, style: style, passes: passes, space: space) {
+            return BakedEdges(image: stamp.image, origin: stamp.origin, size: stamp.size)
+        }
         var union = CGRect.null
-        for outline in outlines where !outline.isEmpty {
+        for outline in nonEmptyOutlines {
             union = union.union(outline.boundingBoxOfPath)
         }
-        for outline in overlayOutlines where !outline.isEmpty {
+        for outline in nonEmptyOverlays {
             union = union.union(outline.boundingBoxOfPath)
         }
         guard !union.isNull, !union.isEmpty else { return nil }
@@ -149,7 +156,6 @@ enum PointerLight {
         let pixelHeight = Int((box.height * scale).rounded(.up))
         guard pixelWidth > 0, pixelHeight > 0 else { return nil }
 
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
         guard let context = CGContext(
             data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: pixelWidth * 4,
             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -811,6 +817,7 @@ enum PointerLight {
         animation.toValue = opacity
         animation.duration = scaledDuration
         animation.timingFunction = CAMediaTimingFunction(name: timing)
+        ShelfMotionRate.configure(animation)
         targetLayer.add(animation, forKey: "opacity")
         CATransaction.commit()
     }

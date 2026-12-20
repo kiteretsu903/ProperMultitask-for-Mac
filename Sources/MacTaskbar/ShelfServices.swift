@@ -14,10 +14,31 @@ struct ShelfApplication: Codable, Equatable, Sendable {
 }
 
 actor ApplicationIndex {
+    private struct CachedBundle {
+        let modified: TimeInterval
+        let infoModified: TimeInterval
+        let infoPath: String
+        let executablePath: String
+        let id: String
+        let name: String
+        let url: URL
+        let revision: String
+        let keys: [String]
+        let category: String?
+        let removalKind: ShelfRemovalKind
+    }
     private var last: [ShelfApplication] = []
     private(set) var lastScanComplete = false
     private let cache: URL
     private let scanRoots: [URL]?
+    private var bundleCache: [URL: CachedBundle] = [:]
+    private var cachedLanguages: [String] = []
+    nonisolated var watchedRoots: [URL] {
+        scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
+                      URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),
+                      URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),
+                      FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+    }
     init(directory: URL, roots: [URL]? = nil) { cache = directory.appendingPathComponent("shelf-catalogue.json"); scanRoots = roots }
     func cached() -> [ShelfApplication] {
         if let saved = try? JSONDecoder().decode([ShelfApplication].self,from: Data(contentsOf: cache)),
@@ -35,11 +56,16 @@ actor ApplicationIndex {
     func scan() -> [ShelfApplication] {
         lastScanComplete = false
         let fm = FileManager.default
-        let roots = scanRoots ?? [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
-                     URL(fileURLWithPath: "/System/Library/CoreServices/Applications"),URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+        let roots = watchedRoots
         let ownBundleID = Bundle.main.bundleIdentifier
         let ownBundleURL = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
-        var candidates: [String:[(String,URL,String,[String],String?)]] = [:]
+        let languages = Locale.preferredLanguages
+        if languages != cachedLanguages {
+            bundleCache.removeAll()
+            cachedLanguages = languages
+        }
+        var candidates: [String:[(String,URL,String,[String],String?,ShelfRemovalKind)]] = [:]
+        var seenBundleURLs = Set<URL>()
         var failed = false
         for root in roots where fm.fileExists(atPath: root.path) {
             guard let iterator = fm.enumerator(at: root,includingPropertiesForKeys: [.isDirectoryKey,.contentModificationDateKey],options: [.skipsHiddenFiles],errorHandler: { _,_ in failed = true; return true }) else { failed = true; continue }
@@ -59,6 +85,18 @@ actor ApplicationIndex {
                     let metadataRoot = structured ? contents : payload
                     let platformInfo = metadataRoot.appendingPathComponent("Info-macos.plist")
                     let infoURL = fm.fileExists(atPath:platformInfo.path) ? platformInfo : metadataRoot.appendingPathComponent("Info.plist")
+                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+                    let infoModified = (try? infoURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+                    if let cached = bundleCache[canonical],
+                       cached.modified == modified,
+                       cached.infoModified == infoModified,
+                       cached.infoPath == infoURL.path,
+                       fm.isExecutableFile(atPath: cached.executablePath) {
+                        if cached.id == ownBundleID || canonical == ownBundleURL { continue }
+                        seenBundleURLs.insert(canonical)
+                        candidates[cached.id, default: []].append((cached.name, canonical, cached.revision, cached.keys, cached.category, cached.removalKind))
+                        continue
+                    }
                     // This URL-based API reads fresh metadata and retains
                     // CoreFoundation's platform-qualified key resolution.
                     guard let data = try? Data(contentsOf:infoURL),
@@ -70,22 +108,32 @@ actor ApplicationIndex {
                     guard (info["LSBackgroundOnly"] as? NSNumber)?.boolValue != true else { continue }
                     let executableName = (info["CFBundleExecutable"] as? String) ?? (info["NSExecutable"] as? String) ?? payload.deletingPathExtension().lastPathComponent
                     let locations = [contents.appendingPathComponent("MacOS"),payload,contents]
-                    guard !executableName.isEmpty, locations.contains(where:{ fm.isExecutableFile(atPath:$0.appendingPathComponent(executableName).path) }) else { if known { failed = true }; continue }
+                    guard !executableName.isEmpty,
+                          let executableURL = locations.map({ $0.appendingPathComponent(executableName) }).first(where: { fm.isExecutableFile(atPath: $0.path) }) else {
+                        if known { failed = true }; continue
+                    }
                     // New ID-less bundles use an absolute canonical file URL, prefixed to avoid bundle-ID collisions.
                     let id = (info["CFBundleIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "path:"+canonical.absoluteString
                     if id == ownBundleID || canonical == ownBundleURL { continue }
                     let localized = Self.localizedInfo(resources:structured ? contents.appendingPathComponent("Resources") : payload,info:info)
                     let name = Self.nameValue("CFBundleDisplayName",localized:localized,info:info) ?? Self.nameValue("CFBundleName",localized:localized,info:info) ?? url.deletingPathExtension().lastPathComponent
-                    let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
                     let revision = "\(modified):\(info["CFBundleVersion"] ?? "")"
-                    candidates[id,default: []].append((name,canonical,revision,[name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize),info["LSApplicationCategoryType"] as? String))
+                    let keys = [name,url.deletingPathExtension().lastPathComponent,id].map(ShelfSearch.normalize)
+                    let category = info["LSApplicationCategoryType"] as? String
+                    let removalKind = ShelfRemovalKind.inspect(canonical)
+                    let cached = CachedBundle(modified: modified, infoModified: infoModified, infoPath: infoURL.path, executablePath: executableURL.path,
+                                              id: id, name: name, url: canonical, revision: revision, keys: keys, category: category, removalKind: removalKind)
+                    bundleCache[canonical] = cached
+                    seenBundleURLs.insert(canonical)
+                    candidates[id,default: []].append((name,canonical,revision,keys,category,removalKind))
                 } else if ["bundle","framework","plugin"].contains(url.pathExtension.lowercased()) { iterator.skipDescendants() }
             }
         }
         if failed { return last }
+        bundleCache = bundleCache.filter { seenBundleURLs.contains($0.key) }
         let result = candidates.map { id, values -> ShelfApplication in
             let choices = values.sorted { $0.1.path < $1.1.path }; let first = choices[0]
-            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4,removalKind: ShelfRemovalKind.inspect(first.1))
+            return ShelfApplication(id: id,name: first.0,url: first.1,alternatives: choices.dropFirst().map { $0.1 },revision: first.2,keys: first.3,category: first.4,removalKind: first.5)
         }.sorted { a,b in let order = a.name.localizedStandardCompare(b.name); return order == .orderedSame ? a.id < b.id : order == .orderedAscending }
         if result != last {
             last = result
@@ -170,6 +218,8 @@ actor ApplicationIndex {
     private var desiredCursor = 0
     private var wantedIDs = Set<String>()
     private var readyKeys = Set<Key>()
+    private var panelOpen = false
+    private var entryPageIDs = Set<String>()
     private var diskHits = 0
     private var preparedCount = 0
     var delivered: ((Set<Key>) -> Void)?
@@ -185,6 +235,17 @@ actor ApplicationIndex {
         Key(id: app.id,revision: app.revision+"|"+app.url.absoluteString,pixels: 128)
     }
     func image(_ key: Key) -> CGImage? { cache[key] ?? latest[key.id] }
+    func cachedCGImage(for app: ShelfApplication) -> CGImage? { image(key(app)) }
+    func setPanelOpen(_ open: Bool, retainedIDs: Set<String>? = nil) {
+        panelOpen = open
+        if let retainedIDs { entryPageIDs = retainedIDs }
+        if !open { trimMemory() }
+    }
+    private func trimMemory() {
+        guard !panelOpen, !entryPageIDs.isEmpty else { return }
+        cache = cache.filter { entryPageIDs.contains($0.key.id) }
+        latest = latest.filter { entryPageIDs.contains($0.key) }
+    }
     func preload(_ applications: [ShelfApplication]) {
         guard catalogue != applications else { return }
         catalogue = applications
@@ -267,12 +328,15 @@ actor ApplicationIndex {
             if result.current { readyKeys.remove(key) }
             guard wantedIDs.contains(key.id) else { continue }
             if let image = result.image {
+                let retainInMemory = panelOpen || entryPageIDs.isEmpty || entryPageIDs.contains(key.id)
                 if result.current && wanted.contains(key) {
                     if let previous = cachedKey[key.id], previous != key { cache.removeValue(forKey: previous) }
-                    cachedKey[key.id] = key; cache[key] = image; latest[key.id] = image
+                    if retainInMemory {
+                        cachedKey[key.id] = key; cache[key] = image; latest[key.id] = image
+                        changed.insert(key)
+                    }
                     if result.diskHit { diskHits += 1 } else { preparedCount += 1 }
-                    changed.insert(key)
-                } else if latest[key.id] == nil {
+                } else if latest[key.id] == nil, retainInMemory {
                     latest[key.id] = image; changed.insert(key)
                 }
             } else { failures[key] = Date.timeIntervalSinceReferenceDate }

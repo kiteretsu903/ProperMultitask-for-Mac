@@ -389,10 +389,10 @@ final class WindowGestureRuntime: @unchecked Sendable {
         guard requestedSettings.enabled, !paused else { return }
         if desktopObserving { desktop.check() }
         let now = ProcessInfo.processInfo.systemUptime
-        if now - lastEngineCheck >= 1 {
+        if now - lastEngineCheck >= 5 {
             refreshEngineStateIfChanged()
         }
-        if now - lastSettingsRead >= 1 {
+        if now - lastSettingsRead >= 15 {
             refreshSystemSettings()
         }
         guard registered else { return }
@@ -481,7 +481,7 @@ final class WindowGestureRuntime: @unchecked Sendable {
             changed?()
             return
         }
-        if !hasReadSystemSettings || ProcessInfo.processInfo.systemUptime - lastSettingsRead >= 1 {
+        if !hasReadSystemSettings || ProcessInfo.processInfo.systemUptime - lastSettingsRead >= 15 {
             systemSettings = readSystemSettings()
             lastSettingsRead = ProcessInfo.processInfo.systemUptime
             hasReadSystemSettings = true

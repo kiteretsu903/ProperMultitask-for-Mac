@@ -11,6 +11,7 @@ import SwiftUI
     let canDrag: Bool
     let enabled: Bool
     let label: String
+    let iconForApp: (ShelfApplication) -> NSImage?
     let moveApp: (String, String) -> Void
     let toggleVisibility: (String, Bool) -> Void
     func makeNSView(context: Context) -> ShelfCategoryDragSource { ShelfCategoryDragSource() }
@@ -49,9 +50,30 @@ import SwiftUI
 
 @MainActor private final class ShelfCategoryAppIcons {
     private var images: [String: NSImage] = [:]
-    func image(_ app: ShelfApplication) -> NSImage {
+    func image(_ app: ShelfApplication, shared: (ShelfApplication) -> NSImage?) -> NSImage {
         if let image = images[app.id] { return image }
-        let image = NSWorkspace.shared.icon(forFile:app.url.path); images[app.id] = image; return image
+        if let sharedImage = shared(app) {
+            images[app.id] = sharedImage
+            return sharedImage
+        }
+        let pixels = 56
+        let rendered: NSImage = autoreleasepool {
+            guard FileManager.default.fileExists(atPath: app.url.path),
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return NSWorkspace.shared.icon(forFile: app.url.path)
+            }
+            let icon = NSWorkspace.shared.icon(forFile: app.url.path)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            icon.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .copy, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            guard let cg = context.makeImage() else { return icon }
+            return NSImage(cgImage: cg, size: NSSize(width: 28, height: 28))
+        }
+        images[app.id] = rendered
+        return rendered
     }
 }
 
@@ -71,7 +93,7 @@ import SwiftUI
                 let isHovered = hoveredID == app.id
                 HStack(spacing:8) {
                     HStack(spacing:10) {
-                        Image(nsImage:icons.image(app)).resizable().frame(width:28,height:28).accessibilityHidden(true)
+                        Image(nsImage:icons.image(app, shared: owner.iconForApp)).resizable().frame(width:28,height:28).accessibilityHidden(true)
                         Text(app.name).lineLimit(1).help(app.name)
                         Spacer(minLength:8)
                     }
@@ -209,7 +231,7 @@ import SwiftUI
         guard let data = owner.drag.data(apps.map(\.id)) else { return }
         let item = NSPasteboardItem(); item.setData(data,forType:.init(ShelfCategoryManagerDrag.type))
         let image = ShelfManagerDragArtwork.image(title:apps.count == 1 ? apps[0].name : "\(apps.count) apps",
-                                                  icons:apps.prefix(3).map { icons.image($0) },appearance:effectiveAppearance)
+                                                  icons:apps.prefix(3).map { icons.image($0, shared: owner.iconForApp) },appearance:effectiveAppearance)
         let dragging = NSDraggingItem(pasteboardWriter:item), point = convert(event.locationInWindow,from:nil)
         dragging.setDraggingFrame(NSRect(x:point.x-18,y:point.y-23,width:image.size.width,height:image.size.height),contents:image)
         sessionDrag = owner.drag

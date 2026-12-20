@@ -415,6 +415,7 @@ public class GenieEffect {
             return
         }
 		let link = screen.displayLink(target: self, selector: #selector(displayLinkCallback(_:)))
+		link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
 		link.add(to: .main, forMode: .common)
 		displayLink = link
 	}

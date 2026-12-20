@@ -85,17 +85,10 @@ import CoreImage
             surface.transform = poses.last!.caTransform3DValue
             motions.append(keyframes("transform",poses,duration:duration))
             softenBoundary(surface,duration:duration)
-            if installBlur(on:plane,layer:surface,radius:28) {
-                motions.append(keyframes(Self.blurPath,Self.sampled([0,4,16,28]),duration:duration))
-            }
-            // Additional content defocus expands the icon's color footprint while
-            // the overall plane recedes. Background and icons remain one exit.
-            for view in (motionView == nil ? [canvas.scroll,canvas.heading] : []) where !view.isHidden {
-                guard let layer = view.layer else { continue }
-                remember(view,layer:layer)
-                if installBlur(on:view,layer:layer,radius:26) {
-                    layer.add(group([keyframes(Self.blurPath,Self.sampled([0,3,14,26]),duration:duration)],duration:duration),forKey:Self.animationKey)
-                }
+            let blurRadius = motionView == nil ? 38.25 : 28.0
+            let blurStops = motionView == nil ? [0.0,5.0,hypot(16.0,14.0),hypot(28.0,26.0)] : [0.0,4.0,16.0,28.0]
+            if installBlur(on:plane,layer:surface,radius:blurRadius) {
+                motions.append(keyframes(Self.blurPath,Self.sampled(blurStops),duration:duration))
             }
         }
         surface.opacity = 0

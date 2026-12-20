@@ -63,16 +63,33 @@ enum NotificationBadgeStyle {
 
     static let snapshotShadowPad: CGFloat = 6
 
+    private struct BadgeImageKey: Hashable {
+        let text: String
+        let dark: Bool
+        let scaleKey: Int
+    }
+    @MainActor private static var badgeImageCache: [BadgeImageKey: CGImage] = [:]
+    @MainActor private static var badgeImageOrder: [BadgeImageKey] = []
+
     @MainActor
     static func renderShelfBadgeImage(text: String, dark: Bool, scale: CGFloat) -> CGImage? {
         guard !text.isEmpty else { return nil }
+        let key = BadgeImageKey(text: text, dark: dark, scaleKey: Int((scale * 100).rounded()))
+        if let cached = badgeImageCache[key] { return cached }
         let renderer = ImageRenderer(
             content: ShelfNotificationBadgeView(text: text)
                 .padding(snapshotShadowPad)
                 .environment(\.colorScheme, dark ? .dark : .light)
         )
         renderer.scale = scale
-        return renderer.cgImage
+        guard let image = renderer.cgImage else { return nil }
+        if badgeImageCache.count >= 128, let oldest = badgeImageOrder.first {
+            badgeImageOrder.removeFirst()
+            badgeImageCache.removeValue(forKey: oldest)
+        }
+        badgeImageCache[key] = image
+        badgeImageOrder.append(key)
+        return image
     }
 }
 
@@ -82,20 +99,61 @@ struct BadgeText: View {
     let fontSize: CGFloat
     var weight: NSFont.Weight = .medium
 
+    private struct LayoutKey: Hashable {
+        let text: String
+        let fontSizeKey: Int
+        let weightRaw: CGFloat
+    }
+    private final class CachedLayout: @unchecked Sendable {
+        let path: Path
+        let transform: CGAffineTransform
+        let width: CGFloat
+        let height: CGFloat
+        init(path: Path, transform: CGAffineTransform, width: CGFloat, height: CGFloat) {
+            self.path = path; self.transform = transform; self.width = width; self.height = height
+        }
+    }
+    private static let layoutLock = NSLock()
+    private static nonisolated(unsafe) var layoutCache: [LayoutKey: CachedLayout] = [:]
+    private static nonisolated(unsafe) var layoutOrder: [LayoutKey] = []
+
+    private func cachedLayout() -> CachedLayout? {
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        let key = LayoutKey(text: text, fontSizeKey: Int((fontSize * 100).rounded()), weightRaw: weight.rawValue)
+        if let cached = Self.layoutLock.withLock({ Self.layoutCache[key] }) {
+            return cached
+        }
+        let font = NSFont.monospacedDigitSystemFont(ofSize:fontSize,weight:weight)
+        guard let ink = Self.digitOutlines(text:text,font:font) else { return nil }
+        let bounds = ink.boundingBoxOfPath
+        let width = ceil((text as NSString).size(withAttributes:[.font:font]).width)
+        let height = ceil(bounds.height)
+        // Keep the ends of uneven strings such as 1118 inside the text frame.
+        let room = max(0,(width-bounds.width)/2)
+        let shift = min(room,max(-room,bounds.midX-Self.horizontalCentroid(ink)))
+        let transform = CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX+shift,ty:height/2+bounds.midY)
+        let entry = CachedLayout(path: Path(ink), transform: transform, width: width, height: height)
+        Self.layoutLock.withLock {
+            if Self.layoutCache[key] == nil {
+                if Self.layoutCache.count >= 128, let oldest = Self.layoutOrder.first {
+                    Self.layoutOrder.removeFirst()
+                    Self.layoutCache.removeValue(forKey: oldest)
+                }
+                Self.layoutCache[key] = entry
+                Self.layoutOrder.append(key)
+            }
+        }
+        return entry
+    }
+
     var body: some View {
         let font = NSFont.monospacedDigitSystemFont(ofSize:fontSize,weight:weight)
         ViewThatFits(in:.horizontal) {
-            if let ink = digitOutlines(font:font) {
-                let bounds = ink.boundingBoxOfPath
-                let width = ceil((text as NSString).size(withAttributes:[.font:font]).width)
-                let height = ceil(bounds.height)
-                // Keep the ends of uneven strings such as 1118 inside the text frame.
-                let room = max(0,(width-bounds.width)/2)
-                let shift = min(room,max(-room,bounds.midX-horizontalCentroid(ink)))
-                Path(ink)
-                    .applying(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX+shift,ty:height/2+bounds.midY))
+            if let layout = cachedLayout() {
+                layout.path
+                    .applying(layout.transform)
                     .fill()
-                    .frame(width:width,height:height)
+                    .frame(width:layout.width,height:layout.height)
                     .accessibilityLabel(text)
             }
             Text(text).font(Font(font)).lineLimit(1).truncationMode(.tail)
@@ -104,7 +162,7 @@ struct BadgeText: View {
 
     // Signed polygon areas subtract the counters in digits such as 6 and 8.
     // Flatten only for measurement. The original curves are drawn unchanged.
-    private func horizontalCentroid(_ path: CGPath) -> CGFloat {
+    private static func horizontalCentroid(_ path: CGPath) -> CGFloat {
         var start = CGPoint.zero, previous = CGPoint.zero
         var twiceArea: CGFloat = 0, moment: CGFloat = 0
         path.flattened(threshold:0.01).applyWithBlock { pointer in
@@ -127,7 +185,7 @@ struct BadgeText: View {
         return twiceArea == 0 ? path.boundingBoxOfPath.midX : moment/(3*twiceArea)
     }
 
-    private func digitOutlines(font: NSFont) -> CGPath? {
+    private static func digitOutlines(text: String, font: NSFont) -> CGPath? {
         guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:[.font:font]))
         let path = CGMutablePath()

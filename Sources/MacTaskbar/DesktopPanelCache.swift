@@ -37,6 +37,7 @@ struct DesktopPanelContent: Equatable {
     var desktops: [UInt32:Set<UInt64>] = [:]
     var retiring: [BarPanel] = []
     var preparation: DispatchWorkItem?
+    var needsDeferredPreparation = false
 
     func cancelPreparation() {
         preparation?.cancel(); preparation = nil
@@ -115,17 +116,25 @@ extension TaskbarController {
     func scheduleDesktopPreparation(delay: TimeInterval = 0.2) {
         let cache = desktopPanelCache
         cache.cancelPreparation()
+        cache.needsDeferredPreparation = false
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.desktopPanelCache.preparation = nil
             guard self.canPrepareDesktopPanels() else {
-                self.scheduleDesktopPreparation(); return
+                self.desktopPanelCache.needsDeferredPreparation = true
+                return
             }
             if self.prepareNextDesktopPanel() { self.scheduleDesktopPreparation(delay: 0.05) }
             self.writeStatus()
         }
         cache.preparation = work
         DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: work)
+    }
+    func resumeDesktopPreparationIfNeeded(delay: TimeInterval = 0.05) {
+        guard desktopPanelCache.needsDeferredPreparation, desktopPanelCache.preparation == nil,
+              canPrepareDesktopPanels() else { return }
+        desktopPanelCache.needsDeferredPreparation = false
+        scheduleDesktopPreparation(delay: delay)
     }
 
     /// One panel per turn bounds background work and lets a new Space event

@@ -94,6 +94,7 @@ import TaskbarCore
     private var generation = UUID()
     private var presentationGeneration: UInt64 = 0
     private var presentationCompletionWork: DispatchWorkItem?
+    private var idleReleaseWork: DispatchWorkItem?
     private var isAnimatingOut = false
     private var targetPanelFrame: NSRect?
     private var currentStyle = TaskbarStyle()
@@ -153,6 +154,7 @@ import TaskbarCore
             hoverSchedule?.cancel()
             hoverDismissWork?.cancel()
             presentationCompletionWork?.cancel()
+            idleReleaseWork?.cancel()
             focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
             workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
             floatingWindows.values.forEach { $0.close(animated: false) }
@@ -234,9 +236,13 @@ import TaskbarCore
     }
 
     private func releasePanel() {
+        idleReleaseWork?.cancel()
+        idleReleaseWork = nil
         generation = UUID()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
+        idleReleaseWork?.cancel()
+        idleReleaseWork = nil
         isAnimatingOut = false
         pendingKeyFocusToken = nil
         targetPanelFrame = nil
@@ -250,6 +256,8 @@ import TaskbarCore
 
     func scheduleHover(anchor: NSRect, screen: NSScreen, style: TaskbarStyle,
                        cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval) {
+        idleReleaseWork?.cancel()
+        idleReleaseWork = nil
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID { return }
         if mode == .hover && displayID == targetDisplayID {
@@ -355,6 +363,8 @@ import TaskbarCore
         let interruptedPose = wasAnimatingOut ? chrome?.presentationMotionState : nil
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
+        idleReleaseWork?.cancel()
+        idleReleaseWork = nil
         isAnimatingOut = false
         anchorRect = anchor
         currentScreen = screen
@@ -596,6 +606,8 @@ import TaskbarCore
     private func finalizeHiddenState(orderOut: Bool) {
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
+        idleReleaseWork?.cancel()
+        idleReleaseWork = nil
         isAnimatingOut = false
         clearUndoState()
         sceneModel?.isLockedOpen = false
@@ -615,6 +627,20 @@ import TaskbarCore
             }
         }
         chrome?.setPresentationPose(opacity: 1, translationY: 0)
+        if orderOut, mode == .hidden, !isAnimatingOut, enabled {
+            idleReleaseWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.idleReleaseWork = nil
+                    guard self.mode == .hidden, !self.isAnimatingOut,
+                          self.panel?.isVisible == false else { return }
+                    self.releasePanel()
+                }
+            }
+            idleReleaseWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+        }
     }
 
     func hide(on display: UInt32) {

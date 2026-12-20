@@ -507,6 +507,7 @@ import SwiftUI
 }
 
 @MainActor final class ShelfListSelection {
+    private static let glideKey = "list-selection-glide"
     let surface = ShelfControlPlate(role:.selection)
     private var displayPulse: ShelfDisplayPulse?
     private unowned let canvas: ShelfCanvas
@@ -515,6 +516,7 @@ import SwiftUI
     }
     private func cancelMotion() {
         displayPulse?.invalidate(); displayPulse = nil
+        surface.layer?.removeAnimation(forKey:Self.glideKey)
     }
     private func present(_ rect:CGRect) {
         surface.present(CGPath(roundedRect:rect,cornerWidth:14,cornerHeight:14,transform:nil),
@@ -536,24 +538,50 @@ import SwiftUI
         if !mounted { surface.removeFromSuperview(); canvas.content.addSubview(surface,positioned:.below,relativeTo:nil) }
         let target = canvas.content.convert(tile.listSelectionFrame,from:tile)
         let visible = mounted && surface.layer!.opacity > 0
+        let sameSize = abs(surface.faceFrame.width-target.width) < 0.5 && abs(surface.faceFrame.height-target.height) < 0.5
         if animated && visible && !ShelfInteractionMotion.reduced && surface.faceFrame != target {
-            cancelMotion()
-            let source = surface.faceFrame, start = CACurrentMediaTime()
-            let step: (Double) -> Void = { [weak self] now in
-                guard let self else { return }
-                let time = min(1,max(0,(now-start)/0.20)), t = ShelfReveal.ease(time)
-                self.present(CGRect(x:source.minX+(target.minX-source.minX)*t,y:source.minY+(target.minY-source.minY)*t,
-                                    width:source.width+(target.width-source.width)*t,height:source.height+(target.height-source.height)*t))
-                if time >= 1 { self.cancelMotion() }
-            }
-            if let window = canvas.window {
-                displayPulse = ShelfDisplayPulse(window:window,owner:self) { link in
-                    step(max(CACurrentMediaTime(),link.targetTimestamp))
-                }
-            } else {
+            if sameSize, let layer = surface.layer {
+                let tx = (layer.presentation()?.value(forKeyPath:"transform.translation.x") as? CGFloat) ?? 0
+                let ty = (layer.presentation()?.value(forKeyPath:"transform.translation.y") as? CGFloat) ?? 0
+                let visualOrigin = CGPoint(x:surface.faceFrame.minX+tx,y:surface.faceFrame.minY+ty)
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                cancelMotion()
                 present(target)
+                layer.setValue(CGFloat(0),forKeyPath:"transform.translation.x")
+                layer.setValue(CGFloat(0),forKeyPath:"transform.translation.y")
+                let dx = visualOrigin.x-target.minX, dy = visualOrigin.y-target.minY
+                if abs(dx) > 0.05 || abs(dy) > 0.05 {
+                    let steps = 24
+                    let eases = (0...steps).map { ShelfReveal.ease(Double($0)/Double(steps)) }
+                    let animX = CAKeyframeAnimation(keyPath:"transform.translation.x")
+                    animX.values = eases.map { dx*(1-$0) }; animX.calculationMode = .linear
+                    let animY = CAKeyframeAnimation(keyPath:"transform.translation.y")
+                    animY.values = eases.map { dy*(1-$0) }; animY.calculationMode = .linear
+                    let group = CAAnimationGroup()
+                    group.animations = [animX,animY]; group.duration = 0.20
+                    ShelfMotionRate.configure(group)
+                    layer.add(group,forKey:Self.glideKey)
+                }
+                CATransaction.commit()
+            } else {
+                cancelMotion()
+                let source = surface.faceFrame, start = CACurrentMediaTime()
+                let step: (Double) -> Void = { [weak self] now in
+                    guard let self else { return }
+                    let time = min(1,max(0,(now-start)/0.20)), t = ShelfReveal.ease(time)
+                    self.present(CGRect(x:source.minX+(target.minX-source.minX)*t,y:source.minY+(target.minY-source.minY)*t,
+                                        width:source.width+(target.width-source.width)*t,height:source.height+(target.height-source.height)*t))
+                    if time >= 1 { self.cancelMotion() }
+                }
+                if let window = canvas.window {
+                    displayPulse = ShelfDisplayPulse(window:window,owner:self) { link in
+                        step(max(CACurrentMediaTime(),link.targetTimestamp))
+                    }
+                } else {
+                    present(target)
+                }
             }
-        } else if displayPulse == nil || !animated { cancelMotion(); present(target) }
+        } else if (displayPulse == nil && surface.layer?.animation(forKey:Self.glideKey) == nil) || !animated { cancelMotion(); present(target) }
         ShelfInteractionMotion.set(surface.layer!,"opacity",Float(1),duration:0.12,animated:animated)
     }
 }

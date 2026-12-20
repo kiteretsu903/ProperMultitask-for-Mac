@@ -107,7 +107,6 @@ import TaskbarCore
     var previewDismissTimer: Timer?
     var previewOutsideSince: TimeInterval?
     private var previewWarmup: Task<Void,Never>?
-    private var fullSizeSeedTasks: [WindowIdentity:Task<Void,Never>] = [:]
     var hoverDisplayID: UInt32?
     var fullscreenDetector = FullscreenDetector()
     var fullscreenFollowup: DispatchWorkItem?
@@ -117,6 +116,13 @@ import TaskbarCore
     var trackingMenu = false
     var timer: Timer?
     var validityTimer: Timer?
+    private var validityTimerInterval: TimeInterval = 0
+    private var validityBurstUntil: TimeInterval = 0
+    private var badgeTimerInterval: TimeInterval = 0
+    private var lastActivityAt: TimeInterval = ProcessInfo.processInfo.systemUptime
+    private var systemAsleep = false
+    private var watchdogStarted = false
+    private var hasRenderedInitialScan = false
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
     #if TASKBAR_E2E
@@ -150,6 +156,7 @@ import TaskbarCore
         snapshots.smallQuality = settings.previewSmallQuality
         snapshots.cacheLifespan = settings.previewCacheLifespan
         snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
+        snapshots.preferredThumbnailHeight = settings.previewHeight
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
         globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
         loginLaunch = LoginLaunchService(allowed:!e2e && settingsSuite == nil && !shelfProof)
@@ -186,17 +193,18 @@ import TaskbarCore
         shelf.onIgnoreAlert = { [weak self] id in self?.ignoreSetupAlert(id) }
         shelf.onIgnoreAllAlerts = { [weak self] in self?.ignoreAllSetupAlerts() }
         shelf.onRefreshSetupAlerts = { [weak self] in self?.refreshSetupAlerts() }
-        shelf.requestBadgeRefresh = { [weak self] in self?.badgeReader.refresh() }
+        shelf.requestBadgeRefresh = { [weak self] in self?.refreshNotificationBadges() }
         badgeReader.changed = { [weak self] in
             guard let self else { return }
             self.shelf.updateNotificationBadges(self.badgeReader.badges)
             if self.settings.taskbarNotificationBadges { self.render() }
         }
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
-        scheduleTaskbarBadgeTimerIfNeeded()
+        scheduleBadgeTimerIfNeeded()
         shelf.onVisibilityChange = { [weak self] visible, displayID in
             self?.globalGesture.updateVisible(visible, displayID: displayID)
             self?.windowGesture.updateVisibleShelf(visible)
+            self?.scheduleBadgeTimerIfNeeded()
         }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
@@ -206,6 +214,7 @@ import TaskbarCore
                 self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false)
             }
             self.updateFullscreenReveal(renderChanges: false); self.render()
+            self.scheduleBadgeTimerIfNeeded()
         }
         stickies.onWillPresent = { [weak self] in
             self?.globalShortcut.cancelSlotOverlay()
@@ -238,7 +247,6 @@ import TaskbarCore
         shelf.start()
         workArea.configure(enabled: settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
         displays = DisplayState.read()
-        if !shelfProof { startWatchdog() }
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
@@ -247,6 +255,9 @@ import TaskbarCore
             self.snapshots.smallQuality = self.settings.previewSmallQuality
             self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
             self.snapshots.maximumCacheBytes = self.settings.previewCacheBudget.bytes
+            self.snapshots.preferredThumbnailHeight = self.settings.previewHeight
+            let pinnedSet = Set(self.settings.pinnedTaskbarApps)
+            self.pinnedIcons = self.pinnedIcons.filter { pinnedSet.contains($0.key) }
             let modeChanged = self.appliedRenderingMode != self.settings.style.renderingMode
             let themeChanged = self.appliedTheme != self.settings.theme
             let overlayChanged = self.appliedOverlayOpacity != self.settings.backgroundOpacity
@@ -255,9 +266,12 @@ import TaskbarCore
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
-            self.scheduleTaskbarBadgeTimerIfNeeded()
-            if self.settings.taskbarNotificationBadges { self.badgeReader.refresh() }
-            else if !self.settings.shelfNotificationBadges { self.badgeReader.clear() }
+            self.scheduleBadgeTimerIfNeeded()
+            if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
+                self.refreshNotificationBadges()
+            } else {
+                self.badgeReader.clear()
+            }
             let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.barStyle.metrics.barHeight
             let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
             self.appliedRectangleBarHeight = nextRectangleBarHeight
@@ -314,7 +328,12 @@ import TaskbarCore
         }
         globalShortcut.onTrigger = { [weak self] trigger in self?.handleGlobalShortcut(trigger) }
         globalShortcut.onSlotOverlayChanged = { [weak self] visible in self?.setTaskbarSlotBadgesVisible(visible) }
-        globalShortcut.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
+        globalShortcut.onWillAcquireSystemHotKeyLease = { [weak self] in self?.armShortcutRecoveryWatchdog() }
+        globalShortcut.changed = { [weak self] in
+            self?.startWatchdogIfNeeded()
+            self?.writeStatus()
+            self?.refreshSetupAlerts()
+        }
         configureOpeningShortcut()
         refreshSetupAlerts()
         let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
@@ -326,11 +345,15 @@ import TaskbarCore
         }
         for (name,active) in [(NSMenu.didBeginTrackingNotification,true),(NSMenu.didEndTrackingNotification,false)] {
             tokens.append(NotificationCenter.default.addObserver(forName: name,object: nil,queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.trackingMenu = active; self?.pointerDidMove() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.trackingMenu = active
+                    self.pointerDidMove()
+                    if !active { self.resumeDesktopPreparationIfNeeded() }
+                }
             })
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
-        timer?.tolerance = 2
+        scheduleCalibrationTimer()
         startValidityChecks()
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
@@ -370,14 +393,17 @@ import TaskbarCore
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,object: nil,queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.recordActivity()
                 self.retryWakeOpeningInputsIfNeeded()
                 self.windowGesture.refreshSystemSettings()
                 self.windowGesture.refreshEngineState()
                 self.loginLaunch.refresh()
                 self.refreshSetupAlerts()
-                if self.settings.taskbarNotificationBadges || self.settings.shelfNotificationBadges {
-                    self.badgeReader.refresh()
+                self.triggerValidityBurst()
+                if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
+                    self.refreshNotificationBadges()
                 }
+                self.scheduleBadgeTimerIfNeeded()
             }
         })
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,object: nil,queue: .main) { [weak self] _ in
@@ -393,12 +419,24 @@ import TaskbarCore
                              (NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.sessionDidBecomeActiveNotification)] {
             tokens.append(workspace.addObserver(forName:sleep,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.preview.hide(animated:false); self?.stickies.hide(animated:false); self?.suspendOpeningInputs(sleep)
+                    guard let self else { return }
+                    self.systemAsleep = true
+                    self.timer?.invalidate(); self.timer = nil
+                    self.badgeTimer?.invalidate(); self.badgeTimer = nil; self.badgeTimerInterval = 0
+                    self.validityTimer?.invalidate(); self.validityTimer = nil; self.validityTimerInterval = 0
+                    self.fullscreenPointerTimer?.invalidate(); self.fullscreenPointerTimer = nil
+                    self.preview.hide(animated:false); self.stickies.hide(animated:false); self.suspendOpeningInputs(sleep)
                 }
             })
             tokens.append(workspace.addObserver(forName:wake,object:nil,queue:.main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self else { return }; self.resumeOpeningInputs(sleep)
+                    guard let self else { return }
+                    self.systemAsleep = false
+                    self.recordActivity()
+                    self.resumeOpeningInputs(sleep)
+                    self.scheduleCalibrationTimer()
+                    self.scheduleBadgeTimerIfNeeded()
+                    self.triggerValidityBurst()
                     self.refresh()
                 }
             })
@@ -406,12 +444,20 @@ import TaskbarCore
         refresh()
         if LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
-    private func startWatchdog() {
-        guard let path = Bundle.main.executableURL else { return }
+    private func armShortcutRecoveryWatchdog() {
+        guard !shelfProof, !watchdogStarted, let path = Bundle.main.executableURL else { return }
+        watchdogStarted = true
         let p = Process(); p.executableURL = path
         p.arguments = ["--watchdog",String(getpid()),"--state-dir",stateDirectory.path]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { notice = "Crash recovery for the App Panel shortcut could not start." }
+        do { try p.run() } catch {
+            watchdogStarted = false
+            notice = "Crash recovery for the App Panel shortcut could not start."
+        }
+    }
+    private func startWatchdogIfNeeded() {
+        guard globalShortcut.ownsSystemHotKeyLease else { return }
+        armShortcutRecoveryWatchdog()
     }
     func recordShortcut(_ recording: Bool) {
         shortcutRecording = recording; configureOpeningShortcut()
@@ -427,6 +473,7 @@ import TaskbarCore
             stickiesEnabled: settings.stickiesEnabled,
             forceLaunchpadTakeover: true
         )
+        startWatchdogIfNeeded()
     }
     func suspendOpeningInputs(_ reason: Notification.Name) {
         openingInputSuspensions.insert(reason)
@@ -536,17 +583,22 @@ import TaskbarCore
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
         else { globalShortcut.configure(settings: settings.shortcutSettings, stickiesEnabled: settings.stickiesEnabled) }
+        startWatchdogIfNeeded()
     }
     private func configureOpeningShortcut() {
         configureOpeningGestureInput()
         configureWindowGestureInput()
         configureOpeningShortcutInput()
+        startValidityChecks()
     }
     private func toggleShelfFromShortcut() {
         toggleShelfFromOpeningInput(displayMode:.pointer)
     }
     func handleGlobalShortcut(_ trigger: GlobalShortcutTrigger) {
         guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording else { return }
+        recordActivity()
+        triggerValidityBurst()
+        scheduleBadgeTimerIfNeeded()
         switch trigger {
         case .action(let action):
             switch action {
@@ -796,6 +848,7 @@ import TaskbarCore
         // Cached arrivals do not wait for reconciliation. An unconfirmed empty
         // destination requests discovery immediately instead of adding a debounce.
         scheduleRefresh()
+        triggerValidityBurst()
         writeStatus()
     }
     private func updateSpaceDestinations(_ next: [String:UInt64], states: [String:ActiveSpace]) {
@@ -832,6 +885,11 @@ import TaskbarCore
     }
     func workspaceInventoryEvent(_ note: Notification) {
         guard !inventoryStopped else { return }
+        recordActivity()
+        triggerValidityBurst()
+        if note.name == NSWorkspace.didLaunchApplicationNotification || note.name == NSWorkspace.didTerminateApplicationNotification {
+            badgeReader.invalidateDockCache()
+        }
         if note.name == NSWorkspace.didActivateApplicationNotification {
             retryWakeOpeningInputsIfNeeded()
         }
@@ -868,31 +926,82 @@ import TaskbarCore
         default: kind = .state
         }
         scheduleRefresh(.init(kind,pid: pid))
+        scheduleBadgeTimerIfNeeded()
+    }
+    private var needsPermissionOrRecoveryRetry: Bool {
+        !AXIsProcessTrusted() || (
+            !openingInputsStopped && !openingInputSuspended && !shortcutRecording && (
+                globalShortcut.needsPermissionRetry ||
+                (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
+                (settings.windowGestureSettings.enabled && !windowGesture.registered && windowGesture.awaitingPermission)
+            )
+        )
+    }
+    private func scheduleCalibrationTimer() {
+        guard !inventoryStopped, !systemAsleep else { return }
+        if timer?.isValid == true { return }
+        let calibration = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        calibration.tolerance = 5
+        timer = calibration
+    }
+    func triggerValidityBurst(duration: TimeInterval = 1.5) {
+        guard !inventoryStopped, !systemAsleep else { return }
+        validityBurstUntil = max(validityBurstUntil, ProcessInfo.processInfo.systemUptime + duration)
+        ensureValidityTimer(interval: 0.2)
+    }
+    private func ensureValidityTimer(interval: TimeInterval) {
+        guard !inventoryStopped, !systemAsleep else { return }
+        if validityTimer?.isValid == true && validityTimerInterval == interval { return }
+        validityTimer?.invalidate()
+        validityTimerInterval = interval
+        let next = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.runValidityCheck() }
+        }
+        next.tolerance = interval <= 0.25 ? 0.03 : 0.2
+        validityTimer = next
     }
     func startValidityChecks() {
-        validityTimer?.invalidate()
-        validityTimer = Timer.scheduledTimer(withTimeInterval: 0.2,repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.globalGesture.checkPermission()
-                self.windowGesture.checkPermission()
-                let axTrusted = AXIsProcessTrusted()
-                let axChanged = axTrusted != self.lastAccessibilityGranted
-                if axChanged { self.lastAccessibilityGranted = axTrusted }
-                if axTrusted, !self.openingInputsStopped, !self.openingInputSuspended, !self.shortcutRecording,
-                   self.globalShortcut.needsPermissionRetry ||
-                   (self.settings.shelfGestureEnabled && !self.globalGesture.registered && self.globalGesture.awaitingPermission) ||
-                   (self.settings.windowGestureSettings.enabled && !self.windowGesture.registered && self.windowGesture.awaitingPermission) {
-                    self.configureOpeningShortcut()
-                }
-                if axChanged { self.refreshSetupAlerts() }
-                guard !self.shelf.presentationAnimating, axTrusted else { return }
-                let visible = self.displays.isEmpty && self.service.onlyPID != nil ? self.windows :
-                    self.displays.flatMap { self.windows(on: $0) }
-                self.service.checkValidity(Array(Set(visible.map(\.identity))))
+        guard !inventoryStopped, !systemAsleep else {
+            validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
+            return
+        }
+        if validityBurstUntil > ProcessInfo.processInfo.systemUptime {
+            ensureValidityTimer(interval: 0.2)
+        } else if needsPermissionOrRecoveryRetry {
+            ensureValidityTimer(interval: 1.0)
+        } else {
+            validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
+        }
+    }
+    private func runValidityCheck() {
+        globalGesture.checkPermission()
+        windowGesture.checkPermission()
+        let axTrusted = AXIsProcessTrusted()
+        let axChanged = axTrusted != lastAccessibilityGranted
+        if axChanged { lastAccessibilityGranted = axTrusted }
+        if axTrusted, !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
+           globalShortcut.needsPermissionRetry ||
+           (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
+           (settings.windowGestureSettings.enabled && !windowGesture.registered && windowGesture.awaitingPermission) {
+            configureOpeningShortcut()
+        }
+        if axChanged { refreshSetupAlerts() }
+        let now = ProcessInfo.processInfo.systemUptime
+        let inBurst = now < validityBurstUntil
+        if inBurst, !shelf.presentationAnimating, axTrusted {
+            let visible = displays.isEmpty && service.onlyPID != nil ? windows :
+                displays.flatMap { windows(on: $0) }
+            service.checkValidity(Array(Set(visible.map(\.identity))))
+        }
+        if !inBurst {
+            if needsPermissionOrRecoveryRetry {
+                ensureValidityTimer(interval: 1.0)
+            } else {
+                validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
             }
         }
-        validityTimer?.tolerance = 0.03
     }
     func stopInventoryRefresh() {
         desktopPanelCache.cancelPreparation()
@@ -902,7 +1011,10 @@ import TaskbarCore
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
-        timer?.invalidate(); validityTimer?.invalidate(); badgeTimer?.invalidate(); badgeTimer = nil
+        timer?.invalidate(); timer = nil
+        validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
+        badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
+        fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
         runningAppsObserver?.invalidate(); runningAppsObserver = nil
@@ -995,6 +1107,9 @@ import TaskbarCore
         if let inventoryRevision, inventoryRevision != self.inventoryRevision { return false }
         let result = result.normalized()
         let previousByIdentity = Dictionary(uniqueKeysWithValues: windows.map { ($0.identity,$0) })
+        let previousAppIcons = appIcons
+        let previousDesktops = desktopPanelCache.desktops
+        let previousReveal = fullscreenReveal.mapValues(\.revealed)
         if let catalog = result.desktopSpaces {
             for display in displays {
                 if let ids = display.spaceValue(in: catalog,separateSpaces: separateSpaces) {
@@ -1006,6 +1121,8 @@ import TaskbarCore
         let appsByPID = Dictionary(grouping: result.appIcons.keys,by: \.pid)
         appIcons = appIcons.filter { key,_ in result.runningPIDs.contains(key.pid) &&
             (appsByPID[key.pid]?.contains(key) ?? true) }
+        let pinnedSet = Set(settings.pinnedTaskbarApps)
+        pinnedIcons = pinnedIcons.filter { pinnedSet.contains($0.key) }
         let incoming = Dictionary(uniqueKeysWithValues: result.windows.map { ($0.identity,$0) })
         let incomingNative = Set(result.windows.map { NativeWindowKey($0.identity) })
         var next: [TrackedWindow] = []
@@ -1146,8 +1263,40 @@ import TaskbarCore
         if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
         snapshots.updateWindowStates(next)
         snapshots.retain(Set(next.map(\.identity)))
-        if !fullscreenCheck || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays || oldSpaceTransitions != pendingSpaceTransitions {
+        let iconsChanged = previousAppIcons.count != appIcons.count ||
+            previousAppIcons.contains { appIcons[$0.key] !== $0.value }
+        let revealChanged = previousReveal != fullscreenReveal.mapValues(\.revealed)
+        let desktopsChanged = previousDesktops != desktopPanelCache.desktops
+        let presentationNeedsRender = panels.values.contains { $0.desktopArrivalPending } || displays.contains { display in
+            let id = display.geometry.id
+            if let space = activeSpace(for: display),
+               nativeFullscreenSpaces[id] != space,
+               desktopPanelCache.desktops[id]?.contains(space) != true {
+                return false
+            }
+            guard pendingSpaceTransitions[id] == nil, let panel = panels[id] else { return true }
+            if panel.desktopArrivalPending { return true }
+            if let space = activeSpace(for: display) {
+                if panel.renderedSpace != space { return true }
+                if nativeFullscreenSpaces[id] == space {
+                    if let cached = desktopPanelCache.fullscreen[id], cached !== panel { return true }
+                } else if let cached = desktopPanelCache.panels[.init(display: id, space: space)], cached !== panel {
+                    return true
+                }
+            }
+            if shouldHideBar(on: id) { return panel.targetPresented }
+            return !panel.targetPresented || !panel.isVisible || !panel.isOnActiveSpace
+        }
+        if !hasRenderedInitialScan || inventoryChanged || oldHiddenDisplays != fullscreenHiddenDisplays ||
+            oldSpaceTransitions != pendingSpaceTransitions || iconsChanged || revealChanged || desktopsChanged || presentationNeedsRender {
+            hasRenderedInitialScan = true
             render()
+        }
+        if inventoryChanged || focusFeedback != nil {
+            triggerValidityBurst()
+        }
+        if pendingSpaceTransitions.isEmpty {
+            resumeDesktopPreparationIfNeeded()
         }
         // Keep the switch's discovery context through its first fresh render.
         // Clearing fullscreen classification above must not turn these arrivals
@@ -1173,16 +1322,47 @@ import TaskbarCore
         }
         return true
     }
-    private func scheduleTaskbarBadgeTimerIfNeeded() {
-        badgeTimer?.invalidate(); badgeTimer = nil
-        guard !inventoryStopped, settings.taskbarNotificationBadges else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
+    private func recordActivity() {
+        lastActivityAt = ProcessInfo.processInfo.systemUptime
+    }
+    private func displayedBadgeBundleIDs() -> Set<String> {
+        var ids = Set(settings.pinnedTaskbarApps)
+        for window in windows { ids.insert(window.bundleID) }
+        if settings.shelfNotificationBadges && shelf.intent.wantsVisible {
+            ids.formUnion(shelf.allBundleIDs)
+        }
+        return ids
+    }
+    private func refreshNotificationBadges() {
+        guard !inventoryStopped, !systemAsleep else { return }
+        guard settings.taskbarNotificationBadges || (settings.shelfNotificationBadges && shelf.intent.wantsVisible) else { return }
+        badgeReader.refresh(for: displayedBadgeBundleIDs())
+    }
+    private func scheduleBadgeTimerIfNeeded() {
+        guard !inventoryStopped, !systemAsleep else {
+            badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
+            return
+        }
+        let shelfActive = settings.shelfNotificationBadges && shelf.intent.wantsVisible
+        let taskbarActive = settings.taskbarNotificationBadges && (
+            displays.isEmpty || displays.contains { !shouldHideBar(on: $0.geometry.id) }
+        )
+        guard shelfActive || taskbarActive else {
+            badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
+            return
+        }
+        let interval: TimeInterval = (shelfActive || ProcessInfo.processInfo.systemUptime - lastActivityAt < 15) ? 3 : 15
+        if badgeTimer?.isValid == true && badgeTimerInterval == interval { return }
+        badgeTimer?.invalidate()
+        badgeTimerInterval = interval
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.inventoryStopped, self.settings.taskbarNotificationBadges else { return }
-                self.badgeReader.refresh()
+                guard let self else { return }
+                self.refreshNotificationBadges()
+                self.scheduleBadgeTimerIfNeeded()
             }
         }
-        timer.tolerance = 0.5
+        timer.tolerance = interval <= 3 ? 0.5 : 3.0
         badgeTimer = timer
     }
     func updateFullscreen(_ result: WindowScan) {
@@ -1637,6 +1817,7 @@ import TaskbarCore
                 self.reorderDisplayID = nil
                 self.panels.values.forEach { $0.background.clearReorderMarker() }
                 self.updateMousePassthrough()
+                self.resumeDesktopPreparationIfNeeded()
             }
         }
         var sawPinned = false
@@ -1717,7 +1898,7 @@ import TaskbarCore
                     return self.pinnedContextMenu(bundleID)
                 }
                 if b.superview == nil { panel.background.controls.addSubview(b) }
-                b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
+                panel.buttons.append(b); x += layout.widths[i]*scale+gap
                 continue
             }
             let members = item.windows.compactMap { windowByToken[$0] }
@@ -1778,7 +1959,7 @@ import TaskbarCore
                 return members.count > 1 ? self.mergedContextMenu(members,pinned: isPinned) : self.contextMenu(window,pinned: isPinned)
             }
             if b.superview == nil { panel.background.controls.addSubview(b) }
-            b.needsDisplay = true; panel.buttons.append(b); x += layout.widths[i]*scale+gap
+            panel.buttons.append(b); x += layout.widths[i]*scale+gap
         }
         if !layout.overflow.isEmpty {
             let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
@@ -1877,6 +2058,11 @@ import TaskbarCore
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
+        if let event, [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp].contains(event) {
+            recordActivity()
+            triggerValidityBurst()
+            scheduleBadgeTimerIfNeeded()
+        }
         let point = NSEvent.mouseLocation
         let overStickiesButton = settings.stickiesEnabled && panels.values.contains { panel in
             panel.isVisible && panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending &&
@@ -1921,14 +2107,6 @@ import TaskbarCore
     }
     func updateFullscreenReveal(renderChanges: Bool = true) {
         let hidden = settings.autoHideTaskbar ? Set(displays.map { $0.geometry.id }) : fullscreenHiddenDisplays
-        if hidden.isEmpty { fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil }
-        else if fullscreenPointerTimer == nil {
-            // Pointer dwell sampling does no AX scans and runs only while auto-hide is active.
-            let timer = Timer(timeInterval: 0.05,repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.pointerDidMove() }
-            }
-            fullscreenPointerTimer = timer; RunLoop.main.add(timer,forMode: .common)
-        }
         let point = NSEvent.mouseLocation, now = ProcessInfo.processInfo.systemUptime
         var changed = false
         for display in displays {
@@ -1948,7 +2126,24 @@ import TaskbarCore
             fullscreenReveal[id] = state
             changed = changed || previous != state.revealed
         }
-        if changed && renderChanges { render(); writeStatus() }
+        let needsRevealTimer = !hidden.isEmpty && !systemAsleep && displays.contains { display in
+            guard let state = fullscreenReveal[display.geometry.id] else { return false }
+            return state.revealed || state.edgeSince != nil
+        }
+        if !needsRevealTimer {
+            fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
+        } else if fullscreenPointerTimer == nil {
+            // Pointer dwell sampling does no AX scans and runs only while auto-hide is revealing or active.
+            let timer = Timer(timeInterval: 0.05,repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerDidMove() }
+            }
+            timer.tolerance = 0.01
+            fullscreenPointerTimer = timer; RunLoop.main.add(timer,forMode: .common)
+        }
+        if changed && renderChanges {
+            render(); writeStatus()
+            scheduleBadgeTimerIfNeeded()
+        }
     }
     func updateMousePassthrough() {
         // Transparent gaps and shadow margins must not block the desktop underneath.
@@ -1962,11 +2157,21 @@ import TaskbarCore
             return
         }
         let pressed = NSEvent.pressedMouseButtons != 0
-        let controls = panels.values.flatMap { $0.buttons + [$0.shelfButton, $0.stickiesButton] }
-        if !pressed { controls.forEach { $0.endFileDrag() } }
+        var hasHighlighted = false
+        for panel in panels.values {
+            for button in panel.buttons {
+                if !pressed { if button.fileDragActive { button.endFileDrag() } }
+                else if button.isHighlighted { hasHighlighted = true }
+            }
+            if !pressed {
+                if panel.shelfButton.fileDragActive { panel.shelfButton.endFileDrag() }
+                if panel.stickiesButton.fileDragActive { panel.stickiesButton.endFileDrag() }
+            } else if panel.shelfButton.isHighlighted || panel.stickiesButton.isHighlighted {
+                hasHighlighted = true
+            }
+        }
         if pressed {
-            guard !controls.contains(where: { $0.isHighlighted }),
-                  fileDragProbe.containsFiles else { return }
+            guard !hasHighlighted, fileDragProbe.containsFiles else { return }
         }
         let point = NSEvent.mouseLocation
         for panel in panels.values {
@@ -2030,19 +2235,20 @@ import TaskbarCore
         let point = NSEvent.mouseLocation
         guard !shelf.occupied, !stickies.isLockedOpen, !trackingMenu, reorderDisplayID == nil,
               NSEvent.pressedMouseButtons == 0 else { return }
-        if settings.stickiesEnabled, let stickiesButton = panels.values.lazy
-            .filter({ $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending })
-            .map(\.stickiesButton)
-            .first(where: { $0.window != nil && !$0.isHidden && screenRect($0).contains(point) }) {
-            if !stickies.isVisible { stickiesButton.enter?() }
+        let candidatePanel = panels.values.first {
+            $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending &&
+                $0.frame.insetBy(dx: -4, dy: -4).contains(point)
+        }
+        if settings.stickiesEnabled, let panel = candidatePanel, !panel.stickiesButton.isHidden,
+           screenRect(panel.stickiesButton).contains(point) {
+            if !stickies.isVisible { panel.stickiesButton.enter?() }
             return
         }
         guard settings.previews else { return }
         if dismissPreviewOverAppPanel(at: point) { return }
         // When transparent preview padding changes mouse passthrough, an enter
         // may be missed. The existing mouse monitor can recover the actual target.
-        let button = panels.values.lazy.filter { $0.isVisible && $0.targetPresented && !$0.isSliding && !$0.desktopArrivalPending }
-            .flatMap { $0.buttons }.first { $0.window != nil && !$0.isHidden && screenRect($0).contains(point) }
+        let button = candidatePanel?.buttons.first { !$0.isHidden && screenRect($0).contains(point) }
         if let button {
             if previewHoverButton !== button { button.enter?() }
         } else if previewHoverButton != nil { cancelPreviewHover() }
@@ -2093,19 +2299,6 @@ import TaskbarCore
             let current = self.windows.first(where:{ $0.identity == target.identity }) ?? target
             if current.focused && !current.minimized && !current.appHidden {
                 if !self.preview.fullSize.selectionHeld { self.preview.fullSize.cancel() }
-                if self.snapshots.protectionActive && self.snapshots.permitted {
-                    let id = current.identity
-                    let quality = self.settings.previewFullQuality
-                    let size = current.frame.size
-                    if self.fullSizeSeedTasks[id] == nil,
-                       !self.snapshots.isFresh(id,quality:quality,fullSize:true,size:size) {
-                        self.fullSizeSeedTasks[id] = Task { @MainActor [weak self] in
-                            defer { self?.fullSizeSeedTasks[id] = nil }
-                            guard let self, self.snapshots.protectionActive, self.snapshots.permitted else { return }
-                            _ = await self.snapshots.capture(id,quality:quality,fullSize:true,size:size)
-                        }
-                    }
-                }
                 return
             }
             if self.preview.fullSize.identity == target.identity { return }

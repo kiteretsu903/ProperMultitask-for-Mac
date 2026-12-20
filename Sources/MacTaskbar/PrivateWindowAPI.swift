@@ -133,16 +133,18 @@ final class PrivateWindowAPI: @unchecked Sendable {
         activeSpaceStates().mapValues(\.id)
     }
 
-    func activeSpaceStates() -> [String: ActiveSpace] {
+    func activeSpaceSnapshot() -> (states: [String: ActiveSpace], desktops: [String: Set<UInt64>]?) {
         guard let connection, let getDisplays,
-              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String: Any]] else { return [:] }
-        return Self.decodeActiveSpaces(rows)
+              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String: Any]] else { return ([:], nil) }
+        return (Self.decodeActiveSpaces(rows), Self.decodeDesktopSpaces(rows))
+    }
+
+    func activeSpaceStates() -> [String: ActiveSpace] {
+        activeSpaceSnapshot().states
     }
 
     func desktopSpaceIDs() -> [String: Set<UInt64>]? {
-        guard let connection, let getDisplays,
-              let rows = getDisplays(connection())?.takeRetainedValue() as? [[String: Any]] else { return nil }
-        return Self.decodeDesktopSpaces(rows)
+        activeSpaceSnapshot().desktops
     }
 
     static func decodeDesktopSpaces(_ rows: [[String: Any]]) -> [String: Set<UInt64>] {

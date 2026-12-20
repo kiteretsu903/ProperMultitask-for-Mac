@@ -117,12 +117,11 @@ import XCTest
         XCTAssertNil(controller.preview.fullSize.identity,"Frontmost focused visible window must suppress FullSizePreview")
         XCTAssertFalse(controller.preview.fullSize.isPreparing)
 
-        // When Stage Manager protection is active, hovering the focused visible card still suppresses
-        // FullSizePreview while silently seeding the full-size protected preview cache.
+        // Hovering the frontmost focused visible card still suppresses FullSizePreview even
+        // under Stage Manager protection, without seeding full-size 1:1 protected copies.
         controller.preview.hide(animated:false)
-        let seededFullImage = NSImage(size:frontFocused.frame.size)
         allowSmall = false
-        nativeImage = seededFullImage
+        nativeImage = NSImage(size:frontFocused.frame.size)
         stageManagerEnabled = true
         snapshots.stageManagerProtection = true
         snapshots.beginPreviewSession()
@@ -141,12 +140,10 @@ import XCTest
         controller.preview.fullSizeHover?(stageFocusedCard,frontFocused,true)
         XCTAssertNil(controller.preview.fullSize.identity)
         XCTAssertFalse(controller.preview.fullSize.isPreparing)
-        for _ in 0..<40 where snapshots.protectedPreviewCount == 0 {
-            try await Task.sleep(for:.milliseconds(10))
-        }
+        try await Task.sleep(for:.milliseconds(80))
         XCTAssertNil(controller.preview.fullSize.identity)
-        XCTAssertEqual(snapshots.protectedPreviewCount,1)
-        XCTAssertTrue(snapshots.cached(frontFocused.identity,quality:.native,fullSize:true,size:frontFocused.frame.size) === seededFullImage)
+        XCTAssertEqual(snapshots.protectedPreviewCount,0)
+        XCTAssertNil(snapshots.cached(frontFocused.identity,quality:.native,fullSize:true,size:frontFocused.frame.size))
 
         try XCTSkipIf(NSEvent.pressedMouseButtons != 0,"Requires unpressed mouse buttons for pointer-aligned sibling hover")
         stageManagerEnabled = false

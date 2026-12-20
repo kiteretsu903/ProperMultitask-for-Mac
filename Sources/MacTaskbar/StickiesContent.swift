@@ -499,9 +499,9 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         .frame(width: cardSize.cardWidth)
         .shadow(
             color: .black.opacity(isLifted ? (style.dark ? 0.32 : 0.16) : 0),
-            radius: isLifted ? 14 : 0,
+            radius: 14,
             x: 0,
-            y: isLifted ? 6 : 0
+            y: 6
         )
         .offset(dragOffset)
         .zIndex(isReorderingThisCard ? 10 : 0)

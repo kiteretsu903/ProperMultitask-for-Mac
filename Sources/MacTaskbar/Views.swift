@@ -629,6 +629,7 @@ final class BarPanel: NSPanel {
             motion.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             motion.duration = duration
             motion.timingFunction = timing
+            ShelfMotionRate.configure(motion)
             view.layer?.add(motion,forKey: "reorder-settle")
         }
         CATransaction.commit()
@@ -805,6 +806,7 @@ final class BarPanel: NSPanel {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = opacity; fade.toValue = 0; fade.duration = 0.12
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ShelfMotionRate.configure(fade)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             CATransaction.setCompletionBlock { [weak self] in
                 guard let self, self.motionGeneration == generation else { return }
@@ -848,6 +850,7 @@ final class BarPanel: NSPanel {
             // and opacity; a completed fullscreen exit keeps the normal slide.
             let restore = CABasicAnimation(keyPath: "opacity")
             restore.fromValue = opacity; restore.toValue = 1; restore.duration = duration
+            ShelfMotionRate.configure(restore)
             layer.add(restore,forKey: "fullscreen-fade")
         }
         layer.add(animation,forKey: "fullscreen-swipe")
@@ -888,7 +891,9 @@ final class BarPanel: NSPanel {
     func passesThrough(at point: NSPoint) -> Bool {
         let style = shelfButton.style
         if style.isVista { return !containsBar(at:point) }
-        return !isSettlingLayout && style.layout.isFloating && !containsControl(at:point)
+        guard !isSettlingLayout, style.layout.isFloating else { return false }
+        guard frame.insetBy(dx: -4, dy: -4).contains(point) else { return true }
+        return !containsControl(at:point)
     }
     func containsControl(at point: NSPoint) -> Bool {
         (buttons + [shelfButton, stickiesButton]).contains { b in

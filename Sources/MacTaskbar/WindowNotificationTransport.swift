@@ -32,4 +32,8 @@ final class WindowNotificationTransport {
     func unregister(_ observer: AXObserver, element: AXUIElement, name: String) {
         queue.async { _ = AXObserverRemoveNotification(observer,element,name as CFString) }
     }
+
+    func retainUntilDrained(_ object: AnyObject) {
+        queue.async { withExtendedLifetime(object) {} }
+    }
 }
