@@ -698,8 +698,16 @@ import TaskbarCore
         portal.toggle(at:anchor,on:screen,style:.init(renderingMode:.liquidGlass))
         try await Task.sleep(nanoseconds:550_000_000)
         XCTAssertTrue(portal.canvas === canvas); XCTAssertTrue(canvas.material.usesLiquidGlass)
-        portal.configure(.init(),alignment:.center,animation:.genie,style:.init())
+        portal.configure(.init(),alignment:.center,animation:.softFocus,style:.init())
         XCTAssertTrue(canvas.settingsButton.subviews.first?.isHidden == true,"Header action shadow host must stay hidden in Normal mode")
+        let reopened = try XCTUnwrap(portal.panel)
+        XCTAssertTrue(reopened.isVisible)
+        portal.dismiss(.escape)
+        let host = try XCTUnwrap(reopened.contentView as? ShelfRevealHost)
+        XCTAssertTrue(host.canvas === canvas)
+        XCTAssertEqual(host.frame.origin,.zero)
+        for _ in 0..<100 where portal.presentationAnimating { try await Task.sleep(for:.milliseconds(15)) }
+        XCTAssertFalse(reopened.isVisible)
         try await portal.stop()
     }
 

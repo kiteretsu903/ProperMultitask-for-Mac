@@ -52,9 +52,16 @@ final class ShelfAnimationModeTests: XCTestCase {
                     if closing { portal.dismiss(.escape) }
                     try await self.waitUntil("No compositor tracks") { host.isRevealing }
                     let shadow = try XCTUnwrap(host.softShadow.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
-                    XCTAssertEqual(shadow.duration,(closing ? 0.50 : 0.60)/(fast ? 1.3 : 1),accuracy:0.00001)
+                    let folder = ShelfFolderMotion(closing:closing,reduced:false,previous:nil)
+                    XCTAssertEqual(shadow.duration,folder.duration/(fast ? 1.3 : 1),accuracy:0.00001)
                     let tracks = try XCTUnwrap(shadow.animations as? [CAKeyframeAnimation])
                     let samples = try XCTUnwrap(tracks.first { $0.keyPath == "transform" }?.values as? [NSValue])
+                    let grid = try XCTUnwrap(host.canvas.layer?.superlayer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                    let travel = try XCTUnwrap(grid.animations as? [CAKeyframeAnimation])
+                    for key in ["position","transform"] {
+                        let values = try XCTUnwrap(travel.first { $0.keyPath == key }?.values as? [NSValue])
+                        XCTAssertEqual(values,tracks.first { $0.keyPath == key }?.values as? [NSValue])
+                    }
                     let widths = samples.map { $0.caTransform3DValue.m11 }
                     if let expected = reference[closing] { XCTAssertEqual(widths,expected) }
                     else { reference[closing] = widths }
@@ -79,6 +86,61 @@ final class ShelfAnimationModeTests: XCTestCase {
             timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
             context:nil,characters:text,charactersIgnoringModifiers:text,isARepeat:false,keyCode:code))
         NSApp.sendEvent(event)
+    }
+
+    @MainActor func testEmptyLaunchAcceptsDiscoveryAndInputDuringLanding() async throws {
+        try await withPortal(animation:.softFocus) { portal,screen,anchor in
+            portal.toggle(at:anchor,on:screen,style:.init())
+            let canvas = try XCTUnwrap(portal.canvas)
+            try await self.waitUntil("No opening progress") { portal.revealProgress > 0.1 }
+            portal.applyCatalogue([ShelfApplication(id:"Calendar",name:"Calendar",
+                url:URL(fileURLWithPath:"/System/Applications/Calendar.app"),alternatives:[],revision:"1",keys:[])])
+            XCTAssertEqual(canvas.items.count,1)
+            let panel = try XCTUnwrap(portal.panel)
+            let group = try XCTUnwrap(canvas.layer?.animation(forKey:"shelf-reveal"))
+            try await self.waitUntil("No landing") { CACurrentMediaTime()-group.beginTime > group.duration*0.75 }
+            XCTAssertTrue(portal.presentationAnimating)
+            try self.sendKey(125,"\u{f701}",to:panel)
+            XCTAssertFalse(portal.presentationAnimating)
+            XCTAssertTrue(panel.firstResponder === canvas.content)
+        }
+    }
+
+    @MainActor func testLandingInputTargetsTheDisplayedAppBeforeCatalogueReplacement() async throws {
+        for keyboard in [false,true] {
+            try await withPortal(animation:.scale) { portal,screen,anchor in
+                func app(_ name:String) -> ShelfApplication {
+                    ShelfApplication(id:name,name:name,url:URL(fileURLWithPath:"/System/Applications/"+name+".app"),
+                                     alternatives:[],revision:"1",keys:[])
+                }
+                portal.toggle(at:anchor,on:screen,style:.init())
+                let canvas = try XCTUnwrap(portal.canvas)
+                let panel = try XCTUnwrap(portal.panel)
+                try await self.waitUntil("Opening did not start") { portal.revealProgress > 0.1 }
+                portal.applyCatalogue([app("Calculator")])
+                try self.sendKey(125,"\u{f701}",to:panel)
+                let original = try XCTUnwrap(canvas.selected)
+                let group = try XCTUnwrap(canvas.layer?.animation(forKey:"shelf-reveal"))
+                try await self.waitUntil("No landing") { CACurrentMediaTime()-group.beginTime > group.duration*0.75 }
+                portal.applyCatalogue([app("Calendar")],confirmed:true)
+                var target: String?
+                if keyboard {
+                    canvas.activateFocused = { [weak canvas] in target = canvas?.selected }
+                    try self.sendKey(36,"\r",to:panel)
+                } else {
+                    canvas.armInput = { target = $0 }
+                    let tile = try XCTUnwrap(canvas.content.tile(at:0))
+                    let art = tile.visibleArtworkFrame
+                    let point = tile.convert(NSPoint(x:art.midX,y:art.midY),to:nil)
+                    let event = try XCTUnwrap(NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
+                        context:nil,eventNumber:1,clickCount:1,pressure:1))
+                    NSApp.sendEvent(event)
+                }
+                XCTAssertEqual(target,original)
+                try await self.waitUntil("Catalogue did not refresh") { canvas.items.first?.name == "Calendar" }
+            }
+        }
     }
 
     @MainActor func testColdRevealPreservesRapidTypingThroughSettlement() async throws {

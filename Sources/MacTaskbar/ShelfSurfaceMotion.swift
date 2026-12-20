@@ -15,7 +15,7 @@ import SwiftUI
         duration = length
         let now = CACurrentMediaTime()
         start = now
-        interactiveAt = now + (reduced ? length : closing ? 0.53 : 0.55)
+        interactiveAt = now + (reduced ? length : closing ? 0.53 : ShelfSpring.openingInteractionDelay)
         let steps = Int(ceil(length*120))
         let initial = closing ? Pose(position:1,size:1,image:1,background:0) : Pose(position:0,size:0,image:0,background:1)
         let source = previous?.sample(at:now) ?? initial

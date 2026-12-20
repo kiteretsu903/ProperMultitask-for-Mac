@@ -8,6 +8,7 @@ enum ShelfSpring {
         let position, size: Double
     }
 
+    static let openingInteractionDelay = 0.55
     static func duration(closing:Bool) -> Double { closing ? 0.775 : 0.80 }
 
     // Follow the fitted spring, then join its position and velocity to a
@@ -60,13 +61,13 @@ enum ShelfSpring {
     }
 }
 
-struct ShelfRevealMotion {
-    let start: CFTimeInterval
+final class ShelfRevealMotion {
+    var start: CFTimeInterval
     let duration: Double
     let reduced: Bool
     let poses: [ShelfSpring.Pose]
 
-    init(animation:ShelfAnimation,closing:Bool,reduced:Bool,from:Double,previous:Self?) {
+    init(animation:ShelfAnimation,closing:Bool,reduced:Bool,from:Double,previous:ShelfRevealMotion?) {
         let now = CACurrentMediaTime()
         start = now
         self.reduced = reduced
@@ -78,7 +79,7 @@ struct ShelfRevealMotion {
             }
         } else {
             let rate = animation.usesGenie ? 1 : animation.playbackRate
-            duration = (closing ? 0.50 : 0.60)/rate
+            duration = ShelfSpring.duration(closing:closing)/rate
             let source = previous?.sample(at:now) ?? .init(position:from,size:from)
             let prior = previous?.sample(at:now-1.0/120) ?? source
             poses = ShelfSpring.samples(closing:closing,duration:duration,from:source,prior:prior)
