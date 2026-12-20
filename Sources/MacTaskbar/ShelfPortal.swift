@@ -1885,13 +1885,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             for id in members { artworkUsers[id,default: []].insert(index) }
         }
         populateArtwork(&contentProjection)
+        let leavingFolder = canvas.folderPresented
         canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
         syncNavigation()
         if prepared == nil {
             if canvas.verticalList { canvas.restoreListScroll(restoreY) }
-            // Folder projections already prepare the final viewport on attach.
-            if !canvas.folderPresented {
+            // Both folder entry and return own their viewport preparation.
+            if !canvas.folderPresented && !leavingFolder {
                 canvas.pageLayout.invalidate()
                 canvas.content.layoutSubtreeIfNeeded()
             }

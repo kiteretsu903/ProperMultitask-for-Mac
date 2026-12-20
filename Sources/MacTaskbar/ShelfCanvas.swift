@@ -840,9 +840,13 @@ final class ShelfTile: NSView {
         categorySize = size
         updateDensityPickerMenu()
     }
+    private var densityMenu: (size:ShelfFolderSize, wide:Bool)?
     private func updateDensityPickerMenu() {
         let available = categoryEighteenAvailable
         let effective = categoryGridMetrics.effectiveSize(for:categorySize)
+        // Replacing the menu invalidates its SwiftUI host, including on folder entry.
+        guard densityMenu?.size != effective || densityMenu?.wide != available else { return }
+        densityMenu = (effective,available)
         let symbol = effective == .eighteen ? "rectangle.grid.3x2" : effective == .nine ? "square.grid.3x3" : "square.grid.2x2"
         var menu = AppMenu()
         menu.command("Four-grid",symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
@@ -1399,7 +1403,7 @@ final class ShelfTile: NSView {
         plainFolderPlate.cornerRadius = 28
         plainFolderPlate.borderWidth = 0.75
         folderPlateHost.layer!.addSublayer(plainFolderPlate)
-        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,folderPlateHost,rootBackdrop,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -1758,7 +1762,8 @@ final class ShelfTile: NSView {
             previewDensityRevision += 1
             previewDensityAnimating = false
         }
-        let reuseRoot = restored && !sceneChanged && !draggingProjection && !changed && items == values
+        let reuseRoot = restored && !sceneChanged && !draggingProjection && !changed && items == values &&
+            laidOutSize == bounds.size && !bounds.isEmpty && scroll.frame == rootScrollFrame && !verticalList
         if changed || heading.title != title { laidOutSize = .zero }
         items = values; self.scope = scope; self.searching = searching; selected = selection
         updateRootBackdrop(openingFolder:opening)
@@ -1766,10 +1771,12 @@ final class ShelfTile: NSView {
         folderPlateHost.isHidden = !folderPresented
         heading.configure(title:title,editable:browseMode == .custom)
         if !folderPresented && heading.editing { cancelRename() }
-        pageLayout.geometry.verticalList = verticalList
-        pageLayout.geometry.listHeaders = items.indices.filter { items[$0].presentation == .letterHeader }
-        if !folderPresented { updateRootPackingDimensions() }
-        pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count; pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
+        if !reuseRoot {
+            pageLayout.geometry.verticalList = verticalList
+            pageLayout.geometry.listHeaders = items.indices.filter { items[$0].presentation == .letterHeader }
+            if !folderPresented { updateRootPackingDimensions() }
+            pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count; pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
+        }
         if !retained {
             if sceneChanged && !draggingProjection { replaceProjectionView() }
             else {
@@ -1782,7 +1789,15 @@ final class ShelfTile: NSView {
         letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
         // The flight needs final page geometry, not a synchronous SwiftUI layout
         // of the retained root, header and all their descendants.
-        if opening || restored { layoutCanvas(openingFolder:opening) }
+        if reuseRoot {
+            // The retained grid already followed window resizes. Restore its
+            // viewport before the next AppKit layout can request another page.
+            laidOutSize = bounds.size; laidOutScope = nil; laidOutSearching = searching; laidOutCount = items.count
+            offset = scroll.contentView.bounds.minX/pageLayout.geometry.width
+            updateFolderPlate()
+            updateRootHeaderVisibility()
+            empty.frame = NSRect(x:24,y:activeContentFrame.minY+24,width:bounds.width-48,height:40)
+        } else if opening || restored { layoutCanvas(openingFolder:opening) }
         else { needsLayout = true; layoutSubtreeIfNeeded() }
         if retained {
             scroll.documentView = content
@@ -2004,7 +2019,7 @@ final class ShelfTile: NSView {
     }
     private func layoutIndicators() {
         pageIndicators.present(pages:pages,target:targetPage,settled:settledPage,frame:indicatorLayout(for:pages,target:targetPage))
-        if browseTransition.ownsIndicatorOverlay { pageIndicators.isHidden = true }
+        pageIndicators.isHidden = browseTransition.ownsIndicatorOverlay
     }
     func refreshBrowseChromeVisibility() {
         updateRootHeaderVisibility(forFolderClose:closingFolder)
@@ -2214,10 +2229,16 @@ final class ShelfTile: NSView {
         }
         let finishItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            if closing { self.clearContentMotion() } else { self.cancelContentMotion() }
-            completion?()
-            CATransaction.commit()
+            // Join AppKit's transaction, just as at launch. A standalone
+            // commit here forces pending host layout into the handoff.
+            let disabled = CATransaction.disableActions()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.setDisableActions(disabled) }
+            if closing {
+                self.clearContentMotion(returningToRoot:true)
+                completion?()
+                if self.folderPresented && !self.contentMotionActive { self.updateRootHeaderVisibility(); self.updateRootBackdrop() }
+            } else { self.cancelContentMotion() }
         }
         contentMotionEnd = finishItem
         DispatchQueue.main.asyncAfter(deadline:.now()+motion.duration,execute:finishItem)
@@ -2318,7 +2339,7 @@ final class ShelfTile: NSView {
         if contentMotionActive { content.mountFolderPages() }
         clearContentMotion()
     }
-    private func clearContentMotion() {
+    private func clearContentMotion(returningToRoot:Bool = false) {
         cancelOuterBounce()
         cancelCategoryDensityMotion()
         if browseChange == .none {
@@ -2342,8 +2363,11 @@ final class ShelfTile: NSView {
                 view.layer?.opacity = Float(view.alphaValue)
             }
         }
-        updateRootHeaderVisibility()
         rootBackdrop.layer?.transform = CATransform3DIdentity
+        // The completed close already shows the header and root at full opacity.
+        // Leave them in place while the completion restores the retained grid.
+        if returningToRoot { CATransaction.commit(); return }
+        updateRootHeaderVisibility()
         let backdropAlpha: CGFloat = retainedRoot == nil ? 1 : 0
         rootBackdrop.alphaValue = backdropAlpha; rootBackdrop.layer?.opacity = Float(backdropAlpha)
         rootBackdrop.isHidden = retainedRoot != nil
@@ -2516,8 +2540,13 @@ final class ShelfTile: NSView {
             expandedGlass?.layer.removeAllAnimations()
             expandedGlass?.restore()
             expandedGlass = glass
-            // The non-flying previews fade with the grid, above their glass.
-            addSubview(folderPlateHost,positioned:glass == nil ? .above : .below,relativeTo:rootBackdrop)
+        }
+        // Only a material change needs to move the plate across the grid.
+        if folderPresented {
+            let behindGrid = subviews.first { $0 === folderPlateHost || $0 === rootBackdrop } === folderPlateHost
+            if behindGrid != (glass != nil) {
+                addSubview(folderPlateHost,positioned:glass == nil ? .above : .below,relativeTo:rootBackdrop)
+            }
         }
         plainFolderPlate.isHidden = glass != nil
         plainFolderPlate.frame = folderFrame

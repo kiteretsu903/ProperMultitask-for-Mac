@@ -97,6 +97,9 @@ final class ShelfBrowseTests: XCTestCase {
             window.layoutIfNeeded(); canvas.displayIfNeeded(); CATransaction.flush()
             XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { $0.content?.folder == false })
             try await waitForFolder(canvas)
+            for index in canvas.pageLayout.indices(in:canvas.scroll.documentVisibleRect) {
+                XCTAssertEqual(canvas.content.tile(at:index)?.content?.id,apps[index].id)
+            }
             XCTAssertTrue(canvas.content.preparedTiles.allSatisfy { !$0.inFolderFlight })
             XCTAssertEqual(canvas.content.alphaValue,1)
             XCTAssertFalse(canvas.content.isHidden)

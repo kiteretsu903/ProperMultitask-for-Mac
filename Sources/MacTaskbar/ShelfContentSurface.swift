@@ -596,12 +596,12 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     private var indexedTiles: [Int:ShelfTile] = [:]
     private final class Page {
         let state: ShelfPageState
-        let optical: NSView
+        let optical: NSView?
         let foreground: NSView
-        let badges: NSView
+        var badges: NSView?
         var motionValues: [ShelfTileMotionState.Value] = []
-        init(state:ShelfPageState,optical:NSView,foreground:NSView,badges:NSView) {
-            self.state = state; self.optical = optical; self.foreground = foreground; self.badges = badges
+        init(state:ShelfPageState,optical:NSView?,foreground:NSView) {
+            self.state = state; self.optical = optical; self.foreground = foreground
         }
     }
     private struct DefocusSnapshot {
@@ -653,7 +653,16 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     required init?(coder:NSCoder) { fatalError() }
     func updateBadgeVisibility(editing: Bool) {
         for page in pages.values {
-            if page.badges.isHidden == editing { page.badges.isHidden = !editing }
+            if editing && page.badges == nil {
+                let badges = ShelfPassiveTileHost(rootView:ShelfRenderedBadgePage(state:page.state))
+                badges.sizingOptions = []; badges.wantsLayer = true; badges.clipsToBounds = false
+                badges.setAccessibilityHidden(true)
+                badges.frame = page.foreground.frame
+                addSubview(badges,positioned:.above,relativeTo:nil)
+                page.badges = badges
+            }
+            if page.badges?.isHidden == editing { page.badges?.isHidden = !editing }
+            if editing { page.badges?.layoutSubtreeIfNeeded() }
         }
     }
     func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; cachedDefocus = nil; needsLayout = true; prepare() }
@@ -692,7 +701,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                 let a = placements[$0], b = placements[$1]
                 return step > 0 ? a.column < b.column : a.column+a.footprint.columns > b.column+b.footprint.columns
             }
-            prepare(warming:Array(ordered.prefix(count)))
+            let limit = canvas.folderPresented ? min(count,pages[page] == nil ? 1 : 3) : count
+            prepare(warming:Array(ordered.prefix(limit)))
             return true
         }
         return false
@@ -716,15 +726,31 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         if tile === canvas.nativeDragTile { retiredInputs.append(tile) }
         else { tile.removeFromSuperview() }
     }
-    // Fixed grid geometry drives the flights. Build the adapters and SwiftUI
-    // hosts together while the page is still transparent.
+    // Mount the opening page in small turns. Keep ordinary layout and
+    // adjacent-page warming from pulling the rest in synchronously.
     func deferFolderPages() {
-        cancelDeferredFolderPages()
         folderPagesPending = true
-        let interval = window?.screen?.minimumRefreshInterval ?? 1.0/60
-        let work = DispatchWorkItem { [weak self] in self?.mountFolderPages() }
+        scheduleFolderBatch()
+    }
+    private func scheduleFolderBatch() {
+        let work = DispatchWorkItem { [weak self] in self?.mountFolderBatch() }
         folderPagesWork = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+interval,execute:work)
+        if indexedTiles.isEmpty {
+            let interval = window?.screen?.minimumRefreshInterval ?? 1.0/60
+            DispatchQueue.main.asyncAfter(deadline:.now()+interval,execute:work)
+        } else { DispatchQueue.main.async(execute:work) }
+    }
+    private func mountFolderBatch() {
+        guard folderPagesPending else { return }
+        let visible = pageLayout.indices(in:enclosingScrollView?.documentVisibleRect ?? bounds)
+        let targets = canvas?.folderMorph?.flightIndices ?? []
+        let missing = (targets + visible.filter { !targets.contains($0) }).filter { indexedTiles[$0] == nil }
+        // Mount a row per turn. Each publication also lays out the previously
+        // mounted icons, so short batches delay the last row into the fade.
+        let batch = Array(missing.prefix(min(8,pageLayout.geometry.columns)))
+        prepare(warming:batch,mountingFolder:true)
+        if missing.count > batch.count { scheduleFolderBatch() }
+        else { folderPagesPending = false; folderPagesWork = nil }
     }
     func cancelDeferredFolderPages() {
         folderPagesWork?.cancel()
@@ -732,19 +758,18 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     }
     func mountFolderPages() {
         guard folderPagesPending else { return }
-        folderPagesWork?.cancel()
-        folderPagesWork = nil
+        cancelDeferredFolderPages()
         folderPagesPending = false
         prepare(mountingFolder:true)
     }
     func prepare(warming batch:[Int] = [],mountingFolder:Bool = false) {
-        guard !folderPagesPending, !preparing, !frozen, let canvas else { return }
+        guard (!folderPagesPending || mountingFolder), !preparing, !frozen, let canvas else { return }
         preparing = true; defer { preparing = false }
         if canvas.content === self { values = canvas.items }
         let geometry = pageLayout.geometry
         if foregroundPlane.frame != bounds { foregroundPlane.frame = bounds }
         let viewport = enclosingScrollView?.documentVisibleRect ?? bounds
-        var indices = Set(pageLayout.indices(in:viewport))
+        var indices = folderPagesPending ? Set(batch) : Set(pageLayout.indices(in:viewport))
         if !geometry.verticalList && geometry.width > 0 {
             let center = Int((viewport.minX/geometry.width).rounded())
             // Keep complete and partially warmed pages across handoffs. The
@@ -803,8 +828,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         let groups = Dictionary(grouping:lastIndices.filter { values.indices.contains($0) }) { geometry.verticalList ? 0 : geometry.page(for:$0) }
         for page in Array(pages.keys) where groups[page] == nil {
             let removed = pages.removeValue(forKey:page)!
-            removed.optical.removeFromSuperview()
-            removed.badges.removeFromSuperview()
+            removed.optical?.removeFromSuperview()
+            removed.badges?.removeFromSuperview()
             removed.foreground.removeFromSuperview()
         }
         for (index,indices) in groups {
@@ -813,22 +838,22 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             if let existing = pages[index] { page = existing }
             else {
                 let state = ShelfPageState()
-                let optical = ShelfPassiveTileHost(rootView:ShelfRenderedMotionPlates(state:state))
+                // Only the root can contain folders or accept a folder drop.
+                let optical = canvas.content === self && canvas.folderPresented ? nil : ShelfPassiveTileHost(rootView:ShelfRenderedMotionPlates(state:state))
+                if let optical {
+                    optical.sizingOptions = []; optical.wantsLayer = true; optical.clipsToBounds = false
+                    optical.setAccessibilityHidden(true)
+                    addSubview(optical,positioned:.below,relativeTo:foregroundPlane)
+                }
                 let foreground = NSHostingView(rootView:ShelfRenderedForegroundItems(state:state))
-                let badges = ShelfPassiveTileHost(rootView:ShelfRenderedBadgePage(state:state))
-                optical.sizingOptions = []; foreground.sizingOptions = []; badges.sizingOptions = []
-                for host in [optical,foreground,badges] { host.wantsLayer = true; host.clipsToBounds = false }
-                optical.setAccessibilityHidden(true); badges.setAccessibilityHidden(true)
-                badges.isHidden = !canvas.editingApps
-                addSubview(optical,positioned:.below,relativeTo:foregroundPlane)
+                foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
                 foregroundPlane.addSubview(foreground)
-                addSubview(badges,positioned:.above,relativeTo:nil)
-                page = Page(state:state,optical:optical,foreground:foreground,badges:badges); pages[index] = page
+                page = Page(state:state,optical:optical,foreground:foreground); pages[index] = page
             }
             let size = CGSize(width:geometry.width,height:geometry.verticalList ? geometry.contentSize.height : geometry.height)
             let frame = CGRect(x:geometry.verticalList ? 0 : CGFloat(index)*geometry.width,y:0,width:size.width,height:size.height)
-            if page.optical.frame != frame { page.optical.frame = frame }
-            if page.badges.frame != frame { page.badges.frame = frame }
+            if page.optical?.frame != frame { page.optical?.frame = frame }
+            if page.badges?.frame != frame { page.badges?.frame = frame }
             if page.foreground.frame != frame { page.foreground.frame = frame }
             let entries = indices.sorted().compactMap { position -> ShelfPageState.Entry? in
                 guard let tile = indexedTiles[position], let frame = geometry.frame(at:position) else { return nil }
@@ -845,7 +870,10 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             if page.state.calibratedGlassBadges != calibratedBadges { page.state.calibratedGlassBadges = calibratedBadges }
             let largeChanged = updateLargeContainer(for:page)
             if entriesChanged || plateChanged || largeChanged { bumpMotionPlateRevision(for:page) }
-            page.optical.layoutSubtreeIfNeeded(); page.foreground.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded()
+            if let optical = page.optical {
+                optical.layoutSubtreeIfNeeded()
+                page.foreground.layoutSubtreeIfNeeded()
+            }
         }
         updateBadgeVisibility(editing:canvas.editingApps)
     }
@@ -875,9 +903,8 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     func refreshMotionContainerState() {
         guard !preparing else { return }
         let calibratedBadges = canvas?.calibratedGlassControls == true
-        let editing = canvas?.editingApps == true
+        updateBadgeVisibility(editing:canvas?.editingApps == true)
         for page in pages.values {
-            if page.badges.isHidden == editing { page.badges.isHidden = !editing }
             if page.state.calibratedGlassBadges != calibratedBadges {
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { page.state.calibratedGlassBadges = calibratedBadges }
@@ -886,15 +913,15 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             if page.state.plateMotionActive != plateActive { page.state.plateMotionActive = plateActive }
             _ = updateLargeContainer(for:page)
             bumpMotionPlateRevision(for:page)
-            page.optical.layoutSubtreeIfNeeded()
-            page.badges.layoutSubtreeIfNeeded()
+            page.optical?.layoutSubtreeIfNeeded()
+            page.badges?.layoutSubtreeIfNeeded()
         }
     }
     func flushOpticalPages() {
         for page in pages.values {
             _ = updateLargeContainer(for:page)
             bumpMotionPlateRevision(for:page)
-            page.optical.layoutSubtreeIfNeeded()
+            page.optical?.layoutSubtreeIfNeeded()
             page.foreground.layoutSubtreeIfNeeded()
         }
     }
@@ -1026,7 +1053,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     func releaseRetiredInputs() { retiredInputs.forEach { $0.removeFromSuperview() }; retiredInputs.removeAll() }
     func prepareForDisplay() {
         prepare()
-        for page in pages.values { page.foreground.layoutSubtreeIfNeeded(); page.foreground.displayIfNeeded(); page.optical.layoutSubtreeIfNeeded(); page.badges.layoutSubtreeIfNeeded() }
+        for page in pages.values { page.foreground.layoutSubtreeIfNeeded(); page.foreground.displayIfNeeded(); page.optical?.layoutSubtreeIfNeeded(); page.badges?.layoutSubtreeIfNeeded() }
     }
     override var acceptsFirstResponder: Bool { true }
     override func mouseDown(with event:NSEvent) { if canvas?.editingApps == true { canvas?.setEditingApps(false) } }

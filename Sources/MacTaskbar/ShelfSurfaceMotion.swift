@@ -126,6 +126,7 @@ import AppKit
     }
     let sourceTile: ShelfTile
     private var flights: [Flight] = []
+    var flightIndices: [Int] { flights.map(\.index) }
     private var targets: [ShelfTile] = []
     let anchor: NSRect
     let overlay = ShelfDragOverlay()

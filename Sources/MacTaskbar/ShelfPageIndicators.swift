@@ -11,6 +11,7 @@ import SwiftUI
         var itemWidth: CGFloat = 18
         var height: CGFloat = 24
         var visiblePages: [Int] {
+            guard pages > 1 else { return [] }
             let count = min(15,pages)
             let first = max(0,min(pages-count,target-count/2))
             return Array(first..<(first+count))
@@ -81,14 +82,16 @@ private struct ShelfPageIndicatorStyle: ButtonStyle {
     init() {
         host = ShelfPageIndicatorHost(rootView:ShelfPageIndicatorContent(state:state))
         super.init(frame:.zero)
-        wantsLayer = true; isHidden = true
+        wantsLayer = true
         host.sizingOptions = []; host.autoresizingMask = [.width,.height]
         addSubview(host); setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
     func present(pages: Int, target: Int, settled: Int, frame: CGRect) {
-        isHidden = pages <= 1
-        self.frame = frame; host.frame = bounds
+        // An empty footer has no buttons, focus targets or hit area. Hiding a
+        // live hosting view here adds synchronous work to the closing frame.
+        let visibleFrame: CGRect = pages > 1 ? frame : .zero
+        if self.frame != visibleFrame { self.frame = visibleFrame; host.frame = bounds }
         state.update(.init(pages:pages,target:target,settled:settled,
                            itemWidth:frame.width/CGFloat(min(15,pages)),height:frame.height))
     }
