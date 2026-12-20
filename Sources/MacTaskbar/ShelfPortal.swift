@@ -1516,7 +1516,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             host.animate(motion,origin:origin,destination:destination,softFocus:self.animation.usesSoftFocus)
             if opening && self.pendingRevealFocus { self.panel?.displayIfNeeded() }
             self.panel?.alphaValue = 1
-            host.startReveal(motion)
+            motion.start = CACurrentMediaTime()
             self.revealMotion = motion
             CATransaction.commit()
             CATransaction.flush()

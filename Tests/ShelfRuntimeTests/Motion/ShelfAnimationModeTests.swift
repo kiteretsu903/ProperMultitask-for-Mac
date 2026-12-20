@@ -52,14 +52,15 @@ final class ShelfAnimationModeTests: XCTestCase {
                 for closing in [false,true] {
                     if closing { portal.dismiss(.escape) }
                     try await self.waitUntil("No compositor tracks") { host.isRevealing }
-                    let key = animation.usesSoftFocus ? "shelf-reveal" : (closing ? "shelf-scale-close" : "shelf-scale-open")
-                    let shadow = try XCTUnwrap(host.softShadow.animation(forKey:key) as? CAAnimationGroup)
+                    let shadow = try XCTUnwrap(host.softShadow.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let folder = ShelfFolderMotion(closing:closing,reduced:false,previous:nil)
                     XCTAssertEqual(shadow.duration,folder.duration/(fast ? 1.3 : 1),accuracy:0.00001)
                     let tracks = try XCTUnwrap(shadow.animations as? [CAKeyframeAnimation])
                     let samples = try XCTUnwrap(tracks.first { $0.keyPath == "transform" }?.values as? [NSValue])
                     let grid = try XCTUnwrap(host.canvas.layer?.superlayer?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let travel = try XCTUnwrap(grid.animations as? [CAKeyframeAnimation])
+                    XCTAssertEqual(host.softShadow.convertTime(100,from:nil),100,accuracy:0.001)
+                    XCTAssertEqual(shadow.beginTime,grid.beginTime,accuracy:0.001)
                     for key in ["position","transform"] {
                         let values = try XCTUnwrap(travel.first { $0.keyPath == key }?.values as? [NSValue])
                         XCTAssertEqual(values,tracks.first { $0.keyPath == key }?.values as? [NSValue])
@@ -74,13 +75,24 @@ final class ShelfAnimationModeTests: XCTestCase {
                     XCTAssertEqual(rect.width*widths[seed],anchor.width,accuracy:0.01)
                     XCTAssertEqual(rect.height*widths[seed],anchor.height,accuracy:0.01)
                     let clip = try XCTUnwrap(host.canvas.superview?.superview)
-                    let mask = try XCTUnwrap(clip.layer?.mask?.animation(forKey:key) as? CAAnimationGroup)
+                    let mask = try XCTUnwrap(clip.layer?.mask?.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
                     let paths = try XCTUnwrap((mask.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "path" }?.values as? [CGPath])
                     XCTAssertEqual(paths,shadows)
                     if host.canvas.usesLiquidGlass {
                         let plate = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
                         let layer = try XCTUnwrap(plate.layer)
                         let group = try XCTUnwrap(layer.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                        if animation.usesScale {
+                            let edge = try XCTUnwrap(layer.mask)
+                            let mask = try XCTUnwrap(edge.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                            let outline = try XCTUnwrap(mask.animations?.first as? CAKeyframeAnimation)
+                            let contours = try XCTUnwrap(outline.values as? [CGPath])
+                            let landed = closing ? contours.first : contours.last
+                            let bounds = try XCTUnwrap(landed).boundingBoxOfPath
+                            XCTAssertTrue(edge.bounds.contains(bounds))
+                            XCTAssertTrue(bounds.contains(layer.bounds.insetBy(dx:-1,dy:-1)))
+                            XCTAssertEqual(edge.convertTime(100,from:nil),100,accuracy:0.001)
+                        }
                         let glass = try XCTUnwrap((group.animations as? [CAKeyframeAnimation])?.first { $0.keyPath == "transform" }?.values as? [NSValue])
                         let origins = try XCTUnwrap(travel.first { $0.keyPath == "position" }?.values as? [NSValue])
                         XCTAssertEqual(group.duration,grid.duration)
@@ -110,6 +122,17 @@ final class ShelfAnimationModeTests: XCTestCase {
                         let m = samples[i].caTransform3DValue
                         func y(_ v:Double) -> Double { (v*m.m22+m.m42)/(v*m.m24+m.m44) }
                         return y(rect.maxY)-y(rect.minY)
+                    }
+                    if animation.usesScale && !closing {
+                        // The panel must still overlap Apps when it first doubles in height.
+                        let early = try XCTUnwrap(heights.firstIndex { $0 >= anchor.height * 2 })
+                        let positions = try XCTUnwrap(travel.first { $0.keyPath == "position" }?.values as? [NSValue])
+                        func bottom(_ i: Int) -> Double {
+                            let v = paths[i].boundingBoxOfPath.maxY
+                            let m = samples[i].caTransform3DValue
+                            return positions[i].pointValue.y + (v*m.m22+m.m42)/(v*m.m24+m.m44)
+                        }
+                        XCTAssertGreaterThan(bottom(early),bottom(seed)-anchor.height)
                     }
                     if let expected = reference[closing] {
                         XCTAssertEqual(heights.count,expected.count)
@@ -150,7 +173,8 @@ final class ShelfAnimationModeTests: XCTestCase {
                 }
                 if round == 1 {
                     portal.dismiss(.escape)
-                    try await self.waitUntil("No reversed motion") { host.softShadow.animation(forKey:"shelf-reveal") != nil }
+                    let turning = portal.revealProgress
+                    try await self.waitUntil("No reversed motion") { portal.revealProgress < turning && host.isRevealing }
                     portal.toggle(at:anchor,on:screen,style:style)
                 }
                 try await self.waitUntil("No settlement") { !portal.presentationAnimating }

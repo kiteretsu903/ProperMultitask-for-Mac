@@ -71,11 +71,6 @@ final class ShelfRevealMotion {
     let reduced, spatial, closing, fullTravel: Bool
     let poses: [ShelfSpring.Pose]
 
-    // Disjoint intervals on the same local clock. Idle uses media time,
-    // beyond both intervals, and never freezes an interactive subtree.
-    var scaleSlot: Double { closing ? 1 : 5 }
-    var scaleKey: String { closing ? "shelf-scale-close" : "shelf-scale-open" }
-
     init(animation:ShelfAnimation,closing:Bool,reduced:Bool,from:Double,previous:ShelfRevealMotion?) {
         let now = CACurrentMediaTime()
         start = now

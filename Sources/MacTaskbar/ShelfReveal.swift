@@ -56,7 +56,6 @@ enum ShelfReveal {
         grid.layer.rasterizationScale = grid.raster
         movingGrid = nil
         for layer in [outlineMask,glassMask,softShadow] {
-            layer.beginTime = 0
             layer.removeAnimation(forKey:"shelf-reveal")
         }
         revealPlate?.layer?.mask = nil
@@ -69,8 +68,6 @@ enum ShelfReveal {
            plan.geometry == geometry, plan.duration == motion.duration { return plan }
         let plan = ShelfScalePlan(motion,geometry)
         if motion.fullTravel {
-            let key = motion.scaleKey
-            for layer in [outlineMask,glassMask,softShadow] { layer.removeAnimation(forKey:key) }
             scalePlans[motion.closing] = plan
         }
         return plan
@@ -142,34 +139,11 @@ enum ShelfReveal {
         _ = scalePlan(motion,seed:seed,final:final)
     }
 
-    // Install long-lived tracks on childless layers only. Start their
-    // clocks after any first-frame AppKit drawing and just before commit.
-    func startReveal(_ motion:ShelfRevealMotion) {
-        motion.start = CACurrentMediaTime()
-        guard motion.spatial, motion.fullTravel else { return }
-        let origin = motion.start-motion.scaleSlot
-        softShadow.beginTime = origin
-        outlineMask.beginTime = origin
-        if flatPlate.layer?.mask === glassMask { glassMask.beginTime = origin }
-    }
-
     private func playScale(_ motion:ShelfRevealMotion,seed:CGRect,final:CGRect) {
         let plate = flatPlate.layer!, plane = motionView.layer!, content = canvas.layer!
         let plan = scalePlan(motion,seed:seed,final:final)
         let scale = window?.backingScaleFactor ?? 2
         let bounds = CGRect(origin:.zero,size:logicalSize)
-        func playLeaf(_ layer:CALayer,_ group:CAAnimationGroup) {
-            guard motion.fullTravel else {
-                layer.add(group,forKey:"shelf-reveal")
-                return
-            }
-            let key = motion.scaleKey
-            if layer.animation(forKey:key) == nil {
-                group.fillMode = .removed
-                group.beginTime = motion.scaleSlot
-                layer.add(group,forKey:key)
-            }
-        }
         for layer in [softShadow,outlineMask,plane] {
             layer.anchorPoint = .zero; layer.position = plan.to; layer.transform = plan.transform
         }
@@ -183,13 +157,18 @@ enum ShelfReveal {
         if let mask = plan.liveMask {
             flatPlate.setShape(radius:18)
             plate.transform = plan.surface
-            glassMask.frame = bounds; glassMask.contentsScale = scale
-            glassMask.path = CGPath(rect:bounds,transform:nil)
+            let inset = ShelfReveal.shadowInset
+            glassMask.bounds = bounds.insetBy(dx:-inset,dy:-inset)
+            glassMask.position = CGPoint(x:bounds.midX,y:bounds.midY)
+            glassMask.contentsScale = scale
+            glassMask.path = CGPath(rect:glassMask.bounds,transform:nil)
             plate.mask = glassMask
-            playLeaf(glassMask,mask)
+            glassMask.add(mask,forKey:"shelf-reveal")
         }
-        playLeaf(softShadow,plan.shadow)
-        playLeaf(outlineMask,plan.mask)
+        // Submit every track with the same implicit CA transaction start.
+        // A separate clock on the masks or shadow can lead the first visible frame.
+        softShadow.add(plan.shadow,forKey:"shelf-reveal")
+        outlineMask.add(plan.mask,forKey:"shelf-reveal")
         plane.add(plan.movement,forKey:"shelf-reveal")
         plate.add(plan.plate,forKey:"shelf-reveal")
         content.add(plan.art,forKey:"shelf-reveal")

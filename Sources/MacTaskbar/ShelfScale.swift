@@ -51,9 +51,11 @@ import SwiftUI
         transform = transforms[last].caTransform3DValue
         let move: [CAAnimation] = [track("position", positions), track("transform", transforms)]
         movement = group(move)
-        let fades = samples.map { min(1, $0.size * 8) }
         alpha = Float(samples[last].size)
-        let fade = track("opacity", fades)
+        let shadowFade = track("opacity", samples.map { min(1, $0.size * 8) })
+        // Start the plate on the launcher. Icons and shadow still emerge from zero.
+        let seedAlpha = motion.fullTravel && !motion.closing ? 0.68 : 0
+        let fade = track("opacity", samples.map { min(1, seedAlpha + (1 - seedAlpha) * $0.size * 8) })
         art = group([track("opacity", samples.map { $0.size })])
         let shapes = samples.map {
             launcher.expanded(toRadius: 18, progress: ShelfFolderMorph.fade($0.size, from: 0, to: 0.60))
@@ -66,7 +68,7 @@ import SwiftUI
             return f.bend.outline(shapes[i].path(in: r), r).copy(using: &undo)!
         }
         contour = paths[last]
-        shadow = group(move + [fade, track("shadowPath", paths)])
+        shadow = group(move + [shadowFade, track("shadowPath", paths)])
         mask = group(move + [track("path", paths)])
         if geometry.glass {
             let projected = frames.map {
@@ -78,9 +80,13 @@ import SwiftUI
             let curves = frames.indices.map { i -> CGPath in
                 let f = frames[i]
                 let radius = shapes[i].effectiveRadius
-                let size = CGSize(width: radius * W / f.w, height: radius * H / f.h)
-                let path = RoundedRectangle(cornerSize: size, style: .continuous).path(in: r)
-                return f.bend.outline(path.cgPath, r)
+                // Release the native glass shadow before the mask comes off.
+                // Size also drives the return trip and interrupted reveals.
+                let outset = ShelfReveal.shadowInset * ShelfFolderMorph.fade(samples[i].size, from: 0.70, to: 0.96)
+                let rect = r.insetBy(dx: -outset, dy: -outset)
+                let size = CGSize(width: radius * W / f.w + outset, height: radius * H / f.h + outset)
+                let path = RoundedRectangle(cornerSize: size, style: .continuous).path(in: rect)
+                return f.bend.outline(path.cgPath, rect)
             }
             liveMask = group([track("path", curves)])
         } else {
@@ -181,7 +187,12 @@ private struct Projection {
         // A square or icon-only launcher can be taller than the uniform artwork.
         scale = max(w / final.width, h / final.height)
         cx = seed.midX + (final.midX - seed.midX) * p
-        cy = seed.midY + (final.midY - seed.midY) * (p + Self.curve(Self.pull, p))
+        // Grow from the lower edge of Apps, then join the lifted path at
+        // its original position and velocity. Keep both spring responses intact.
+        let attached = seed.maxY + (final.maxY - seed.maxY) * s - h / 2
+        let lifted = seed.midY + (final.midY - seed.midY) * (p + Self.curve(Self.pull, p))
+        let release = ShelfFolderMorph.fade(p, from: 0.06, to: 0.44)
+        cy = attached + (lifted - attached) * release
         let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
         strength = Self.curve(Self.tilt, s)
         lean = side * w * strength / 2
