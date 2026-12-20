@@ -74,6 +74,53 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor private func sendKey(_ code:UInt16, _ text:String, to panel:NSWindow) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
+            context:nil,characters:text,charactersIgnoringModifiers:text,isARepeat:false,keyCode:code))
+        NSApp.sendEvent(event)
+    }
+
+    @MainActor func testColdRevealPreservesRapidTypingThroughSettlement() async throws {
+        for animation in [ShelfAnimation.softFocus,.scale] {
+            try await withPortal(animation:animation) { portal,screen,anchor in
+                let style = TaskbarStyle(renderingMode:animation == .scale ? .liquidGlass : .normal)
+                portal.toggle(at:anchor,on:screen,style:style)
+                let panel = try XCTUnwrap(portal.panel)
+                let canvas = try XCTUnwrap(portal.canvas)
+                XCTAssertTrue(panel.isKeyWindow)
+                XCTAssertTrue(portal.presentationAnimating)
+                try self.sendKey(0,"a",to:panel)
+                try self.sendKey(11,"b",to:panel)
+                try self.sendKey(8,"c",to:panel)
+                try await self.waitUntil("Opening did not settle") { !portal.presentationAnimating }
+                XCTAssertEqual(portal.intent.query,"abc")
+                XCTAssertEqual(canvas.search.activeEditor?.string,"abc")
+            }
+        }
+    }
+
+    @MainActor func testColdRevealKeepsKeyboardNavigationThroughSettlement() async throws {
+        try await withPortal(animation:.softFocus) { portal,screen,anchor in
+            portal.applyCatalogue(["Calculator","Calendar"].map {
+                ShelfApplication(id:$0,name:$0,url:URL(fileURLWithPath:"/System/Applications/"+$0+".app"),
+                                 alternatives:[],revision:"1",keys:[])
+            })
+            portal.toggle(at:anchor,on:screen,style:.init())
+            let panel = try XCTUnwrap(portal.panel)
+            let canvas = try XCTUnwrap(portal.canvas)
+            try self.sendKey(125,"\u{f701}",to:panel)
+            XCTAssertTrue(panel.firstResponder === canvas.content)
+            let selected = try XCTUnwrap(canvas.selected)
+            try self.sendKey(124,"\u{f703}",to:panel)
+            XCTAssertNotEqual(canvas.selected,selected)
+            try await self.waitUntil("Opening did not settle") { !portal.presentationAnimating }
+            XCTAssertTrue(panel.firstResponder === canvas.content)
+            XCTAssertTrue(canvas.keyboardFocusVisible)
+            XCTAssertNil(canvas.search.activeEditor)
+        }
+    }
+
     @MainActor func testHiddenPanelSurvivesFlatRevealsWithoutRestoringTheLastSearch() async throws {
         try await withPortal(animation:.softFocusFast) { portal,screen,anchor in
             try await self.waitUntil("Panel was not prepared after discovery") { portal.panel != nil }

@@ -108,6 +108,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var currentStyle = TaskbarStyle()
     private var revealMotion: ShelfRevealMotion?
     private var visibilityTimer: ShelfDisplayPulse?
+    private var pendingRevealFocus = false
     private struct GestureSession {
         let token: UInt
         var playback: ShelfGesturePlayback
@@ -310,8 +311,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             let cached = await index.cached()
             guard intent.generation == generation, intent.lifecycle == .running else { return }
+            // Start scanning before the first AppKit layout so a cold window
+            // cannot hold up discovery. Cached apps remain available immediately.
+            async let scan = index.scan()
             applyCatalogue(cached)
-            let scanned = await index.scan()
+            if !animation.usesGenie && panel == nil {
+                makePanel()
+                canvas?.layoutSubtreeIfNeeded()
+            }
+            let scanned = await scan
             guard intent.generation == generation, intent.lifecycle == .running else { return }
             discovery = nil; applyCatalogue(scanned,applyPreset: true,confirmed: await index.lastScanComplete)
             if scanAgain { scanAgain = false; requestScan() }
@@ -1036,6 +1044,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func toggleFromShortcut(at anchor: NSRect, on display: NSScreen, style: TaskbarStyle) {
         toggle(at:anchor,on:display,style:style,preserveBrowsePosition:true)
         if intent.wantsVisible {
+            pendingRevealFocus = false
             canvas?.focusSearch()
             recordEvent("shortcutOpened",details:["frontBundle":NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"])
         }
@@ -1045,6 +1054,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let start = ProcessInfo.processInfo.systemUptime; defer { metrics.record("toggleHandler",since: start) }
         recordEvent("toggle")
         guard intent.lifecycle == .running else { return }
+        pendingRevealFocus = false
         let id = (display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         let wasOccupied = occupied, wasVisible = intent.wantsVisible, sameDisplay = displayID == id
         let styleChanged = currentStyle != style
@@ -1118,6 +1128,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // The gesture caller places its final elastic envelope once, then
             // projects/draws. Do not start a separate reveal or field editor here.
             if preparingGesture { revealProgress = 0; return }
+            let firstPresentation = establishedRootGrid == nil
             measureGesturePreparation("project") { project() }
             if !singlePassGenie {
                 measureGesturePreparation("layout") { canvas?.layoutSubtreeIfNeeded() }
@@ -1130,7 +1141,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else if revealHost?.isRevealing != true { applyReveal(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
             if !singlePassGenie {
                 measureGesturePreparation("orderAndFocus") {
-                    panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false)
+                    panel?.orderFrontRegardless(); panel?.makeKey()
+                    // Glass needs a key window now. The editor can wait until
+                    // the first keystroke or settlement on a fresh flat reveal.
+                    pendingRevealFocus = firstPresentation && !animation.usesGenie && !wasOccupied
+                    if !pendingRevealFocus { canvas?.focusSearch(explicit:false) }
                 }
                 // Draw pending field-editor/cell backing before the animation clock
                 // starts. A new reveal is still fully transparent at this point.
@@ -1191,7 +1206,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     // Button reveals only need the first backing. Pinch also keeps content warm
     // after catalogue changes. The real opening always chooses its own display.
     private var needsHiddenPreparation: Bool {
-        gestureWarmupTarget != nil ? !hiddenContentPrepared : !animation.usesGenie && panel == nil
+        !hiddenContentPrepared && (gestureWarmupTarget != nil || (!animation.usesGenie && establishedRootGrid == nil))
     }
     private func scheduleHiddenPreparation() {
         guard intent.lifecycle == .running, loaded, categoryLoaded, !occupied, !presentationAnimating,
@@ -1203,7 +1218,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                   !self.occupied, !self.presentationAnimating else { return }
             let start = CACurrentMediaTime()
             if self.nativeWindowNeedsRenewal { self.retireHiddenPresentationWindow() }
-            let fresh = self.panel == nil
             self.makePanel()
             guard let panel = self.panel else { return }
             let hint = self.gestureWarmupTarget?()
@@ -1229,13 +1243,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Ordering at alpha zero primes the native backing without taking
             // key status or accepting clicks. It is ordered out in this turn.
             panel.orderFrontRegardless(); panel.displayIfNeeded(); CATransaction.flush()
-            // Prime the SwiftUI field editor once, then release it before the
-            // hidden panel can be reused by a button or a pinch.
-            if fresh && !self.animation.usesGenie {
-                self.canvas?.focusSearch(explicit:false)
-                panel.makeFirstResponder(nil)
-            }
             self.hiddenContentPrepared = true
+            // Yield to any opening already queued during the first layout.
+            // Only prime an editor if the same panel is still unused.
+            if !self.animation.usesGenie && self.establishedRootGrid == nil {
+                DispatchQueue.main.async { [weak self, weak panel] in
+                    guard let self, let panel, self.panel === panel, self.hiddenContentPrepared,
+                          self.intent.lifecycle == .running, !self.occupied, self.establishedRootGrid == nil else { return }
+                    self.canvas?.focusSearch(explicit:false)
+                    panel.makeFirstResponder(nil)
+                }
+            }
             self.recordEvent("gestureHiddenPreparation",details:["seconds":CACurrentMediaTime()-start,"catalogue":self.catalogue.count])
         }
         hiddenPreparation = work; DispatchQueue.main.async(execute:work)
@@ -1243,7 +1261,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func makePanel() {
         guard panel == nil else { return }
         _ = TaskbarGlassAppearance.isShelfInstalled
-        let p = ShelfPanel(contentRect: NSRect(x: 0,y: 0,width: 760,height: 570),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+        let p = ShelfPanel(contentRect: NSRect(x:0,y:0,width:configuration.width,height:configuration.height),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
         p.title = "App Panel"; p.identifier = .init("app-shelf")
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false; p.isFloatingPanel = true; p.becomesKeyOnlyIfNeeded = false
@@ -1401,6 +1419,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         switch reason { case .outsideInteraction,.escape,.appLaunch: immediate = false; default: immediate = true }
         // A second activation/click cannot restart the bounded launch departure.
         if launchDepartureActive && !immediate { return }
+        pendingRevealFocus = false
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
         canvas?.browseTransition.cancel()
         canvas?.setEditingApps(false)
@@ -1492,6 +1511,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 } else { self.settleReveal() }
                 _ = self.intent.presented(epoch: epoch)
                 self.revealHost?.setHeaderVisible(true)
+                if self.pendingRevealFocus {
+                    self.pendingRevealFocus = false
+                    if self.panel?.isKeyWindow == true, let canvas = self.canvas,
+                       !canvas.keyboardFocusVisible, canvas.search.activeEditor == nil {
+                        canvas.focusSearch(explicit:false)
+                    }
+                }
                 self.flushDeferredPresentation()
             }
         }
@@ -1762,21 +1788,41 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self?.recordEvent("keyDown",details: ["keyCode":Int(event.keyCode),"modifiers":event.modifierFlags.rawValue,"eventWindow":event.windowNumber,"shelfWindow":self?.panel?.windowNumber ?? -1,"composing":self?.canvas?.composing == true])
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive || (self.gestureSession != nil && event.keyCode != 53) { return nil }
+            let find = event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f"
             // SwiftUI focus may finish on the next render. Preserve an ordinary
             // initiating text packet while settling; Return still cannot launch.
-            if self.presentationAnimating && event.keyCode != 53 {
+            if self.presentationAnimating && event.keyCode != 53 && !(find && self.intent.wantsVisible) {
                 if [36,76].contains(event.keyCode) { return nil }
+                // The first key takes ownership, even if SwiftUI hasn't installed
+                // its editor yet. A second focus request would clear queued text.
+                let firstKey = self.pendingRevealFocus
+                self.pendingRevealFocus = false
                 if let canvas = self.canvas, canvas.search.activeEditor == nil {
+                    if self.intent.wantsVisible, canvas.keyboardFocusVisible, [123,124,125,126,115,119].contains(event.keyCode) {
+                        return event
+                    }
+                    if firstKey && event.keyCode == 125 {
+                        canvas.search.moveDown?()
+                        return nil
+                    }
                     if event.modifierFlags.intersection([.command,.control]).isEmpty,
                        let text = event.characters, !text.isEmpty,
                        text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                        canvas.keyboardFocusVisible = false
                         canvas.search.focus(explicit:true,initialEvent:event)
+                    } else if firstKey {
+                        canvas.focusSearch(explicit:false)
+                        if canvas.search.activeEditor != nil { return event }
                     }
                     return nil
                 }
             }
             if self.canvas?.closingFolder == true { self.canvas?.finishFolderTailForInput() }
-            if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { self.canvas?.focusSearch(); return nil }
+            if find {
+                self.pendingRevealFocus = false
+                self.canvas?.focusSearch()
+                return nil
+            }
             if event.keyCode == 53 { self.escape(); return nil }
             return event
         }
