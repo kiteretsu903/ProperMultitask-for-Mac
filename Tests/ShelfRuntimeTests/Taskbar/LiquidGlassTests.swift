@@ -74,17 +74,13 @@ import TaskbarCore
             let layers = try XCTUnwrap(morph.overlay.layer?.sublayers)
             XCTAssertGreaterThan(canvas.pageLayout.geometry.columns,folder.size.previewColumns)
             let page = canvas.pageLayout.geometry.indices(on:0)
-            XCTAssertEqual(layers.count,page.count+1)
-            let cluster = try XCTUnwrap(layers.last)
-            XCTAssertEqual(cluster.sublayers?.count,4)
+            XCTAssertEqual(layers.count,page.count)
+            let adjacent = [18,19,26,27]
+            XCTAssertEqual(Array(folder.previewIDs.suffix(4)),adjacent.map { apps[$0].id })
             func opacity(_ layer:CALayer?) throws -> [NSNumber] {
                 let track = try XCTUnwrap(layer?.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)
                 return try XCTUnwrap(track.values as? [NSNumber])
             }
-            let corner = try opacity(layers[18])
-            let labels = try opacity(canvas.scroll.layer)
-            XCTAssertTrue(zip(try opacity(cluster),corner).allSatisfy { $0.doubleValue > 0 || $1.doubleValue > 0 })
-            XCTAssertTrue(zip(corner,labels).contains { $0.doubleValue > 0 && $1.doubleValue == 0 })
             func centers(_ index:Int) throws -> [CGPoint] {
                 let track = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-position") as? CAKeyframeAnimation)
                 return try XCTUnwrap(track.values as? [NSValue]).map(\.pointValue)
@@ -98,7 +94,13 @@ import TaskbarCore
                 XCTAssertEqual(e[i].y-d[i].y,d[i].y-a[i].y,accuracy:1)
                 XCTAssertEqual(e[i].x,a[i].x,accuracy:1)
             }
-            for index in page where !visible.contains(index) {
+            for (slot,index) in adjacent.enumerated() {
+                let rect = tile.entrancePreviewFrame(slot)
+                XCTAssertEqual(tile.target(at:CGPoint(x:rect.midX,y:rect.midY)),folder.id)
+                XCTAssertTrue(canvas.convert(rect,from:tile).contains(try XCTUnwrap(centers(index).first)))
+                XCTAssertNil(layers[index].animation(forKey:"shelf-folder-opacity"))
+            }
+            for index in page where !visible.contains(index) && !adjacent.contains(index) {
                 let values = try opacity(layers[index]).map(\.doubleValue)
                 XCTAssertEqual(values.first,0)
                 XCTAssertEqual(values.last,1)
@@ -107,12 +109,12 @@ import TaskbarCore
             XCTAssertTrue(canvas.content.preparedTiles.isEmpty)
             try await Task.sleep(for:.milliseconds(115))
             let decoded = try XCTUnwrap(NSImage(named:NSImage.applicationIconName)?.cgImage(forProposedRect:nil,context:nil,hints:nil))
-            canvas.applyArtwork([0:[decoded],3:[decoded],8:[decoded]])
-            XCTAssertTrue(tile.content?.artwork[3] === decoded)
+            canvas.applyArtwork([0:[decoded],3:[decoded],8:[decoded],18:[decoded]])
+            XCTAssertTrue(tile.content?.artwork[8] === decoded)
             XCTAssertTrue(layers[0].contents as AnyObject === decoded)
             XCTAssertTrue(layers[8].contents as AnyObject === decoded)
             XCTAssertTrue(layers[3].contents as AnyObject === decoded)
-            XCTAssertTrue(cluster.sublayers?.first?.contents as AnyObject === decoded)
+            XCTAssertTrue(layers[18].contents as AnyObject === decoded)
             for (slot,index) in visible.enumerated() {
                 let member = try XCTUnwrap(canvas.content.tile(at:index))
                 XCTAssertTrue(member.inFolderFlight)
@@ -318,6 +320,63 @@ import TaskbarCore
                 let layers = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers)
                 XCTAssertEqual(layers.filter { $0.animation(forKey:"shelf-folder-opacity") == nil }.count,expected)
             }
+        }
+    }
+
+    func testEntranceIconsStaySeparatedOnWideHomeGrid() throws {
+        _ = NSApplication.shared
+        guard !ShelfInteractionMotion.reduced else { return }
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1440,height:720))
+        canvas.configuration.columns = 8
+        canvas.configuration.rows = 5
+        let apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
+        var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.four)
+        folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
+        folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
+        canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
+        _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+        canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
+        func checkSpacing() throws {
+            let layers = try XCTUnwrap(canvas.folderMorph?.overlay.layer?.sublayers)
+            func samples(_ index:Int,_ key:String) throws -> [NSValue] {
+                let track = try XCTUnwrap(layers[index].animation(forKey:"shelf-folder-"+key) as? CAKeyframeAnimation)
+                return try XCTUnwrap(track.values as? [NSValue])
+            }
+            let first = try samples(9,"position"), right = try samples(10,"position"), below = try samples(17,"position")
+            let scale = try samples(9,"transform")
+            let body = ShelfIconGeometry.body(in:layers[9].bounds).width
+            let gaps = first.indices.map { i in
+                let p = first[i].pointValue
+                return min(right[i].pointValue.x-p.x,below[i].pointValue.y-p.y)-scale[i].caTransform3DValue.m11*body
+            }
+            XCTAssertGreaterThan(try XCTUnwrap(gaps.min()),0)
+        }
+        canvas.animateScopeChange()
+        try checkSpacing()
+        canvas.cancelContentMotion()
+        canvas.animateFolderClose(badgeText:nil,completion:{})
+        try checkSpacing()
+        canvas.finishClosingFolder()
+    }
+
+    func testWideCategoryFillsTrailingColumnAndKeepsEntrance() throws {
+        _ = NSApplication.shared
+        for (width,columns) in [(1000,9),(700,8)] {
+            let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:CGFloat(width),height:720))
+            let ids = (0..<45).map { "app:\($0)" }
+            var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.twentySeven,category:true)
+            folder.projectPreview(members:ids,limits:canvas.folderLimits)
+            XCTAssertEqual(folder.folderColumns(count:ids.count,limits:canvas.folderLimits),columns)
+            XCTAssertEqual(Array(folder.previewIDs.prefix(folder.directPreviewCount)),Array(ids.prefix(columns*3-1)))
+            XCTAssertEqual(Set(folder.previewIDs).count,folder.previewIDs.count)
+            let geometry = ShelfTileGeometry(content:folder,bounds:CGRect(x:0,y:0,width:580,height:180))
+            let corner = geometry.previewFrame(folder.size.previewCapacity-1)
+            for row in 1...2 {
+                XCTAssertEqual(geometry.previewFrame(row*columns-1).midX,corner.midX)
+            }
+            let last = geometry.entrancePreviewFrame(3)
+            XCTAssertEqual(last.maxX,corner.maxX,accuracy:0.001)
+            XCTAssertEqual(last.maxY,corner.maxY,accuracy:0.001)
         }
     }
 

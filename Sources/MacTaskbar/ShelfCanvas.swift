@@ -1331,10 +1331,11 @@ final class ShelfTile: NSView {
         return 24+ShelfTile.gridArtworkFrame(size,category:true).minX
     }
     private var folderCellHeight: CGFloat { rootContentFrame.height/CGFloat(rootGridRows) }
-    var folderLimits: (columns:Int,rows:Int) {
+    var folderLimits: (columns:Int,rows:Int,wideColumns:Int) {
         let width = bounds.width-80-32
         let height = bounds.height-ShelfFolderHeading.reservedHeight-96
-        return (min(8,rootGridColumns,max(1,Int(width/72))),min(4,max(1,Int(height/folderCellHeight))))
+        let available = max(1,Int(width/72))
+        return (min(8,rootGridColumns,available),min(4,max(1,Int(height/folderCellHeight))),min(9,available))
     }
     var rootGridColumns: Int { max(4,min(configuration.columns,Int(max(88,bounds.width-48)/72))) }
     var rootGridRows: Int { max(2,min(configuration.rows,Int(rootDensityHeight/84))) }
@@ -1501,7 +1502,7 @@ final class ShelfTile: NSView {
         let maxFolderWidth = max(120,bounds.width-80)
         let maxGridWidth = max(72,maxFolderWidth-32)
         layoutRetainedRoot()
-        let folderColumns = folderMorph?.sourceTile.content?.folderColumns(count:folderItemCount,limit:limits.columns)
+        let folderColumns = folderMorph?.sourceTile.content?.folderColumns(count:folderItemCount,limits:limits)
             ?? min(limits.columns,max(3,folderItemCount))
         let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*homeCellWidth)+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)

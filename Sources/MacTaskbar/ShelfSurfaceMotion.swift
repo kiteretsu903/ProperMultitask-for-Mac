@@ -140,6 +140,7 @@ import SwiftUI
         let to: CGRect
         let icon: CALayer
         let revealed: Bool
+        let miniature: CGRect?
     }
 
     // A single sampled grid drives both the icon layers and the page of
@@ -172,7 +173,6 @@ import SwiftUI
     let overlay = ShelfDragOverlay()
     let sourceBadgeLayer = CALayer()
     var closingBadge: String?
-    private var entranceCell: Int?
     init(tile:ShelfTile,anchor:NSRect? = nil,canvas:ShelfCanvas) {
         sourceTile = tile
         self.anchor = anchor ?? canvas.convert(tile.visibleArtworkFrame,from:tile)
@@ -233,8 +233,7 @@ import SwiftUI
         let corner = item.size.previewCapacity-1
         let cluster = matched && item.size != .small && artwork.count > direct
         let groupFrame = cluster ? sourceTile.previewFrame(corner).offsetBy(dx:offset.x,dy:offset.y) : anchor
-        let cell = pageSlot(direct)
-        entranceCell = cluster && width == item.size.previewColumns && direct == corner && indices.indices.contains(cell) ? cell : nil
+        var carried = Set<String>()
         previewGrid.frame = groupFrame
         if matched {
             // Extend the preview lattice beyond the card. Every first-page
@@ -250,13 +249,17 @@ import SwiftUI
                 let shared = column < width && slot < direct
                 let target = canvas.items[index]
                 let to = destination(index)
-                let image = target.artwork.first ?? (shared ? artwork[slot].image : nil)
+                let mini = cluster && row >= item.size.previewRows-1 && row <= item.size.previewRows &&
+                    column >= width-1 && column <= width ? artwork.dropFirst(direct).first { $0.id == target.id } : nil
+                if mini != nil { carried.insert(target.id) }
+                let image = target.artwork.first ?? (shared ? artwork[slot].image : mini?.image)
                 let icon = imageLayer(image,in:overlay.layer!,frame:to)
                 icon.isHidden = target.id == canvas.dragLiftID
-                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,revealed:!shared))
+                flights.append(Flight(id:target.id,index:index,to:to,icon:icon,revealed:!shared && mini == nil,
+                                      miniature:mini?.frame.offsetBy(dx:offset.x,dy:offset.y)))
             }
         }
-        for preview in artwork.dropFirst(matched ? direct : 0) {
+        for preview in artwork.dropFirst(matched ? direct : 0) where !carried.contains(preview.id) {
             let from = canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
             var image = preview.image
             if preview.entrance {
@@ -350,17 +353,38 @@ import SwiftUI
             let samples = motion.poses.map(sample)
             let transforms = samples.map { NSValue(caTransform3D:CATransform3DMakeScale($0.side/first.to.width,$0.side/first.to.height,1)) }
             var visibility = samples.map(\.reveal)
+            let entrance = flights.first { $0.miniature != nil }?.miniature
             for (slot,flight) in flights.enumerated() {
                 let column = slot%grid.columns, row = slot/grid.columns
                 let offset = CGPoint(x:flight.to.midX-origin.x-CGFloat(column)*cell.width,
                                      y:flight.to.midY-origin.y-CGFloat(row)*cell.height)
                 // Carry the same per-cell pixel rounding as the resting page.
+                let source = CGPoint(x:firstIcon.midX+CGFloat(column)*pitch.width,y:firstIcon.midY+CGFloat(row)*pitch.height)
                 let points = zip(samples,motion.poses).map { sample,pose in
-                    let p = sample.point(column,row)
+                    var p = sample.point(column,row)
+                    if let mini = flight.miniature, let entrance {
+                        let remaining = 1-pose.position
+                        let side = mini.width+(flight.to.width-mini.width)*pose.size
+                        // The glass can compress the grid while the miniature pair
+                        // is still separating. Preserve a gap between visible bodies.
+                        let minimum = side*ShelfIconGeometry.bodyFraction*1.08
+                        func displacement(_ start:CGFloat,_ base:CGFloat,_ origin:CGFloat,_ pitch:CGFloat,_ step:CGFloat) -> CGFloat {
+                            let shift = (start-origin)*remaining
+                            guard start > base else { return shift }
+                            let separation = step+(start-base-pitch)*remaining
+                            return shift+max(0,minimum-separation)
+                        }
+                        p.x += displacement(mini.midX,entrance.midX,source.x,pitch.width,sample.step.width)
+                        p.y += displacement(mini.midY,entrance.midY,source.y,pitch.height,sample.step.height)
+                    }
                     return CGPoint(x:p.x+offset.x*pose.position,y:p.y+offset.y*pose.position)
                 }
                 motion.animate(flight.icon,"position",values:points.map { NSValue(point:$0) })
-                motion.animate(flight.icon,"transform",values:transforms)
+                if let mini = flight.miniature {
+                    motion.scale(flight.icon) { (mini.width+(flight.to.width-mini.width)*$0.size)/flight.to.width }
+                } else {
+                    motion.animate(flight.icon,"transform",values:transforms)
+                }
                 let opacity = canvas.items[flight.index].artworkOpacity
                 if flight.revealed {
                     var alpha = zip(samples,points).map { $0.visibility(at:$1) }
@@ -374,12 +398,6 @@ import SwiftUI
                         }
                     }
                     for i in visibility.indices { visibility[i] = min(visibility[i],alpha[i]) }
-                    if slot == entranceCell {
-                        motion.animate(previewGrid,"position",values:points.map { NSValue(point:$0) })
-                        // Retire the miniature group at the same moving center.
-                        alpha = alpha.map { Self.fade($0,from:0,to:0.70) }
-                        motion.animate(previewGrid,"opacity",values:alpha.map { 1-$0 })
-                    }
                     motion.animate(flight.icon,"opacity",values:alpha.map { $0*opacity })
                 } else if opacity != 1 {
                     motion.animate(flight.icon,"opacity") { 1+(opacity-1)*$0.image }
@@ -401,12 +419,10 @@ import SwiftUI
             let source = previewGrid.frame
             let target = hasSharedIcons ? CGRect(x:frame.maxX-cell.width,y:frame.maxY-cell.height,width:cell.width,height:cell.height) : frame
             let fit = min(target.width/source.width,target.height/source.height,iconSide/previewSide)
-            if entranceCell == nil {
-                motion.animate(previewGrid,"position") {
-                    NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,y:source.midY+(target.midY-source.midY)*$0.position))
-                }
-                motion.animate(previewGrid,"opacity") { hasSharedIcons ? 1-$0.image : 1-pageOpacity($0) }
+            motion.animate(previewGrid,"position") {
+                NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,y:source.midY+(target.midY-source.midY)*$0.position))
             }
+            motion.animate(previewGrid,"opacity") { hasSharedIcons ? 1-Self.fade($0.size,from:0,to:0.32) : 1-pageOpacity($0) }
             motion.scale(previewGrid) { 1+(fit-1)*$0.size }
         }
         if sourceBadgeLayer.superlayer != nil {

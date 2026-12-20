@@ -47,8 +47,8 @@ import TaskbarCore
     func previewFrame(_ index: Int) -> NSRect {
         let art = artworkFrame
         let small = content?.size == .small
-        let columns = small ? max(2,content?.previewRowWidth ?? Self.previewColumns(size:.small,count:content?.previewIDs.count ?? 0))
-                            : content?.size.previewColumns ?? 2
+        let stride = content?.previewRowWidth ?? Self.previewColumns(size:content?.size ?? .four,count:content?.previewIDs.count ?? 0)
+        let columns = max(2,stride)
         let rows = small ? columns : (content?.size.previewRows ?? 2)
         let side: CGFloat
         let inset: CGFloat
@@ -66,7 +66,8 @@ import TaskbarCore
         let dy = (art.height-2*inset-side)/CGFloat(rows-1)
         // On narrow screens the expanded grid may have fewer columns than
         // the card. The overflow entrance stays in the card's last corner.
-        let stride = index == (content?.size.previewCapacity ?? 0)-1 ? columns : content?.previewRowWidth ?? columns
+        let corner = index == (content?.size.previewCapacity ?? 0)-1
+        let index = corner ? stride*rows-1 : index
         return NSRect(x:art.minX+inset+CGFloat(index%stride)*dx,
                       y:art.minY+inset+CGFloat(index/stride)*dy,width:side,height:side)
     }

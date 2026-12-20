@@ -23,7 +23,8 @@ struct ShelfTileContent: Equatable {
     }
     var directPreviewCount: Int { size == .small ? 0 : previewIDs.count-miniatureCount }
 
-    func folderColumns(count:Int,limit:Int) -> Int {
+    func folderColumns(count:Int,limits:(columns:Int,rows:Int,wideColumns:Int)) -> Int {
+        let limit = size == .twentySeven ? limits.wideColumns : limits.columns
         // A complete preview already fits. Larger folders use the full available width.
         let capacity = size.previewCapacity - (category || size == .small ? 0 : 1)
         if count <= capacity {
@@ -33,22 +34,30 @@ struct ShelfTileContent: Equatable {
         return min(limit,max(3,count))
     }
 
-    mutating func projectPreview(members:[String],limits:(columns:Int,rows:Int)) {
-        let columns = folderColumns(count:members.count,limit:limits.columns)
+    mutating func projectPreview(members:[String],limits:(columns:Int,rows:Int,wideColumns:Int)) {
+        let columns = folderColumns(count:members.count,limits:limits)
         let width = min(columns,size.previewColumns)
         let rows = min(limits.rows,size.previewRows)
-        previewRowWidth = size == .small || width < size.previewColumns ? width : nil
+        previewRowWidth = size == .small || (width < size.previewColumns && members.count > width) ? width : nil
         let cells = width*rows
         let entrance = size != .small && (!category || members.count > cells)
-        let reserved = entrance && cells == size.previewCapacity ? 1 : 0
+        let reserved = entrance && rows == size.previewRows ? 1 : 0
         // Sample the same rows and columns the expanded page will show.
         let indices = (0..<(cells-reserved)).map { ($0/width)*columns + $0%width }.prefix { $0 < members.count }
         previewIDs = indices.map { members[$0] }
         miniatureCount = 0
         if entrance {
-            let visible = Set(indices)
-            let extra = members.indices.lazy.filter { !visible.contains($0) }.prefix(4)
-            previewIDs.append(contentsOf:extra.map { members[$0] })
+            // The entrance is a miniature of the adjacent first-page cells.
+            var slots = (0..<4).map { slot -> Int? in
+                let row = rows-1 + slot/2, column = width-1 + slot%2
+                let index = row*columns+column
+                guard reserved == 1, row < limits.rows, column < columns, index < members.count else { return nil }
+                return index
+            }
+            let used = Set(indices).union(slots.compactMap { $0 })
+            var extras = members.indices.lazy.filter { !used.contains($0) }.makeIterator()
+            for slot in slots.indices where slots[slot] == nil { slots[slot] = extras.next() }
+            previewIDs.append(contentsOf:slots.compactMap { $0.map { members[$0] } })
             miniatureCount = previewIDs.count-indices.count
         }
     }
@@ -75,7 +84,7 @@ struct ShelfContentProjection {
     init(tree: ShelfArrangement, applications: [String:ShelfApplication], visibleCatalogue: [ShelfApplication],
          parents: [String:String], mode: ShelfBrowseMode, folder: String?, query: String,
          selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])], alphabet: Bool,
-         folderLimits:(columns:Int,rows:Int), badges: [String:String]) {
+         folderLimits:(columns:Int,rows:Int,wideColumns:Int), badges: [String:String]) {
         scope = folder; title = folder.flatMap { tree.folders[$0]?.name } ?? ""
         self.query = query; self.mode = mode; self.alphabet = alphabet; positions = tree.positions ?? [:]
         let list = mode == .list && query.isEmpty
