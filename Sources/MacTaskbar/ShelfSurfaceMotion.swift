@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import SwiftUI
 
@@ -145,8 +146,68 @@ import SwiftUI
     let sourceBadgeLayer = CALayer()
     var closingBadge: String?
     private var entranceTarget: CGRect?
-    func previewColumns(for count:Int) -> Int {
-        ShelfTileGeometry.previewColumns(size:sourceTile.content!.size,count:count)
+    private typealias SoftIcon = (id:String,image:CGImage?,rect:CGRect,alpha:Double)
+    private struct SoftSheet {
+        let layer: CALayer
+        let frame: CGRect
+        let scale: CGFloat
+        var artwork: [SoftIcon]
+
+        @MainActor mutating func refresh(_ images:[String:CGImage]) {
+            var changed = false
+            for i in artwork.indices {
+                guard let image = images[artwork[i].id], image !== artwork[i].image else { continue }
+                artwork[i].image = image
+                changed = true
+            }
+            if changed, let image = softImage(frame:frame,scale:scale,artwork:artwork) {
+                layer.contents = image
+            }
+        }
+    }
+    private var softPreview, softPage: SoftSheet?
+
+    func preferredColumns(for count:Int) -> Int {
+        let item = sourceTile.content!
+        // Preserve an already wide, complete preview without forcing a
+        // narrow thumbnail layout on a multi-row folder.
+        if item.size == .eighteen && count > item.size.previewColumns &&
+            count <= item.size.previewCapacity-(item.category ? 0 : 1) { return item.size.previewColumns }
+        return max(3,count)
+    }
+
+    // Bake artwork only. The live page can still be empty when the first
+    // transaction starts, and capturing the whole view would include glass.
+    private func softSheet(frame:CGRect,scale:CGFloat,artwork:[SoftIcon]) -> SoftSheet? {
+        guard let image = Self.softImage(frame:frame,scale:scale,artwork:artwork) else { return nil }
+        return SoftSheet(layer:imageLayer(image,in:overlay.layer!,frame:frame),frame:frame,scale:scale,artwork:artwork)
+    }
+
+    private static func softImage(frame:CGRect,scale:CGFloat,artwork:[SoftIcon]) -> CGImage? {
+        let w = Int(ceil(frame.width*scale)), h = Int(ceil(frame.height*scale))
+        func bitmap() -> CGContext? {
+            CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
+                      space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
+        guard let input = bitmap(), let output = bitmap() else { return nil }
+        input.scaleBy(x:CGFloat(w)/frame.width,y:CGFloat(h)/frame.height)
+        input.interpolationQuality = .low
+        input.setFillColor(NSColor.quaternaryLabelColor.cgColor)
+        for (_,image,rect,alpha) in artwork {
+            let r = CGRect(x:rect.minX-frame.minX,y:frame.maxY-rect.maxY,width:rect.width,height:rect.height)
+            input.setAlpha(alpha)
+            if let image, image !== ShelfTileContent.placeholder { input.draw(image,in:r) }
+            else { input.fill(r) }
+        }
+        // A five-sample tent at quarter resolution gives about 4.6 pt of
+        // softness. The thumbnail is sampled more densely as it grows.
+        var src = vImage_Buffer(data:input.data,height:UInt(h),width:UInt(w),rowBytes:w*4)
+        var dst = vImage_Buffer(data:output.data,height:UInt(h),width:UInt(w),rowBytes:w*4)
+        let status = withExtendedLifetime(input) {
+            vImageTentConvolve_ARGB8888(&src,&dst,nil,0,0,5,5,nil,vImage_Flags(kvImageEdgeExtend))
+        }
+        guard status == kvImageNoError, let image = output.makeImage() else { return nil }
+        return image
     }
 
     init(tile:ShelfTile,anchor:NSRect? = nil,canvas:ShelfCanvas) {
@@ -209,6 +270,7 @@ import SwiftUI
         let groupFrame = cluster ? sourceTile.previewFrame(direct).offsetBy(dx:offset.x,dy:offset.y) : anchor
         entranceTarget = cluster ? destination(indices[direct]) : nil
         previewGrid.frame = groupFrame
+        var sourceImages: [SoftIcon] = []
         for (slot,preview) in artwork.enumerated() {
             let from = canvas.backingAlignedRect(preview.frame.offsetBy(dx:offset.x,dy:offset.y),options:.alignAllEdgesNearest)
             if matched && slot < shared && !preview.entrance {
@@ -229,9 +291,20 @@ import SwiftUI
                 }
                 let frame = from.offsetBy(dx:-groupFrame.minX,dy:-groupFrame.minY)
                 icons[preview.id] = imageLayer(image,in:previewGrid,frame:frame)
+                if !matched { sourceImages.append((preview.id,image,from,1)) }
             }
         }
         if previewGrid.sublayers?.isEmpty == false { overlay.layer!.addSublayer(previewGrid) }
+        if !matched && !sourceImages.isEmpty {
+            let viewport = canvas.scroll.documentVisibleRect
+            let pageImages = canvas.pageLayout.indices(in:viewport).compactMap { index -> SoftIcon? in
+                guard layout.frame(at:index)?.intersects(viewport) == true else { return nil }
+                let app = canvas.items[index]
+                return (app.id,app.artwork.first,destination(index),app.artworkOpacity)
+            }
+            softPreview = softSheet(frame:anchor,scale:0.5,artwork:sourceImages)
+            softPage = softSheet(frame:canvas.convert(canvas.scroll.bounds,from:canvas.scroll),scale:0.25,artwork:pageImages)
+        }
         sourceTile.setFlyingPreviews(Set(icons.keys))
         hideTargets(in:canvas.content)
         if !canvas.editingApps, let text = closing ? closingBadge : item.notificationBadge,
@@ -298,8 +371,13 @@ import SwiftUI
         let center = CGPoint(x:frame.midX,y:frame.midY)
         let travel = CGSize(width:anchor.midX-center.x,height:anchor.midY-center.y)
         let hasSharedIcons = !flights.isEmpty
+        let soften = softPreview != nil && softPage != nil
+        func mix(_ pose:ShelfFolderMotion.Pose) -> Double { Self.fade(pose.position,from:0.43,to:0.67) }
+        func pageBlur(_ pose:ShelfFolderMotion.Pose) -> Double { 1-Self.fade(pose.position,from:0.61,to:0.86) }
+        func previewBlur(_ pose:ShelfFolderMotion.Pose) -> Double { Self.fade(pose.position,from:0.32,to:0.51) }
         func pageOpacity(_ pose:ShelfFolderMotion.Pose) -> Double {
-            hasSharedIcons ? Self.fade(pose.position,from:0.68,to:0.91) : Self.fade(pose.image,from:0.22,to:1)
+            if hasSharedIcons { return Self.fade(pose.position,from:0.68,to:0.91) }
+            return soften ? mix(pose)*ShelfContentSurface.sharpOpacity(for:pageBlur(pose)) : mix(pose)
         }
         if previewGrid.superlayer != nil {
             // A miniature should never grow past a full-size app while
@@ -311,13 +389,16 @@ import SwiftUI
             let source = previewGrid.frame
             let target = entranceTarget ?? frame
             let fit = min(target.width/source.width,target.height/source.height,iconSide/previewSide)
-            motion.animate(previewGrid,"position") {
-                NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,y:source.midY+(target.midY-source.midY)*$0.position))
+            for layer in [previewGrid,softPreview?.layer].compactMap({ $0 }) {
+                motion.animate(layer,"position") {
+                    NSValue(point:CGPoint(x:source.midX+(target.midX-source.midX)*$0.position,y:source.midY+(target.midY-source.midY)*$0.position))
+                }
+                motion.scale(layer) { 1+(fit-1)*$0.size }
             }
-            motion.scale(previewGrid) { 1+(fit-1)*$0.size }
             let replacesCluster = entranceTarget != nil
             motion.animate(previewGrid,"opacity") {
-                replacesCluster ? 1-pageOpacity($0) : 1-Self.fade($0.image,from:0,to:0.72)
+                if replacesCluster { return 1-pageOpacity($0) }
+                return (1-mix($0))*(soften ? ShelfContentSurface.sharpOpacity(for:previewBlur($0)) : 1)
             }
         }
         if sourceBadgeLayer.superlayer != nil {
@@ -331,6 +412,20 @@ import SwiftUI
             motion.scale(layer) { 1-0.13*$0.size }
         }
         let fit = min(anchor.width/frame.width,anchor.height/frame.height)
+        if let softPreview = softPreview?.layer, let softPage = softPage?.layer {
+            motion.animate(softPreview,"opacity") { ShelfContentSurface.blurOpacity(for:previewBlur($0))*ShelfContentSurface.sharpOpacity(for:mix($0)) }
+            motion.animate(softPage,"opacity") { ShelfContentSurface.blurOpacity(for:mix($0))*ShelfContentSurface.blurOpacity(for:pageBlur($0)) }
+            let origin = softPage.position
+            motion.animate(softPage,"position") { pose in
+                let s = fit+(1-fit)*pose.size
+                return NSValue(point:CGPoint(x:center.x+(origin.x-center.x)*s+travel.width*(1-pose.position),
+                                             y:center.y+(origin.y-center.y)*s+travel.height*(1-pose.position)))
+            }
+            motion.scale(softPage) { fit+(1-fit)*$0.size }
+        } else {
+            softPreview?.layer.removeFromSuperlayer()
+            softPage?.layer.removeFromSuperlayer()
+        }
         for view in canvas.folderForegroundViews where !view.isHidden {
             let layer = view.layer!
             if view === canvas.heading {
@@ -350,6 +445,8 @@ import SwiftUI
         // Offscreen anchors have a detached tile outside the retained page.
         if sourceTile.superview == nil { sourceTile.applyArtwork(source) }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        softPreview?.refresh(images)
+        softPage?.refresh(images)
         for (id,icon) in icons {
             guard let image = images[id] else { continue }
             icon.backgroundColor = nil
@@ -362,6 +459,8 @@ import SwiftUI
     func endMotion() {
         for shadow in shadows { shadow.removeFromSuperlayer() }
         shadows.removeAll()
+        softPreview?.layer.removeFromSuperlayer(); softPreview = nil
+        softPage?.layer.removeFromSuperlayer(); softPage = nil
         previewGrid.removeFromSuperlayer()
         previewGrid.removeAllAnimations()
         previewGrid.sublayers = nil

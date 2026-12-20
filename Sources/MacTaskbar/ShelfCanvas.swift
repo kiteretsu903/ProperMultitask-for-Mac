@@ -1495,9 +1495,9 @@ final class ShelfTile: NSView {
         let maxFolderWidth = max(120,bounds.width-80)
         let maxGridWidth = max(72,maxFolderWidth-32)
         layoutRetainedRoot()
-        // Preserve the preview pitch in slots even for a nine-column category
-        // on an eight-column Home. Shrink cells before introducing another wrap.
-        let folderColumns = folderMorph?.previewColumns(for:folderItemCount) ?? min(rootGridColumns,max(3,folderItemCount))
+        let maxColumns = min(8,rootGridColumns,max(1,Int(maxGridWidth/72)))
+        let preferred = folderMorph?.preferredColumns(for:folderItemCount) ?? max(3,folderItemCount)
+        let folderColumns = min(maxColumns,preferred)
         let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*homeCellWidth)+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
         let headingSpace = ShelfFolderHeading.reservedHeight

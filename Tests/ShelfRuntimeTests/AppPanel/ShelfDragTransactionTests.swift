@@ -120,6 +120,9 @@ final class ShelfDragTransactionTests: XCTestCase {
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:30,height:30),on:screen,style:.init())
         try await Task.sleep(nanoseconds:450_000_000)
         let canvas = try XCTUnwrap(portal.canvas)
+        // Keep page capacity independent of the screen hosting the panel.
+        canvas.setFrameSize(NSSize(width:1000,height:720))
+        canvas.layoutSubtreeIfNeeded()
         do { try await run(canvas,folderID,ids[count]) }
         catch { try await portal.stop(); throw error }
         try await portal.stop()
@@ -188,7 +191,7 @@ final class ShelfDragTransactionTests: XCTestCase {
     }
 
     @MainActor func testDropIntoFullFolderRevealsNewPage() async throws {
-        try await withFolder(12) { canvas,folderID,source in
+        try await withFolder(32) { canvas,folderID,source in
             let nonce = try XCTUnwrap(canvas.beginDrag?(source))
             let native = canvas.nativeDragSource(id:source,nonce:nonce)
             let index = try XCTUnwrap(canvas.items.firstIndex { $0.id == source })
@@ -219,7 +222,7 @@ final class ShelfDragTransactionTests: XCTestCase {
     }
 
     @MainActor func testFolderDropDuringEdgePagingSettlesOnMovedItem() async throws {
-        try await withFolder(24) { canvas,folderID,_ in
+        try await withFolder(64) { canvas,folderID,_ in
             canvas.activate?(folderID)
             try await waitForFolder(canvas)
             let source = try XCTUnwrap(canvas.items.first?.id)
