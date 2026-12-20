@@ -515,8 +515,9 @@ final class ShelfTile: NSView {
     var inFolderFlight: Bool { visual.motion.value.flyingPreviews != nil }
     func setFlyingPreviews(_ ids:Set<String>?) {
         guard visual.motion.value.flyingPreviews != ids else { return }
-        // Direct-launch icons and the resting plate leave with the root grid.
+        // The page-wide exterior shadow must also release the departing tile.
         visual.motion.update { $0.flyingPreviews = ids }
+        if content?.folder == true { visual.motion.activityChanged?() }
         visual.feedback(tile:self,animated:false)
         alphaValue = canvas?.dragOpacity(for:content?.id ?? "") ?? 1
     }
@@ -1403,7 +1404,7 @@ final class ShelfTile: NSView {
         plainFolderPlate.cornerRadius = 28
         plainFolderPlate.borderWidth = 0.75
         folderPlateHost.layer!.addSublayer(plainFolderPlate)
-        [material,folderPlateHost,rootBackdrop,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -2203,9 +2204,11 @@ final class ShelfTile: NSView {
         if !reduced { folderMorph?.prepare(in:self,closing:closing) }
         let motion = ShelfFolderMotion(closing:closing,reduced:reduced,previous:previous)
         folderMotion = motion
-        if let anchor = folderMorph?.anchor, !reduced {
+        if let folderMorph, !reduced {
+            let anchor = folderMorph.anchor
             let pad = expandedGlass?.pad ?? 0
             motion.animatePlate(folderPlate,from:anchor.insetBy(dx:-pad,dy:-pad),to:folderPlate.frame)
+            if let expandedGlass { folderMorph.animateShadows(of:expandedGlass,to:folderFrame,motion:motion) }
         } else {
             expandedGlass?.keepThumbnailDuringFade()
             motion.animate(folderPlate,"opacity") { $0.position }
@@ -2541,17 +2544,11 @@ final class ShelfTile: NSView {
             expandedGlass?.restore()
             expandedGlass = glass
         }
-        // Only a material change needs to move the plate across the grid.
-        if folderPresented {
-            let behindGrid = subviews.first { $0 === folderPlateHost || $0 === rootBackdrop } === folderPlateHost
-            if behindGrid != (glass != nil) {
-                addSubview(folderPlateHost,positioned:glass == nil ? .above : .below,relativeTo:rootBackdrop)
-            }
-        }
         plainFolderPlate.isHidden = glass != nil
         plainFolderPlate.frame = folderFrame
         if let tile, let glass {
             glass.configure(contour:tile.folderContour,size:tile.visibleArtworkFrame.size,
+                            largeShadow:retainedRoot?.content.usesLargeGlassShadow(for:tile) ?? (tile.content?.size != .small),
                             dark:effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua,
                             opaque:NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                             scale:window?.backingScaleFactor ?? 2,appearance:effectiveAppearance)

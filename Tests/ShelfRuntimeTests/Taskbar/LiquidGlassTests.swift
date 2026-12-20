@@ -34,11 +34,34 @@ import TaskbarCore
         try open()
         XCTAssertTrue(canvas.folderPlate === plate)
         XCTAssertFalse(plate.superlayer === slot)
+        let host = try XCTUnwrap(plate.superlayer)
+        func restingOutline() -> CGPath? {
+            ShelfOpticalGeometry.plate(state:tile.visual.state,motion:tile.visual.motion,origin:.zero,viewport:nil,time:0)
+        }
         func checkStacking() throws {
             let glassIndex = try XCTUnwrap(canvas.subviews.firstIndex { $0.layer === plate.superlayer })
             let gridIndex = try XCTUnwrap(canvas.subviews.firstIndex(of:canvas.rootBackdrop))
-            XCTAssertLessThan(glassIndex,gridIndex)
+            XCTAssertGreaterThan(glassIndex,gridIndex)
             XCTAssertEqual(slot.sublayers?.contains { $0.contents != nil } == true,ShelfInteractionMotion.reduced)
+            guard !ShelfInteractionMotion.reduced else { return }
+            XCTAssertNil(restingOutline())
+            let overlay = try XCTUnwrap(canvas.folderMorph?.overlay)
+            XCTAssertLessThan(glassIndex,try XCTUnwrap(canvas.subviews.firstIndex(of:overlay)))
+            let shadows = (host.sublayers ?? []).prefix { $0 !== plate }.filter { $0.contents != nil }
+            let slice = try XCTUnwrap(tile.visual.state.folderGlass.slice)
+            XCTAssertEqual(shadows.count,[slice.shadow,ShelfIconGeometry.shadowImage].compactMap { $0 }.count)
+            for shadow in shadows {
+                func samples(_ layer:CALayer,_ key:String) throws -> [NSValue] {
+                    let track = try XCTUnwrap(layer.animation(forKey:"shelf-folder-"+key) as? CAKeyframeAnimation)
+                    return try XCTUnwrap(track.values as? [NSValue])
+                }
+                XCTAssertEqual(try samples(shadow,"position"),try samples(plate,"position"))
+                let outset = shadow.bounds.width - plate.bounds.width
+                for (a,b) in zip(try samples(shadow,"bounds"),try samples(plate,"bounds")) {
+                    XCTAssertEqual(a.rectValue.width-b.rectValue.width,outset,accuracy:0.01)
+                    XCTAssertEqual(a.rectValue.height-b.rectValue.height,outset,accuracy:0.01)
+                }
+            }
         }
         try checkStacking()
         let morph = try XCTUnwrap(canvas.folderMorph)
@@ -88,6 +111,8 @@ import TaskbarCore
         }
         canvas.finishClosingFolder()
         XCTAssertTrue(plate.superlayer === slot)
+        XCTAssertNotNil(restingOutline())
+        XCTAssertFalse(host.sublayers?.contains { $0.contents != nil } == true)
         XCTAssertFalse(tile.inFolderFlight)
         XCTAssertFalse(canvas.rootBackdrop.isHidden)
         try open()
@@ -114,7 +139,12 @@ import TaskbarCore
             canvas.setOffset(Double(canvas.pages-1))
             canvas.animateFolderClose(badgeText:nil,completion:root)
             if !ShelfInteractionMotion.reduced {
-                XCTAssertEqual(tile.visual.motion.value.flyingPreviews?.count,1,"Unpaired miniatures must return with the root grid")
+                XCTAssertEqual(canvas.folderMorph?.flightIndices.count,1)
+                if mode == .liquidGlass {
+                    let previews = try XCTUnwrap(plate.superlayer?.sublayers?.last)
+                    XCTAssertEqual(previews.sublayers?.count,folder.previewIDs.count-1)
+                    XCTAssertNotNil(previews.animation(forKey:"shelf-folder-opacity"))
+                }
             }
             canvas.finishClosingFolder()
             XCTAssertNil(canvas.folderMorph)

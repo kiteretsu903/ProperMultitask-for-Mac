@@ -196,7 +196,7 @@ struct ShelfBadgePaths {
 @MainActor enum ShelfOpticalGeometry {
     static func plate(state:ShelfTileFaceState, motion:ShelfTileMotionState,
                       origin:CGPoint, viewport:CGRect?, time:Double) -> CGPath? {
-        guard !motion.concealed(at:time), let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
+        guard motion.value.flyingPreviews == nil, !motion.concealed(at:time), let face = state.face, face.glass, face.plateVisible, let source = state.opticalOutline else { return nil }
         let art = face.geometry.visibleArtworkFrame, pose = motion.pose(at:time), offset = motion.offset(at:time)
         var transform = CGAffineTransform(translationX:art.midX+pose.x+offset.width,y:art.midY+pose.y+offset.height)
             .rotated(by:pose.rotation).translatedBy(x:-art.midX,y:-art.midY)
@@ -304,7 +304,9 @@ struct ShelfBadgePaths {
                 ShelfEditingArtwork(pose:motion.pose(at:time),
                     anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
                     content:ZStack(alignment:.topLeading) {
-                        if !motion.concealed(at:time) { ShelfTileShadowContent(face:face) }
+                        if !motion.concealed(at:time), !face.glass || motion.value.flyingPreviews == nil {
+                            ShelfTileShadowContent(face:face)
+                        }
                         ShelfTileArtworkContent(face:face,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews)
                         if let badge = face.item.notificationBadge, !badge.isEmpty,
                            !motion.value.editing, !motion.concealed(at:time),
@@ -337,19 +339,20 @@ private struct ShelfScenePath: Shape {
     func path(in rect:CGRect) -> Path { outline }
 }
 /// The tile owns the plate. Its SwiftUI slot stays in the retained grid while
-/// the same layer travels behind the retreating page and back.
+/// the same layer travels above the retreating page and back.
 @MainActor final class ShelfFolderGlass {
     let layer = CALayer()
     private weak var slot: CALayer?
     private var thumbnail = CGRect.zero
     private var expanded = false
     private var fadingThumbnail: CALayer?
-    private(set) var pad: CGFloat = 0
+    private(set) var slice: ShelfFolderGlassSlice?
+    var pad: CGFloat { slice?.platePad ?? 0 }
 
-    func configure(contour:ConcentricCapsule, size:CGSize, dark:Bool, opaque:Bool, scale:CGFloat, appearance:NSAppearance) {
-        guard let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:size,dark:dark,opaque:opaque,
+    func configure(contour:ConcentricCapsule, size:CGSize, largeShadow:Bool, dark:Bool, opaque:Bool, scale:CGFloat, appearance:NSAppearance) {
+        guard let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:size,largeShadow:largeShadow,dark:dark,opaque:opaque,
                                                           scale:scale,appearance:appearance) else { return }
-        pad = slice.platePad
+        self.slice = slice
         layer.contents = slice.plate
         layer.contentsScale = scale
         layer.contentsCenter = slice.plateCenter
@@ -401,6 +404,7 @@ private struct ShelfScenePath: Shape {
 
 private struct ShelfFolderPlateSlot: NSViewRepresentable {
     let glass: ShelfFolderGlass
+    let largeShadow: Bool
     let art: CGRect
     let contour: ConcentricCapsule
     @Environment(\.displayScale) private var scale
@@ -414,13 +418,14 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
     }
     func updateNSView(_ view:ShelfDragOverlay,context:Context) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        glass.configure(contour:contour,size:art.size,dark:scheme == .dark,opaque:opaque,scale:scale,appearance:view.effectiveAppearance)
+        glass.configure(contour:contour,size:art.size,largeShadow:largeShadow,dark:scheme == .dark,opaque:opaque,scale:scale,appearance:view.effectiveAppearance)
         glass.mount(in:view.layer!,frame:art)
         CATransaction.commit()
     }
 }
 
 @MainActor private struct ShelfSceneMotionTile: View {
+    let largeShadow: Bool
     @ObservedObject var state: ShelfTileFaceState
     @ObservedObject var motion: ShelfTileMotionState
     let time: Double
@@ -429,7 +434,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             let geometry = face.geometry, art = geometry.visibleArtworkFrame
             ShelfEditingArtwork(pose:motion.pose(at:time),
                 anchor:UnitPoint(x:art.midX/face.size.width,y:art.midY/face.size.height),
-                content:ShelfFolderPlateSlot(glass:state.folderGlass,art:art,contour:geometry.folderContour)
+                content:ShelfFolderPlateSlot(glass:state.folderGlass,largeShadow:largeShadow,art:art,contour:geometry.folderContour)
                     .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
                     .scaleEffect(motion.folderScale(at:time)))
                 .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
@@ -525,9 +530,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             let built = shapes
             let dark = scheme == .dark
             let large = state.largeContainer
-            let opacity = large ? (dark ? 0.232 : 0.142) : (dark ? 0.055 : 0.048)
-            let radius: CGFloat = large ? 14.5 : 7.5
-            let y: CGFloat = large ? 7.0 : 4.5
+            let opacity = ShelfGlassMotionSurface<ShelfScenePath>.folderShadowOpacity(dark:dark,large:large)
+            let radius = ShelfGlassMotionSurface<ShelfScenePath>.folderShadowRadius(large:large)
+            let y = ShelfGlassMotionSurface<ShelfScenePath>.folderShadowY(large:large)
             ZStack(alignment:.topLeading) {
                 if let union = built.union {
                     ShelfExteriorShadow(shape:ShelfScenePath(outline:union.outline),opacity:opacity,radius:radius,y:y)
@@ -553,7 +558,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             ZStack(alignment:.topLeading) {
                 ShelfPageMotionShadow(state:state,time:time)
                 ForEach(state.entries) { entry in
-                    ShelfSceneMotionTile(state:entry.tile.visual.state,motion:entry.tile.visual.motion,
+                    ShelfSceneMotionTile(largeShadow:state.largeContainer,state:entry.tile.visual.state,motion:entry.tile.visual.motion,
                                          time:entry.tile.visual.motion.animating ? time : 0)
                         .frame(width:entry.frame.width,height:entry.frame.height)
                         .position(x:entry.frame.midX,y:entry.frame.midY)

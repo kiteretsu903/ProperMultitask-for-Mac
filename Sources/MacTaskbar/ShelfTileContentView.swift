@@ -168,7 +168,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
         .scaleEffect(folderScale ?? face.folderScale)
         .accessibilityHidden(true)
     }
-    @ViewBuilder private func previewImage(_ preview:ShelfPreview) -> some View {
+    @ViewBuilder func previewImage(_ preview:ShelfPreview) -> some View {
         if preview.entrance {
             Image(systemName:"square.grid.2x2.fill").resizable().scaledToFit().foregroundStyle(Color.primary.opacity(0.7))
         } else if let image = preview.image, image !== ShelfTileContent.placeholder {

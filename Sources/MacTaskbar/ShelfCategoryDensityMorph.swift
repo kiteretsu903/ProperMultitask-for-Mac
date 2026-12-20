@@ -348,7 +348,7 @@ struct ShelfCategoryDensitySnapshot {
                                  fill: CGColor, stroke: CGColor, shadowSize: ShelfFolderSize, animatedMorph: Bool) {
             if glass && !opaque {
                 let minSize = CGSize(width:min(oldRect.width,newRect.width),height:min(oldRect.height,newRect.height))
-                if let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:minSize,dark:dark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
+                if let slice = ShelfFolderGlassSliceCache.slice(contour:contour,minSize:minSize,largeShadow:true,dark:dark,opaque:opaque,scale:scale,appearance:canvas.effectiveAppearance) {
                     if let shadow = slice.shadow {
                         let shadowLayer = CALayer()
                         shadowLayer.contents = shadow

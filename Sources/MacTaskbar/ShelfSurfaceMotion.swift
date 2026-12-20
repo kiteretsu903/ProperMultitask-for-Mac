@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Sample once for all tracks. The independent center/width responses are
 /// fits to 60 Hz App Library footage, not system constants.
@@ -113,8 +114,8 @@ import AppKit
     }
 }
 
-/// Only the entrance previews leave the retreating grid. Their images dissolve
-/// in place as the slots fan out, while the real page owns labels and badges.
+/// Entrance previews fan out above the retreating grid. Their images dissolve
+/// in place, while the real page owns labels and badges.
 @MainActor final class ShelfFolderMorph {
     private struct Flight {
         let targetID, previewID: String
@@ -126,6 +127,9 @@ import AppKit
     }
     let sourceTile: ShelfTile
     private var flights: [Flight] = []
+    private var shadows: [CALayer] = []
+    private let retreating = CALayer()
+    private var retreatingIcons: [String:CALayer] = [:]
     var flightIndices: [Int] { flights.map(\.index) }
     private var targets: [ShelfTile] = []
     let anchor: NSRect
@@ -146,9 +150,9 @@ import AppKit
         return t*t*(3-2*t)
     }
 
-    private func imageLayer(_ image:CGImage?,in parent:CALayer) -> CALayer {
+    private func imageLayer(_ image:CGImage?,in parent:CALayer,frame:CGRect? = nil) -> CALayer {
         let layer = CALayer()
-        layer.frame = parent.bounds
+        layer.frame = frame ?? parent.bounds
         layer.contentsGravity = .resizeAspect
         layer.contentsFormat = .RGBA8Uint
         if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
@@ -168,7 +172,8 @@ import AppKit
         let item = sourceTile.content!
         let face = ShelfTileFace(item:item,size:sourceTile.bounds.size)
         let art = sourceTile.visibleArtworkFrame
-        let previews = face.previews.filter {
+        let artwork = face.previews
+        let previews = artwork.filter {
             !$0.entrance && ($0.target == item.id || item.previewIDs.count <= item.directPreviewCount)
         }
         let offset = CGPoint(x:anchor.minX-art.minX,y:anchor.minY-art.minY)
@@ -202,10 +207,28 @@ import AppKit
             flying.insert(preview.id)
             flights.append(Flight(targetID:target.id,previewID:preview.id,index:index,opacity:target.artworkOpacity,from:from,to:to,carrier:carrier,icon:icon,preview:old))
         }
-        sourceTile.setFlyingPreviews(flying)
-        hideTargets(in:canvas.content)
         let scale = canvas.window?.backingScaleFactor ?? 2
         let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        // Unpaired previews retreat with Home, but must stay above their own
+        // glass until handoff. Otherwise its tint pops on and off over them.
+        if canvas.rendersLiquidGlass, let host = canvas.folderPlate.superlayer {
+            retreating.frame = CGRect(origin:offset,size:face.size)
+            for preview in artwork where !flying.contains(preview.id) {
+                var image = preview.image
+                if preview.entrance {
+                    let renderer = ImageRenderer(content:ShelfTileArtworkContent(face:face).previewImage(preview)
+                        .frame(width:preview.frame.width,height:preview.frame.height)
+                        .environment(\.colorScheme,dark ? .dark : .light))
+                    renderer.scale = scale
+                    image = renderer.cgImage
+                }
+                retreatingIcons[preview.id] = imageLayer(image,in:retreating,frame:preview.frame)
+                flying.insert(preview.id)
+            }
+            if !retreatingIcons.isEmpty { host.insertSublayer(retreating,above:canvas.folderPlate) }
+        }
+        sourceTile.setFlyingPreviews(flying)
+        hideTargets(in:canvas.content)
         if !canvas.editingApps, let text = closing ? closingBadge : item.notificationBadge,
            !text.isEmpty, let image = NotificationBadgeStyle.renderShelfBadgeImage(text:text,dark:dark,scale:scale) {
             let rect = NotificationBadgeStyle.shelfGridBadgeFrame(for:text,tileSize:sourceTile.bounds.size,artworkFrame:art)
@@ -225,6 +248,33 @@ import AppKit
         }
     }
 
+    // Carry both resting shadows with the rim, preserving their fixed outsets.
+    // The settled panel has no drop shadow. Size also tracks mid-flight reversals.
+    func animateShadows(of glass:ShelfFolderGlass,to frame:CGRect,motion:ShelfFolderMotion) {
+        guard let slice = glass.slice, let host = glass.layer.superlayer else { return }
+        func attach(_ shadow:CALayer, pad:CGFloat, opacity:Double) {
+            host.insertSublayer(shadow,below:glass.layer)
+            shadows.append(shadow)
+            motion.animatePlate(shadow,from:anchor.insetBy(dx:-pad,dy:-pad),to:shadow.frame)
+            motion.animate(shadow,"opacity") { opacity*(1-$0.size) }
+        }
+        if let image = slice.shadow {
+            let shadow = CALayer()
+            shadow.contents = image
+            shadow.contentsScale = glass.layer.contentsScale
+            shadow.contentsCenter = slice.shadowCenter
+            shadow.frame = frame.insetBy(dx:-slice.shadowPad,dy:-slice.shadowPad)
+            attach(shadow,pad:slice.shadowPad,opacity:1)
+        }
+        if ShelfIconGeometry.shadowImage != nil {
+            let shadow = CALayer()
+            let span = sourceTile.folderContour.span
+            ShelfIconGeometry.configureShadow(shadow,body:frame,cornerReference:span)
+            let opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:true,large:sourceTile.content?.size != .small)
+            attach(shadow,pad:span*ShelfIconGeometry.outsetFraction,opacity:Double(opacity))
+        }
+    }
+
     func animate(in canvas:ShelfCanvas,motion:ShelfFolderMotion) {
         for flight in flights {
             let a = flight.from, b = flight.to
@@ -240,14 +290,14 @@ import AppKit
                 motion.animate(flight.icon,"opacity") { 1+(opacity-1)*$0.image }
             }
         }
-        if sourceBadgeLayer.superlayer != nil {
-            let center = sourceBadgeLayer.position
-            motion.animate(sourceBadgeLayer,"position") { pose in
+        for layer in [retreating,sourceBadgeLayer] where layer.superlayer != nil {
+            let center = layer.position
+            motion.animate(layer,"position") { pose in
                 NSValue(point:CGPoint(x:center.x+(canvas.bounds.midX-center.x)*0.13*pose.size,
                                       y:center.y+(canvas.bounds.midY-center.y)*0.13*pose.size))
             }
-            motion.animate(sourceBadgeLayer,"opacity") { $0.background }
-            motion.scale(sourceBadgeLayer) { 1-0.13*$0.size }
+            motion.animate(layer,"opacity") { $0.background }
+            motion.scale(layer) { 1-0.13*$0.size }
         }
         for view in canvas.folderForegroundViews where !view.isHidden {
             motion.transform(view,canvas:canvas,origin:origin) { max(0.001,$0.position) }
@@ -261,7 +311,7 @@ import AppKit
     func refreshArtwork(_ images:[String:CGImage],source:[CGImage]) {
         // Offscreen anchors have a detached tile outside the retained page.
         if sourceTile.superview == nil { sourceTile.applyArtwork(source) }
-        guard !flights.isEmpty else { return }
+        guard !flights.isEmpty || !retreatingIcons.isEmpty else { return }
         func refresh(_ layer:CALayer,_ id:String) {
             guard let image = images[id] else { return }
             layer.backgroundColor = nil
@@ -269,6 +319,7 @@ import AppKit
             layer.contents = image
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        for (id,icon) in retreatingIcons { refresh(icon,id) }
         for flight in flights {
             refresh(flight.icon,flight.targetID)
             if let preview = flight.preview { refresh(preview,flight.previewID) }
@@ -277,6 +328,12 @@ import AppKit
     }
 
     func endMotion() {
+        for shadow in shadows { shadow.removeFromSuperlayer() }
+        shadows.removeAll()
+        retreating.removeFromSuperlayer()
+        retreating.removeAllAnimations()
+        retreating.sublayers = nil
+        retreatingIcons.removeAll()
         for tile in targets { tile.setFlyingPreviews(nil) }
         targets.removeAll()
         for flight in flights { flight.carrier.removeFromSuperlayer() }

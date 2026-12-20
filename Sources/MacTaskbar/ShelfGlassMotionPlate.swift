@@ -211,11 +211,9 @@ struct ShelfGlassMotionSurface<S: Shape>: View {
         )
     }
 
-    static var folderShadowRadius: CGFloat { folderShadowRadius(large: true) }
-    static var folderShadowY: CGFloat { folderShadowY(large: true) }
     static func folderShadowRadius(large: Bool) -> CGFloat { large ? 14.5 : 7.5 }
     static func folderShadowY(large: Bool) -> CGFloat { large ? 7.0 : 4.5 }
-    static func folderShadowOpacity(dark: Bool, large: Bool = true) -> Double {
+    static func folderShadowOpacity(dark: Bool, large: Bool) -> Double {
         large ? (dark ? 0.232 : 0.142) : (dark ? 0.055 : 0.048)
     }
 
@@ -256,11 +254,12 @@ struct ShelfFolderGlassSlice {
 }
 
 /// Renders one unstretched 9-slice plate and optional exterior shadow matching
-/// `ShelfGlassMotionSurface.folder` for category density transitions.
+/// `ShelfGlassMotionSurface.folder` for folder and category density transitions.
 @MainActor enum ShelfFolderGlassSliceCache {
     private struct Key: Hashable {
         let dark: Bool
         let opaque: Bool
+        let largeShadow: Bool
         let scaleTenths: Int
         let contour: ConcentricCapsule
         let capX: Int
@@ -270,7 +269,7 @@ struct ShelfFolderGlassSlice {
     }
     private static var entries: [Key: ShelfFolderGlassSlice] = [:]
 
-    static func slice(contour: ConcentricCapsule, minSize: CGSize, dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
+    static func slice(contour: ConcentricCapsule, minSize: CGSize, largeShadow: Bool, dark: Bool, opaque: Bool, scale: CGFloat, appearance: NSAppearance) -> ShelfFolderGlassSlice? {
         guard scale > 0, contour.span > 0, minSize.width > 0, minSize.height > 0 else { return nil }
         let safeScale = scale
         let safeW = minSize.width
@@ -287,6 +286,7 @@ struct ShelfFolderGlassSlice {
         let key = Key(
             dark: dark,
             opaque: opaque,
+            largeShadow: largeShadow,
             scaleTenths: Int((safeScale * 10).rounded()),
             contour: contour,
             capX: Int(capX),
@@ -312,9 +312,9 @@ struct ShelfFolderGlassSlice {
 
         var plateImage: CGImage?
         var shadowImage: CGImage?
-        let shadowOpacity = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowOpacity(dark: dark)
-        let shadowRadius = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowRadius
-        let shadowY = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowY
+        let shadowOpacity = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowOpacity(dark: dark, large: largeShadow)
+        let shadowRadius = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowRadius(large: largeShadow)
+        let shadowY = ShelfGlassMotionSurface<ShelfFolderSliceShape>.folderShadowY(large: largeShadow)
         let shadowPad = ShelfExteriorShadow<ShelfFolderSliceShape>.padding(opacity: shadowOpacity, radius: shadowRadius, y: shadowY)!
         let shadowCanvasW = sideW + 2 * shadowPad
         let shadowCanvasH = sideH + 2 * shadowPad
