@@ -32,68 +32,29 @@ import SwiftUI
 @MainActor final class ShelfTileVisual {
     let state = ShelfTileFaceState()
     let motion = ShelfTileMotionState()
-    private var retireWork: DispatchWorkItem?
     var face: ShelfTileFace? { state.face }
-    static let previewDuration: Double = 0.30
-    func configure(tile:ShelfTile, animatePreviewLayout:Bool = false) { update(tile:tile,animateLayout:animatePreviewLayout) }
+    func configure(tile:ShelfTile) { update(tile:tile) }
     func setReflow(_ offset:CGSize, animated:Bool) { motion.setOffset(offset,animated:animated) }
     func setOpacity(_ opacity:Double, animated:Bool = false) { motion.setOpacity(opacity,animated:animated) }
     func setEditing(_ editing:Bool, animated:Bool = true) { motion.setEditing(editing,animated:animated) }
     func feedback(tile:ShelfTile, animated:Bool = true) { update(tile:tile,animated:animated) }
-    private func update(tile:ShelfTile, animated:Bool = true, animateLayout:Bool = false) {
+    private func update(tile:ShelfTile, animated:Bool = true) {
         guard let item = tile.content else { return }
         motion.configureIdentity(item.id)
         let value = ShelfTileFace(item:item,size:tile.bounds.size,pressed:tile.pressed,pressedID:tile.pressedID,
                                   folderTarget:tile.folderTarget,concealedPreview:item.folder ? tile.canvas?.dragLiftID : nil,
                                   focus:tile.chosen && tile.canvas?.keyboardFocusVisible == true && !tile.inFolderFlight,
                                   glass:tile.canvas?.rendersLiquidGlass == true,reduced:ShelfInteractionMotion.reduced)
-        present(value,animateLayout:animateLayout,animated:animated)
+        present(value,animated:animated)
     }
-    func present(_ presentation:ShelfTileFace, animateLayout:Bool, animated:Bool = true) {
+    func present(_ presentation:ShelfTileFace, animated:Bool = true) {
         let changedIdentity = state.face?.item.id != presentation.item.id
-        var value = presentation
-        if let previous = state.face, previous.item.id == value.item.id {
-            let ids = Set(value.previews.map(\.id))
-            value.insertionOrigin = previous.insertionOrigin
-            value.retiredPreviews = previous.retiredPreviews.filter { !ids.contains($0.id) }
-            if animateLayout {
-                let source = previous.geometry.previewFrame(previous.item.size.previewCapacity-1)
-                let target = value.geometry.previewFrame(value.item.size.previewCapacity-1)
-                value.insertionOrigin = CGPoint(x:source.midX,y:source.midY)
-                value.retiredPreviews = previous.displayedPreviews.filter { !ids.contains($0.id) }.map { preview in
-                    var retired = preview; retired.retiring = true
-                    if !value.reduced {
-                        let scale: CGFloat = preview.retiring ? 1 : 0.55
-                        retired = ShelfPreview(id:preview.id,image:preview.image,
-                            frame:CGRect(x:target.midX-preview.frame.width*scale/2,y:target.midY-preview.frame.height*scale/2,
-                                         width:preview.frame.width*scale,height:preview.frame.height*scale),
-                            target:preview.target,entrance:preview.entrance,retiring:true)
-                    }
-                    return retired
-                }
-            }
-        }
-        motion.setFolderScale(Double(value.folderScale),animated:animated && !value.reduced && !changedIdentity)
-        guard state.face?.matches(value) != true else { return }
+        motion.setFolderScale(Double(presentation.folderScale),animated:animated && !presentation.reduced && !changedIdentity)
+        guard state.face?.matches(presentation) != true else { return }
         var transaction = Transaction()
-        if animateLayout { transaction.animation = .timingCurve(0.2,0.8,0.2,1,duration:value.reduced ? 0.10 : Self.previewDuration) }
         transaction.disablesAnimations = !animated
-        withTransaction(transaction) { state.face = value }
+        withTransaction(transaction) { state.face = presentation }
         state.faceChanged?()
-        if animateLayout || changedIdentity {
-            retireWork?.cancel(); retireWork = nil
-            if !value.retiredPreviews.isEmpty {
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, var face = self.state.face else { return }
-                    face.retiredPreviews = []
-                    var transaction = Transaction(); transaction.disablesAnimations = true
-                    withTransaction(transaction) { self.state.face = face }
-                    self.retireWork = nil
-                }
-                retireWork = work
-                DispatchQueue.main.asyncAfter(deadline:.now()+(value.reduced ? 0.10 : Self.previewDuration)+0.05,execute:work)
-            }
-        }
     }
     func artworkImage(scale:CGFloat, appearance:NSAppearance, dragSurrogate:Bool = true, includePlate:Bool = true) -> CGImage? {
         guard let face else { return nil }

@@ -769,16 +769,27 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if size == .eighteen && canvas?.categoryEighteenAvailable == false { return }
         guard size != browsePreferences.categorySize else { return }
         let previousSize = browsePreferences.categorySize
-        let beforeSnapshot = (occupied && browsePreferences.mode == .categories && intent.folder == nil && intent.query.isEmpty)
+        let isFourNineToggle = (previousSize == .four && size == .nine) || (previousSize == .nine && size == .four)
+        let activeFullCardMorph = canvas?.categoryDensityMorph?.isFullCardMorph == true
+        let usePerIconMorph = isFourNineToggle && !activeFullCardMorph
+        let beforeSnapshot = (!usePerIconMorph && occupied && browsePreferences.mode == .categories && intent.folder == nil && intent.query.isEmpty)
             ? canvas?.captureCategoryDensitySnapshot() : nil
-        let useSwiftUIDensityOnly = ((previousSize == .four && size == .nine) || (previousSize == .nine && size == .four))
-            && beforeSnapshot?.fromInterruptedMorph != true
         cancelNavigation()
-        canvas?.cancelCategoryDensityMotion()
-        browsePreferences.categorySize = size; librarySnapshot = nil; invalidateBrowseSceneCache()
+        if usePerIconMorph, let canvas,
+           abs(intent.offset-Double(intent.page)) > 0.001 || intent.target != intent.page {
+            let page = min(max(0,Int(intent.offset.rounded())),max(0,canvas.pages-1))
+            intent.navigate(to:page,pages:canvas.pages,visual:Double(page))
+            intent.settle(epoch:intent.navigationEpoch)
+            syncNavigation()
+        }
+        if !usePerIconMorph { canvas?.cancelCategoryDensityMotion(notify:false) }
+        browsePreferences.categorySize = size; librarySnapshot = nil
+        warmBrowseScenes.removeValue(forKey:.categories)
+        for key in warmBrowseScenes.keys { warmBrowseScenes[key]?.categorySize = size }
         saveBrowsePreferences()
-        project(animateCategoryDensity:useSwiftUIDensityOnly); reflow()
-        if !useSwiftUIDensityOnly, let beforeSnapshot, occupied {
+        project(animateCategoryDensity:usePerIconMorph)
+        if !usePerIconMorph { reflow() }
+        if !usePerIconMorph, let beforeSnapshot, occupied {
             canvas?.animateCategoryDensityTransition(from:beforeSnapshot)
         }
     }
@@ -1398,6 +1409,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
         c.browseModeChanged = { [weak self] in self?.switchBrowseMode($0) }
         c.categorySizeChanged = { [weak self] in self?.setCategorySize($0) }
+        c.categoryDensityMotionEnded = { [weak self] in self?.flushDeferredPresentation() }
         c.manageCategories = { [weak self] in self?.onManageCategories?(nil) }
         c.showAlphabet = { [weak self] in self?.toggleAlphabet() }
         c.verticalScrollChanged = { [weak self] in
@@ -2075,7 +2087,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if canvas.verticalList { canvas.restoreListScroll(restoreY) }
             // Both folder entry and return own their viewport preparation.
             if !canvas.folderPresented && !leavingFolder {
-                canvas.pageLayout.invalidate()
+                canvas.content.prepare()
                 canvas.content.layoutSubtreeIfNeeded()
             }
         } else if canvas.verticalList && abs(canvas.listScrollY-restoreY) > 0.5 {
@@ -2110,7 +2122,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     private func applyPreparedArtwork(_ keys: Set<ArtworkQueue.Key>) {
-        if presentationAnimating {
+        if presentationAnimating || canvas?.categoryDensityMotionActive == true {
+            if canvas?.categoryDensityMorph?.isPreviewMorph == true {
+                var ready: [String:CGImage] = [:]
+                for key in keys {
+                    if let app = apps[key.id], let image = artwork.image(artwork.key(app)),
+                       image !== ShelfTileContent.placeholder {
+                        ready[key.id] = image
+                    }
+                }
+                canvas?.categoryDensityMorph?.refreshArtwork(ready)
+            }
             deferredArtwork.formUnion(keys)
             return
         }
@@ -2147,7 +2169,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func flushDeferredPresentation() {
         guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, !projectingView,
-              !horizontalMotionActive, canvas?.closingFolder != true, !categoryBusy else { return }
+              !horizontalMotionActive, canvas?.closingFolder != true, canvas?.categoryDensityMotionActive != true,
+              !categoryBusy else { return }
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
@@ -2224,7 +2247,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let cached = warmBrowseScenes.removeValue(forKey:mode),
            cached.revision == browseSceneRevision,
            cached.canvasSize == canvas.bounds.size,
-           cached.scroll.appearance?.name == canvas.effectiveAppearance.name {
+           cached.scroll.appearance?.name == canvas.effectiveAppearance.name,
+           mode != .categories || cached.categorySize == browsePreferences.categorySize {
             let targetPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:cached.pages) }
                 ?? min(max(0,bookmark?.page ?? 0),max(0,cached.pages-1))
             let targetFocus = entryFrom != nil ? (bookmark?.page == targetPage ? bookmark?.focus : nil) : bookmark?.focus
@@ -2264,7 +2288,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.pageWarmScheduled = false
             guard self.intent.lifecycle == .running, self.intent.wantsVisible, self.intent.drag == nil,
                   !self.presentationAnimating, let canvas = self.canvas,
-                  !canvas.browseTransition.active, !canvas.closingFolder else { return }
+                  !canvas.browseTransition.active, !canvas.closingFolder,
+                  !canvas.categoryDensityMotionActive, !canvas.previewDensityAnimating else { return }
             let tracking = self.gestureToken != nil
             let budget = tracking ? 0.004 : 0.006
             let count = tracking ? min(3,self.warmBatchSize) : self.warmBatchSize
@@ -2287,7 +2312,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard self.intent.lifecycle == .running, self.intent.generation == generation,
                   self.browseSceneRevision == revision, self.intent.wantsVisible,
                   let canvas = self.canvas, !self.presentationAnimating,
-                  !canvas.browseTransition.active, self.isRootBrowseEdgeEligible(canvas) else { return }
+                  !canvas.browseTransition.active, !canvas.categoryDensityMotionActive,
+                  !canvas.previewDensityAnimating, self.isRootBrowseEdgeEligible(canvas) else { return }
             var neighbors: [ShelfBrowseMode] = []
             if self.intent.target <= 0, let previous = self.browsePreferences.mode.neighbor(step:-1) {
                 neighbors.append(previous)
@@ -2300,7 +2326,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             for mode in neighbors {
                 if let existing = self.warmBrowseScenes[mode],
                    existing.revision == self.browseSceneRevision,
-                   existing.canvasSize == canvas.bounds.size {
+                   existing.canvasSize == canvas.bounds.size,
+                   mode != .categories || existing.categorySize == self.browsePreferences.categorySize {
                     let expectedPage = ShelfBrowseMode.edgeEntryPage(entering:mode,from:self.browsePreferences.mode,pages:existing.pages)
                     if existing.page == expectedPage && (mode != .list || abs(existing.listScrollY-CGFloat(self.listScroll)) <= 0.5) {
                         if warmDefocus { existing.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
@@ -2329,7 +2356,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func retireBrowseScene(_ retired:ShelfBrowseScene?) {
         browsePreview = nil; retiringBrowseScene = nil
         if let retired, let canvas, retired.revision == browseSceneRevision,
-           retired.canvasSize == canvas.bounds.size, retired.scroll.superview == nil {
+           retired.canvasSize == canvas.bounds.size, retired.scroll.superview == nil,
+           retired.mode != .categories || retired.categorySize == browsePreferences.categorySize {
             warmBrowseScenes[retired.mode] = retired
         }
         if hasDeferredPresentation { flushDeferredPresentation() }
@@ -3231,7 +3259,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private var canProjectBadgeChanges: Bool {
         occupied && !presentationAnimating && canvas?.closingFolder != true &&
-            canvas?.contentMotionActive != true && !horizontalMotionActive && intent.drag == nil
+            canvas?.contentMotionActive != true && canvas?.categoryDensityMotionActive != true &&
+            !horizontalMotionActive && intent.drag == nil
     }
     func configureNotificationBadges(enabled: Bool, badges: [String:String]) {
         let changed = notificationBadgesEnabled != enabled || notificationBadges != badges

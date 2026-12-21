@@ -152,6 +152,7 @@ import SwiftUI
     private var labelPage: ShelfContentSurface?
     private var compactSide: CGFloat = 0
     private var compactPitch: CGFloat = 0
+    private var revealedGap = CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
     private var shadows: [CALayer] = []
     private let previewGrid = CALayer()
     private var icons: [String:CALayer] = [:]
@@ -203,11 +204,10 @@ import SwiftUI
         let offset = CGPoint(x:anchor.minX-art.minX,y:anchor.minY-art.minY)
         let direct = item.size == .small ? item.previewIDs.count : item.directPreviewCount
         let width = item.previewRowWidth ?? ShelfTileGeometry.previewColumns(size:item.size,count:item.previewIDs.count)
-        func pageSlot(_ slot:Int) -> Int { (slot/width)*layout.columns + slot%width }
-        let matched = direct > 0 && canvas.offset == 0 && (0..<direct).allSatisfy { slot in
-            let cell = pageSlot(slot)
-            return slot%width < layout.columns && indices.indices.contains(cell) && canvas.items[indices[cell]].id == item.previewIDs[slot]
-        }
+        let pageIDs = Set(indices.map { canvas.items[$0].id })
+        let matched = direct > 0 && canvas.offset == 0 && item.previewIDs.prefix(direct).allSatisfy { pageIDs.contains($0) }
+        let directByID = Dictionary(artwork.prefix(direct).map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+        let miniByID = Dictionary(artwork.dropFirst(direct).filter { !$0.entrance }.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
         func destination(_ index:Int) -> CGRect {
             let cell = layout.frame(at:index)!
             let art = ShelfTileGeometry(content:canvas.items[index],bounds:CGRect(origin:.zero,size:cell.size)).appArtworkFrame
@@ -222,6 +222,7 @@ import SwiftUI
         let groupFrame = cluster ? sourceTile.previewFrame(corner).offsetBy(dx:offset.x,dy:offset.y) : anchor
         var carried = Set<String>()
         previewGrid.frame = groupFrame
+        revealedGap = CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
         if matched {
             // Precompute one fixed origin for every icon, including cells
             // outside the crop. The moving rim controls visibility only.
@@ -241,27 +242,30 @@ import SwiftUI
                 let step = min(compactPitch,(span-last)/CGFloat(max(1,count-visible)))
                 return (0..<count).map { $0 < visible ? CGFloat($0)*pitch : last+CGFloat($0-visible+1)*step }
             }
-            let xs = axis(layout.columns,width,dx,anchor.maxX-firstIcon.midX)
+            let xs = axis(layout.columns,min(width,layout.columns),dx,anchor.maxX-firstIcon.midX)
             let ys = axis(layout.rows,rows,dy,anchor.maxY-firstIcon.midY)
             // The label page is a single layer. Match its outer cell centers.
             labelPitch = CGSize(width:xs.count > 1 ? xs.last!/CGFloat(xs.count-1) : dx,
                                 height:ys.count > 1 ? ys.last!/CGFloat(ys.count-1) : dy)
             for (cell,index) in indices.enumerated() {
                 let row = cell/layout.columns, column = cell%layout.columns
-                let slot = row*width+column
-                let shared = column < width && slot < direct
                 let target = canvas.items[index]
                 let to = destination(index)
-                let mini = cluster && row >= item.size.previewRows-1 && row <= item.size.previewRows &&
-                    column >= width-1 && column <= width ? artwork.dropFirst(direct).first { $0.id == target.id } : nil
-                if mini != nil { carried.insert(target.id) }
-                let image = target.artwork.first ?? (shared ? artwork[slot].image : mini?.image)
+                let directPreview = directByID[target.id]
+                let miniPreview = directPreview == nil && cluster ? miniByID[target.id] : nil
+                if miniPreview != nil { carried.insert(target.id) }
+                let revealed = directPreview == nil && miniPreview == nil
+                if revealed {
+                    if column > 0 { revealedGap.width = min(revealedGap.width,xs[column]-xs[column-1]) }
+                    if row > 0 { revealedGap.height = min(revealedGap.height,ys[row]-ys[row-1]) }
+                }
+                let image = target.artwork.first ?? directPreview?.image ?? miniPreview?.image
                 let icon = imageLayer(image,in:overlay.layer!,frame:to)
                 icon.isHidden = target.id == canvas.dragLiftID
-                let from = mini.map { CGPoint(x:$0.frame.midX+offset.x,y:$0.frame.midY+offset.y) }
+                let from = (directPreview ?? miniPreview).map { CGPoint(x:$0.frame.midX+offset.x,y:$0.frame.midY+offset.y) }
                     ?? CGPoint(x:firstIcon.midX+xs[column],y:firstIcon.midY+ys[row])
                 flights.append(Flight(id:target.id,index:index,to:to,icon:icon,from:from,
-                                      revealed:!shared && mini == nil,compact:!shared))
+                                      revealed:revealed,compact:directPreview == nil))
             }
         }
         for preview in artwork.dropFirst(matched ? direct : 0) where !carried.contains(preview.id) {
@@ -359,15 +363,7 @@ import SwiftUI
             }
             // Fade the additional cells in together once their tightest
             // horizontal and vertical gaps leave room for their neighbors.
-            var gap = CGSize(width:cell.width,height:cell.height)
-            for (slot,flight) in flights.enumerated() where flight.revealed {
-                if slot%grid.columns > 0 {
-                    gap.width = min(gap.width,flight.from.x-flights[slot-1].from.x)
-                }
-                if slot >= grid.columns {
-                    gap.height = min(gap.height,flight.from.y-flights[slot-grid.columns].from.y)
-                }
-            }
+            let gap = CGSize(width:min(cell.width,revealedGap.width),height:min(cell.height,revealedGap.height))
             let reveal = poses.indices.map { i in
                 let t = poses[i].position
                 let spacing = min(gap.width+(cell.width-gap.width)*t,gap.height+(cell.height-gap.height)*t)

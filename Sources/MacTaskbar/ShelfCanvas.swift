@@ -596,9 +596,9 @@ final class ShelfTile: NSView {
         updateRemovalControl()
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rebuildVisual() }
-    func rebuildVisual(animatePreviewLayout: Bool = false) {
+    func rebuildVisual() {
         visualSize = bounds.size
-        visual.configure(tile:self,animatePreviewLayout:animatePreviewLayout)
+        visual.configure(tile:self)
         updateRemovalControl()
     }
     func setDragConcealed(_ hidden: Bool, animated: Bool = true) {
@@ -638,7 +638,7 @@ final class ShelfTile: NSView {
         let reused = content?.id != value.id
         pressed = false; content = value
         if reused { canvas.applyReflow(to:self,animated:false) }
-        rebuildVisual(animatePreviewLayout:canvas.animatingCategoryDensity)
+        rebuildVisual()
     }
     func applyArtwork(_ images: [CGImage]) {
         guard let old = content else { return }
@@ -953,7 +953,7 @@ final class ShelfTile: NSView {
     var pointerLight: PointerLightView { pointerLightOverlay.view }
     private var pointerLightCache: PointerLightCache?
     private var previewDensityRevision = 0
-    private var previewDensityAnimating = false
+    private(set) var previewDensityAnimating = false
     private var menuTracking = false
     private var scrollObservers: [NSObjectProtocol] = []
     private var liveListScrolling = false
@@ -1727,7 +1727,6 @@ final class ShelfTile: NSView {
         appearanceChanged?()
         materialAppearanceChanged?()
     }
-    private(set) var animatingCategoryDensity = false
     private func compareTiles(_ values: [ShelfTileContent], allowDensity: Bool)
         -> (layout: Bool, densityOnly: Bool, size: Bool, light: Bool) {
         // Replacing tiles already refreshes pointer light and excludes a density-only transition.
@@ -1799,21 +1798,21 @@ final class ShelfTile: NSView {
         let sceneChanged = browseChange == .replace || self.searching != searching || pageLayout.geometry.verticalList != verticalList ||
             (scopeChanged && !retained && !restored)
         clearDrop()
+        let anchors = scope == nil && !searching ? values.map { rootPositions[$0.id] } : []
+        if browseMode == .categories && scope == nil && !searching { categoryAnchorsGrid = categoryGridDimensions }
+        let changes = compareTiles(values, allowDensity:animateCategoryDensity && browseMode == .categories &&
+            scope == nil && self.scope == nil && !searching && !self.searching)
+        let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList ||
+            anchors != pageLayout.geometry.anchors || changes.layout
+        let densityPreviewSizesChanged = changes.densityOnly && changes.size
+        let beforePreviewDensity = (densityPreviewSizesChanged && !draggingProjection)
+            ? captureCategoryPreviewDensitySnapshot() : nil
         // Avoid committing a half-attached page or resetting an already
         // finished close. Interrupted transitions still need their cleanup.
         let folderHandoff = opening || (restored && !draggingProjection && browseChange == .none)
         if !folderHandoff || contentMotionActive || browseTransition.active || categoryDensityMotionActive || outerBounceActive {
             cancelContentMotion()
         }
-        let anchors = scope == nil && !searching ? values.map { rootPositions[$0.id] } : []
-        if browseMode == .categories && scope == nil && !searching { categoryAnchorsGrid = categoryGridDimensions }
-        let changes = compareTiles(values, allowDensity:animateCategoryDensity && browseMode == .categories &&
-            scope == nil && self.scope == nil && !searching && !self.searching)
-        animatingCategoryDensity = changes.densityOnly
-        defer { animatingCategoryDensity = false }
-        let changed = browseChange == .replace || pageLayout.geometry.verticalList != verticalList ||
-            anchors != pageLayout.geometry.anchors || changes.layout
-        let densityPreviewSizesChanged = changes.densityOnly && changes.size
         if densityPreviewSizesChanged && !draggingProjection {
             previewDensityRevision += 1
             previewDensityAnimating = true
@@ -1868,12 +1867,36 @@ final class ShelfTile: NSView {
         verticalScrolled()
         if densityPreviewSizesChanged && !draggingProjection {
             let revision = previewDensityRevision
-            let duration = (ShelfInteractionMotion.reduced ? 0.10 : ShelfTileVisual.previewDuration) + 0.02
+            if let beforePreviewDensity,
+               let afterPreviewDensity = captureCategoryPreviewDensitySnapshot(),
+               beforePreviewDensity.page == afterPreviewDensity.page {
+                let tilesByID = Dictionary(uniqueKeysWithValues:pageLayout.geometry.indices(on:settledPage).compactMap { index -> (String, ShelfTile)? in
+                    guard let tile = content.tile(at:index), let id = tile.content?.id else { return nil }
+                    return (id,tile)
+                })
+                let morph = ShelfCategoryDensityMorph()
+                categoryDensityMorph = morph
+                suspendPointerLight()
+                morph.startPreviewDensity(in:self,from:beforePreviewDensity,to:afterPreviewDensity,tiles:tilesByID) { [weak self] in
+                    guard let self else { return }
+                    if self.previewDensityRevision == revision {
+                        self.previewDensityAnimating = false
+                    }
+                    self.cancelCategoryDensityMotion()
+                    if !self.previewDensityAnimating, let window = self.window, window.isVisible {
+                        self.updatePointerLight(at:window.mouseLocationOutsideOfEventStream)
+                    }
+                }
+            }
+            let duration = (ShelfInteractionMotion.reduced ? ShelfCategoryDensityMorph.reducedDuration : ShelfCategoryDensityMorph.previewDuration) + 0.02
             DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
-                guard let self, self.previewDensityRevision == revision else { return }
+                guard let self, self.previewDensityRevision == revision, self.previewDensityAnimating else { return }
                 self.previewDensityAnimating = false
                 if let window = self.window, window.isVisible {
                     self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+                }
+                if !self.categoryDensityMotionActive {
+                    self.categoryDensityMotionEnded?()
                 }
             }
         }
@@ -1927,6 +1950,15 @@ final class ShelfTile: NSView {
         guard !updates.isEmpty else { return }
         for (index,images) in updates where items.indices.contains(index) { items[index].artwork = images }
         content.applyArtwork(updates)
+        if let morph = categoryDensityMorph, morph.isPreviewMorph {
+            var decoded: [String:CGImage] = [:]
+            for (index,images) in updates where items.indices.contains(index) {
+                for (id,image) in zip(items[index].previewIDs,images) where image !== ShelfTileContent.placeholder {
+                    decoded[id] = image
+                }
+            }
+            morph.refreshArtwork(decoded)
+        }
         guard let scope, let index = retainedRoot?.items.firstIndex(where:{ $0.id == scope }),
               let folder = retainedRoot?.items[index] else { return }
         // Entrance slots and destination slots can represent different apps.
@@ -2339,6 +2371,46 @@ final class ShelfTile: NSView {
         // owner before replacing its projection, rather than cancelling it.
         contentMotionEnd?.perform()
     }
+    var categoryDensityMotionEnded: (() -> Void)?
+    func captureCategoryPreviewDensitySnapshot() -> ShelfCategoryPreviewDensitySnapshot? {
+        guard browseMode == .categories, !folderPresented, !searching,
+              !editingApps, !content.hasActiveMotion,
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        if let active = categoryDensityMorph, active.isPreviewMorph {
+            return active.currentPreviewDensitySnapshot(page:settledPage)
+        }
+        content.prepare()
+        content.layoutSubtreeIfNeeded()
+        var cards: [ShelfCategoryPreviewDensitySnapshot.Card] = []
+        for index in pageLayout.geometry.indices(on:settledPage) {
+            guard let tile = content.tile(at:index) else { continue }
+            tile.layoutSubtreeIfNeeded()
+            let item = items[index]
+            let artworkRect = convert(tile.visibleArtworkFrame,from:tile)
+            let cornerFrame = item.folder ? tile.previewFrame(max(0,item.size.previewCapacity-1)) : tile.visibleArtworkFrame
+            let cornerRect = convert(cornerFrame,from:tile)
+            let cornerCenter = CGPoint(x:cornerRect.midX,y:cornerRect.midY)
+            let face = ShelfTileFace(item:item,size:tile.bounds.size)
+            let icons = face.previews.compactMap { preview -> ShelfCategoryPreviewDensitySnapshot.Icon? in
+                guard !preview.entrance else { return nil }
+                return .init(id:preview.id,image:preview.image,frame:convert(preview.frame,from:tile),opacity:Float(item.artworkOpacity))
+            }
+            let badgeText: String?
+            let badgeRect: NSRect?
+            if !editingApps, item.presentation == .grid, let badge = item.notificationBadge, !badge.isEmpty {
+                badgeText = badge
+                badgeRect = convert(NotificationBadgeStyle.shelfGridBadgeFrame(for:badge,tileSize:tile.bounds.size,artworkFrame:tile.visibleArtworkFrame),from:tile)
+            } else {
+                badgeText = nil
+                badgeRect = nil
+            }
+            cards.append(.init(id:item.id,size:item.size,artworkRect:artworkRect,contour:tile.folderContour,
+                               cornerCenter:cornerCenter,icons:icons,
+                               glassSlice:tile.visual.state.folderPlate(liquidGlass:true).slice,
+                               badgeText:badgeText,badgeRect:badgeRect))
+        }
+        return ShelfCategoryPreviewDensitySnapshot(page:settledPage,cards:cards)
+    }
     func captureCategoryDensitySnapshot() -> ShelfCategoryDensitySnapshot? {
         guard browseMode == .categories, !folderPresented, !searching,
               bounds.width > 0, bounds.height > 0 else { return nil }
@@ -2348,7 +2420,10 @@ final class ShelfTile: NSView {
             if pageByID[id] == nil { pageByID[id] = pageLayout.geometry.page(for:index) }
         }
         if let active = categoryDensityMorph {
-            return active.currentPresentationSnapshot(page:settledPage,pageByID:pageByID)
+            if active.isFullCardMorph {
+                return active.currentPresentationSnapshot(page:settledPage,pageByID:pageByID)
+            }
+            cancelCategoryDensityMotion(notify:false)
         }
         content.layoutSubtreeIfNeeded()
         content.prepareForDisplay()
@@ -2420,10 +2495,11 @@ final class ShelfTile: NSView {
         }
         return false
     }
-    func cancelCategoryDensityMotion() {
+    func cancelCategoryDensityMotion(notify: Bool = true) {
         guard let morph = categoryDensityMorph else { return }
         categoryDensityMorph = nil
         morph.teardown(restoring:scroll)
+        if notify { categoryDensityMotionEnded?() }
     }
     func cancelContentMotion() {
         if contentMotionActive { content.mountFolderPages() }

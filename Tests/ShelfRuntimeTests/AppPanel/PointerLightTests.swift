@@ -505,7 +505,7 @@ import TaskbarCore
         XCTAssertNil(growthCanvas.pointerLight.target)
         XCTAssertFalse(growthCanvas.pointerLight.edgesVisible)
 
-        let settleWait = (ShelfInteractionMotion.reduced ? 0.10 : ShelfTileVisual.previewDuration) + 0.08
+        let settleWait = (ShelfInteractionMotion.reduced ? ShelfCategoryDensityMorph.reducedDuration : ShelfCategoryDensityMorph.previewDuration) + 0.08
         RunLoop.main.run(until: Date().addingTimeInterval(settleWait))
         let nineTile = try XCTUnwrap(growthCanvas.content.tile(at: 0))
         XCTAssertTrue(nineTile.previewFrame(0).contains(nineTile.convert(sharedPreviewPoint, from: nil)))

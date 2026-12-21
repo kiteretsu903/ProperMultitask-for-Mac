@@ -10,7 +10,6 @@ struct ShelfPreview: Identifiable {
     let frame: CGRect
     let target: String
     var entrance = false
-    var retiring = false
 }
 
 extension ShelfTileContent {
@@ -27,9 +26,6 @@ extension ShelfTileContent {
     var focus = false
     var glass = false
     var reduced = false
-    var insertionOrigin: CGPoint?
-    var retiredPreviews: [ShelfPreview] = []
-    var displayedPreviews: [ShelfPreview] { previews+retiredPreviews }
     func matches(_ other: Self) -> Bool {
         size == other.size && pressed == other.pressed && pressedID == other.pressedID && folderTarget == other.folderTarget &&
         concealedPreview == other.concealedPreview && focus == other.focus && glass == other.glass && reduced == other.reduced &&
@@ -41,7 +37,7 @@ extension ShelfTileContent {
         if !item.folder {
             return [.init(id:item.id,image:item.artwork.first,frame:geometry.artworkFrame,target:item.id)]
         }
-        let count = min(item.artwork.count,item.size == .small ? 9 : item.size.previewCapacity+3)
+        let count = min(item.artwork.count,item.previewIDs.count,item.size == .small ? 9 : item.size.previewCapacity+3)
         var result = (0..<count).map { index -> ShelfPreview in
             let direct = item.size == .small || index < item.directPreviewCount
             let rect = direct ? geometry.previewFrame(index) : geometry.entrancePreviewFrame(index-item.directPreviewCount)
@@ -119,28 +115,13 @@ struct ShelfTileOutline: Shape {
     }
 }
 
-private struct ShelfPreviewInsertion: ViewModifier {
-    let scale: CGFloat
-    let offset: CGSize
-    let anchor: UnitPoint
-    let opacity: Double
-    func body(content:Content) -> some View {
-        content.scaleEffect(scale,anchor:anchor).offset(offset).opacity(opacity)
-    }
-    static func transition(frame:CGRect, origin:CGPoint?, size:CGSize) -> AnyTransition {
-        let anchor = UnitPoint(x:frame.midX/size.width,y:frame.midY/size.height)
-        return .modifier(active:Self(scale:0.55,offset:CGSize(width:(origin?.x ?? frame.midX)-frame.midX,
-                                                            height:(origin?.y ?? frame.midY)-frame.midY),anchor:anchor,opacity:0),
-                         identity:Self(scale:1,offset:.zero,anchor:anchor,opacity:1))
-    }
-}
-
 @MainActor struct ShelfTileArtworkContent: View {
     let face: ShelfTileFace
     var dragSurrogate = false
     var includePlate = true
     var folderScale: CGFloat?
     var flyingPreviews: Set<String>?
+    var hidePreviews = false
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -154,7 +135,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
                     .opacity(face.plateVisible ? 1 : 0)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : 0.22),value:face.plateVisible)
             }
-            ForEach(face.displayedPreviews) { preview in
+            ForEach(face.previews) { preview in
                 previewImage(preview)
                     .overlay {
                         if face.selected(preview) {
@@ -166,9 +147,7 @@ private struct ShelfPreviewInsertion: ViewModifier {
                     .offset(face.offset(preview))
                     .position(x:preview.frame.midX,y:preview.frame.midY)
                     .transaction { if face.reduced { $0.animation = nil } }
-                    .opacity(preview.retiring || preview.id == face.concealedPreview || flyingPreviews?.contains(preview.id) == true ? 0 : face.item.artworkOpacity)
-                    .transition(face.reduced ? .opacity : ShelfPreviewInsertion.transition(frame:preview.frame,origin:face.insertionOrigin,size:face.size))
-                    .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : ShelfTileVisual.previewDuration),value:preview.retiring)
+                    .opacity(hidePreviews || preview.id == face.concealedPreview || flyingPreviews?.contains(preview.id) == true ? 0 : face.item.artworkOpacity)
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : face.selected(preview) ? 0.09 : 0.22),value:face.selected(preview))
                     .animation(.timingCurve(0.2,0.8,0.2,1,duration:face.reduced ? 0.10 : 0.22),value:face.folderTarget)
             }

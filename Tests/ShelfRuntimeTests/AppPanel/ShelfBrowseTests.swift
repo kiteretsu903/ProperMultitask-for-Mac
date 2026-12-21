@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import TaskbarCore
 @testable import MacTaskbar
@@ -238,6 +239,19 @@ final class ShelfBrowseTests: XCTestCase {
         let crossPage: [String:ShelfGrid.Position] = ["category:Utilities":.init(page:0,column:0,row:0),"category:Music":.init(page:1,column:0,row:0)]
         XCTAssertTrue(portal.reorderCategories(crossPage,columns:canvas.pageLayout.geometry.columns,rows:canvas.pageLayout.geometry.rows))
         XCTAssertEqual(canvas.pageLayout.geometry.page(for:1),1,"Cross-page placement must not be packed back into page zero")
+        if !ShelfInteractionMotion.reduced {
+            canvas.navigate?(1)
+            let midDeadline = CACurrentMediaTime()+1
+            while canvas.offset <= 0.05 && CACurrentMediaTime() < midDeadline {
+                try await Task.sleep(for:.milliseconds(5))
+            }
+            if canvas.offset > 0 && canvas.offset < 1 {
+                portal.setCategorySize(.nine)
+                XCTAssertEqual(canvas.offset,canvas.offset.rounded(),accuracy:0.001,"Density switch must settle interrupted paging before morphing")
+                portal.setCategorySize(.four)
+                canvas.cancelCategoryDensityMotion()
+            }
+        }
         canvas.activate?("category:Music")
         XCTAssertEqual(portal.intent.folder,"category:Music")
         XCTAssertEqual(canvas.items.count,16)
@@ -656,4 +670,124 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.cancelCategoryDensityMotion()
     }
 
+    @MainActor func testFourNineDensityMorphUsesPureIconLayersAndPreservesPlate() async throws {
+        try XCTSkipIf(ShelfInteractionMotion.reduced, "Per-icon morph assertions require normal motion")
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        canvas.style(.init())
+
+        let context = try XCTUnwrap(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.systemBlue.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let icon = try XCTUnwrap(context.makeImage())
+
+        func makeCategory(_ id: String, count: Int, size: ShelfFolderSize, badge: String? = nil) -> ShelfTileContent {
+            let members = (0..<count).map { "\(id):app:\($0)" }
+            var content = ShelfTileContent(id: id, name: id, detail: "", folder: true, available: true,
+                                           size: size, category: true, notificationBadge: badge)
+            content.projectPreview(members: members, limits: canvas.folderLimits)
+            content.artwork = Array(repeating: icon, count: content.previewIDs.count)
+            return content
+        }
+
+        let fourCards = [makeCategory("category:Six", count: 6, size: .four),
+                         makeCategory("category:Twelve", count: 12, size: .four, badge: "9")]
+        let nineCards = [makeCategory("category:Six", count: 6, size: .nine),
+                         makeCategory("category:Twelve", count: 12, size: .nine, badge: "9")]
+
+        canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil)
+        window.layoutIfNeeded()
+        canvas.displayIfNeeded()
+
+        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+
+        let morph = try XCTUnwrap(canvas.categoryDensityMorph)
+        XCTAssertTrue(morph.isPreviewMorph)
+        XCTAssertFalse(morph.isFullCardMorph)
+        XCTAssertTrue(canvas.previewDensityAnimating)
+        XCTAssertTrue(morph.overlay.superview === canvas.rootBackdrop)
+        XCTAssertEqual(canvas.scroll.layer?.opacity, 1)
+
+        let tile0 = try XCTUnwrap(canvas.content.tile(at: 0))
+        let tile1 = try XCTUnwrap(canvas.content.tile(at: 1))
+        XCTAssertTrue(tile0.visual.motion.value.hidePreviews)
+        XCTAssertTrue(tile1.visual.motion.value.hidePreviews)
+        XCTAssertNotNil(tile0.visual.state.folderPlate(liquidGlass: false).layer.animation(forKey: "shelf-density-contour"))
+
+        // 6 shared icons (card 0) + 7 shared icons & 5 entering icons (card 1) + 1 static badge layer = 19 layers.
+        let sublayers = try XCTUnwrap(morph.overlay.layer?.sublayers)
+        XCTAssertEqual(sublayers.count, 19)
+        XCTAssertEqual(sublayers.filter { $0.animation(forKey: "shelf-density-opacity") != nil }.count, 5)
+        XCTAssertEqual(sublayers.filter { $0.animation(forKey: "shelf-density-position") != nil }.count, 18)
+
+        // Interrupt mid-flight back to 4-grid.
+        try await Task.sleep(for: .milliseconds(80))
+        canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+        let reversedMorph = try XCTUnwrap(canvas.categoryDensityMorph)
+        XCTAssertTrue(reversedMorph.isPreviewMorph)
+        let reversedSublayers = try XCTUnwrap(reversedMorph.overlay.layer?.sublayers)
+        XCTAssertEqual(reversedSublayers.filter { $0.animation(forKey: "shelf-density-opacity") != nil }.count, 5,
+                       "Interrupting 4 -> 9 mid-flight must fade the 5 newly exposed icons back out")
+
+        let deadline = CACurrentMediaTime() + 1
+        while (canvas.categoryDensityMotionActive || canvas.previewDensityAnimating) && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(canvas.categoryDensityMorph)
+        XCTAssertFalse(canvas.previewDensityAnimating)
+        XCTAssertFalse(tile0.visual.motion.value.hidePreviews)
+        XCTAssertFalse(tile1.visual.motion.value.hidePreviews)
+        XCTAssertNil(reversedMorph.overlay.superview)
+        XCTAssertNil(tile0.visual.state.folderPlate(liquidGlass: false).layer.animation(forKey: "shelf-density-contour"))
+
+        if #available(macOS 26.0, *) {
+            canvas.style(.init(renderingMode: .liquidGlass))
+            canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+            canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil)
+            window.layoutIfNeeded()
+            canvas.displayIfNeeded()
+
+            canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+            canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+            let plateLayer = tile0.visual.state.folderPlate(liquidGlass: true).layer
+            let slotLayers = try XCTUnwrap(plateLayer.superlayer?.sublayers)
+            XCTAssertEqual(slotLayers.count, 2)
+            let oldPlateLayer = try XCTUnwrap(slotLayers.first { $0 !== plateLayer })
+            XCTAssertNotNil(plateLayer.animation(forKey: "shelf-density-plate-opacity"))
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                XCTAssertEqual(oldPlateLayer.opacity, 1)
+                XCTAssertNil(oldPlateLayer.animation(forKey: "shelf-density-plate-opacity"))
+            } else {
+                let fade = try XCTUnwrap(oldPlateLayer.animation(forKey: "shelf-density-plate-opacity") as? CAKeyframeAnimation)
+                let values = try XCTUnwrap(fade.values as? [NSNumber]).map(\.doubleValue)
+                let ease = UnitCurve.bezier(startControlPoint: .init(x: 0.2, y: 0.8), endControlPoint: .init(x: 0.2, y: 1))
+                let fillAlpha = 0.345
+                for (step, oldAlpha) in values.enumerated() where step > 0 && step < values.count - 1 {
+                    let fraction = Double(step) / Double(values.count - 1)
+                    let t = ease.value(at: fraction)
+                    XCTAssertGreaterThan(oldAlpha, 1 - t)
+                    let combined = 1 - (1 - t * fillAlpha) * (1 - oldAlpha * fillAlpha)
+                    XCTAssertEqual(combined, fillAlpha, accuracy: 0.002)
+                }
+            }
+            canvas.cancelCategoryDensityMotion()
+        }
+
+        // Editing mode keeps moving plates and skips the static icon overlay.
+        canvas.setEditingApps(true)
+        XCTAssertNil(canvas.captureCategoryPreviewDensitySnapshot())
+        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
+        XCTAssertNil(canvas.categoryDensityMorph)
+        canvas.setEditingApps(false)
+    }
 }

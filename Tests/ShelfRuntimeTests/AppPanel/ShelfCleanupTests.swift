@@ -122,8 +122,8 @@ final class ShelfCleanupTests: XCTestCase {
         let reclaimApp0 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.reclaim.0" })
         let offPageApp59 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.reclaim.59" })
         XCTAssertNil(portal.canvas)
-        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8), "Cold retention without a canvas must keep sampled second-row folder preview artwork")
-        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp6))
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp6), "Cold retention without a canvas must keep sampled sequential folder preview artwork")
+        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp8))
         XCTAssertNil(portal.cachedCategoryIcon(for: offPageApp59))
 
         portal.configure(.init(), alignment: .center, animation: .softFocusFast)
@@ -166,7 +166,8 @@ final class ShelfCleanupTests: XCTestCase {
         let remaining = try XCTUnwrap(portal.artworkDiagnostics["cacheEntries"])
         XCTAssertLessThan(remaining, 69, "Immediate dismissal must schedule idle artwork reclamation")
         XCTAssertNotNil(portal.cachedCategoryIcon(for: reclaimApp0), "Unfiltered root entry-page artwork must remain resident after search dismissal")
-        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8), "Sampled folder preview artwork must remain resident after search dismissal")
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp6), "Sampled folder preview artwork must remain resident after search dismissal")
+        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp8), "Unshown folder member artwork must be evicted after idle timeout")
         XCTAssertNil(portal.cachedCategoryIcon(for: offPageApp59), "Off-page search result artwork must be evicted after idle timeout")
         XCTAssertTrue(portal.contentProjection.items.first?.artwork.first === ShelfTileContent.placeholder, "Off-page projection artwork must release CGImage references")
 

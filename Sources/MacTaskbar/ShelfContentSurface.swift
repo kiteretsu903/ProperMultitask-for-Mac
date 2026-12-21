@@ -21,6 +21,7 @@ private struct ShelfScalarMotion {
         var opacity = 1.0
         var folderScale = 1.0
         var flyingPreviews: Set<String>?
+        var hidePreviews = false
         var editing = false
         var revision = 0
     }
@@ -325,9 +326,9 @@ struct ShelfBadgePaths {
                                 .scaleEffect(motion.folderScale(at:time))
                                 .allowsHitTesting(false)
                         }
-                        ShelfTileArtworkContent(face:face,includePlate:!face.item.folder,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews)
+                        ShelfTileArtworkContent(face:face,includePlate:!face.item.folder,folderScale:motion.folderScale(at:time),flyingPreviews:motion.value.flyingPreviews,hidePreviews:motion.value.hidePreviews)
                         if let badge = face.item.notificationBadge, !badge.isEmpty,
-                           !motion.value.editing, !motion.concealed(at:time),
+                           !motion.value.editing, !motion.concealed(at:time), !motion.value.hidePreviews,
                            (motion.value.flyingPreviews == nil || !face.item.folder), face.item.presentation == .grid {
                             let badgeFrame = NotificationBadgeStyle.shelfGridBadgeFrame(for: badge, tileSize: face.size, artworkFrame: art)
                             ShelfNotificationBadgeView(text:badge)

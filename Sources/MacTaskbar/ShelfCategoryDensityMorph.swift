@@ -27,13 +27,65 @@ struct ShelfCategoryDensitySnapshot {
     let fromInterruptedMorph: Bool
 }
 
-/// Pure Core Animation per-card density transition (`4/9 ↔ Adaptive 18`):
-/// 9-slice Glass / continuous-path Normal plates morph smoothly across footprints,
-/// top-left-anchored 1:1 previews crossfade without horizontal stretching, and
-/// cross-page cards slide directionally in or out.
+struct ShelfCategoryPreviewDensitySnapshot {
+    struct Icon {
+        let id: String
+        let image: CGImage?
+        let frame: NSRect
+        let opacity: Float
+    }
+    struct Card {
+        let id: String
+        let size: ShelfFolderSize
+        let artworkRect: NSRect
+        let contour: ConcentricCapsule
+        let cornerCenter: CGPoint
+        let icons: [Icon]
+        let glassSlice: ShelfFolderGlassSlice?
+        let badgeText: String?
+        let badgeRect: NSRect?
+    }
+    let page: Int
+    let cards: [Card]
+}
+
+/// Pure Core Animation category density transitions:
+/// - `4/9 ↔ Adaptive 18`: per-card 9-slice Glass / continuous-path Normal plates,
+///   top-left-anchored 1:1 preview crossfades, and directional cross-page slides.
+/// - `4 ↔ 9`: zero-screenshot per-icon `CALayer` transitions with animated plate
+///   contours and deferred SwiftUI rebuilds.
 @MainActor final class ShelfCategoryDensityMorph {
     static let duration: Double = 0.32
+    static let previewDuration: Double = 0.30
     static let reducedDuration: Double = 0.10
+    private static let previewEase = UnitCurve.bezier(startControlPoint:.init(x:0.2,y:0.8),endControlPoint:.init(x:0.2,y:1))
+    private static let contourKey = "shelf-density-contour"
+    private static let plateOpacityKey = "shelf-density-plate-opacity"
+
+    private enum Mode { case fullCard, previewIcons }
+
+    private struct ActivePreviewIcon {
+        let id: String
+        let layer: CALayer
+        let image: CGImage?
+        let fromFrame: NSRect
+        let toFrame: NSRect
+        let initialOpacity: Float
+        let targetOpacity: Float
+    }
+
+    private struct ActivePreviewCard {
+        let id: String
+        let size: ShelfFolderSize
+        let artworkRect: NSRect
+        let fromContour: ConcentricCapsule
+        let toContour: ConcentricCapsule
+        let cornerCenter: CGPoint
+        let icons: [ActivePreviewIcon]
+        let toGlassSlice: ShelfFolderGlassSlice?
+        let badgeText: String?
+        let badgeRect: NSRect?
+    }
 
     private struct ActiveCard {
         let id: String
@@ -77,8 +129,19 @@ struct ShelfCategoryDensitySnapshot {
     private var reduced = false
     private var scale: CGFloat = 2
     private var completionWork: DispatchWorkItem?
+    private var activeMode: Mode?
     private var activeCards: [ActiveCard] = []
+    private var activePreviewCards: [ActivePreviewCard] = []
+    private var previewIconLayersByID: [String:[CALayer]] = [:]
+    private var livePreviewImages: [String:CGImage] = [:]
+    private var hiddenPreviewTiles: [ShelfTile] = []
+    private var animatedShapeLayers: [CAShapeLayer] = []
+    private var animatedGlassPlateLayers: [CALayer] = []
+    private var temporaryGlassPlateLayers: [CALayer] = []
     private var ownedLayers: [CALayer] = []
+
+    var isFullCardMorph: Bool { activeMode == .fullCard }
+    var isPreviewMorph: Bool { activeMode == .previewIcons }
 
     init() {
         overlay.wantsLayer = true
@@ -94,6 +157,10 @@ struct ShelfCategoryDensitySnapshot {
     private func progress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
         let fraction = min(1,max(0,(time-start)/activeDuration))
         return reduced ? fraction : Self.easeOut(fraction)
+    }
+    private func previewProgress(at time: CFTimeInterval = CACurrentMediaTime()) -> Double {
+        let fraction = min(1,max(0,(time-start)/activeDuration))
+        return reduced ? fraction : Self.previewEase.value(at:fraction)
     }
 
     private static func lerp(_ a: ConcentricCapsule, _ b: ConcentricCapsule, _ t: Double) -> ConcentricCapsule {
@@ -275,8 +342,327 @@ struct ShelfCategoryDensitySnapshot {
         return ShelfCategoryDensitySnapshot(page:page,cards:cards,pageByID:pageByID,fromInterruptedMorph:true)
     }
 
+    func currentPreviewDensitySnapshot(page: Int) -> ShelfCategoryPreviewDensitySnapshot {
+        let p = previewProgress()
+        let cards = activePreviewCards.map { card -> ShelfCategoryPreviewDensitySnapshot.Card in
+            let icons = card.icons.compactMap { icon -> ShelfCategoryPreviewDensitySnapshot.Icon? in
+                let pres = icon.layer.presentation()
+                let opacity = pres?.opacity ?? (icon.initialOpacity+(icon.targetOpacity-icon.initialOpacity)*Float(p))
+                guard opacity > 0.01 else { return nil }
+                let frame: NSRect
+                if let pres {
+                    let sx = hypot(pres.transform.m11,pres.transform.m12)
+                    let sy = hypot(pres.transform.m21,pres.transform.m22)
+                    let width = pres.bounds.width*sx
+                    let height = pres.bounds.height*sy
+                    frame = NSRect(x:pres.position.x-width/2,y:pres.position.y-height/2,width:width,height:height)
+                } else {
+                    frame = Self.lerp(icon.fromFrame,icon.toFrame,p)
+                }
+                return .init(id:icon.id,image:livePreviewImages[icon.id] ?? icon.image,frame:frame,opacity:opacity)
+            }
+            return .init(id:card.id,size:card.size,artworkRect:card.artworkRect,
+                         contour:Self.lerp(card.fromContour,card.toContour,p),
+                         cornerCenter:card.cornerCenter,icons:icons,
+                         glassSlice:card.toGlassSlice,badgeText:card.badgeText,badgeRect:card.badgeRect)
+        }
+        return ShelfCategoryPreviewDensitySnapshot(page:page,cards:cards)
+    }
+
+    func refreshArtwork(_ images: [String:CGImage]) {
+        guard isPreviewMorph, !images.isEmpty else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for (id,image) in images {
+            livePreviewImages[id] = image
+            guard let layers = previewIconLayersByID[id] else { continue }
+            for layer in layers {
+                layer.backgroundColor = nil
+                layer.cornerRadius = 0
+                layer.contents = image
+            }
+        }
+        CATransaction.commit()
+    }
+
+    func startPreviewDensity(in canvas: ShelfCanvas, from before: ShelfCategoryPreviewDensitySnapshot,
+                             to after: ShelfCategoryPreviewDensitySnapshot, tiles: [String:ShelfTile],
+                             completion: @escaping () -> Void) {
+        teardown(restoring:canvas.scroll)
+        activeMode = .previewIcons
+        scroll = canvas.scroll
+        reduced = ShelfInteractionMotion.reduced
+        activeDuration = reduced ? Self.reducedDuration : Self.previewDuration
+        let dark = canvas.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let scale = canvas.window?.backingScaleFactor ?? 2
+        self.scale = scale
+        let glass = canvas.rendersLiquidGlass
+        let beforeMap = Dictionary(uniqueKeysWithValues:before.cards.map { ($0.id,$0) })
+        let baseTiming = reduced ? CAMediaTimingFunction(name:.linear) : CAMediaTimingFunction(controlPoints:0.2,0.8,0.2,1)
+        var pendingAnimations: [(CALayer, String, CAPropertyAnimation)] = []
+        var placeholderColor: CGColor?
+        canvas.effectiveAppearance.performAsCurrentDrawingAppearance {
+            placeholderColor = NSColor.quaternaryLabelColor.cgColor
+        }
+
+        func queueBasic(_ layer: CALayer, _ key: String, animationKey: String? = nil, from: Any, to: Any) {
+            let anim = CABasicAnimation(keyPath:key)
+            anim.fromValue = from
+            anim.toValue = to
+            anim.duration = activeDuration
+            anim.timingFunction = baseTiming
+            anim.fillMode = .both
+            anim.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(anim)
+            pendingAnimations.append((layer,animationKey ?? ("shelf-density-"+key),anim))
+        }
+
+        func makePreviewIconLayer(id: String, image: CGImage?, size: NSSize) -> CALayer {
+            let layer = CALayer()
+            layer.bounds = CGRect(origin:.zero,size:size)
+            layer.contentsGravity = .resizeAspect
+            layer.contentsScale = scale
+            layer.contentsFormat = .RGBA8Uint
+            if #available(macOS 26.0, *) { layer.preferredDynamicRange = .standard }
+            let resolved = livePreviewImages[id] ?? image
+            if let resolved, resolved !== ShelfTileContent.placeholder {
+                layer.contents = resolved
+                livePreviewImages[id] = resolved
+            } else {
+                layer.backgroundColor = placeholderColor
+                layer.cornerRadius = min(size.width,size.height)*0.2
+            }
+            previewIconLayersByID[id,default:[]].append(layer)
+            return layer
+        }
+
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        overlay.frame = canvas.rootBackdrop.bounds
+        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.scroll)
+        let rootLayer = overlay.layer!
+
+        for new in after.cards {
+            guard let old = beforeMap[new.id], let tile = tiles[new.id] else { continue }
+            tile.visual.motion.update { $0.hidePreviews = true }
+            hiddenPreviewTiles.append(tile)
+
+            if old.contour != new.contour {
+                if glass {
+                    let plate = tile.visual.state.folderPlate(liquidGlass:true)
+                    if let oldSlice = old.glassSlice, let slot = plate.layer.superlayer {
+                        let oldPlateLayer = CALayer()
+                        oldPlateLayer.contents = oldSlice.plate
+                        oldPlateLayer.contentsScale = scale
+                        oldPlateLayer.contentsCenter = oldSlice.plateCenter
+                        oldPlateLayer.contentsGravity = .resize
+                        oldPlateLayer.contentsFormat = .RGBA8Uint
+                        if #available(macOS 26.0, *) { oldPlateLayer.preferredDynamicRange = .standard }
+                        let artInSlot = plate.layer.frame.insetBy(dx:plate.pad,dy:plate.pad)
+                        oldPlateLayer.frame = artInSlot.insetBy(dx:-oldSlice.platePad,dy:-oldSlice.platePad)
+                        temporaryGlassPlateLayers.append(oldPlateLayer)
+                        if opaque {
+                            // Keep the smaller-radius (larger-area) layer static underneath so
+                            // opaque interior coverage stays 100% throughout the corner transition.
+                            if old.contour.cornerExtent >= new.contour.cornerExtent {
+                                oldPlateLayer.opacity = 1
+                                slot.insertSublayer(oldPlateLayer,below:plate.layer)
+                                animatedGlassPlateLayers.append(plate.layer)
+                                plate.layer.opacity = 1
+                                queueBasic(plate.layer,"opacity",animationKey:Self.plateOpacityKey,from:Double(0),to:Double(1))
+                            } else {
+                                oldPlateLayer.opacity = 0
+                                slot.insertSublayer(oldPlateLayer,above:plate.layer)
+                                queueBasic(oldPlateLayer,"opacity",animationKey:Self.plateOpacityKey,from:Double(1),to:Double(0))
+                            }
+                        } else {
+                            oldPlateLayer.opacity = 0
+                            slot.insertSublayer(oldPlateLayer,below:plate.layer)
+                            animatedGlassPlateLayers.append(plate.layer)
+                            plate.layer.opacity = 1
+                            queueBasic(plate.layer,"opacity",animationKey:Self.plateOpacityKey,from:Double(0),to:Double(1))
+                            let fillAlpha = dark ? 0.345 : 0.465
+                            let anim = CAKeyframeAnimation(keyPath:"opacity")
+                            let steps = reduced ? 24 : 36
+                            anim.values = (0...steps).map { step in
+                                let fraction = Double(step)/Double(steps)
+                                let t = reduced ? fraction : Self.previewEase.value(at:fraction)
+                                return (1-t)/max(0.001,1-t*fillAlpha)
+                            }
+                            anim.calculationMode = .linear
+                            anim.duration = activeDuration
+                            anim.fillMode = .both
+                            anim.isRemovedOnCompletion = false
+                            ShelfMotionRate.configure(anim)
+                            pendingAnimations.append((oldPlateLayer,Self.plateOpacityKey,anim))
+                        }
+                    }
+                } else if let shape = tile.visual.state.folderPlate(liquidGlass:false).layer as? CAShapeLayer {
+                    let anim = CAKeyframeAnimation(keyPath:"path")
+                    let steps = reduced ? 24 : 36
+                    anim.values = (0...steps).map { step in
+                        let fraction = Double(step)/Double(steps)
+                        let t = reduced ? fraction : Self.previewEase.value(at:fraction)
+                        return Self.lerp(old.contour,new.contour,t).path(in:shape.bounds)
+                    }
+                    anim.calculationMode = .linear
+                    anim.duration = activeDuration
+                    anim.fillMode = .both
+                    anim.isRemovedOnCompletion = false
+                    ShelfMotionRate.configure(anim)
+                    animatedShapeLayers.append(shape)
+                    pendingAnimations.append((shape,Self.contourKey,anim))
+                }
+            }
+
+            let oldIcons = Dictionary(uniqueKeysWithValues:old.icons.map { ($0.id,$0) })
+            let newIcons = Dictionary(uniqueKeysWithValues:new.icons.map { ($0.id,$0) })
+            var cardIcons: [ActivePreviewIcon] = []
+            var retiringLayers: [CALayer] = []
+            var enteringLayers: [CALayer] = []
+            var sharedLayers: [CALayer] = []
+
+            for oldIcon in old.icons where newIcons[oldIcon.id] == nil {
+                let layer = makePreviewIconLayer(id:oldIcon.id,image:oldIcon.image,size:oldIcon.frame.size)
+                let endFrame: NSRect
+                if reduced {
+                    endFrame = oldIcon.frame
+                    layer.position = CGPoint(x:oldIcon.frame.midX,y:oldIcon.frame.midY)
+                } else {
+                    let scaledSize = NSSize(width:oldIcon.frame.width*0.55,height:oldIcon.frame.height*0.55)
+                    endFrame = NSRect(x:new.cornerCenter.x-scaledSize.width/2,y:new.cornerCenter.y-scaledSize.height/2,
+                                      width:scaledSize.width,height:scaledSize.height)
+                    layer.position = new.cornerCenter
+                    layer.transform = CATransform3DMakeScale(0.55,0.55,1)
+                    queueBasic(layer,"position",
+                               from:NSValue(point:NSPoint(x:oldIcon.frame.midX,y:oldIcon.frame.midY)),
+                               to:NSValue(point:new.cornerCenter))
+                    queueBasic(layer,"transform",
+                               from:NSValue(caTransform3D:CATransform3DIdentity),
+                               to:NSValue(caTransform3D:CATransform3DMakeScale(0.55,0.55,1)))
+                }
+                layer.opacity = 0
+                queueBasic(layer,"opacity",from:Double(oldIcon.opacity),to:Double(0))
+                retiringLayers.append(layer)
+                cardIcons.append(.init(id:oldIcon.id,layer:layer,image:oldIcon.image,
+                                       fromFrame:oldIcon.frame,toFrame:endFrame,
+                                       initialOpacity:oldIcon.opacity,targetOpacity:0))
+            }
+
+            for newIcon in new.icons where oldIcons[newIcon.id] == nil {
+                let layer = makePreviewIconLayer(id:newIcon.id,image:newIcon.image,size:newIcon.frame.size)
+                layer.position = CGPoint(x:newIcon.frame.midX,y:newIcon.frame.midY)
+                let startFrame: NSRect
+                if reduced {
+                    startFrame = newIcon.frame
+                } else {
+                    let scaledSize = NSSize(width:newIcon.frame.width*0.55,height:newIcon.frame.height*0.55)
+                    startFrame = NSRect(x:old.cornerCenter.x-scaledSize.width/2,y:old.cornerCenter.y-scaledSize.height/2,
+                                        width:scaledSize.width,height:scaledSize.height)
+                    queueBasic(layer,"position",
+                               from:NSValue(point:old.cornerCenter),
+                               to:NSValue(point:NSPoint(x:newIcon.frame.midX,y:newIcon.frame.midY)))
+                    queueBasic(layer,"transform",
+                               from:NSValue(caTransform3D:CATransform3DMakeScale(0.55,0.55,1)),
+                               to:NSValue(caTransform3D:CATransform3DIdentity))
+                }
+                layer.opacity = 1
+                queueBasic(layer,"opacity",from:Double(0),to:Double(1))
+                enteringLayers.append(layer)
+                cardIcons.append(.init(id:newIcon.id,layer:layer,image:newIcon.image,
+                                       fromFrame:startFrame,toFrame:newIcon.frame,
+                                       initialOpacity:0,targetOpacity:1))
+            }
+
+            for newIcon in new.icons {
+                guard let oldIcon = oldIcons[newIcon.id] else { continue }
+                let layer = makePreviewIconLayer(id:newIcon.id,image:newIcon.image ?? oldIcon.image,size:newIcon.frame.size)
+                layer.position = CGPoint(x:newIcon.frame.midX,y:newIcon.frame.midY)
+                layer.opacity = 1
+                if reduced {
+                    let startsAt: Float
+                    if abs(oldIcon.frame.minX-newIcon.frame.minX) > 0.05 || abs(oldIcon.frame.minY-newIcon.frame.minY) > 0.05 ||
+                        abs(oldIcon.frame.width-newIcon.frame.width) > 0.05 || abs(oldIcon.frame.height-newIcon.frame.height) > 0.05 {
+                        let oldLayer = makePreviewIconLayer(id:oldIcon.id,image:oldIcon.image ?? newIcon.image,size:oldIcon.frame.size)
+                        oldLayer.position = CGPoint(x:oldIcon.frame.midX,y:oldIcon.frame.midY)
+                        oldLayer.opacity = 0
+                        queueBasic(oldLayer,"opacity",from:Double(oldIcon.opacity),to:Double(0))
+                        retiringLayers.append(oldLayer)
+                        queueBasic(layer,"opacity",from:Double(0),to:Double(1))
+                        startsAt = 0
+                    } else {
+                        if oldIcon.opacity < 0.999 {
+                            queueBasic(layer,"opacity",from:Double(oldIcon.opacity),to:Double(1))
+                        }
+                        startsAt = oldIcon.opacity
+                    }
+                    sharedLayers.append(layer)
+                    cardIcons.append(.init(id:newIcon.id,layer:layer,image:newIcon.image ?? oldIcon.image,
+                                           fromFrame:newIcon.frame,toFrame:newIcon.frame,
+                                           initialOpacity:startsAt,targetOpacity:1))
+                } else {
+                    if abs(oldIcon.frame.midX-newIcon.frame.midX) > 0.05 || abs(oldIcon.frame.midY-newIcon.frame.midY) > 0.05 {
+                        queueBasic(layer,"position",
+                                   from:NSValue(point:NSPoint(x:oldIcon.frame.midX,y:oldIcon.frame.midY)),
+                                   to:NSValue(point:NSPoint(x:newIcon.frame.midX,y:newIcon.frame.midY)))
+                    }
+                    let sx = oldIcon.frame.width/max(1,newIcon.frame.width)
+                    let sy = oldIcon.frame.height/max(1,newIcon.frame.height)
+                    if abs(sx-1) > 0.001 || abs(sy-1) > 0.001 {
+                        queueBasic(layer,"transform",
+                                   from:NSValue(caTransform3D:CATransform3DMakeScale(sx,sy,1)),
+                                   to:NSValue(caTransform3D:CATransform3DIdentity))
+                    }
+                    if oldIcon.opacity < 0.999 {
+                        queueBasic(layer,"opacity",from:Double(oldIcon.opacity),to:Double(1))
+                    }
+                    sharedLayers.append(layer)
+                    cardIcons.append(.init(id:newIcon.id,layer:layer,image:newIcon.image ?? oldIcon.image,
+                                           fromFrame:oldIcon.frame,toFrame:newIcon.frame,
+                                           initialOpacity:oldIcon.opacity,targetOpacity:1))
+                }
+            }
+
+            for layer in retiringLayers+enteringLayers+sharedLayers {
+                rootLayer.addSublayer(layer)
+                ownedLayers.append(layer)
+            }
+            if let badgeText = new.badgeText, let badgeRect = new.badgeRect,
+               let badgeImage = NotificationBadgeStyle.renderShelfBadgeImage(text:badgeText,dark:dark,scale:scale) {
+                let pad = NotificationBadgeStyle.snapshotShadowPad
+                let badgeLayer = CALayer()
+                badgeLayer.contents = badgeImage
+                badgeLayer.contentsScale = scale
+                badgeLayer.contentsGravity = .resizeAspect
+                badgeLayer.contentsFormat = .RGBA8Uint
+                if #available(macOS 26.0, *) { badgeLayer.preferredDynamicRange = .standard }
+                badgeLayer.bounds = CGRect(origin:.zero,size:CGSize(width:badgeRect.width+2*pad,height:badgeRect.height+2*pad))
+                badgeLayer.position = CGPoint(x:badgeRect.midX,y:badgeRect.midY)
+                rootLayer.addSublayer(badgeLayer)
+                ownedLayers.append(badgeLayer)
+            }
+
+            activePreviewCards.append(.init(id:new.id,size:new.size,artworkRect:new.artworkRect,
+                                            fromContour:old.contour,toContour:new.contour,
+                                            cornerCenter:new.cornerCenter,icons:cardIcons,
+                                            toGlassSlice:new.glassSlice,badgeText:new.badgeText,badgeRect:new.badgeRect))
+        }
+
+        start = CACurrentMediaTime()
+        for (layer,key,anim) in pendingAnimations {
+            anim.beginTime = layer.convertTime(start,from:nil)
+            layer.add(anim,forKey:key)
+        }
+        CATransaction.commit()
+
+        let elapsed = max(0,CACurrentMediaTime()-start)
+        let work = DispatchWorkItem { completion() }
+        completionWork = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+max(0,activeDuration-elapsed),execute:work)
+    }
+
     func start(in canvas: ShelfCanvas, from before: ShelfCategoryDensitySnapshot, to after: ShelfCategoryDensitySnapshot, completion: @escaping () -> Void) {
         teardown(restoring:canvas.scroll)
+        activeMode = .fullCard
         scroll = canvas.scroll
         reduced = ShelfInteractionMotion.reduced
         activeDuration = reduced ? Self.reducedDuration : Self.duration
@@ -737,13 +1123,35 @@ struct ShelfCategoryDensitySnapshot {
         completionWork?.cancel(); completionWork = nil
         let targetScroll = scroll ?? self.scroll
         self.scroll = nil
+        activeMode = nil
+        for tile in hiddenPreviewTiles {
+            tile.visual.motion.update { $0.hidePreviews = false }
+        }
+        hiddenPreviewTiles.removeAll()
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        for shape in animatedShapeLayers {
+            shape.removeAnimation(forKey:Self.contourKey)
+        }
+        animatedShapeLayers.removeAll()
+        for layer in animatedGlassPlateLayers {
+            layer.removeAnimation(forKey:Self.plateOpacityKey)
+            layer.opacity = 1
+        }
+        animatedGlassPlateLayers.removeAll()
+        for layer in temporaryGlassPlateLayers {
+            layer.removeAllAnimations()
+            layer.removeFromSuperlayer()
+        }
+        temporaryGlassPlateLayers.removeAll()
         for layer in ownedLayers {
             layer.removeAllAnimations()
             layer.removeFromSuperlayer()
         }
         ownedLayers.removeAll()
         activeCards.removeAll()
+        activePreviewCards.removeAll()
+        previewIconLayersByID.removeAll()
+        livePreviewImages.removeAll()
         overlay.removeFromSuperview()
         targetScroll?.layer?.opacity = 1
         CATransaction.commit()
