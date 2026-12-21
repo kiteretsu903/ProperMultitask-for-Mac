@@ -879,4 +879,60 @@ import TaskbarCore
         }
         canvas.finishClosingFolder()
     }
+
+    func testClosingFolderRebindsScopeAfterCrossFolderSwitchAndInvalidatesDefocusCache() throws {
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
+        let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false; window.contentView = canvas
+        defer { window.contentView = nil; window.close() }
+        let context = try XCTUnwrap(CGContext(data:nil,width:4,height:4,bitsPerComponent:8,bytesPerRow:16,
+                                              space:CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.systemBlue.cgColor); context.fill(CGRect(x:0,y:0,width:4,height:4))
+        let blue = try XCTUnwrap(context.makeImage())
+        context.setFillColor(NSColor.systemRed.cgColor); context.fill(CGRect(x:0,y:0,width:4,height:4))
+        let red = try XCTUnwrap(context.makeImage())
+
+        let limits = canvas.folderLimits
+        let appsA = (0..<5).map {
+            ShelfTileContent(id:"a:\($0)",name:"A \($0)",detail:"",folder:false,available:true,artwork:[$0 == 0 ? blue : red])
+        }
+        let appsB = (0..<6).map {
+            ShelfTileContent(id:"b:\($0)",name:"B \($0)",detail:"",folder:false,available:true,artwork:[blue])
+        }
+        var folderA = ShelfTileContent(id:"folder:a",name:"Alpha",detail:"",folder:true,available:true,size:.small,category:false)
+        folderA.projectPreview(members:appsA.map(\.id),limits:limits)
+        folderA.artwork = folderA.previewIDs.map { id in appsA.first(where:{ $0.id == id })?.artwork.first ?? ShelfTileContent.placeholder }
+        var folderB = ShelfTileContent(id:"folder:b",name:"Beta",detail:"",folder:true,available:true,size:.four,category:false)
+        folderB.projectPreview(members:appsB.map(\.id),limits:limits)
+        folderB.artwork = Array(repeating:blue,count:folderB.previewIDs.count)
+        let originalBPreview = folderB.previewIDs
+
+        canvas.configureBrowse(mode:.custom,size:.small,alphabet:false)
+        canvas.project([folderA,folderB],scope:nil,title:"",searching:false,selection:nil)
+        window.layoutIfNeeded()
+        canvas.displayIfNeeded()
+        canvas.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
+        let beforeDefocus = try XCTUnwrap(canvas.content.defocusLayer.contents as AnyObject?)
+        canvas.content.restoreForegroundFocus()
+
+        _ = try XCTUnwrap(canvas.folderAnchor(folderB.id))
+        canvas.project(appsB,scope:folderB.id,title:folderB.name,searching:false,selection:nil)
+        let reorderedA = [appsA[1],appsA[0],appsA[2],appsA[3],appsA[4]]
+        canvas.project(reorderedA,scope:folderA.id,title:folderA.name,searching:false,selection:nil)
+        XCTAssertEqual(canvas.folderMorph?.sourceTile.content?.id,folderA.id)
+
+        canvas.animateFolderClose(badgeText:nil,completion:{})
+        XCTAssertEqual(canvas.folderMorph?.sourceTile.content?.previewIDs,["a:1","a:0","a:2","a:3","a:4"])
+        let updatedA = try XCTUnwrap(canvas.folderMorph?.sourceTile.content)
+        canvas.finishClosingFolder()
+
+        canvas.project([updatedA,folderB],scope:nil,title:"",searching:false,selection:nil)
+        XCTAssertEqual(canvas.content.tile(at:1)?.content?.previewIDs,originalBPreview)
+        canvas.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
+        let afterDefocus = try XCTUnwrap(canvas.content.defocusLayer.contents as AnyObject?)
+        XCTAssertFalse(afterDefocus === beforeDefocus)
+        canvas.content.restoreForegroundFocus()
+    }
 }

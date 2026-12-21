@@ -2278,7 +2278,10 @@ final class ShelfTile: NSView {
         animateFolderTransition(closing:false)
     }
     private func refreshClosingFolderSource() {
-        guard let sourceTile = folderMorph?.sourceTile, var updated = sourceTile.content else { return }
+        if retainedRoot != nil, let scope, folderMorph?.sourceTile.content?.id != scope {
+            layoutRetainedRoot()
+        }
+        guard let scope, let sourceTile = folderMorph?.sourceTile, var updated = sourceTile.content, updated.id == scope else { return }
         let old = updated
         updated.projectPreview(members: items.map(\.id), limits: folderLimits)
         var artByID = Dictionary(zip(old.previewIDs, old.artwork).filter { $0.1 !== ShelfTileContent.placeholder },
@@ -2294,6 +2297,7 @@ final class ShelfTile: NSView {
         sourceTile.rebuildVisual()
         if var saved = retainedRoot, let index = saved.items.firstIndex(where: { $0.id == updated.id }) {
             saved.items[index] = updated
+            saved.content.updateRetainedItem(updated, at: index)
             retainedRoot = saved
         }
     }
@@ -2778,26 +2782,32 @@ final class ShelfTile: NSView {
         let bleed = rootGridVerticalBleed
         let targetFrame = rootScrollFrame
         let changed = saved.scroll.frame != targetFrame || saved.layout.geometry.verticalInset != bleed || saved.layout.geometry.columns != grid.columns || saved.layout.geometry.rows != grid.rows
-        guard changed || folderMorph == nil else { return }
-        let rootPage = saved.scroll.contentView.bounds.minX/max(1,saved.layout.geometry.width)
-        saved.scroll.frame = targetFrame
-        saved.layout.geometry.verticalInset = bleed
-        saved.layout.geometry.width = targetFrame.width
-        saved.layout.geometry.height = targetFrame.height
-        saved.layout.geometry.columns = grid.columns; saved.layout.geometry.rows = grid.rows
-        if saved.layout.geometry.footprints.contains(where:{ !$0.fits(columns:grid.columns,rows:grid.rows) }) {
-            saved.layout.geometry.footprints = saved.layout.geometry.footprints.map {
-                $0.fits(columns:grid.columns,rows:grid.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:grid.columns,rows:grid.rows) ? ShelfFolderSize.nine.footprint : .unit)
+        let staleMorph = scope != nil && folderMorph?.sourceTile.content?.id != scope
+        guard changed || staleMorph else { return }
+        if changed {
+            let rootPage = saved.scroll.contentView.bounds.minX/max(1,saved.layout.geometry.width)
+            saved.scroll.frame = targetFrame
+            saved.layout.geometry.verticalInset = bleed
+            saved.layout.geometry.width = targetFrame.width
+            saved.layout.geometry.height = targetFrame.height
+            saved.layout.geometry.columns = grid.columns; saved.layout.geometry.rows = grid.rows
+            if saved.layout.geometry.footprints.contains(where:{ !$0.fits(columns:grid.columns,rows:grid.rows) }) {
+                saved.layout.geometry.footprints = saved.layout.geometry.footprints.map {
+                    $0.fits(columns:grid.columns,rows:grid.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:grid.columns,rows:grid.rows) ? ShelfFolderSize.nine.footprint : .unit)
+                }
+                saved.layout.geometry.anchors = []
             }
-            saved.layout.geometry.anchors = []
+            saved.layout.invalidate(); saved.content.frame.size = saved.layout.geometry.contentSize
+            saved.scroll.contentView.scroll(to:NSPoint(x:rootPage*saved.layout.geometry.width,y:0))
+            saved.scroll.reflectScrolledClipView(saved.scroll.contentView)
+            saved.content.prepare()
         }
-        saved.layout.invalidate(); saved.content.frame.size = saved.layout.geometry.contentSize
-        saved.scroll.contentView.scroll(to:NSPoint(x:rootPage*saved.layout.geometry.width,y:0))
-        saved.scroll.reflectScrolledClipView(saved.scroll.contentView)
-        saved.content.prepare()
         if let index = saved.items.firstIndex(where: { $0.id == scope }) {
             folderMorph?.restoreSource()
             folderMorph = makeFolderMorph(index:index,content:saved.content,layout:saved.layout,items:saved.items)
+        } else if staleMorph {
+            folderMorph?.restoreSource()
+            folderMorph = nil
         }
     }
     private func restoreRootPage() {

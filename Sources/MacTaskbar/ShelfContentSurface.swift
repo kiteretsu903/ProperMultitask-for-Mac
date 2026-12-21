@@ -747,6 +747,12 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             indexedTiles[index]?.applyArtwork(images)
         }
     }
+    func updateRetainedItem(_ item: ShelfTileContent, at index: Int) {
+        guard values.indices.contains(index) else { return }
+        values[index] = item
+        dataRevision += 1
+        cachedDefocus = nil
+    }
     func tile(at index:Int) -> ShelfTile? { indexedTiles[index] }
     override func layout() {
         super.layout(); prepare()
