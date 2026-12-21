@@ -120,15 +120,52 @@ final class SinglePageGestureTests: XCTestCase {
         XCTAssertEqual(ShelfBrowseMode.edgeEntryPage(entering:.categories,from:.list,pages:1),0)
 
         var edge = ShelfBrowseEdgeTransition(source:.custom,target:.categories)
-        edge.update(displacement:0.20)
-        XCTAssertEqual(edge.unsignedTravel,0.20,accuracy:0.0001)
-        edge.update(displacement:0.14)
+        edge.update(displacement:0.40)
+        XCTAssertEqual(edge.unsignedTravel,0.40,accuracy:0.0001)
+        edge.update(displacement:0.60)
         XCTAssertEqual(edge.unsignedTravel,ShelfBrowseMotion.span,accuracy:0.0001)
         edge.update(displacement:0.50)
-        let peak = edge.unsignedTravel
-        XCTAssertGreaterThan(peak,ShelfBrowseMotion.span)
+        XCTAssertEqual(edge.unsignedTravel,ShelfBrowseMotion.span,accuracy:0.0001)
         edge.update(displacement:-0.05)
-        XCTAssertEqual(edge.unsignedTravel,peak-0.05,accuracy:0.0001,"Pullback after overpull must respond 1:1 immediately")
+        XCTAssertEqual(edge.unsignedTravel,ShelfBrowseMotion.span-0.05,accuracy:0.0001,"Pullback from full travel must respond 1:1 immediately")
+
+        for step in 0...10 {
+            let p = Double(step)/10
+            let outPose = ShelfBrowseMotion.pose(progress:p,incoming:false,reduced:false)
+            let inPose = ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:false)
+            XCTAssertEqual(outPose.x-inPose.x,1,accuracy:1e-9,"Outgoing and incoming scenes maintain full unit separation")
+            XCTAssertTrue((ShelfBrowseMotion.recessionScale...1).contains(outPose.scale))
+            XCTAssertTrue((ShelfBrowseMotion.recessionScale...1).contains(inPose.scale))
+            XCTAssertTrue((ShelfBrowseMotion.edgeOpacity...1).contains(outPose.opacity))
+            XCTAssertTrue((ShelfBrowseMotion.edgeOpacity...1).contains(inPose.opacity))
+            let reducedIn = ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:true)
+            XCTAssertEqual(reducedIn.x,0)
+            XCTAssertEqual(reducedIn.scale,1)
+        }
+        XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:0,incoming:true),0)
+        XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:1,incoming:true),1)
+        XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:1,incoming:false),0)
+
+        let releaseSpring = ShelfPageTimeline(
+            motion:ShelfPageMotion(position:0.15,velocity:ShelfGestureInput.maximumPagesPerSecond,target:ShelfBrowseMotion.span,bounds:0...ShelfBrowseMotion.span),
+            maximumOffset:ShelfBrowseMotion.span
+        )
+        let releasePositions = releaseSpring.states.map(\.position)
+        XCTAssertTrue(zip(releasePositions,releasePositions.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertEqual(releasePositions.last,ShelfBrowseMotion.span)
+
+        var forwardTaken = ShelfBrowseEdgeTransition(source:.custom,target:.categories,travel:0.7)
+        forwardTaken.update(displacement:-0.05)
+        XCTAssertEqual(forwardTaken.finish(velocity:0),.categories)
+        forwardTaken.update(displacement:-0.20)
+        XCTAssertNil(forwardTaken.finish(velocity:-1.0))
+
+        var backwardTaken = ShelfBrowseEdgeTransition(source:.categories,target:.custom,travel:0.7)
+        backwardTaken.update(displacement:0.25)
+        XCTAssertNil(backwardTaken.finish(velocity:1.0))
+        var backwardCommit = ShelfBrowseEdgeTransition(source:.categories,target:.custom,travel:0.7)
+        backwardCommit.update(displacement:-0.25)
+        XCTAssertEqual(backwardCommit.finish(velocity:-1.0),.custom)
 
         let settlingOrigin = ShelfBrowseEdgeOrigin(mode:.custom,targetPage:4,pages:5)
         XCTAssertEqual(settlingOrigin.neighbor(for:0.05),.categories)

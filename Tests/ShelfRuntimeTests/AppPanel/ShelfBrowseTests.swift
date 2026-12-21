@@ -268,7 +268,7 @@ final class ShelfBrowseTests: XCTestCase {
         let fade = try XCTUnwrap(transition.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
         let opacity = try XCTUnwrap(fade.values as? [NSNumber])
         XCTAssertGreaterThan(try XCTUnwrap(opacity.first).doubleValue,0)
-        XCTAssertEqual(opacity.last?.doubleValue,0)
+        XCTAssertEqual(try XCTUnwrap(opacity.last).doubleValue,ShelfInteractionMotion.reduced ? 0 : ShelfBrowseMotion.edgeOpacity,accuracy:0.001)
         XCTAssertNil(portal.intent.folder); XCTAssertTrue(canvas.verticalList)
         XCTAssertEqual(canvas.items.filter { $0.presentation == .list }.count,32)
         canvas.scrollToListItem("section:Z")

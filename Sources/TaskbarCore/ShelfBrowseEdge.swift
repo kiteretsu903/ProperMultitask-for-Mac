@@ -2,22 +2,36 @@ import Foundation
 
 /// One planar pose shared by direct manipulation and prepared CA playback.
 public enum ShelfBrowseMotion {
-    public static let span = 0.34
-    public static let maxOverpull = 0.08
+    public static let span = 1.0
+    public static let gap = 48.0
+    public static let recessionScale = 0.965
+    public static let edgeOpacity = 0.35
     public struct Pose: Equatable, Sendable {
         public let x: Double
         public let opacity: Double
-        public let blur: Double
+        public let scale: Double
     }
     private static func smooth(_ a:Double,_ b:Double,_ p:Double) -> Double {
         let t = min(1,max(0,(p-a)/(b-a)))
         return t*t*(3-2*t)
     }
     public static func pose(progress:Double,incoming:Bool,reduced:Bool) -> Pose {
-        let p = max(0,progress), c = min(1,p)
-        let alpha = incoming ? smooth(0,0.82,c) : 1-smooth(0,0.78,c)
-        let blur = reduced ? 0 : 6*(incoming ? 1-smooth(0.35,1,c) : smooth(0,0.65,c))
-        return Pose(x:reduced ? 0 : (incoming ? p-1 : p),opacity:alpha,blur:blur)
+        let p = min(1,max(0,progress))
+        if reduced {
+            let alpha = incoming ? smooth(0,1,p) : 1-smooth(0,1,p)
+            return Pose(x:0,opacity:alpha,scale:1)
+        }
+        let alpha = incoming
+            ? edgeOpacity+(1-edgeOpacity)*smooth(0,0.85,p)
+            : 1-(1-edgeOpacity)*smooth(0.15,1,p)
+        let scale = incoming
+            ? recessionScale+(1-recessionScale)*smooth(0.05,1,p)
+            : 1-(1-recessionScale)*smooth(0,0.95,p)
+        return Pose(x:incoming ? p-1 : p,opacity:alpha,scale:scale)
+    }
+    public static func chromeOpacity(progress:Double,incoming:Bool) -> Double {
+        let p = min(1,max(0,progress))
+        return incoming ? smooth(0,0.82,p) : 1-smooth(0,0.78,p)
     }
 }
 
@@ -65,39 +79,33 @@ public struct ShelfBrowseEdgeTransition: Sendable {
     public let target: ShelfBrowseMode
     public let direction: Double
     public private(set) var travel = 0.0
+    private let initialTravel: Double
+    private var gestureDelta = 0.0
     public var unsignedTravel: Double { travel*direction }
     public init(source:ShelfBrowseMode,target:ShelfBrowseMode,travel initialTravel:Double = 0) {
         let modes = ShelfBrowseMode.allCases
         precondition(abs(modes.firstIndex(of:target)!-modes.firstIndex(of:source)!) == 1)
         self.target = target
         direction = modes.firstIndex(of:target)! > modes.firstIndex(of:source)! ? 1 : -1
-        let limit = ShelfBrowseMotion.span+ShelfBrowseMotion.maxOverpull
-        travel = min(limit,max(0,initialTravel))*direction
+        let clamped = min(ShelfBrowseMotion.span,max(0,initialTravel))
+        self.initialTravel = clamped
+        travel = clamped*direction
     }
     public mutating func update(displacement:Double) {
         let signed = travel*direction, step = displacement*direction
-        if step <= 0 {
-            // Pullback moves 1:1 with zero reversal debt.
-            travel = max(0,signed+step)*direction
-            return
-        }
-        let span = ShelfBrowseMotion.span, maxOver = ShelfBrowseMotion.maxOverpull
-        if signed < span {
-            let linearRoom = span-signed
-            if step <= linearRoom {
-                travel = (signed+step)*direction
-            } else {
-                let damped = min(maxOver,(step-linearRoom)*0.45)
-                travel = (span+damped)*direction
-            }
-        } else {
-            let remaining = max(0,maxOver-(signed-span))
-            let damped = remaining > 0 ? min(remaining,step*(remaining/maxOver)*0.45) : 0
-            travel = (signed+damped)*direction
-        }
+        let next = min(ShelfBrowseMotion.span,max(0,signed+step))
+        travel = next*direction
+        gestureDelta += (next-signed)*direction
     }
     public func finish(velocity:Double) -> ShelfBrowseMode? {
-        Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity)) == direction ? target : nil
+        if initialTravel == 0 {
+            return Double(ShelfSwipeDecision.step(distance:travel,velocity:velocity)) == direction ? target : nil
+        }
+        let step = ShelfSwipeDecision.step(distance:gestureDelta,velocity:velocity)
+        if step == Int(direction) { return target }
+        if step == -Int(direction) { return nil }
+        let projected = unsignedTravel+(velocity*direction)*ShelfSwipeDecision.projectionTime
+        return projected >= ShelfBrowseMotion.span*0.5 ? target : nil
     }
 }
 

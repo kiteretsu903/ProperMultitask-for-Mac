@@ -699,7 +699,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         } else { applyBrowseMode(mode,prepared:prepared) }
     }
     private func performBrowseChange(on canvas:ShelfCanvas,to mode:ShelfBrowseMode,prepared:ShelfBrowseScene?,entryPage:Int?) {
-        // Capture the outgoing defocus overlay at the displayed page offset.
         if pagePlayback != nil {
             interruptPagePlayback()
             syncNavigation()
@@ -742,6 +741,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             let outgoing = contentProjection
             let outgoingRevision = contentProjectionRevision
             canvas?.adoptBrowseScene(prepared)
+            if let canvas, !canvas.verticalList {
+                intent.offset = canvas.offset
+            }
             prepared.projection = outgoing
             prepared.revision = outgoingRevision
             contentProjectionRevision = incomingRevision
@@ -1457,6 +1459,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if let canvas = self?.canvas, canvas.outerBounceActive, abs(canvas.displayedOuterBounceTranslation) <= 2 {
                 canvas.cancelOuterBounce()
             }
+            if let canvas = self?.canvas, canvas.browseTransition.nearRest {
+                canvas.browseTransition.cancel()
+            }
         }
         c.pointerLightBlocked = { [weak self] in
             guard let self else { return true }
@@ -2040,7 +2045,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
-        cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
+        cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); invalidateBrowseSceneCache()
         flushDiagnostics()
         if endedSession, intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
@@ -2301,45 +2306,71 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.schedulePageWarming()
         }
     }
-    private func scheduleAdjacentBrowseWarming() {
+    private func scheduleAdjacentBrowseWarming(delay: TimeInterval = 0) {
         schedulePageWarming()
         guard !browseWarmScheduled else { return }
         browseWarmScheduled = true
-        let generation = intent.generation, revision = browseSceneRevision
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.browseWarmScheduled = false
-            guard self.intent.lifecycle == .running, self.intent.generation == generation,
-                  self.browseSceneRevision == revision, self.intent.wantsVisible,
-                  let canvas = self.canvas, !self.presentationAnimating,
-                  !canvas.browseTransition.active, !canvas.categoryDensityMotionActive,
-                  !canvas.previewDensityAnimating, self.isRootBrowseEdgeEligible(canvas) else { return }
-            var neighbors: [ShelfBrowseMode] = []
-            if self.intent.target <= 0, let previous = self.browsePreferences.mode.neighbor(step:-1) {
-                neighbors.append(previous)
+        let generation = intent.generation
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline:.now()+delay) { [weak self] in
+                self?.runAdjacentBrowseWarming(generation:generation)
             }
-            if self.intent.target >= max(1,canvas.pages)-1, let next = self.browsePreferences.mode.neighbor(step:1) {
-                neighbors.append(next)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.runAdjacentBrowseWarming(generation:generation)
             }
-            let warmDefocus = !self.readGestureReduceMotion()
-            if warmDefocus { canvas.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
-            for mode in neighbors {
-                if let existing = self.warmBrowseScenes[mode],
-                   existing.revision == self.browseSceneRevision,
-                   existing.canvasSize == canvas.bounds.size,
-                   mode != .categories || existing.categorySize == self.browsePreferences.categorySize {
-                    let expectedPage = ShelfBrowseMode.edgeEntryPage(entering:mode,from:self.browsePreferences.mode,pages:existing.pages)
-                    if existing.page == expectedPage && (mode != .list || abs(existing.listScrollY-CGFloat(self.listScroll)) <= 0.5) {
-                        if warmDefocus { existing.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
-                        continue
-                    }
-                }
-                if let scene = self.buildBrowseScene(for:mode,entryFrom:self.browsePreferences.mode) {
-                    self.warmBrowseScenes[mode] = scene
-                    self.requestBrowseSceneArtwork(scene)
-                    if warmDefocus { scene.content.warmForegroundDefocus(appearance:canvas.effectiveAppearance) }
-                }
+        }
+    }
+    private func runAdjacentBrowseWarming(generation: UInt64) {
+        browseWarmScheduled = false
+        guard intent.lifecycle == .running, intent.generation == generation,
+              intent.wantsVisible, let canvas, !presentationAnimating,
+              !canvas.browseTransition.active, !canvas.categoryDensityMotionActive,
+              !canvas.previewDensityAnimating, isRootBrowseEdgeEligible(canvas) else { return }
+        let currentMode = browsePreferences.mode
+        var candidates: [(mode:ShelfBrowseMode,entryFrom:ShelfBrowseMode?)] = []
+        if intent.target <= 0, let previous = currentMode.neighbor(step:-1) {
+            candidates.append((previous,currentMode))
+        }
+        if intent.target >= max(1,canvas.pages)-1, let next = currentMode.neighbor(step:1) {
+            candidates.append((next,currentMode))
+        }
+        for mode in ShelfBrowseMode.allCases where mode != currentMode && !candidates.contains(where:{ $0.mode == mode }) {
+            candidates.append((mode,nil))
+        }
+        @MainActor func isWarm(_ candidate:(mode:ShelfBrowseMode,entryFrom:ShelfBrowseMode?)) -> Bool {
+            guard let existing = warmBrowseScenes[candidate.mode],
+                  existing.revision == browseSceneRevision,
+                  existing.canvasSize == canvas.bounds.size,
+                  existing.scroll.appearance?.name == canvas.effectiveAppearance.name,
+                  candidate.mode != .categories || existing.categorySize == browsePreferences.categorySize else {
+                return false
             }
+            let bookmark = browseBookmarks[candidate.mode]
+            let expectedPage = candidate.entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:candidate.mode,from:$0,pages:existing.pages) }
+                ?? min(max(0,bookmark?.page ?? 0),max(0,existing.pages-1))
+            let expectedFocus = candidate.entryFrom != nil ? (bookmark?.page == expectedPage ? bookmark?.focus : nil) : bookmark?.focus
+            let focusMatches: Bool
+            if candidate.entryFrom != nil {
+                focusMatches = existing.selected == expectedFocus
+            } else if let expectedFocus, existing.items.contains(where:{ $0.id == expectedFocus }) {
+                focusMatches = existing.selected == expectedFocus
+            } else {
+                focusMatches = existing.selected == nil || existing.selected == existing.items.first?.id
+            }
+            let maxListY = max(0,existing.content.bounds.height-existing.scroll.contentView.bounds.height)
+            let expectedListY = max(0,min(CGFloat(listScroll),maxListY))
+            return existing.page == expectedPage && existing.alignedWithPage && focusMatches &&
+                (candidate.mode != .list || abs(existing.listScrollY-expectedListY) <= 0.5)
+        }
+        guard let nextIndex = candidates.firstIndex(where:{ !isWarm($0) }) else { return }
+        let candidate = candidates[nextIndex]
+        if let scene = buildBrowseScene(for:candidate.mode,entryFrom:candidate.entryFrom) {
+            warmBrowseScenes[candidate.mode] = scene
+            requestBrowseSceneArtwork(scene)
+        }
+        if candidates[(nextIndex+1)...].contains(where:{ !isWarm($0) }) {
+            scheduleAdjacentBrowseWarming(delay:0.016)
         }
     }
     private func beginBrowsePreview(_ mode:ShelfBrowseMode) {
@@ -2359,6 +2390,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
            retired.canvasSize == canvas.bounds.size, retired.scroll.superview == nil,
            retired.mode != .categories || retired.categorySize == browsePreferences.categorySize {
             warmBrowseScenes[retired.mode] = retired
+        }
+        if let canvas, !canvas.verticalList, !canvas.folderPresented, browseEdge == nil, pagePlayback == nil,
+           intent.wantsVisible, !projectingView, !canvas.browseTransition.active,
+           abs(intent.offset-Double(intent.target)) > 0.001 {
+            animatePage()
         }
         if hasDeferredPresentation { flushDeferredPresentation() }
         scheduleAdjacentBrowseWarming()
@@ -2546,7 +2582,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                (pair.targetIsCurrent && effectiveDelta*pair.direction < 0) || (!pair.targetIsCurrent && effectiveDelta*pair.direction > 0),
                let taken = canvas.browseTransition.takeOver() {
                 browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
-            } else if total >= 0.015, !canvas.browseTransition.previewing {
+            } else if total >= 0.006, !canvas.browseTransition.previewing {
                 canvas.browseTransition.cancel()
                 let origin = isRootBrowseEdgeEligible(canvas) ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
                 browseGestureOwner = ShelfBrowseGestureOwner(origin:origin)
@@ -2574,9 +2610,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 canvas.cancelOuterBounce()
                 if let playback = pagePlayback {
                     pagePlayback = nil; pageMotion = nil
-                    _ = playback.cancel()
-                    intent.settle(epoch:intent.navigationEpoch)
-                    syncNavigation()
+                    let current = playback.cancel()
+                    intent.offset = current.position
+                    intent.page = intent.target
                 }
                 beginBrowsePreview(target)
             }
@@ -2745,7 +2781,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func escape() {
         guard canvas?.composing != true else { return }
         if alertPopover.isShown { alertPopover.dismiss(animated: true); return }
-        if canvas?.browseTransition.previewing == true { cancelBrowseGesture(); return }
+        if canvas?.browseTransition.previewing == true {
+            cancelBrowseGesture()
+            if let canvas, !canvas.verticalList, !canvas.folderPresented, pagePlayback == nil,
+               abs(intent.offset-Double(intent.target)) > 0.001 {
+                animatePage()
+            }
+            return
+        }
         if dragID != nil { cancelDrag(restore: true); return }
         if canvas?.editingApps == true { canvas?.setEditingApps(false); intent.armed = nil; return }
         if renameID != nil { canvas?.cancelRename(); renameID = nil; return }

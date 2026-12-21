@@ -102,7 +102,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                     XCTAssertEqual(pill.duration,body.duration,accuracy:0.001)
                     if !ShelfInteractionMotion.reduced {
                         let span = ShelfBrowseMotion.span
-                        let spring = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:span),maximumOffset:span+ShelfBrowseMotion.maxOverpull)
+                        let spring = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:span,bounds:0...span),maximumOffset:span)
                         XCTAssertEqual(body.duration,spring.duration,accuracy:0.001)
                     }
                     let input = Input()
@@ -403,9 +403,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             let viewport = home.documentVisibleRect
             XCTAssertGreaterThan(viewport.minX,0)
             XCTAssertLessThan(viewport.minX,width)
-            XCTAssertTrue(surface.defocusActive)
-            XCTAssertLessThanOrEqual(surface.defocusLayer.frame.minX,viewport.minX)
-            XCTAssertGreaterThanOrEqual(surface.defocusLayer.frame.maxX,viewport.maxX)
+            XCTAssertNotNil(home.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertTrue(surface.enclosingScrollView === home)
         }
     }
 
@@ -684,10 +683,9 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 try input.pull(canvas,direction:1,steps:2)
                 XCTAssertTrue(canvas.browseTransition.previewing)
                 if !ShelfInteractionMotion.reduced {
-                    XCTAssertTrue(canvas.content.defocusActive)
-                    XCTAssertNotNil(canvas.content.defocusLayer.contents)
-                    XCTAssertGreaterThan(canvas.content.defocusLayer.opacity,0)
-                    XCTAssertLessThan(canvas.content.foregroundLayer.opacity,1)
+                    let layer = try XCTUnwrap(canvas.scroll.layer)
+                    XCTAssertLessThan(layer.transform.m11,1)
+                    XCTAssertLessThan(layer.transform.m41,0)
                 }
                 XCTAssertTrue(canvas.content === source); XCTAssertTrue(canvas.scroll === scroll)
                 XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(portal.intent.navigationEpoch,epoch)
@@ -710,9 +708,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertTrue(headerHit === canvas.settingsButton || headerHit.isDescendant(of:canvas.settingsButton))
                 canvas.escape?()
                 XCTAssertFalse(canvas.browseTransition.active)
-                XCTAssertFalse(canvas.content.defocusActive)
-                XCTAssertEqual(canvas.content.foregroundLayer.opacity,1)
-                XCTAssertNil(canvas.content.defocusLayer.superlayer)
+                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
+                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
                 XCTAssertTrue(canvas.content === source); XCTAssertEqual(canvas.offset,Double(last))
                 XCTAssertEqual(try? Data(contentsOf:preferences),saved)
                 try input.send(canvas,phase:4)
@@ -738,16 +735,15 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertFalse(canvas.content === source)
                 XCTAssertTrue(canvas.browseTransition.active)
                 if !ShelfInteractionMotion.reduced {
-                    XCTAssertTrue(canvas.content.defocusActive)
-                    XCTAssertNotNil(canvas.content.defocusLayer.contents)
+                    XCTAssertNotNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
                 }
+                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
                 XCTAssertFalse(tile.activateItem(),"The retained opposite scene cannot expose AX actions through its temporary owner")
                 XCTAssertFalse(tile.showContextMenu())
                 let committed = canvas.content
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
-                XCTAssertFalse(canvas.content.defocusActive)
-                XCTAssertEqual(canvas.content.foregroundLayer.opacity,1)
-                XCTAssertNil(canvas.content.defocusLayer.superlayer)
+                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
+                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
                 XCTAssertNil(scroll.superview)
                 XCTAssertTrue(canvas.content === committed)
                 XCTAssertTrue(committed.preparedTiles.allSatisfy { $0.canvas === canvas })
@@ -777,7 +773,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try input.key(canvas,code:123,modifiers:[.command])
             XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(canvas.targetPage,0)
 
-            // Chained swipe while internal pagePlayback settles onto Home's last page immediately starts Categories preview.
+            // Chained swipe while internal pagePlayback settles onto Home's last page preserves displayed offset without teleporting, and recovers cleanly if cancelled.
             canvas.navigate?(homeLast-1)
             try await wait("Home did not reach penultimate page") { canvas.settledPage == homeLast-1 && canvas.offset == Double(homeLast-1) }
             try input.pull(canvas,direction:1,steps:3)
@@ -787,6 +783,18 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
             try input.pull(canvas,direction:1,steps:2)
             XCTAssertTrue(canvas.browseTransition.previewing,"Outward swipe while settling onto edge page must immediately start cross-section preview")
+            let interruptedMinX = canvas.scroll.contentView.bounds.minX
+            XCTAssertLessThan(interruptedMinX,CGFloat(homeLast)*canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:8)
+            try await wait("Cancelled preview did not finish settling interrupted pagePlayback") {
+                !canvas.browseTransition.active && canvas.settledPage == homeLast && canvas.offset == Double(homeLast)
+            }
+            canvas.navigate?(homeLast-1)
+            try await wait("Home did not return to penultimate page") { canvas.settledPage == homeLast-1 && canvas.offset == Double(homeLast-1) }
+            try input.pull(canvas,direction:1,steps:3)
+            try input.send(canvas,phase:4)
+            try input.pull(canvas,direction:1,steps:2)
+            XCTAssertTrue(canvas.browseTransition.previewing)
             try input.send(canvas,phase:4)
             XCTAssertEqual(canvas.browseMode,.categories)
             XCTAssertEqual(canvas.targetPage,0,"Entering Categories from Home must land on Categories first page")
@@ -796,12 +804,12 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             let categoriesLast = canvas.pages-1
             XCTAssertGreaterThan(categoriesLast,0,"Fixture should have multiple Categories pages")
             let width = Double(canvas.pageLayout.geometry.width)
-            try input.send(canvas,phase:1,dx:-0.01*width)
+            try input.send(canvas,phase:1,dx:-0.004*width)
             XCTAssertTrue(canvas.browseTransition.active)
             try input.send(canvas,phase:2,dx:-0.01*width)
-            XCTAssertEqual(canvas.offset,0.02,accuracy:0.003)
-            try input.send(canvas,phase:2,dx:-0.16*width)
             XCTAssertFalse(canvas.browseTransition.active,"Onward swipe during transition settle must retire the transition and chain")
+            XCTAssertEqual(canvas.offset,0.014,accuracy:0.003)
+            try input.send(canvas,phase:2,dx:-0.16*width)
             try input.send(canvas,phase:4)
             XCTAssertEqual(canvas.browseMode,.categories)
             XCTAssertEqual(canvas.targetPage,1)

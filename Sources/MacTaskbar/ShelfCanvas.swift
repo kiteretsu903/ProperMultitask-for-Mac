@@ -791,7 +791,6 @@ final class ShelfTile: NSView {
         cancelOuterBounce()
         indexTargetLetter = nil
         cancelLetterJumpMotion()
-        if content.defocusActive { content.restoreForegroundFocus() }
     }
     func restoreListScroll(_ y:CGFloat) {
         guard verticalList else { return }
@@ -1008,7 +1007,6 @@ final class ShelfTile: NSView {
               dragLiftID == nil,
               !draggingProjection,
               !nativeListScrollActive,
-              !content.defocusActive,
               modalDimmer == nil,
               pointerLightBlocked?() != true else {
             suspendPointerLight()
@@ -1722,7 +1720,6 @@ final class ShelfTile: NSView {
         refreshTiles(self)
         if folderPresented { updateFolderPlate() }
         content.refreshMotionContainerState()
-        content.clearDefocusCache()
         retainedRoot?.content.refreshMotionContainerState()
         appearanceChanged?()
         materialAppearanceChanged?()
@@ -2190,7 +2187,7 @@ final class ShelfTile: NSView {
     var canAdoptBrowseScene: Bool { scope == nil && retainedRoot == nil && !searching && !alphabetPresented }
     func adoptBrowseScene(_ scene: ShelfBrowseScene) {
         precondition(scope == nil && retainedRoot == nil)
-        let previousPage = settledPage
+        let previousPage = targetPage
         let previousScrollY = scroll.contentView.bounds.minY
         let previousPages = pages
         let previousLetters = Set(items.filter { $0.presentation == .letterHeader }.map(\.name))
@@ -2207,7 +2204,14 @@ final class ShelfTile: NSView {
         swap(&browseMode,&scene.mode); swap(&categorySize,&scene.categorySize)
         searching = false; alphabetPresented = false
         let clampedPage = min(max(0,scene.page),max(0,pages-1))
-        targetPage = clampedPage; settledPage = clampedPage; offset = Double(clampedPage)
+        targetPage = clampedPage
+        if browseMode == .list || scene.alignedWithPage {
+            settledPage = clampedPage; offset = Double(clampedPage)
+        } else {
+            let visualOffset = min(Double(max(0,pages-1)),max(0,Double(scroll.contentView.bounds.minX/max(1,pageLayout.geometry.width))))
+            offset = visualOffset
+            settledPage = Int(visualOffset.rounded())
+        }
         scroll.canvas = self; content.canvas = self
         scroll.appearance = nil
         for tile in content.preparedTiles {
@@ -2636,7 +2640,7 @@ final class ShelfTile: NSView {
             (event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))
         if browseTransition.active && event.keyCode != 53 {
             if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
-            if !browseTransition.previewing && pagingKey { cancelBrowseTransition() }
+            if !browseTransition.previewing && (pagingKey || browseTransition.nearRest) { cancelBrowseTransition() }
             else if event.keyCode == 48 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f") { cancelBrowseTransition() }
             else { return true }
         }

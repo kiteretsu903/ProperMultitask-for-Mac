@@ -670,26 +670,9 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             foreground = host
         }
     }
-    private struct DefocusSnapshot {
-        let image: CGImage
-        let frame: CGRect
-        let viewport: CGRect
-        let dataRevision: Int
-        let layoutRevision: Int
-        let appearanceName: NSAppearance.Name?
-        let selection: String?
-    }
-    private static let blurContext = CIContext(options:[.cacheIntermediates:false])
-    static let defocusMaxRadius: CGFloat = 6
-    private static let defocusPad: CGFloat = 18
     private var pages: [Int:Page] = [:]
     private let foregroundPlane = ShelfForegroundPlane()
-    private let defocusOverlay = ShelfDefocusOverlay()
-    private var cachedDefocus: DefocusSnapshot?
-    private(set) var defocusActive = false
-    private var defocusAmount: CGFloat = 0
     var foregroundLayer: CALayer { foregroundPlane.layer! }
-    var defocusLayer: CALayer { defocusOverlay.layer! }
     var sceneSelection: String?
     private var folderPagesPending = false
     private var folderPagesWork: DispatchWorkItem?
@@ -737,11 +720,10 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             }
         }
     }
-    func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; cachedDefocus = nil; preparedListBand = nil; needsLayout = true; prepare() }
+    func present(_ values:[ShelfTileContent]) { self.values = values; dataRevision += 1; preparedListBand = nil; needsLayout = true; prepare() }
     /// Keep the retained page snapshot current when later layout prepares its tiles.
     func applyArtwork(_ updates: [Int:[CGImage]]) {
         guard !updates.isEmpty else { return }
-        cachedDefocus = nil
         for (index,images) in updates where values.indices.contains(index) {
             values[index].artwork = images
             indexedTiles[index]?.applyArtwork(images)
@@ -751,7 +733,6 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         guard values.indices.contains(index) else { return }
         values[index] = item
         dataRevision += 1
-        cachedDefocus = nil
     }
     func tile(at index:Int) -> ShelfTile? { indexedTiles[index] }
     override func layout() {
@@ -1052,108 +1033,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         }
         return pages.values.contains { pageHasLargeGlassPlate($0) }
     }
-    static func sharpOpacity(for amount: Double) -> Double {
-        let b = min(1,max(0,amount))
-        return 1-b*b
-    }
-    static func blurOpacity(for amount: Double) -> Double {
-        let b = min(1,max(0,amount))
-        let inverse = 1-b
-        return 1-inverse*inverse
-    }
-    var foregroundDefocus: CGFloat {
-        guard defocusActive else { return 0 }
-        let blurAlpha = Double((defocusLayer.presentation() ?? defocusLayer).opacity)
-        let b = 1-sqrt(max(0,1-blurAlpha))
-        return CGFloat(b)*Self.defocusMaxRadius
-    }
-    func warmForegroundDefocus(appearance: NSAppearance) {
-        let viewport = (enclosingScrollView?.documentVisibleRect ?? bounds).integral
-        guard !viewport.isEmpty else { return }
-        let activeSelection = canvas?.content === self ? canvas?.selected : sceneSelection
-        if let cached = cachedDefocus,
-           cached.viewport == viewport,
-           cached.dataRevision == dataRevision,
-           cached.layoutRevision == pageLayout.revision,
-           cached.appearanceName == appearance.name,
-           cached.selection == activeSelection {
-            return
-        }
-        let visiblePages = pages.values.filter { !$0.foreground.frame.intersection(viewport).isEmpty }
-        guard let first = visiblePages.first else { return }
-        let foreground: NSView = visiblePages.count == 1 ? first.foreground : foregroundPlane
-        let rawSample = viewport.insetBy(dx:-20,dy:-20).intersection(foreground.frame).integral
-        guard !rawSample.isEmpty else { return }
-        let localSample = foreground.convert(rawSample,from:self)
-        let sampleScale: CGFloat = 0.5
-        let pixelWidth = max(1,Int((rawSample.width*sampleScale).rounded()))
-        let pixelHeight = max(1,Int((rawSample.height*sampleScale).rounded()))
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixelWidth,pixelsHigh:pixelHeight,
-                                         bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,
-                                         colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
-        rep.size = rawSample.size
-        appearance.performAsCurrentDrawingAppearance {
-            foreground.layoutSubtreeIfNeeded()
-            foreground.cacheDisplay(in:localSample,to:rep)
-        }
-        guard let sharp = rep.cgImage else { return }
-        let source = CIImage(cgImage:sharp)
-        let filtered = source.applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:Self.defocusMaxRadius*sampleScale])
-        let scaledPad = Self.defocusPad*sampleScale
-        let outputExtent = source.extent.insetBy(dx:-scaledPad,dy:-scaledPad)
-        guard let blurred = Self.blurContext.createCGImage(filtered,from:outputExtent) else { return }
-        cachedDefocus = DefocusSnapshot(image:blurred,frame:rawSample.insetBy(dx:-Self.defocusPad,dy:-Self.defocusPad),
-                                        viewport:viewport,dataRevision:dataRevision,layoutRevision:pageLayout.revision,
-                                        appearanceName:appearance.name,selection:activeSelection)
-    }
-    func beginDefocusOverlay(appearance: NSAppearance) {
-        warmForegroundDefocus(appearance:appearance)
-        guard let snapshot = cachedDefocus else { return }
-        foregroundLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
-        defocusLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
-        defocusOverlay.frame = snapshot.frame
-        defocusLayer.contents = snapshot.image
-        defocusLayer.contentsGravity = .resize
-        defocusLayer.contentsScale = 1
-        foregroundLayer.opacity = 1
-        defocusLayer.opacity = 0
-        if defocusOverlay.superview !== self {
-            addSubview(defocusOverlay,positioned:.below,relativeTo:foregroundPlane)
-        }
-        defocusActive = true
-        defocusAmount = 0
-    }
-    func setForegroundDefocus(_ radius:CGFloat) {
-        guard defocusActive else { return }
-        let b = radius/Self.defocusMaxRadius
-        guard b != defocusAmount else { return }
-        defocusAmount = b
-        foregroundLayer.opacity = Float(Self.sharpOpacity(for:Double(b)))
-        defocusLayer.opacity = Float(Self.blurOpacity(for:Double(b)))
-    }
-    func applyAnimatedDefocusEnd(amount:Double) {
-        guard defocusActive else { return }
-        defocusAmount = CGFloat(amount)
-        foregroundLayer.opacity = Float(Self.sharpOpacity(for:amount))
-        defocusLayer.opacity = Float(Self.blurOpacity(for:amount))
-    }
-    func invalidateDefocusAmount() {
-        defocusAmount = -1
-    }
-    func restoreForegroundFocus() {
-        foregroundLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
-        defocusLayer.removeAnimation(forKey:ShelfBrowseTransition.animationKey)
-        foregroundLayer.opacity = 1
-        defocusLayer.opacity = 0
-        defocusOverlay.removeFromSuperview()
-        defocusActive = false
-        defocusAmount = 0
-    }
-    func clearDefocusCache() {
-        cachedDefocus = nil
-    }
     func collapseIdlePages(keeping page: Int, canvas: ShelfCanvas) {
-        cachedDefocus = nil
         releaseRetiredInputs()
         guard !pageLayout.geometry.verticalList else { return }
         let geometry = pageLayout.geometry
@@ -1225,16 +1105,4 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
 private final class ShelfForegroundPlane: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point:NSPoint) -> NSView? { nil }
-}
-
-private final class ShelfDefocusOverlay: NSView {
-    override var isFlipped: Bool { false }
-    override func hitTest(_ point:NSPoint) -> NSView? { nil }
-    override init(frame:NSRect) {
-        super.init(frame:frame); wantsLayer = true; clipsToBounds = false
-        layer?.contentsFormat = .RGBA8Uint
-        if #available(macOS 26.0, *) { layer?.preferredDynamicRange = .standard }
-        setAccessibilityElement(false); setAccessibilityHidden(true)
-    }
-    required init?(coder:NSCoder) { fatalError() }
 }

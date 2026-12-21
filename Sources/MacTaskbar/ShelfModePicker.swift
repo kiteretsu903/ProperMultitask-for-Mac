@@ -235,7 +235,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         CATransaction.commit()
         refreshHover(animated:false)
     }
-    func animateSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, fromPosition: CGPoint? = nil, progressSamples: [Double], keyTimes: [NSNumber], duration: TimeInterval, beginTime: CFTimeInterval, finalMode: ShelfBrowseMode) {
+    func animateSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, fromPosition: CGPoint? = nil, progressSamples: [Double], keyTimes: [NSNumber], duration: TimeInterval, finalMode: ShelfBrowseMode) {
         guard !progressSamples.isEmpty else { return }
         interactiveTransition = true
         hoveredMode = nil; pressedMode = nil
@@ -248,12 +248,11 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let animation = CAKeyframeAnimation(keyPath:"position")
         animation.values = points; animation.keyTimes = keyTimes
         animation.duration = duration; animation.calculationMode = .linear
-        animation.beginTime = plate.convertTime(beginTime,from:nil)
         animation.fillMode = .both; animation.isRemovedOnCompletion = false
         ShelfMotionRate.configure(animation)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         plate.position = targetPoint
-        selectionAnimationStart = beginTime; selectionAnimationOrigin = points[0].pointValue
+        selectionAnimationStart = CACurrentMediaTime(); selectionAnimationOrigin = points[0].pointValue
         plate.add(animation,forKey:"shelf-position")
         CATransaction.commit()
         refreshHover(animated:false)

@@ -257,13 +257,6 @@ import TaskbarCore
             let slot = try XCTUnwrap(plate.superlayer)
             let fill = try XCTUnwrap(plate.fillColor), stroke = try XCTUnwrap(plate.strokeColor)
             let path = try XCTUnwrap(plate.path)
-            let surface = canvas.content
-            surface.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
-            surface.setForegroundDefocus(ShelfContentSurface.defocusMaxRadius)
-            XCTAssertNotNil(surface.defocusLayer.contents)
-            XCTAssertTrue(sequence(first:plate as CALayer,next:{ $0.superlayer }).contains { $0 === surface.foregroundLayer })
-            XCTAssertEqual(surface.foregroundLayer.opacity,0)
-            surface.restoreForegroundFocus()
             _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
             canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
             canvas.animateScopeChange()
@@ -880,7 +873,7 @@ import TaskbarCore
         canvas.finishClosingFolder()
     }
 
-    func testClosingFolderRebindsScopeAfterCrossFolderSwitchAndInvalidatesDefocusCache() throws {
+    func testClosingFolderRebindsScopeAfterCrossFolderSwitch() throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
         let window = NSWindow(contentRect:canvas.frame,styleMask:[.borderless],backing:.buffered,defer:false)
@@ -913,9 +906,6 @@ import TaskbarCore
         canvas.project([folderA,folderB],scope:nil,title:"",searching:false,selection:nil)
         window.layoutIfNeeded()
         canvas.displayIfNeeded()
-        canvas.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
-        let beforeDefocus = try XCTUnwrap(canvas.content.defocusLayer.contents as AnyObject?)
-        canvas.content.restoreForegroundFocus()
 
         _ = try XCTUnwrap(canvas.folderAnchor(folderB.id))
         canvas.project(appsB,scope:folderB.id,title:folderB.name,searching:false,selection:nil)
@@ -930,9 +920,5 @@ import TaskbarCore
 
         canvas.project([updatedA,folderB],scope:nil,title:"",searching:false,selection:nil)
         XCTAssertEqual(canvas.content.tile(at:1)?.content?.previewIDs,originalBPreview)
-        canvas.content.beginDefocusOverlay(appearance:canvas.effectiveAppearance)
-        let afterDefocus = try XCTUnwrap(canvas.content.defocusLayer.contents as AnyObject?)
-        XCTAssertFalse(afterDefocus === beforeDefocus)
-        canvas.content.restoreForegroundFocus()
     }
 }
