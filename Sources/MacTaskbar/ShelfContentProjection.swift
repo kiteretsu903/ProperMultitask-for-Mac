@@ -25,13 +25,16 @@ struct ShelfTileContent: Equatable {
 
     func folderColumns(count:Int,limits:(columns:Int,rows:Int,wideColumns:Int)) -> Int {
         let limit = size == .twentySeven ? limits.wideColumns : limits.columns
-        // A complete preview already fits. Larger folders use the full available width.
+        // A complete preview already fits. Larger folders expand while keeping the preview grid populated.
         let capacity = size.previewCapacity - (category || size == .small ? 0 : 1)
         if count <= capacity {
             let columns = ShelfTileGeometry.previewColumns(size:size,count:count)
             return min(limit,columns,max(3,count))
         }
-        return min(limit,max(3,count))
+        let width = min(limit,size.previewColumns)
+        let rows = min(limits.rows,size.previewRows)
+        let maximum = rows > 1 ? max(width,(count-width)/(rows-1)) : count
+        return min(limit,max(width,maximum))
     }
 
     mutating func projectPreview(members:[String],limits:(columns:Int,rows:Int,wideColumns:Int)) {
@@ -42,13 +45,23 @@ struct ShelfTileContent: Equatable {
         let cells = width*rows
         let entrance = size != .small && (!category || members.count > cells)
         let reserved = entrance && rows == size.previewRows ? 1 : 0
-        let directCount = min(members.count,max(0,cells-reserved))
-        previewIDs = Array(members.prefix(directCount))
+        // Sample the same rows and columns the expanded page will show.
+        let indices = (0..<(cells-reserved)).map { ($0/width)*columns + $0%width }.prefix { $0 < members.count }
+        previewIDs = indices.map { members[$0] }
         miniatureCount = 0
         if entrance {
-            let miniatures = members.dropFirst(directCount).prefix(4)
-            previewIDs.append(contentsOf:miniatures)
-            miniatureCount = miniatures.count
+            // The entrance is a miniature of the adjacent first-page cells.
+            var slots = (0..<4).map { slot -> Int? in
+                let row = rows-1 + slot/2, column = width-1 + slot%2
+                let index = row*columns+column
+                guard reserved == 1, row < limits.rows, column < columns, index < members.count else { return nil }
+                return index
+            }
+            let used = Set(indices).union(slots.compactMap { $0 })
+            var extras = members.indices.lazy.filter { !used.contains($0) }.makeIterator()
+            for slot in slots.indices where slots[slot] == nil { slots[slot] = extras.next() }
+            previewIDs.append(contentsOf:slots.compactMap { $0.map { members[$0] } })
+            miniatureCount = previewIDs.count-indices.count
         }
     }
     // Preserve artwork positions even before decoding or when an app is unavailable.

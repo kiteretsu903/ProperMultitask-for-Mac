@@ -2277,9 +2277,30 @@ final class ShelfTile: NSView {
     func animateScopeChange() {
         animateFolderTransition(closing:false)
     }
+    private func refreshClosingFolderSource() {
+        guard let sourceTile = folderMorph?.sourceTile, var updated = sourceTile.content else { return }
+        let old = updated
+        updated.projectPreview(members: items.map(\.id), limits: folderLimits)
+        var artByID = Dictionary(zip(old.previewIDs, old.artwork).filter { $0.1 !== ShelfTileContent.placeholder },
+                                 uniquingKeysWith: { first, _ in first })
+        for item in items {
+            if let image = item.artwork.first, image !== ShelfTileContent.placeholder {
+                artByID[item.id] = image
+            }
+        }
+        updated.artwork = updated.previewIDs.map { artByID[$0] ?? ShelfTileContent.placeholder }
+        guard updated != old else { return }
+        sourceTile.content = updated
+        sourceTile.rebuildVisual()
+        if var saved = retainedRoot, let index = saved.items.firstIndex(where: { $0.id == updated.id }) {
+            saved.items[index] = updated
+            retainedRoot = saved
+        }
+    }
     func animateFolderClose(badgeText: String?, completion: @escaping () -> Void) {
         guard folderPresented else { completion(); return }
         guard !closingFolder else { return }
+        refreshClosingFolderSource()
         folderMorph?.closingBadge = badgeText
         animateFolderTransition(closing:true,completion:completion)
     }
