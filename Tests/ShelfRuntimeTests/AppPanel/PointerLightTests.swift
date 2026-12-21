@@ -807,4 +807,103 @@ import TaskbarCore
         XCTAssertFalse(activeAmbient.isHidden)
         XCTAssertEqual(activeAmbient.opacity, 1)
     }
+
+    func testExpandedFolderPointerLightSurvivesOpeningTailAndSettles() throws {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            throw XCTSkip("Pointer light is disabled when Reduce Transparency is active")
+        }
+        _ = NSApplication.shared
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+        let panel = PointerPanel(contentRect: canvas.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = canvas
+        defer {
+            panel.contentView = nil
+            panel.orderOut(nil)
+        }
+
+        let folderApps = (0..<4).map {
+            ShelfTileContent(
+                id: "app:\($0)", name: "App \($0)", detail: "", folder: false, available: true,
+                artwork: [ShelfTileContent.placeholder]
+            )
+        }
+        var folder = ShelfTileContent(
+            id: "folder:tools", name: "Tools", detail: "", folder: true, available: true,
+            size: .four
+        )
+        folder.projectPreview(members: folderApps.map(\.id), limits: canvas.folderLimits)
+        folder.artwork = Array(repeating: ShelfTileContent.placeholder, count: folder.previewIDs.count)
+
+        canvas.style(.init(), appearance: .dark)
+        canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        canvas.layoutSubtreeIfNeeded()
+        panel.orderFront(nil)
+
+        let rootTile = try XCTUnwrap(canvas.content.tile(at: 0))
+        let rootPreview0 = rootTile.previewFrame(0)
+        let rootPreview0Center = rootTile.convert(NSPoint(x: rootPreview0.midX, y: rootPreview0.midY), to: nil)
+
+        _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
+        canvas.project(folderApps, scope: folder.id, title: folder.name, searching: false, selection: nil)
+        canvas.animateScopeChange()
+
+        let tile0Center: NSPoint
+        if !ShelfInteractionMotion.reduced {
+            RunLoop.main.run(until: Date().addingTimeInterval(ShelfSpring.openingInteractionDelay + 0.06))
+            XCTAssertTrue(canvas.contentMotionActive)
+            XCTAssertFalse(canvas.bodyInputBlocked)
+            let tile0 = try XCTUnwrap(canvas.content.tile(at: 0))
+            tile0Center = tile0.convert(NSPoint(x: tile0.visibleArtworkFrame.midX, y: tile0.visibleArtworkFrame.midY), to: nil)
+            panel.mockedMouse = tile0Center
+            canvas.updatePointerLight(at: tile0Center)
+            XCTAssertNil(canvas.pointerLight.target)
+            XCTAssertFalse(canvas.pointerLight.edgesVisible)
+
+            let remaining = max(0.05, ShelfSpring.duration(closing: false) - ShelfSpring.openingInteractionDelay) + 0.06
+            RunLoop.main.run(until: Date().addingTimeInterval(remaining))
+        } else {
+            let tile0 = try XCTUnwrap(canvas.content.tile(at: 0))
+            tile0Center = tile0.convert(NSPoint(x: tile0.visibleArtworkFrame.midX, y: tile0.visibleArtworkFrame.midY), to: nil)
+            panel.mockedMouse = tile0Center
+            canvas.updatePointerLight(at: tile0Center)
+            XCTAssertNil(canvas.pointerLight.target)
+            XCTAssertFalse(canvas.pointerLight.edgesVisible)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+        }
+
+        XCTAssertFalse(canvas.contentMotionActive)
+        XCTAssertEqual(canvas.pointerLight.target, "app:0")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        canvas.updatePointerLight(at: tile0Center)
+        XCTAssertEqual(canvas.pointerLight.target, "app:0")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        let tile0 = try XCTUnwrap(canvas.content.tile(at: 0))
+        let tile1 = try XCTUnwrap(canvas.content.tile(at: 1))
+        let tile1Center = tile1.convert(NSPoint(x: tile1.visibleArtworkFrame.midX, y: tile1.visibleArtworkFrame.midY), to: nil)
+        panel.mockedMouse = tile1Center
+        canvas.updatePointerLight(at: tile1Center)
+        XCTAssertEqual(canvas.pointerLight.target, "app:1")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        let right0 = tile0.convert(NSPoint(x: tile0.visibleArtworkFrame.maxX, y: tile0.visibleArtworkFrame.midY), to: nil)
+        let left1 = tile1.convert(NSPoint(x: tile1.visibleArtworkFrame.minX, y: tile1.visibleArtworkFrame.midY), to: nil)
+        let gapPoint = NSPoint(x: (right0.x + left1.x) / 2, y: (right0.y + left1.y) / 2)
+        panel.mockedMouse = gapPoint
+        canvas.updatePointerLight(at: gapPoint)
+        XCTAssertNil(canvas.pointerLight.target)
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+
+        canvas.animateFolderClose(badgeText: nil) {
+            canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
+        }
+        panel.mockedMouse = rootPreview0Center
+        let closeWait = (ShelfInteractionMotion.reduced ? 0.10 : ShelfSpring.duration(closing: true)) + 0.08
+        RunLoop.main.run(until: Date().addingTimeInterval(closeWait))
+        XCTAssertFalse(canvas.contentMotionActive)
+        XCTAssertEqual(canvas.pointerLight.target, "folder:tools:preview:0")
+        XCTAssertTrue(canvas.pointerLight.edgesVisible)
+    }
 }

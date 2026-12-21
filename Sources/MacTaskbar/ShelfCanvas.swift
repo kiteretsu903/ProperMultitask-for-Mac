@@ -1004,7 +1004,7 @@ final class ShelfTile: NSView {
               !categoryDensityMotionActive,
               !previewDensityAnimating,
               !menuTracking,
-              !closingFolder,
+              !contentMotionActive,
               dragLiftID == nil,
               !draggingProjection,
               !nativeListScrollActive,
@@ -2372,7 +2372,13 @@ final class ShelfTile: NSView {
             } else { self.cancelContentMotion() }
         }
         contentMotionEnd = finishItem
-        DispatchQueue.main.asyncAfter(deadline:.now()+motion.duration,execute:finishItem)
+        DispatchQueue.main.asyncAfter(deadline:.now()+motion.duration) { [weak self] in
+            guard let self, self.contentMotionEnd === finishItem else { return }
+            finishItem.perform()
+            if let window = self.window, window.isVisible {
+                self.updatePointerLight(at: window.mouseLocationOutsideOfEventStream)
+            }
+        }
     }
     // Opening already owns the destination page. Allow hits and selection
     // without truncating the spring. Closing must first restore the root.
@@ -2542,6 +2548,7 @@ final class ShelfTile: NSView {
         expandedPlate?.endFade()
         folderPlate.removeAllAnimations()
         folderMorph?.endMotion()
+        pointerLightCache = nil
         contentMotionEnd?.cancel(); contentMotionEnd = nil; folderMotion = nil; closingFolder = false
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for view in folderForegroundViews+[rootBackdrop] {
