@@ -4,7 +4,7 @@ import TaskbarCore
 
 enum WindowContentEvidence { case clear, visible, unavailable }
 
-enum ContentWindowInspection: Equatable { case exclude, include, inspect }
+enum ContentWindowInspection: Equatable { case exclude, confirmedClear, include, inspect }
 
 // Guarded across AX worker and MainActor via LockedContentAdmission.
 // An unknown capture is never proof of transparency; a confirmed-clear candidate remains retryable.
@@ -20,9 +20,18 @@ struct ContentWindowAdmission {
     private var confirmedClear = Set<WindowIdentity>()
     private var pending: [WindowIdentity:Pending] = [:]
     func inspection(for id: WindowIdentity) -> ContentWindowInspection {
-        if excluded.contains(id) || confirmedClear.contains(id) { return .exclude }
+        if excluded.contains(id) { return .exclude }
+        if confirmedClear.contains(id) { return .confirmedClear }
         if admitted.contains(id) { return .include }
         return .inspect
+    }
+    mutating func reconsiderConfirmedClear(_ id: WindowIdentity, positiveStructure: Bool) -> Bool {
+        guard confirmedClear.contains(id) else { return true }
+        guard positiveStructure else { return false }
+        confirmedClear.remove(id)
+        admitted.insert(id)
+        pending[id] = nil
+        return true
     }
     mutating func includes(_ id: WindowIdentity, suspect: Bool, onScreen: Bool?, hidden: Bool,
                            minimized: Bool, now: TimeInterval) -> (include: Bool, request: UUID?) {

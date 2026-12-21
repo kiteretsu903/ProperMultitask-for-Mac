@@ -267,12 +267,12 @@ import TaskbarCore
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
             self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
-            self.scheduleBadgeTimerIfNeeded()
             if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                 self.refreshNotificationBadges()
             } else {
                 self.badgeReader.clear()
             }
+            self.scheduleBadgeTimerIfNeeded()
             let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.barStyle.metrics.barHeight
             let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
             self.appliedRectangleBarHeight = nextRectangleBarHeight
@@ -1378,7 +1378,7 @@ import TaskbarCore
         }
         timer.tolerance = interval <= 3 ? 0.5 : 3.0
         badgeTimer = timer
-        if wasStopped && ProcessInfo.processInfo.systemUptime - lastBadgeRefreshAt >= 3.0 {
+        if wasStopped && (taskbarActive || shelf.occupied) && ProcessInfo.processInfo.systemUptime - lastBadgeRefreshAt >= 3.0 {
             refreshNotificationBadges()
         }
     }

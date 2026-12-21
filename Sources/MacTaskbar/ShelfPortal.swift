@@ -110,55 +110,56 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let cg = artwork.cachedCGImage(for: app) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: 28, height: 28))
     }
+    private var effectiveCanvasSize: NSSize {
+        if let canvas { return canvas.bounds.size }
+        if let hint = gestureWarmupTarget?() {
+            return Self.frame(anchor: hint.anchor,visible: hint.screen.visibleFrame,configuration: configuration,alignment: alignment).size
+        }
+        return NSSize(width: configuration.width,height: configuration.height)
+    }
     private func entryPageArtworkIDs() -> Set<String> {
-        let cols = max(1, rootGridDimensions.columns)
-        let rows = max(1, rootGridDimensions.rows)
-        let perPage = max(1, cols * rows)
         let mode = browsePreferences.mode
         let targetPage = max(0, browseBookmarks[mode]?.page ?? 0)
-        if mode == .categories && (canvas == nil || contentProjection.artworkIDs.isEmpty) {
-            var ids = Set(visibleCatalogue.prefix(perPage).map(\.id))
-            if customCategories, let custom = categorySnapshot.state.custom {
-                for group in custom.groups {
-                    let members = visibleCatalogue.filter { custom.assignments[$0.id] == group.id }.map(\.id)
-                    ids.formUnion(members.prefix(9))
-                }
+        let projection: ShelfContentProjection
+        let geometry: ShelfContentLayout
+        if let canvas, !contentProjection.artworkIDs.isEmpty,
+           contentProjection.mode == mode, contentProjection.scope == nil,
+           contentProjection.query.isEmpty, !contentProjection.alphabet {
+            projection = contentProjection
+            geometry = canvas.pageLayout.geometry
+        } else {
+            let size = effectiveCanvasSize
+            let tree = browsing(mode: mode)
+            let grid: (columns: Int, rows: Int)
+            if mode == .categories {
+                let metrics = canvas?.categoryGridMetrics ?? ShelfCanvas.categoryGridMetrics(for: size)
+                grid = (metrics.gridColumns, metrics.gridRows)
             } else {
-                let groups = Dictionary(grouping: visibleCatalogue) { $0.category ?? "" }
-                for members in groups.values { ids.formUnion(members.prefix(9).map(\.id)) }
+                grid = rootGridDimensions
+            }
+            let limits = canvas?.folderLimits ?? ShelfCanvas.folderLimits(for: size, configuration: configuration)
+            projection = ShelfContentProjection(
+                tree: tree,applications: apps,visibleCatalogue: visibleCatalogue,
+                parents: browsingSnapshot?.index.parents ?? [:],mode: mode,folder: nil,query: "",
+                selection: nil,hidden: hiddenApplications,sections: mode == .list ? alphabetSections : [],
+                alphabet: false,folderLimits: limits,badges: [:]
+            )
+            geometry = ShelfCanvas.makeContentGeometry(for: size,mode: mode,gridDimensions: grid,projection: projection)
+        }
+        var ids = Set<String>()
+        if geometry.verticalList {
+            let topIndices = geometry.listIndices(in: CGRect(x: 0,y: 0,width: geometry.width,height: geometry.height))
+            let clampedY = max(0,min(listScroll,geometry.contentSize.height - geometry.height))
+            let restoredIndices = geometry.listIndices(in: CGRect(x: 0,y: clampedY,width: geometry.width,height: geometry.height))
+            for index in Set(topIndices).union(restoredIndices) where projection.artworkIDs.indices.contains(index) {
+                ids.formUnion(projection.artworkIDs[index])
             }
             return ids
         }
-        let tree = browsing(mode: mode)
-        let rootItems = tree.visibleItems(in: nil, hiding: hiddenApplications)
-        let candidatePages = Set([0, targetPage])
-        var ids = Set<String>()
-        if let canvas, !contentProjection.artworkIDs.isEmpty {
-            let geometry = canvas.pageLayout.geometry
-            if geometry.verticalList {
-                for index in 0..<min(contentProjection.artworkIDs.count, perPage) {
-                    ids.formUnion(contentProjection.artworkIDs[index])
-                }
-            } else {
-                for pageIndex in candidatePages {
-                    for index in geometry.indices(on: pageIndex) where contentProjection.artworkIDs.indices.contains(index) {
-                        ids.formUnion(contentProjection.artworkIDs[index])
-                    }
-                }
-            }
-            ids.formUnion(canvas.retainedRootArtworkIDs(pages: candidatePages))
-        }
-        if !ids.isEmpty { return ids }
-        for pageIndex in candidatePages {
-            let start = min(rootItems.count, pageIndex * perPage)
-            let end = min(rootItems.count, start + perPage)
-            for itemID in rootItems[start..<end] {
-                if let folder = tree.folders[itemID] {
-                    let members = folder.apps.filter { !hiddenApplications.contains($0) }
-                    ids.formUnion(members.prefix(folder.size.previewCapacity))
-                } else {
-                    ids.insert(itemID)
-                }
+        let clampedTarget = min(targetPage,max(0,geometry.pageCount - 1))
+        for pageIndex in Set([0, clampedTarget]) where pageIndex < geometry.pageCount {
+            for index in geometry.indices(on: pageIndex) where projection.artworkIDs.indices.contains(index) {
+                ids.formUnion(projection.artworkIDs[index])
             }
         }
         return ids
@@ -563,7 +564,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func browsing(mode:ShelfBrowseMode) -> ShelfArrangement {
         if mode == .categories {
-            let metrics = canvas!.categoryGridMetrics
+            let metrics = canvas?.categoryGridMetrics ?? ShelfCanvas.categoryGridMetrics(for: effectiveCanvasSize)
             let dimensions = (columns:metrics.gridColumns,rows:metrics.gridRows)
             if let librarySnapshot, librarySnapshotGrid?.columns == dimensions.columns, librarySnapshotGrid?.rows == dimensions.rows { return librarySnapshot }
             let effective = metrics.effectiveSize(for:browsePreferences.categorySize)
@@ -2018,6 +2019,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         alertPopover.dismiss(animated: false)
     }
     private func endVisibleSession() {
+        let endedSession = occupied || localMonitor != nil
         pendingSaveFailurePrompt = false
         pendingCategoryFailurePrompt = nil
         pendingCategoryFailureIsReconcile = false
@@ -2028,7 +2030,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
         cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); canvas?.content.clearDefocusCache(); invalidateBrowseSceneCache()
         flushDiagnostics()
-        if intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
+        if endedSession, intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
     private func project(animateCategoryDensity: Bool = false,prepared:ShelfContentProjection? = nil) {
         guard let canvas else { return }

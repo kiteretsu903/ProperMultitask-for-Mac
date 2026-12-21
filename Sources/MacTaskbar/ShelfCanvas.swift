@@ -1294,33 +1294,75 @@ final class ShelfTile: NSView {
     override var isFlipped: Bool { true }
     private var categoryAnchorsGrid: (columns:Int,rows:Int)?
     private static let gridShadowVerticalBleed: CGFloat = 36
-    private var rootContentFrame: NSRect {
+    static func rootContentFrame(for size: NSSize) -> NSRect {
         // One header row ends at 64pt; keep a 20pt gap and the footer at 48pt.
-        NSRect(x:0,y:84,width:max(136,bounds.width),height:max(96,bounds.height-132))
+        NSRect(x:0,y:84,width:max(136,size.width),height:max(96,size.height-132))
     }
-    private var rootGridVerticalBleed: CGFloat {
-        let frame = rootContentFrame
-        return min(Self.gridShadowVerticalBleed,frame.minY,max(0,bounds.height-frame.maxY))
+    static func rootGridVerticalBleed(for size: NSSize) -> CGFloat {
+        let frame = rootContentFrame(for: size)
+        return min(Self.gridShadowVerticalBleed,frame.minY,max(0,size.height-frame.maxY))
     }
-    private var rootScrollFrame: NSRect {
-        rootContentFrame.insetBy(dx:0,dy:-rootGridVerticalBleed)
+    static func rootScrollFrame(for size: NSSize) -> NSRect {
+        rootContentFrame(for: size).insetBy(dx:0,dy:-rootGridVerticalBleed(for: size))
     }
+    static func listContentFrame(for size: NSSize) -> NSRect {
+        // Keep the header fixed, but let rows reach the panel's inner edge.
+        NSRect(x:0,y:72,width:max(136,size.width),height:max(96,size.height-80))
+    }
+    private static func rootDensityHeight(for size: NSSize) -> CGFloat { max(96,size.height-172) }
+    static func categoryGridMetrics(for size: NSSize) -> ShelfCategoryGridMetrics {
+        let height = rootDensityHeight(for: size)
+        let rows = max(1,min(4,Int(height/170)))
+        let side = min(180,max(144,height/CGFloat(rows)-32))
+        let squareColumns = max(1,Int(max(1,size.width-48)/(side+24)))
+        return ShelfCategoryGridMetrics(squareColumns:squareColumns,squareRows:rows)
+    }
+    static func rootGridDimensions(for size: NSSize, configuration: ShelfConfiguration) -> (columns:Int,rows:Int) {
+        (max(4,min(configuration.columns,Int(max(88,size.width-48)/72))),
+         max(2,min(configuration.rows,Int(rootDensityHeight(for: size)/84))))
+    }
+    static func folderLimits(for size: NSSize, configuration: ShelfConfiguration) -> (columns:Int,rows:Int,wideColumns:Int) {
+        let grid = rootGridDimensions(for: size, configuration: configuration)
+        let cellHeight = rootContentFrame(for: size).height/CGFloat(grid.rows)
+        let width = size.width-80-32
+        let height = size.height-ShelfFolderHeading.reservedHeight-96
+        let available = max(1,Int(width/72))
+        return (min(8,grid.columns,available),min(4,max(1,Int(height/cellHeight))),min(9,available))
+    }
+    static func makeContentGeometry(for size: NSSize, mode: ShelfBrowseMode, gridDimensions: (columns:Int,rows:Int), projection: ShelfContentProjection) -> ShelfContentLayout {
+        let geometry = ShelfContentLayout()
+        let scrollFrame = mode == .list ? listContentFrame(for: size) : rootScrollFrame(for: size)
+        geometry.verticalList = mode == .list
+        geometry.listHeaders = mode == .list ? projection.items.indices.filter { projection.items[$0].presentation == .letterHeader } : []
+        geometry.horizontalInset = 24
+        geometry.verticalInset = mode == .list ? 0 : rootGridVerticalBleed(for: size)
+        geometry.width = scrollFrame.width
+        geometry.height = scrollFrame.height
+        geometry.columns = max(1,gridDimensions.columns)
+        geometry.rows = max(1,gridDimensions.rows)
+        var footprints = projection.items.map { $0.size.footprint }
+        var anchors: [ShelfGrid.Position?] = projection.items.map { projection.positions[$0.id] }
+        if !geometry.verticalList, footprints.contains(where: { !$0.fits(columns:geometry.columns,rows:geometry.rows) }) {
+            footprints = footprints.map {
+                $0.fits(columns:geometry.columns,rows:geometry.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:geometry.columns,rows:geometry.rows) ? ShelfFolderSize.nine.footprint : .unit)
+            }
+            anchors = []
+        }
+        geometry.anchors = anchors
+        geometry.footprints = footprints
+        geometry.count = projection.items.count
+        return geometry
+    }
+    private var rootContentFrame: NSRect { Self.rootContentFrame(for: bounds.size) }
+    private var rootGridVerticalBleed: CGFloat { Self.rootGridVerticalBleed(for: bounds.size) }
+    private var rootScrollFrame: NSRect { Self.rootScrollFrame(for: bounds.size) }
     private var activeContentFrame: NSRect {
         folderPresented ? scroll.frame : (verticalList ? listContentFrame : rootContentFrame)
     }
-    private var listContentFrame: NSRect {
-        // Keep the header fixed, but let rows reach the panel's inner edge.
-        NSRect(x:0,y:72,width:max(136,bounds.width),height:max(96,bounds.height-80))
-    }
+    private var listContentFrame: NSRect { Self.listContentFrame(for: bounds.size) }
     // Reclaim header space as row spacing without changing saved grid density.
-    private var rootDensityHeight: CGFloat { max(96,bounds.height-172) }
-    var categoryGridMetrics: ShelfCategoryGridMetrics {
-        let height = rootDensityHeight
-        let rows = max(1,min(4,Int(height/170)))
-        let side = min(180,max(144,height/CGFloat(rows)-32))
-        let squareColumns = max(1,Int(max(1,bounds.width-48)/(side+24)))
-        return ShelfCategoryGridMetrics(squareColumns:squareColumns,squareRows:rows)
-    }
+    private var rootDensityHeight: CGFloat { Self.rootDensityHeight(for: bounds.size) }
+    var categoryGridMetrics: ShelfCategoryGridMetrics { Self.categoryGridMetrics(for: bounds.size) }
     var categoryGridDimensions: (columns:Int,rows:Int) {
         let metrics = categoryGridMetrics
         return (metrics.gridColumns,metrics.gridRows)
@@ -1334,14 +1376,9 @@ final class ShelfTile: NSView {
         return 24+ShelfTile.gridArtworkFrame(size,category:true).minX
     }
     private var folderCellHeight: CGFloat { rootContentFrame.height/CGFloat(rootGridRows) }
-    var folderLimits: (columns:Int,rows:Int,wideColumns:Int) {
-        let width = bounds.width-80-32
-        let height = bounds.height-ShelfFolderHeading.reservedHeight-96
-        let available = max(1,Int(width/72))
-        return (min(8,rootGridColumns,available),min(4,max(1,Int(height/folderCellHeight))),min(9,available))
-    }
-    var rootGridColumns: Int { max(4,min(configuration.columns,Int(max(88,bounds.width-48)/72))) }
-    var rootGridRows: Int { max(2,min(configuration.rows,Int(rootDensityHeight/84))) }
+    var folderLimits: (columns:Int,rows:Int,wideColumns:Int) { Self.folderLimits(for: bounds.size, configuration: configuration) }
+    var rootGridColumns: Int { Self.rootGridDimensions(for: bounds.size, configuration: configuration).columns }
+    var rootGridRows: Int { Self.rootGridDimensions(for: bounds.size, configuration: configuration).rows }
     var capacity: Int { pageLayout.geometry.capacity }
     var pages: Int { pageLayout.geometry.pageCount }
     override init(frame: NSRect) {
@@ -2694,30 +2731,12 @@ final class ShelfTile: NSView {
         content.setPresentationActive(true)
         scroll.isHidden = false
     }
-    func retainedRootArtworkIDs(pages: Set<Int>) -> Set<String> {
-        guard let root = retainedRoot else { return [] }
-        let geometry = root.layout.geometry
-        var ids = Set<String>()
-        if geometry.verticalList {
-            for item in root.items.prefix(max(1, geometry.columns * geometry.rows)) {
-                ids.formUnion(item.folder ? item.previewIDs : [item.id])
-            }
-            return ids
-        }
-        for pageIndex in pages {
-            for index in geometry.indices(on: pageIndex) where root.items.indices.contains(index) {
-                let item = root.items[index]
-                ids.formUnion(item.folder ? item.previewIDs : [item.id])
-            }
-        }
-        return ids
-    }
-    func reclaimIdleMemory(entryPage: Int, retainedArtworkIDs: Set<String> = []) {
+    func reclaimIdleMemory(entryPage: Int, retainedArtworkIDs: Set<String>) {
         endNativeListScroll()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }
         retiredDragScrolls.removeAll()
         if scope == nil { retainedRoot = nil }
-        else if !retainedArtworkIDs.isEmpty, var root = retainedRoot {
+        else if var root = retainedRoot {
             var trimmed: [Int: [CGImage]] = [:]
             for index in root.items.indices {
                 let item = root.items[index]

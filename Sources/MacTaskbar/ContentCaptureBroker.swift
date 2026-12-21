@@ -68,6 +68,9 @@ final class LockedContentAdmission: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }; return body(&state)
     }
     func inspection(for id: WindowIdentity) -> ContentWindowInspection { access { $0.inspection(for: id) } }
+    func reconsiderConfirmedClear(_ id: WindowIdentity, positiveStructure: Bool) -> Bool {
+        access { $0.reconsiderConfirmedClear(id, positiveStructure: positiveStructure) }
+    }
     func includes(_ id: WindowIdentity, suspect: Bool, onScreen: Bool?, hidden: Bool, minimized: Bool, now: Double) -> (include: Bool,request: UUID?) {
         access { $0.includes(id,suspect: suspect,onScreen: onScreen,hidden: hidden,minimized: minimized,now: now) }
     }

@@ -339,6 +339,12 @@ final class WindowService {
                     switch self.contentAdmission.inspection(for: identity) {
                     case .exclude:
                         continue
+                    case .confirmedClear:
+                        let positiveStructure = minimized ||
+                            (!subrole.isEmpty && subrole != kAXStandardWindowSubrole) ||
+                            (AX.value(w,kAXChildrenAttribute) as? [AnyObject])?.isEmpty == false ||
+                            [kAXCloseButtonAttribute,kAXMinimizeButtonAttribute,kAXZoomButtonAttribute].contains { AX.value(w,$0) != nil }
+                        guard self.contentAdmission.reconsiderConfirmedClear(identity,positiveStructure: positiveStructure) else { continue }
                     case .include:
                         break
                     case .inspect:

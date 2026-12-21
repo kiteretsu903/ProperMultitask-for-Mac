@@ -532,10 +532,13 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.20)
         XCTAssertTrue(triggers.isEmpty)
 
-        // Waiting beyond the double-tap window expires the first-tap state cleanly.
-        try await Task.sleep(for: .milliseconds(500))
-        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 2.0)
-        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 2.05)
+        // Waiting beyond the scheduled expiry resets state even when synthetic timestamps stay within the gap.
+        try await Task.sleep(for: .milliseconds(600))
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 1.35)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.40)
         XCTAssertTrue(triggers.isEmpty)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: .command, timestamp: 1.55)
+        global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.60)
+        XCTAssertEqual(triggers, [.action(.toggleAppPanel)])
     }
 }
