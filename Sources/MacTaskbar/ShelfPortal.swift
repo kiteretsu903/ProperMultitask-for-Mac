@@ -692,7 +692,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func switchBrowseMode(_ mode:ShelfBrowseMode) {
         guard mode != browsePreferences.mode, intent.drag == nil, activeDialog == nil, !removingApp, canvas?.composing != true else { return }
         canvas?.cancelCategoryDensityMotion()
-        cancelBrowseGesture()
+        cancelBrowseGesture(resumePendingPage:false)
         let prepared = canvas?.canAdoptBrowseScene == true ? buildBrowseScene(for:mode,entryFrom:nil) : nil
         if let canvas {
             performBrowseChange(on:canvas,to:mode,prepared:prepared,entryPage:nil)
@@ -1452,7 +1452,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if self.intent.folder == nil && self.intent.query.isEmpty { self.intent.rootFocus = id }
         }
         c.beforePageLayoutChange = { [weak self] in
-            self?.cancelBrowseGesture(); self?.interruptPagePlayback()
+            self?.cancelBrowseGesture(resumePendingPage:false); self?.interruptPagePlayback()
         }
         c.beforePointerHit = { [weak self] in
             self?.interruptPagePlayback()
@@ -2219,7 +2219,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
-    private func cancelBrowseGesture() {
+    private func resumeInterruptedPageIfNeeded() {
+        guard let canvas, !canvas.verticalList, !canvas.folderPresented, browseEdge == nil, pagePlayback == nil,
+              intent.wantsVisible, !projectingView, !canvas.browseTransition.active,
+              abs(intent.offset-Double(intent.target)) > 0.001 else { return }
+        animatePage()
+    }
+    private func cancelBrowseGesture(resumePendingPage: Bool = true) {
         canvas?.cancelOuterBounce()
         outerBounce = nil
         if browseEdge != nil {
@@ -2233,6 +2239,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         browseEdge = nil
         if canvas?.browseTransition.active != true { browsePreview = nil; retiringBrowseScene = nil }
+        if resumePendingPage { resumeInterruptedPageIfNeeded() }
     }
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
         intent.folder == nil && canvas.canAdoptBrowseScene && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
@@ -2391,11 +2398,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
            retired.mode != .categories || retired.categorySize == browsePreferences.categorySize {
             warmBrowseScenes[retired.mode] = retired
         }
-        if let canvas, !canvas.verticalList, !canvas.folderPresented, browseEdge == nil, pagePlayback == nil,
-           intent.wantsVisible, !projectingView, !canvas.browseTransition.active,
-           abs(intent.offset-Double(intent.target)) > 0.001 {
-            animatePage()
-        }
+        resumeInterruptedPageIfNeeded()
         if hasDeferredPresentation { flushDeferredPresentation() }
         scheduleAdjacentBrowseWarming()
     }
@@ -2443,7 +2446,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         performBrowseChange(on:canvas,to:targetMode,prepared:prepared,entryPage:entryPage)
     }
     private func cancelNavigation() {
-        cancelBrowseGesture()
+        cancelBrowseGesture(resumePendingPage:false)
         interruptPagePlayback(); gestureToken = nil; gestureInput = nil
         browseGestureOwner = nil; pendingListEvents.removeAll()
         pageMotion = nil
@@ -2576,12 +2579,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         if claiming, canvas.browseTransition.active {
             let total = abs(effectiveDelta)
-            if total >= 0.008, canvas.browseTransition.canTakeOver,
+            let eligibleReverse: (source:ShelfBrowseMode,target:ShelfBrowseMode,direction:Double,targetIsCurrent:Bool)?
+            if canvas.browseTransition.canTakeOver, browsePreview != nil,
                let pair = canvas.browseTransition.activePair,
-               browsePreview != nil,
-               (pair.targetIsCurrent && effectiveDelta*pair.direction < 0) || (!pair.targetIsCurrent && effectiveDelta*pair.direction > 0),
-               let taken = canvas.browseTransition.takeOver() {
-                browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
+               (pair.targetIsCurrent && effectiveDelta*pair.direction < 0) || (!pair.targetIsCurrent && effectiveDelta*pair.direction > 0) {
+                eligibleReverse = pair
+            } else {
+                eligibleReverse = nil
+            }
+            if let pair = eligibleReverse {
+                if total >= 0.008, let taken = canvas.browseTransition.takeOver() {
+                    browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
+                }
             } else if total >= 0.006, !canvas.browseTransition.previewing {
                 canvas.browseTransition.cancel()
                 let origin = isRootBrowseEdgeEligible(canvas) ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
@@ -2611,8 +2620,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if let playback = pagePlayback {
                     pagePlayback = nil; pageMotion = nil
                     let current = playback.cancel()
-                    intent.offset = current.position
-                    intent.page = intent.target
+                    if abs(current.position-Double(intent.target)) <= 0.001 {
+                        intent.settle(epoch:intent.navigationEpoch)
+                        syncNavigation()
+                    } else {
+                        intent.offset = current.position
+                        intent.page = intent.target
+                    }
                 }
                 beginBrowsePreview(target)
             }
@@ -2781,14 +2795,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func escape() {
         guard canvas?.composing != true else { return }
         if alertPopover.isShown { alertPopover.dismiss(animated: true); return }
-        if canvas?.browseTransition.previewing == true {
-            cancelBrowseGesture()
-            if let canvas, !canvas.verticalList, !canvas.folderPresented, pagePlayback == nil,
-               abs(intent.offset-Double(intent.target)) > 0.001 {
-                animatePage()
-            }
-            return
-        }
+        if canvas?.browseTransition.previewing == true { cancelBrowseGesture(); return }
         if dragID != nil { cancelDrag(restore: true); return }
         if canvas?.editingApps == true { canvas?.setEditingApps(false); intent.armed = nil; return }
         if renameID != nil { canvas?.cancelRename(); renameID = nil; return }

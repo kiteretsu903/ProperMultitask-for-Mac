@@ -16,9 +16,11 @@ import TaskbarCore
         let surface: ShelfContentSurface
         let scroll: ShelfScrollView?
         var base: Pose
-        init(view:NSView,surface:ShelfContentSurface,scroll:ShelfScrollView? = nil,pose:Pose = .identity) {
+        var targetX: CGFloat
+        var fadesOut: Bool
+        init(view:NSView,surface:ShelfContentSurface,scroll:ShelfScrollView? = nil,pose:Pose = .identity,targetX:CGFloat = 0,fadesOut:Bool = false) {
             self.view = view; self.surface = surface; self.scroll = scroll
-            base = pose
+            base = pose; self.targetX = targetX; self.fadesOut = fadesOut
             view.wantsLayer = true
         }
     }
@@ -170,8 +172,6 @@ import TaskbarCore
         }
         visualSign = modeDirection(from:oldMode,to:mode)
         self.reduced = reduced
-        pageWidth = canvas.pageLayout.geometry.width
-        distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
         modes = (oldMode,mode)
         pillOrigin = pillStart
         travel = 0
@@ -205,17 +205,24 @@ import TaskbarCore
         update()
         guard canvas.window != nil else { cancel(); return }
         sources.removeAll { $0.view === canvas.scroll }
+        pageWidth = max(canvas.pageLayout.geometry.width,canvas.bounds.width)
+        distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
+        for source in sources {
+            let exitSign: CGFloat = source.base.x == 0 ? visualSign : (source.base.x < 0 ? -1 : 1)
+            source.targetX = exitSign*distance
+            source.fadesOut = true
+        }
         let keepsScroll = oldScroll !== canvas.scroll && !oldScroll.isHidden
         if keepsScroll {
             canvas.scroll.superview!.addSubview(oldScroll,positioned:.below,relativeTo:canvas.scroll)
-            sources.append(Scene(view:oldScroll,surface:oldSurface,scroll:oldScroll,pose:oldPose))
+            sources.append(Scene(view:oldScroll,surface:oldSurface,scroll:oldScroll,pose:oldPose,targetX:visualSign*distance,fadesOut:oldPose != .identity))
         } else if oldSurface !== canvas.content {
             let clip = ShelfBrowsePlane(frame:viewport)
             clip.wantsLayer = true; clip.clipsToBounds = true
             clip.setAccessibilityHidden(true); clip.addSubview(oldSurface)
             oldSurface.frame.origin = NSPoint(x:-document.minX,y:-document.minY)
             canvas.scroll.superview!.addSubview(clip,positioned:.below,relativeTo:canvas.scroll)
-            sources.append(Scene(view:clip,surface:oldSurface,pose:oldPose))
+            sources.append(Scene(view:clip,surface:oldSurface,pose:oldPose,targetX:visualSign*distance,fadesOut:oldPose != .identity))
         }
         prepareIncomingForWindow(canvas.scroll,surface:canvas.content)
         previewFinished = finished
@@ -252,7 +259,7 @@ import TaskbarCore
         modes = (sourceMode,target.mode)
         pillOrigin = nil
         previewing = true; travel = 0; previewScene = target; commitPreview = commit; previewFinished = finished
-        sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)]
+        sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll,targetX:visualSign*distance)]
         canvas.scroll.superview!.addSubview(target.scroll,positioned:.above,relativeTo:canvas.scroll)
         prepareIncomingForWindow(target.scroll,surface:target.content)
         target.content.setAccessibilityHidden(true)
@@ -340,7 +347,11 @@ import TaskbarCore
     private func pose(_ scene:Scene,at p:Double,incoming:Bool) -> Pose {
         let value = ShelfBrowseMotion.pose(progress:p,incoming:incoming,reduced:reduced)
         if incoming { return Pose(alpha:Float(value.opacity),x:visualSign*distance*CGFloat(value.x),scale:CGFloat(value.scale)) }
-        return Pose(alpha:scene.base.alpha*Float(value.opacity),x:scene.base.x+visualSign*distance*CGFloat(value.x),scale:scene.base.scale*CGFloat(value.scale))
+        let alpha = scene.fadesOut
+            ? scene.base.alpha*Float(ShelfBrowseMotion.chromeOpacity(progress:p,incoming:false))
+            : scene.base.alpha*Float(value.opacity)
+        let x = reduced ? 0 : scene.base.x+(scene.targetX-scene.base.x)*CGFloat(value.x)
+        return Pose(alpha:alpha,x:x,scale:scene.base.scale*CGFloat(value.scale))
     }
     private func applyDirectPose(_ scene:Scene,progress p:Double,incoming:Bool) {
         let value = pose(scene,at:p,incoming:incoming)

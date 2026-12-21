@@ -2191,6 +2191,7 @@ final class ShelfTile: NSView {
         let previousScrollY = scroll.contentView.bounds.minY
         let previousPages = pages
         let previousLetters = Set(items.filter { $0.presentation == .letterHeader }.map(\.name))
+        let incomingAligned = scene.alignedWithPage
         scene.content.unfreezePresentation()
         scene.content.sceneSelection = nil
         if scene.scroll.superview == nil, let parent = scroll.superview {
@@ -2205,7 +2206,7 @@ final class ShelfTile: NSView {
         searching = false; alphabetPresented = false
         let clampedPage = min(max(0,scene.page),max(0,pages-1))
         targetPage = clampedPage
-        if browseMode == .list || scene.alignedWithPage {
+        if browseMode == .list || incomingAligned {
             settledPage = clampedPage; offset = Double(clampedPage)
         } else {
             let visualOffset = min(Double(max(0,pages-1)),max(0,Double(scroll.contentView.bounds.minX/max(1,pageLayout.geometry.width))))

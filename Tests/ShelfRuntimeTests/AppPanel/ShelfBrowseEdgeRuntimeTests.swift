@@ -65,10 +65,10 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             timestamp += interval; cg.timestamp = UInt64(timestamp*1e9)
             canvas.scroll.scrollWheel(with:try XCTUnwrap(NSEvent(cgEvent:cg)))
         }
-        func key(_ canvas:ShelfCanvas,code:UInt16,modifiers:NSEvent.ModifierFlags = []) throws {
+        func key(_ canvas:ShelfCanvas,code:UInt16,modifiers:NSEvent.ModifierFlags = [],characters:String = "") throws {
             let event = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:modifiers,
                 timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:canvas.window?.windowNumber ?? 0,
-                context:nil,characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:code))
+                context:nil,characters:characters,charactersIgnoringModifiers:characters,isARepeat:false,keyCode:code))
             _ = canvas.key(event)
         }
     }
@@ -790,6 +790,18 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 !canvas.browseTransition.active && canvas.settledPage == homeLast && canvas.offset == Double(homeLast)
             }
             canvas.navigate?(homeLast-1)
+            try await wait("Home did not return to penultimate page for Cmd+F check") { canvas.settledPage == homeLast-1 && canvas.offset == Double(homeLast-1) }
+            try input.pull(canvas,direction:1,steps:3)
+            try input.send(canvas,phase:4)
+            try input.pull(canvas,direction:1,steps:2)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            try input.key(canvas,code:3,modifiers:[.command],characters:"f")
+            XCTAssertFalse(canvas.browseTransition.active)
+            try input.send(canvas,phase:4)
+            try await wait("Cmd+F cancel did not finish settling interrupted pagePlayback") {
+                canvas.settledPage == homeLast && canvas.offset == Double(homeLast)
+            }
+            canvas.navigate?(homeLast-1)
             try await wait("Home did not return to penultimate page") { canvas.settledPage == homeLast-1 && canvas.offset == Double(homeLast-1) }
             try input.pull(canvas,direction:1,steps:3)
             try input.send(canvas,phase:4)
@@ -865,22 +877,49 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton],transitionOpacity:0)
             XCTAssertFalse(canvas.densityPicker.isHidden)
             XCTAssertFalse(canvas.categoryManagerButton.isHidden)
-            try input.pull(canvas,direction:1,steps:3)
+            try input.send(canvas,phase:1,dx:-0.007*width)
+            XCTAssertTrue(canvas.browseTransition.active)
+            XCTAssertFalse(canvas.browseTransition.previewing,"Small eligible reverse delta below 0.008 must stay pending for takeover")
+            try input.send(canvas,phase:2,dx:-0.18*width)
             XCTAssertTrue(canvas.browseTransition.previewing,"Opposite-direction pull during settle must take over the live pair")
             try input.send(canvas,phase:4)
             XCTAssertEqual(canvas.browseMode,.categories)
             XCTAssertTrue(canvas.content === categoriesContent,"Taken-over reversal must restore the original Categories content")
             try await wait("Takeover return did not retire") { !canvas.browseTransition.active }
 
-            // Interrupted reverse header switches keep category buttons free of stray implicit opacity animations.
+            // Interrupted reverse header switches keep category buttons free of stray implicit opacity animations and fade displaced sources to 0.
             portal.switchBrowseMode(.custom)
             try await wait("Header switch to Home did not retire") { !canvas.browseTransition.active }
+            let displacedHome = canvas.scroll
             portal.switchBrowseMode(.categories)
             portal.switchBrowseMode(.custom)
             XCTAssertEqual(canvas.browseMode,.custom)
+            let displacedFade = try XCTUnwrap((displacedHome.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
+            XCTAssertEqual(try XCTUnwrap(displacedFade.values?.last as? NSNumber).doubleValue,0,accuracy:0.001)
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton])
             try await wait("Interrupted reverse header switch did not retire") { !canvas.browseTransition.active }
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton],hidden:true)
+
+            // Reversing a Categories -> List edge swipe that interrupted Categories paging preserves fractional offset and finishes settling.
+            portal.switchBrowseMode(.categories)
+            try await wait("Categories did not reopen") { canvas.browseMode == .categories && !canvas.browseTransition.active }
+            canvas.navigate?(categoriesLast-1)
+            try await wait("Categories did not reach penultimate page") { canvas.settledPage == categoriesLast-1 && canvas.offset == Double(categoriesLast-1) }
+            try input.pull(canvas,direction:1,steps:3)
+            try input.send(canvas,phase:4)
+            XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            try input.pull(canvas,direction:1,steps:3)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.list)
+            try input.pull(canvas,direction:-1,steps:3)
+            XCTAssertTrue(canvas.browseTransition.previewing)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertLessThan(canvas.offset,Double(categoriesLast))
+            try await wait("Taken-over Categories did not finish settling") {
+                !canvas.browseTransition.active && canvas.settledPage == categoriesLast && canvas.offset == Double(categoriesLast)
+            }
         }
     }
 }

@@ -269,6 +269,12 @@ final class ShelfBrowseTests: XCTestCase {
         let opacity = try XCTUnwrap(fade.values as? [NSNumber])
         XCTAssertGreaterThan(try XCTUnwrap(opacity.first).doubleValue,0)
         XCTAssertEqual(try XCTUnwrap(opacity.last).doubleValue,ShelfInteractionMotion.reduced ? 0 : ShelfBrowseMotion.edgeOpacity,accuracy:0.001)
+        if !ShelfInteractionMotion.reduced {
+            let transformTrack = try XCTUnwrap(transition.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" })
+            let endTransform = try XCTUnwrap((transformTrack.values?.last as? NSValue)?.caTransform3DValue)
+            let endX = endTransform.m41-outgoing.bounds.width*0.5*(1-endTransform.m11)
+            XCTAssertGreaterThanOrEqual(abs(endX),canvas.bounds.width)
+        }
         XCTAssertNil(portal.intent.folder); XCTAssertTrue(canvas.verticalList)
         XCTAssertEqual(canvas.items.filter { $0.presentation == .list }.count,32)
         canvas.scrollToListItem("section:Z")
