@@ -11,7 +11,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await Task.sleep(for:.milliseconds(5))
         }
     }
-    @MainActor private func withPortal(glass:Bool,categories:[String] = ["public.app-category.utilities"],_ body:(ShelfPortal,ShelfCanvas,URL) async throws -> Void) async throws {
+    @MainActor private func withPortal(glass:Bool,animation:ShelfAnimation = .scale,categories:[String] = ["public.app-category.utilities"],_ body:(ShelfPortal,ShelfCanvas,URL) async throws -> Void) async throws {
         _ = NSApplication.shared
         let policy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.accessory)
@@ -32,7 +32,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         try JSONEncoder().encode(records).write(to:cache)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[cache]),applicationLauncher:{ _, completion in completion(nil) })
         let style = TaskbarStyle(renderingMode:glass ? .liquidGlass : .normal)
-        portal.configure(.init(),alignment:.center,animation:.scale,style:style)
+        portal.configure(.init(),alignment:.center,animation:animation,style:style)
         portal.start()
         do {
             let screen = try XCTUnwrap(NSScreen.main)
@@ -982,6 +982,27 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertEqual(canvas.settledPage,homeLast)
             XCTAssertEqual(canvas.offset,Double(homeLast),accuracy:0.001)
             XCTAssertNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+        }
+    }
+
+    @MainActor func testReverseGlassReopenResumesInterruptedPageSettle() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:true,animation:.genie) { portal,canvas,_ in
+            let input = Input()
+            let screen = try XCTUnwrap(NSScreen.main)
+            let anchor = NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32)
+            let style = TaskbarStyle(renderingMode:.liquidGlass)
+            XCTAssertGreaterThan(canvas.pages,1)
+            try input.pull(canvas,direction:1,steps:3); try input.send(canvas,phase:4)
+            XCTAssertNotNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
+            portal.dismiss(.escape)
+            try await wait("Genie close did not start") { portal.presentationAnimating && !portal.intent.wantsVisible }
+            portal.toggle(at:anchor,on:screen,style:style)
+            try await wait("Reverse-glass reopen did not finish settling interrupted page") {
+                !portal.presentationAnimating && portal.intent.wantsVisible &&
+                canvas.settledPage == 1 && canvas.offset == 1 &&
+                canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key) == nil
+            }
         }
     }
 }

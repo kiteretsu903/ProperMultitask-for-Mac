@@ -1187,7 +1187,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil); opener = anchor; currentStyle = style
         if reverseGlass {
-            if intent.wantsVisible { panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false) }
+            if intent.wantsVisible {
+                panel?.orderFrontRegardless(); panel?.makeKey(); canvas?.focusSearch(explicit:false)
+                resumeInterruptedPageIfNeeded()
+            }
             publishPresence(); animateVisibility(); return
         }
         if intent.wantsVisible, let bookmark {
