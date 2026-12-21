@@ -18,9 +18,13 @@ import TaskbarCore
         var base: Pose
         var targetX: CGFloat
         var fadesOut: Bool
-        init(view:NSView,surface:ShelfContentSurface,scroll:ShelfScrollView? = nil,pose:Pose = .identity,targetX:CGFloat = 0,fadesOut:Bool = false) {
+        var reused: Bool
+        var quickFade: Bool
+        init(view:NSView,surface:ShelfContentSurface,scroll:ShelfScrollView? = nil,pose:Pose = .identity,
+             targetX:CGFloat = 0,fadesOut:Bool = false,reused:Bool = false,quickFade:Bool = false) {
             self.view = view; self.surface = surface; self.scroll = scroll
             base = pose; self.targetX = targetX; self.fadesOut = fadesOut
+            self.reused = reused; self.quickFade = quickFade
             view.wantsLayer = true
         }
     }
@@ -204,6 +208,7 @@ import TaskbarCore
         preZeroedChromeViews = preZeroed
         update()
         guard canvas.window != nil else { cancel(); return }
+        let reusedPose = sources.first(where:{ $0.view === canvas.scroll })?.base
         sources.removeAll { $0.view === canvas.scroll }
         pageWidth = max(canvas.pageLayout.geometry.width,canvas.bounds.width)
         distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
@@ -211,6 +216,7 @@ import TaskbarCore
             let exitSign: CGFloat = source.base.x == 0 ? visualSign : (source.base.x < 0 ? -1 : 1)
             source.targetX = exitSign*distance
             source.fadesOut = true
+            source.quickFade = reusedPose == nil && source.base.x*visualSign < 0
         }
         let keepsScroll = oldScroll !== canvas.scroll && !oldScroll.isHidden
         if keepsScroll {
@@ -228,11 +234,11 @@ import TaskbarCore
         previewFinished = finished
         if let retired, keepsScroll, sources.count == 1 {
             // A grid interrupted between pages would snap to its bookmark on reversal.
-            if retired.alignedWithPage, canReverse(to:retired), let commitTakeover {
+            if reusedPose == nil, retired.alignedWithPage, canReverse(to:retired), let commitTakeover {
                 previewScene = retired; commitPreview = commitTakeover
             } else { retiredScene = retired }
         }
-        incoming = Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll)
+        incoming = Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll,pose:reusedPose ?? .identity,reused:reusedPose != nil)
         while sources.count > 3 {
             let index = sources.indices.min { sources[$0].base.alpha < sources[$1].base.alpha }!
             sources.remove(at:index).view.removeFromSuperview()
@@ -311,7 +317,7 @@ import TaskbarCore
         let ratio = timeline.duration/playbackDuration
         var result = timeline.motion(at:(CACurrentMediaTime()-start.started)*ratio)
         result.velocity *= ratio
-        if !reduced, let incoming, let layer = incoming.view.layer?.presentation(), distance > 0 {
+        if !reduced, let incoming, !incoming.reused, let layer = incoming.view.layer?.presentation(), distance > 0 {
             let scale = max(0.001,layer.transform.m11)
             let x = layer.transform.m41-incoming.view.bounds.width*0.5*(1-scale)
             let p = 1+Double(x)/Double(visualSign*distance)
@@ -345,11 +351,25 @@ import TaskbarCore
         }
     }
     private func pose(_ scene:Scene,at p:Double,incoming:Bool) -> Pose {
-        let value = ShelfBrowseMotion.pose(progress:p,incoming:incoming,reduced:reduced)
+        let clamped = min(1,max(0,p))
+        if incoming && scene.reused {
+            let s = clamped*clamped*(3-2*clamped)
+            let alpha = scene.base.alpha+(1-scene.base.alpha)*Float(s)
+            let x = reduced ? 0 : scene.base.x*CGFloat(1-clamped)
+            let scale = reduced ? 1 : scene.base.scale+(1-scene.base.scale)*CGFloat(s)
+            return Pose(alpha:alpha,x:x,scale:scale)
+        }
+        let value = ShelfBrowseMotion.pose(progress:clamped,incoming:incoming,reduced:reduced)
         if incoming { return Pose(alpha:Float(value.opacity),x:visualSign*distance*CGFloat(value.x),scale:CGFloat(value.scale)) }
-        let alpha = scene.fadesOut
-            ? scene.base.alpha*Float(ShelfBrowseMotion.chromeOpacity(progress:p,incoming:false))
-            : scene.base.alpha*Float(value.opacity)
+        let alpha: Float
+        if scene.quickFade {
+            let t = min(1,max(0,clamped/0.22))
+            alpha = scene.base.alpha*Float(1-t*t*(3-2*t))
+        } else if scene.fadesOut {
+            alpha = scene.base.alpha*Float(ShelfBrowseMotion.chromeOpacity(progress:clamped,incoming:false))
+        } else {
+            alpha = scene.base.alpha*Float(value.opacity)
+        }
         let x = reduced ? 0 : scene.base.x+(scene.targetX-scene.base.x)*CGFloat(value.x)
         return Pose(alpha:alpha,x:x,scale:scene.base.scale*CGFloat(value.scale))
     }

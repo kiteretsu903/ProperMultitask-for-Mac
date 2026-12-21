@@ -2228,7 +2228,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func cancelBrowseGesture(resumePendingPage: Bool = true) {
         canvas?.cancelOuterBounce()
         outerBounce = nil
-        if browseEdge != nil {
+        let hadEdge = browseEdge != nil
+        if hadEdge {
             canvas?.browseTransition.cancel()
             cancelledBrowseInput = true; gestureInput = nil; browseGestureOwner = nil
             pendingListEvents.removeAll()
@@ -2239,7 +2240,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         browseEdge = nil
         if canvas?.browseTransition.active != true { browsePreview = nil; retiringBrowseScene = nil }
-        if resumePendingPage { resumeInterruptedPageIfNeeded() }
+        if resumePendingPage && hadEdge { resumeInterruptedPageIfNeeded() }
     }
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
         intent.folder == nil && canvas.canAdoptBrowseScene && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
@@ -2256,7 +2257,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let canvas else { return nil }
         let bookmark = browseBookmarks[mode]
         let listY = CGFloat(listScroll)
-        if let cached = warmBrowseScenes.removeValue(forKey:mode),
+        let reclaimed: ShelfBrowseScene?
+        if entryFrom == nil, canvas.browseTransition.active, !canvas.browseTransition.previewing,
+           let retiring = retiringBrowseScene, retiring.mode == mode, retiring.scroll.superview != nil,
+           retiring.revision == browseSceneRevision, retiring.canvasSize == canvas.bounds.size,
+           retiring.scroll.appearance?.name == canvas.effectiveAppearance.name,
+           mode != .categories || retiring.categorySize == browsePreferences.categorySize {
+            retiringBrowseScene = nil
+            if browsePreview === retiring { browsePreview = nil }
+            reclaimed = retiring
+        } else {
+            reclaimed = nil
+        }
+        if let cached = reclaimed ?? warmBrowseScenes.removeValue(forKey:mode),
            cached.revision == browseSceneRevision,
            cached.canvasSize == canvas.bounds.size,
            cached.scroll.appearance?.name == canvas.effectiveAppearance.name,
@@ -2265,7 +2278,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 ?? min(max(0,bookmark?.page ?? 0),max(0,cached.pages-1))
             let targetFocus = entryFrom != nil ? (bookmark?.page == targetPage ? bookmark?.focus : nil) : bookmark?.focus
             let listMoved = mode == .list && abs(cached.scroll.contentView.bounds.minY-listY) > 0.5
-            if cached.page != targetPage || !cached.alignedWithPage || listMoved || cached.selected != targetFocus {
+            let needsReposition = cached.scroll.superview == nil
+                ? (cached.page != targetPage || !cached.alignedWithPage || listMoved || cached.selected != targetFocus)
+                : (cached.page != targetPage || listMoved)
+            if needsReposition {
                 canvas.repositionBrowseScene(cached,page:targetPage,listScrollY:listY,selection:targetFocus)
             }
             return cached

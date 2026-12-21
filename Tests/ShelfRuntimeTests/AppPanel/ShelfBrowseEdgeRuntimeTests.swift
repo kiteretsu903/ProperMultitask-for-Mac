@@ -762,7 +762,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             "photography","productivity","reference","social-networking","sports","travel",
             "utilities","video","weather"
         ].map { "public.app-category."+$0 }
-        try await withPortal(glass:true,categories:categoryKeys) { portal,canvas,_ in
+        try await withPortal(glass:true,categories:categoryKeys) { portal,canvas,directory in
             let input = Input()
             let homeLast = canvas.pages-1
             XCTAssertGreaterThan(homeLast,0)
@@ -887,18 +887,52 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertTrue(canvas.content === categoriesContent,"Taken-over reversal must restore the original Categories content")
             try await wait("Takeover return did not retire") { !canvas.browseTransition.active }
 
-            // Interrupted reverse header switches keep category buttons free of stray implicit opacity animations and fade displaced sources to 0.
+            // Interrupted reverse header switches reclaim the live retiring scene, keep category buttons free of stray animations, and maintain corridor separation mid-flight.
             portal.switchBrowseMode(.custom)
             try await wait("Header switch to Home did not retire") { !canvas.browseTransition.active }
-            let displacedHome = canvas.scroll
+            let originalHome = canvas.scroll
             portal.switchBrowseMode(.categories)
+            let displacedCategories = canvas.scroll
             portal.switchBrowseMode(.custom)
             XCTAssertEqual(canvas.browseMode,.custom)
-            let displacedFade = try XCTUnwrap((displacedHome.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
+            XCTAssertTrue(canvas.scroll === originalHome,"Rapid reverse header switch must reclaim the live displaced Home scene")
+            let displacedFade = try XCTUnwrap((displacedCategories.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
             XCTAssertEqual(try XCTUnwrap(displacedFade.values?.last as? NSNumber).doubleValue,0,accuracy:0.001)
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton])
             try await wait("Interrupted reverse header switch did not retire") { !canvas.browseTransition.active }
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton],hidden:true)
+
+            func centeredX(_ width:CGFloat,_ transform:CATransform3D) -> CGFloat {
+                let scale = max(0.001,transform.m11)
+                return transform.m41-width*0.5*(1-scale)
+            }
+            let pageWidth = max(canvas.pageLayout.geometry.width,canvas.bounds.width)
+            let distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
+            portal.switchBrowseMode(.categories)
+            let midCategories = canvas.scroll
+            try await wait("Home -> Categories did not reach mid-flight presentation") {
+                guard let homeT = originalHome.layer?.presentation()?.transform,
+                      let catT = midCategories.layer?.presentation()?.transform else { return false }
+                return centeredX(originalHome.bounds.width,homeT) < -20 && centeredX(midCategories.bounds.width,catT) > 20
+            }
+            portal.switchBrowseMode(.custom)
+            XCTAssertEqual(canvas.browseMode,.custom)
+            XCTAssertTrue(canvas.scroll === originalHome,"Mid-flight reverse header switch must reclaim the live Home scene")
+            let homeValues = try XCTUnwrap((originalHome.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
+            let catValues = try XCTUnwrap((midCategories.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
+            let homeXs = homeValues.map { centeredX(originalHome.bounds.width,$0.caTransform3DValue) }
+            let catXs = catValues.map { centeredX(midCategories.bounds.width,$0.caTransform3DValue) }
+            XCTAssertEqual(homeXs.count,catXs.count)
+            XCTAssertFalse(homeXs.isEmpty)
+            XCTAssertLessThan(try XCTUnwrap(homeXs.first),-10)
+            XCTAssertGreaterThan(try XCTUnwrap(homeXs.first),-distance+10)
+            XCTAssertEqual(try XCTUnwrap(homeXs.last),0,accuracy:0.001)
+            XCTAssertGreaterThan(try XCTUnwrap(catXs.first),10)
+            XCTAssertEqual(try XCTUnwrap(catXs.last),distance,accuracy:0.001)
+            for i in homeXs.indices {
+                XCTAssertGreaterThanOrEqual(catXs[i]-homeXs[i],pageWidth-1,"Reclaimed Home and outgoing Categories overlapped at keyframe \(i)")
+            }
+            try await wait("Mid-flight reverse header switch did not retire") { !canvas.browseTransition.active }
 
             // Reversing a Categories -> List edge swipe that interrupted Categories paging preserves fractional offset and finishes settling.
             portal.switchBrowseMode(.categories)
@@ -918,8 +952,36 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertEqual(canvas.browseMode,.categories)
             XCTAssertLessThan(canvas.offset,Double(categoriesLast))
             try await wait("Taken-over Categories did not finish settling") {
-                !canvas.browseTransition.active && canvas.settledPage == categoriesLast && canvas.offset == Double(categoriesLast)
+                !canvas.browseTransition.active && canvas.settledPage == categoriesLast &&
+                canvas.offset == Double(categoriesLast) &&
+                canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key) == nil
             }
+
+            // Escaping while paginated search results are settling restores Home's bookmark cleanly without restarting pagePlayback.
+            portal.switchBrowseMode(.custom)
+            try await wait("Home did not reopen for search Esc check") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+            let catalogueData = try Data(contentsOf:directory.appendingPathComponent("shelf-catalogue.json"))
+            let searchable = try JSONDecoder().decode([ShelfApplication].self,from:catalogueData).map {
+                ShelfApplication(id:$0.id,name:$0.name,url:$0.url,alternatives:$0.alternatives,revision:$0.revision,keys:["a"],category:$0.category)
+            }
+            portal.applyCatalogue(searchable)
+            canvas.navigate?(homeLast)
+            try await wait("Home did not settle on last page for search Esc check") { canvas.settledPage == homeLast && canvas.offset == Double(homeLast) }
+            canvas.search.text = "a"; canvas.queryChanged?("a")
+            try await wait("Paginated search did not project") {
+                portal.intent.query == "a" && canvas.pages > 1 && canvas.settledPage == 0 && canvas.offset == 0
+            }
+            try input.pull(canvas,direction:1,steps:3); try input.send(canvas,phase:4)
+            let searchPlayback = try XCTUnwrap(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key) as? CAKeyframeAnimation)
+            let searchStartX = try XCTUnwrap(searchPlayback.values?.first as? NSNumber).doubleValue
+            XCTAssertEqual(canvas.settledPage,0)
+            XCTAssertLessThan(searchStartX/Double(canvas.pageLayout.geometry.width),0.9)
+            try input.key(canvas,code:53)
+            XCTAssertTrue(portal.intent.query.isEmpty)
+            XCTAssertEqual(canvas.targetPage,homeLast)
+            XCTAssertEqual(canvas.settledPage,homeLast)
+            XCTAssertEqual(canvas.offset,Double(homeLast),accuracy:0.001)
+            XCTAssertNil(canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key))
         }
     }
 }
