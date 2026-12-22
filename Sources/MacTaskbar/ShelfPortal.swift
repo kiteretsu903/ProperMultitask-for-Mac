@@ -2556,7 +2556,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             canvas.pageLayout.preparedPageRange = nil; canvas.content.prepare()
             deliverArtwork(); flushDeferredPresentation(); return
         }
-        pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to,bounds: pageMotion?.bounds)
+        pageMotion = ShelfPageMotion(position: from,velocity: pageMotion?.velocity ?? 0,target: to,
+                                     bounds: pageMotion?.bounds,omega: ShelfPageMotion.pagingOmega(forSpan: abs(to-from)))
         canvas.suspendPointerLight()
         deliverArtwork()
         pagePlayback = ShelfPagePlayback(canvas:canvas,motion:pageMotion!) { [weak self] in
@@ -2797,7 +2798,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
         intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages)
         pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
-                                     bounds:intent.gestureBounds(pages:canvas.pages))
+                                     bounds:intent.gestureBounds(pages:canvas.pages),
+                                     omega:ShelfPageMotion.pagingOmega(forSpan:abs(Double(intent.target)-intent.offset)))
         canvas.suspendPointerLight()
         if metrics.enabled {
             recordEvent("scrollRelease",details:["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled])

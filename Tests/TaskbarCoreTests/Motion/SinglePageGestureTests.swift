@@ -91,12 +91,27 @@ final class SinglePageGestureTests: XCTestCase {
     }
 
     func testSinglePageSpringSettlesMonotonically() {
-        let timeline = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:1),maximumOffset:1)
+        let singleOmega = ShelfPageMotion.pagingOmega(forSpan:1)
+        XCTAssertEqual(singleOmega,ShelfPageMotion.pagingBaseOmega,accuracy:1e-9)
+        XCTAssertEqual(ShelfPageMotion.pagingOmega(forSpan:0.25),ShelfPageMotion.pagingBaseOmega,accuracy:1e-9)
+        let twoPageOmega = ShelfPageMotion.pagingOmega(forSpan:2)
+        let fourPageOmega = ShelfPageMotion.pagingOmega(forSpan:4)
+        let distantOmega = ShelfPageMotion.pagingOmega(forSpan:12)
+        XCTAssertLessThan(twoPageOmega,singleOmega)
+        XCTAssertLessThan(fourPageOmega,twoPageOmega)
+        XCTAssertEqual(distantOmega,ShelfPageMotion.pagingMinimumOmega,accuracy:1e-9)
+
+        let timeline = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:1,omega:singleOmega),maximumOffset:1)
         XCTAssertLessThan(timeline.motion(at:0.05).position,1.0/3)
-        XCTAssertLessThan(timeline.duration,0.50)
+        XCTAssertLessThan(timeline.duration,0.70)
         let positions = timeline.states.map(\.position)
         XCTAssertTrue(zip(positions,positions.dropFirst()).allSatisfy { $0 <= $1 })
         XCTAssertEqual(positions.last,1)
+
+        let multiTimeline = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:4,omega:fourPageOmega),maximumOffset:4)
+        let multiPositions = multiTimeline.states.map(\.position)
+        XCTAssertTrue(zip(multiPositions,multiPositions.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertEqual(multiPositions.last,4)
     }
 
     func testHugeDragAndVelocityStayWithinOnePageInBothDirections() {

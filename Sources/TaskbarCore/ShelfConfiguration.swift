@@ -15,6 +15,12 @@ public struct ShelfConfiguration: Equatable, Sendable {
 /// Analytic critically damped motion: preserves velocity when the target changes.
 public struct ShelfPageMotion: Sendable {
     public static let defaultOmega = 22.0
+    public static let pagingBaseOmega = 16.5
+    public static let pagingMinimumOmega = 10.0
+    public static func pagingOmega(forSpan span: Double) -> Double {
+        let distance = span.isFinite ? max(1.0, abs(span)) : 1.0
+        return max(pagingMinimumOmega, pagingBaseOmega / pow(distance, 0.35))
+    }
     public var position: Double
     public var velocity: Double
     public var target: Double
