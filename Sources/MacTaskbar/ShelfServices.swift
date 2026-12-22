@@ -218,8 +218,7 @@ actor ApplicationIndex {
     private var desiredCursor = 0
     private var wantedIDs = Set<String>()
     private var readyKeys = Set<Key>()
-    private var panelOpen = false
-    private var entryPageIDs = Set<String>()
+    private var needsDiskPrune = false
     private var diskHits = 0
     private var preparedCount = 0
     var delivered: ((Set<Key>) -> Void)?
@@ -236,28 +235,36 @@ actor ApplicationIndex {
     }
     func image(_ key: Key) -> CGImage? { cache[key] ?? latest[key.id] }
     func cachedCGImage(for app: ShelfApplication) -> CGImage? { image(key(app)) }
-    func setPanelOpen(_ open: Bool, retainedIDs: Set<String>? = nil) {
-        panelOpen = open
-        if let retainedIDs { entryPageIDs = retainedIDs }
-        if !open { trimMemory() }
+    func trimForMemoryPressure(retaining retainedIDs: Set<String>) {
+        guard !retainedIDs.isEmpty else { return }
+        cache = cache.filter { retainedIDs.contains($0.key.id) }
+        latest = latest.filter { retainedIDs.contains($0.key) }
+        cachedKey = cachedKey.filter { retainedIDs.contains($0.key) }
+        ready.removeAll { !retainedIDs.contains($0.request.key.id) }
+        readyKeys = Set(ready.filter(\.current).map { $0.request.key })
+        var seen = Set<Key>()
+        desired = catalogue.compactMap { app in
+            guard retainedIDs.contains(app.id) else { return nil }
+            let key = key(app)
+            return seen.insert(key).inserted ? Request(key: key,url: app.url) : nil
+        }
+        wanted = Set(desired.map(\.key))
+        wantedIDs = Set(desired.map { $0.key.id })
+        desiredCursor = 0
+        pending.removeAll(keepingCapacity: true)
+        refillPending()
+        pump()
     }
-    private func trimMemory() {
-        guard !panelOpen, !entryPageIDs.isEmpty else { return }
-        cache = cache.filter { entryPageIDs.contains($0.key.id) }
-        latest = latest.filter { entryPageIDs.contains($0.key) }
-        cachedKey = cachedKey.filter { entryPageIDs.contains($0.key) }
-    }
-    func preload(_ applications: [ShelfApplication]) {
+    func preload(_ applications: [ShelfApplication], prioritizing priorityIDs: Set<String>) {
         guard catalogue != applications else { return }
         catalogue = applications
         let ids = Set(applications.map(\.id))
         cache = cache.filter { ids.contains($0.key.id) }; latest = latest.filter { ids.contains($0.key) }
         failures = failures.filter { ids.contains($0.key.id) }
         cachedKey = cachedKey.filter { ids.contains($0.key) }
-        // Barrier orders pruning after old jobs and before the new catalogue's jobs.
-        let disk = disk
-        workers.addBarrierBlock { disk.prune(retaining: ids) }
-        request([])
+        needsDiskPrune = true
+        let prioritized = priorityIDs.isEmpty ? [] : applications.filter { priorityIDs.contains($0.id) }
+        request(prioritized)
     }
     func request(_ applications: [ShelfApplication]) {
         stopped = false
@@ -284,7 +291,7 @@ actor ApplicationIndex {
         guard !stopped, failures.values.contains(where: { Date.timeIntervalSinceReferenceDate-$0 >= 30 }) else { return }
         request([])
     }
-    func stop() { stopped = true; delivering = false; motionWork.cancelPending(); desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
+    func stop() { stopped = true; delivering = false; needsDiskPrune = false; motionWork.cancelPending(); desired.removeAll(); desiredCursor = 0; wanted.removeAll(); wantedIDs.removeAll(); pending.removeAll(); ready.removeAll(); readyKeys.removeAll() }
     private func pump() {
         guard !stopped else { return }
         // Finish at most the two already-running jobs. Do not feed further
@@ -314,6 +321,11 @@ actor ApplicationIndex {
                 }
             }
         }
+        if needsDiskPrune, active.isEmpty, pending.isEmpty, ready.isEmpty {
+            needsDiskPrune = false
+            let ids = Set(catalogue.map(\.id)), disk = disk
+            workers.addBarrierBlock { disk.prune(retaining: ids) }
+        }
     }
     private func scheduleDelivery() {
         guard !delivering else { return }; delivering = true
@@ -329,15 +341,12 @@ actor ApplicationIndex {
             if result.current { readyKeys.remove(key) }
             guard wantedIDs.contains(key.id) else { continue }
             if let image = result.image {
-                let retainInMemory = panelOpen || entryPageIDs.isEmpty || entryPageIDs.contains(key.id)
                 if result.current && wanted.contains(key) {
                     if let previous = cachedKey[key.id], previous != key { cache.removeValue(forKey: previous) }
-                    if retainInMemory {
-                        cachedKey[key.id] = key; cache[key] = image; latest[key.id] = image
-                        changed.insert(key)
-                    }
+                    cachedKey[key.id] = key; cache[key] = image; latest[key.id] = image
+                    changed.insert(key)
                     if result.diskHit { diskHits += 1 } else { preparedCount += 1 }
-                } else if latest[key.id] == nil, retainInMemory {
+                } else if latest[key.id] == nil {
                     latest[key.id] = image; changed.insert(key)
                 }
             } else { failures[key] = Date.timeIntervalSinceReferenceDate }

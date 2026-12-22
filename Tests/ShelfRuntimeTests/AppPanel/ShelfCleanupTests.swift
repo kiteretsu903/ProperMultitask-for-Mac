@@ -90,7 +90,7 @@ final class ShelfCleanupTests: XCTestCase {
         try await portal.stop()
     }
 
-    @MainActor func testImmediateDismissalReclaimsOffPageProjectionArtworkAfterIdle() async throws {
+    @MainActor func testIdleReclaimsOffPageViewsWhileKeepingArtworkUntilCriticalMemoryPressure() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -112,7 +112,7 @@ final class ShelfCleanupTests: XCTestCase {
         portal.configure(.init(), alignment: .center, animation: .genie)
         portal.start()
         for _ in 0..<400 where (portal.artworkDiagnostics["catalogueEntries"] ?? 0) < 69 ||
-            (portal.artworkDiagnostics["prepared"] ?? 0) + (portal.artworkDiagnostics["diskHits"] ?? 0) < 69 ||
+            (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 69 ||
             (portal.artworkDiagnostics["active"] ?? 1) != 0 ||
             (portal.artworkDiagnostics["pending"] ?? 1) != 0 {
             try await Task.sleep(for: .milliseconds(20))
@@ -122,18 +122,16 @@ final class ShelfCleanupTests: XCTestCase {
         let reclaimApp0 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.reclaim.0" })
         let offPageApp59 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.reclaim.59" })
         XCTAssertNil(portal.canvas)
-        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8), "Cold retention without a canvas must keep sampled second-row folder preview artwork")
-        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp6))
-        XCTAssertNil(portal.cachedCategoryIcon(for: offPageApp59))
+        XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 69, "Cold preload must retain all catalogue artwork in memory")
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8))
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp6))
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: offPageApp59))
 
         portal.configure(.init(), alignment: .center, animation: .softFocusFast)
         let screen = try XCTUnwrap(NSScreen.main)
         let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY, width: 32, height: 32)
         portal.toggle(at: anchor, on: screen, style: .init())
-        for _ in 0..<600 where (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 69 || portal.presentationAnimating {
-            if !portal.intent.wantsVisible && !portal.presentationAnimating {
-                portal.toggle(at: anchor, on: screen, style: .init())
-            }
+        for _ in 0..<300 where portal.presentationAnimating {
             try await Task.sleep(for: .milliseconds(20))
         }
         if !portal.intent.wantsVisible {
@@ -142,15 +140,10 @@ final class ShelfCleanupTests: XCTestCase {
         }
         let canvas = try XCTUnwrap(portal.canvas)
         XCTAssertGreaterThanOrEqual(canvas.pages, 2)
+        let page0Count = canvas.pageLayout.geometry.indices(on: 0).count
+        XCTAssertGreaterThan(canvas.content.preparedTiles.count, page0Count, "Opening root must prepare adjacent off-page tiles")
         XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 69)
         XCTAssertTrue(portal.contentProjection.items.last?.artwork.first !== ShelfTileContent.placeholder)
-
-        canvas.search.text = "App59"
-        canvas.queryChanged?("App59")
-        for _ in 0..<100 where portal.contentProjection.query != "App59" || portal.contentProjection.items.count != 1 {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(portal.contentProjection.items.first?.id, "test.reclaim.59")
 
         let dismissTime = ProcessInfo.processInfo.systemUptime
         portal.dismiss(.spaceChanged)
@@ -159,24 +152,47 @@ final class ShelfCleanupTests: XCTestCase {
         portal.dismiss(.spaceChanged)
         try await Task.sleep(for: .seconds(4))
         portal.dismiss(.spaceChanged)
-        for _ in 0..<110 where (portal.artworkDiagnostics["cacheEntries"] ?? 69) >= 69 {
+        for _ in 0..<110 where canvas.content.preparedTiles.count > page0Count {
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - dismissTime, 19.5, "Repeated closed Space changes must not postpone idle reclamation")
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - dismissTime, 19.5, "Repeated closed Space changes must not postpone idle view reclamation")
+        XCTAssertEqual(canvas.content.preparedTiles.count, page0Count, "Idle reclamation must collapse off-page views")
+        XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 69, "Normal idle reclamation must keep decoded artwork resident")
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp6))
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: offPageApp59))
+
+        portal.toggle(at: anchor, on: screen, style: .init())
+        for _ in 0..<300 where portal.presentationAnimating { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(portal.contentProjection.items.last?.artwork.first !== ShelfTileContent.placeholder, "Reopening after idle must immediately present off-page artwork without reloading")
+
+        canvas.search.text = "App59"
+        canvas.queryChanged?("App59")
+        for _ in 0..<100 where portal.contentProjection.query != "App59" || portal.contentProjection.items.count != 1 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(portal.contentProjection.items.first?.id, "test.reclaim.59")
+
+        portal.dismiss(.spaceChanged)
+        XCTAssertFalse(portal.occupied)
+        portal.handleMemoryPressure(.critical)
         let remaining = try XCTUnwrap(portal.artworkDiagnostics["cacheEntries"])
-        XCTAssertLessThan(remaining, 69, "Immediate dismissal must schedule idle artwork reclamation")
-        XCTAssertNotNil(portal.cachedCategoryIcon(for: reclaimApp0), "Unfiltered root entry-page artwork must remain resident after search dismissal")
-        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8), "Sampled folder preview artwork must remain resident after search dismissal")
-        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp6), "Unshown folder member artwork must be evicted after idle timeout")
-        XCTAssertNil(portal.cachedCategoryIcon(for: offPageApp59), "Off-page search result artwork must be evicted after idle timeout")
-        XCTAssertTrue(portal.contentProjection.items.first?.artwork.first === ShelfTileContent.placeholder, "Off-page projection artwork must release CGImage references")
+        XCTAssertLessThan(remaining, 69, "Critical memory pressure while closed must trim off-page artwork")
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: reclaimApp0), "Unfiltered root entry-page artwork must remain resident under critical memory pressure")
+        XCTAssertNotNil(portal.cachedCategoryIcon(for: folderApp8), "Sampled folder preview artwork must remain resident under critical memory pressure")
+        XCTAssertNil(portal.cachedCategoryIcon(for: folderApp6), "Unshown folder member artwork must be evicted under critical memory pressure")
+        XCTAssertNil(portal.cachedCategoryIcon(for: offPageApp59), "Off-page search result artwork must be evicted under critical memory pressure")
+        XCTAssertTrue(portal.contentProjection.items.first?.artwork.first === ShelfTileContent.placeholder, "Off-page projection artwork must release CGImage references under critical memory pressure")
 
         portal.toggle(at: anchor, on: screen, style: .init())
         XCTAssertEqual(portal.contentProjection.query, "")
         let folderTile = try XCTUnwrap(portal.contentProjection.items.first { $0.id == "folder:sampled" })
-        XCTAssertTrue(folderTile.artwork.allSatisfy { $0 !== ShelfTileContent.placeholder }, "Reopening after search dismissal must immediately present entry-page folder previews")
+        XCTAssertTrue(folderTile.artwork.allSatisfy { $0 !== ShelfTileContent.placeholder }, "Reopening after critical pressure must immediately present entry-page folder previews")
         let firstRootApp = try XCTUnwrap(portal.contentProjection.items.first { $0.id == "test.reclaim.0" })
-        XCTAssertTrue(firstRootApp.artwork.first !== ShelfTileContent.placeholder, "Reopening after search dismissal must immediately present entry-page app icons")
+        XCTAssertTrue(firstRootApp.artwork.first !== ShelfTileContent.placeholder, "Reopening after critical pressure must immediately present entry-page app icons")
+        for _ in 0..<400 where (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 69 || portal.presentationAnimating {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 69, "Reopening after critical memory pressure must re-warm the full catalogue")
         try await portal.stop()
     }
 
@@ -193,7 +209,9 @@ final class ShelfCleanupTests: XCTestCase {
         let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: [directory]))
         portal.configure(.init(), alignment: .center, animation: .softFocusFast)
         portal.start()
-        for _ in 0..<300 where portal.categoryApplications.count < 90 { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<600 where portal.categoryApplications.count < 90 || (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 90 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let alpha0 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.alpha.0" })
         let middle15 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.middle.15" })
         let zulu0 = try XCTUnwrap(portal.categoryApplications.first { $0.id == "test.zulu.0" })
@@ -202,30 +220,31 @@ final class ShelfCleanupTests: XCTestCase {
         let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY, width: 32, height: 32)
         portal.toggle(at: anchor, on: screen, style: .init())
         for _ in 0..<300 where portal.presentationAnimating { try await Task.sleep(for: .milliseconds(20)) }
+        if !portal.intent.wantsVisible {
+            portal.toggle(at: anchor, on: screen, style: .init())
+            for _ in 0..<100 where portal.presentationAnimating { try await Task.sleep(for: .milliseconds(20)) }
+        }
         portal.switchBrowseMode(.list)
         let canvas = try XCTUnwrap(portal.canvas)
         for _ in 0..<100 where !canvas.verticalList { try await Task.sleep(for: .milliseconds(20)) }
-        canvas.scrollToListItem("section:Z")
-        XCTAssertGreaterThan(canvas.listScrollY, 0)
-        for _ in 0..<600 where (portal.artworkDiagnostics["cacheEntries"] ?? 0) < 90 {
-            if !portal.intent.wantsVisible && !portal.presentationAnimating {
-                portal.toggle(at: anchor, on: screen, style: .init())
-                for _ in 0..<50 where portal.presentationAnimating { try await Task.sleep(for: .milliseconds(20)) }
+        if !portal.occupied {
+            portal.toggle(at: anchor, on: screen, style: .init())
+            for _ in 0..<100 where portal.presentationAnimating { try await Task.sleep(for: .milliseconds(20)) }
+            if !canvas.verticalList {
+                portal.switchBrowseMode(.list)
+                for _ in 0..<100 where !canvas.verticalList { try await Task.sleep(for: .milliseconds(20)) }
             }
-            try await Task.sleep(for: .milliseconds(20))
         }
-        if !canvas.verticalList {
-            portal.switchBrowseMode(.list)
-            for _ in 0..<100 where !canvas.verticalList { try await Task.sleep(for: .milliseconds(20)) }
-        }
-        if canvas.listScrollY <= 0 { canvas.scrollToListItem("section:Z") }
+        canvas.scrollToListItem("section:Z")
+        XCTAssertTrue(portal.occupied)
         XCTAssertGreaterThan(canvas.listScrollY, 0)
         XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 90)
 
         portal.dismiss(.spaceChanged)
-        for _ in 0..<180 where (portal.artworkDiagnostics["cacheEntries"] ?? 90) >= 90 {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        portal.handleMemoryPressure(.warning)
+        XCTAssertEqual(portal.artworkDiagnostics["cacheEntries"], 90, "Non-critical memory pressure must keep list artwork resident")
+
+        portal.handleMemoryPressure(.critical)
         XCTAssertLessThan(portal.artworkDiagnostics["cacheEntries"] ?? 90, 90)
         XCTAssertNotNil(portal.cachedCategoryIcon(for: alpha0), "Top list rows must remain resident")
         XCTAssertNotNil(portal.cachedCategoryIcon(for: zulu0), "Scrolled list viewport rows must remain resident")

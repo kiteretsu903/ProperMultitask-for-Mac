@@ -2850,12 +2850,12 @@ final class ShelfTile: NSView {
         content.setPresentationActive(true)
         scroll.isHidden = false
     }
-    func reclaimIdleMemory(entryPage: Int, retainedArtworkIDs: Set<String>) {
+    func reclaimIdleMemory(entryPage: Int, retainedArtworkIDs: Set<String>?) {
         endNativeListScroll()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }
         retiredDragScrolls.removeAll()
         if scope == nil { retainedRoot = nil }
-        else if var root = retainedRoot {
+        else if let retainedArtworkIDs, var root = retainedRoot {
             var trimmed: [Int: [CGImage]] = [:]
             for index in root.items.indices {
                 let item = root.items[index]

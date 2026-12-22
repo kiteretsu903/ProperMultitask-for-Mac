@@ -104,6 +104,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var queryWork: DispatchWorkItem?
     private var rescanWork: DispatchWorkItem?
     private var idleReclaimWork: DispatchWorkItem?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     var allBundleIDs: Set<String> { Set(apps.keys) }
     private var appRootStream: FSEventStreamRef?
     func cachedCategoryIcon(for app: ShelfApplication) -> NSImage? {
@@ -114,6 +115,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let canvas { return canvas.bounds.size }
         if let hint = gestureWarmupTarget?() {
             return Self.frame(anchor: hint.anchor,visible: hint.screen.visibleFrame,configuration: configuration,alignment: alignment).size
+        }
+        if let screen = NSScreen.main {
+            let anchor = NSRect(x: screen.visibleFrame.midX,y: screen.visibleFrame.minY,width: 32,height: 32)
+            return Self.frame(anchor: anchor,visible: screen.visibleFrame,configuration: configuration,alignment: alignment).size
         }
         return NSSize(width: configuration.width,height: configuration.height)
     }
@@ -148,9 +153,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         var ids = Set<String>()
         if geometry.verticalList {
-            let topIndices = geometry.listIndices(in: CGRect(x: 0,y: 0,width: geometry.width,height: geometry.height))
+            let topIndices = geometry.listIndices(in: CGRect(x: 0,y: 0,width: geometry.width,height: min(geometry.contentSize.height,geometry.height + 240)))
             let clampedY = max(0,min(listScroll,geometry.contentSize.height - geometry.height))
-            let restoredIndices = geometry.listIndices(in: CGRect(x: 0,y: clampedY,width: geometry.width,height: geometry.height))
+            let minY = max(0,floor(clampedY - 240))
+            let maxY = min(geometry.contentSize.height,ceil(clampedY + geometry.height + 240))
+            let restoredIndices = geometry.listIndices(in: CGRect(x: 0,y: minY,width: geometry.width,height: max(1,maxY - minY)))
             for index in Set(topIndices).union(restoredIndices) where projection.artworkIDs.indices.contains(index) {
                 ids.formUnion(projection.artworkIDs[index])
             }
@@ -172,18 +179,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.idleReclaimWork = nil
                 guard !self.occupied, !self.intent.wantsVisible, !self.presentationAnimating,
                       self.intent.lifecycle == .running else { return }
-                let retained = self.entryPageArtworkIDs()
                 let entryPage = max(0, self.browseBookmarks[self.browsePreferences.mode]?.page ?? 0)
-                self.artwork.setPanelOpen(false, retainedIDs: retained)
-                var trimmedUpdates: [Int: [CGImage]] = [:]
-                for index in self.contentProjection.items.indices {
-                    guard self.contentProjection.artworkIDs[index].contains(where: { !retained.contains($0) }) else { continue }
-                    self.refreshArtwork(at: index, updates: &trimmedUpdates)
-                }
-                if !trimmedUpdates.isEmpty {
-                    self.canvas?.applyArtwork(trimmedUpdates)
-                }
-                self.canvas?.reclaimIdleMemory(entryPage: entryPage, retainedArtworkIDs: retained)
+                self.canvas?.reclaimIdleMemory(entryPage: entryPage, retainedArtworkIDs: nil)
                 self.hiddenContentPrepared = false
                 self.invalidateBrowseSceneCache()
                 self.retiringBrowseScene = nil
@@ -192,6 +189,28 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         idleReclaimWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+    }
+    func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        guard event.contains(.critical), intent.lifecycle == .running,
+              !occupied, !intent.wantsVisible, !presentationAnimating else { return }
+        idleReclaimWork?.cancel()
+        idleReclaimWork = nil
+        let retained = entryPageArtworkIDs()
+        let entryPage = max(0, browseBookmarks[browsePreferences.mode]?.page ?? 0)
+        artwork.trimForMemoryPressure(retaining: retained)
+        var trimmedUpdates: [Int: [CGImage]] = [:]
+        for index in contentProjection.items.indices {
+            guard contentProjection.artworkIDs[index].contains(where: { !retained.contains($0) }) else { continue }
+            refreshArtwork(at: index, updates: &trimmedUpdates)
+        }
+        if !trimmedUpdates.isEmpty {
+            canvas?.applyArtwork(trimmedUpdates)
+        }
+        canvas?.reclaimIdleMemory(entryPage: entryPage, retainedArtworkIDs: retained)
+        hiddenContentPrepared = false
+        invalidateBrowseSceneCache()
+        retiringBrowseScene = nil
+        browsePreview = nil
     }
     private var diagnosticsTimer: Timer?
     private var tokens: [(NotificationCenter,NSObjectProtocol)] = []
@@ -380,6 +399,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
         metrics = ShelfMetrics(enabled: proof)
     }
+    deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel() }
     var occupied: Bool { presence.occupiesTaskbar }
     var artworkDiagnostics: [String:Int] { artwork.diagnostics }
     var displayID: UInt32? { presence.displayID }
@@ -442,6 +462,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         observe(workspace,NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
             self?.accessibilityDisplayChanged()
+        }
+        if memoryPressure == nil {
+            let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.critical], queue: .main)
+            pressure.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let event = DispatchSource.MemoryPressureEvent(rawValue: self.memoryPressure?.data ?? 0)
+                    self.handleMemoryPressure(event)
+                }
+            }
+            memoryPressure = pressure
+            pressure.resume()
         }
     }
     private func accessibilityDisplayChanged() {
@@ -541,10 +573,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if changed {
             catalogue = values; browsingSnapshot = nil
             apps = Dictionary(values.map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
-            if !occupied && !intent.wantsVisible {
-                artwork.setPanelOpen(false, retainedIDs: entryPageArtworkIDs())
-            }
-            artwork.preload(values)
         }
         if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, !layout.applePresetApplied, !values.isEmpty {
@@ -555,8 +583,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 intent.rootPage = 0; intent.rootFocus = nil; intent.page = 0; intent.target = 0; intent.offset = 0; intent.focus = nil
             }
         }
-        if !occupied && !intent.wantsVisible {
-            artwork.setPanelOpen(false, retainedIDs: entryPageArtworkIDs())
+        if changed {
+            artwork.preload(values, prioritizing: entryPageArtworkIDs())
         }
         if occupied && !launchDepartureActive {
             if presentationChanged || needsPreset || organizationChanged { project() } else { deliverArtwork() }
@@ -616,7 +644,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         categoryUIRevision &+= 1
         onCategoriesChanged?()
     }
-    func refreshCategoryCatalogue() { requestScan() }
+    func refreshCategoryCatalogue() { artwork.resume(); requestScan() }
     @discardableResult func changeCategories(_ command: ShelfCategoryCommand) async -> Bool {
         guard let task = beginCategoryCommand(command) else { return false }
         return await task.value
@@ -1207,7 +1235,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.wantsVisible {
             idleReclaimWork?.cancel()
             idleReclaimWork = nil
-            artwork.setPanelOpen(true, retainedIDs: entryPageArtworkIDs())
         }
         if intent.wantsVisible {
             // A native warp failure belongs to that window session. A fresh
@@ -1542,6 +1569,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func rememberBrowsePosition() {
         guard intent.wantsVisible else { return }
+        if canvas?.verticalList == true, intent.query.isEmpty { listScroll = canvas?.listScrollY ?? listScroll }
         if intent.query.isEmpty {
             browseBookmarks[browsePreferences.mode] = (intent.folder == nil ? intent.page : intent.rootPage,intent.folder == nil ? intent.focus : intent.rootFocus)
         } else { browseBookmarks[browsePreferences.mode] = (intent.rootPage,intent.rootFocus) }
@@ -3317,6 +3345,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         idleReclaimWork?.cancel(); idleReclaimWork = nil
+        memoryPressure?.cancel(); memoryPressure = nil
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
         artwork.stop(); stopAppRootWatcher(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
         intent.finishStop()

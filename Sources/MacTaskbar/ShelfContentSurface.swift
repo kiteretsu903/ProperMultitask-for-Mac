@@ -1049,6 +1049,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
             removed.foreground.removeFromSuperview()
         }
         preparedRevision = -1
+        needsLayout = true
     }
     func setPresentationActive(_ active:Bool) {
         guard presentationActive != active else { return }
