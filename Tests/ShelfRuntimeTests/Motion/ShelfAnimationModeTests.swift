@@ -171,17 +171,21 @@ final class ShelfAnimationModeTests: XCTestCase {
                         if !closing {
                             let rise = try XCTUnwrap(heights.firstIndex { $0 >= anchor.height * 2 })
                             XCTAssertGreaterThan(opacity[rise].doubleValue,0.05)
-                            let fit = filters.first { $0.keyPath == "transform" }?.values as? [NSValue]
-                            let transforms = fit?.map { $0.caTransform3DValue } ?? Array(repeating:CATransform3DIdentity,count:paths.count)
-                            XCTAssertEqual(transforms.count,paths.count)
-                            for (m,path) in zip(transforms,paths) {
-                                XCTAssertEqual(m.m11,m.m22,accuracy:0.001)
-                                // Allow for the slight bend of the two vertical edges.
-                                let aperture = path.boundingBoxOfPath.insetBy(dx:-host.canvas.bounds.width*0.01,dy:0)
-                                XCTAssertGreaterThanOrEqual(m.m41,aperture.minX)
-                                XCTAssertLessThanOrEqual(m.m41+host.canvas.bounds.width*m.m11,aperture.maxX)
-                            }
                         }
+                        let fit = try XCTUnwrap(filters.first { $0.keyPath == "transform" }?.values as? [NSValue])
+                        let transforms = fit.map { $0.caTransform3DValue }
+                        XCTAssertEqual(transforms.count,paths.count)
+                        for (m,path) in zip(transforms,paths) {
+                            XCTAssertEqual(m.m11,m.m22,accuracy:0.001)
+                            XCTAssertEqual(m.m41+host.canvas.bounds.width*m.m11/2,host.canvas.bounds.width/2,accuracy:0.01)
+                            XCTAssertEqual(m.m42,path.boundingBoxOfPath.minY,accuracy:0.01)
+                        }
+                        XCTAssertEqual(widths[seed]*transforms[seed].m11,0.85,accuracy:0.001)
+                        let open = closing ? 0 : paths.count-1
+                        XCTAssertEqual(transforms[open].m11,1,accuracy:0.001)
+                        XCTAssertEqual(transforms[open].m41,0,accuracy:0.001)
+                        XCTAssertEqual(transforms[open].m42,0,accuracy:0.001)
+                        XCTAssertGreaterThan(transforms[mid].m11,1.2)
                         XCTAssertEqual(opacity[mid].doubleValue,1)
                     }
                     if let blur {

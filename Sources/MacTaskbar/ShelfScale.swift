@@ -58,17 +58,15 @@ import SwiftUI
         var foreground = [track("opacity", samples.map {
             ShelfFolderMorph.fade($0.size * (1 + 0.6 * $0.attachment), from: 0, to: 0.54)
         })]
-        if frames.contains(where: { $0.artScale < $0.scale }) {
-            // The material covers the tall aperture. Fit the icon grid to
-            // its opening width without stretching or clipping outer columns.
-            foreground.append(track("transform", frames.map { f in
-                let k = f.artScale / f.scale
-                var m = CATransform3DMakeScale(k, k, 1)
-                m.m41 = (1 - k) * W / 2
-                m.m42 = (1 - k) * H / 2
-                return NSValue(caTransform3D: m)
-            }))
-        }
+        // Unroll the panel content from the leading edge while scaling shallowly
+        // ahead of the outer silhouette.
+        foreground.append(track("transform", frames.map { f in
+            let k = f.artScale / f.scale
+            var m = CATransform3DMakeScale(k, k, 1)
+            m.m41 = (1 - k) * W / 2
+            m.m42 = H / 2 + (f.artOriginY - f.h / 2) / f.scale
+            return NSValue(caTransform3D: m)
+        }))
         art = group(foreground)
         let shapes = samples.map {
             launcher.expanded(toRadius: 18, progress: ShelfFolderMorph.fade($0.size, from: 0, to: 0.60))
@@ -190,7 +188,7 @@ private struct Projection {
         }
         return a + (b - a) * u * u * (3 - 2 * u) + h * u * (1 - u) * ((1 - u) * slope(i) - u * slope(j))
     }
-    let cx, cy, w, h, strength, lean, scale, artScale: Double
+    let cx, cy, w, h, strength, lean, scale, artScale, artOriginY: Double
     let bend: Bend
     init(_ pose: ShelfSpring.Pose, _ seed: CGRect, _ final: CGRect) {
         let p = pose.position
@@ -201,8 +199,8 @@ private struct Projection {
         h = seed.height + (final.height - seed.height) * s
         // A square or icon-only launcher can be taller than the uniform artwork.
         scale = max(w / final.width, h / final.height)
-        let artHeight = seed.height + (final.height - seed.height) * spread
-        artScale = max(w / final.width, artHeight / final.height)
+        let clamped = min(1, max(0, s))
+        artScale = 0.85 + 0.15 * (1 - (1 - clamped) * (1 - clamped))
         cx = seed.midX + (final.midX - seed.midX) * p * free
         // Grow away from the taskbar before releasing the edge nearest it.
         // Interpolate centers so plate, mask and uniform artwork travel together.
@@ -212,6 +210,14 @@ private struct Projection {
         cy = seed.midY + pinned * pose.attachment + (final.midY - seed.midY) * travel * free
         let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
         strength = Self.curve(Self.tilt, spread) * (1 - pose.attachment * pose.attachment)
+        if final.midY <= seed.midY {
+            artOriginY = 0
+        } else {
+            // Bottom-pinned unroll for a top-edge launcher; keep canvas top
+            // comfortably in front of the perspective vanishing plane.
+            let floorY = strength > 0 ? 0.5 * h * (1 - 0.75 / strength) : -.infinity
+            artOriginY = max(h - final.height * artScale, floorY)
+        }
         lean = side * w * strength / 2
         let gain = min(1, strength / 0.166) * min(1, s / 0.30)
         bend = Bend(depth: gain, side: side)
@@ -298,7 +304,7 @@ private enum Grid {
             let x = point.x
             let bell = 4 * y * (1 - y)
             let dv = p.bend.depth * 0.065 * bell * bell
-            let v = min(1, max(0, 0.5 + (grid.minY + (y + dv) * grid.height - panel.height / 2) * p.artScale / p.h))
+            let v = min(1, max(0, (p.artOriginY + (grid.minY + (y + dv) * grid.height) * p.artScale) / p.h))
             return CGPoint(
                 x: x + p.bend.dx(0.5 + (grid.minX + x * grid.width - panel.width / 2) * p.artScale / p.w, v) * p.w
                     / (grid.width * p.artScale), y: y + dv)
