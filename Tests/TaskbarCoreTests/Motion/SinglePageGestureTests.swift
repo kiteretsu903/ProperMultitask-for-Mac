@@ -138,16 +138,22 @@ final class SinglePageGestureTests: XCTestCase {
             XCTAssertTrue((ShelfBrowseMotion.recessionScale...1).contains(inPose.scale))
             XCTAssertTrue((ShelfBrowseMotion.edgeOpacity...1).contains(outPose.opacity))
             XCTAssertTrue((ShelfBrowseMotion.edgeOpacity...1).contains(inPose.opacity))
+            XCTAssertTrue((0...1).contains(outPose.tilt))
+            XCTAssertTrue((0...1).contains(inPose.tilt))
             let reducedIn = ShelfBrowseMotion.pose(progress:p,incoming:true,reduced:true)
             XCTAssertEqual(reducedIn.x,0)
             XCTAssertEqual(reducedIn.scale,1)
+            XCTAssertEqual(reducedIn.tilt,0)
         }
+        XCTAssertEqual(ShelfBrowseMotion.pose(progress:0,incoming:false,reduced:false).tilt,0)
+        XCTAssertEqual(ShelfBrowseMotion.pose(progress:1,incoming:true,reduced:false).tilt,0)
         XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:0,incoming:true),0)
         XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:1,incoming:true),1)
         XCTAssertEqual(ShelfBrowseMotion.chromeOpacity(progress:1,incoming:false),0)
 
         let releaseSpring = ShelfPageTimeline(
-            motion:ShelfPageMotion(position:0.15,velocity:ShelfGestureInput.maximumPagesPerSecond,target:ShelfBrowseMotion.span,bounds:0...ShelfBrowseMotion.span),
+            motion:ShelfPageMotion(position:0.15,velocity:ShelfBrowseMotion.maximumReleaseVelocity,target:ShelfBrowseMotion.span,
+                                   bounds:0...ShelfBrowseMotion.span,omega:ShelfBrowseMotion.springOmega),
             maximumOffset:ShelfBrowseMotion.span
         )
         let releasePositions = releaseSpring.states.map(\.position)

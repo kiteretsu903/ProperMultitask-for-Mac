@@ -1,33 +1,45 @@
 import Foundation
 
-/// One planar pose shared by direct manipulation and prepared CA playback.
+/// One spatial pose shared by direct manipulation and prepared CA playback.
 public enum ShelfBrowseMotion {
     public static let span = 1.0
-    public static let gap = 48.0
-    public static let recessionScale = 0.965
-    public static let edgeOpacity = 0.35
+    public static let gap = 0.0
+    public static let recessionScale = 0.89
+    public static let edgeOpacity = 0.30
+    public static let maxTiltRadians = 4.5 * .pi / 180.0
+    public static let perspectiveDistance = 1100.0
+    public static let springOmega = 14.0
+    public static let maximumReleaseVelocity = 2.0
     public struct Pose: Equatable, Sendable {
         public let x: Double
         public let opacity: Double
         public let scale: Double
+        public let tilt: Double
     }
     private static func smooth(_ a:Double,_ b:Double,_ p:Double) -> Double {
         let t = min(1,max(0,(p-a)/(b-a)))
         return t*t*(3-2*t)
     }
+    private static func easeOut(_ a:Double,_ b:Double,_ p:Double) -> Double {
+        let t = min(1,max(0,(p-a)/(b-a)))
+        return 1-(1-t)*(1-t)
+    }
     public static func pose(progress:Double,incoming:Bool,reduced:Bool) -> Pose {
         let p = min(1,max(0,progress))
         if reduced {
             let alpha = incoming ? smooth(0,1,p) : 1-smooth(0,1,p)
-            return Pose(x:0,opacity:alpha,scale:1)
+            return Pose(x:0,opacity:alpha,scale:1,tilt:0)
         }
         let alpha = incoming
-            ? edgeOpacity+(1-edgeOpacity)*smooth(0,0.85,p)
-            : 1-(1-edgeOpacity)*smooth(0.15,1,p)
+            ? edgeOpacity+(1-edgeOpacity)*smooth(0.10,0.92,p)
+            : 1-(1-edgeOpacity)*easeOut(0,0.72,p)
         let scale = incoming
-            ? recessionScale+(1-recessionScale)*smooth(0.05,1,p)
-            : 1-(1-recessionScale)*smooth(0,0.95,p)
-        return Pose(x:incoming ? p-1 : p,opacity:alpha,scale:scale)
+            ? recessionScale+(1-recessionScale)*smooth(0.20,1,p)
+            : 1-(1-recessionScale)*easeOut(0,0.58,p)
+        let tilt = incoming
+            ? 1-smooth(0.25,1,p)
+            : easeOut(0,0.55,p)
+        return Pose(x:incoming ? p-1 : p,opacity:alpha,scale:scale,tilt:tilt)
     }
     public static func chromeOpacity(progress:Double,incoming:Bool) -> Double {
         let p = min(1,max(0,progress))

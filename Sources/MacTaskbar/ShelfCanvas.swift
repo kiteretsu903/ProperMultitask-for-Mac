@@ -878,6 +878,7 @@ final class ShelfTile: NSView {
         updateRootHeaderVisibility()
     }
     let rootBackdrop = ShelfRootBackdrop()
+    let parkedBrowseHost = ShelfDragOverlay()
     private let folderPlateHost = ShelfDragOverlay()
     private let unanchoredPlate = CALayer()
     private var expandedPlate: ShelfFolderPlate?
@@ -1459,6 +1460,11 @@ final class ShelfTile: NSView {
             self.keyboardFocusVisible = false; self.navigate?(page)
         }
         folderForegroundClip.addSubview(heading)
+        parkedBrowseHost.wantsLayer = true
+        parkedBrowseHost.layer?.opacity = 0
+        parkedBrowseHost.setAccessibilityElement(false)
+        parkedBrowseHost.setAccessibilityHidden(true)
+        rootBackdrop.addSubview(parkedBrowseHost)
         rootBackdrop.addSubview(scroll)
         // Keep reusable artwork and native folder hosts in the same appearance
         // hierarchy, hidden and outside accessibility, between settled switches.
@@ -1504,7 +1510,7 @@ final class ShelfTile: NSView {
         layoutCanvas()
     }
     private func layoutCanvas(openingFolder:Bool = false) {
-        rootBackdrop.frame = bounds; liftOverlay.frame = bounds; folderForegroundClip.frame = bounds
+        rootBackdrop.frame = bounds; parkedBrowseHost.frame = rootBackdrop.bounds; liftOverlay.frame = bounds; folderForegroundClip.frame = bounds
         guard bounds.size != laidOutSize || scope != laidOutScope || searching != laidOutSearching || items.count != laidOutCount else { return }
         pointerLightCache = nil
         if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
@@ -2184,6 +2190,19 @@ final class ShelfTile: NSView {
         scene.content.prepareForDisplay()
         scene.scroll.updateListEdges(vertical:scene.mode == .list,content:scene.content)
     }
+    func parkBrowseScene(_ scene: ShelfBrowseScene) {
+        guard scene.scroll !== scroll else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        scene.content.freezePresentation()
+        scene.scroll.layer?.removeAllAnimations()
+        scene.scroll.layer?.opacity = 1
+        scene.scroll.layer?.transform = CATransform3DIdentity
+        scene.scroll.frame = scene.mode == .list ? listContentFrame : rootScrollFrame
+        if scene.scroll.superview !== parkedBrowseHost {
+            parkedBrowseHost.addSubview(scene.scroll)
+        }
+        CATransaction.commit()
+    }
     var canAdoptBrowseScene: Bool { scope == nil && retainedRoot == nil && !searching && !alphabetPresented }
     func adoptBrowseScene(_ scene: ShelfBrowseScene) {
         precondition(scope == nil && retainedRoot == nil)
@@ -2194,7 +2213,7 @@ final class ShelfTile: NSView {
         let incomingAligned = scene.alignedWithPage
         scene.content.unfreezePresentation()
         scene.content.sceneSelection = nil
-        if scene.scroll.superview == nil, let parent = scroll.superview {
+        if scene.scroll.superview !== rootBackdrop, let parent = scroll.superview {
             parent.addSubview(scene.scroll,positioned:.above,relativeTo:scroll)
         }
         swap(&scroll,&scene.scroll); swap(&content,&scene.content); swap(&pageLayout,&scene.pageLayout)
@@ -2854,6 +2873,7 @@ final class ShelfTile: NSView {
         endNativeListScroll()
         retiredDragScrolls.forEach { $0.removeFromSuperview() }
         retiredDragScrolls.removeAll()
+        parkedBrowseHost.subviews.forEach { $0.removeFromSuperview() }
         if scope == nil { retainedRoot = nil }
         else if let retainedArtworkIDs, var root = retainedRoot {
             var trimmed: [Int: [CGImage]] = [:]

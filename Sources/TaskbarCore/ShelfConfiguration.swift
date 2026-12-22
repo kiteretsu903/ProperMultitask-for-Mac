@@ -14,16 +14,19 @@ public struct ShelfConfiguration: Equatable, Sendable {
 
 /// Analytic critically damped motion: preserves velocity when the target changes.
 public struct ShelfPageMotion: Sendable {
+    public static let defaultOmega = 22.0
     public var position: Double
     public var velocity: Double
     public var target: Double
     public var bounds: ClosedRange<Double>?
-    public init(position: Double, velocity: Double = 0, target: Double, bounds: ClosedRange<Double>? = nil) {
+    public let omega: Double
+    public init(position: Double, velocity: Double = 0, target: Double, bounds: ClosedRange<Double>? = nil, omega: Double = ShelfPageMotion.defaultOmega) {
         self.position = position; self.velocity = velocity; self.target = target; self.bounds = bounds
+        self.omega = omega.isFinite && omega > 0 ? omega : Self.defaultOmega
     }
     public mutating func advance(seconds: Double) {
         let time = seconds
-        var omega = 22.0
+        var omega = self.omega
         // At a hard destination boundary, choose enough critical damping to
         // approach asymptotically with the incoming velocity, without a hard stop.
         let remaining = target-position

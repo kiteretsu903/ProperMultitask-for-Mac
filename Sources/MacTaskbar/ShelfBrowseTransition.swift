@@ -2,14 +2,16 @@ import AppKit
 import TaskbarCore
 
 /// The live scenes share one prepared CA trajectory for translation, scale,
-/// and opacity. SwiftUI content and optical hosts retain their identity.
+/// 3D perspective tilt, and opacity. SwiftUI content and optical hosts retain their identity.
 @MainActor final class ShelfBrowseTransition {
     static let animationKey = "shelf-browse-transition"
+    private static let inputKey = "shelf-browse-input"
     private struct Pose: Equatable {
         var alpha: Float
         var x: CGFloat
         var scale: CGFloat
-        static let identity = Pose(alpha:1,x:0,scale:1)
+        var tilt: CGFloat
+        static let identity = Pose(alpha:1,x:0,scale:1,tilt:0)
     }
     @MainActor private final class Scene {
         let view: NSView
@@ -17,13 +19,14 @@ import TaskbarCore
         let scroll: ShelfScrollView?
         var base: Pose
         var targetX: CGFloat
+        var targetTilt: CGFloat
         var fadesOut: Bool
         var reused: Bool
         var quickFade: Bool
         init(view:NSView,surface:ShelfContentSurface,scroll:ShelfScrollView? = nil,pose:Pose = .identity,
-             targetX:CGFloat = 0,fadesOut:Bool = false,reused:Bool = false,quickFade:Bool = false) {
+             targetX:CGFloat = 0,targetTilt:CGFloat = 0,fadesOut:Bool = false,reused:Bool = false,quickFade:Bool = false) {
             self.view = view; self.surface = surface; self.scroll = scroll
-            base = pose; self.targetX = targetX; self.fadesOut = fadesOut
+            base = pose; self.targetX = targetX; self.targetTilt = targetTilt; self.fadesOut = fadesOut
             self.reused = reused; self.quickFade = quickFade
             view.wantsLayer = true
         }
@@ -72,6 +75,13 @@ import TaskbarCore
     private var reduced = false
     private(set) var previewing = false
     private(set) var travel = 0.0
+    private var lastDirectDirection: Double = 0
+    private var directTween: (from: Double, to: Double, start: CFTimeInterval, duration: TimeInterval)?
+    private var displayedDirectTravel: Double {
+        guard let tween = directTween else { return travel }
+        let t = min(1,max(0,(CACurrentMediaTime()-tween.start)/tween.duration))
+        return tween.from+(tween.to-tween.from)*t
+    }
     var progress: Double { travel/ShelfBrowseMotion.span }
     var active: Bool { incoming != nil || !sources.isEmpty || !pendingChromeViews.isEmpty }
     var nearRest: Bool {
@@ -112,13 +122,31 @@ import TaskbarCore
 
     private var playbackCommitted: Bool { timeline != nil && playbackStart?.committed == true }
 
-    private static func layerTransform(x: CGFloat, scale: CGFloat, size: CGSize) -> CATransform3D {
-        guard abs(scale-1) > 1e-6 else { return CATransform3DMakeTranslation(x,0,0) }
+    private static func layerTransform(x: CGFloat, scale: CGFloat, tilt: CGFloat, size: CGSize) -> CATransform3D {
+        let hasScale = abs(scale-1) > 1e-6
+        let hasTilt = abs(tilt) > 1e-6
+        guard hasScale || hasTilt else { return CATransform3DMakeTranslation(x,0,0) }
         let cx = size.width*0.5, cy = size.height*0.5
         let toCenter = CATransform3DMakeTranslation(-cx,-cy,0)
-        let scaled = CATransform3DMakeScale(scale,scale,1)
+        var core = hasScale ? CATransform3DMakeScale(scale,scale,1) : CATransform3DIdentity
+        if hasTilt {
+            var perspective = CATransform3DIdentity
+            perspective.m34 = -1/CGFloat(ShelfBrowseMotion.perspectiveDistance)
+            let rotated = CATransform3DRotate(perspective,tilt,0,1,0)
+            core = CATransform3DConcat(core,rotated)
+        }
         let back = CATransform3DMakeTranslation(cx+x,cy,0)
-        return CATransform3DConcat(CATransform3DConcat(toCenter,scaled),back)
+        return CATransform3DConcat(CATransform3DConcat(toCenter,core),back)
+    }
+
+    private static func extractTransform(_ transform: CATransform3D, size: CGSize) -> (x: CGFloat, scale: CGFloat, tilt: CGFloat) {
+        let scale = max(0.001,transform.m22)
+        let sinTilt = max(-1,min(1,-transform.m13/scale))
+        let tilt = asin(sinTilt)
+        let cx = size.width*0.5, cy = size.height*0.5
+        let w = cx*transform.m14+cy*transform.m24+transform.m44
+        let projectedCenterX = (cx*transform.m11+cy*transform.m21+transform.m41)/max(0.001,w)
+        return (projectedCenterX-cx,scale,tilt)
     }
 
     private func prepareIncomingForWindow(_ scroll:ShelfScrollView,surface:ShelfContentSurface) {
@@ -169,7 +197,7 @@ import TaskbarCore
         let previousFinished = previewFinished; previewFinished = nil
         let previousScene = previewScene ?? retiredScene
         previewScene = nil; retiredScene = nil; commitPreview = nil; modes = nil
-        previousFinished?(previousScene.flatMap { $0.scroll.superview == nil ? $0 : nil })
+        previousFinished?(previousScene.flatMap { $0.scroll.superview !== canvas.rootBackdrop ? $0 : nil })
         stopPlayback()
         for source in sources {
             canvas.scroll.superview!.addSubview(source.view,positioned:.below,relativeTo:canvas.scroll)
@@ -215,20 +243,22 @@ import TaskbarCore
         for source in sources {
             let exitSign: CGFloat = source.base.x == 0 ? visualSign : (source.base.x < 0 ? -1 : 1)
             source.targetX = exitSign*distance
+            source.targetTilt = exitSign*CGFloat(ShelfBrowseMotion.maxTiltRadians)
             source.fadesOut = true
             source.quickFade = reusedPose == nil && source.base.x*visualSign < 0
         }
         let keepsScroll = oldScroll !== canvas.scroll && !oldScroll.isHidden
+        let exitTilt = visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians)
         if keepsScroll {
             canvas.scroll.superview!.addSubview(oldScroll,positioned:.below,relativeTo:canvas.scroll)
-            sources.append(Scene(view:oldScroll,surface:oldSurface,scroll:oldScroll,pose:oldPose,targetX:visualSign*distance,fadesOut:oldPose != .identity))
+            sources.append(Scene(view:oldScroll,surface:oldSurface,scroll:oldScroll,pose:oldPose,targetX:visualSign*distance,targetTilt:exitTilt,fadesOut:oldPose != .identity))
         } else if oldSurface !== canvas.content {
             let clip = ShelfBrowsePlane(frame:viewport)
             clip.wantsLayer = true; clip.clipsToBounds = true
             clip.setAccessibilityHidden(true); clip.addSubview(oldSurface)
             oldSurface.frame.origin = NSPoint(x:-document.minX,y:-document.minY)
             canvas.scroll.superview!.addSubview(clip,positioned:.below,relativeTo:canvas.scroll)
-            sources.append(Scene(view:clip,surface:oldSurface,pose:oldPose,targetX:visualSign*distance,fadesOut:oldPose != .identity))
+            sources.append(Scene(view:clip,surface:oldSurface,pose:oldPose,targetX:visualSign*distance,targetTilt:exitTilt,fadesOut:oldPose != .identity))
         }
         prepareIncomingForWindow(canvas.scroll,surface:canvas.content)
         previewFinished = finished
@@ -264,8 +294,8 @@ import TaskbarCore
         distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
         modes = (sourceMode,target.mode)
         pillOrigin = nil
-        previewing = true; travel = 0; previewScene = target; commitPreview = commit; previewFinished = finished
-        sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll,targetX:visualSign*distance)]
+        previewing = true; travel = 0; lastDirectDirection = 0; directTween = nil; previewScene = target; commitPreview = commit; previewFinished = finished
+        sources = [Scene(view:canvas.scroll,surface:canvas.content,scroll:canvas.scroll,targetX:visualSign*distance,targetTilt:visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians))]
         canvas.scroll.superview!.addSubview(target.scroll,positioned:.above,relativeTo:canvas.scroll)
         prepareIncomingForWindow(target.scroll,surface:target.content)
         target.content.setAccessibilityHidden(true)
@@ -280,11 +310,23 @@ import TaskbarCore
     }
     func display(travel:Double) {
         guard let incoming else { return }
-        self.travel = min(ShelfBrowseMotion.span,max(0,travel))
+        let visual = displayedDirectTravel
+        let clamped = min(ShelfBrowseMotion.span,max(0,travel))
+        let delta = clamped-self.travel
+        let reversed = delta != 0 && lastDirectDirection != 0 && delta*lastDirectDirection < 0
+        if delta != 0 { lastDirectDirection = delta > 0 ? 1 : -1 }
+        self.travel = clamped
         let p = progress
+        let visualDelta = clamped-visual
+        let smoothJump = previewing && !reduced && !reversed && abs(visualDelta) > 0.06 && abs(visualDelta) < 0.45
+        let smoothingDuration = smoothJump ? min(0.024,abs(visualDelta)/5) : 0
+        directTween = smoothingDuration > 0 ? (visual,clamped,CACurrentMediaTime(),smoothingDuration) : nil
+        let fromProgress = visual/ShelfBrowseMotion.span
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for scene in sources { applyDirectPose(scene,progress:p,incoming:false) }
-        applyDirectPose(incoming,progress:p,incoming:true)
+        for scene in sources {
+            applyDirectPose(scene,fromProgress:fromProgress,progress:p,incoming:false,smoothingDuration:smoothingDuration)
+        }
+        applyDirectPose(incoming,fromProgress:fromProgress,progress:p,incoming:true,smoothingDuration:smoothingDuration)
         updateChromeDirect(progress:p)
         CATransaction.commit()
     }
@@ -294,21 +336,29 @@ import TaskbarCore
         stopPlayback()
         removeLayerAnimations()
         previewing = true
+        lastDirectDirection = 0
+        directTween = nil
+        travel = currentTravel
         display(travel:currentTravel)
         return (modes.source,modes.target,travel)
     }
     func finishPreview(committing:Bool,velocity:Double = 0) {
         guard previewing, let target = previewScene, let modes else { return }
+        travel = displayedDirectTravel
         previewing = false
+        lastDirectDirection = 0
+        directTween = nil
+        removeInputAnimations()
         let change = committing != targetIsCurrent
         let finalMode = committing ? modes.target : modes.source
         let destination = committing ? ShelfBrowseMotion.span : 0
         if change { commitPreview?(target) }
         setBodyAccessibility(hidden:true)
-        animate(to:destination,velocity:velocity,duration:reduced ? 0.10 : nil,finalMode:finalMode)
+        let cappedVelocity = min(ShelfBrowseMotion.maximumReleaseVelocity,max(-ShelfBrowseMotion.maximumReleaseVelocity,velocity))
+        animate(to:destination,velocity:cappedVelocity,duration:reduced ? 0.10 : nil,finalMode:finalMode)
     }
     private var currentMotion: ShelfPageMotion {
-        guard let timeline else { return ShelfPageMotion(position:travel,target:travel) }
+        guard let timeline else { return ShelfPageMotion(position:travel,target:travel,omega:ShelfBrowseMotion.springOmega) }
         guard playbackCommitted, let start = playbackStart else {
             var initial = timeline.states[0]
             initial.velocity = 0
@@ -318,9 +368,8 @@ import TaskbarCore
         var result = timeline.motion(at:(CACurrentMediaTime()-start.started)*ratio)
         result.velocity *= ratio
         if !reduced, let incoming, !incoming.reused, let layer = incoming.view.layer?.presentation(), distance > 0 {
-            let scale = max(0.001,layer.transform.m11)
-            let x = layer.transform.m41-incoming.view.bounds.width*0.5*(1-scale)
-            let p = 1+Double(x)/Double(visualSign*distance)
+            let extracted = Self.extractTransform(layer.transform,size:incoming.view.bounds.size)
+            let p = 1+Double(extracted.x)/Double(visualSign*distance)
             result.position = min(ShelfBrowseMotion.span,max(0,ShelfBrowseMotion.span*p))
         }
         return result
@@ -330,9 +379,8 @@ import TaskbarCore
     }
     private func shown(_ view:NSView) -> Pose {
         let layer = view.layer?.presentation() ?? view.layer
-        let scale = max(0.001,layer?.transform.m11 ?? 1)
-        let x = (layer?.transform.m41 ?? 0)-view.bounds.width*0.5*(1-scale)
-        return Pose(alpha:layer?.opacity ?? 1,x:x,scale:scale)
+        let extracted = Self.extractTransform(layer?.transform ?? CATransform3DIdentity,size:view.bounds.size)
+        return Pose(alpha:layer?.opacity ?? 1,x:extracted.x,scale:extracted.scale,tilt:extracted.tilt)
     }
     private func shownScene(_ scene:Scene,incoming isIncoming:Bool) -> Pose {
         if timeline != nil, !playbackCommitted || scene.view.layer?.presentation() == nil {
@@ -345,8 +393,9 @@ import TaskbarCore
             scene.base = shownScene(scene,incoming:false)
             CATransaction.begin(); CATransaction.setDisableActions(true)
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
+            scene.view.layer?.removeAnimation(forKey:Self.inputKey)
             scene.view.layer?.opacity = scene.base.alpha
-            scene.view.layer?.transform = Self.layerTransform(x:scene.base.x,scale:scene.base.scale,size:scene.view.bounds.size)
+            scene.view.layer?.transform = Self.layerTransform(x:scene.base.x,scale:scene.base.scale,tilt:scene.base.tilt,size:scene.view.bounds.size)
             CATransaction.commit()
         }
     }
@@ -357,10 +406,14 @@ import TaskbarCore
             let alpha = scene.base.alpha+(1-scene.base.alpha)*Float(s)
             let x = reduced ? 0 : scene.base.x*CGFloat(1-clamped)
             let scale = reduced ? 1 : scene.base.scale+(1-scene.base.scale)*CGFloat(s)
-            return Pose(alpha:alpha,x:x,scale:scale)
+            let tilt = reduced ? 0 : scene.base.tilt*CGFloat(1-s)
+            return Pose(alpha:alpha,x:x,scale:scale,tilt:tilt)
         }
         let value = ShelfBrowseMotion.pose(progress:clamped,incoming:incoming,reduced:reduced)
-        if incoming { return Pose(alpha:Float(value.opacity),x:visualSign*distance*CGFloat(value.x),scale:CGFloat(value.scale)) }
+        if incoming {
+            let tilt = reduced ? 0 : -visualSign*CGFloat(ShelfBrowseMotion.maxTiltRadians*value.tilt)
+            return Pose(alpha:Float(value.opacity),x:visualSign*distance*CGFloat(value.x),scale:CGFloat(value.scale),tilt:tilt)
+        }
         let alpha: Float
         if scene.quickFade {
             let t = min(1,max(0,clamped/0.22))
@@ -371,12 +424,45 @@ import TaskbarCore
             alpha = scene.base.alpha*Float(value.opacity)
         }
         let x = reduced ? 0 : scene.base.x+(scene.targetX-scene.base.x)*CGFloat(value.x)
-        return Pose(alpha:alpha,x:x,scale:scene.base.scale*CGFloat(value.scale))
+        let recessionFraction = (1-value.scale)/max(1e-6,1-ShelfBrowseMotion.recessionScale)
+        let targetScale = min(scene.base.scale,CGFloat(ShelfBrowseMotion.recessionScale))
+        let scale = reduced ? 1 : scene.base.scale+(targetScale-scene.base.scale)*CGFloat(recessionFraction)
+        let tilt = reduced ? 0 : scene.base.tilt+(scene.targetTilt-scene.base.tilt)*CGFloat(value.tilt)
+        return Pose(alpha:alpha,x:x,scale:scale,tilt:tilt)
     }
-    private func applyDirectPose(_ scene:Scene,progress p:Double,incoming:Bool) {
+    private func applyDirectPose(_ scene:Scene,fromProgress:Double,progress p:Double,incoming:Bool,smoothingDuration:TimeInterval) {
+        guard let layer = scene.view.layer else { return }
         let value = pose(scene,at:p,incoming:incoming)
-        scene.view.layer?.opacity = value.alpha
-        scene.view.layer?.transform = Self.layerTransform(x:value.x,scale:value.scale,size:scene.view.bounds.size)
+        let targetTransform = Self.layerTransform(x:value.x,scale:value.scale,tilt:value.tilt,size:scene.view.bounds.size)
+        if smoothingDuration > 0 {
+            let fromPose = pose(scene,at:fromProgress,incoming:incoming)
+            let fromTransform = Self.layerTransform(x:fromPose.x,scale:fromPose.scale,tilt:fromPose.tilt,size:scene.view.bounds.size)
+            layer.removeAnimation(forKey:Self.inputKey)
+            layer.opacity = value.alpha
+            layer.transform = targetTransform
+            let opacityAnim = CABasicAnimation(keyPath:"opacity")
+            opacityAnim.fromValue = fromPose.alpha; opacityAnim.toValue = value.alpha
+            let transformAnim = CABasicAnimation(keyPath:"transform")
+            transformAnim.fromValue = NSValue(caTransform3D:fromTransform)
+            transformAnim.toValue = NSValue(caTransform3D:targetTransform)
+            let group = CAAnimationGroup()
+            group.animations = [opacityAnim,transformAnim]
+            group.duration = smoothingDuration
+            group.timingFunction = CAMediaTimingFunction(name:.linear)
+            ShelfMotionRate.configure(group)
+            layer.add(group,forKey:Self.inputKey)
+        } else {
+            layer.removeAnimation(forKey:Self.inputKey)
+            layer.opacity = value.alpha
+            layer.transform = targetTransform
+        }
+    }
+    private func removeInputAnimations() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for scene in sources+(incoming.map { [$0] } ?? []) {
+            scene.view.layer?.removeAnimation(forKey:Self.inputKey)
+        }
+        CATransaction.commit()
     }
     private func displayedOpacity(_ view:NSView) -> Float {
         if timeline != nil, !playbackCommitted || view.layer?.presentation() == nil, let chrome {
@@ -399,6 +485,7 @@ import TaskbarCore
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for scene in sources+(incoming.map { [$0] } ?? []) {
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
+            scene.view.layer?.removeAnimation(forKey:Self.inputKey)
         }
         if let chrome {
             for item in chrome.outgoingViews+chrome.incomingViews {
@@ -505,7 +592,8 @@ import TaskbarCore
         stopPlayback()
         let startTracker = PlaybackStart()
         playbackStart = startTracker
-        let motion = ShelfPageMotion(position:travel,velocity:velocity,target:destinationTravel,bounds:0...ShelfBrowseMotion.span)
+        let motion = ShelfPageMotion(position:travel,velocity:velocity,target:destinationTravel,
+                                     bounds:0...ShelfBrowseMotion.span,omega:ShelfBrowseMotion.springOmega)
         let timeline = ShelfPageTimeline(motion:motion,maximumOffset:ShelfBrowseMotion.span)
         self.timeline = timeline
         playbackDuration = max(1.0/120,duration ?? timeline.duration)
@@ -536,9 +624,10 @@ import TaskbarCore
             let size = scene.view.bounds.size
             let values = progressSamples.map { pose(scene,at:$0,incoming:incoming) }
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
+            scene.view.layer?.removeAnimation(forKey:Self.inputKey)
             scene.view.layer?.opacity = values.last!.alpha
-            scene.view.layer?.transform = Self.layerTransform(x:values.last!.x,scale:values.last!.scale,size:size)
-            let transforms = values.map { NSValue(caTransform3D:Self.layerTransform(x:$0.x,scale:$0.scale,size:size)) }
+            scene.view.layer?.transform = Self.layerTransform(x:values.last!.x,scale:values.last!.scale,tilt:values.last!.tilt,size:size)
+            let transforms = values.map { NSValue(caTransform3D:Self.layerTransform(x:$0.x,scale:$0.scale,tilt:$0.tilt,size:size)) }
             add([track("opacity",values.map { Double($0.alpha) }),track("transform",transforms)],to:scene.view.layer!,delegate:delegate)
         }
         var delegateAssigned = false
@@ -589,17 +678,22 @@ import TaskbarCore
         let oldChrome = chrome; chrome = nil
         let preZeroed = preZeroedChromeViews; preZeroedChromeViews.removeAll()
         pendingChromeViews.removeAll()
-        sources.removeAll(); incoming = nil; travel = 0
+        sources.removeAll(); incoming = nil; travel = 0; lastDirectDirection = 0; directTween = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for scene in allScenes {
             scene.view.layer?.removeAnimation(forKey:Self.animationKey)
+            scene.view.layer?.removeAnimation(forKey:Self.inputKey)
             scene.view.layer?.opacity = 1
             scene.view.layer?.transform = CATransform3DIdentity
             if scene.scroll !== canvas.scroll {
                 for tile in scene.surface.preparedTiles { tile.cancelTransientPress() }
-                scene.surface.unfreezePresentation()
-                scene.surface.setAccessibilityHidden(true)
-                scene.view.removeFromSuperview()
+                if let retired, scene.scroll === retired.scroll {
+                    canvas.parkBrowseScene(retired)
+                } else {
+                    scene.surface.unfreezePresentation()
+                    scene.surface.setAccessibilityHidden(true)
+                    scene.view.removeFromSuperview()
+                }
             } else { scene.surface.setAccessibilityHidden(false) }
         }
         clearChromeOverlays()

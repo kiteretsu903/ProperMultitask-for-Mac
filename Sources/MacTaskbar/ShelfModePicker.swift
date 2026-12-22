@@ -224,6 +224,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         return (plate.presentation() ?? plate).position
     }
     func setInteractiveSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, progress: Double, originPosition: CGPoint? = nil) {
+        let needsHoverClear = !interactiveTransition || hoveredMode != nil || pressedMode != nil
         interactiveTransition = true
         hoveredMode = nil; pressedMode = nil
         let a = originPosition ?? pillPosition(for:frame(for:from)), b = pillPosition(for:frame(for:to))
@@ -233,7 +234,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         selectionAnimationStart = 0; plate.removeAnimation(forKey:"shelf-position")
         plate.position = position
         CATransaction.commit()
-        refreshHover(animated:false)
+        if needsHoverClear { refreshHover(animated:false) }
     }
     func animateSelection(from: ShelfBrowseMode, to: ShelfBrowseMode, fromPosition: CGPoint? = nil, progressSamples: [Double], keyTimes: [NSNumber], duration: TimeInterval, finalMode: ShelfBrowseMode) {
         guard !progressSamples.isEmpty else { return }

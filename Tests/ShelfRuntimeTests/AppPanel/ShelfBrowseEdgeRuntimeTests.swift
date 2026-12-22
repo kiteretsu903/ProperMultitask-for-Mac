@@ -102,7 +102,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                     XCTAssertEqual(pill.duration,body.duration,accuracy:0.001)
                     if !ShelfInteractionMotion.reduced {
                         let span = ShelfBrowseMotion.span
-                        let spring = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:span,bounds:0...span),maximumOffset:span)
+                        let spring = ShelfPageTimeline(motion:ShelfPageMotion(position:0,target:span,bounds:0...span,omega:ShelfBrowseMotion.springOmega),maximumOffset:span)
                         XCTAssertEqual(body.duration,spring.duration,accuracy:0.001)
                     }
                     let input = Input()
@@ -111,7 +111,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                     XCTAssertTrue(canvas.browseTransition.active)
                     XCTAssertFalse(canvas.browseTransition.previewing)
                     try await wait("Picker transition did not finish") { !canvas.browseTransition.active }
-                    XCTAssertNil(home.superview)
+                    XCTAssertTrue(home.superview === canvas.parkedBrowseHost)
                     canvas.modePicker.choose(.custom)
                     try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
                     XCTAssertTrue(canvas.scroll === home)
@@ -285,7 +285,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertFalse(tile.pressed)
             XCTAssertNil(tile.pressedID)
             try await wait("Home did not retire") { !canvas.browseTransition.active }
-            XCTAssertNil(tile.window)
+            XCTAssertTrue(tile.enclosingScrollView?.superview === canvas.parkedBrowseHost)
             canvas.keyboardFocusVisible = true
             let input = Input()
             try input.pull(canvas,direction:-1)
@@ -684,7 +684,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertTrue(canvas.browseTransition.previewing)
                 if !ShelfInteractionMotion.reduced {
                     let layer = try XCTUnwrap(canvas.scroll.layer)
-                    XCTAssertLessThan(layer.transform.m11,1)
+                    XCTAssertLessThan(layer.transform.m22,1)
+                    XCTAssertGreaterThan(abs(layer.transform.m13),0)
                     XCTAssertLessThan(layer.transform.m41,0)
                 }
                 XCTAssertTrue(canvas.content === source); XCTAssertTrue(canvas.scroll === scroll)
@@ -744,7 +745,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
                 XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
                 XCTAssertEqual(canvas.scroll.layer?.opacity,1)
-                XCTAssertNil(scroll.superview)
+                XCTAssertTrue(scroll.superview === canvas.parkedBrowseHost)
                 XCTAssertTrue(canvas.content === committed)
                 XCTAssertTrue(committed.preparedTiles.allSatisfy { $0.canvas === canvas })
                 try input.pull(canvas,direction:-1); try input.send(canvas,phase:4)
@@ -902,9 +903,10 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await wait("Interrupted reverse header switch did not retire") { !canvas.browseTransition.active }
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton],hidden:true)
 
-            func centeredX(_ width:CGFloat,_ transform:CATransform3D) -> CGFloat {
-                let scale = max(0.001,transform.m11)
-                return transform.m41-width*0.5*(1-scale)
+            func centeredX(_ size:CGSize,_ transform:CATransform3D) -> CGFloat {
+                let cx = size.width*0.5, cy = size.height*0.5
+                let w = max(0.001,cx*transform.m14+cy*transform.m24+transform.m44)
+                return (cx*transform.m11+cy*transform.m21+transform.m41)/w-cx
             }
             let pageWidth = max(canvas.pageLayout.geometry.width,canvas.bounds.width)
             let distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
@@ -913,15 +915,15 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             try await wait("Home -> Categories did not reach mid-flight presentation") {
                 guard let homeT = originalHome.layer?.presentation()?.transform,
                       let catT = midCategories.layer?.presentation()?.transform else { return false }
-                return centeredX(originalHome.bounds.width,homeT) < -20 && centeredX(midCategories.bounds.width,catT) > 20
+                return centeredX(originalHome.bounds.size,homeT) < -20 && centeredX(midCategories.bounds.size,catT) > 20
             }
             portal.switchBrowseMode(.custom)
             XCTAssertEqual(canvas.browseMode,.custom)
             XCTAssertTrue(canvas.scroll === originalHome,"Mid-flight reverse header switch must reclaim the live Home scene")
             let homeValues = try XCTUnwrap((originalHome.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
             let catValues = try XCTUnwrap((midCategories.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
-            let homeXs = homeValues.map { centeredX(originalHome.bounds.width,$0.caTransform3DValue) }
-            let catXs = catValues.map { centeredX(midCategories.bounds.width,$0.caTransform3DValue) }
+            let homeXs = homeValues.map { centeredX(originalHome.bounds.size,$0.caTransform3DValue) }
+            let catXs = catValues.map { centeredX(midCategories.bounds.size,$0.caTransform3DValue) }
             XCTAssertEqual(homeXs.count,catXs.count)
             XCTAssertFalse(homeXs.isEmpty)
             XCTAssertLessThan(try XCTUnwrap(homeXs.first),-10)
