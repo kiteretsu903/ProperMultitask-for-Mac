@@ -200,7 +200,14 @@ private struct Projection {
         // A square or icon-only launcher can be taller than the uniform artwork.
         scale = max(w / final.width, h / final.height)
         let clamped = min(1, max(0, s))
-        artScale = 0.85 + 0.15 * (1 - (1 - clamped) * (1 - clamped))
+        let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
+        let rawTilt = Self.curve(Self.tilt, spread) * (1 - pose.attachment * pose.attachment)
+        // Keep 3D depth focused on launch flight and flatten smoothly before landing.
+        strength = rawTilt * 0.68 * (1 - 0.45 * ShelfFolderMorph.fade(clamped, from: 0.55, to: 0.95))
+        // Compensate content scale for top-edge foreshortening so icons rise from
+        // behind the glass plane up to 1.0x without lunging past full size.
+        let baseArt = 0.82 + 0.18 * (1 - (1 - clamped) * (1 - clamped))
+        artScale = baseArt / (1 + strength)
         cx = seed.midX + (final.midX - seed.midX) * p * free
         // Grow away from the taskbar before releasing the edge nearest it.
         // Interpolate centers so plate, mask and uniform artwork travel together.
@@ -208,8 +215,6 @@ private struct Projection {
         let travel = s + (p - s) * release + Self.curve(Self.pull, p)
         let pinned = (final.midY < seed.midY ? -0.5 : 0.5) * (h - seed.height)
         cy = seed.midY + pinned * pose.attachment + (final.midY - seed.midY) * travel * free
-        let side = max(-1, min(1, (final.midX - seed.midX) / max(1, (final.width - seed.width) / 2)))
-        strength = Self.curve(Self.tilt, spread) * (1 - pose.attachment * pose.attachment)
         if final.midY <= seed.midY {
             artOriginY = 0
         } else {
@@ -218,8 +223,8 @@ private struct Projection {
             let floorY = strength > 0 ? 0.5 * h * (1 - 0.75 / strength) : -.infinity
             artOriginY = max(h - final.height * artScale, floorY)
         }
-        lean = side * w * strength / 2
-        let gain = min(1, strength / 0.166) * min(1, s / 0.30)
+        lean = side * w * strength * 0.25
+        let gain = min(1, strength / 0.11) * min(1, s / 0.30)
         bend = Bend(depth: gain, side: side)
     }
     // Perspective homography of an off-axis plane. Local coordinates measured
@@ -303,7 +308,7 @@ private enum Grid {
             let y = point.y
             let x = point.x
             let bell = 4 * y * (1 - y)
-            let dv = p.bend.depth * 0.065 * bell * bell
+            let dv = p.bend.depth * 0.022 * bell * bell
             let v = min(1, max(0, (p.artOriginY + (grid.minY + (y + dv) * grid.height) * p.artScale) / p.h))
             return CGPoint(
                 x: x + p.bend.dx(0.5 + (grid.minX + x * grid.width - panel.width / 2) * p.artScale / p.w, v) * p.w

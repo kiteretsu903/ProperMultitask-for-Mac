@@ -175,12 +175,18 @@ final class ShelfAnimationModeTests: XCTestCase {
                         let fit = try XCTUnwrap(filters.first { $0.keyPath == "transform" }?.values as? [NSValue])
                         let transforms = fit.map { $0.caTransform3DValue }
                         XCTAssertEqual(transforms.count,paths.count)
-                        for (m,path) in zip(transforms,paths) {
+                        for (i,(m,path)) in zip(transforms,paths).enumerated() {
                             XCTAssertEqual(m.m11,m.m22,accuracy:0.001)
                             XCTAssertEqual(m.m41+host.canvas.bounds.width*m.m11/2,host.canvas.bounds.width/2,accuracy:0.01)
                             XCTAssertEqual(m.m42,path.boundingBoxOfPath.minY,accuracy:0.01)
+                            let p = samples[i].caTransform3DValue
+                            let topY = path.boundingBoxOfPath.minY
+                            let projectedTop = (p.m11*m.m11)/(p.m24*topY+p.m44)
+                            XCTAssertLessThanOrEqual(projectedTop,1.001)
                         }
-                        XCTAssertEqual(widths[seed]*transforms[seed].m11,0.85,accuracy:0.001)
+                        let seedArt = widths[seed]*transforms[seed].m11
+                        XCTAssertGreaterThan(seedArt,0.70)
+                        XCTAssertLessThan(seedArt,1.0)
                         let open = closing ? 0 : paths.count-1
                         XCTAssertEqual(transforms[open].m11,1,accuracy:0.001)
                         XCTAssertEqual(transforms[open].m41,0,accuracy:0.001)
