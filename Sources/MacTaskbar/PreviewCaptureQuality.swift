@@ -33,24 +33,10 @@ enum PreviewCaptureQuality: String, CaseIterable {
     }
 }
 
-/// Pixel-cache budget, independent of capture quality and freshness.
-enum PreviewCacheBudget: Int, CaseIterable {
-    case off = 0, economical = 128, balanced = 256, generous = 512
-    var bytes: Int { rawValue * 1024 * 1024 }
-    var title: String {
-        switch self {
-        case .off: return "Off"
-        case .economical: return "128 MB"
-        case .balanced: return "256 MB"
-        case .generous: return "512 MB"
-        }
-    }
-}
-
 extension Settings {
-    var previewCacheBudget: PreviewCacheBudget {
-        get { (defaults.object(forKey:"previewCacheBudget") as? Int).flatMap(PreviewCacheBudget.init(rawValue:)) ?? .economical }
-        set { defaults.set(newValue.rawValue,forKey:"previewCacheBudget"); changed?() }
+    var previewImageCaching: Bool {
+        get { defaults.object(forKey:"previewImageCaching") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"previewImageCaching"); changed?() }
     }
     var previewSmoothTransition: Bool {
         get { defaults.object(forKey:"previewSmoothTransition") as? Bool ?? true }
@@ -67,9 +53,5 @@ extension Settings {
     var previewFullDelay: Double {
         get { bounded("previewFullDelay",in: 0...2000,fallback: 1500) }
         set { defaults.set(newValue,forKey:"previewFullDelay"); changed?() }
-    }
-    var previewCacheLifespan: Double {
-        get { bounded("previewCacheLifespan",in: 0...60,fallback: 30) }
-        set { defaults.set(newValue,forKey:"previewCacheLifespan"); changed?() }
     }
 }

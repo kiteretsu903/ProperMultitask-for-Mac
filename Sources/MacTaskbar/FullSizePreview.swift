@@ -37,6 +37,7 @@ import TaskbarCore
     private(set) var panel: NSPanel?
     private(set) var identity: WindowIdentity?
     private(set) var isPreparing = false
+    var onActivityChanged: (() -> Void)?
     private var revision = UUID()
     private var request: Task<Void,Never>?
     private var hoverCheck: Timer?
@@ -111,6 +112,7 @@ import TaskbarCore
         cancel()
         guard hovered() else { return }
         identity = window.identity; isPreparing = true
+        onActivityChanged?()
         let token = revision
         let check = Timer(timeInterval:0.02,repeats:true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -167,6 +169,7 @@ import TaskbarCore
             let view = FullSizePreviewSurface(image:image,label:"Full-size preview of \(final.title.isEmpty ? final.appName : final.title)",frame:NSRect(origin:.zero,size:frame.size))
             self.cacheReleases[panel.windowNumber] = release; transferred = true
             panel.contentView = view; self.panel = panel; self.isPreparing = false; self.request = nil
+            self.onActivityChanged?()
             panel.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
             panel.orderFrontRegardless()
             self.fade(panel,alpha:1,duration:0.14)
@@ -180,6 +183,7 @@ import TaskbarCore
         cancel(for:id)
     }
     func cancel(for id: WindowIdentity? = nil, animated: Bool = true, fadeDuration: Double = 0.10) {
+        let wasActive = panel != nil || isPreparing
         if let id, identity != id { return }
         revision = UUID(); request?.cancel(); request = nil
         activation?.cancel(); activation = nil; deadline?.cancel(); deadline = nil; phase = .hover
@@ -200,6 +204,7 @@ import TaskbarCore
             } else { old.orderOut(nil); cacheReleases.removeValue(forKey:old.windowNumber)?() }
         }
         panel = nil; identity = nil; isPreparing = false
+        if wasActive { onActivityChanged?() }
     }
     deinit {
         MainActor.assumeIsolated {

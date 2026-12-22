@@ -16,7 +16,11 @@ enum PreviewAction: CaseIterable, Hashable {
     var fullSizeHover: ((PreviewCard,TrackedWindow,Bool) -> Void)?
     var middleClick: ((TrackedWindow) -> Bool)?
     var contextMenu: ((TrackedWindow) -> AppMenu)?
+    var onActivityChanged: (() -> Void)?
     private weak var fullHoverCard: PreviewCard?
+    init() {
+        fullSize.onActivityChanged = { [weak self] in self?.onActivityChanged?() }
+    }
     func reconcileFullSizeHover() {
         guard NSEvent.pressedMouseButtons == 0, !fullSize.selectionHeld else { return }
         let target = cards.first(where:{ $0.pointerInside })
@@ -105,8 +109,10 @@ enum PreviewAction: CaseIterable, Hashable {
     }
 
     func cancelPreparation() {
+        let wasPreparing = isPreparing
         preparationID = UUID(); preparation?.cancel(); preparation = nil
         preparationDisplay = nil; isPreparing = false
+        if wasPreparing { onActivityChanged?() }
     }
     static func firstViewport(_ windows: [TrackedWindow], screen: NSScreen,
                               snapshots: SnapshotService, height: CGFloat) -> [TrackedWindow] {
@@ -160,6 +166,7 @@ enum PreviewAction: CaseIterable, Hashable {
         guard let old = panel else { return }
         observedSnapshots?.displayedThumbnails = []
         panel = nil; cards.forEach { $0.retire() }; cards = []; cancelMotion(old)
+        onActivityChanged?()
         old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
         retiring.append(old); isDismissing = true
@@ -243,6 +250,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let requestID = preparationID
         preparationDisplay = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         isPreparing = true
+        onActivityChanged?()
         preparation = Task { [weak self] in
             let images = await withTaskGroup(of:(WindowIdentity,NSImage?).self,returning:[WindowIdentity:NSImage].self) { group in
                 for window in missing { group.addTask { (window.identity,await snapshots.capture(window.identity)) } }
@@ -252,6 +260,7 @@ enum PreviewAction: CaseIterable, Hashable {
             }
             guard !Task.isCancelled, let self, self.preparationID == requestID else { return }
             self.preparation = nil; self.isPreparing = false; self.preparationDisplay = nil
+            self.onActivityChanged?()
             guard isStillValid() else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                          previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
@@ -361,7 +370,9 @@ enum PreviewAction: CaseIterable, Hashable {
             needsReplacementChrome = true
         }
         chrome.onScrollReconcile = { [weak self] in self?.reconcileFullSizeHover() }
+        let wasNil = panel == nil
         panel = p; displayID = destinationID
+        if wasNil { onActivityChanged?() }
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             if needsReplacementChrome { p.contentView = chrome }

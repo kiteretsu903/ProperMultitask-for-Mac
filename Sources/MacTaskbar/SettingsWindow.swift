@@ -4,7 +4,7 @@ import ApplicationServices
 import TaskbarCore
 
 enum SettingsSidebarSection: String, CaseIterable {
-    case basics, barAndWindows, features, controls
+    case basics, barAndWindows, features, controls, system
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum SettingsSidebarSection: String, CaseIterable {
         case .barAndWindows: return "Bar & Windows"
         case .features: return "Features"
         case .controls: return "Controls"
+        case .system: return "System"
         }
     }
 
@@ -21,6 +22,7 @@ enum SettingsSidebarSection: String, CaseIterable {
         case .barAndWindows: return [.taskbar, .windows, .previews]
         case .features: return [.launchpad, .stickies]
         case .controls: return [.shortcuts, .gestures]
+        case .system: return [.advanced]
         }
     }
 }
@@ -35,7 +37,7 @@ enum SettingsIconStyle {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, exclusions, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures
+    case general, exclusions, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures, advanced
 
     var title: String {
         switch self {
@@ -48,6 +50,7 @@ enum SettingsPage: String, CaseIterable {
         case .shortcuts: return "Shortcuts"
         case .gestures: return "Gestures"
         case .exclusions: return "Exclusions"
+        case .advanced: return "Advanced"
         }
     }
 
@@ -76,6 +79,8 @@ enum SettingsPage: String, CaseIterable {
             return .silverGray(symbol: "keyboard.fill", size: 12.5)
         case .gestures:
             return .silverGray(symbol: "hand.draw.fill", size: 13)
+        case .advanced:
+            return .silverGray(symbol: "slider.horizontal.3", size: 12.5)
         }
     }
 }
@@ -249,7 +254,7 @@ enum SettingsPage: String, CaseIterable {
                 self.window.orderOut(nil)
             } else {
                 let layoutPendingOrFailed = self.controller.rectangle.layoutHelperNeedsRestart || !self.controller.rectangle.layoutHelperErrorMessage.isEmpty
-                self.navigation.select((layoutPendingOrFailed && !self.controller.rectangle.gapNeedsRestart) ? .gestures : .taskbar)
+                self.navigation.select((layoutPendingOrFailed && !self.controller.rectangle.gapNeedsRestart) ? .gestures : .advanced)
             }
         }
         return false

@@ -69,7 +69,6 @@ import TaskbarCore
     var externalChange: Bool { snapshot.externalChange }
     var hasPreferenceError: Bool { !snapshot.error.isEmpty }
     var isSettling: Bool { settling || activeDialog != nil || restarting }
-    var shouldAutoExpand: Bool { enabled || gapNeedsRestart || !error.isEmpty }
     var canEnable: Bool { allowed && snapshot.ready && installed && !restarting }
     private func context(_ c: TaskbarController) -> RectangleGapContext {
         let screens = c.displays.map(\.screen)

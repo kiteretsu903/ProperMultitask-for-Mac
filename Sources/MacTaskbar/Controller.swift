@@ -155,8 +155,7 @@ import TaskbarCore
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
         snapshots.stageManagerProtection = settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
-        snapshots.cacheLifespan = settings.previewCacheLifespan
-        snapshots.maximumCacheBytes = settings.previewCacheBudget.bytes
+        snapshots.maximumCacheBytes = settings.previewImageCaching ? SnapshotService.defaultMaximumCacheBytes : 0
         snapshots.preferredThumbnailHeight = settings.previewHeight
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
         globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
@@ -176,6 +175,7 @@ import TaskbarCore
         appliedOverlayOpacity = settings.backgroundOpacity
         appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.barStyle.metrics.barHeight
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
+        preview.onActivityChanged = { [weak self] in self?.syncPreviewCacheActivity() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page: .general) }
         shelf.openerContextMenu = { [weak self] in self?.appsContextMenu() }
@@ -254,8 +254,7 @@ import TaskbarCore
             self.configureOpeningShortcut()
             self.snapshots.stageManagerProtection = self.settings.previewStageManagerProtection
             self.snapshots.smallQuality = self.settings.previewSmallQuality
-            self.snapshots.cacheLifespan = self.settings.previewCacheLifespan
-            self.snapshots.maximumCacheBytes = self.settings.previewCacheBudget.bytes
+            self.snapshots.maximumCacheBytes = self.settings.previewImageCaching ? SnapshotService.defaultMaximumCacheBytes : 0
             self.snapshots.preferredThumbnailHeight = self.settings.previewHeight
             let pinnedSet = Set(self.settings.pinnedTaskbarApps)
             self.pinnedIcons = self.pinnedIcons.filter { pinnedSet.contains($0.key) }
@@ -2199,12 +2198,19 @@ import TaskbarCore
         }
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
+    private func syncPreviewCacheActivity() {
+        snapshots.setPreviewActive(
+            previewHoverButton != nil || preview.isPreparing || preview.panel != nil ||
+            preview.fullSize.isPreparing || preview.fullSize.panel != nil
+        )
+    }
     func cancelPreviewHover() {
         previewHoverButton = nil; previewHoverWindows = []
         hover?.cancel(); hover = nil
         previewWarmup?.cancel(); previewWarmup = nil
         preview.cancelPreparation()
         previewHoverRevision &+= 1
+        syncPreviewCacheActivity()
     }
     func suppressPreviewUntilPointerLeaves(button: TaskButton,displayID: UInt32,animated: Bool = true) {
         cancelPreviewHover()
@@ -2282,18 +2288,22 @@ import TaskbarCore
         cancelPreviewHover()
         previewHoverButton = button; previewHoverWindows = identities
         snapshots.beginPreviewSession()
+        syncPreviewCacheActivity()
         let revision = previewHoverRevision
         let snapshotService = snapshots, height = settings.previewHeight
         previewWarmup = Task {
             await PreviewController.prefetch(windows,screen:display.screen,snapshots:snapshotService,height:height)
         }
         let work = DispatchWorkItem { [weak self,weak button] in
-            guard let self, let button else { return }
+            guard let self else { return }
             let point = NSEvent.mouseLocation
-            guard self.previewHoverRevision == revision, !self.trackingMenu,
+            guard let button, self.previewHoverRevision == revision, !self.trackingMenu,
                   NSEvent.pressedMouseButtons == 0, button.window?.isVisible == true,
                   self.settings.previews, self.screenRect(button).contains(point),
-                  !self.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else { return }
+                  !self.isPreviewHoverSuppressed(button: button,displayID: display.geometry.id,at: point) else {
+                if self.previewHoverRevision == revision { self.cancelPreviewHover() }
+                return
+            }
             self.showPreview(windows,button: button,display: display,fromHover: true)
         }
         hover = work; hoverDisplayID = display.geometry.id
@@ -2371,6 +2381,7 @@ import TaskbarCore
                          self?.cancelPreviewHover()
                          Task { await self?.performPreviewAction(action,on: w) }
                      })
+        syncPreviewCacheActivity()
         schedulePreviewDismiss()
     }
     func performPreviewAction(_ action: PreviewAction, on window: TrackedWindow) async {

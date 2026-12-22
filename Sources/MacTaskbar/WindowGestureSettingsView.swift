@@ -115,7 +115,7 @@ import TaskbarCore
                        model.controller.rectangle.installed,
                        !model.controller.rectangle.enabled {
                         Button("Match Taskbar Bottom Gap…") {
-                            model.owner?.navigation.select(.taskbar)
+                            model.owner?.navigation.select(.advanced)
                         }
                         .controlSize(.small)
                         .accessibilityIdentifier("window-gesture-rectangle-gap-shortcut")

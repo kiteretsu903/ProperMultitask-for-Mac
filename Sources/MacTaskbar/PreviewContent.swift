@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import TaskbarCore
 
@@ -448,6 +449,71 @@ private struct TrafficLightGlyph: View {
     }
 }
 
+@MainActor private final class PreviewThumbnailLayerView: NSView {
+    private let imageLayer = CALayer()
+    private var currentImage: NSImage?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        imageLayer.contentsGravity = .resizeAspect
+        imageLayer.minificationFilter = .trilinear
+        imageLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        imageLayer.wantsExtendedDynamicRangeContent = false
+        layer?.addSublayer(imageLayer)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        imageLayer.frame = bounds
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    func update(image: NSImage, reduceMotion: Bool) {
+        guard currentImage !== image else { return }
+        let shouldCrossfade = currentImage != nil && !reduceMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        currentImage = image
+        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
+        let backing: Any = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+        if shouldCrossfade {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.12
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            imageLayer.add(transition, forKey: "thumbnail-crossfade")
+        } else {
+            imageLayer.removeAnimation(forKey: "thumbnail-crossfade")
+        }
+        imageLayer.contents = backing
+    }
+}
+
+@MainActor private struct PreviewThumbnailImageView: NSViewRepresentable {
+    let image: NSImage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeNSView(context: Context) -> PreviewThumbnailLayerView {
+        let view = PreviewThumbnailLayerView(frame: .zero)
+        view.update(image: image, reduceMotion: reduceMotion)
+        return view
+    }
+
+    func updateNSView(_ view: PreviewThumbnailLayerView, context: Context) {
+        view.update(image: image, reduceMotion: reduceMotion)
+    }
+}
+
 @MainActor struct PreviewThumbnail: View {
     @ObservedObject var card: PreviewCard
     var body: some View {
@@ -455,7 +521,8 @@ private struct TrafficLightGlyph: View {
         ZStack(alignment:.bottomLeading) {
             RoundedRectangle(cornerRadius:12,style:.continuous).fill(Color.black.opacity(0.06))
             if let image = card.thumbnail {
-                Image(nsImage:image).resizable().aspectRatio(contentMode:.fit)
+                PreviewThumbnailImageView(image:image)
+                    .allowsHitTesting(false)
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.center)
             } else {
                 Text(card.placeholder).font(.system(size:11)).foregroundStyle(.secondary)

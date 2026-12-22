@@ -23,7 +23,7 @@ Non-derivable OS and WindowServer behaviors distilled from project investigation
 - AppKit `NSWindow.isVisible` alone does not prove WindowServer on-screen Space membership.
 - Native `AXFullScreen` is authoritative even without full-display geometry; live VLC can report `AXUnknown` and `AXFullScreen == false`, requiring a narrow explicit exception without misclassifying arbitrary maximized/borderless windows.
 - On macOS 26+, ScreenCaptureKit one-shot screenshots fail for inactive native-fullscreen windows; use the sample-buffer branch there.
-- Under Stage Manager, WindowServer compresses sidebar windows along either axis while returning valid pixel buffers; compare logical WindowServer vs AX dimensions before and after capture to detect transformed surfaces. Protected thumbnails (not full-size captures) share up to 50% of the preview byte budget (20 MiB when Off) and yield non-displayed items on critical memory pressure.
+- Under Stage Manager, WindowServer compresses sidebar windows along either axis while returning valid pixel buffers; compare logical WindowServer vs AX dimensions before and after capture to detect transformed surfaces. Protected thumbnails (not full-size captures) use an independent 64 MiB cap (unaffected by disabling regular preview caching or 30 s idle clearing) and yield non-displayed items on critical memory pressure.
 
 ## Work Area, Shortcuts, and Lifecycle
 

@@ -66,16 +66,6 @@ struct ShelfCategoryManagerData {
         Binding(get: { self.settings.previewFullDelay / 1000 }, set: { self.settings.previewFullDelay = $0 * 1000 })
     }
 
-    var previewCacheUsage: String {
-        guard settings.previewCacheBudget != .off else { return "Off" }
-        return String(format: "%.1f MB of %d MB", Double(controller.snapshots.cachedBytes) / 1048576, settings.previewCacheBudget.rawValue)
-    }
-
-    func clearPreviewCache() {
-        controller.snapshots.clearCachedImages()
-        refresh()
-    }
-
     func grid(_ key: WritableKeyPath<ShelfConfiguration, Int>) -> Binding<Double> {
         Binding(get: { Double(self.settings.shelfConfiguration[keyPath: key]) },
                 set: { self.settings.shelfConfiguration[keyPath: key] = Int($0.rounded()) })
@@ -149,7 +139,6 @@ struct ShelfCategoryManagerData {
     }
     var rectangleExternalChange: Bool { controller.rectangle.externalChange }
     var rectangleCanReapply: Bool { controller.rectangle.canEnable }
-    var rectangleAutoExpand: Bool { controller.rectangle.shouldAutoExpand }
     var rectangleLayoutHelperUrl: Binding<Bool> {
         Binding(
             get: { self.controller.rectangle.layoutHelperUrlEnabled },
@@ -242,7 +231,7 @@ struct ShelfCategoryManagerData {
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewCacheLifespan)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(s.previewCacheBudget)|\(controller.snapshots.cachedBytes)|\(controller.snapshots.protectedPreviewBytes)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)",
             "\(controller.shelf.categoryUIRevision)",
             "\(s.itemWidthMode)|\(s.keepItemWidthsStable)|\(s.taskbarNotificationBadges)",
@@ -254,7 +243,7 @@ struct ShelfCategoryManagerData {
             overrideDigest,
             hiddenIDs.joined(separator: "|"),
             s.dismissedSetupAlerts.sorted().joined(separator: "|"),
-            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(rectangleAutoExpand)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
+            "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, controller.loginLaunch.status,
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
@@ -397,6 +386,7 @@ struct ShelfCategoryManagerData {
             case .shortcuts: ShortcutsSettingsSections(model: model)
             case .gestures: gestures
             case .exclusions: ExclusionsTabSections(model: model)
+            case .advanced: advanced
             }
         }
         .formStyle(.grouped)
@@ -811,34 +801,6 @@ struct ShelfCategoryManagerData {
                     }
                 }
             }
-
-            Section {
-                SettingsDisclosure(
-                    title: "Rectangle compatibility",
-                    symbol: "rectangle.split.2x2",
-                    autoExpand: model.rectangleAutoExpand
-                ) {
-                    Toggle("Match Rectangle's bottom gap", isOn: model.rectangleEnabled)
-                        .toggleStyle(.switch)
-                        .disabled(!model.rectangleAvailable)
-                        .accessibilityIdentifier("rectangle-compatibility")
-                    Toggle("Restart Rectangle automatically", isOn: model.binding(\Settings.autoRestartRectangle))
-                        .toggleStyle(.switch)
-                        .disabled(!model.rectangleAvailable && !model.restartAvailable)
-                        .accessibilityIdentifier("rectangle-auto-restart")
-                    note(model.rectangleSummary)
-                    HStack(spacing: 8) {
-                        if model.rectangleExternalChange {
-                            Button("Use Taskbar Gap") { model.reapplyRectangleGap() }
-                                .disabled(!model.rectangleCanReapply)
-                                .accessibilityIdentifier("rectangle-reapply-gap")
-                        }
-                        Button("Restart Rectangle") { model.restartRectangleNow() }
-                            .disabled(!model.restartAvailable)
-                            .accessibilityIdentifier("rectangle-restart-now")
-                    }
-                }
-            }
         }
     }
 
@@ -917,51 +879,76 @@ struct ShelfCategoryManagerData {
                 .accessibilityIdentifier("preview-full-quality")
 
                 slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
-                toggle("Smooth preview-to-window transition", \Settings.previewSmoothTransition, id: "preview-smooth-transition")
-                toggle(
-                    "Stage Manager compatibility",
-                    \Settings.previewStageManagerProtection,
-                    subtitle: "Prevents distorted previews when Stage Manager is active.",
-                    id: "preview-stage-manager-protection"
-                )
-                if model.controller.snapshots.protectedPreviewCount > 0 {
-                    LabeledContent(
-                        "Protected preview images",
-                        value: ByteCountFormatter.string(fromByteCount: Int64(model.controller.snapshots.protectedPreviewBytes), countStyle: .memory)
-                    )
-                    .accessibilityIdentifier("preview-protected-cache-usage")
-                }
             } header: {
                 sectionTitle("Quality & Behavior")
             }
             .disabled(!settings.previews)
+        }
+    }
 
+    private var advanced: some View {
+        Group {
             Section {
-                Picker("Preview memory limit", selection: model.binding(\Settings.previewCacheBudget)) {
-                    ForEach(PreviewCacheBudget.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .accessibilityIdentifier("preview-cache-budget")
-
-                if settings.previewCacheBudget != .off {
-                    LabeledContent("Cached images", value: model.previewCacheUsage)
-                        .accessibilityIdentifier("preview-cache-usage")
-                    Button("Clear preview cache") { model.clearPreviewCache() }
-                        .disabled(model.controller.snapshots.cachedBytes == 0)
-                        .accessibilityIdentifier("preview-cache-clear")
-                    slider("Image cache lifespan", model.binding(\Settings.previewCacheLifespan), range: 0...60, step: 10, unit: "s", id: "preview-cache-lifespan")
-                }
+                toggle(
+                    "Preview image caching",
+                    \Settings.previewImageCaching,
+                    subtitle: "Caches up to 128 MB of recent previews for faster hovering and clears automatically 30 seconds after leaving. Does not affect Stage Manager compatibility.",
+                    id: "preview-image-caching"
+                )
+                .disabled(!settings.previews)
             } header: {
-                sectionTitle("Memory & Cache")
+                sectionTitle("Performance")
             }
-            .disabled(!settings.previews)
 
             Section {
-                SettingsDisclosure(title: "Timing", symbol: "clock") {
-                    slider("Show delay", model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
-                    slider("Hide delay", model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
+                Group {
+                    toggle(
+                        "Stage Manager compatibility",
+                        \Settings.previewStageManagerProtection,
+                        subtitle: "Prevents distorted previews when Stage Manager is active.",
+                        id: "preview-stage-manager-protection"
+                    )
+                    if model.controller.snapshots.protectedPreviewCount > 0 {
+                        LabeledContent(
+                            "Protected preview images",
+                            value: ByteCountFormatter.string(fromByteCount: Int64(model.controller.snapshots.protectedPreviewBytes), countStyle: .memory)
+                        )
+                        .accessibilityIdentifier("preview-protected-cache-usage")
+                    }
                 }
                 .disabled(!settings.previews)
+
+                Toggle("Match Rectangle's bottom gap", isOn: model.rectangleEnabled)
+                    .toggleStyle(.switch)
+                    .disabled(!model.rectangleAvailable)
+                    .accessibilityIdentifier("rectangle-compatibility")
+                Toggle("Restart Rectangle automatically", isOn: model.binding(\Settings.autoRestartRectangle))
+                    .toggleStyle(.switch)
+                    .disabled(!model.rectangleAvailable && !model.restartAvailable)
+                    .accessibilityIdentifier("rectangle-auto-restart")
+                note(model.rectangleSummary)
+                HStack(spacing: 8) {
+                    if model.rectangleExternalChange {
+                        Button("Use Taskbar Gap") { model.reapplyRectangleGap() }
+                            .disabled(!model.rectangleCanReapply)
+                            .accessibilityIdentifier("rectangle-reapply-gap")
+                    }
+                    Button("Restart Rectangle") { model.restartRectangleNow() }
+                        .disabled(!model.restartAvailable)
+                        .accessibilityIdentifier("rectangle-restart-now")
+                }
+            } header: {
+                sectionTitle("Compatibility")
             }
+
+            Section {
+                toggle("Smooth preview-to-window transition", \Settings.previewSmoothTransition, id: "preview-smooth-transition")
+                slider("Show delay", model.binding(\Settings.previewShowDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-show-delay")
+                slider("Hide delay", model.binding(\Settings.previewHideDelay), range: 0...1500, step: 10, unit: "ms", id: "preview-hide-delay")
+            } header: {
+                sectionTitle("Preview Behavior")
+            }
+            .disabled(!settings.previews)
         }
     }
 

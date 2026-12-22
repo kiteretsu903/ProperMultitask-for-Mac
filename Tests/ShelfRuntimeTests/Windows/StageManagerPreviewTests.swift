@@ -58,8 +58,8 @@ import XCTest
         let good=try image(); var candidate: NSImage?=good
         var currentNow = Date()
         let service=SnapshotService(captureImage:{ _,_ in candidate },permission:{true},serverSize:{ _ in CGSize(width:800,height:600) },stageManagerEnabled:{true},now:{ currentNow })
-        service.stageManagerProtection=true; service.updateWindowStates([tracked()]); service.maximumCacheBytes=0; service.cacheLifespan=0
-        XCTAssertEqual(service.maximumProtectedBytes, 20 * 1024 * 1024)
+        service.stageManagerProtection=true; service.updateWindowStates([tracked()]); service.maximumCacheBytes=0
+        XCTAssertEqual(service.maximumProtectedBytes, SnapshotService.defaultProtectedCacheBytes)
         _=await service.capture(identity,fresh:true)
         XCTAssertEqual(service.cacheEntryCount,0); XCTAssertEqual(service.protectedPreviewCount,1)
         XCTAssertGreaterThan(service.protectedPreviewBytes,0)
@@ -78,30 +78,60 @@ import XCTest
         let noFallback=await service.capture(identity,fresh:true,allowStale:false); XCTAssertNil(noFallback)
         let nilCapture=await service.capture(identity,fresh:true); XCTAssertNotNil(nilCapture)
 
-        // 50% cap enforcement & critical pressure eviction keeping displayedThumbnails only
+        // Independent 64 MiB protected cap & critical pressure eviction keeping displayedThumbnails only
         let id2 = WindowIdentity(pid:43,launched:1,windowID:11)
         let id3 = WindowIdentity(pid:44,launched:1,windowID:12)
         func trackedFor(_ id: WindowIdentity) -> TrackedWindow {
             .init(identity:id,appName:"Fixture",bundleID:"fixture",title:"W",frame:CGRect(x:0,y:0,width:800,height:600),spaces:[1],minimized:false,appHidden:false,focused:false)
         }
         service.updateWindowStates([tracked(), trackedFor(id2), trackedFor(id3)])
-        service.maximumCacheBytes = 512 * 1024 // 50% protected cap = 256 KiB = exactly 1x 256x256 RGBA image
+        service.protectedCacheBytesLimit = 256 * 1024 // exactly 1x 256x256 RGBA image
+        service.maximumCacheBytes = 4 * 1024 * 1024
         XCTAssertEqual(service.maximumProtectedBytes, 256 * 1024)
         candidate = try image()
         service.displayedThumbnails = [identity]
         _ = await service.capture(id2, fresh: true)
         XCTAssertLessThanOrEqual(service.protectedPreviewBytes, 256 * 1024)
         XCTAssertNotNil(service.cached(id2))
-        service.maximumCacheBytes = 4 * 1024 * 1024
-        service.cacheLifespan = 10
+        service.protectedCacheBytesLimit = SnapshotService.defaultProtectedCacheBytes
         _ = await service.capture(identity, fresh: true)
         _ = await service.capture(id3, fresh: true)
         XCTAssertEqual(service.protectedPreviewCount, 2)
         XCTAssertGreaterThan(service.cacheEntryCount, 0)
-        currentNow = currentNow.addingTimeInterval(12)
-        service.purgeExpiredCache()
+
+        // 5s freshness: stale-while-revalidate refreshes past 5s without discarding cached display image
+        currentNow = currentNow.addingTimeInterval(4)
+        XCTAssertTrue(service.isFresh(identity, quality: .high, fullSize: false))
+        currentNow = currentNow.addingTimeInterval(2)
+        XCTAssertFalse(service.isFresh(identity, quality: .high, fullSize: false))
+        XCTAssertNotNil(service.cached(identity))
+        let refreshed = try image()
+        candidate = refreshed
+        let updated = await service.capture(identity)
+        XCTAssertTrue(updated === refreshed)
+
+        // Idle clear clears regular cache after delay while preserving Stage Manager protection,
+        // and cancels if a preview session becomes active again before firing.
+        service.idleClearDelay = 0.05
+        service.displayedThumbnails = []
+        service.setPreviewActive(true)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertGreaterThan(service.cacheEntryCount, 0)
+        service.setPreviewActive(false)
+        service.setPreviewActive(true)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertGreaterThan(service.cacheEntryCount, 0)
+        service.setPreviewActive(false)
+        service.setPreviewActive(false)
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        while service.cacheEntryCount > 0 && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(service.cacheEntryCount, 0)
+        XCTAssertEqual(service.cachedBytes, 0)
         XCTAssertEqual(service.protectedPreviewCount, 2)
+
+        service.displayedThumbnails = [identity]
         service.handleMemoryPressure(.critical)
         XCTAssertEqual(service.protectedPreviewCount, 1)
 

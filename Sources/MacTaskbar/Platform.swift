@@ -814,6 +814,11 @@ final class WindowService {
 }
 
 @MainActor final class SnapshotService {
+    static let defaultMaximumCacheBytes = 128 * 1024 * 1024
+    static let defaultProtectedCacheBytes = 64 * 1024 * 1024
+    static let freshnessInterval: TimeInterval = 5
+    static let defaultIdleClearDelay: TimeInterval = 30
+
     private struct Key: Hashable {
         let id: WindowIdentity; let quality: PreviewCaptureQuality; let fullSize: Bool
         let width: Int; let height: Int
@@ -832,9 +837,9 @@ final class WindowService {
         var accessed: Date
     }
     // Latest verified thumbnail per live window under Stage Manager protection.
-    // Bounded at 50% of maximumCacheBytes (or 20 MiB micro-cap when budget is Off).
+    // Bounded independently (64 MiB by default) so disabling regular caching or idle eviction preserves it.
     private var protectedPreviews: [WindowIdentity:ProtectedThumbnail] = [:]
-    var displayedThumbnails: Set<WindowIdentity> = []
+    var displayedThumbnails: Set<WindowIdentity> = [] { didSet { updateIdleClear() } }
     var preferredThumbnailHeight: CGFloat? = nil {
         didSet {
             guard oldValue != preferredThumbnailHeight else { return }
@@ -846,13 +851,10 @@ final class WindowService {
                 finishRetiredRequest(request)
             }
             waiting.removeAll { requests[$0.key] !== $0 }
-            armExpirySweep()
+            updateIdleClear()
         }
     }
-    var maximumProtectedBytes: Int {
-        guard protectionActive else { return 0 }
-        return maximumCacheBytes > 0 ? maximumCacheBytes / 2 : 20 * 1024 * 1024
-    }
+    var maximumProtectedBytes: Int { protectionActive ? protectedCacheBytesLimit : 0 }
     var protectedPreviewCount: Int { protectedPreviews.count }
     var protectedPreviewBytes: Int {
         var seen=Set<ObjectIdentifier>()
@@ -894,6 +896,7 @@ final class WindowService {
         didSet {
             guard oldValue != smallQuality else { return }
             cache = cache.filter { $0.key.fullSize || $0.key.quality == smallQuality }
+            updateIdleClear()
         }
     }
     var stageManagerProtection = false {
@@ -959,8 +962,9 @@ final class WindowService {
         if protectionActive && rejectedWindows.contains(id) { return "Bring this window to the front once" }
         return "Preview unavailable"
     }
-    var cacheLifespan: Double = 30 { didSet { armExpirySweep() } }
-    var maximumCacheBytes = PreviewCacheBudget.economical.bytes { didSet { trimCache() } }
+    var maximumCacheBytes = SnapshotService.defaultMaximumCacheBytes { didSet { trimCache(); updateIdleClear() } }
+    var protectedCacheBytesLimit = SnapshotService.defaultProtectedCacheBytes { didSet { trimProtectedPreviews() } }
+    var idleClearDelay: TimeInterval = SnapshotService.defaultIdleClearDelay
     private var minimizedWindows: Set<WindowIdentity> = []
     private var nativeFullscreenWindows: Set<WindowIdentity> = []
     private var windowSizes: [WindowIdentity:CGSize] = [:]
@@ -987,7 +991,9 @@ final class WindowService {
     private var cacheGeneration: UInt64 = 0
     private var reclaimOnRelease: Set<Key> = []
     private var memoryPressure: DispatchSourceMemoryPressure?
-    private var expirySweepWork: DispatchWorkItem?
+    private var previewSessionActive = false
+    private var idleClearWork: DispatchWorkItem?
+    private var isActivityHeld: Bool { previewSessionActive || !displayedThumbnails.isEmpty || !protections.isEmpty }
     var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
     var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var cacheEntryCount: Int { cache.count }
@@ -1031,10 +1037,16 @@ final class WindowService {
         }
         memoryPressure = pressure; pressure.resume()
     }
-    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel(); expirySweepWork?.cancel() }
+    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel(); idleClearWork?.cancel() }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
+    }
+    func setPreviewActive(_ active: Bool) {
+        guard previewSessionActive != active else { return }
+        previewSessionActive = active
+        cancelIdleClear()
+        updateIdleClear()
     }
     func cached(_ id: WindowIdentity, quality: PreviewCaptureQuality? = nil, fullSize: Bool = false, size: CGSize? = nil) -> NSImage? {
         let key = Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)
@@ -1043,8 +1055,9 @@ final class WindowService {
         return entry.image
     }
     func isFresh(_ id: WindowIdentity, quality: PreviewCaptureQuality, fullSize: Bool, size: CGSize? = nil) -> Bool {
-        guard cacheLifespan > 0, let entry = cache[Key(id:id,quality:quality,fullSize:fullSize,size:size)] else { return false }
-        return (!protectionActive || entry.focusRevision == (focusRevisions[id] ?? 0)) && now().timeIntervalSince(entry.captured) < cacheLifespan
+        guard let entry = cache[Key(id:id,quality:quality,fullSize:fullSize,size:size)] else { return false }
+        return (!protectionActive || entry.focusRevision == (focusRevisions[id] ?? 0)) &&
+            now().timeIntervalSince(entry.captured) < Self.freshnessInterval
     }
     /// Protect the request and displayed image until its panel has finished fading.
     /// The returned release action is idempotent and does not retain the service.
@@ -1091,11 +1104,11 @@ final class WindowService {
             cache[oldest] = nil
         }
         trimProtectedPreviews()
-        armExpirySweep()
+        updateIdleClear()
     }
     func clearCachedImages() {
         focusRefreshTask?.cancel(); focusRefreshTask=nil
-        expirySweepWork?.cancel(); expirySweepWork = nil
+        cancelIdleClear()
         cache.removeAll(); reclaimOnRelease.removeAll()
         content = nil; contentDate = .distantPast
         // Clear affects the refresh cache, not protected last-good image references.
@@ -1104,6 +1117,7 @@ final class WindowService {
         let retired = requests.values
         requests.removeAll(); waiting.removeAll()
         for request in retired { finishRetiredRequest(request) }
+        updateIdleClear()
     }
     func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
         releaseUnusedImages()
@@ -1112,7 +1126,7 @@ final class WindowService {
         protectedPreviews = protectedPreviews.filter { id, _ in
             displayedThumbnails.contains(id) || protections.values.contains { $0.id == id }
         }
-        armExpirySweep()
+        updateIdleClear()
     }
     func releaseUnusedImages() {
         let protected = Set(protections.values)
@@ -1121,47 +1135,29 @@ final class WindowService {
         content = nil; contentDate = .distantPast
         trimCache()
     }
-    func purgeExpiredCache() {
-        let currentTime = now()
-        if cacheLifespan > 0 {
-            let activeProtected = Set(protections.values)
-            cache = cache.filter { key, entry in
-                activeProtected.contains(key) || currentTime.timeIntervalSince(entry.captured) < cacheLifespan
-            }
-        }
-        let contentTTL = max(5.0, cacheLifespan)
-        if content != nil && currentTime.timeIntervalSince(contentDate) >= contentTTL {
-            content = nil; contentDate = .distantPast
-        }
-        armExpirySweep()
+    private func cancelIdleClear() {
+        idleClearWork?.cancel()
+        idleClearWork = nil
     }
-    private func armExpirySweep() {
-        expirySweepWork?.cancel()
-        expirySweepWork = nil
-        let currentTime = now()
-        var nextDeadline: Date?
-        if cacheLifespan > 0, !cache.isEmpty {
-            let activeProtected = Set(protections.values)
-            let earliestCaptured = cache.filter { !activeProtected.contains($0.key) }.values.map(\.captured).min()
-            if let earliestCaptured {
-                nextDeadline = earliestCaptured.addingTimeInterval(cacheLifespan)
-            }
+    private func updateIdleClear() {
+        if isActivityHeld || (cache.isEmpty && content == nil) {
+            cancelIdleClear()
+        } else {
+            armIdleClearIfNeeded()
         }
-        if content != nil {
-            let contentExpiry = contentDate.addingTimeInterval(max(5.0, cacheLifespan))
-            nextDeadline = nextDeadline.map { min($0, contentExpiry) } ?? contentExpiry
-        }
-        guard let nextDeadline else { return }
-        let delay = max(0.05, nextDeadline.timeIntervalSince(currentTime))
+    }
+    private func armIdleClearIfNeeded() {
+        guard !isActivityHeld, (!cache.isEmpty || content != nil), idleClearWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.expirySweepWork = nil
-                self.purgeExpiredCache()
+                self.idleClearWork = nil
+                guard !self.isActivityHeld else { return }
+                self.releaseUnusedImages()
             }
         }
-        expirySweepWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        idleClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + idleClearDelay, execute: work)
     }
     func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
                  fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil) async -> NSImage? {
@@ -1310,7 +1306,7 @@ final class WindowService {
                 if contentRequest?.token == request.token {
                     contentRequest = nil
                     switch result {
-                    case .success(let value): content = value; contentDate = now()
+                    case .success(let value): content = value; contentDate = now(); updateIdleClear()
                     case .failure(let error):
                         RefreshDiagnostics.shared.record("snapshot.shareable-content-failed",fields:["error":error.localizedDescription])
                     }
@@ -1345,7 +1341,7 @@ final class WindowService {
         config.width = Int(pixels.width); config.height = Int(pixels.height)
         config.showsCursor = false; config.ignoreShadowsSingleWindow = true
         guard let cg = await WindowSnapshotCapture.capture(window:window,configuration:config,backend:backend), permitted, !Task.isCancelled else { return nil }
-        armExpirySweep()
+        updateIdleClear()
         return NSImage(cgImage:cg,size:baseLogical)
     }
     func retain(_ ids: Set<WindowIdentity>) {
@@ -1359,7 +1355,7 @@ final class WindowService {
         protectedPreviews = protectedPreviews.filter { ids.contains($0.key) }
         protections = protections.filter { ids.contains($0.value.id) }
         reclaimOnRelease = reclaimOnRelease.filter { ids.contains($0.id) }
-        armExpirySweep()
+        updateIdleClear()
         for (key,request) in requests where !ids.contains(key.id) {
             requests[key] = nil
             finishRetiredRequest(request)
