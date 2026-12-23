@@ -366,8 +366,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var browseWarmScheduled = false
     private func invalidateBrowseSceneCache() {
         browseSceneRevision &+= 1
-        for scene in warmBrowseScenes.values where scene.scroll.superview === canvas?.parkedBrowseHost {
-            scene.scroll.removeFromSuperview()
+        for scene in warmBrowseScenes.values where scene.stage.superview === canvas?.parkedBrowseHost {
+            scene.stage.removeFromSuperview()
         }
         warmBrowseScenes.removeAll()
     }
@@ -818,8 +818,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         if !usePerIconMorph { canvas?.cancelCategoryDensityMotion(notify:false) }
         browsePreferences.categorySize = size; librarySnapshot = nil
-        if let stale = warmBrowseScenes.removeValue(forKey:.categories), stale.scroll.superview === canvas?.parkedBrowseHost {
-            stale.scroll.removeFromSuperview()
+        if let stale = warmBrowseScenes.removeValue(forKey:.categories), stale.stage.superview === canvas?.parkedBrowseHost {
+            stale.stage.removeFromSuperview()
         }
         for key in warmBrowseScenes.keys { warmBrowseScenes[key]?.categorySize = size }
         saveBrowsePreferences()
@@ -1485,6 +1485,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         c.cancelBrowseGesture = { [weak self] in self?.cancelBrowseGesture() }
+        c.browseTransition.onHandoffComplete = { [weak self] in
+            guard let self else { return }
+            if self.hasDeferredPresentation { self.flushDeferredPresentation() }
+            self.scheduleAdjacentBrowseWarming()
+        }
         c.selectionChanged = { [weak self] id in
             guard let self else { return }; self.intent.focus = id
             self.contentProjection.selection = id
@@ -2260,7 +2265,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         queryWork = work; DispatchQueue.main.asyncAfter(deadline: .now()+0.02,execute: work)
     }
     private func resumeInterruptedPageIfNeeded() {
-        guard let canvas, !canvas.verticalList, !canvas.folderPresented, browseEdge == nil, pagePlayback == nil,
+        guard let canvas, !canvas.verticalList, !canvas.folderPresented, browseEdge == nil, gestureToken == nil, pagePlayback == nil,
               intent.wantsVisible, !projectingView, !canvas.browseTransition.active,
               abs(intent.offset-Double(intent.target)) > 0.001 else { return }
         animatePage()
@@ -2279,7 +2284,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             browseGestureOwner = ShelfBrowseGestureOwner(origin:nil)
         }
         browseEdge = nil
-        if canvas?.browseTransition.active != true { browsePreview = nil; retiringBrowseScene = nil }
+        if canvas?.browseTransition.active != true {
+            browsePreview = nil
+            if canvas?.browseTransition.hasHandoff != true { retiringBrowseScene = nil }
+        }
         if resumePendingPage && hadEdge { resumeInterruptedPageIfNeeded() }
     }
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
@@ -2298,8 +2306,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let bookmark = browseBookmarks[mode]
         let listY = CGFloat(listScroll)
         let reclaimed: ShelfBrowseScene?
-        if entryFrom == nil, canvas.browseTransition.active, !canvas.browseTransition.previewing,
-           let retiring = retiringBrowseScene, retiring.mode == mode, retiring.scroll.superview === canvas.rootBackdrop,
+        if entryFrom == nil, (canvas.browseTransition.active || canvas.browseTransition.hasHandoff), !canvas.browseTransition.previewing,
+           let retiring = retiringBrowseScene, retiring.mode == mode, retiring.stage.superview === canvas.rootBackdrop,
            retiring.revision == browseSceneRevision, retiring.canvasSize == canvas.bounds.size,
            retiring.scroll.appearance?.name == canvas.effectiveAppearance.name,
            mode != .categories || retiring.categorySize == browsePreferences.categorySize {
@@ -2319,7 +2327,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 ?? min(max(0,bookmark?.page ?? 0),max(0,cached.pages-1))
             let targetFocus = entryFrom != nil ? (bookmark?.page == targetPage ? bookmark?.focus : nil) : bookmark?.focus
             let listMoved = mode == .list && abs(cached.scroll.contentView.bounds.minY-listY) > 0.5
-            let needsReposition = cached.scroll.superview !== canvas.rootBackdrop
+            let needsReposition = cached.stage.superview !== canvas.rootBackdrop
                 ? (cached.page != targetPage || !cached.alignedWithPage || listMoved || cached.selected != targetFocus)
                 : (cached.page != targetPage || listMoved)
             if needsReposition {
@@ -2327,8 +2335,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             return cached
         }
-        if let candidate, candidate.scroll.superview === canvas.parkedBrowseHost {
-            candidate.scroll.removeFromSuperview()
+        if let candidate, candidate.stage.superview === canvas.parkedBrowseHost {
+            candidate.stage.removeFromSuperview()
         }
         let tree = browsing(mode:mode)
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
@@ -2392,7 +2400,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         browseWarmScheduled = false
         guard intent.lifecycle == .running, intent.generation == generation,
               intent.wantsVisible, let canvas, !presentationAnimating,
-              !canvas.browseTransition.active, !canvas.categoryDensityMotionActive,
+              !canvas.browseTransition.active, !canvas.browseTransition.hasHandoff,
+              !canvas.categoryDensityMotionActive,
               !canvas.previewDensityAnimating, isRootBrowseEdgeEligible(canvas) else { return }
         let currentMode = browsePreferences.mode
         var candidates: [(mode:ShelfBrowseMode,entryFrom:ShelfBrowseMode?)] = []
@@ -2433,8 +2442,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard let nextIndex = candidates.firstIndex(where:{ !isWarm($0) }) else { return }
         let candidate = candidates[nextIndex]
         if let scene = buildBrowseScene(for:candidate.mode,entryFrom:candidate.entryFrom) {
-            if let old = warmBrowseScenes.removeValue(forKey:candidate.mode), old.scroll.superview === canvas.parkedBrowseHost {
-                old.scroll.removeFromSuperview()
+            if let old = warmBrowseScenes.removeValue(forKey:candidate.mode), old.stage.superview === canvas.parkedBrowseHost {
+                old.stage.removeFromSuperview()
             }
             warmBrowseScenes[candidate.mode] = scene
             canvas.parkBrowseScene(scene)
@@ -2456,20 +2465,26 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                              commit:makeProgrammaticTakeoverCommit())
     }
     private func retireBrowseScene(_ retired:ShelfBrowseScene?) {
-        browsePreview = nil; retiringBrowseScene = nil
+        if let retired {
+            if browsePreview === retired { browsePreview = nil }
+            if retiringBrowseScene === retired { retiringBrowseScene = nil }
+        } else if canvas?.browseTransition.active != true {
+            browsePreview = nil
+            if canvas?.browseTransition.hasHandoff != true { retiringBrowseScene = nil }
+        }
         if let retired, let canvas, retired.revision == browseSceneRevision,
-           retired.canvasSize == canvas.bounds.size, retired.scroll.superview !== canvas.rootBackdrop,
+           retired.canvasSize == canvas.bounds.size, retired.stage.superview !== canvas.rootBackdrop,
            retired.mode != .categories || retired.categorySize == browsePreferences.categorySize {
             if let old = warmBrowseScenes.removeValue(forKey:retired.mode), old.scroll !== retired.scroll,
-               old.scroll.superview === canvas.parkedBrowseHost {
-                old.scroll.removeFromSuperview()
+               old.stage.superview === canvas.parkedBrowseHost {
+                old.stage.removeFromSuperview()
             }
             warmBrowseScenes[retired.mode] = retired
-            if retired.scroll.superview !== canvas.parkedBrowseHost {
+            if retired.stage.superview !== canvas.parkedBrowseHost {
                 canvas.parkBrowseScene(retired)
             }
-        } else if let retired, retired.scroll.superview === canvas?.parkedBrowseHost {
-            retired.scroll.removeFromSuperview()
+        } else if let retired, retired.stage.superview === canvas?.parkedBrowseHost {
+            retired.stage.removeFromSuperview()
         }
         resumeInterruptedPageIfNeeded()
         if hasDeferredPresentation { flushDeferredPresentation() }
@@ -2666,9 +2681,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     browseEdge = ShelfBrowseEdgeTransition(source:pair.source,target:pair.target,travel:taken.travel)
                 }
             } else if total >= 0.006, !canvas.browseTransition.previewing {
-                canvas.browseTransition.cancel()
                 let origin = isRootBrowseEdgeEligible(canvas) ? ShelfBrowseEdgeOrigin(mode:browsePreferences.mode,targetPage:intent.target,pages:canvas.pages) : nil
-                browseGestureOwner = ShelfBrowseGestureOwner(origin:origin)
+                var nextOwner = ShelfBrowseGestureOwner(origin:origin)
+                let claimed = nextOwner.claim(axis:.horizontal,displacement:effectiveDelta)
+                browseGestureOwner = nextOwner
+                if case .mode(let target) = claimed {
+                    beginBrowsePreview(target)
+                } else {
+                    canvas.browseTransition.retireForHandoff()
+                }
             }
         }
         if canvas.browseTransition.active, browseEdge == nil, gestureInput?.axis == .horizontal {
@@ -3380,7 +3401,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private var horizontalMotionActive: Bool {
         pagePlayback != nil || gestureToken != nil || outerBounce != nil ||
-            canvas?.outerBounceActive == true || canvas?.browseTransition.active == true
+            canvas?.outerBounceActive == true || canvas?.browseTransition.active == true ||
+            canvas?.browseTransition.liveStageAnimating == true
     }
     private var canProjectBadgeChanges: Bool {
         occupied && !presentationAnimating && canvas?.closingFolder != true &&

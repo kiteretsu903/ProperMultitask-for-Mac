@@ -261,7 +261,7 @@ final class ShelfBrowseTests: XCTestCase {
         let folderContent = canvas.content
         portal.switchBrowseMode(.list)
         XCTAssertTrue(canvas.browseTransition.active)
-        let outgoing = try XCTUnwrap(folderContent.superview)
+        let outgoing = try XCTUnwrap(folderContent.superview?.superview)
         XCTAssertTrue(outgoing.superview === canvas.rootBackdrop)
         XCTAssertFalse(outgoing.isHiddenOrHasHiddenAncestor)
         let transition = try XCTUnwrap(outgoing.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)
@@ -270,7 +270,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(opacity.first).doubleValue,0)
         XCTAssertEqual(try XCTUnwrap(opacity.last).doubleValue,ShelfInteractionMotion.reduced ? 0 : ShelfBrowseMotion.edgeOpacity,accuracy:0.001)
         if !ShelfInteractionMotion.reduced {
-            let transformTrack = try XCTUnwrap(transition.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" })
+            let transformTrack = try XCTUnwrap(transition.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "sublayerTransform" })
             let endTransform = try XCTUnwrap((transformTrack.values?.last as? NSValue)?.caTransform3DValue)
             let endX = endTransform.m41-outgoing.bounds.width*0.5*(1-endTransform.m11)
             XCTAssertGreaterThanOrEqual(abs(endX),canvas.bounds.width)

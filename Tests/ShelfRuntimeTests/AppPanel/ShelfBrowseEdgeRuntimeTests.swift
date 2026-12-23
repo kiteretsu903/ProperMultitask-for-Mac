@@ -89,15 +89,15 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         for glass in [false,true] {
             for destination in [ShelfBrowseMode.categories,.list] {
                 try await withPortal(glass:glass) { _,canvas,_ in
-                    let home = canvas.scroll, surface = canvas.content
+                    let home = canvas.scroll, homeStage = canvas.browseStage, surface = canvas.content
                     XCTAssertEqual(canvas.targetPage,0)
                     canvas.modePicker.choose(destination)
                     try await wait("Picker did not switch sections") { canvas.browseMode == destination }
                     XCTAssertTrue(canvas.browseTransition.active)
-                    XCTAssertTrue(home.superview === canvas.rootBackdrop)
+                    XCTAssertTrue(homeStage.superview === canvas.rootBackdrop)
                     XCTAssertTrue(home.documentView === surface)
-                    XCTAssertEqual(canvas.scroll.layer?.opacity,1)
-                    let body = try XCTUnwrap(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                    XCTAssertEqual(canvas.browseStage.layer?.opacity,1)
+                    let body = try XCTUnwrap(canvas.browseStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
                     let pill = try XCTUnwrap(canvas.modePicker.plate.animation(forKey:"shelf-position"))
                     XCTAssertEqual(pill.duration,body.duration,accuracy:0.001)
                     if !ShelfInteractionMotion.reduced {
@@ -111,7 +111,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                     XCTAssertTrue(canvas.browseTransition.active)
                     XCTAssertFalse(canvas.browseTransition.previewing)
                     try await wait("Picker transition did not finish") { !canvas.browseTransition.active }
-                    XCTAssertTrue(home.superview === canvas.parkedBrowseHost)
+                    XCTAssertTrue(homeStage.superview === canvas.parkedBrowseHost)
                     canvas.modePicker.choose(.custom)
                     try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
                     XCTAssertTrue(canvas.scroll === home)
@@ -144,7 +144,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
 
     @MainActor func testResizeRetiresPickerTransitionBeforeReversal() async throws {
         try await withPortal(glass:false) { portal,canvas,_ in
-            let home = canvas.scroll
+            let home = canvas.scroll, homeStage = canvas.browseStage
             canvas.modePicker.choose(.categories)
             try await wait("Categories did not open") { canvas.browseMode == .categories }
             XCTAssertTrue(canvas.browseTransition.canTakeOver)
@@ -152,7 +152,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertFalse(canvas.browseTransition.canTakeOver)
             canvas.layoutSubtreeIfNeeded()
             XCTAssertFalse(canvas.browseTransition.active)
-            XCTAssertNil(home.superview)
+            XCTAssertNil(homeStage.superview)
             canvas.modePicker.choose(.custom)
             try await wait("Home did not return") { canvas.browseMode == .custom && !canvas.browseTransition.active }
             XCTAssertFalse(canvas.scroll === home)
@@ -285,7 +285,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             XCTAssertFalse(tile.pressed)
             XCTAssertNil(tile.pressedID)
             try await wait("Home did not retire") { !canvas.browseTransition.active }
-            XCTAssertTrue(tile.enclosingScrollView?.superview === canvas.parkedBrowseHost)
+            XCTAssertTrue(tile.enclosingScrollView?.superview?.superview === canvas.parkedBrowseHost)
             canvas.keyboardFocusVisible = true
             let input = Input()
             try input.pull(canvas,direction:-1)
@@ -390,7 +390,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
     @MainActor func testPickerCapturesDisplayedHomePageDuringPlayback() async throws {
         try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         try await withPortal(glass:false) { portal,canvas,_ in
-            let input = Input(), home = canvas.scroll, surface = canvas.content
+            let input = Input(), home = canvas.scroll, homeStage = canvas.browseStage, surface = canvas.content
             let width = canvas.pageLayout.geometry.width
             try input.pull(canvas,direction:1,steps:1,stepFraction:0.25)
             try input.send(canvas,phase:4)
@@ -403,7 +403,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             let viewport = home.documentVisibleRect
             XCTAssertGreaterThan(viewport.minX,0)
             XCTAssertLessThan(viewport.minX,width)
-            XCTAssertNotNil(home.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+            XCTAssertNotNil(homeStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
             XCTAssertTrue(surface.enclosingScrollView === home)
         }
     }
@@ -674,7 +674,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 let last = canvas.pages-1
                 canvas.navigate?(last)
                 try await wait("Home did not settle: pages=\(canvas.pages) settled=\(canvas.settledPage) target=\(canvas.targetPage) offset=\(canvas.offset) intent=\(portal.intent.page)/\(portal.intent.target)/\(portal.intent.offset)") { canvas.settledPage == last && canvas.offset == Double(last) }
-                let source = canvas.content, scroll = canvas.scroll
+                let source = canvas.content, scroll = canvas.scroll, scrollStage = canvas.browseStage
                 let bookmark = portal.intent.focus, epoch = portal.intent.navigationEpoch
                 let saved = try? Data(contentsOf:preferences)
                 canvas.focusSearch(explicit:false)
@@ -683,10 +683,10 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 try input.pull(canvas,direction:1,steps:2)
                 XCTAssertTrue(canvas.browseTransition.previewing)
                 if !ShelfInteractionMotion.reduced {
-                    let layer = try XCTUnwrap(canvas.scroll.layer)
-                    XCTAssertLessThan(layer.transform.m22,1)
-                    XCTAssertGreaterThan(abs(layer.transform.m13),0)
-                    XCTAssertLessThan(layer.transform.m41,0)
+                    let layer = try XCTUnwrap(canvas.browseStage.layer)
+                    XCTAssertLessThan(layer.sublayerTransform.m22,1)
+                    XCTAssertGreaterThan(abs(layer.sublayerTransform.m13),0)
+                    XCTAssertLessThan(layer.sublayerTransform.m41,0)
                 }
                 XCTAssertTrue(canvas.content === source); XCTAssertTrue(canvas.scroll === scroll)
                 XCTAssertEqual(canvas.browseMode,.custom); XCTAssertEqual(portal.intent.navigationEpoch,epoch)
@@ -709,8 +709,8 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertTrue(headerHit === canvas.settingsButton || headerHit.isDescendant(of:canvas.settingsButton))
                 canvas.escape?()
                 XCTAssertFalse(canvas.browseTransition.active)
-                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
-                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
+                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.browseStage.layer).sublayerTransform))
+                XCTAssertEqual(canvas.browseStage.layer?.opacity,1)
                 XCTAssertTrue(canvas.content === source); XCTAssertEqual(canvas.offset,Double(last))
                 XCTAssertEqual(try? Data(contentsOf:preferences),saved)
                 try input.send(canvas,phase:4)
@@ -736,16 +736,16 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 XCTAssertFalse(canvas.content === source)
                 XCTAssertTrue(canvas.browseTransition.active)
                 if !ShelfInteractionMotion.reduced {
-                    XCTAssertNotNil(canvas.scroll.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
+                    XCTAssertNotNil(canvas.browseStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey))
                 }
-                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
+                XCTAssertEqual(canvas.browseStage.layer?.opacity,1)
                 XCTAssertFalse(tile.activateItem(),"The retained opposite scene cannot expose AX actions through its temporary owner")
                 XCTAssertFalse(tile.showContextMenu())
                 let committed = canvas.content
                 try await wait("Committed transition did not retire") { !canvas.browseTransition.active }
-                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.scroll.layer).transform))
-                XCTAssertEqual(canvas.scroll.layer?.opacity,1)
-                XCTAssertTrue(scroll.superview === canvas.parkedBrowseHost)
+                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(canvas.browseStage.layer).sublayerTransform))
+                XCTAssertEqual(canvas.browseStage.layer?.opacity,1)
+                XCTAssertTrue(scrollStage.superview === canvas.parkedBrowseHost)
                 XCTAssertTrue(canvas.content === committed)
                 XCTAssertTrue(committed.preparedTiles.allSatisfy { $0.canvas === canvas })
                 try input.pull(canvas,direction:-1); try input.send(canvas,phase:4)
@@ -891,39 +891,39 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             // Interrupted reverse header switches reclaim the live retiring scene, keep category buttons free of stray animations, and maintain corridor separation mid-flight.
             portal.switchBrowseMode(.custom)
             try await wait("Header switch to Home did not retire") { !canvas.browseTransition.active }
-            let originalHome = canvas.scroll
+            let originalHome = canvas.scroll, originalHomeStage = canvas.browseStage
             portal.switchBrowseMode(.categories)
-            let displacedCategories = canvas.scroll
+            let displacedCategoriesStage = canvas.browseStage
             portal.switchBrowseMode(.custom)
             XCTAssertEqual(canvas.browseMode,.custom)
             XCTAssertTrue(canvas.scroll === originalHome,"Rapid reverse header switch must reclaim the live displaced Home scene")
-            let displacedFade = try XCTUnwrap((displacedCategories.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
+            let displacedFade = try XCTUnwrap((displacedCategoriesStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
             XCTAssertEqual(try XCTUnwrap(displacedFade.values?.last as? NSNumber).doubleValue,0,accuracy:0.001)
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton])
             try await wait("Interrupted reverse header switch did not retire") { !canvas.browseTransition.active }
             assertButtonsOpacityAnimationCleared([canvas.densityPicker,canvas.categoryManagerButton],hidden:true)
 
-            func centeredX(_ size:CGSize,_ transform:CATransform3D) -> CGFloat {
-                let cx = size.width*0.5, cy = size.height*0.5
+            func centeredX(_ frame:CGRect,_ transform:CATransform3D) -> CGFloat {
+                let cx = frame.midX, cy = frame.midY
                 let w = max(0.001,cx*transform.m14+cy*transform.m24+transform.m44)
                 return (cx*transform.m11+cy*transform.m21+transform.m41)/w-cx
             }
             let pageWidth = max(canvas.pageLayout.geometry.width,canvas.bounds.width)
             let distance = pageWidth+CGFloat(ShelfBrowseMotion.gap)
             portal.switchBrowseMode(.categories)
-            let midCategories = canvas.scroll
+            let midCategories = canvas.scroll, midCategoriesStage = canvas.browseStage
             try await wait("Home -> Categories did not reach mid-flight presentation") {
-                guard let homeT = originalHome.layer?.presentation()?.transform,
-                      let catT = midCategories.layer?.presentation()?.transform else { return false }
-                return centeredX(originalHome.bounds.size,homeT) < -20 && centeredX(midCategories.bounds.size,catT) > 20
+                guard let homeT = originalHomeStage.layer?.presentation()?.sublayerTransform,
+                      let catT = midCategoriesStage.layer?.presentation()?.sublayerTransform else { return false }
+                return centeredX(originalHome.frame,homeT) < -20 && centeredX(midCategories.frame,catT) > 20
             }
             portal.switchBrowseMode(.custom)
             XCTAssertEqual(canvas.browseMode,.custom)
             XCTAssertTrue(canvas.scroll === originalHome,"Mid-flight reverse header switch must reclaim the live Home scene")
-            let homeValues = try XCTUnwrap((originalHome.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
-            let catValues = try XCTUnwrap((midCategories.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "transform" }?.values as? [NSValue])
-            let homeXs = homeValues.map { centeredX(originalHome.bounds.size,$0.caTransform3DValue) }
-            let catXs = catValues.map { centeredX(midCategories.bounds.size,$0.caTransform3DValue) }
+            let homeValues = try XCTUnwrap((originalHomeStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "sublayerTransform" }?.values as? [NSValue])
+            let catValues = try XCTUnwrap((midCategoriesStage.layer?.animation(forKey:ShelfBrowseTransition.animationKey) as? CAAnimationGroup)?.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "sublayerTransform" }?.values as? [NSValue])
+            let homeXs = homeValues.map { centeredX(originalHome.frame,$0.caTransform3DValue) }
+            let catXs = catValues.map { centeredX(midCategories.frame,$0.caTransform3DValue) }
             XCTAssertEqual(homeXs.count,catXs.count)
             XCTAssertFalse(homeXs.isEmpty)
             XCTAssertLessThan(try XCTUnwrap(homeXs.first),-10)
@@ -1005,6 +1005,140 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
                 canvas.settledPage == 1 && canvas.offset == 1 &&
                 canvas.scroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key) == nil
             }
+        }
+    }
+
+    @MainActor func testPreviewPreservesIncomingOffscreenTransformAcrossAppKitLayoutPass() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        try await withPortal(glass:false) { _,canvas,_ in
+            @MainActor func stageCenteredX(_ stage:ShelfBrowseStage) -> CGFloat {
+                let frame = stage.subviews.first?.frame ?? stage.bounds
+                let t = stage.layer?.sublayerTransform ?? CATransform3DIdentity
+                let cx = frame.midX, cy = frame.midY
+                let w = max(0.001,cx*t.m14+cy*t.m24+t.m44)
+                return (cx*t.m11+cy*t.m21+t.m41)/w-cx
+            }
+            let input = Input()
+            let last = canvas.pages-1
+            canvas.navigate?(last)
+            try await wait("Home did not reach last page") { canvas.settledPage == last && canvas.offset == Double(last) }
+            let width = canvas.pageLayout.geometry.width
+
+            // Verify both cold/warmed first pull and post-retire parked pull keep incoming stage offscreen across AppKit layout/display passes.
+            for attempt in 0..<2 {
+                try input.pull(canvas,direction:1,steps:1,stepFraction:0.02)
+                XCTAssertTrue(canvas.browseTransition.previewing)
+                let incomingStage = try XCTUnwrap(canvas.rootBackdrop.subviews.compactMap { $0 as? ShelfBrowseStage }.first { $0 !== canvas.browseStage })
+                let initialX = stageCenteredX(incomingStage)
+                XCTAssertGreaterThan(initialX,width*0.85,"Attempt \(attempt): incoming stage must start offscreen right")
+                canvas.layoutSubtreeIfNeeded()
+                canvas.window?.layoutIfNeeded()
+                canvas.window?.displayIfNeeded()
+                try await Task.sleep(for:.milliseconds(25))
+                let afterX = stageCenteredX(incomingStage)
+                XCTAssertEqual(afterX,initialX,accuracy:1,"Attempt \(attempt): AppKit layout/display pass must not reset incoming transform to 0")
+                XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(incomingStage.subviews.first?.layer).transform))
+                try input.send(canvas,phase:8)
+                try await wait("Preview cancel did not finish") { !canvas.browseTransition.active }
+            }
+        }
+    }
+
+    @MainActor func testChainedOnwardSwipePreservesSettlingPoseWithoutSnapping() async throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        // Part 1: Multi-page Categories onward swipe hands off residual stage pose smoothly while page dragging begins immediately.
+        let manyCategories = [
+            "business","developer-tools","education","entertainment","finance","games",
+            "graphics-design","healthcare-fitness","lifestyle","medical","music","news",
+            "photography","productivity","reference","social-networking","sports","travel",
+            "utilities","video","weather"
+        ].map { "public.app-category."+$0 }
+        try await withPortal(glass:false,categories:manyCategories) { _,canvas,_ in
+            func centeredX(_ frame:CGRect,_ transform:CATransform3D) -> CGFloat {
+                let cx = frame.midX, cy = frame.midY
+                let w = max(0.001,cx*transform.m14+cy*transform.m24+transform.m44)
+                return (cx*transform.m11+cy*transform.m21+transform.m41)/w-cx
+            }
+            let input = Input()
+            let last = canvas.pages-1
+            canvas.navigate?(last)
+            try await wait("Home did not reach last page") { canvas.settledPage == last && canvas.offset == Double(last) }
+            try input.pull(canvas,direction:1,steps:2,stepFraction:0.08)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertGreaterThan(canvas.pages,1)
+            let catStage = canvas.browseStage, catScroll = canvas.scroll
+            try await wait("Categories transition never showed mid-flight pose") {
+                guard let t = catStage.layer?.presentation()?.sublayerTransform else { return false }
+                let x = centeredX(catScroll.frame,t)
+                return x > 20 && x < canvas.pageLayout.geometry.width*0.92
+            }
+            let midX = centeredX(catScroll.frame,try XCTUnwrap(catStage.layer?.presentation()).sublayerTransform)
+            let width = Double(canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:1,dx:-0.014*width)
+            XCTAssertFalse(canvas.browseTransition.active)
+            XCTAssertTrue(canvas.browseTransition.liveStageAnimating)
+            XCTAssertTrue(canvas.bodyInputBlocked,"Tile input must remain blocked while live stage handoff is displaced")
+            if let tile = canvas.content.preparedTiles.first {
+                let point = tile.convert(NSPoint(x:tile.bounds.midX,y:tile.bounds.midY),to:canvas.superview)
+                XCTAssertTrue(canvas.hitTest(point) === canvas,"Hit testing must not target resting tiles while live stage handoff is displaced")
+            }
+            XCTAssertEqual(canvas.offset,0.014,accuracy:0.003)
+            let handoffGroup = try XCTUnwrap(catStage.layer?.animation(forKey:ShelfBrowseTransition.handoffAnimationKey) as? CAAnimationGroup)
+            let handoffTrack = try XCTUnwrap(handoffGroup.animations?.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == "sublayerTransform" })
+            let firstX = centeredX(catScroll.frame,try XCTUnwrap((handoffTrack.values?.first as? NSValue)?.caTransform3DValue))
+            let lastX = centeredX(catScroll.frame,try XCTUnwrap((handoffTrack.values?.last as? NSValue)?.caTransform3DValue))
+            XCTAssertEqual(firstX,midX,accuracy:35,"Handoff must begin near live settling offset instead of snapping to 0")
+            XCTAssertEqual(lastX,0,accuracy:0.01)
+            // Keep dragging past the 180 ms handoff completion: handoff retirement must not trigger animatePage() mid-drag.
+            try input.send(canvas,phase:2,dx:-0.10*width)
+            let draggedOffset = canvas.offset
+            XCTAssertGreaterThan(draggedOffset,0.10)
+            try await wait("Handoff did not complete while dragging") { !canvas.browseTransition.hasHandoff }
+            XCTAssertNil(catScroll.contentView.layer?.animation(forKey:ShelfPagePlayback.key),"Handoff retirement must not interrupt an active page drag")
+            XCTAssertEqual(canvas.offset,draggedOffset,accuracy:0.001)
+            XCTAssertFalse(canvas.bodyInputBlocked)
+            try input.send(canvas,phase:4)
+            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(catStage.layer).sublayerTransform))
+        }
+
+        // Part 2: Single-page Categories onward swipe chains directly into List preview from live pose, and cancelling returns cleanly to identity.
+        try await withPortal(glass:false,categories:["public.app-category.utilities"]) { _,canvas,_ in
+            func centeredX(_ frame:CGRect,_ transform:CATransform3D) -> CGFloat {
+                let cx = frame.midX, cy = frame.midY
+                let w = max(0.001,cx*transform.m14+cy*transform.m24+transform.m44)
+                return (cx*transform.m11+cy*transform.m21+transform.m41)/w-cx
+            }
+            let input = Input()
+            let last = canvas.pages-1
+            canvas.navigate?(last)
+            try await wait("Home did not reach last page") { canvas.settledPage == last && canvas.offset == Double(last) }
+            let homeStage = canvas.browseStage
+            try input.pull(canvas,direction:1,steps:2,stepFraction:0.08)
+            try input.send(canvas,phase:4)
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertEqual(canvas.pages,1)
+            let catStage = canvas.browseStage, catScroll = canvas.scroll
+            try await wait("Single-page Categories transition never showed mid-flight pose") {
+                guard let t = catStage.layer?.presentation()?.sublayerTransform else { return false }
+                let x = centeredX(catScroll.frame,t)
+                return x > 40 && x < canvas.pageLayout.geometry.width*0.92
+            }
+            let midX = centeredX(catScroll.frame,try XCTUnwrap(catStage.layer?.presentation()).sublayerTransform)
+            let width = Double(canvas.pageLayout.geometry.width)
+            try input.send(canvas,phase:1,dx:-0.012*width)
+            XCTAssertTrue(canvas.browseTransition.previewing,"Onward swipe on single-page settling Categories must chain directly into List preview")
+            let chainedCatX = centeredX(catScroll.frame,try XCTUnwrap(catStage.layer).sublayerTransform)
+            XCTAssertGreaterThan(chainedCatX,midX-40,"Chained preview must preserve Categories settling pose instead of snapping to 0")
+            // Hold the chained preview past 180 ms: displaced Home stays mounted beside Categories so the viewport never goes blank.
+            try await Task.sleep(for:.milliseconds(220))
+            XCTAssertTrue(homeStage.superview === canvas.rootBackdrop,"Displaced Home must remain visible while chained preview is held")
+            try input.send(canvas,phase:8)
+            try await wait("Cancelled chained preview did not settle") { !canvas.browseTransition.active && !canvas.browseTransition.hasHandoff }
+            XCTAssertEqual(canvas.browseMode,.categories)
+            XCTAssertTrue(homeStage.superview === canvas.parkedBrowseHost)
+            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(catStage.layer).sublayerTransform))
+            XCTAssertEqual(catStage.layer?.opacity,1)
         }
     }
 }

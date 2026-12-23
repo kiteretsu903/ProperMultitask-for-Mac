@@ -438,7 +438,7 @@ struct ShelfCategoryPreviewDensitySnapshot {
 
         CATransaction.begin(); CATransaction.setDisableActions(true)
         overlay.frame = canvas.rootBackdrop.bounds
-        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.scroll)
+        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.browseStage)
         let rootLayer = overlay.layer!
 
         for new in after.cards {
@@ -680,7 +680,7 @@ struct ShelfCategoryPreviewDensitySnapshot {
 
         CATransaction.begin(); CATransaction.setDisableActions(true)
         overlay.frame = canvas.rootBackdrop.bounds
-        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.scroll)
+        canvas.rootBackdrop.addSubview(overlay,positioned:.above,relativeTo:canvas.browseStage)
         canvas.scroll.wantsLayer = true
         canvas.scroll.layer?.opacity = 0
 
