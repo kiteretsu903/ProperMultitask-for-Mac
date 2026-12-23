@@ -739,6 +739,12 @@ final class ShelfTile: NSView {
     var removalKind: ((String) -> ShelfRemovalKind?)?
     var removeApp: ((String) -> Void)?
     func setEditingApps(_ editing: Bool) {
+        if !editing {
+            for item in content.preparedTiles + (retainedRoot?.content.preparedTiles ?? []) {
+                item.cancelLongPress()
+            }
+        }
+        guard editingApps != editing else { return }
         editingApps = editing
         listSelection.update()
         letterIndex.isHidden = editing || !verticalList || letterIndex.available.isEmpty
@@ -1461,6 +1467,7 @@ final class ShelfTile: NSView {
         }
         folderForegroundClip.addSubview(heading)
         parkedBrowseHost.wantsLayer = true
+        parkedBrowseHost.alphaValue = 0
         parkedBrowseHost.layer?.opacity = 0
         parkedBrowseHost.setAccessibilityElement(false)
         parkedBrowseHost.setAccessibilityHidden(true)

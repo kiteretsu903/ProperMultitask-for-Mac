@@ -2465,7 +2465,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 old.scroll.removeFromSuperview()
             }
             warmBrowseScenes[retired.mode] = retired
-            canvas.parkBrowseScene(retired)
+            if retired.scroll.superview !== canvas.parkedBrowseHost {
+                canvas.parkBrowseScene(retired)
+            }
         } else if let retired, retired.scroll.superview === canvas?.parkedBrowseHost {
             retired.scroll.removeFromSuperview()
         }
@@ -2799,8 +2801,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let velocity = cancelled ? 0 : input?.releaseVelocity(timestamp:timestamp) ?? 0
         intent.endGesture(token,velocity:velocity,cancelled:cancelled,pages:canvas.pages)
         pageMotion = ShelfPageMotion(position:intent.offset,velocity:velocity,target:Double(intent.target),
-                                     bounds:intent.gestureBounds(pages:canvas.pages),
-                                     omega:ShelfPageMotion.pagingOmega(forSpan:abs(Double(intent.target)-intent.offset)))
+                                     bounds:intent.gestureBounds(pages:canvas.pages))
         canvas.suspendPointerLight()
         if metrics.enabled {
             recordEvent("scrollRelease",details:["epoch":token,"velocity":velocity,"target":intent.target,"cancelled":cancelled])
