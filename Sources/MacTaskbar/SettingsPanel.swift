@@ -953,21 +953,6 @@ struct ShelfCategoryManagerData {
 
     private var launchpad: some View {
         Group {
-            if model.aiAvailability.shouldShowEntry && !settings.dismissedAICategoryBanner {
-                Section {
-                    ShelfAIHeroBanner(
-                        availability: model.aiAvailability,
-                        appCount: model.categoryManagerApplications.count,
-                        ready: model.categoryControlsReady,
-                        organize: { model.owner?.showAIOrganizer() },
-                        dismiss: {
-                            settings.dismissedAICategoryBanner = true
-                            model.refresh()
-                        }
-                    )
-                }
-            }
-
             Section {
                 Picker("Appearance", selection: model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -984,7 +969,23 @@ struct ShelfCategoryManagerData {
                     id: "shelf-notification-badges"
                 )
             } header: {
-                sectionTitle("Appearance")
+                VStack(alignment: .leading, spacing: 18) {
+                    if model.aiAvailability.shouldShowEntry && !settings.dismissedAICategoryBanner {
+                        ShelfAIHeroBanner(
+                            availability: model.aiAvailability,
+                            appCount: model.categoryManagerApplications.count,
+                            ready: model.categoryControlsReady,
+                            organize: { model.owner?.showAIOrganizer() },
+                            dismiss: {
+                                settings.dismissedAICategoryBanner = true
+                                model.refresh()
+                            }
+                        )
+                        .textCase(nil)
+                    }
+                    sectionTitle("Appearance")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Section {
