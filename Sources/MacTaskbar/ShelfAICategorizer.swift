@@ -573,15 +573,19 @@ enum ShelfAICategorizer {
             for start in stride(from: 0, to: contexts.count, by: batchSize) {
                 if Task.isCancelled { return [:] }
                 let slice = Array(contexts[start..<min(start + batchSize, contexts.count)])
-                let (batchMap, _) = await classifyExistingBatchWithFallback(
-                    batch: slice,
-                    groupChoices: groupChoices,
-                    groupDescriptions: groupDescriptions,
-                    keyToGroupID: keyToGroupID,
-                    fallbackGroupForApp: { _ in ShelfCategoryLayout.otherID }
-                )
-                for (appID, groupID) in batchMap where groupID != ShelfCategoryLayout.otherID {
-                    resolved[appID] = groupID
+                do {
+                    let (batchMap, _) = try await classifyExistingBatchWithFallback(
+                        batch: slice,
+                        groupChoices: groupChoices,
+                        groupDescriptions: groupDescriptions,
+                        keyToGroupID: keyToGroupID,
+                        fallbackGroupForApp: { _ in ShelfCategoryLayout.otherID }
+                    )
+                    for (appID, groupID) in batchMap where groupID != ShelfCategoryLayout.otherID {
+                        resolved[appID] = groupID
+                    }
+                } catch {
+                    break
                 }
             }
             return resolved
@@ -694,7 +698,7 @@ enum ShelfAICategorizer {
             for start in stride(from: 0, to: contexts.count, by: batchSize) {
                 try Task.checkCancellation()
                 let slice = Array(contexts[start..<min(start + batchSize, contexts.count)])
-                let (batchMap, batchFallbacks) = await classifyExistingBatchWithFallback(
+                let (batchMap, batchFallbacks) = try await classifyExistingBatchWithFallback(
                     batch: slice,
                     groupChoices: groupChoices,
                     groupDescriptions: groupDescriptions,
@@ -744,19 +748,32 @@ enum ShelfAICategorizer {
         var choices: [String] = []
         var lines: [String] = []
         var keyToGroupID: [String: String] = [:]
+        let maxExamplesPerGroup = layout.groups.count > 16 ? 2 : 4
+        var exampleBudget = 1800
+
+        func trimmed(_ value: String, limit: Int) -> String {
+            let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard clean.count > limit else { return clean }
+            return String(clean.prefix(limit - 1)) + "…"
+        }
 
         for (index, group) in layout.groups.enumerated() {
             let key = group.id == ShelfCategoryLayout.otherID ? otherKey : "g\(index)"
+            let label = trimmed(group.name, limit: 36)
             choices.append(key)
             keyToGroupID[key] = group.id
             if group.id == ShelfCategoryLayout.otherID {
-                lines.append("- \(key) (\(group.name)): Catch-all only when no other category fits.")
+                lines.append("- \(key) (\(label)): Catch-all only when no other category fits.")
             } else {
-                let examples = (membersByGroup[group.id] ?? []).prefix(5).joined(separator: ", ")
-                if examples.isEmpty {
-                    lines.append("- \(key) (\(group.name))")
+                let examples = (membersByGroup[group.id] ?? [])
+                    .prefix(maxExamplesPerGroup)
+                    .map { trimmed($0, limit: 28) }
+                    .joined(separator: ", ")
+                if !examples.isEmpty, examples.count <= exampleBudget {
+                    exampleBudget -= examples.count
+                    lines.append("- \(key) (\(label)): e.g. \(examples)")
                 } else {
-                    lines.append("- \(key) (\(group.name)): e.g. \(examples)")
+                    lines.append("- \(key) (\(label))")
                 }
             }
         }
@@ -764,6 +781,37 @@ enum ShelfAICategorizer {
     }
 
     #if canImport(FoundationModels)
+    @available(macOS 26.0, *)
+    private static func isSubdivisibleBatchError(_ error: Error) -> Bool {
+        if error is DecodingError { return true }
+        if #available(macOS 27.0, *) {
+            if error is GeneratedContent.ParsingError { return true }
+            if let lmError = error as? LanguageModelError {
+                switch lmError {
+                case .contextSizeExceeded, .guardrailViolation, .refusal:
+                    return true
+                case .rateLimited, .unsupportedCapability, .unsupportedTranscriptContent,
+                     .unsupportedGenerationGuide, .unsupportedLanguageOrLocale, .timeout:
+                    return false
+                @unknown default:
+                    return false
+                }
+            }
+        }
+        if let genError = error as? LanguageModelSession.GenerationError {
+            switch genError {
+            case .exceededContextWindowSize, .guardrailViolation, .refusal, .decodingFailure:
+                return true
+            case .assetsUnavailable, .unsupportedGuide, .unsupportedLanguageOrLocale,
+                 .rateLimited, .concurrentRequests:
+                return false
+            @unknown default:
+                return false
+            }
+        }
+        return false
+    }
+
     @available(macOS 26.0, *)
     private static func recommendedBatchSize() -> Int {
         if #available(macOS 26.4, *) {
@@ -784,6 +832,7 @@ enum ShelfAICategorizer {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
+            guard isSubdivisibleBatchError(error) else { throw error }
             if batch.count > 1 {
                 let mid = batch.count / 2
                 let (left, leftFallbacks) = try await classifyFreshBatchWithFallback(batch: Array(batch[..<mid]))
@@ -835,8 +884,8 @@ enum ShelfAICategorizer {
         groupDescriptions: String,
         keyToGroupID: [String: String],
         fallbackGroupForApp: (String) -> String
-    ) async -> ([String: String], Int) {
-        if Task.isCancelled { return ([:], 0) }
+    ) async throws -> ([String: String], Int) {
+        try Task.checkCancellation()
         let instructions = """
         Classify each macOS application into the single best matching existing category key below.
         Allowed category keys:
@@ -856,19 +905,20 @@ enum ShelfAICategorizer {
             }
             return (result, 0)
         } catch is CancellationError {
-            return ([:], 0)
+            throw CancellationError()
         } catch {
-            if Task.isCancelled { return ([:], 0) }
+            try Task.checkCancellation()
+            guard isSubdivisibleBatchError(error) else { throw error }
             if batch.count > 1 {
                 let mid = batch.count / 2
-                let (left, lf) = await classifyExistingBatchWithFallback(
+                let (left, lf) = try await classifyExistingBatchWithFallback(
                     batch: Array(batch[..<mid]),
                     groupChoices: groupChoices,
                     groupDescriptions: groupDescriptions,
                     keyToGroupID: keyToGroupID,
                     fallbackGroupForApp: fallbackGroupForApp
                 )
-                let (right, rf) = await classifyExistingBatchWithFallback(
+                let (right, rf) = try await classifyExistingBatchWithFallback(
                     batch: Array(batch[mid...]),
                     groupChoices: groupChoices,
                     groupDescriptions: groupDescriptions,

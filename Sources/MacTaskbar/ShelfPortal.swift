@@ -59,7 +59,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var categoryCatalogueReady = false
     private var categoryTask: Task<Bool,Never>?
     private var newAppAITask: Task<Void,Never>?
+    private var newAppAIWorkerToken: UInt64 = 0
     private var pendingNewAppAIIDs: Set<String> = []
+    private var deferredCategoryProjection = false
     var categoryControlsReady: Bool { intent.lifecycle == .running && categoryLoaded && categoryCatalogueReady && !categoryBusy && categorySnapshot.loadError == nil }
     var customCategories: Bool { categorySnapshot.state.grouping == .custom }
     var categoryApplications: [ShelfApplication] { ShelfLibrary.sorted(catalogue) }
@@ -630,14 +632,22 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         browsingSnapshot = (tree,ShelfArrangementIndex(tree),columns,rows)
         return tree
     }
-    private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot) {
+    private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot, deferDuringMotion: Bool = false) {
         guard snapshot.revision >= categorySnapshot.revision else { return }
         categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
         if snapshot.loadError == nil { pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false }
         cachedSections = nil; invalidateBrowseSceneCache()
         canvas?.configureCategoryEditing(available:categoryControlsReady)
         notifyCategoriesChanged()
-        if occupied, intent.drag == nil, !presentationAnimating { project() }
+        if occupied {
+            let canProject = deferDuringMotion ? canProjectCategoryChanges : (intent.drag == nil && !presentationAnimating)
+            if canProject {
+                deferredCategoryProjection = false
+                project()
+            } else {
+                deferredCategoryProjection = true
+            }
+        }
     }
     private func synchronizeCategories() {
         guard categoryControlsReady, let custom = categorySnapshot.state.custom,
@@ -662,16 +672,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let records = ShelfLibrary.categoryApplications(catalogue)
         let order = browsePreferences.categoryOrder, placement = browsePreferences.categoryPlacement
         let isReconcile: Bool
+        let cancelsPendingAI: Bool
         switch command {
-        case .reconcile, .assignNewApplications: isReconcile = true
+        case .reconcile, .assignNewApplications:
+            isReconcile = true; cancelsPendingAI = false
         case .reset, .applyLayout, .grouping(.automatic):
-            isReconcile = false; lastPresentedReconcileError = nil
-            cancelNewAppAICategorization()
+            isReconcile = false; cancelsPendingAI = true; lastPresentedReconcileError = nil
         case let .newApplications(policy) where policy != .appleIntelligence:
-            isReconcile = false; lastPresentedReconcileError = nil
-            cancelNewAppAICategorization()
+            isReconcile = false; cancelsPendingAI = true; lastPresentedReconcileError = nil
         default:
-            isReconcile = false; lastPresentedReconcileError = nil
+            isReconcile = false; cancelsPendingAI = false; lastPresentedReconcileError = nil
         }
         categoryBusy = true; categoryError = nil; pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false
         canvas?.suspendPointerLight()
@@ -699,7 +709,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
                 let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
                 lastPresentedReconcileError = nil
-                acceptCategorySnapshot(result)
+                if cancelsPendingAI { cancelNewAppAICategorization() }
+                let deferDuringMotion: Bool
+                if case .assignNewApplications = command { deferDuringMotion = true } else { deferDuringMotion = false }
+                acceptCategorySnapshot(result, deferDuringMotion: deferDuringMotion)
                 if !result.newlyReconciledOtherIDs.isEmpty {
                     enqueueNewAppAICategorization(result.newlyReconciledOtherIDs)
                 }
@@ -720,6 +733,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         categoryTask = task; return task
     }
     private func cancelNewAppAICategorization() {
+        newAppAIWorkerToken &+= 1
         newAppAITask?.cancel()
         newAppAITask = nil
         pendingNewAppAIIDs.removeAll()
@@ -731,10 +745,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
               categorySnapshot.state.newApplications == .appleIntelligence else { return }
         pendingNewAppAIIDs.formUnion(ids)
         guard newAppAITask == nil else { return }
+        newAppAIWorkerToken &+= 1
+        let token = newAppAIWorkerToken
         newAppAITask = Task { [weak self] in
             guard let self else { return }
-            defer { self.newAppAITask = nil }
-            while !Task.isCancelled, self.intent.lifecycle == .running, !self.pendingNewAppAIIDs.isEmpty {
+            defer {
+                if self.newAppAIWorkerToken == token { self.newAppAITask = nil }
+            }
+            while !Task.isCancelled, self.newAppAIWorkerToken == token,
+                  self.intent.lifecycle == .running, !self.pendingNewAppAIIDs.isEmpty {
                 let batchIDs = self.pendingNewAppAIIDs
                 self.pendingNewAppAIIDs.removeAll()
                 guard self.categorySnapshot.state.grouping == .custom,
@@ -745,15 +764,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     batchIDs.contains($0.id) && layout.assignments[$0.id] == ShelfCategoryLayout.otherID
                 }
                 guard !newApps.isEmpty else { continue }
-                let mapping = await Task.detached(priority: .utility) {
-                    await ShelfAICategorizer.classifyNewApps(newApps, existingLayout: layout, allApps: allApps)
-                }.value
-                guard !Task.isCancelled, self.intent.lifecycle == .running, !mapping.isEmpty else { continue }
-                while self.categoryBusy, !Task.isCancelled {
+                let mapping = await ShelfAICategorizer.classifyNewApps(newApps, existingLayout: layout, allApps: allApps)
+                guard !Task.isCancelled, self.newAppAIWorkerToken == token,
+                      self.intent.lifecycle == .running, !mapping.isEmpty else { continue }
+                while self.categoryBusy, !Task.isCancelled, self.newAppAIWorkerToken == token {
                     guard let active = self.categoryTask else { break }
                     _ = await active.value
                 }
-                guard !Task.isCancelled, self.intent.lifecycle == .running,
+                guard !Task.isCancelled, self.newAppAIWorkerToken == token,
+                      self.intent.lifecycle == .running,
                       self.categorySnapshot.state.grouping == .custom,
                       self.categorySnapshot.state.newApplications == .appleIntelligence else { break }
                 _ = await self.changeCategories(.assignNewApplications(mapping))
@@ -2271,7 +2290,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         scene.content.applyArtwork(prepared)
     }
     private var hasDeferredPresentation: Bool {
-        deferredBadgeProjection || deferredCatalogue != nil || !deferredArtwork.isEmpty
+        deferredBadgeProjection || deferredCategoryProjection || deferredCatalogue != nil || !deferredArtwork.isEmpty
     }
     private func flushDeferredPresentation() {
         guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, !projectingView,
@@ -2280,6 +2299,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if let values = deferredCatalogue {
             deferredCatalogue = nil
             applyCatalogue(values.values,applyPreset:values.preset,confirmed:values.confirmed)
+        }
+        if deferredCategoryProjection, (!occupied || canProjectCategoryChanges) {
+            deferredCategoryProjection = false
+            if occupied { project() }
         }
         if deferredBadgeProjection, canProjectBadgeChanges {
             deferredBadgeProjection = false
@@ -3459,6 +3482,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         pagePlayback != nil || gestureToken != nil || outerBounce != nil ||
             canvas?.outerBounceActive == true || canvas?.browseTransition.active == true ||
             canvas?.browseTransition.liveStageAnimating == true
+    }
+    private var canProjectCategoryChanges: Bool {
+        intent.drag == nil && !presentationAnimating && !horizontalMotionActive &&
+            canvas?.closingFolder != true && canvas?.contentMotionActive != true &&
+            canvas?.categoryDensityMotionActive != true
     }
     private var canProjectBadgeChanges: Bool {
         occupied && !presentationAnimating && canvas?.closingFolder != true &&

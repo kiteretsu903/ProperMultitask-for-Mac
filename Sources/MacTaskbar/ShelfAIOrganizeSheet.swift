@@ -32,6 +32,7 @@ import TaskbarCore
     @Published private(set) var snapshotRecords: [ShelfCategoryApplication] = []
 
     private var snapshotRevision: UInt64 = 0
+    private var runToken: UInt64 = 0
     private var runTask: Task<Void, Never>?
     private var iconCache: [String: NSImage] = [:]
 
@@ -67,9 +68,11 @@ import TaskbarCore
         errorMessage = nil
         snapshotApps = []
         snapshotRecords = []
+        iconCache.removeAll()
     }
 
     func cancelTask() {
+        runToken &+= 1
         runTask?.cancel()
         runTask = nil
     }
@@ -94,8 +97,11 @@ import TaskbarCore
 
         let effectiveMode: ShelfAIOrganizeMode
         if modeChoice == .existingCategories, canUseExistingMode {
-            let scope: ShelfAIExistingScope = (existingScope == .onlyOther && otherCountInCurrentLayout == 0) ? .allApps : existingScope
-            effectiveMode = .existingCategories(scope)
+            if existingScope == .onlyOther, otherCountInCurrentLayout == 0 {
+                errorMessage = "Other has no apps to classify. Switch to All apps to reorganize existing categories."
+                return
+            }
+            effectiveMode = .existingCategories(existingScope)
         } else {
             effectiveMode = .freshModern
         }
@@ -105,6 +111,8 @@ import TaskbarCore
         let currentLayout = model.categoryManagerLayout
         let baseRevision = model.controller.shelf.categorySnapshot.revision
 
+        runToken &+= 1
+        let token = runToken
         snapshotApps = apps
         snapshotRecords = records
         snapshotRevision = baseRevision
@@ -123,18 +131,20 @@ import TaskbarCore
                     currentLayout: currentLayout
                 ) { [weak self] progress in
                     Task { @MainActor [weak self] in
-                        guard let self, case .running = self.phase else { return }
+                        guard let self, self.runToken == token, case .running = self.phase else { return }
                         self.phase = .running(progress)
                     }
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.runToken == token else { return }
                 self.runTask = nil
                 self.selectedScope = proposal.changedCount(for: apps) > 0 ? Self.changedFilterID : Self.allAppsFilterID
                 self.phase = .preview(proposal)
             } catch is CancellationError {
+                guard self.runToken == token else { return }
                 self.runTask = nil
                 self.phase = .setup
             } catch {
+                guard self.runToken == token else { return }
                 self.runTask = nil
                 self.errorMessage = error.localizedDescription
                 self.phase = .setup
@@ -610,21 +620,21 @@ import TaskbarCore
             Divider()
 
             HStack(spacing: 12) {
-                if let error = controller.errorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if proposal.fallbackCount > 0 {
-                    Text("\(proposal.fallbackCount) \(proposal.fallbackCount == 1 ? "app" : "apps") could not be classified and kept a fallback category.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if proposal.mode.isFreshModern {
-                    Text("Switches to Custom grouping and enables Apple Intelligence for newly installed apps.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Updates assignments in your existing custom categories.")
+                VStack(alignment: .leading, spacing: 2) {
+                    if let error = controller.errorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if proposal.fallbackCount > 0 {
+                        Text("\(proposal.fallbackCount) \(proposal.fallbackCount == 1 ? "app" : "apps") could not be classified and kept a fallback category.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(proposal.mode.isFreshModern
+                         ? "Switches to Custom grouping and enables Apple Intelligence for newly installed apps."
+                         : "Updates assignments in your existing custom categories.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
