@@ -103,6 +103,7 @@ enum SettingsPage: String, CaseIterable {
     let navigation = SettingsNavigation()
     let model: SettingsPanelModel
     private(set) var categoryManager: ShelfCategoryManagerWindow?
+    private(set) var aiOrganizer: ShelfAIOrganizeWindow?
 
     init(controller: TaskbarController) {
         self.controller = controller
@@ -182,6 +183,15 @@ enum SettingsPage: String, CaseIterable {
         controller.shelf.refreshCategoryCatalogue()
         if categoryManager == nil { categoryManager = ShelfCategoryManagerWindow(model: model) }
         categoryManager?.show(parent: window, selecting: group)
+    }
+
+    func showAIOrganizer(on parent: NSWindow? = nil) {
+        let host = parent ?? window
+        guard model.categoryControlsReady, model.aiAvailability.isAvailable,
+              host.attachedSheet == nil, navigation.prompt == nil, !controller.rectangle.isSettling else { return }
+        controller.shelf.refreshCategoryCatalogue()
+        if aiOrganizer == nil { aiOrganizer = ShelfAIOrganizeWindow(model: model) }
+        aiOrganizer?.show(parent: host)
     }
 
     func confirmCategoryReset() {

@@ -89,6 +89,14 @@ struct ShelfCategoryManagerData {
 
     var customCategories: Bool { controller.shelf.customCategories }
     var categoryControlsReady: Bool { controller.shelf.categoryControlsReady }
+    var aiAvailability: ShelfAIAvailability { ShelfAIAvailability.current }
+    var visibleNewApplicationGroupings: [ShelfNewApplicationGrouping] {
+        let current = controller.shelf.categorySnapshot.state.newApplications
+        if aiAvailability.shouldShowEntry || current == .appleIntelligence {
+            return ShelfNewApplicationGrouping.allCases
+        }
+        return [.metadata, .other]
+    }
     var categoryManagerLayout: ShelfCategoryLayout {
         if customCategories { return controller.shelf.categorySnapshot.state.custom! }
         return .baseline(ShelfLibrary.categoryApplications(controller.shelf.categoryApplications))
@@ -972,7 +980,7 @@ struct ShelfCategoryManagerData {
 
                 if model.customCategories {
                     Picker("Newly installed apps", selection: model.newApplicationGrouping) {
-                        ForEach(ShelfNewApplicationGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(model.visibleNewApplicationGroupings, id: \.self) { Text($0.title).tag($0) }
                     }
                     .accessibilityIdentifier("category-new-apps")
                     .disabled(!model.categoryControlsReady)
@@ -980,6 +988,19 @@ struct ShelfCategoryManagerData {
                     Button("Reset Categories…") { model.owner?.confirmCategoryReset() }
                         .accessibilityIdentifier("category-reset")
                         .disabled(!model.categoryControlsReady)
+                }
+
+                if model.aiAvailability.shouldShowEntry {
+                    Button("Organize with Apple Intelligence…") { model.owner?.showAIOrganizer() }
+                        .accessibilityIdentifier("category-ai-organize")
+                        .disabled(!model.categoryControlsReady || !model.aiAvailability.isAvailable)
+                    if let reason = model.aiAvailability.unavailableReason {
+                        note(reason).accessibilityIdentifier("category-ai-status")
+                    }
+                } else if model.customCategories,
+                          model.controller.shelf.categorySnapshot.state.newApplications == .appleIntelligence {
+                    note("Apple Intelligence is unavailable on this Mac. New apps will be placed in Other.")
+                        .accessibilityIdentifier("category-ai-status")
                 }
 
                 Button("Manage Apps & Categories…") { model.owner?.showCategoryManager() }

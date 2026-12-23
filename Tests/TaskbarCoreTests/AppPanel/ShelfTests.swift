@@ -88,6 +88,39 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(AppBadgeAggregation.aggregate([String(Int.max), "1"]), "\(Int.max)+")
     }
 
+    func testAppleIntelligenceNewAppReconcileAndConditionalAssignment() throws {
+        let initial = [
+            ShelfCategoryApplication(id: "a", categoryID: "category:Alpha", categoryName: "Alpha")
+        ]
+        var custom = ShelfCategoryLayout.baseline(initial)
+        XCTAssertTrue(try custom.apply(.sortApps("category:Alpha", .custom), installed: initial))
+
+        let expanded = initial + [
+            ShelfCategoryApplication(id: "b", categoryID: "category:Music", categoryName: "Music"),
+            ShelfCategoryApplication(id: "c", categoryID: "category:Music", categoryName: "Music")
+        ]
+        // Under Apple Intelligence policy, unseen apps land in Other synchronously without spawning new groups.
+        XCTAssertTrue(custom.reconcile(expanded, policy: .appleIntelligence))
+        XCTAssertEqual(custom.assignments["b"], ShelfCategoryLayout.otherID)
+        XCTAssertEqual(custom.assignments["c"], ShelfCategoryLayout.otherID)
+        XCTAssertFalse(custom.groups.contains { $0.id == "category:Music" })
+
+        // Manual user move happens before AI finishes: AI must never override it.
+        XCTAssertTrue(try custom.apply(.create("Custom", id: "category:custom:one"), installed: expanded))
+        XCTAssertTrue(try custom.apply(.moveApps(["c"], to: "category:custom:one"), installed: expanded))
+
+        let changed = custom.assignNewApplicationsFromOther(
+            ["b": "category:Alpha", "c": "category:Alpha", "missing": "category:Alpha"],
+            installed: expanded
+        )
+        XCTAssertTrue(changed)
+        XCTAssertEqual(custom.assignments["b"], "category:Alpha")
+        XCTAssertEqual(custom.assignments["c"], "category:custom:one")
+        XCTAssertEqual(custom.groups.first(where: { $0.id == "category:Alpha" })?.appOrder, ["a", "b"])
+        XCTAssertFalse(custom.assignNewApplicationsFromOther(["b": "category:nonexistent"], installed: expanded))
+        try custom.validate()
+    }
+
 }
 
 final class ShelfSnapshotTests: XCTestCase {

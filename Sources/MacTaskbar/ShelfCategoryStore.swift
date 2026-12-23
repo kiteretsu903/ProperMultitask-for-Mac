@@ -5,12 +5,21 @@ struct ShelfCategorySnapshot: Sendable {
     let state: ShelfCategoryState
     let revision: UInt64
     let loadError: String?
+    let newlyReconciledOtherIDs: [String]
+    init(state: ShelfCategoryState, revision: UInt64, loadError: String?, newlyReconciledOtherIDs: [String] = []) {
+        self.state = state
+        self.revision = revision
+        self.loadError = loadError
+        self.newlyReconciledOtherIDs = newlyReconciledOtherIDs
+    }
 }
 
 enum ShelfCategoryCommand: Sendable {
     case grouping(ShelfCategoryGrouping)
     case newApplications(ShelfNewApplicationGrouping)
     case edit(ShelfCategoryLayout.Change)
+    case applyLayout(ShelfCategoryLayout, expectedRevision: UInt64, newApplications: ShelfNewApplicationGrouping?)
+    case assignNewApplications([String: String])
     case visibility([String], hidden: Bool)
     case reset
     case reconcile
@@ -56,7 +65,17 @@ actor ShelfCategoryStore {
         var next = state
         // Keep a saved custom scheme current even while Automatic is selected.
         // Returning to Custom resumes it, including newly installed apps.
+        let priorAssigned = Set(next.custom?.assignments.keys.map { $0 } ?? [])
         next.custom?.reconcile(apps,policy:next.newApplications)
+        var newlyReconciledOtherIDs: [String] = []
+        if case .reconcile = command,
+           next.grouping == .custom,
+           next.newApplications == .appleIntelligence,
+           let custom = next.custom {
+            newlyReconciledOtherIDs = apps.map(\.id).filter {
+                !priorAssigned.contains($0) && custom.assignments[$0] == ShelfCategoryLayout.otherID
+            }
+        }
         switch command {
         case let .grouping(value):
             if value == .custom && next.custom == nil {
@@ -73,6 +92,22 @@ actor ShelfCategoryStore {
                 throw ShelfDataError.invalid("Automatic grouping cannot be edited.")
             }
             _ = try next.custom?.apply(change,installed:apps)
+        case let .applyLayout(layout, expectedRevision, newApplications):
+            guard revision == expectedRevision else {
+                throw ShelfDataError.invalid("Categories changed while organizing. Re-run organization to avoid overwriting newer changes.")
+            }
+            var adopted = layout
+            try adopted.validate()
+            let reconcilePolicy = newApplications ?? next.newApplications
+            adopted.reconcile(apps, policy: reconcilePolicy == .metadata ? .metadata : .other)
+            next.grouping = .custom
+            if let newApplications { next.newApplications = newApplications }
+            next.custom = adopted
+        case let .assignNewApplications(mapping):
+            guard next.grouping == .custom,
+                  next.newApplications == .appleIntelligence,
+                  next.custom != nil else { break }
+            _ = next.custom?.assignNewApplicationsFromOther(mapping, installed: apps)
         case let .visibility(ids, hidden):
             let available = Set(apps.map(\.id))
             guard !ids.isEmpty, ids.allSatisfy({ hidden ? available.contains($0) : (available.contains($0) || next.hiddenApplications.contains($0)) }) else {
@@ -91,6 +126,6 @@ actor ShelfCategoryStore {
             try writeFile(data)
             state = next; revision &+= 1
         }
-        return snapshot
+        return .init(state: state, revision: revision, loadError: loadError, newlyReconciledOtherIDs: newlyReconciledOtherIDs)
     }
 }

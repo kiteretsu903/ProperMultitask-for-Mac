@@ -74,7 +74,12 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         window.isReleasedWhenClosed = false; window.delegate = self
         window.contentMinSize = NSSize(width:680,height:420)
         window.contentViewController = NSHostingController(rootView:
-            ShelfCategoryManagerView(model:model,selection:selection,drag:drag,close:{ [weak self] in self?.close() }))
+            ShelfCategoryManagerView(model:model,selection:selection,drag:drag,
+                                     openAIOrganizer:{ [weak self] in
+                                         guard let self else { return }
+                                         self.model.owner?.showAIOrganizer(on:self.window)
+                                     },
+                                     close:{ [weak self] in self?.close() }))
     }
     func show(parent: NSWindow, selecting group: String?) {
         drag.clear()
@@ -83,7 +88,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         window.makeKeyAndOrderFront(nil)
     }
     func close() {
-        guard !model.controller.shelf.categoryBusy else { return }
+        guard !model.controller.shelf.categoryBusy, window.attachedSheet == nil else { return }
         drag.clear()
         window.sheetParent?.endSheet(window); window.orderOut(nil)
     }
@@ -94,6 +99,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
     @ObservedObject var model: SettingsPanelModel
     @ObservedObject var selection: ShelfCategoryManagerSelection
     let drag: ShelfCategoryManagerDrag
+    let openAIOrganizer: () -> Void
     let close: () -> Void
     @State private var selectedApps = Set<String>()
     @State private var hoveredGroup: String?
@@ -168,6 +174,15 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength:0)
+                if model.aiAvailability.shouldShowEntry {
+                    Button(action:openAIOrganizer) {
+                        Label("Organize with AI…",systemImage:"sparkles")
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.categoryControlsReady || !model.aiAvailability.isAvailable)
+                    .help(model.aiAvailability.unavailableReason ?? "Organize apps with Apple Intelligence")
+                    .accessibilityIdentifier("category-manager-ai-organize")
+                }
             }.padding(.horizontal,16).padding(.vertical,10)
             Divider()
             HSplitView {

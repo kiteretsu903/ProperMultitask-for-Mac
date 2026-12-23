@@ -58,6 +58,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var categoryLoaded = false
     private var categoryCatalogueReady = false
     private var categoryTask: Task<Bool,Never>?
+    private var newAppAITask: Task<Void,Never>?
+    private var pendingNewAppAIIDs: Set<String> = []
     var categoryControlsReady: Bool { intent.lifecycle == .running && categoryLoaded && categoryCatalogueReady && !categoryBusy && categorySnapshot.loadError == nil }
     var customCategories: Bool { categorySnapshot.state.grouping == .custom }
     var categoryApplications: [ShelfApplication] { ShelfLibrary.sorted(catalogue) }
@@ -660,7 +662,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let records = ShelfLibrary.categoryApplications(catalogue)
         let order = browsePreferences.categoryOrder, placement = browsePreferences.categoryPlacement
         let isReconcile: Bool
-        if case .reconcile = command { isReconcile = true } else { isReconcile = false; lastPresentedReconcileError = nil }
+        switch command {
+        case .reconcile, .assignNewApplications: isReconcile = true
+        case .reset, .applyLayout, .grouping(.automatic):
+            isReconcile = false; lastPresentedReconcileError = nil
+            cancelNewAppAICategorization()
+        case let .newApplications(policy) where policy != .appleIntelligence:
+            isReconcile = false; lastPresentedReconcileError = nil
+            cancelNewAppAICategorization()
+        default:
+            isReconcile = false; lastPresentedReconcileError = nil
+        }
         categoryBusy = true; categoryError = nil; pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false
         canvas?.suspendPointerLight()
         if let optimistic {
@@ -688,6 +700,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let result = try await categoryStore.update(command,apps:currentRecords,order:order,placement:placement)
                 lastPresentedReconcileError = nil
                 acceptCategorySnapshot(result)
+                if !result.newlyReconciledOtherIDs.isEmpty {
+                    enqueueNewAppAICategorization(result.newlyReconciledOtherIDs)
+                }
                 if case let .visibility(ids, hidden) = command { onVisibilityUpdated?(ids, hidden) }
                 return true
             } catch {
@@ -703,6 +718,47 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         categoryTask = task; return task
+    }
+    private func cancelNewAppAICategorization() {
+        newAppAITask?.cancel()
+        newAppAITask = nil
+        pendingNewAppAIIDs.removeAll()
+    }
+    private func enqueueNewAppAICategorization(_ ids: [String]) {
+        guard intent.lifecycle == .running,
+              ShelfAIAvailability.current.isAvailable,
+              categorySnapshot.state.grouping == .custom,
+              categorySnapshot.state.newApplications == .appleIntelligence else { return }
+        pendingNewAppAIIDs.formUnion(ids)
+        guard newAppAITask == nil else { return }
+        newAppAITask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.newAppAITask = nil }
+            while !Task.isCancelled, self.intent.lifecycle == .running, !self.pendingNewAppAIIDs.isEmpty {
+                let batchIDs = self.pendingNewAppAIIDs
+                self.pendingNewAppAIIDs.removeAll()
+                guard self.categorySnapshot.state.grouping == .custom,
+                      self.categorySnapshot.state.newApplications == .appleIntelligence,
+                      let layout = self.categorySnapshot.state.custom else { break }
+                let allApps = self.catalogue
+                let newApps = allApps.filter {
+                    batchIDs.contains($0.id) && layout.assignments[$0.id] == ShelfCategoryLayout.otherID
+                }
+                guard !newApps.isEmpty else { continue }
+                let mapping = await Task.detached(priority: .utility) {
+                    await ShelfAICategorizer.classifyNewApps(newApps, existingLayout: layout, allApps: allApps)
+                }.value
+                guard !Task.isCancelled, self.intent.lifecycle == .running, !mapping.isEmpty else { continue }
+                while self.categoryBusy, !Task.isCancelled {
+                    guard let active = self.categoryTask else { break }
+                    _ = await active.value
+                }
+                guard !Task.isCancelled, self.intent.lifecycle == .running,
+                      self.categorySnapshot.state.grouping == .custom,
+                      self.categorySnapshot.state.newApplications == .appleIntelligence else { break }
+                _ = await self.changeCategories(.assignNewApplications(mapping))
+            }
+        }
     }
     func retryCategoryLoad() async {
         guard !categoryBusy else { return }
@@ -3395,7 +3451,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         idleReclaimWork?.cancel(); idleReclaimWork = nil
         memoryPressure?.cancel(); memoryPressure = nil
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); stopAppRootWatcher(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
+        artwork.stop(); stopAppRootWatcher(); cancelNewAppAICategorization(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }

@@ -6,8 +6,14 @@ public enum ShelfCategoryGrouping: String, Codable, CaseIterable, Sendable {
 }
 
 public enum ShelfNewApplicationGrouping: String, Codable, CaseIterable, Sendable {
-    case metadata, other
-    public var title: String { self == .metadata ? "Auto-categorize" : "Put in Other" }
+    case appleIntelligence, metadata, other
+    public var title: String {
+        switch self {
+        case .appleIntelligence: return "Apple Intelligence"
+        case .metadata: return "App metadata"
+        case .other: return "Put in Other"
+        }
+    }
 }
 
 public struct ShelfCategoryApplication: Equatable, Sendable {
@@ -186,6 +192,28 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                               at:groups.firstIndex(where:{ $0.id == Self.otherID }) ?? groups.count)
                 assignments[app.id] = id
             }
+        }
+        return self != before
+    }
+
+    /// Moves newly reconciled apps out of Other into existing custom groups.
+    /// Skips any app that was already moved manually or targets a missing group.
+    @discardableResult public mutating func assignNewApplicationsFromOther(
+        _ mapping: [String: String],
+        installed: [ShelfCategoryApplication]
+    ) -> Bool {
+        let available = Set(installed.map(\.id))
+        let groupIDs = Set(groups.map(\.id))
+        let before = self
+        for appID in mapping.keys.sorted() {
+            guard available.contains(appID),
+                  assignments[appID] == Self.otherID,
+                  let target = mapping[appID],
+                  target != Self.otherID,
+                  groupIDs.contains(target) else { continue }
+            for index in groups.indices { groups[index].appOrder.removeAll { $0 == appID } }
+            assignments[appID] = target
+            appendToSavedOrder(appID, to: target)
         }
         return self != before
     }
