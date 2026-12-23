@@ -103,10 +103,15 @@ final class ShelfCategoryStoreTests: XCTestCase {
             id: "com.brave.Browser", name: "Brave Browser", englishName: nil,
             appleCategory: nil, isWebBrowser: true, hints: "web-browser", path: "/Applications/Brave Browser.app"
         )
+        let vlcCtx = ShelfAppClassificationContext(
+            id: "org.videolan.vlc", name: "VLC", englishName: nil,
+            appleCategory: "video", isWebBrowser: false, hints: "url:http,https", path: "/Applications/VLC.app"
+        )
         XCTAssertEqual(ShelfAIProposalBuilder.fastPathCategory(for: safariCtx), .browsers)
         XCTAssertEqual(ShelfAIProposalBuilder.fastPathCategory(for: activityCtx), .system)
         XCTAssertEqual(ShelfAIProposalBuilder.fastPathCategory(for: passwordsCtx), .securityNetwork)
         XCTAssertEqual(ShelfAIProposalBuilder.fastPathCategory(for: braveCtx), .browsers)
+        XCTAssertNil(ShelfAIProposalBuilder.fastPathCategory(for: vlcCtx))
 
         let records = [
             app("s1", "Utilities"), app("s2", "Utilities"),

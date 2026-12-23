@@ -230,7 +230,8 @@ struct ShelfAppClassificationContext: Sendable {
         let englishName = (!baseName.isEmpty && baseName != app.name) ? baseName : nil
         let shortCategory = app.category?.replacingOccurrences(of: "public.app-category.", with: "")
 
-        var isWebBrowser = false
+        var handlesHTTP = false
+        var handlesHTML = false
         var hintParts: [String] = []
 
         if let urlTypes = info["CFBundleURLTypes"] as? [[String: Any]] {
@@ -246,8 +247,7 @@ struct ShelfAppClassificationContext: Sendable {
                 }
             }
             if schemes.contains("http") && schemes.contains("https") {
-                isWebBrowser = true
-                hintParts.append("web-browser")
+                handlesHTTP = true
             } else if !schemes.isEmpty {
                 hintParts.append("url:\(schemes.prefix(2).joined(separator: ","))")
             }
@@ -256,20 +256,30 @@ struct ShelfAppClassificationContext: Sendable {
         if let docTypes = info["CFBundleDocumentTypes"] as? [[String: Any]] {
             var extensions: [String] = []
             for entry in docTypes {
+                if let utis = entry["LSItemContentTypes"] as? [String],
+                   utis.contains(where: { $0.lowercased() == "public.html" }) {
+                    handlesHTML = true
+                }
                 if let list = entry["CFBundleTypeExtensions"] as? [String] {
                     for raw in list {
                         let ext = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        if !ext.isEmpty, ext != "*", ext.count <= 12, !extensions.contains(ext) {
+                        if ext == "html" || ext == "htm" { handlesHTML = true }
+                        if extensions.count < 4, !ext.isEmpty, ext != "*", ext.count <= 12, !extensions.contains(ext) {
                             extensions.append(ext)
-                            if extensions.count >= 4 { break }
                         }
                     }
                 }
-                if extensions.count >= 4 { break }
             }
             if !extensions.isEmpty {
                 hintParts.append("ext:\(extensions.joined(separator: ","))")
             }
+        }
+
+        let isWebBrowser = handlesHTTP && handlesHTML && shortCategory != "developer-tools"
+        if isWebBrowser {
+            hintParts.insert("web-browser", at: 0)
+        } else if handlesHTTP {
+            hintParts.insert("url:http,https", at: 0)
         }
 
         if let infoString = (info["CFBundleGetInfoString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),

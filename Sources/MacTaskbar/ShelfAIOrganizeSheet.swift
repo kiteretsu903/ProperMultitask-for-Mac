@@ -400,9 +400,11 @@ enum ShelfAIArtwork {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentMinSize = NSSize(width: 420, height: 220)
-        window.contentViewController = NSHostingController(
+        let hosting = NSHostingController(
             rootView: ShelfAIOrganizeView(controller: controller, close: { [weak self] in self?.close() })
         )
+        hosting.sizingOptions = []
+        window.contentViewController = hosting
         controller.onPhaseSizeChange = { [weak self] target in
             self?.resize(to: target, animate: true)
         }
@@ -411,16 +413,14 @@ enum ShelfAIArtwork {
     func show(parent: NSWindow) {
         controller.prepareForOpen()
         let shouldAutoStart = !controller.canUseExistingMode && controller.totalAppCount > 0
-        let initialSize = shouldAutoStart
-            ? controller.targetWindowSize(for: .running(.init(completed: 0, total: 1, phase: "")))
-            : controller.targetWindowSize(for: .setup)
-        resize(to: initialSize, animate: false)
-        if window.sheetParent == nil {
-            parent.beginSheet(window)
-        }
-        window.makeKeyAndOrderFront(nil)
         if shouldAutoStart {
             controller.start()
+        }
+        resize(to: controller.targetWindowSize(for: controller.phase), animate: false)
+        if window.sheetParent == nil {
+            parent.beginSheet(window)
+        } else {
+            window.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -464,6 +464,7 @@ enum ShelfAIArtwork {
                 previewView(proposal)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var setupView: some View {
