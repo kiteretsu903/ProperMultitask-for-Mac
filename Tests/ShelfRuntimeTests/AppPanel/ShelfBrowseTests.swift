@@ -139,7 +139,7 @@ final class ShelfBrowseTests: XCTestCase {
                 canvas.setEditingApps(true)
                 XCTAssertTrue(hit(at:emptyPoint) === canvas,"Empty editing space must still exit editing")
                 canvas.setEditingApps(false)
-                canvas.configuration.columns -= 1
+                canvas.configuration.density = .spacious
                 canvas.layoutSubtreeIfNeeded()
                 let source = try XCTUnwrap(root.tile(at:0))
                 XCTAssertEqual(try XCTUnwrap(canvas.folderMorph).anchor,canvas.convert(source.visibleArtworkFrame,from:source),"A grid-only change must refresh the closing anchor")
@@ -359,7 +359,7 @@ final class ShelfBrowseTests: XCTestCase {
             }
         }
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[root]))
-        portal.configure(.init(columns:8,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        portal.configure(.init(),alignment:.center,animation:.scale)
         portal.start(); try await Task.sleep(nanoseconds:350_000_000)
         let screen = try XCTUnwrap(NSScreen.main)
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init(renderingMode:.liquidGlass))
@@ -546,7 +546,7 @@ final class ShelfBrowseTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:directory) }
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[]))
-        portal.configure(.init(columns:8,rows:5,width:1000,height:720),alignment:.center,animation:.scale)
+        portal.configure(.init(),alignment:.center,animation:.scale)
         portal.start(); try await Task.sleep(nanoseconds:150_000_000)
         let screen = try XCTUnwrap(NSScreen.main)
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
@@ -795,5 +795,341 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         XCTAssertNil(canvas.categoryDensityMorph)
         canvas.setEditingApps(false)
+    }
+
+    @MainActor func testDecoupledFolderPopupAndSquareHomeFoldersAcrossDensities() throws {
+        _ = NSApplication.shared
+        let limits1000x720 = ShelfCanvas.folderLimits(for: NSSize(width: 1000, height: 720))
+        XCTAssertEqual(limits1000x720.columns, 8)
+        XCTAssertEqual(limits1000x720.rows, 4)
+        XCTAssertEqual(limits1000x720.wideColumns, 9)
+        let limits700x720 = ShelfCanvas.folderLimits(for: NSSize(width: 700, height: 720))
+        XCTAssertEqual(limits700x720.wideColumns, 8)
+        XCTAssertGreaterThanOrEqual(limits700x720.rows, 3)
+        XCTAssertEqual(ShelfCanvas.folderLimits(for: NSSize(width: 1000, height: 500)).rows, 2)
+        let limits1440x720 = ShelfCanvas.folderLimits(for: NSSize(width: 1440, height: 720))
+        XCTAssertEqual(limits1440x720.columns, 8)
+        XCTAssertGreaterThanOrEqual(limits1440x720.rows, 3)
+
+        let apps = (0..<24).map { ShelfTileContent(id: "app:\($0)", name: "App \($0)", detail: "", folder: false, available: true) }
+        var popupFrames: [NSRect] = []
+        var popupGrids: [(Int, Int)] = []
+        var rootGrids: [(Int, Int)] = []
+        for density in ShelfDensity.allCases {
+            let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 720))
+            canvas.configuration = ShelfConfiguration(density: density)
+            var folderFour = ShelfTileContent(id: "folder:four", name: "Four", detail: "", folder: true, available: true, size: .four)
+            var folderNine = ShelfTileContent(id: "folder:nine", name: "Nine", detail: "", folder: true, available: true, size: .nine)
+            folderFour.projectPreview(members: apps.map(\.id), limits: canvas.folderLimits)
+            folderNine.projectPreview(members: apps.map(\.id), limits: canvas.folderLimits)
+            canvas.project([folderFour, folderNine], scope: nil, title: "", searching: false, selection: nil)
+            canvas.layoutSubtreeIfNeeded()
+            rootGrids.append((canvas.rootGridColumns, canvas.rootGridRows))
+            for index in 0..<2 {
+                let tile = try XCTUnwrap(canvas.content.tile(at: index))
+                let art = tile.visibleArtworkFrame
+                XCTAssertEqual(art.width, art.height, accuracy: 0.001, "Home 2x2 folder must stay 1:1 square in \(density)")
+            }
+            _ = try XCTUnwrap(canvas.folderAnchor(folderNine.id))
+            canvas.project(apps, scope: folderNine.id, title: folderNine.name, searching: false, selection: nil)
+            canvas.layoutSubtreeIfNeeded()
+            popupFrames.append(canvas.folderFrame)
+            popupGrids.append((canvas.pageLayout.geometry.columns, canvas.pageLayout.geometry.rows))
+        }
+        XCTAssertEqual(rootGrids.map(\.0), [10, 8, 6])
+        XCTAssertEqual(rootGrids.map(\.1), [6, 5, 4])
+        for frame in popupFrames.dropFirst() { XCTAssertEqual(frame, popupFrames[0]) }
+        for grid in popupGrids.dropFirst() {
+            XCTAssertEqual(grid.0, popupGrids[0].0)
+            XCTAssertEqual(grid.1, popupGrids[0].1)
+        }
+
+        // Tiny display footprint guard must pack an oversized wide folder without crashing across projection and scene builders.
+        let tiny = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 320, height: 310))
+        let wide = ShelfTileContent(id: "category:Wide", name: "Wide", detail: "", folder: true, available: true, size: .eighteen, category: true)
+        tiny.configureBrowse(mode: .categories, size: .eighteen, alphabet: false)
+        tiny.project([wide], scope: nil, title: "", searching: false, selection: nil)
+        tiny.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tiny.pageLayout.geometry.grid.placements.count, 1)
+        var projection = ShelfContentProjection()
+        projection.items = [wide]
+        let scene = tiny.makeBrowseScene(mode: .categories, page: 0, listScrollY: 0, categorySize: .eighteen, projection: projection, revision: 1)
+        XCTAssertEqual(scene.pageLayout.geometry.grid.placements.count, 1)
+    }
+
+    @MainActor func testEmptySearchKeyboardPagingAndTileSelectionStateMachine() async throws {
+        _ = NSApplication.shared
+        let policy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.accessory)
+        defer { NSApp.setActivationPolicy(policy) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ids = (0..<80).map { "app:\($0)" }
+        var tree = ShelfArrangement(root: ids); tree.applePresetApplied = true
+        try JSONEncoder().encode(tree).write(to: directory.appendingPathComponent("launcher-layout.json"))
+        let records = ids.enumerated().map { index, id -> ShelfApplication in
+            let name = index < 40 ? "Alpha \(String(format: "%02d", index))" : "Zulu \(String(format: "%02d", index))"
+            let category = index % 2 == 0 ? "public.app-category.utilities" : "public.app-category.music"
+            return ShelfApplication(id: id, name: name, url: URL(fileURLWithPath: "/System/Applications/Calculator.app"),
+                                    alternatives: [], revision: "1", keys: [ShelfSearch.normalize(name)], category: category)
+        }
+        let cache = directory.appendingPathComponent("shelf-catalogue.json")
+        try JSONEncoder().encode(records).write(to: cache)
+        let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: [cache]))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        defer { Task { try? await portal.stop() } }
+        func waitUntil(_ message: String, timeout: TimeInterval = 2.0, _ predicate: () -> Bool) async throws {
+            let deadline = CACurrentMediaTime() + timeout
+            while !predicate() {
+                if CACurrentMediaTime() >= deadline { XCTFail(message); return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await waitUntil("Initial scan did not finish") { portal.persistenceState.loaded && portal.categoryApplications.count == 80 }
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = try XCTUnwrap(portal.panel)
+        panel.makeKey()
+        let canvas = try XCTUnwrap(portal.canvas)
+        func sendKey(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            NSApp.sendEvent(event)
+        }
+
+        // Cold reveal: plain Right Arrow immediately advances pages without revealing caret or entering tile focus.
+        XCTAssertGreaterThanOrEqual(canvas.pages, 2)
+        try sendKey(124, "\u{f703}")
+        XCTAssertEqual(canvas.targetPage, 1)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        try await waitUntil("Cold reveal did not settle with search editor") {
+            !portal.presentationAnimating && canvas.settledPage == 1 && canvas.search.activeEditor != nil
+        }
+        let editor = try XCTUnwrap(canvas.search.activeEditor)
+        XCTAssertEqual(editor.string, "")
+        XCTAssertEqual(editor.insertionPointColor, .clear)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+
+        // Settled live search field editor: Left/Right turn pages and cross Home <-> Categories <-> List without revealing caret.
+        try sendKey(123, "\u{f702}")
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        XCTAssertTrue(panel.firstResponder === editor)
+        XCTAssertEqual(editor.insertionPointColor, .clear)
+
+        for _ in 0..<canvas.pages { try sendKey(124, "\u{f703}") }
+        XCTAssertEqual(canvas.browseMode, .categories)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        XCTAssertTrue(panel.firstResponder === editor)
+        XCTAssertEqual(editor.insertionPointColor, .clear)
+        try await waitUntil("Categories transition did not settle") { !canvas.browseTransition.active }
+
+        for _ in 0..<canvas.pages { try sendKey(124, "\u{f703}") }
+        XCTAssertEqual(canvas.browseMode, .list)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        XCTAssertTrue(panel.firstResponder === editor)
+        XCTAssertEqual(editor.insertionPointColor, .clear)
+        try await waitUntil("List transition did not settle") { !canvas.browseTransition.active }
+
+        try sendKey(121, "\u{f72d}")
+        XCTAssertEqual(canvas.browseMode, .list)
+        XCTAssertGreaterThan(canvas.listScrollY, 0)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        XCTAssertEqual(editor.insertionPointColor, .clear)
+
+        try sendKey(123, "\u{f702}")
+        XCTAssertEqual(canvas.browseMode, .categories)
+        try await waitUntil("Return to Categories did not settle") { !canvas.browseTransition.active }
+        try sendKey(123, "\u{f702}")
+        XCTAssertEqual(canvas.browseMode, .custom)
+        try await waitUntil("Return to Home did not settle") { !canvas.browseTransition.active }
+        canvas.navigate?(0)
+        try await waitUntil("Home page 0 did not settle") { canvas.settledPage == 0 }
+
+        // Down Arrow enters tile-selection mode; Left/Right move tile-by-tile and PageDown turns pages.
+        try sendKey(125, "\u{f701}")
+        XCTAssertTrue(canvas.keyboardFocusVisible)
+        XCTAssertTrue(panel.firstResponder === canvas.content)
+        let firstSelected = try XCTUnwrap(canvas.selected)
+        try sendKey(124, "\u{f703}")
+        XCTAssertNotEqual(canvas.selected, firstSelected)
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertTrue(canvas.keyboardFocusVisible)
+        try sendKey(121, "\u{f72d}")
+        XCTAssertEqual(canvas.targetPage, 1)
+        XCTAssertTrue(canvas.keyboardFocusVisible)
+        try await waitUntil("PageDown did not settle on page 1") { canvas.settledPage == 1 }
+
+        // Clicking back into the empty search box clears tile focus and immediately restores Left/Right paging.
+        let searchPoint = canvas.search.convert(NSPoint(x: canvas.search.bounds.midX, y: canvas.search.bounds.midY), to: nil)
+        let searchDown = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: searchPoint, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let searchUp = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: searchPoint, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        NSApp.sendEvent(searchDown)
+        NSApp.sendEvent(searchUp)
+        try await waitUntil("Clicking search box did not focus editor") { canvas.search.activeEditor != nil }
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        try sendKey(123, "\u{f702}")
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        try await waitUntil("Left Arrow after clicking search did not settle on page 0") { canvas.settledPage == 0 }
+
+        // Non-focused reflow keeps selection on the displayed page when the prior selection moves to another page.
+        let originalFrame = canvas.frame
+        canvas.frame = NSRect(x: 0, y: 0, width: 760, height: 570)
+        canvas.layoutSubtreeIfNeeded()
+        canvas.navigate?(1)
+        try await waitUntil("Navigate to page 1 before reflow did not settle") { canvas.settledPage == 1 }
+        let selectedBeforeReflow = try XCTUnwrap(canvas.selected)
+        let indexBeforeReflow = try XCTUnwrap(canvas.items.firstIndex { $0.id == selectedBeforeReflow })
+        XCTAssertEqual(canvas.pageLayout.geometry.page(for: indexBeforeReflow), 1)
+        XCTAssertLessThan(indexBeforeReflow, 40)
+        canvas.frame = NSRect(x: 0, y: 0, width: 1000, height: 720)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.settledPage, 1)
+        XCTAssertEqual(canvas.pageLayout.geometry.page(for: indexBeforeReflow), 0)
+        let firstOnPage1 = try XCTUnwrap(canvas.pageLayout.geometry.indices(on: 1).first)
+        let expectedSelected = canvas.items[firstOnPage1].id
+        XCTAssertEqual(expectedSelected, "app:40")
+        XCTAssertEqual(canvas.selected, expectedSelected)
+        XCTAssertEqual(portal.intent.focus, expectedSelected)
+        XCTAssertEqual(portal.contentProjection.selection, expectedSelected)
+        if canvas.frame != originalFrame {
+            canvas.frame = originalFrame
+            canvas.layoutSubtreeIfNeeded()
+        }
+
+        // Cmd+F returns to search; non-empty search keeps Left/Right cursor movement inside the text field.
+        try sendKey(125, "\u{f701}")
+        XCTAssertTrue(canvas.keyboardFocusVisible)
+        try sendKey(3, "f", modifiers: .command)
+        try await waitUntil("Search editor did not refocus") { canvas.search.activeEditor != nil }
+        try await Task.sleep(for: .milliseconds(30))
+        let searchEditor = try XCTUnwrap(canvas.search.activeEditor)
+        XCTAssertFalse(canvas.keyboardFocusVisible)
+        searchEditor.insertText("Alpha", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil("Search query did not project") { canvas.searching && canvas.search.text == "Alpha" }
+        let caretAtEnd = searchEditor.selectedRange().location
+        XCTAssertEqual(caretAtEnd, 5)
+        try sendKey(123, "\u{f702}")
+        XCTAssertTrue(canvas.searching)
+        XCTAssertEqual(canvas.browseMode, .custom)
+        XCTAssertEqual(searchEditor.selectedRange().location, caretAtEnd - 1)
+
+        // Dismissing while search header shrinks back cleans up searchResizePulse so modePicker cannot stay hidden.
+        canvas.search.text = ""; canvas.queryChanged?("")
+        try await waitUntil("Search clear did not project") { !canvas.searching }
+        portal.dismiss(.settings)
+        XCTAssertFalse(canvas.searchHeaderAnimating)
+        XCTAssertFalse(canvas.modePicker.isHidden)
+
+        try await portal.stop()
+    }
+
+    @MainActor func testReopenAlwaysLandsOnHomePageZeroAndSelectsVisualFirstItem() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ids = (0..<80).map { "app:\($0)" }
+        // Anchor layout.root[0] ("app:0") on the last page while "app:1" sits visually first on page 0.
+        var positions: [String: ShelfGrid.Position] = [
+            "app:0": .init(page: 2, column: 0, row: 0),
+            "app:1": .init(page: 0, column: 0, row: 0)
+        ]
+        var slot = 1
+        for id in ids.dropFirst(2) {
+            positions[id] = .init(page: slot / 40, column: (slot % 40) % 8, row: (slot % 40) / 8)
+            slot += 1
+        }
+        var tree = ShelfArrangement(root: ids)
+        tree.recordPlacement(positions, columns: 8, rows: 5)
+        tree.applePresetApplied = true
+        try JSONEncoder().encode(tree).write(to: directory.appendingPathComponent("launcher-layout.json"))
+        let records = ids.enumerated().map { index, id in
+            ShelfApplication(id: id, name: "App \(String(format: "%02d", index))",
+                             url: URL(fileURLWithPath: "/System/Applications/Calculator.app"),
+                             alternatives: [], revision: "1", keys: [],
+                             category: index % 2 == 0 ? "public.app-category.utilities" : "public.app-category.music")
+        }
+        let cache = directory.appendingPathComponent("shelf-catalogue.json")
+        try JSONEncoder().encode(records).write(to: cache)
+        let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: [cache]))
+        portal.configure(.init(), alignment: .center, animation: .scale)
+        portal.start()
+        defer { Task { try? await portal.stop() } }
+        func waitUntil(_ message: String, timeout: TimeInterval = 2.0, _ predicate: () -> Bool) async throws {
+            let deadline = CACurrentMediaTime() + timeout
+            while !predicate() {
+                if CACurrentMediaTime() >= deadline { XCTFail(message); return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await waitUntil("Initial scan did not finish") { portal.persistenceState.loaded && portal.categoryApplications.count == 80 }
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+
+        // Fresh open when layout.root[0] is on the last page stays on page 0 and selects the visual first item ("app:1").
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Initial open did not settle") { !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        XCTAssertGreaterThanOrEqual(canvas.pages, 3)
+        XCTAssertEqual(canvas.settledPage, 0)
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertEqual(canvas.selected, "app:1")
+
+        // Density/geometry change while open on page 0 does not jump to layout.root[0]'s page.
+        portal.configure(.init(density: .compact), alignment: .center, animation: .scale)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Compact reopen did not settle") { !portal.presentationAnimating }
+        XCTAssertEqual(canvas.settledPage, 0)
+        XCTAssertEqual(canvas.selected, "app:1")
+
+        // Cross into Categories and step backward into Home's last page (via edgeEntryPage), then dismiss.
+        portal.configure(.init(density: .standard), alignment: .center, animation: .scale)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Standard reopen did not settle") { !portal.presentationAnimating }
+        portal.switchBrowseMode(.categories)
+        try await waitUntil("Categories switch did not settle") { canvas.browseMode == .categories && !canvas.browseTransition.active }
+        canvas.stepPage?(-1)
+        try await waitUntil("Edge return to Home did not settle") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+        let lastPage = canvas.pages - 1
+        XCTAssertEqual(canvas.targetPage, lastPage)
+
+        // Shortcut reopen after landing on Home's last page must open Home on page 0.
+        portal.dismiss(.settings)
+        portal.toggleFromShortcut(at: anchor, on: screen, style: .init())
+        try await waitUntil("Shortcut reopen did not settle") { !portal.presentationAnimating }
+        XCTAssertEqual(canvas.browseMode, .custom)
+        XCTAssertEqual(canvas.settledPage, 0)
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertEqual(canvas.selected, "app:1")
+
+        // Pinch-in reopen after landing on Home's last page and pinching out must also open Home on page 0.
+        portal.switchBrowseMode(.categories)
+        try await waitUntil("Categories switch for pinch did not settle") { canvas.browseMode == .categories && !canvas.browseTransition.active }
+        canvas.stepPage?(-1)
+        try await waitUntil("Edge return for pinch did not settle") { canvas.browseMode == .custom && !canvas.browseTransition.active }
+        XCTAssertEqual(canvas.targetPage, lastPage)
+        let closeSample = ShelfPinchSnapshot(token: 1, direction: .outward, ownsGesture: true, amount: 1, velocity: 2, phase: .ended)
+        XCTAssertTrue(portal.trackGesture(closeSample, at: anchor, on: screen, style: .init()))
+        try await waitUntil("Outward pinch did not close") { !portal.occupied }
+        let openSample = ShelfPinchSnapshot(token: 2, direction: .inward, ownsGesture: true, amount: 1, velocity: 2, phase: .ended, openingConfirmed: true)
+        XCTAssertTrue(portal.trackGesture(openSample, at: anchor, on: screen, style: .init()))
+        try await waitUntil("Inward pinch did not settle") { portal.occupied && !portal.presentationAnimating }
+        XCTAssertEqual(canvas.browseMode, .custom)
+        XCTAssertEqual(canvas.settledPage, 0)
+        XCTAssertEqual(canvas.targetPage, 0)
+        XCTAssertEqual(canvas.selected, "app:1")
+
+        try await portal.stop()
     }
 }

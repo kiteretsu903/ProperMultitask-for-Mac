@@ -139,6 +139,9 @@ enum ShelfReveal {
         if preserve {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             motionView.layer?.transform = CATransform3DIdentity
+            motionView.layer?.anchorPoint = .zero
+            clipView.frame = NSRect(origin:.zero,size:logicalSize)
+            motionView.frame = NSRect(origin:.zero,size:logicalSize)
             motionView.layer?.position = .zero
             flatPlate.layer?.transform = CATransform3DIdentity
             flatPlate.layer?.opacity = 1
@@ -225,9 +228,18 @@ enum ShelfReveal {
         for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
-        // Match AppKit hit testing to the final CA position without moving any
-        // pixels or resizing the native window/backdrop sampling region.
-        motionView.setFrameOrigin(motion.position)
+        // Match AppKit hit testing (including clipView bounds) to the final CA
+        // position without moving any pixels or resizing the native window/backdrop
+        // sampling region.
+        let settledOrigin = NSPoint(x:clipView.frame.minX+motion.position.x,y:clipView.frame.minY+motion.position.y)
+        motion.transform = CATransform3DIdentity
+        motion.anchorPoint = .zero
+        clipView.frame = NSRect(origin:settledOrigin,size:logicalSize)
+        motionView.frame = NSRect(origin:.zero,size:logicalSize)
+        motion.position = .zero
+        outlineMask.anchorPoint = .zero
+        outlineMask.position = .zero
+        outlineMask.transform = CATransform3DIdentity
         restoreFocusFilter()
         if let saved = rasterizedSurface {
             saved.layer.shouldRasterize = saved.enabled
@@ -426,8 +438,12 @@ enum ShelfReveal {
         outlineMask.removeAnimation(forKey:"shelf-reveal"); clipView.layer?.mask = nil
         motionView.layer?.removeAnimation(forKey:"shelf-reveal")
         if !keepingFlatBackdrop {
-            motionView.layer?.anchorPoint = .zero; motionView.layer?.position = .zero
-            motionView.layer?.transform = CATransform3DIdentity; motionView.layer?.opacity = 1
+            motionView.layer?.transform = CATransform3DIdentity
+            motionView.layer?.anchorPoint = .zero
+            clipView.frame = NSRect(origin:.zero,size:logicalSize)
+            motionView.frame = NSRect(origin:.zero,size:logicalSize)
+            motionView.layer?.position = .zero
+            motionView.layer?.opacity = 1
         }
         revealPlate?.layer?.removeAnimation(forKey:"shelf-reveal")
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")

@@ -525,4 +525,70 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testSettledFlatRevealWithOffsetOriginHitTestsTopRightModePicker() async throws {
+        for (animation,mode) in [(ShelfAnimation.scaleFast,SurfaceRenderingMode.normal),
+                                 (.scaleFast,.liquidGlass),
+                                 (.softFocusFast,.normal),
+                                 (.softFocusFast,.liquidGlass)] {
+            try await withPortal(animation:animation) { portal,screen,_ in
+                let width = min(680,max(480,floor(screen.visibleFrame.width*0.55)))
+                portal.configure(.init(width:width,height:520),alignment:.center,animation:animation)
+                let leftAnchor = NSRect(x:screen.visibleFrame.minX+16,y:screen.visibleFrame.minY+6,width:32,height:32)
+                portal.toggle(at:leftAnchor,on:screen,style:TaskbarStyle(renderingMode:mode))
+                let panel = try XCTUnwrap(portal.panel)
+                let host = try XCTUnwrap(panel.contentView as? ShelfRevealHost)
+                try await self.waitUntil("Offset flat reveal did not settle") { !portal.presentationAnimating }
+                XCTAssertTrue(host.keepsFlatSurface)
+                let canvasInHost = host.canvas.convert(host.canvas.bounds,to:host)
+                XCTAssertGreaterThan(canvasInHost.minX,0,"Test requires anchor.minX < destination.minX so final.origin.x > 0")
+                XCTAssertEqual(host.canvas.layer?.position,.zero)
+                XCTAssertEqual(host.canvas.superview?.layer?.position,.zero)
+                let clip = try XCTUnwrap(host.canvas.superview?.superview)
+                XCTAssertEqual(clip.frame,canvasInHost)
+                if host.canvas.usesLiquidGlass {
+                    let plate = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
+                    XCTAssertEqual(plate.frame,canvasInHost)
+                } else {
+                    XCTAssertEqual(clip.layer?.mask?.position,.zero)
+                }
+                let picker = host.canvas.modePicker
+                XCTAssertFalse(picker.isHidden)
+                for localPoint in [NSPoint(x:picker.frame.midX,y:picker.frame.midY),
+                                   NSPoint(x:picker.frame.maxX-4,y:picker.frame.midY)] {
+                    let point = host.canvas.convert(localPoint,to:host.superview)
+                    let hit = host.hitTest(point)
+                    XCTAssertTrue(hit === picker || hit?.isDescendant(of:picker) == true,
+                                  "Expected modePicker hit for \(animation)/\(mode), got \(String(describing:hit))")
+                }
+                portal.dismiss(.escape)
+                try await self.waitUntil("Offset flat reveal did not close") { !portal.occupied }
+            }
+        }
+    }
+
+    @MainActor func testSettledFlatRevealSettingsDismissReusesWindowWhileSpaceChangedRenews() async throws {
+        try await withPortal(animation:.softFocusFast) { portal,screen,anchor in
+            portal.toggle(at:anchor,on:screen,style:.init())
+            let panel = try XCTUnwrap(portal.panel)
+            let canvas = try XCTUnwrap(portal.canvas)
+            try await self.waitUntil("Flat reveal did not settle") { !portal.presentationAnimating }
+
+            portal.configure(.init(density:.compact),alignment:.center,animation:.softFocusFast)
+            XCTAssertFalse(portal.occupied)
+            XCTAssertFalse(panel.isVisible)
+
+            portal.toggle(at:anchor,on:screen,style:.init())
+            XCTAssertTrue(portal.panel === panel,"Settled flat-reveal settings dismiss must reuse the native window")
+            try await self.waitUntil("Reopen after settings dismiss did not settle") { !portal.presentationAnimating }
+            XCTAssertEqual(canvas.rootGridColumns,10)
+
+            portal.dismiss(.spaceChanged)
+            XCTAssertFalse(portal.occupied)
+            portal.toggle(at:anchor,on:screen,style:.init())
+            let renewed = try XCTUnwrap(portal.panel)
+            XCTAssertFalse(renewed === panel,"Space change dismiss must still renew the native window")
+            try await self.waitUntil("Reopen after spaceChanged did not settle") { !portal.presentationAnimating }
+        }
+    }
+
 }

@@ -146,7 +146,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             } else {
                 grid = rootGridDimensions
             }
-            let limits = canvas?.folderLimits ?? ShelfCanvas.folderLimits(for: size, configuration: configuration)
+            let limits = canvas?.folderLimits ?? ShelfCanvas.folderLimits(for: size)
             projection = ShelfContentProjection(
                 tree: tree,applications: apps,visibleCatalogue: visibleCatalogue,
                 parents: browsingSnapshot?.index.parents ?? [:],mode: mode,folder: nil,query: "",
@@ -263,12 +263,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var hiddenContentPrepared = false
     private var preparingHiddenContent = false
     private var canonicalRootGridDimensions: (columns:Int,rows:Int) {
-        layout.positions == nil ? (configuration.columns,configuration.rows) : (layout.placementContext.columns,layout.placementContext.rows)
+        layout.positions == nil ? configuration.defaultGridDimensions : (layout.placementContext.columns,layout.placementContext.rows)
     }
     private var establishedRootGrid: (columns: Int, rows: Int)?
     private var rootGridDimensions: (columns: Int, rows: Int) {
         if let canvas, occupied || preparingHiddenContent { return (canvas.rootGridColumns,canvas.rootGridRows) }
-        return establishedRootGrid ?? (configuration.columns,configuration.rows)
+        return establishedRootGrid ?? configuration.gridDimensions(for: effectiveCanvasSize)
     }
     private var gestureWarmupTarget: (() -> (anchor: NSRect, screen: NSScreen)?)?
     private var nativeWindowNeedsRenewal = false
@@ -822,13 +822,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
     }
     private func applyBrowseMode(_ mode:ShelfBrowseMode,prepared:ShelfBrowseScene? = nil,entryPage:Int? = nil) {
+        let keepSearchFocus = canvas?.keyboardFocusVisible == false &&
+            canvas?.folderPresented == false &&
+            canvas?.search.activeEditor != nil &&
+            canvas?.search.text.isEmpty == true &&
+            canvas?.search.activeEditor?.string.isEmpty == true
         if canvas?.verticalList == true { listScroll = canvas?.listScrollY ?? 0 }
         cancelNavigation(); queryWork?.cancel()
         canvas?.cancelContentMotion(); canvas?.setEditingApps(false)
         if !intent.query.isEmpty { intent.search("") }
         if intent.folder != nil { intent.back() }
         // During a settle, focus already belongs to the destination page.
-        browseBookmarks[browsePreferences.mode] = (intent.page,intent.page == intent.target ? intent.focus : nil)
+        browseBookmarks[browsePreferences.mode] = (intent.target,intent.page == intent.target ? intent.focus : nil)
         browsePreferences.mode = mode; alphabetPresented = false
         canvas?.search.text = ""
         let bookmark = browseBookmarks[mode]
@@ -871,7 +876,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         intent.rootFocus = intent.focus
-        canvas?.window?.makeFirstResponder(canvas?.content)
+        if !keepSearchFocus {
+            canvas?.window?.makeFirstResponder(canvas?.content)
+        }
     }
     func setCategorySize(_ size:ShelfFolderSize) {
         guard size != .small, size != .twentySeven, intent.drag == nil else { return }
@@ -1247,6 +1254,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if panel?.isKeyWindow == true { canvas?.focusSearch() }
             flushDeferredPresentation()
         } else {
+            rememberBrowsePosition()
             intent.dismiss(immediate:false); onVisibilityChange?(false, nil); finishClose(epoch:intent.presentationEpoch)
         }
         recordEvent("gestureSettled",details:["token":token,"visible":wantsVisible])
@@ -1288,7 +1296,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if styleChanged { invalidateBrowseSceneCache() }
         let reuseWindow = (preparingGesture || !animation.usesGenie) && !nativeWindowNeedsRenewal && panel != nil
         if wasVisible { rememberBrowsePosition() }
-        let bookmark = preserveBrowsePosition && !wasVisible ? browseBookmarks[browsePreferences.mode] : nil
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel()
@@ -1302,14 +1309,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             publishPresence(); animateVisibility(); return
         }
-        if intent.wantsVisible, let bookmark {
-            intent.page = bookmark.page; intent.target = bookmark.page; intent.rootPage = bookmark.page
-            intent.offset = Double(bookmark.page); intent.focus = bookmark.focus; intent.rootFocus = bookmark.focus
-        }
         if intent.wantsVisible && !wasVisible {
-            // List remembers its position only within this opening, including
-            // when the next opening starts in Home or Categories.
-            if !preserveBrowsePosition { browseBookmarks[.list] = nil }
+            // Grid views always open on page 0; within-session tab bookmarks
+            // start fresh per opening while shortcut/pinch still keep listScroll.
+            browseBookmarks.removeAll()
         }
         if !intent.wantsVisible {
             if animation.usesGenie { invalidateBrowseSceneCache() }
@@ -1346,6 +1349,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 panel?.alphaValue = 0
                 canvas?.suspendPointerLight()
                 if panel?.isVisible == true { panel?.orderOut(nil) }
+                canvas?.finishSearchHeaderResize()
                 cancelGenie()
                 if !singlePassGenie {
                     let frame = genieEnabled || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1648,7 +1652,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 if self.canvas?.closingFolder == true { self.canvas?.finishClosingFolder() }
                 else { self.project() }
             }
-            self.reflow()
+            if self.occupied && !self.preparingHiddenContent && !self.preparingGesture {
+                self.reflow()
+            }
         }
     }
     private func publishPresence() {
@@ -1660,10 +1666,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard intent.wantsVisible else { return }
         if canvas?.verticalList == true, intent.query.isEmpty { listScroll = canvas?.listScrollY ?? listScroll }
         if intent.query.isEmpty {
-            browseBookmarks[browsePreferences.mode] = (intent.folder == nil ? intent.page : intent.rootPage,intent.folder == nil ? intent.focus : intent.rootFocus)
+            let page = intent.folder == nil ? intent.target : intent.rootPage
+            let focus = intent.folder == nil ? (intent.page == intent.target ? intent.focus : nil) : intent.rootFocus
+            browseBookmarks[browsePreferences.mode] = (page,focus)
         } else { browseBookmarks[browsePreferences.mode] = (intent.rootPage,intent.rootFocus) }
     }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
+        let wasAnimating = presentationAnimating
         cancelGesturePresentation(notify:true)
         if authorizingRemoval {
             switch reason { case .outsideInteraction,.escape: return; default: break }
@@ -1682,12 +1691,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
         cancelVisiblePrompts()
         canvas?.cancelRename(); renameID = nil
-        if immediate && occupied { nativeWindowNeedsRenewal = true; hiddenContentPrepared = false }
+        if immediate && occupied {
+            hiddenContentPrepared = false
+            let reuseFlatWindow = reason == .settings && !animation.usesGenie && !wasAnimating && genieSurface == nil
+            if !reuseFlatWindow { nativeWindowNeedsRenewal = true }
+        }
         intent.dismiss(immediate: immediate)
         onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil)
         if immediate {
             cancelRevealSubmission(); gesturePulse?.invalidate(); gesturePulse = nil; canvas?.keyboardFocusVisible = false; canvas?.suspendPointerLight(); panel?.alphaValue = 0; panel?.orderOut(nil); cancelGenie(resetWarp:false)
+            canvas?.finishSearchHeaderResize()
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
+            revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
             revealMotion = nil; opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
         } else if case .appLaunch = reason {
             let wasAnimating = presentationAnimating
@@ -1876,7 +1891,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.revealProgress = 1; self.opacity = 1
                 _ = self.intent.presented(epoch:epoch)
                 self.revealHost?.setHeaderVisible(true)
-                if self.panel?.isKeyWindow == true, self.canvas?.search.activeEditor == nil {
+                if self.panel?.isKeyWindow == true, self.canvas?.keyboardFocusVisible != true, self.canvas?.search.activeEditor == nil {
                     self.canvas?.focusSearch(explicit:false)
                 }
                 self.flushDeferredPresentation()
@@ -2057,6 +2072,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             guard let self, event.window === self.panel, self.canvas?.composing != true else { return event }
             if self.launchDepartureActive || (self.gestureSession != nil && event.keyCode != 53) { return nil }
             if event.keyCode != 53 { self.finishRevealForInput() }
+            if self.intent.wantsVisible, let canvas = self.canvas, canvas.handleEmptySearchPageKey(event) {
+                return nil
+            }
             let find = event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f"
             // SwiftUI focus may finish on the next render. Preserve an ordinary
             // initiating text packet while settling; Return still cannot launch.
@@ -2067,16 +2085,16 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 let firstKey = self.pendingRevealFocus
                 self.pendingRevealFocus = false
                 if let canvas = self.canvas, canvas.search.activeEditor == nil {
-                    if self.intent.wantsVisible, canvas.keyboardFocusVisible, [123,124,125,126,115,119].contains(event.keyCode) {
+                    if self.intent.wantsVisible, canvas.keyboardFocusVisible, [123,124,125,126,115,119,116,121].contains(event.keyCode) {
                         return event
                     }
-                    if firstKey && event.keyCode == 125 {
+                    if self.intent.wantsVisible, !canvas.keyboardFocusVisible, !canvas.folderPresented, !canvas.heading.editing, event.keyCode == 125 {
                         canvas.search.moveDown?()
                         return nil
                     }
                     if event.modifierFlags.intersection([.command,.control]).isEmpty,
                        let text = event.characters, !text.isEmpty,
-                       text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                       text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
                         canvas.keyboardFocusVisible = false
                         canvas.search.focus(explicit:true,initialEvent:event)
                     } else if firstKey {
@@ -2165,7 +2183,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
-        cancelNavigation(); canvas?.endNativeListScroll(); canvas?.clearDrop(); invalidateBrowseSceneCache()
+        cancelNavigation(); canvas?.finishSearchHeaderResize(); canvas?.endNativeListScroll(); canvas?.clearDrop(); invalidateBrowseSceneCache()
         flushDiagnostics()
         if endedSession, intent.lifecycle == .running, !intent.wantsVisible { scheduleIdleReclamation() }
     }
@@ -2192,6 +2210,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             tree.folders[folder]?.apps.isEmpty == false && tree.visibleItems(in:folder,hiding:hiddenApplications).isEmpty { intent.back() }
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         if prepared == nil { contentProjectionRevision = browseSceneRevision }
+        let explicitFocus = intent.focus
         contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
@@ -2207,6 +2226,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let leavingFolder = canvas.folderPresented
         canvas.project(contentProjection.items,scope:contentProjection.scope,title:contentProjection.title,searching:!contentProjection.query.isEmpty,selection:contentProjection.selection,animateCategoryDensity:animateCategoryDensity)
         intent.page = min(intent.page,max(0,canvas.pages-1)); intent.target = min(intent.target,max(0,canvas.pages-1)); intent.offset = min(intent.offset,Double(max(0,canvas.pages-1)))
+        let preservedFocus = explicitFocus != nil && contentProjection.selection == explicitFocus
+        if prepared == nil, !preservedFocus, !canvas.verticalList,
+           let firstIndex = canvas.pageLayout.geometry.indices(on: intent.page).first,
+           contentProjection.items.indices.contains(firstIndex) {
+            let firstID = contentProjection.items[firstIndex].id
+            if contentProjection.selection != firstID {
+                contentProjection.selection = firstID
+                intent.focus = firstID
+                if intent.folder == nil && intent.query.isEmpty { intent.rootFocus = firstID }
+                canvas.selected = firstID
+                canvas.content.refreshTileState()
+            }
+        }
         syncNavigation()
         if prepared == nil {
             if canvas.verticalList { canvas.restoreListScroll(restoreY) }
@@ -2321,11 +2353,22 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard old.count != images.count || !zip(old,images).allSatisfy({ $0 === $1 }) else { return }
         contentProjection.items[index].artwork = images; updates[index] = images
     }
-    private func reflow() {
+    private func reflow(followingSelection: Bool = false) {
         guard let canvas else { return }
         cancelNavigation()
-        let page = canvas.selected.flatMap { id in contentProjection.items.firstIndex { $0.id == id }.map { canvas.pageLayout.geometry.page(for: $0) } } ?? intent.page
+        let follow = followingSelection || canvas.keyboardFocusVisible
+        let page = (follow ? canvas.selected.flatMap { id in contentProjection.items.firstIndex { $0.id == id }.map { canvas.pageLayout.geometry.page(for: $0) } } : nil) ?? intent.target
         intent.navigate(to: page,pages: canvas.pages,visual: Double(page)); intent.settle(epoch: intent.navigationEpoch); syncNavigation()
+        if !follow, !canvas.verticalList {
+            let selectedOnPage = canvas.selected
+                .flatMap { id in contentProjection.items.firstIndex { $0.id == id } }
+                .map { canvas.pageLayout.geometry.page(for: $0) == intent.page } ?? false
+            if !selectedOnPage,
+               let firstIndex = canvas.pageLayout.geometry.indices(on: intent.page).first,
+               contentProjection.items.indices.contains(firstIndex) {
+                canvas.select(contentProjection.items[firstIndex].id)
+            }
+        }
     }
     private func query(_ text: String) {
         if !text.isEmpty || canvas?.search.text.isEmpty == false { alertPopover.dismiss(animated: true) }
@@ -2993,7 +3036,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         canvas.animateFolderClose(badgeText:latestBadge) { [weak self] in
             guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch, self.intent.folder == folder else { return }
-            self.intent.back(); self.project(); self.reflow()
+            self.intent.back(); self.project(); self.reflow(followingSelection:true)
             if let canvas = self.canvas { canvas.window?.makeFirstResponder(canvas.content) }
             self.flushDeferredPresentation()
         }
@@ -3072,7 +3115,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             project()
             // The drop can create a page or interrupt a turn. Resolve the
             // selected item's final page before the lift returns to its tile.
-            if folderDrop { reflow() }
+            if folderDrop { reflow(followingSelection:true) }
         }
         if shouldRestore, intent.folder != nil, let canvas { canvas.window?.makeFirstResponder(canvas.content) }
     }

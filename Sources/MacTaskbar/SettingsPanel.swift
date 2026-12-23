@@ -66,11 +66,6 @@ struct ShelfCategoryManagerData {
         Binding(get: { self.settings.previewFullDelay / 1000 }, set: { self.settings.previewFullDelay = $0 * 1000 })
     }
 
-    func grid(_ key: WritableKeyPath<ShelfConfiguration, Int>) -> Binding<Double> {
-        Binding(get: { Double(self.settings.shelfConfiguration[keyPath: key]) },
-                set: { self.settings.shelfConfiguration[keyPath: key] = Int($0.rounded()) })
-    }
-
     func resetGrid() { settings.shelfConfiguration = .init() }
 
     var categoryGrouping: Binding<ShelfCategoryGrouping> {
@@ -1041,8 +1036,11 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                slider("Columns", model.grid(\ShelfConfiguration.columns), range: 6...12, unit: "", id: "shelf-setting-0")
-                slider("Rows", model.grid(\ShelfConfiguration.rows), range: 4...7, unit: "", id: "shelf-setting-1")
+                Picker("Density", selection: model.binding(\Settings.shelfConfiguration.density)) {
+                    ForEach(ShelfDensity.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("shelf-density")
             } header: {
                 sectionTitle("Grid")
             }

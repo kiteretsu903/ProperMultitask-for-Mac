@@ -84,16 +84,30 @@ import Foundation
                       width:CGFloat(p.footprint.columns)*gridWidth/CGFloat(columns),height:CGFloat(p.footprint.rows)*gridHeight/CGFloat(rows))
     }
     public func neighbor(of index: Int, key: UInt16) -> Int {
-        guard let frame = frame(at:index) else { return index }
+        guard [123, 124, 125, 126].contains(key), let frame = frame(at: index) else { return index }
         let horizontal = key == 123 || key == 124, forward = key == 124 || key == 125
-        let candidates = indices(on:page(for:index)).filter { $0 != index && (!verticalList || !listHeaders.contains($0)) }
-        return candidates.compactMap { other -> (Int,CGFloat)? in
-            guard let rect = self.frame(at:other) else { return nil }
-            let delta = horizontal ? rect.midX-frame.midX : rect.midY-frame.midY
+        let headers = verticalList ? Set(listHeaders) : []
+        let candidates = indices(on: page(for: index)).filter { $0 != index && !headers.contains($0) }
+        if let match = candidates.compactMap({ other -> (Int, CGFloat)? in
+            guard let rect = self.frame(at: other) else { return nil }
+            let delta = horizontal ? rect.midX - frame.midX : rect.midY - frame.midY
             guard forward ? delta > 1 : delta < -1 else { return nil }
-            let cross = horizontal ? abs(rect.midY-frame.midY) : abs(rect.midX-frame.midX)
-            return (other,abs(delta)+cross*3)
-        }.min { $0.1 < $1.1 }?.0 ?? max(0,min(count-1,index+(forward ? 1 : -1)))
+            let cross = horizontal ? abs(rect.midY - frame.midY) : abs(rect.midX - frame.midX)
+            return (other, abs(delta) + cross * 3)
+        }).min(by: { $0.1 < $1.1 })?.0 {
+            return match
+        }
+        guard horizontal else { return index }
+        let order = verticalList
+            ? (0..<count).filter { !headers.contains($0) }
+            : (0..<pageCount).flatMap { indices(on: $0) }
+        if let position = order.firstIndex(of: index) {
+            return order[max(0, min(order.count - 1, position + (forward ? 1 : -1)))]
+        }
+        if verticalList {
+            return (forward ? order.first { $0 > index } : order.last { $0 < index }) ?? index
+        }
+        return index
     }
     public func listIndices(in visible: CGRect) -> [Int] {
         guard count > 0, width > 0 else { return [] }

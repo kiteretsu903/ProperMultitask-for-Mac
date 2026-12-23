@@ -99,12 +99,11 @@ final class Settings {
         set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }
     }
     var shelfConfiguration: ShelfConfiguration {
-        get { ShelfConfiguration(columns: defaults.object(forKey: "shelfColumns") as? Int ?? 8,
-                                 rows: defaults.object(forKey: "shelfRows") as? Int ?? 5,
+        get { ShelfConfiguration(density: defaults.string(forKey: "shelfDensity").flatMap(ShelfDensity.init(rawValue:)) ?? .standard,
                                  width: defaults.object(forKey: "shelfWidth") as? Double ?? 1000,
                                  height: defaults.object(forKey: "shelfHeight") as? Double ?? 720) }
         set {
-            defaults.set(newValue.columns,forKey: "shelfColumns"); defaults.set(newValue.rows,forKey: "shelfRows")
+            defaults.set(newValue.density.rawValue,forKey: "shelfDensity")
             defaults.set(newValue.width,forKey: "shelfWidth"); defaults.set(newValue.height,forKey: "shelfHeight"); changed?()
         }
     }

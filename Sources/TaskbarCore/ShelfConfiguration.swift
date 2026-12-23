@@ -1,14 +1,47 @@
+import CoreGraphics
 import Foundation
 
+public enum ShelfDensity: String, Codable, CaseIterable, Sendable {
+    case compact, standard, spacious
+    public var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Standard"
+        case .spacious: return "Spacious"
+        }
+    }
+    public var targetPitch: Double {
+        switch self {
+        case .compact: return 96
+        case .standard: return 118
+        case .spacious: return 148
+        }
+    }
+}
+
 public struct ShelfConfiguration: Equatable, Sendable {
-    public var columns: Int
-    public var rows: Int
+    public var density: ShelfDensity
     public var width: Double
     public var height: Double
-    public init(columns: Int = 8, rows: Int = 5, width: Double = 1000, height: Double = 720) {
-        self.columns = min(12,max(6,columns)); self.rows = min(7,max(4,rows))
-        self.width = width.isFinite ? min(1440,max(760,width)) : 1000
-        self.height = height.isFinite ? min(1000,max(570,height)) : 720
+    public init(density: ShelfDensity = .standard, width: Double = 1000, height: Double = 720) {
+        self.density = density
+        self.width = width.isFinite ? min(1440, max(760, width)) : 1000
+        self.height = height.isFinite ? min(1000, max(570, height)) : 720
+    }
+    public var defaultGridDimensions: (columns: Int, rows: Int) {
+        gridDimensions(for: CGSize(width: width, height: height))
+    }
+    public func gridDimensions(for panelSize: CGSize) -> (columns: Int, rows: Int) {
+        let panelWidth = panelSize.width.isFinite ? panelSize.width : CGFloat(width.isFinite ? width : 1000)
+        let panelHeight = panelSize.height.isFinite ? panelSize.height : CGFloat(height.isFinite ? height : 720)
+        let gw = max(88, panelWidth - 48)
+        let gh = max(96, panelHeight - 132)
+        let pitch = CGFloat(density.targetPitch)
+        let rawCols = Int(max(4, min(14, (gw / pitch).rounded())))
+        let rawRows = Int(max(2, min(10, (gh / pitch).rounded())))
+        let cols = max(4, min(rawCols, Int(min(14, floor(gw / 76)))))
+        let rows = max(2, min(rawRows, Int(min(10, floor(gh / 84)))))
+        return (cols, rows)
     }
 }
 

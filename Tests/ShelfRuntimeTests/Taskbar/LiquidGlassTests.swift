@@ -341,8 +341,6 @@ import TaskbarCore
         _ = NSApplication.shared
         guard !ShelfInteractionMotion.reduced else { return }
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1440,height:1000))
-        canvas.configuration.columns = 8
-        canvas.configuration.rows = 5
         canvas.configureBrowse(mode:.categories,size:.eighteen,alphabet:false)
         var apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
         apps[5].notificationBadge = "2"
@@ -474,8 +472,6 @@ import TaskbarCore
         _ = NSApplication.shared
         guard !ShelfInteractionMotion.reduced else { return }
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1440,height:720))
-        canvas.configuration.columns = 8
-        canvas.configuration.rows = 5
         let apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
         var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.four)
         folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
@@ -530,7 +526,7 @@ import TaskbarCore
     func testOverflowFolderUsesAvailableColumns() throws {
         _ = NSApplication.shared
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1000,height:720))
-        canvas.configuration.columns = 12
+        canvas.configuration.density = .compact
         let apps = (0..<120).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true) }
         let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.four)
         canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
@@ -682,10 +678,10 @@ import TaskbarCore
         try await Task.sleep(nanoseconds:550_000_000)
         XCTAssertTrue(panel.isVisible); XCTAssertFalse(portal.presentationAnimating)
         portal.dismiss(.escape)
-        try await Task.sleep(nanoseconds:550_000_000)
+        for _ in 0..<100 where portal.presentationAnimating { try await Task.sleep(for:.milliseconds(15)) }
         portal.configure(.init(),alignment:.center,animation:.genie,style:.init(renderingMode:.liquidGlass))
         portal.toggle(at:anchor,on:screen,style:.init(renderingMode:.liquidGlass))
-        try await Task.sleep(nanoseconds:550_000_000)
+        for _ in 0..<100 where portal.presentationAnimating { try await Task.sleep(for:.milliseconds(15)) }
         XCTAssertTrue(portal.canvas === canvas); XCTAssertTrue(canvas.material.usesLiquidGlass)
         portal.configure(.init(),alignment:.center,animation:.softFocus,style:.init())
         XCTAssertTrue(canvas.settingsButton.subviews.first?.isHidden == true,"Header action shadow host must stay hidden in Normal mode")

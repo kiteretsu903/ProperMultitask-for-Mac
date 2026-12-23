@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import TaskbarCore
 @testable import MacTaskbar
 
 final class ShelfSearchSettingsTests: XCTestCase {
@@ -10,20 +11,26 @@ final class ShelfSearchSettingsTests: XCTestCase {
         let settings = controller.settings
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         let model = SettingsPanelModel(settings:settings,controller:controller)
-        settings.shelfConfiguration = .init(columns:8,rows:6,width:980,height:700)
-        model.grid(\.columns).wrappedValue = 9.6
+        settings.shelfConfiguration = .init(density:.compact,width:980,height:700)
+        model.binding(\.shelfConfiguration.density).wrappedValue = .spacious
         model.binding(\.shelfConfiguration.width).wrappedValue = 1120
         model.scaled(\.backgroundOpacity,by:100).wrappedValue = 45
         model.scaled(\.fullscreenRevealDelay,by:1000).wrappedValue = 300
 
-        XCTAssertEqual(model.grid(\.columns).wrappedValue,10)
+        XCTAssertEqual(model.binding(\.shelfConfiguration.density).wrappedValue,.spacious)
         XCTAssertEqual(model.binding(\.shelfConfiguration.width).wrappedValue,1120)
         XCTAssertEqual(model.scaled(\.backgroundOpacity,by:100).wrappedValue,45)
         XCTAssertEqual(model.scaled(\.fullscreenRevealDelay,by:1000).wrappedValue,300)
         let saved = Settings(suite:suite)
-        XCTAssertEqual(saved.shelfConfiguration,.init(columns:10,rows:6,width:1120,height:700))
+        XCTAssertEqual(saved.shelfConfiguration,.init(density:.spacious,width:1120,height:700))
         XCTAssertEqual(saved.backgroundOpacity,0.45)
         XCTAssertEqual(saved.fullscreenRevealDelay,0.3)
+
+        settings.defaults.set("invalid-density",forKey:"shelfDensity")
+        XCTAssertEqual(Settings(suite:suite).shelfConfiguration.density,.standard)
+
+        model.resetGrid()
+        XCTAssertEqual(Settings(suite:suite).shelfConfiguration,.init())
     }
 
     @MainActor func testSwiftUISearchKeepsCompositionOutOfQueryAndCommitsText() async throws {

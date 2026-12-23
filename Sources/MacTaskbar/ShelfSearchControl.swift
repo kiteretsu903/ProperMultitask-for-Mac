@@ -9,11 +9,13 @@ import SwiftUI
     var revealCaret: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
     var composing: (() -> Bool)?
+    var editorHasText: (() -> Bool)?
     var changed: (() -> Void)?
     var clear: (() -> Void)?
     var submit: (() -> Void)?
     var escape: (() -> Void)?
     var moveDown: (() -> Void)?
+    var stepPage: ((Int) -> Void)?
 }
 
 @MainActor private struct ShelfSearchContent: View {
@@ -43,6 +45,22 @@ import SwiftUI
                 .onKeyPress(.downArrow) {
                     guard state.composing?() != true else { return .ignored }
                     state.moveDown?(); return .handled
+                }
+                .onKeyPress(keys:[.leftArrow,.rightArrow,.pageUp,.pageDown],phases:[.down,.repeat]) { press in
+                    guard state.text.isEmpty, state.composing?() != true, state.editorHasText?() != true else { return .ignored }
+                    let modifiers = press.modifiers.intersection([.command,.control,.option,.shift])
+                    switch press.key {
+                    case .leftArrow where modifiers.isEmpty || modifiers == .command:
+                        state.stepPage?(-1); return .handled
+                    case .rightArrow where modifiers.isEmpty || modifiers == .command:
+                        state.stepPage?(1); return .handled
+                    case .pageUp where modifiers.isEmpty:
+                        state.stepPage?(-1); return .handled
+                    case .pageDown where modifiers.isEmpty:
+                        state.stepPage?(1); return .handled
+                    default:
+                        return .ignored
+                    }
                 }
             if !state.text.isEmpty {
                 Button {
@@ -119,6 +137,8 @@ import SwiftUI
     var submit: (() -> Void)?
     var escape: (() -> Void)?
     var moveDown: (() -> Void)?
+    var stepPage: ((Int) -> Void)?
+    var didFocus: (() -> Void)?
     var text: String {
         get { state.text }
         set {
@@ -171,10 +191,15 @@ import SwiftUI
         searchHoverLayer.cornerCurve = .continuous; searchHoverLayer.opacity = 0; searchHoverLayer.zPosition = 5
         clearHoverLayer.cornerCurve = .continuous; clearHoverLayer.opacity = 0; clearHoverLayer.zPosition = 6
         state.composing = { [weak self] in self?.activeEditor?.hasMarkedText() == true }
+        state.editorHasText = { [weak self] in self?.activeEditor?.string.isEmpty == false }
         state.focusChanged = { [weak self] focused in
             guard let self else { return }
             if focused {
-                DispatchQueue.main.async { [weak self] in self?.deliverPendingInput() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if self.activeEditor != nil { self.didFocus?() }
+                    self.deliverPendingInput()
+                }
             }
         }
         state.revealCaret = { [weak self] in self?.revealCaret() }
@@ -189,6 +214,7 @@ import SwiftUI
         state.submit = { [weak self] in guard let self, self.activeEditor?.hasMarkedText() != true else { return }; self.submit?() }
         state.escape = { [weak self] in self?.escape?() }
         state.moveDown = { [weak self] in self?.moveDown?() }
+        state.stepPage = { [weak self] in self?.stepPage?($0) }
         textObservation = NotificationCenter.default.addObserver(forName:NSText.didChangeNotification,object:nil,queue:.main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let editor = note.object as? NSTextView, self.activeEditor === editor else { return }

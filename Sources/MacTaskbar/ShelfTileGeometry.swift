@@ -26,10 +26,13 @@ import TaskbarCore
             frame.size.width += card.width*(span-1)
             return frame
         }
-        var body = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false))
-        body.size.width += cell.width*CGFloat(size.footprint.columns-1)
-        body.size.height += cell.height*CGFloat(size.footprint.rows-1)
-        return body
+        let appBody = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false))
+        if size == .small { return appBody }
+        let bandHeight = appBody.height+cell.height
+        let side = min(appBody.width+cell.width,bandHeight)
+        let x = (cell.width*2-side)/2
+        let y = appBody.minY+(bandHeight-side)/2
+        return CGRect(x:x,y:y,width:side+cell.width*2*(span-1),height:side)
     }
     var artworkFrame: NSRect {
         guard let content, content.folder else { return appArtworkFrame }

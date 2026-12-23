@@ -288,32 +288,82 @@ extension ShelfGrid {
 
 extension ShelfArrangement {
     /// Temporary viewport/density geometry never overwrites saved intent.
-    public func projectedGrid(columns:Int,rows:Int) -> Self {
-        var footprints = root.map { canonicalFootprint(for:$0) }
+    public func projectedGrid(columns: Int, rows: Int) -> Self {
+        let columns = max(1, columns), rows = max(1, rows)
+        func fitted(_ footprint: ShelfGrid.Footprint) -> ShelfGrid.Footprint {
+            if footprint.fits(columns: columns, rows: rows) { return footprint }
+            let square = ShelfFolderSize.nine.footprint
+            return square.fits(columns: columns, rows: rows) ? square : .unit
+        }
+        let canonicalFootprints = root.map { canonicalFootprint(for: $0) }
+        var footprints = canonicalFootprints.map(fitted)
         let anchors: [ShelfGrid.Position?]
         if positions != nil, placementContext.columns != columns || placementContext.rows != rows {
-            // Translate the canonical reading-order slot before resolving any
-            // rectangular collisions. New later entries cannot reserve a cell
-            // ahead of older items whose canonical row is outside this viewport.
             let context = placementContext
-            let source = ShelfGrid(footprints:footprints,columns:context.columns,rows:context.rows,anchors:root.map { positions?[$0] })
-            let capacity = columns*rows
-            anchors = source.placements.map { p in
-                let slot = p.page*context.columns*context.rows+p.row*context.columns+p.column
-                return .init(page:slot/capacity,column:slot%capacity%columns,row:slot%capacity/columns)
+            let source = ShelfGrid(
+                footprints: canonicalFootprints,
+                columns: context.columns,
+                rows: context.rows,
+                anchors: root.map { positions?[$0] }
+            )
+            let pages = Set(source.placements.map(\.page)).sorted()
+            var segments: [[Int]] = []
+            var previousPage: Int?
+            var previousMaxRow = 0
+            for page in pages {
+                let pageIndices = source.indices(on: page)
+                guard let firstIndex = pageIndices.first else { continue }
+                let maxRow = pageIndices.reduce(0) { current, index in
+                    let placement = source.placements[index]
+                    return max(current, placement.row + placement.footprint.rows - 1)
+                }
+                if let prevPage = previousPage {
+                    let remainingRows = context.rows - 1 - previousMaxRow
+                    let nextFirstRows = canonicalFootprints[firstIndex].rows
+                    if page == prevPage + 1 && nextFirstRows > remainingRows {
+                        segments[segments.count - 1].append(contentsOf: pageIndices)
+                    } else {
+                        segments.append(pageIndices)
+                    }
+                } else {
+                    segments.append(pageIndices)
+                }
+                previousPage = page
+                previousMaxRow = maxRow
             }
-        } else { anchors = root.map { positions?[$0] } }
-        var grid = ShelfGrid(footprints:footprints,columns:columns,rows:rows,anchors:anchors)
+            var projected = Array<ShelfGrid.Position?>(repeating: nil, count: root.count)
+            var pageOffset = 0
+            for segment in segments {
+                let segmentGrid = ShelfGrid(
+                    footprints: segment.map { footprints[$0] },
+                    columns: columns,
+                    rows: rows
+                )
+                for (index, placement) in zip(segment, segmentGrid.placements) {
+                    projected[index] = ShelfGrid.Position(
+                        page: pageOffset + placement.page,
+                        column: placement.column,
+                        row: placement.row
+                    )
+                }
+                pageOffset += segmentGrid.pageCount
+            }
+            anchors = projected
+        } else {
+            anchors = root.map { positions?[$0] }
+        }
+        var grid = ShelfGrid(footprints: footprints, columns: columns, rows: rows, anchors: anchors)
         for index in root.indices {
             let current = folders[root[index]]?.size.footprint ?? .unit
-            if current != footprints[index] {
-                let plan = grid.resizing(index,to:current)!
+            if current != canonicalFootprints[index], current != footprints[index],
+               current.fits(columns: columns, rows: rows),
+               let plan = grid.resizing(index, to: current) {
                 footprints[index] = current
-                grid = ShelfGrid(footprints:footprints,columns:columns,rows:rows,anchors:plan.map(Optional.some))
+                grid = ShelfGrid(footprints: footprints, columns: columns, rows: rows, anchors: plan.map(Optional.some))
             }
         }
         var result = self
-        result.recordPlacement(Dictionary(uniqueKeysWithValues:zip(root,grid.placements.map(\.position))),columns:columns,rows:rows)
+        result.recordPlacement(Dictionary(uniqueKeysWithValues: zip(root, grid.placements.map(\.position))), columns: columns, rows: rows)
         return result
     }
     /// Catalogue cleanup operates on the saved grid and its saved footprints.

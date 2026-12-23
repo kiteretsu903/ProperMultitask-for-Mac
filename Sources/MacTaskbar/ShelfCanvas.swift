@@ -67,10 +67,12 @@ final class ShelfPanel: NSPanel {
             if tile.window === self { tile.mouseUp(with: event) }
             return
         }
+        let suppressCaretReveal = event.type == .keyDown && productCanvas?.suppressesSearchCaretReveal(for: event) == true
         super.sendEvent(event)
-        if event.type == .leftMouseDown || event.type == .keyDown {
+        if !suppressCaretReveal && (event.type == .leftMouseDown || event.type == .keyDown) {
             if let canvas = productCanvas, canvas.search.activeEditor != nil {
                 if event.type == .keyDown || canvas.search.bounds.contains(canvas.search.convert(event.locationInWindow,from:nil)) {
+                    if event.type == .leftMouseDown { canvas.keyboardFocusVisible = false }
                     canvas.search.revealCaret()
                 }
             }
@@ -1327,25 +1329,30 @@ final class ShelfTile: NSView {
         // Keep the header fixed, but let rows reach the panel's inner edge.
         NSRect(x:0,y:72,width:max(136,size.width),height:max(96,size.height-80))
     }
-    private static func rootDensityHeight(for size: NSSize) -> CGFloat { max(96,size.height-172) }
+    static let folderCellPitch: CGFloat = 118
     static func categoryGridMetrics(for size: NSSize) -> ShelfCategoryGridMetrics {
-        let height = rootDensityHeight(for: size)
+        let height = max(96,size.height-172)
         let rows = max(1,min(4,Int(height/170)))
         let side = min(180,max(144,height/CGFloat(rows)-32))
         let squareColumns = max(1,Int(max(1,size.width-48)/(side+24)))
         return ShelfCategoryGridMetrics(squareColumns:squareColumns,squareRows:rows)
     }
     static func rootGridDimensions(for size: NSSize, configuration: ShelfConfiguration) -> (columns:Int,rows:Int) {
-        (max(4,min(configuration.columns,Int(max(88,size.width-48)/72))),
-         max(2,min(configuration.rows,Int(rootDensityHeight(for: size)/84))))
+        configuration.gridDimensions(for: size)
     }
-    static func folderLimits(for size: NSSize, configuration: ShelfConfiguration) -> (columns:Int,rows:Int,wideColumns:Int) {
-        let grid = rootGridDimensions(for: size, configuration: configuration)
-        let cellHeight = rootContentFrame(for: size).height/CGFloat(grid.rows)
+    static func folderLimits(for size: NSSize) -> (columns:Int,rows:Int,wideColumns:Int) {
         let width = size.width-80-32
         let height = size.height-ShelfFolderHeading.reservedHeight-96
         let available = max(1,Int(width/72))
-        return (min(8,grid.columns,available),min(4,max(1,Int(height/cellHeight))),min(9,available))
+        return (min(8,available),min(4,max(1,Int(height/folderCellPitch))),min(9,available))
+    }
+    private static func fitFootprints(on geometry: ShelfContentLayout) {
+        guard !geometry.verticalList else { return }
+        let columns = geometry.columns, rows = geometry.rows
+        guard geometry.footprints.contains(where: { !$0.fits(columns:columns,rows:rows) }) else { return }
+        let fallback = ShelfFolderSize.nine.footprint.fits(columns:columns,rows:rows) ? ShelfFolderSize.nine.footprint : .unit
+        geometry.footprints = geometry.footprints.map { $0.fits(columns:columns,rows:rows) ? $0 : fallback }
+        geometry.anchors = []
     }
     static func makeContentGeometry(for size: NSSize, mode: ShelfBrowseMode, gridDimensions: (columns:Int,rows:Int), projection: ShelfContentProjection) -> ShelfContentLayout {
         let geometry = ShelfContentLayout()
@@ -1358,17 +1365,10 @@ final class ShelfTile: NSView {
         geometry.height = scrollFrame.height
         geometry.columns = max(1,gridDimensions.columns)
         geometry.rows = max(1,gridDimensions.rows)
-        var footprints = projection.items.map { $0.size.footprint }
-        var anchors: [ShelfGrid.Position?] = projection.items.map { projection.positions[$0.id] }
-        if !geometry.verticalList, footprints.contains(where: { !$0.fits(columns:geometry.columns,rows:geometry.rows) }) {
-            footprints = footprints.map {
-                $0.fits(columns:geometry.columns,rows:geometry.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:geometry.columns,rows:geometry.rows) ? ShelfFolderSize.nine.footprint : .unit)
-            }
-            anchors = []
-        }
-        geometry.anchors = anchors
-        geometry.footprints = footprints
+        geometry.anchors = projection.items.map { projection.positions[$0.id] }
+        geometry.footprints = projection.items.map { $0.size.footprint }
         geometry.count = projection.items.count
+        fitFootprints(on: geometry)
         return geometry
     }
     private var rootContentFrame: NSRect { Self.rootContentFrame(for: bounds.size) }
@@ -1378,8 +1378,6 @@ final class ShelfTile: NSView {
         folderPresented ? scroll.frame : (verticalList ? listContentFrame : rootContentFrame)
     }
     private var listContentFrame: NSRect { Self.listContentFrame(for: bounds.size) }
-    // Reclaim header space as row spacing without changing saved grid density.
-    private var rootDensityHeight: CGFloat { Self.rootDensityHeight(for: bounds.size) }
     var categoryGridMetrics: ShelfCategoryGridMetrics { Self.categoryGridMetrics(for: bounds.size) }
     var categoryGridDimensions: (columns:Int,rows:Int) {
         let metrics = categoryGridMetrics
@@ -1393,8 +1391,8 @@ final class ShelfTile: NSView {
                           height:rootContentFrame.height/CGFloat(grid.rows)*2)
         return 24+ShelfTile.gridArtworkFrame(size,category:true).minX
     }
-    private var folderCellHeight: CGFloat { rootContentFrame.height/CGFloat(rootGridRows) }
-    var folderLimits: (columns:Int,rows:Int,wideColumns:Int) { Self.folderLimits(for: bounds.size, configuration: configuration) }
+    private var folderCellHeight: CGFloat { Self.folderCellPitch }
+    var folderLimits: (columns:Int,rows:Int,wideColumns:Int) { Self.folderLimits(for: bounds.size) }
     var rootGridColumns: Int { Self.rootGridDimensions(for: bounds.size, configuration: configuration).columns }
     var rootGridRows: Int { Self.rootGridDimensions(for: bounds.size, configuration: configuration).rows }
     var capacity: Int { pageLayout.geometry.capacity }
@@ -1411,6 +1409,7 @@ final class ShelfTile: NSView {
         }
         material.backdropSamplingOutset = ShelfReveal.shadowInset
         search.changed = { [weak self] in self?.queryChanged?($0) }
+        search.didFocus = { [weak self] in self?.keyboardFocusVisible = false }
         search.submit = { [weak self] in
             guard let self, !self.bodyInputBlocked else { return }
             self.activateFocused?()
@@ -1419,7 +1418,19 @@ final class ShelfTile: NSView {
         search.moveDown = { [weak self] in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = true; self.window?.makeFirstResponder(self.content)
-            if self.selected == nil, let first = self.items.first { self.select(first.id) }
+            if self.selected == nil {
+                let index = self.pageLayout.geometry.indices(on: self.targetPage).first ?? 0
+                if self.items.indices.contains(index) { self.select(self.items[index].id) }
+            }
+        }
+        search.stepPage = { [weak self] step in
+            guard let self, !self.folderPresented, !self.heading.editing, !self.keyboardFocusVisible,
+                  !self.composing, !self.alphabetPresented, !self.searching,
+                  self.search.text.isEmpty, self.search.activeEditor?.string.isEmpty != false else { return }
+            self.cancelCategoryDensityMotion()
+            if self.closingFolder { self.finishFolderTailForInput() }
+            if self.folderBlocksInput { return }
+            self.stepPage?(step)
         }
         settingsButton.action = { [weak self] in self?.showSettings() }
         actionCenterButton.action = { [weak self] in self?.onActionCenter?() }
@@ -1562,7 +1573,6 @@ final class ShelfTile: NSView {
         let listFrame = listContentFrame
         let indexHeight = min(listFrame.height,CGFloat(letterIndex.letters.count)*19)
         letterIndex.frame = NSRect(x:(bounds.width+listWidth)/2+10,y:listFrame.minY+(listFrame.height-indexHeight)/2,width:26,height:indexHeight)
-        let homeCellWidth = max(1,rootContentFrame.width-48)/CGFloat(rootGridColumns)
         let limits = folderLimits
         let incomingDragSlot = folderPresented && draggingProjection &&
             dragLiftID.map({ id in !items.contains(where: { $0.id == id }) }) == true ? 1 : 0
@@ -1572,7 +1582,7 @@ final class ShelfTile: NSView {
         layoutRetainedRoot()
         let folderColumns = folderMorph?.sourceTile.content?.folderColumns(count:folderItemCount,limits:limits)
             ?? min(limits.columns,max(3,folderItemCount))
-        let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*homeCellWidth)+32
+        let folderWidth = min(maxGridWidth,CGFloat(folderColumns)*Self.folderCellPitch)+32
         let naturalRows = max(1,(folderItemCount+folderColumns-1)/folderColumns)
         let headingSpace = ShelfFolderHeading.reservedHeight
         let folderRows = min(naturalRows,limits.rows)
@@ -1604,14 +1614,8 @@ final class ShelfTile: NSView {
                 }
             }
             updateRootPackingDimensions()
-            let cols = pageLayout.geometry.columns, rws = pageLayout.geometry.rows
-            if pageLayout.geometry.footprints.contains(where:{ !$0.fits(columns:cols,rows:rws) }) {
-                pageLayout.geometry.footprints = pageLayout.geometry.footprints.map {
-                    $0.fits(columns:cols,rows:rws) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:cols,rows:rws) ? ShelfFolderSize.nine.footprint : .unit)
-                }
-                pageLayout.geometry.anchors = []
-            }
         }
+        Self.fitFootprints(on: pageLayout.geometry)
         pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
         if folderPresented { layoutHeading() }
         empty.frame = NSRect(x: 24,y: activeContentFrame.minY+24,width: bounds.width-48,height: 40)
@@ -1652,6 +1656,12 @@ final class ShelfTile: NSView {
             }
         }
     }
+    func finishSearchHeaderResize() {
+        guard searchResizePulse != nil else { return }
+        searchResizePulse?.invalidate(); searchResizePulse = nil
+        if let frame = searchResizeTarget, let button = settingsResizeTarget { applySearchHeader(frame,settingsFrame:button) }
+        updateRootHeaderVisibility(forFolderClose:closingFolder)
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
@@ -1660,8 +1670,7 @@ final class ShelfTile: NSView {
             if contentMotionActive { finishClosingFolder(); cancelContentMotion() }
             cancelCategoryDensityMotion()
             cancelBrowseTransition()
-            searchResizePulse?.invalidate(); searchResizePulse = nil
-            if let frame = searchResizeTarget, let button = settingsResizeTarget { applySearchHeader(frame,settingsFrame:button) }
+            finishSearchHeaderResize()
         }
     }
     private var shelfStyle = TaskbarStyle()
@@ -1861,7 +1870,9 @@ final class ShelfTile: NSView {
             pageLayout.geometry.verticalList = verticalList
             pageLayout.geometry.listHeaders = items.indices.filter { items[$0].presentation == .letterHeader }
             if !folderPresented { updateRootPackingDimensions() }
-            pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count; pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
+            pageLayout.geometry.anchors = anchors; pageLayout.geometry.footprints = items.map { $0.size.footprint }; pageLayout.geometry.count = items.count
+            Self.fitFootprints(on: pageLayout.geometry)
+            pageLayout.invalidate(); content.frame.size = pageLayout.geometry.contentSize
         }
         if !retained {
             if sceneChanged && !draggingProjection { replaceProjectionView() }
@@ -1966,6 +1977,7 @@ final class ShelfTile: NSView {
         layout.geometry.columns = pageLayout.geometry.columns; layout.geometry.rows = pageLayout.geometry.rows; layout.geometry.verticalList = verticalList
         layout.geometry.listHeaders = pageLayout.geometry.listHeaders
         layout.geometry.count = items.count; layout.geometry.footprints = items.map { $0.size.footprint }; layout.geometry.anchors = pageLayout.geometry.anchors
+        Self.fitFootprints(on: layout.geometry)
         let replacement = ShelfContentSurface(layout:layout)
         replacement.canvas = self
         replacement.frame = NSRect(origin:.zero,size:layout.geometry.contentSize)
@@ -2179,6 +2191,7 @@ final class ShelfTile: NSView {
         layout.geometry.anchors = projection.items.map { projection.positions[$0.id] }
         layout.geometry.footprints = projection.items.map { $0.size.footprint }
         layout.geometry.count = projection.items.count
+        Self.fitFootprints(on: layout.geometry)
         layout.invalidate()
         surface.frame = NSRect(origin:.zero,size:layout.geometry.contentSize)
         let pageCount = layout.geometry.pageCount
@@ -2685,40 +2698,81 @@ final class ShelfTile: NSView {
         return wheelInput?(event) ?? !verticalList
     }
     func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
+    func emptySearchPageStep(for event: NSEvent) -> Int? {
+        guard !folderPresented, !heading.editing, !keyboardFocusVisible, !composing, !alphabetPresented,
+              !searching, search.text.isEmpty, search.activeEditor?.string.isEmpty != false else { return nil }
+        if let editor = window?.firstResponder as? NSTextView, editor !== search.activeEditor { return nil }
+        let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
+        switch event.keyCode {
+        case 123 where modifiers.isEmpty || modifiers == .command: return -1
+        case 124 where modifiers.isEmpty || modifiers == .command: return 1
+        case 116 where modifiers.isEmpty: return -1
+        case 121 where modifiers.isEmpty: return 1
+        default: return nil
+        }
+    }
+    func suppressesSearchCaretReveal(for event: NSEvent) -> Bool {
+        event.keyCode == 53 || event.keyCode == 125 || emptySearchPageStep(for: event) != nil
+    }
+    func handleEmptySearchPageKey(_ event: NSEvent) -> Bool {
+        guard let step = emptySearchPageStep(for: event) else { return false }
+        cancelCategoryDensityMotion()
+        if closingFolder { finishFolderTailForInput() }
+        if folderBlocksInput { return true }
+        if verticalList && (event.keyCode == 116 || event.keyCode == 121) {
+            if browseTransition.active {
+                guard !browseTransition.previewing else { return true }
+                cancelBrowseTransition()
+            }
+            restoreListScroll(listScrollY + CGFloat(step)*scroll.bounds.height)
+            return true
+        }
+        stepPage?(step)
+        return true
+    }
     func key(_ event: NSEvent) -> Bool {
         cancelCategoryDensityMotion()
         if closingFolder { finishFolderTailForInput() }
         if folderBlocksInput && event.keyCode != 53 { return true }
-        let pagingKey = (!verticalList && (event.keyCode == 121 || event.keyCode == 116)) ||
-            (event.modifierFlags.contains(.command) && [123,124].contains(event.keyCode))
+        let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
+        let pagingKey = (!verticalList && modifiers.isEmpty && (event.keyCode == 121 || event.keyCode == 116)) ||
+            (modifiers == .command && [123,124].contains(event.keyCode))
         if browseTransition.active && event.keyCode != 53 {
             if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
             if !browseTransition.previewing && (pagingKey || browseTransition.nearRest) { cancelBrowseTransition() }
             else if event.keyCode == 48 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "f") { cancelBrowseTransition() }
             else { return true }
         }
-        keyboardFocusVisible = true
         if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "f" { focusSearch(); return true }
         if event.keyCode == 53 { escape?(); return true }
-        if event.keyCode == 48 {
-            if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
-        }
         if event.modifierFlags.contains(.command), event.keyCode == 49 { return false }
-        if event.keyCode == 36 || event.keyCode == 49 { activateFocused?(); return true }
-        if verticalList && (event.keyCode == 121 || event.keyCode == 116) { restoreListScroll(listScrollY + (event.keyCode == 121 ? 1 : -1)*scroll.bounds.height); return true }
+        if verticalList && modifiers.isEmpty && (event.keyCode == 121 || event.keyCode == 116) {
+            restoreListScroll(listScrollY + (event.keyCode == 121 ? 1 : -1)*scroll.bounds.height); return true
+        }
         if pagingKey {
             let step = (event.keyCode == 121 || event.keyCode == 124) ? 1 : -1
             stepPage?(step)
             return true
         }
-        if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) { contextMenuPresenter.popUp(menu,at: NSPoint(x: 24,y: 90),for: self); return true }
+        if event.keyCode == 48 {
+            keyboardFocusVisible = true
+            if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }; return true
+        }
+        if event.keyCode == 36 || event.keyCode == 49 {
+            keyboardFocusVisible = true; activateFocused?(); return true
+        }
+        if event.keyCode == 110 || (event.keyCode == 109 && event.modifierFlags.contains(.shift)), let selected, let menu = contextMenuForItem?(selected) {
+            keyboardFocusVisible = true; contextMenuPresenter.popUp(menu,at: NSPoint(x: 24,y: 90),for: self); return true
+        }
         guard [123,124,125,126,115,119].contains(event.keyCode), !items.isEmpty else {
             if !event.modifierFlags.intersection([.command,.control]).isEmpty { return false }
-            if !folderPresented, let characters = event.characters, !characters.isEmpty, characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+            if !folderPresented, let characters = event.characters, !characters.isEmpty,
+               characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }) {
                 keyboardFocusVisible = false; search.focus(explicit:true,initialEvent:event); return true
             }
             return false
         }
+        keyboardFocusVisible = true
         let current = items.firstIndex { $0.id == selected } ?? min(items.count-1,(pageLayout.geometry.indices(on: targetPage).first ?? 0))
         let index = event.keyCode == 115 ? 0 : event.keyCode == 119 ? items.count-1 : verticalList ? max(0,min(items.count-1,current+([124,125].contains(event.keyCode) ? 1 : -1))) : pageLayout.geometry.neighbor(of: current,key: event.keyCode)
         select(items[index].id); if verticalList { scrollToListItem(items[index].id) } else { navigate?(pageLayout.geometry.page(for: index)) }; return true
@@ -2855,12 +2909,7 @@ final class ShelfTile: NSView {
             saved.layout.geometry.width = targetFrame.width
             saved.layout.geometry.height = targetFrame.height
             saved.layout.geometry.columns = grid.columns; saved.layout.geometry.rows = grid.rows
-            if saved.layout.geometry.footprints.contains(where:{ !$0.fits(columns:grid.columns,rows:grid.rows) }) {
-                saved.layout.geometry.footprints = saved.layout.geometry.footprints.map {
-                    $0.fits(columns:grid.columns,rows:grid.rows) ? $0 : (ShelfFolderSize.nine.footprint.fits(columns:grid.columns,rows:grid.rows) ? ShelfFolderSize.nine.footprint : .unit)
-                }
-                saved.layout.geometry.anchors = []
-            }
+            Self.fitFootprints(on: saved.layout.geometry)
             saved.layout.invalidate(); saved.content.frame.size = saved.layout.geometry.contentSize
             saved.scroll.contentView.scroll(to:NSPoint(x:rootPage*saved.layout.geometry.width,y:0))
             saved.scroll.reflectScrolledClipView(saved.scroll.contentView)
