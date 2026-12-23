@@ -55,14 +55,14 @@ final class ShelfGestureMotionTests: XCTestCase {
             var panel=try XCTUnwrap(portal.panel)
             let host=try XCTUnwrap(panel.contentView as? ShelfRevealHost)
             let frame=panel.frame
-            XCTAssertTrue(portal.presentationAnimating); XCTAssertTrue(host.isTrackingGesture)
+            XCTAssertTrue(portal.presentationAnimating); XCTAssertTrue(portal.presentationDefersInventory); XCTAssertTrue(host.isTrackingGesture)
             XCTAssertLessThan(panel.alphaValue,0.35,"The first tracking sample cannot jump to its requested pose")
             XCTAssertNil(host.hitTest(NSPoint(x:200,y:200)))
             pose(1,.inward,0.75); pose(1,.inward,0.25)
             XCTAssertEqual(panel.frame,frame)
             pose(1,.inward,0.25,.ended); try await Task.sleep(for:.milliseconds(320))
             XCTAssertFalse(panel.isVisible); XCTAssertFalse(portal.intent.wantsVisible)
-            XCTAssertFalse(host.isTrackingGesture); XCTAssertFalse(portal.presentationAnimating)
+            XCTAssertFalse(host.isTrackingGesture); XCTAssertFalse(portal.presentationAnimating); XCTAssertFalse(portal.presentationDefersInventory)
             pose(2,.inward,0.48); panel=try XCTUnwrap(portal.panel)
             pose(2,.inward,0.48,.ended,velocity:2.4)
             let deadline = CACurrentMediaTime()+1.5
@@ -79,7 +79,7 @@ final class ShelfGestureMotionTests: XCTestCase {
             pose(4,.outward,0.48); pose(4,.outward,0.48,.ended,velocity:2.4)
             try await Task.sleep(for:.milliseconds(420)); XCTAssertFalse(panel.isVisible)
             pose(5,.inward,0.55); portal.dismiss(.spaceChanged)
-            XCTAssertFalse(portal.intent.wantsVisible); XCTAssertFalse(portal.presentationAnimating); XCTAssertFalse(host.isTrackingGesture)
+            XCTAssertFalse(portal.intent.wantsVisible); XCTAssertFalse(portal.presentationAnimating); XCTAssertFalse(portal.presentationDefersInventory); XCTAssertFalse(host.isTrackingGesture)
             try await portal.stop()
         }
     }

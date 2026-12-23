@@ -55,6 +55,35 @@ enum WindowEligibility {
         guard FullscreenCompatibility.customApps.contains(bundleID ?? "") else { return false }
         return readSubrole.flatMap { $0 == "AXUnknown" ? AX.absent(window, kAXCloseButtonAttribute) : false }
     }
+    static func isContentInspectionSuspect(
+        subrole: String,
+        facts: WindowEligibilityFacts,
+        buttonAbsent: (String) -> Bool?,
+        hasEmptyChildren: () -> Bool
+    ) -> Bool {
+        guard subrole == kAXStandardWindowSubrole else { return false }
+        // Check cheap standard-button attributes before fetching AXChildren;
+        // decorated windows short-circuit without walking the AX child array.
+        guard (facts.closeAbsent ?? buttonAbsent(kAXCloseButtonAttribute)) == true,
+              (facts.minimizeAbsent ?? buttonAbsent(kAXMinimizeButtonAttribute)) == true,
+              (facts.zoomAbsent ?? buttonAbsent(kAXZoomButtonAttribute)) == true else {
+            return false
+        }
+        return hasEmptyChildren()
+    }
+    static func hasConfirmedClearPositiveStructure(
+        minimized: Bool,
+        subrole: String,
+        facts: WindowEligibilityFacts,
+        hasButton: (String) -> Bool,
+        hasChildren: () -> Bool
+    ) -> Bool {
+        if minimized || (!subrole.isEmpty && subrole != kAXStandardWindowSubrole) { return true }
+        if facts.closeAbsent.map({ !$0 }) ?? hasButton(kAXCloseButtonAttribute) { return true }
+        if facts.minimizeAbsent.map({ !$0 }) ?? hasButton(kAXMinimizeButtonAttribute) { return true }
+        if facts.zoomAbsent.map({ !$0 }) ?? hasButton(kAXZoomButtonAttribute) { return true }
+        return hasChildren()
+    }
     static func resolve(_ f: WindowEligibilityFacts, identity: WindowIdentity) -> WindowEligibilityDecision {
         if let parent = f.parent { return .attached(parent) }
         if f.fullscreen == true || f.main == true || f.modal == true { return .independent }

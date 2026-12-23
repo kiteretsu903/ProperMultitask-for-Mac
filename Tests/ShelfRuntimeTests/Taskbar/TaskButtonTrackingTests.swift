@@ -597,7 +597,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertFalse(changedPrepared === firstPrepared, "Changed source must replace prepared NSImage instance")
     }
 
-    @MainActor func testMidBarInsertionDelaysRevealAndBlocksRightClickWhileSettling() throws {
+    @MainActor func testMidBarInsertionRevealsImmediatelyBehindMovingNeighborsAndRestoresZPosition() async throws {
         _ = NSApplication.shared
         guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -625,6 +625,9 @@ final class TaskButtonTrackingTests: XCTestCase {
         let a2 = TrackedWindow(identity: .init(pid: 401, launched: 1, windowID: 2), appName: "Alpha", bundleID: "test.alpha",
                                title: "A2", frame: display.geometry.frame.insetBy(dx: 90, dy: 90), spaces: [1],
                                minimized: false, appHidden: false, focused: false)
+        let a3 = TrackedWindow(identity: .init(pid: 401, launched: 1, windowID: 5), appName: "Alpha", bundleID: "test.alpha",
+                               title: "A3", frame: display.geometry.frame.insetBy(dx: 95, dy: 95), spaces: [1],
+                               minimized: false, appHidden: false, focused: false)
         let b1 = TrackedWindow(identity: .init(pid: 402, launched: 1, windowID: 3), appName: "Beta", bundleID: "test.beta",
                                title: "B1", frame: display.geometry.frame.insetBy(dx: 100, dy: 100), spaces: [1],
                                minimized: false, appHidden: false, focused: false)
@@ -651,11 +654,15 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertTrue(panel.isSettlingLayout)
             XCTAssertNil(buttonA1.layer?.animation(forKey: "reorder-settle"))
             XCTAssertNil(buttonA1.layer?.animation(forKey: "layout-reveal"))
+            XCTAssertEqual(buttonA1.layer?.zPosition, 0)
             XCTAssertNotNil(buttonB1.layer?.animation(forKey: "reorder-settle"))
-            let reveal = try XCTUnwrap(buttonA2.layer?.animation(forKey: "layout-reveal") as? CAKeyframeAnimation)
+            XCTAssertEqual(buttonB1.layer?.zPosition, 1)
+            let reveal = try XCTUnwrap(buttonA2.layer?.animation(forKey: "layout-reveal") as? CABasicAnimation)
             XCTAssertEqual(reveal.keyPath, "opacity")
-            XCTAssertEqual((reveal.values as? [NSNumber])?.first?.floatValue, 0)
-            XCTAssertEqual((reveal.values as? [NSNumber])?.last?.floatValue, 1)
+            XCTAssertEqual((reveal.fromValue as? NSNumber)?.floatValue, 0)
+            XCTAssertEqual((reveal.toValue as? NSNumber)?.floatValue, 1)
+            XCTAssertLessThanOrEqual(reveal.duration, 0.14)
+            XCTAssertEqual(buttonA2.layer?.zPosition, 0)
 
             // Right-clicking a button while the layout is settling must be ignored.
             var contextOpened = 0
@@ -673,10 +680,51 @@ final class TaskButtonTrackingTests: XCTestCase {
             ))
             buttonB1.rightMouseDown(with: rightClick)
             XCTAssertEqual(contextOpened, 0)
+
+            // Natural completion must restore elevated zPosition on moving persistent views.
+            let deadline = CACurrentMediaTime() + 1.0
+            while panel.isSettlingLayout && CACurrentMediaTime() < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertFalse(panel.isSettlingLayout)
+            XCTAssertEqual(buttonB1.layer?.zPosition, 0)
+            XCTAssertEqual(buttonA2.layer?.zPosition, 0)
+
+            // Center-aligned mid-bar insertion moves both persistent neighbors and the revealing capsule:
+            // moving persistent views stay elevated while the revealing capsule stays at zPosition = 0.
+            controller.settings.alignment = .center
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+            let beforeCenterInsert = panel.layoutPositions()
+            controller.windows = [a1, a2, a3, b1]
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+            panel.animateLayoutTransition(from: beforeCenterInsert)
+
+            let centeredA1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-1" })
+            let centeredA3 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-5" })
+            let centeredB1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-3" })
+            XCTAssertEqual(centeredA1.layer?.zPosition, 1)
+            XCTAssertEqual(centeredB1.layer?.zPosition, 1)
+            XCTAssertEqual(centeredA3.layer?.zPosition, 0)
+            XCTAssertNotNil(centeredA3.layer?.animation(forKey: "layout-reveal") as? CABasicAnimation)
+
+            // Superseding mid-flight with a left-aligned removal and cancelling must never leak zPosition.
+            let beforeSupersede = panel.layoutPositions()
+            controller.settings.alignment = .left
+            controller.windows = [a1, a2, b1]
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+            panel.animateLayoutTransition(from: beforeSupersede)
+            panel.stopPresentation()
+            XCTAssertFalse(panel.isSettlingLayout)
+            for view in [panel.shelfButton, panel.stickiesButton, panel.pinnedDivider] + panel.buttons {
+                XCTAssertEqual(view.layer?.zPosition, 0)
+            }
         }
 
-        // Appending C1 at the trailing edge does not overlap any sliding neighbor and needs no reveal delay.
+        // Appending C1 at the trailing edge does not overlap any sliding neighbor and needs no reveal.
         panel.stopPresentation()
+        controller.settings.alignment = .left
+        controller.windows = [a1, a2, b1]
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
         XCTAssertFalse(panel.isSettlingLayout)
         XCTAssertNil(buttonA2.layer?.animation(forKey: "layout-reveal"))
         let beforeAppend = panel.layoutPositions()
@@ -685,6 +733,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         panel.animateLayoutTransition(from: beforeAppend)
         let buttonC1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-4" })
         XCTAssertNil(buttonC1.layer?.animation(forKey: "layout-reveal"))
+        XCTAssertEqual(buttonC1.layer?.zPosition, 0)
     }
 
     @MainActor func testVistaRunningIndicatorGlowPreservesVerticalOverflow() throws {
@@ -722,6 +771,154 @@ final class TaskButtonTrackingTests: XCTestCase {
         let withIndicator = try belowBottomBlue(running: true)
         XCTAssertGreaterThan(withIndicator - withoutIndicator, 0.05,
                              "Vista running indicator cyan bottom glow must not be vertically clipped")
+    }
+
+    @MainActor func testPinnedStubReusesButtonAcrossStubToWindowTransition() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.pinned-reuse-test." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
+        defer {
+            controller.stopInventoryRefresh()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: 1]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.alignment = .left
+        controller.settings.groupItemsByApp = true
+        controller.settings.mergeMode = .never
+        controller.settings.pinnedTaskbarApps = ["test.pinned.launch", "test.pinned.merged"]
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+
+        // Render both pinned apps as stubs before any windows open.
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.count, 2)
+        let launchStub = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "pinned-test.pinned.launch" })
+        let mergedStub = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "pinned-test.pinned.merged" })
+
+        // First window opens for an unmerged pinned app: reuse stub in place.
+        let launchedWindow = TrackedWindow(
+            identity: .init(pid: 501, launched: 1, windowID: 10),
+            appName: "LaunchApp",
+            bundleID: "test.pinned.launch",
+            title: "First Document",
+            frame: display.geometry.frame.insetBy(dx: 100, dy: 100),
+            spaces: [1],
+            minimized: false,
+            appHidden: false,
+            focused: true
+        )
+        controller.windows = [launchedWindow]
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        let windowButton = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-10" })
+        XCTAssertTrue(windowButton === launchStub, "Stub button must be reused in place when pinned app opens its first window")
+        XCTAssertEqual(windowButton.text, "First Document")
+        XCTAssertTrue(windowButton.selected)
+        XCTAssertEqual(windowButton.pinnedBundleID, "test.pinned.launch")
+        XCTAssertEqual(windowButton.targetTokens, [launchedWindow.token])
+        XCTAssertNil(windowButton.layer?.animation(forKey: "layout-reveal"))
+
+        // First window opens for a merged pinned app: reuse stub as group button.
+        controller.settings.mergeMode = .always
+        let mergedWindow = TrackedWindow(
+            identity: .init(pid: 502, launched: 1, windowID: 11),
+            appName: "MergedApp",
+            bundleID: "test.pinned.merged",
+            title: "Workspace",
+            frame: display.geometry.frame.insetBy(dx: 120, dy: 120),
+            spaces: [1],
+            minimized: false,
+            appHidden: false,
+            focused: false
+        )
+        controller.windows = [launchedWindow, mergedWindow]
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        let groupButton = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "group-test.pinned.merged" })
+        XCTAssertTrue(groupButton === mergedStub, "Stub button must be reused in place when pinned app opens into a merged group")
+        XCTAssertEqual(groupButton.count, 1)
+        XCTAssertEqual(groupButton.pinnedBundleID, "test.pinned.merged")
+    }
+
+    @MainActor func testPinnedStubReuseCancelsAndHidesStaleOtherDesktopPreview() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let activeSpace = display.spaceValue(in: PrivateWindowAPI.shared.activeSpaceStates())
+        guard let activeSpace, activeSpace.kind == .desktop else { throw XCTSkip("Requires an active desktop Space") }
+        let currentSpace = activeSpace.id
+        let otherSpace: UInt64 = currentSpace == 1 ? 2 : 1
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.pinned-preview-reuse-test." + UUID().uuidString
+        let snapshots = SnapshotService(permission: { false })
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: activeSpace] },
+                                           snapshotService: snapshots)
+        defer {
+            controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+            controller.preview.hide(animated: false)
+            controller.stopInventoryRefresh()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: currentSpace]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.alignment = .left
+        controller.settings.groupItemsByApp = true
+        controller.settings.mergeMode = .never
+        controller.settings.pinnedTaskbarApps = ["test.pinned.remote"]
+
+        let remoteWindow = TrackedWindow(
+            identity: .init(pid: 601, launched: 1, windowID: 20),
+            appName: "RemoteApp",
+            bundleID: "test.pinned.remote",
+            title: "Desktop 2 Doc",
+            frame: display.geometry.frame.insetBy(dx: 100, dy: 100),
+            spaces: [otherSpace],
+            minimized: false,
+            appHidden: false,
+            focused: false
+        )
+        controller.windows = [remoteWindow]
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+        controller.renderPanel(panel, on: display, space: currentSpace, preparing: true)
+        panel.orderFrontRegardless()
+        XCTAssertTrue(panel.isVisible)
+
+        let stub = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "pinned-test.pinned.remote" })
+        controller.showPreview([remoteWindow], button: stub, display: display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        XCTAssertNotNil(controller.preview.panel, "Stub preview should present for other-desktop member")
+
+        // When a local window opens on the current Space and reuses the pinned stub, the stale other-desktop preview must close.
+        let localWindow = TrackedWindow(
+            identity: .init(pid: 601, launched: 1, windowID: 21),
+            appName: "RemoteApp",
+            bundleID: "test.pinned.remote",
+            title: "Desktop 1 Doc",
+            frame: display.geometry.frame.insetBy(dx: 120, dy: 120),
+            spaces: [currentSpace],
+            minimized: false,
+            appHidden: false,
+            focused: true
+        )
+        controller.windows = [remoteWindow, localWindow]
+        controller.renderPanel(panel, on: display, space: currentSpace, preparing: true)
+
+        let reusedButton = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-21" })
+        XCTAssertTrue(reusedButton === stub)
+        XCTAssertNil(controller.preview.panel, "Reusing a pinned stub must cancel and hide its stale other-desktop preview")
     }
 
 }

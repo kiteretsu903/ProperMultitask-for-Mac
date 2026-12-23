@@ -14,17 +14,21 @@ final class WindowNotificationLifetime {
 /// attribute. Keep it off the UI and inventory workers; serialize add/remove so
 /// a retiring window cannot be registered again by an older queued request.
 final class WindowNotificationTransport {
-    private let queue = DispatchQueue(label: "app.mactaskbar.ax-notifications",qos: .utility)
+    private let queue = DispatchQueue(label: "app.mactaskbar.ax-notifications", qos: .userInitiated)
 
     func register(_ observer: AXObserver, element: AXUIElement, name: String,
                   context: UnsafeMutableRawPointer, lifetime: WindowNotificationLifetime,
+                  messagingTimeout: Float? = nil,
                   completion: @escaping (AXError) -> Void) {
         queue.async {
             // The completion guards also reject stale results, but doing that
             // only after IPC still makes replacements wait for every retired
             // registration's timeout. Skip queued stale work before sending.
             guard !lifetime.isCancelled else { return }
-            let error = AXObserverAddNotification(observer,element,name as CFString,context)
+            if let messagingTimeout {
+                AXUIElementSetMessagingTimeout(element, messagingTimeout)
+            }
+            let error = AXObserverAddNotification(observer, element, name as CFString, context)
             DispatchQueue.main.async { completion(error) }
         }
     }

@@ -22,6 +22,15 @@ import TaskbarCore
     private var focusFeedbackMatches = 0
     private var focusFeedbackProbe: DispatchWorkItem?
     private var capsuleActionRevision = 0
+    private var capsuleActionPermit = WindowService.ActionPermit()
+    @discardableResult
+    private func beginCapsuleAction() -> (revision: Int, permit: WindowService.ActionPermit) {
+        capsuleActionPermit.cancel()
+        let permit = WindowService.ActionPermit()
+        capsuleActionPermit = permit
+        capsuleActionRevision &+= 1
+        return (capsuleActionRevision, permit)
+    }
     let shelf: ShelfPortal
     let shelfProof: Bool
     let writeStatusFile: Bool
@@ -59,6 +68,7 @@ import TaskbarCore
     private(set) lazy var motionWork: MotionWorkGate = {
         let gate = MotionWorkGate()
         gate.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
+        gate.shouldDeferInventory = { [weak self] in self?.shelf.presentationDefersInventory == true }
         return gate
     }()
     let workArea = WorkAreaController()
@@ -99,6 +109,7 @@ import TaskbarCore
     var hover: DispatchWorkItem?
     private var previewHoverRevision = 0
     private weak var previewHoverButton: TaskButton?
+    private weak var previewAnchorButton: TaskButton?
     private var previewHoverWindows: [WindowIdentity] = []
     private var suppressedPreviewCapsule: (displayID: UInt32,key: String)?
     var previewDismissTimer: Timer?
@@ -108,6 +119,18 @@ import TaskbarCore
     var fullscreenDetector = FullscreenDetector()
     var fullscreenFollowup: DispatchWorkItem?
     var admissionFollowup: DispatchWorkItem?
+    private var admissionFollowupPIDs: Set<Int32>?
+    struct PendingAXRetryState {
+        var attempts: Int
+        var startedAt: TimeInterval
+        var launched: TimeInterval?
+        var work: DispatchWorkItem?
+    }
+    var pendingAXRetries: [Int32: PendingAXRetryState] = [:]
+    private static let pendingAXBackoff: [TimeInterval] = [0.04, 0.06, 0.10, 0.20]
+    private static let pendingAXMaxAttempts = 25
+    private static let pendingAXMaxDuration: TimeInterval = 8.0
+    private var latencyActivity: NSObjectProtocol?
     var fullscreenReveal: [UInt32: FullscreenReveal] = [:]
     var fullscreenPointerTimer: Timer?
     var trackingMenu = false
@@ -167,13 +190,19 @@ import TaskbarCore
     }
     func start(launchedAtLogin: Bool = false) {
         self.launchedAtLogin = launchedAtLogin
+        if latencyActivity == nil {
+            latencyActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Keep taskbar window lifecycle responsive"
+            )
+        }
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
         appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.barStyle.metrics.barHeight
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         preview.onActivityChanged = { [weak self] in self?.syncPreviewCacheActivity() }
-        service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationAnimating == true }
+        service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationDefersInventory == true }
         shelf.onSettings = { [weak self] in self?.showSettings(page: .general) }
         shelf.openerContextMenu = { [weak self] in self?.appsContextMenu() }
         shelf.onManageCategories = { [weak self] group in
@@ -927,7 +956,36 @@ import TaskbarCore
             if let app, app.isTerminated,
                NSRunningApplication(processIdentifier: app.processIdentifier)?.isTerminated != false {
                 service.forgetObserver(app.processIdentifier)
-                retireApplication(app.processIdentifier)
+                pendingAXRetries.removeValue(forKey: app.processIdentifier)?.work?.cancel()
+                if retireApplication(app.processIdentifier) {
+                    scheduleBadgeTimerIfNeeded()
+                    return
+                }
+            }
+        case NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification:
+            kind = .state
+            let hiding = note.name == NSWorkspace.didHideApplicationNotification
+            if let app, let pid, !app.isTerminated, app.isHidden == hiding,
+               NSRunningApplication(processIdentifier: pid)?.isHidden == hiding {
+                var changed = false
+                for i in windows.indices where ProcessLaunch.matches(windows[i].identity, app: app) {
+                    if windows[i].appHidden != hiding {
+                        windows[i].appHidden = hiding
+                        changed = true
+                    }
+                    if hiding && windows[i].focused {
+                        windows[i].focused = false
+                        changed = true
+                    }
+                }
+                if hiding, case .focused(let id) = focusFeedback, ProcessLaunch.matches(id, app: app) {
+                    presentFocusFeedback(nil)
+                }
+                if changed {
+                    inventoryRevision &+= 1
+                    snapshots.updateWindowStates(windows)
+                    render()
+                }
             }
         default: kind = .state
         }
@@ -949,7 +1007,10 @@ import TaskbarCore
         guard !inventoryStopped, !systemAsleep else { return }
         if timer?.isValid == true { return }
         let calibration = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                guard let self, !self.shelf.presentationAnimating else { return }
+                self.refresh()
+            }
         }
         calibration.tolerance = 5
         timer = calibration
@@ -1012,11 +1073,16 @@ import TaskbarCore
         }
     }
     func stopInventoryRefresh() {
+        if let activity = latencyActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            latencyActivity = nil
+        }
         desktopPanelCache.cancelPreparation()
         preview.hide(animated:false)
         stickies.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
         inventoryStopped = true; inventoryRevision &+= 1
+        capsuleActionPermit.cancel(); capsuleActionRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false
         timer?.invalidate(); timer = nil
         validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
@@ -1024,14 +1090,31 @@ import TaskbarCore
         fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
         wakeInputRetryWork?.cancel(); wakeInputRetryWork = nil; pendingWakeInputRetries = []
         debounce?.cancel(); fullscreenFollowup?.cancel(); admissionFollowup?.cancel()
+        admissionFollowup = nil; admissionFollowupPIDs = nil
+        for state in pendingAXRetries.values { state.work?.cancel() }
+        pendingAXRetries.removeAll()
         runningAppsObserver?.invalidate(); runningAppsObserver = nil
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
         workArea.reset()
     }
-    func retireApplication(_ pid: Int32) {
+    deinit {
+        if let activity = latencyActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+        }
+    }
+    @discardableResult
+    func retireApplication(_ pid: Int32) -> Bool {
         inventoryRevision &+= 1
+        pendingAXRetries.removeValue(forKey: pid)?.work?.cancel()
+        if var pendingAdmission = admissionFollowupPIDs, pendingAdmission.remove(pid) != nil {
+            if pendingAdmission.isEmpty {
+                admissionFollowup?.cancel(); admissionFollowup = nil; admissionFollowupPIDs = nil
+            } else {
+                admissionFollowupPIDs = pendingAdmission
+            }
+        }
         let removed = Set(windows.filter { $0.identity.pid == pid }.map(\.identity))
-        guard !removed.isEmpty else { return }
+        guard !removed.isEmpty else { return false }
         let started = ProcessInfo.processInfo.systemUptime
         var result = WindowScan(windows: windows.filter { $0.identity.pid != pid },successfulPIDs: [],
             runningPIDs: Set(windows.map(\.identity.pid)).subtracting([pid]),activeSpaces: activeSpaces,
@@ -1041,11 +1124,14 @@ import TaskbarCore
         _ = acceptScan(result,spaceRevision: spaceRevision)
         RefreshDiagnostics.shared.record("exit.published",fields: ["pid":pid,"removed":removed.count],
                                          elapsed: ProcessInfo.processInfo.systemUptime-started)
+        return true
     }
     func scheduleRefresh(_ event: InventoryEvent = .init(.manual)) {
         guard !inventoryStopped else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        refreshSchedule.enqueue(event,now: now,immediate: inventoryRefreshDelay == 0)
+        let immediate = inventoryRefreshDelay == 0 ||
+            (!scanInFlight && refreshSchedule.isEmpty && [.launch, .created, .destroyed].contains(event.kind))
+        refreshSchedule.enqueue(event,now: now,immediate: immediate)
         RefreshDiagnostics.shared.record("event.\(event.kind.rawValue)",fields: ["pid":event.pid ?? 0])
         armRefresh()
     }
@@ -1053,40 +1139,54 @@ import TaskbarCore
         debounce?.cancel()
         debounce = nil
         guard !inventoryStopped, !scanInFlight, let deadline = refreshSchedule.deadline else { return }
-        let item = DispatchWorkItem { [weak self] in self?.refresh() }
+        let item = DispatchWorkItem { [weak self] in self?.executeScheduledRefresh() }
         let delay = max(0,deadline-ProcessInfo.processInfo.systemUptime)
-        debounce = item; DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: item)
+        debounce = item
+        if delay == 0 {
+            DispatchQueue.main.async(execute: item)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now()+delay,execute: item)
+        }
     }
     func refresh(fullscreenCheck: Bool = false) {
         guard !inventoryStopped else { return }
-        let requiresFullscreenCheck = fullscreenCheck || deferredFullscreenCheck
-        if motionWork.deferIfNeeded(.refresh,{ [weak self] in self?.refresh() }) {
-            deferredFullscreenCheck = requiresFullscreenCheck
+        if fullscreenCheck { deferredFullscreenCheck = true }
+        refreshSchedule.enqueue(.init(.calibration),now: ProcessInfo.processInfo.systemUptime)
+        executeScheduledRefresh()
+    }
+    private func executeScheduledRefresh() {
+        guard !inventoryStopped, !scanInFlight else { return }
+        if motionWork.deferIfNeeded(.refresh,{ [weak self] in self?.executeScheduledRefresh() }) {
             return
         }
-        deferredFullscreenCheck = false
-        loginLaunch.refresh()
-        rectangle.refresh(self)
-        windowGesture.refreshEngineStateIfChanged()
-        settingsWindow?.updateStatus()
         guard AXIsProcessTrusted() else {
+            deferredFullscreenCheck = false
+            debounce?.cancel(); debounce = nil
+            _ = refreshSchedule.begin()
+            loginLaunch.refresh()
+            rectangle.refresh(self)
+            windowGesture.refreshEngineStateIfChanged()
+            settingsWindow?.updateStatus()
             service.resetObservers()
             fullscreenDetector.reset(); fullscreenFollowup?.cancel(); updateFullscreenReveal(renderChanges: false); render(); writeStatus(); return
         }
-        if scanInFlight {
-            refreshSchedule.enqueue(.init(.calibration),now: ProcessInfo.processInfo.systemUptime)
-            return
-        }
+        let requiresFullscreenCheck = deferredFullscreenCheck
+        deferredFullscreenCheck = false
         debounce?.cancel(); debounce = nil
+        guard let batch = refreshSchedule.begin() else { return }
         let started = ProcessInfo.processInfo.systemUptime
-        if refreshSchedule.isEmpty { refreshSchedule.enqueue(.init(.calibration),now: started) }
-        let batch = refreshSchedule.begin()
-        let events = batch?.events ?? []
+        let events = batch.events
         let scoped = !events.isEmpty && events.allSatisfy { $0.pid != nil &&
             ![InventoryEvent.Kind.manual,.calibration,.space].contains($0.kind) }
+        if !scoped {
+            loginLaunch.refresh()
+            rectangle.refresh(self)
+            windowGesture.refreshEngineStateIfChanged()
+            settingsWindow?.updateStatus()
+        }
         let requestedPIDs: Set<Int32>? = scoped ? Set(events.compactMap(\.pid)) : nil
-        RefreshDiagnostics.shared.record("scan.started",fields: ["eventCount":batch?.eventCount ?? 0,
-            "deadline":batch?.deadline ?? started],elapsed: started-(batch?.firstPendingAt ?? started))
+        RefreshDiagnostics.shared.record("scan.started",fields: ["eventCount":batch.eventCount,
+            "deadline":batch.deadline],elapsed: started-batch.firstPendingAt)
         scanInFlight = true
         let revision = spaceRevision
         let inventory = inventoryRevision
@@ -1126,8 +1226,11 @@ import TaskbarCore
         }
         appIcons.merge(result.appIcons,uniquingKeysWith: { _,new in new })
         let appsByPID = Dictionary(grouping: result.appIcons.keys,by: \.pid)
-        appIcons = appIcons.filter { key,_ in result.runningPIDs.contains(key.pid) &&
-            (appsByPID[key.pid]?.contains(key) ?? true) }
+        appIcons = appIcons.filter { key,_ in
+            result.runningPIDs.contains(key.pid) &&
+                (result.processLaunches[key.pid].map { $0 == key.launched } ?? true) &&
+                (appsByPID[key.pid]?.contains(key) ?? true)
+        }
         let pinnedSet = Set(settings.pinnedTaskbarApps)
         pinnedIcons = pinnedIcons.filter { pinnedSet.contains($0.key) }
         let incoming = Dictionary(uniqueKeysWithValues: result.windows.map { ($0.identity,$0) })
@@ -1320,13 +1423,100 @@ import TaskbarCore
             }
         }
         writeStatus()
-        admissionFollowup?.cancel(); admissionFollowup = nil
-        if result.needsAdmissionFollowup {
-            let work = DispatchWorkItem { [weak self] in self?.refresh() }
-            admissionFollowup = work
-            DispatchQueue.main.asyncAfter(deadline: .now()+0.15,execute: work)
-        }
+        updateAdmissionFollowup(for: result)
+        updatePendingAXRetries(for: result, now: ProcessInfo.processInfo.systemUptime)
         return true
+    }
+    private func updateAdmissionFollowup(for result: WindowScan) {
+        guard !result.lifecycleOnly else { return }
+        if admissionFollowup != nil {
+            if result.scannedPIDs == nil {
+                admissionFollowup?.cancel(); admissionFollowup = nil; admissionFollowupPIDs = nil
+            } else if let scanned = result.scannedPIDs, var pending = admissionFollowupPIDs {
+                pending.subtract(scanned)
+                if pending.isEmpty {
+                    admissionFollowup?.cancel(); admissionFollowup = nil; admissionFollowupPIDs = nil
+                } else {
+                    admissionFollowupPIDs = pending
+                }
+            }
+        }
+        guard result.needsAdmissionFollowup, !inventoryStopped else { return }
+        let nextPIDs: Set<Int32>?
+        if admissionFollowup != nil {
+            if let existing = admissionFollowupPIDs, let scanned = result.scannedPIDs {
+                nextPIDs = existing.union(scanned)
+            } else {
+                nextPIDs = nil
+            }
+        } else {
+            nextPIDs = result.scannedPIDs
+        }
+        admissionFollowup?.cancel()
+        admissionFollowupPIDs = nextPIDs
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let pids = self.admissionFollowupPIDs
+            self.admissionFollowup = nil
+            self.admissionFollowupPIDs = nil
+            if let pids, !pids.isEmpty {
+                for pid in pids { self.scheduleRefresh(.init(.launch, pid: pid)) }
+            } else {
+                self.refresh()
+            }
+        }
+        admissionFollowup = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+    }
+    private func updatePendingAXRetries(for result: WindowScan, now: TimeInterval) {
+        guard !result.lifecycleOnly else { return }
+        for pid in Array(pendingAXRetries.keys) {
+            let exited = !result.runningPIDs.contains(pid)
+            let relaunched: Bool = {
+                guard let current = result.processLaunches[pid],
+                      let stored = pendingAXRetries[pid]?.launched else { return false }
+                return current != stored
+            }()
+            if exited || relaunched {
+                pendingAXRetries.removeValue(forKey: pid)?.work?.cancel()
+            }
+        }
+        guard result.fullscreenSurfaces != nil else { return }
+        for pid in Array(pendingAXRetries.keys) where !result.pendingAXPIDs.contains(pid) {
+            if result.scannedPIDs == nil || result.scannedPIDs?.contains(pid) == true {
+                pendingAXRetries.removeValue(forKey: pid)?.work?.cancel()
+            }
+        }
+        guard !inventoryStopped else { return }
+        for pid in result.pendingAXPIDs where result.runningPIDs.contains(pid) {
+            let evaluated = result.scannedPIDs == nil || result.scannedPIDs?.contains(pid) == true
+            if !evaluated, pendingAXRetries[pid] != nil { continue }
+            var state = pendingAXRetries[pid] ?? PendingAXRetryState(
+                attempts: 0,
+                startedAt: now,
+                launched: result.processLaunches[pid],
+                work: nil
+            )
+            if state.launched == nil { state.launched = result.processLaunches[pid] }
+            state.work?.cancel()
+            state.work = nil
+            if state.attempts >= Self.pendingAXMaxAttempts || now - state.startedAt >= Self.pendingAXMaxDuration {
+                pendingAXRetries[pid] = state
+                continue
+            }
+            let delay = Self.pendingAXBackoff[min(state.attempts, Self.pendingAXBackoff.count - 1)]
+            state.attempts += 1
+            service.wakeApplicationObservers(pid)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, var current = self.pendingAXRetries[pid] else { return }
+                current.work = nil
+                self.pendingAXRetries[pid] = current
+                self.scheduleRefresh(.init(.launch, pid: pid))
+            }
+            state.work = work
+            pendingAXRetries[pid] = state
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
     }
     private func recordActivity() {
         lastActivityAt = ProcessInfo.processInfo.systemUptime
@@ -1777,7 +1967,7 @@ import TaskbarCore
         let nativeFullscreen = nativeFullscreenSpaces[display.geometry.id] == space && space != nil
         let enteringFullscreen = fullscreen && !panel.fullscreenActive
         defer { panel.fullscreenActive = fullscreen }
-        let previousPositions = panel.layoutPositions()
+        var previousPositions = panel.layoutPositions()
         let previousAppearance = panel.contentAppearance()
         let nextSpace = space
         let spaceChanged = panel.renderedSpace != nil && nextSpace != nil && panel.renderedSpace != nextSpace
@@ -1799,7 +1989,7 @@ import TaskbarCore
         // Keep controls alive across inventory refreshes so a scan cannot discard
         // the button between mouse-down and mouse-up (or cancel its hover).
         let previous = panel.buttons
-        let reusable = Dictionary(uniqueKeysWithValues: previous.compactMap { b -> (String,TaskButton)? in
+        var reusable = Dictionary(uniqueKeysWithValues: previous.compactMap { b -> (String,TaskButton)? in
             let key = b.accessibilityIdentifier(); return key.isEmpty ? nil : (key,b)
         })
         panel.buttons.removeAll()
@@ -1867,7 +2057,7 @@ import TaskbarCore
                 let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
                 let badge = (rawBadge?.isEmpty == false && badgedApps.insert(bundleID).inserted) ? rawBadge : nil
                 let key = "pinned-\(bundleID)"
-                let b = reusable[key] ?? TaskButton()
+                let b = reusable.removeValue(forKey: key) ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
                 b.icon = otherDesktopMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
                 b.text = ""; b.count = 1; b.notificationBadge = badge
@@ -1932,7 +2122,23 @@ import TaskbarCore
             let merged = layout.collapsedApps.contains(window.bundleID) || override != nil
             let iconOnly = layout.collapsedToIcons || override == .iconOnly || (merged && !settings.showMergedAppName)
             let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
-            let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
+            let b: TaskButton
+            if let existing = reusable.removeValue(forKey: key) {
+                b = existing
+            } else if isPinned, let stub = reusable.removeValue(forKey: "pinned-\(window.bundleID)") {
+                if previewHoverButton === stub || previewAnchorButton === stub {
+                    cancelPreviewHover()
+                    previewAnchorButton = nil
+                    preview.hide()
+                }
+                b = stub
+                if let oldPosition = previousPositions.removeValue(forKey: "pinned-\(window.bundleID)") {
+                    previousPositions[key] = oldPosition
+                }
+            } else {
+                b = TaskButton()
+            }
+            b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
             b.icon = appIcons[TaskbarAppIdentity(window.identity)] ?? (isPinned ? pinnedIcon(for: window.bundleID) : nil) ?? TaskbarIconCache.fallbackApplicationIcon
             b.text = iconOnly ? "" : (merged ? window.appName : (window.title.isEmpty ? window.appName : window.title)); b.count = members.count
             let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
@@ -1987,7 +2193,7 @@ import TaskbarCore
             panel.buttons.append(b); x += layout.widths[i]*scale+gap
         }
         if !layout.overflow.isEmpty {
-            let b = reusable["overflow"] ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
+            let b = reusable.removeValue(forKey: "overflow") ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
             let overflowX = min(x, max(metrics.leadingInset + leadingSpace, barRight - overflowWidth))
             b.frame = NSRect(x: overflowX,y: buttonY,width: overflowWidth,height: buttonHeight)
             b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
@@ -2009,7 +2215,7 @@ import TaskbarCore
             if b.superview == nil { panel.background.controls.addSubview(b) }; panel.buttons.append(b)
         }
         if allCurrent.isEmpty && pinnedIDs.isEmpty && !AXIsProcessTrusted() {
-            let b = reusable["empty"] ?? TaskButton(); b.setAccessibilityIdentifier("empty")
+            let b = reusable.removeValue(forKey: "empty") ?? TaskButton(); b.setAccessibilityIdentifier("empty")
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
             b.text = "Allow \(WindowControlPermission.name) to show your windows"
             b.frame = NSRect(x: metrics.leadingInset+leadingSpace,y: buttonY,
@@ -2209,6 +2415,9 @@ import TaskbarCore
     }
     func screenRect(_ view: NSView) -> NSRect { view.window?.convertToScreen(view.convert(view.bounds,to: nil)) ?? .zero }
     private func syncPreviewCacheActivity() {
+        if !preview.isPreparing && preview.panel == nil {
+            previewAnchorButton = nil
+        }
         snapshots.setPreviewActive(
             previewHoverButton != nil || preview.isPreparing || preview.panel != nil ||
             preview.fullSize.isPreparing || preview.fullSize.panel != nil
@@ -2391,12 +2600,14 @@ import TaskbarCore
                          self?.cancelPreviewHover()
                          Task { await self?.performPreviewAction(action,on: w) }
                      })
+        if preview.isPreparing || preview.cards.map(\.identity) == windows.map(\.identity) {
+            previewAnchorButton = button
+        }
         syncPreviewCacheActivity()
         schedulePreviewDismiss()
     }
     func performPreviewAction(_ action: PreviewAction, on window: TrackedWindow) async {
-        capsuleActionRevision &+= 1
-        let revision = capsuleActionRevision
+        let revision = beginCapsuleAction().revision
         let feedback = action == .minimizeWindow ? presentFocusFeedback(.minimized(window.identity)) : nil
         let ok: Bool
         switch action {
@@ -2414,7 +2625,13 @@ import TaskbarCore
             ok = await withCheckedContinuation { c in service.createWindow(window.identity) { c.resume(returning: $0) } }
         }
         if !ok { notice = "The app could not perform this preview action." }
-        refresh()
+        let eventKind: InventoryEvent.Kind
+        switch action {
+        case .closeWindow: eventKind = .destroyed
+        case .newWindow: eventKind = .created
+        case .minimizeWindow, .quitApp: eventKind = .state
+        }
+        scheduleRefresh(.init(eventKind, pid: window.identity.pid))
     }
     func schedulePreviewDismiss() {
         guard previewDismissTimer == nil, preview.panel != nil || preview.isPreparing else { return }
@@ -2486,18 +2703,31 @@ import TaskbarCore
     private func scheduleFocusFeedbackProbe(revision: Int) {
         guard focusFeedbackProbe == nil else { return }
         let probe = DispatchWorkItem { [weak self] in
-            guard let self, self.focusFeedbackRevision == revision, self.focusFeedback != nil else { return }
+            guard let self, self.focusFeedbackRevision == revision, let feedback = self.focusFeedback else { return }
             self.focusFeedbackProbe = nil
-            self.scheduleRefresh()
+            let pid: Int32
+            switch feedback {
+            case .focused(let id), .minimized(let id): pid = id.pid
+            }
+            self.scheduleRefresh(.init(.state, pid: pid))
         }
         focusFeedbackProbe = probe
         DispatchQueue.main.asyncAfter(deadline: .now()+0.12,execute: probe)
     }
     func expireFocusFeedback(revision: Int) {
         guard focusFeedbackRevision == revision else { return }
+        let pid: Int32?
+        switch focusFeedback {
+        case .focused(let id), .minimized(let id): pid = id.pid
+        case nil: pid = nil
+        }
         RefreshDiagnostics.shared.record("feedback.expired")
         presentFocusFeedback(nil)
-        scheduleRefresh()
+        if let pid {
+            scheduleRefresh(.init(.state, pid: pid))
+        } else {
+            scheduleRefresh()
+        }
     }
     func completeFocusFeedback(revision: Int, succeeded: Bool) {
         guard !succeeded, focusFeedbackRevision == revision else { return }
@@ -2510,8 +2740,7 @@ import TaskbarCore
     }
     func activateFromCapsule(_ window: TrackedWindow) {
         guard let current = windows.first(where: { $0.identity == window.identity }) else { return }
-        capsuleActionRevision &+= 1
-        let revision = capsuleActionRevision
+        let (revision, permit) = beginCapsuleAction()
         let id = current.identity
         // Rapid toggles follow the latest requested state while AX is catching up.
         if focusFeedback == .minimized(id) { activate(current); return }
@@ -2520,13 +2749,23 @@ import TaskbarCore
               NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else {
             activate(current); return
         }
-        presentFocusFeedback(current.focused ? .minimized(id) : .focused(id))
-        service.isFocused(id) { [weak self] focused in
+        let feedback = presentFocusFeedback(current.focused ? .minimized(id) : .focused(id))
+        service.minimizeIfFocused(id, permit: permit) { [weak self] outcome in
             guard let self, self.capsuleActionRevision == revision else { return }
-            guard focused, NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else {
-                self.activate(current); return
+            switch outcome {
+            case .cancelled:
+                return
+            case .notFocused:
+                self.activate(current)
+            case .minimized:
+                if self.focusFeedback != .minimized(id) {
+                    self.presentFocusFeedback(.minimized(id))
+                }
+                self.scheduleRefresh(.init(.state, pid: id.pid))
+            case .failed:
+                self.completeFocusFeedback(revision: feedback, succeeded: false)
+                self.scheduleRefresh(.init(.state, pid: id.pid))
             }
-            self.minimizeFromCapsule(id,revision:revision)
         }
     }
     private func minimizeFromCapsule(_ id: WindowIdentity, revision: Int) {
@@ -2534,7 +2773,7 @@ import TaskbarCore
         Task {
             guard capsuleActionRevision == revision else { return }
             _ = await action(id,"minimize",feedbackRevision:feedback)
-            refresh()
+            scheduleRefresh(.init(.state, pid: id.pid))
         }
     }
     func activateFromPreview(_ window: TrackedWindow) {
@@ -2557,14 +2796,13 @@ import TaskbarCore
         activate(window,previewHandoff:token)
     }
     func activate(_ window: TrackedWindow, previewHandoff: UUID? = nil) {
-        capsuleActionRevision &+= 1
-        let revision = capsuleActionRevision
+        let revision = beginCapsuleAction().revision
         let feedback = presentFocusFeedback(.focused(window.identity))
         Task {
             guard capsuleActionRevision == revision else { return }
             let ok = await action(window.identity,"focus",feedbackRevision:feedback)
             if !ok, let previewHandoff { preview.fullSize.activationFailed(previewHandoff) }
-            refresh()
+            scheduleRefresh(.init(.state, pid: window.identity.pid))
         }
     }
     func action(_ id: WindowIdentity, _ name: String, feedbackRevision: Int? = nil) async -> Bool {
@@ -2966,8 +3204,7 @@ import TaskbarCore
         if allMinimized {
             menu.command("Restore All") { [weak self] in
                 guard let self, !members.isEmpty else { return }
-                self.capsuleActionRevision &+= 1
-                let revision = self.capsuleActionRevision
+                let revision = self.beginCapsuleAction().revision
                 let lastFeedback = self.presentFocusFeedback(members.last.map { .focused($0.identity) })
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -2976,7 +3213,9 @@ import TaskbarCore
                         let feedback = index == members.count-1 ? lastFeedback : nil
                         _ = await self.action(window.identity,"focus",feedbackRevision: feedback)
                     }
-                    self.refresh()
+                    for pid in Set(members.map(\.identity.pid)) {
+                        self.scheduleRefresh(.init(.state, pid: pid))
+                    }
                 }
             }
         } else {

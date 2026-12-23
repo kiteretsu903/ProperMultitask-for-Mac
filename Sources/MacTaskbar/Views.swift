@@ -400,6 +400,7 @@ final class BarPanel: NSPanel {
     private(set) var isSettlingLayout = false
     var renderedSpace: UInt64?
     private var reorderMotionGeneration = 0
+    private var elevatedLayoutLayers = Set<CALayer>()
 
     struct LayoutPosition {
         let target: NSRect
@@ -502,8 +503,8 @@ final class BarPanel: NSPanel {
             }
             inserted.append((view, start))
         }
-        // Reveal newly inserted controls only after sliding persistent neighbors
-        // clear their path so mid-bar insertions never visually overlap.
+        // Fade newly inserted controls that overlap sliding persistent neighbors
+        // underneath them so mid-bar insertions reveal immediately without visual clash.
         let persistent = tracked.compactMap { entry -> (end: NSRect, start: NSRect)? in
             guard let old = positions[entry.id] else { return nil }
             return (entry.view.frame, old.visible)
@@ -677,9 +678,20 @@ final class BarPanel: NSPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.reorderMotionGeneration == generation else { return }
+            self.resetLayoutZPositions()
             self.isSettlingLayout = false; self.presentationSettled?()
         }
+        let revealingViews = Set(revealing.map(ObjectIdentifier.init))
+        let revealingLayers = Set(revealing.compactMap(\.layer))
+        for layer in elevatedLayoutLayers where layer.superlayer == nil || revealingLayers.contains(layer) || layer.animation(forKey: "reorder-settle") == nil {
+            layer.zPosition = 0
+            elevatedLayoutLayers.remove(layer)
+        }
         for (view,old) in moving {
+            if !revealingViews.contains(ObjectIdentifier(view)), let layer = view.layer {
+                layer.zPosition = 1
+                elevatedLayoutLayers.insert(layer)
+            }
             let motion = CABasicAnimation(keyPath: "transform")
             motion.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(old.minX-view.frame.minX,old.minY-view.frame.minY,0))
             motion.toValue = NSValue(caTransform3D: CATransform3DIdentity)
@@ -689,14 +701,15 @@ final class BarPanel: NSPanel {
             view.layer?.add(motion,forKey: "reorder-settle")
         }
         for view in revealing {
-            let reveal = CAKeyframeAnimation(keyPath: "opacity")
-            reveal.values = [Float(0), Float(0), Float(1)]
-            reveal.keyTimes = [0, 0.5, 1]
-            reveal.timingFunctions = [
-                CAMediaTimingFunction(name: .linear),
-                CAMediaTimingFunction(name: .easeOut),
-            ]
-            reveal.duration = duration
+            if let layer = view.layer {
+                layer.zPosition = 0
+                elevatedLayoutLayers.remove(layer)
+            }
+            let reveal = CABasicAnimation(keyPath: "opacity")
+            reveal.fromValue = Float(0)
+            reveal.toValue = Float(1)
+            reveal.duration = min(duration, 0.14)
+            reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
             ShelfMotionRate.configure(reveal)
             view.layer?.add(reveal, forKey: "layout-reveal")
         }
@@ -934,9 +947,17 @@ final class BarPanel: NSPanel {
             button.endFileDrag(); button.hovered = false; button.highlight(false); button.setShortcutBadge(nil, animated: false)
         }
     }
+    private func resetLayoutZPositions() {
+        guard !elevatedLayoutLayers.isEmpty else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for layer in elevatedLayoutLayers { layer.zPosition = 0 }
+        CATransaction.commit()
+        elevatedLayoutLayers.removeAll()
+    }
     private func cancelLayoutMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
+        resetLayoutZPositions()
         ([shelfButton, stickiesButton, pinnedDivider]+buttons).forEach {
             $0.layer?.removeAnimation(forKey: "reorder-settle")
             $0.layer?.removeAnimation(forKey: "layout-reveal")

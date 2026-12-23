@@ -281,7 +281,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var genieEnabled: Bool { animation.usesGenie && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
-    var presentationAnimating: Bool { gestureSession != nil || revealSubmission != nil || revealMotion != nil || genieAnimating || revealHost?.isRevealing == true || launchDepartureActive }
+    var presentationDefersInventory: Bool { gestureSession != nil || revealSubmission != nil || revealMotion != nil || genieAnimating || revealHost?.isRevealing == true }
+    var presentationAnimating: Bool { presentationDefersInventory || launchDepartureActive }
     var animationDiagnostics: [String:Any] {
         let frames = genie.diagnostics
         return ["gestureActive":gestureSession != nil,"gestureVisibility":gestureSession?.playback.visibility ?? -1,

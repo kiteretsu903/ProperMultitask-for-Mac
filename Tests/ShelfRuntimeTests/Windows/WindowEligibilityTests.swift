@@ -101,4 +101,111 @@ final class WindowEligibilityTests: XCTestCase {
         admission.retain([])
         XCTAssertEqual(admission.inspection(for: id), .inspect)
     }
+
+    func testContentInspectionSuspectChecksButtonsBeforeChildrenAndReusesFacts() {
+        // Non-standard subrole short-circuits before any AX attribute query.
+        var queriedButtons: [String] = []
+        var queriedChildren = 0
+        XCTAssertFalse(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXDialogSubrole,
+            facts: WindowEligibilityFacts(),
+            buttonAbsent: { queriedButtons.append($0); return true },
+            hasEmptyChildren: { queriedChildren += 1; return true }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 0)
+
+        // Already-read closeAbsent == false short-circuits without any button or children queries.
+        var decoratedFacts = WindowEligibilityFacts()
+        decoratedFacts.closeAbsent = false
+        XCTAssertFalse(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXStandardWindowSubrole,
+            facts: decoratedFacts,
+            buttonAbsent: { queriedButtons.append($0); return true },
+            hasEmptyChildren: { queriedChildren += 1; return true }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 0)
+
+        // Uncached standard window with a close button stops at close button and skips AXChildren.
+        XCTAssertFalse(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXStandardWindowSubrole,
+            facts: WindowEligibilityFacts(),
+            buttonAbsent: { attr in
+                queriedButtons.append(attr)
+                return attr == kAXCloseButtonAttribute ? false : true
+            },
+            hasEmptyChildren: { queriedChildren += 1; return true }
+        ))
+        XCTAssertEqual(queriedButtons, [kAXCloseButtonAttribute])
+        XCTAssertEqual(queriedChildren, 0)
+
+        // Unknown button read (nil) fails open without querying AXChildren.
+        queriedButtons = []
+        XCTAssertFalse(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXStandardWindowSubrole,
+            facts: WindowEligibilityFacts(),
+            buttonAbsent: { attr in
+                queriedButtons.append(attr)
+                return attr == kAXMinimizeButtonAttribute ? nil : true
+            },
+            hasEmptyChildren: { queriedChildren += 1; return true }
+        ))
+        XCTAssertEqual(queriedButtons, [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute])
+        XCTAssertEqual(queriedChildren, 0)
+
+        // All 3 standard buttons already known absent reuses facts and only then queries AXChildren.
+        var undecoratedFacts = WindowEligibilityFacts()
+        undecoratedFacts.closeAbsent = true
+        undecoratedFacts.minimizeAbsent = true
+        undecoratedFacts.zoomAbsent = true
+        queriedButtons = []
+        XCTAssertTrue(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXStandardWindowSubrole,
+            facts: undecoratedFacts,
+            buttonAbsent: { queriedButtons.append($0); return true },
+            hasEmptyChildren: { queriedChildren += 1; return true }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 1)
+
+        XCTAssertFalse(WindowEligibility.isContentInspectionSuspect(
+            subrole: kAXStandardWindowSubrole,
+            facts: undecoratedFacts,
+            buttonAbsent: { queriedButtons.append($0); return true },
+            hasEmptyChildren: { queriedChildren += 1; return false }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 2)
+    }
+
+    func testConfirmedClearPositiveStructureChecksButtonsBeforeChildrenAndReusesFacts() {
+        var queriedButtons: [String] = []
+        var queriedChildren = 0
+        var decoratedFacts = WindowEligibilityFacts()
+        decoratedFacts.closeAbsent = false
+        XCTAssertTrue(WindowEligibility.hasConfirmedClearPositiveStructure(
+            minimized: false,
+            subrole: kAXStandardWindowSubrole,
+            facts: decoratedFacts,
+            hasButton: { queriedButtons.append($0); return false },
+            hasChildren: { queriedChildren += 1; return false }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 0)
+
+        var undecoratedFacts = WindowEligibilityFacts()
+        undecoratedFacts.closeAbsent = true
+        undecoratedFacts.minimizeAbsent = true
+        undecoratedFacts.zoomAbsent = true
+        XCTAssertFalse(WindowEligibility.hasConfirmedClearPositiveStructure(
+            minimized: false,
+            subrole: kAXStandardWindowSubrole,
+            facts: undecoratedFacts,
+            hasButton: { queriedButtons.append($0); return true },
+            hasChildren: { queriedChildren += 1; return false }
+        ))
+        XCTAssertTrue(queriedButtons.isEmpty)
+        XCTAssertEqual(queriedChildren, 1)
+    }
 }

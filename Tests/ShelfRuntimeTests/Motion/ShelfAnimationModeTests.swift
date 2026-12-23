@@ -482,4 +482,47 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testLaunchDepartureDoesNotDeferInventoryWhileOpenAndCloseDo() async throws {
+        try await withPortal(animation:.scale) { portal,screen,anchor in
+            XCTAssertFalse(portal.presentationAnimating)
+            XCTAssertFalse(portal.presentationDefersInventory)
+
+            portal.toggle(at:anchor,on:screen,style:.init())
+            XCTAssertTrue(portal.presentationAnimating)
+            XCTAssertTrue(portal.presentationDefersInventory)
+            try await self.waitUntil("Opening did not settle") { !portal.presentationAnimating }
+            XCTAssertFalse(portal.presentationDefersInventory)
+
+            // Normal close must continue deferring inventory to protect frame pacing.
+            portal.dismiss(.escape)
+            XCTAssertTrue(portal.presentationAnimating)
+            XCTAssertTrue(portal.presentationDefersInventory)
+            try await self.waitUntil("Close did not settle") { !portal.occupied }
+            XCTAssertFalse(portal.presentationAnimating)
+            XCTAssertFalse(portal.presentationDefersInventory)
+
+            // App launch departure keeps presentationAnimating true for background maintenance
+            // while releasing presentationDefersInventory immediately.
+            portal.toggle(at:anchor,on:screen,style:.init())
+            try await self.waitUntil("Reopen did not settle") { !portal.presentationAnimating }
+            portal.dismiss(.appLaunch)
+            XCTAssertTrue(portal.launchDepartureActive)
+            XCTAssertTrue(portal.presentationAnimating)
+            XCTAssertFalse(portal.presentationDefersInventory)
+            try await self.waitUntil("Launch departure did not settle") { !portal.occupied }
+            XCTAssertFalse(portal.launchDepartureActive)
+            XCTAssertFalse(portal.presentationAnimating)
+            XCTAssertFalse(portal.presentationDefersInventory)
+
+            // Mid-opening launch departure cancels active reveal tracks and drops inventory deferral immediately.
+            portal.toggle(at:anchor,on:screen,style:.init())
+            try await self.waitUntil("No opening progress") { portal.revealProgress > 0.1 && portal.presentationDefersInventory }
+            portal.dismiss(.appLaunch)
+            XCTAssertTrue(portal.launchDepartureActive)
+            XCTAssertTrue(portal.presentationAnimating)
+            XCTAssertFalse(portal.presentationDefersInventory)
+            try await self.waitUntil("Mid-opening launch departure did not settle") { !portal.occupied }
+        }
+    }
+
 }
