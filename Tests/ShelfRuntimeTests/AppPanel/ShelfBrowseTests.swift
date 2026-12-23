@@ -280,7 +280,11 @@ final class ShelfBrowseTests: XCTestCase {
         canvas.scrollToListItem("section:Z")
         let savedY = canvas.listScrollY; XCTAssertGreaterThan(savedY,0)
         portal.toggleAlphabet()
-        XCTAssertTrue(portal.alphabetPresented); XCTAssertEqual(canvas.items.count,27)
+        XCTAssertTrue(portal.alphabetPresented); XCTAssertEqual(canvas.items.count,28)
+        XCTAssertEqual(canvas.items.first?.id,ShelfLibrary.mostUsedLetterID)
+        XCTAssertEqual(canvas.items.first?.available,false)
+        XCTAssertFalse(canvas.letterIndex.available.contains(ShelfLibrary.mostUsedSectionKey))
+        canvas.activate?(ShelfLibrary.mostUsedLetterID); XCTAssertTrue(portal.alphabetPresented)
         XCTAssertFalse(canvas.items.first(where:{$0.id == "letter:B"})!.available)
         canvas.activate?("letter:B"); XCTAssertTrue(portal.alphabetPresented)
         canvas.activate?("letter:A"); XCTAssertFalse(portal.alphabetPresented); XCTAssertEqual(canvas.listScrollY,0,accuracy:1)
@@ -1131,5 +1135,259 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertEqual(canvas.selected, "app:1")
 
         try await portal.stop()
+    }
+
+    @MainActor func testListMostUsedSectionJumpGridContextMenuFreezeAndToggle() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = directory.appendingPathComponent("Apps")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let runningApp = try XCTUnwrap(NSWorkspace.shared.runningApplications.first {
+            ($0.bundleIdentifier?.isEmpty == false) && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        })
+        let liveBundleID = try XCTUnwrap(runningApp.bundleIdentifier)
+
+        var specs: [(id: String, name: String)] = [
+            ("test.most.0", "Alpha Zero"),
+            ("test.most.1", "Alpha One"),
+            ("test.most.2", "Bravo Two"),
+            ("test.most.3", "Charlie Three"),
+            ("test.most.4", "Delta Four"),
+            ("test.most.5", "Echo Five"),
+            ("test.most.6", "Foxtrot Six"),
+            (liveBundleID, "Golf Live"),
+        ]
+        for i in 0..<24 {
+            specs.append(("test.most.zulu.\(i)", "Zulu \(String(format: "%02d", i))"))
+        }
+        var urlsByID: [String: URL] = [:]
+        for spec in specs {
+            let bundleURL = root.appendingPathComponent(spec.name + ".app")
+            let contents = bundleURL.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+            let plist = ["CFBundleIdentifier": spec.id, "CFBundleName": spec.name, "CFBundlePackageType": "APPL", "CFBundleExecutable": "fixture"]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            let executable = contents.appendingPathComponent("MacOS/fixture")
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            urlsByID[spec.id] = bundleURL
+        }
+
+        let now = Date().timeIntervalSince1970
+        let usageURL = directory.appendingPathComponent("shelf-usage.json")
+        let seededHistory = ShelfUsageHistory(entries: [
+            "test.most.0": .init(score: 0.70, lastUsed: now - 60),
+            "test.most.1": .init(score: 0.60, lastUsed: now - 60),
+            "test.most.2": .init(score: 0.50, lastUsed: now - 60),
+            "test.most.3": .init(score: 0.40, lastUsed: now - 60),
+            "test.most.4": .init(score: 0.30, lastUsed: now - 60),
+            "test.most.5": .init(score: 0.20, lastUsed: now - 60),
+            "test.most.6": .init(score: 0.10, lastUsed: now - 60),
+        ])
+        try seededHistory.save(to: usageURL)
+
+        var launchedURLs: [URL] = []
+        let portal = ShelfPortal(
+            directory: directory,
+            catalogueProvider: ApplicationIndex(directory: directory, roots: [root]),
+            applicationLauncher: { url, done in
+                launchedURLs.append(url)
+                done(nil)
+            },
+            requiresSpaceSwitch: { _ in false }
+        )
+        portal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: true)
+        portal.start()
+        defer { Task { try? await portal.stop() } }
+
+        func waitUntil(_ message: String, timeout: TimeInterval = 2.0, _ predicate: () -> Bool) async throws {
+            let deadline = CACurrentMediaTime() + timeout
+            while !predicate() {
+                if CACurrentMediaTime() >= deadline { XCTFail(message); return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await waitUntil("Initial scan did not finish") {
+            portal.persistenceState.loaded && portal.categoryControlsReady && portal.categoryApplications.count == specs.count
+        }
+
+        let anchor = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.minY + 6, width: 32, height: 32)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Open did not settle") { portal.occupied && !portal.presentationAnimating }
+        let canvas = try XCTUnwrap(portal.canvas)
+        portal.switchBrowseMode(.list)
+        try await waitUntil("List mode did not settle") { canvas.browseMode == .list && !canvas.browseTransition.active }
+
+        // Most used prepends header + max 6 frequent rows while keeping all apps in A-Z below.
+        XCTAssertEqual(canvas.items.first?.id, ShelfLibrary.mostUsedSectionID)
+        XCTAssertEqual(canvas.items.first?.name, ShelfLibrary.mostUsedHeaderTitle)
+        XCTAssertEqual(canvas.items.first?.presentation, .letterHeader)
+        let expectedTop6 = (0..<6).map { ShelfLibrary.mostUsedRowID(for: "test.most.\($0)") }
+        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedTop6)
+        XCTAssertEqual(canvas.items[7].id, "section:A")
+        for i in 0..<6 {
+            XCTAssertTrue(canvas.items.contains(where: { $0.id == "test.most.\(i)" }), "App must remain in A-Z below")
+        }
+
+        // Right-side index rail starts with most-used star and highlights it at top.
+        XCTAssertEqual(canvas.letterIndex.letters.first, ShelfLibrary.mostUsedSectionKey)
+        XCTAssertEqual(canvas.letterIndex.letters.count, 28)
+        XCTAssertTrue(canvas.letterIndex.available.contains(ShelfLibrary.mostUsedSectionKey))
+        XCTAssertEqual(canvas.letterIndex.currentLetter, ShelfLibrary.mostUsedSectionKey)
+
+        // Clicking section:most-used opens the 28-item 7x4 jump grid with letter:most-used at slot 0.
+        canvas.scrollToListItem("section:Z")
+        XCTAssertGreaterThan(canvas.listScrollY, 0)
+        canvas.activate?(ShelfLibrary.mostUsedSectionID)
+        XCTAssertTrue(portal.alphabetPresented)
+        XCTAssertEqual(canvas.items.count, 28)
+        XCTAssertEqual(canvas.pageLayout.geometry.columns, 7)
+        XCTAssertEqual(canvas.pageLayout.geometry.rows, 4)
+        XCTAssertEqual(canvas.items.first?.id, ShelfLibrary.mostUsedLetterID)
+        XCTAssertEqual(canvas.items.first?.available, true)
+        canvas.activate?(ShelfLibrary.mostUsedLetterID)
+        XCTAssertFalse(portal.alphabetPresented)
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+        XCTAssertEqual(canvas.letterIndex.currentLetter, ShelfLibrary.mostUsedSectionKey)
+
+        // Right-click menu on frequent row includes "Remove from Most used"; A-Z row does not.
+        let frequentMenu = try XCTUnwrap(canvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: "test.most.0")))
+        let removeItem = try XCTUnwrap(frequentMenu.items.first(where: { $0.title == "Remove from Most used" }))
+        let normalMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.most.0"))
+        XCTAssertFalse(normalMenu.items.contains(where: { $0.title == "Remove from Most used" }))
+        removeItem.perform()
+        await portal.drainSaves()
+        let expectedAfterRemove = (1..<7).map { ShelfLibrary.mostUsedRowID(for: "test.most.\($0)") }
+        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove)
+        XCTAssertTrue(canvas.items.contains(where: { $0.id == "test.most.0" }), "Removed app stays in A-Z")
+        let persistedAfterRemove = try XCTUnwrap(try ShelfUsageHistory.load(from: usageURL))
+        XCTAssertNil(persistedAfterRemove.entries["test.most.0"])
+
+        // Live activation while panel is open records to disk without reshuffling rows until next open.
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: NSWorkspace.shared,
+            userInfo: [NSWorkspace.applicationUserInfoKey: runningApp]
+        )
+        await portal.drainSaves()
+        let persistedAfterLive = try XCTUnwrap(try ShelfUsageHistory.load(from: usageURL))
+        XCTAssertNotNil(persistedAfterLive.entries[liveBundleID])
+        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Most used stays frozen while open")
+        portal.toggleAlphabet()
+        portal.toggleAlphabet()
+        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Reprojection while open stays frozen")
+        // Dock badge updates while open must refresh badges without unfreezing Most used order.
+        portal.updateNotificationBadges(["test.most.1": "3"])
+        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Badge update while open must keep Most used frozen")
+        XCTAssertEqual(canvas.items.first(where: { $0.id == ShelfLibrary.mostUsedRowID(for: "test.most.1") })?.notificationBadge, "3")
+
+        // Closing and reopening reflects the newly recorded top app.
+        portal.dismiss(.settings)
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopen did not settle") { portal.occupied && !portal.presentationAnimating }
+        XCTAssertEqual(canvas.items[1].id, ShelfLibrary.mostUsedRowID(for: liveBundleID))
+
+        // Sparse state (2 apps) shows only those 2 rows under Most used.
+        for id in [liveBundleID, "test.most.1", "test.most.4", "test.most.5", "test.most.6"] {
+            if let item = canvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: id)).items.first(where: { $0.title == "Remove from Most used" }) {
+                item.perform()
+            }
+        }
+        await portal.drainSaves()
+        XCTAssertEqual(canvas.items.first?.id, ShelfLibrary.mostUsedSectionID)
+        XCTAssertEqual(canvas.items[1].id, ShelfLibrary.mostUsedRowID(for: "test.most.2"))
+        XCTAssertEqual(canvas.items[2].id, ShelfLibrary.mostUsedRowID(for: "test.most.3"))
+        XCTAssertEqual(canvas.items[3].id, "section:A")
+
+        // Clicking a frequent row launches the underlying app URL.
+        canvas.activate?(ShelfLibrary.mostUsedRowID(for: "test.most.2"))
+        try await waitUntil("Launch departure did not finish") { !portal.occupied }
+        XCTAssertEqual(launchedURLs.last?.standardizedFileURL, urlsByID["test.most.2"]?.standardizedFileURL)
+
+        // Toggling showMostUsed OFF hides section, disables star index, and deletes shelf-usage.json.
+        portal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopen before toggle OFF did not settle") { portal.occupied && !portal.presentationAnimating }
+        XCTAssertEqual(canvas.items.first?.id, ShelfLibrary.mostUsedSectionID)
+        portal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: false)
+        await portal.drainSaves()
+        XCTAssertEqual(canvas.items.first?.id, "section:A")
+        XCTAssertFalse(canvas.items.contains(where: { $0.id == ShelfLibrary.mostUsedSectionID }))
+        XCTAssertFalse(canvas.letterIndex.available.contains(ShelfLibrary.mostUsedSectionKey))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: usageURL.path))
+
+        // Re-enabling showMostUsed re-triggers Spotlight seeding cleanly.
+        portal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: true)
+        try await waitUntil("Re-enabling showMostUsed did not recreate shelf-usage.json via Spotlight seed") {
+            FileManager.default.fileExists(atPath: usageURL.path)
+        }
+        try await portal.stop()
+
+        // Corrupt shelf-usage.json is preserved on subsequent usage events until user toggles Most used OFF.
+        let corruptPayload = Data("{corrupt-usage-payload".utf8)
+        try corruptPayload.write(to: usageURL)
+        var failNextLaunch = true
+        let corruptPortal = ShelfPortal(
+            directory: directory,
+            catalogueProvider: ApplicationIndex(directory: directory, roots: [root]),
+            applicationLauncher: { _, done in
+                done(failNextLaunch ? CocoaError(.fileNoSuchFile) : nil)
+            },
+            requiresSpaceSwitch: { _ in false }
+        )
+        corruptPortal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: true)
+        corruptPortal.start()
+        defer { Task { try? await corruptPortal.stop() } }
+        try await waitUntil("Corrupt-file portal scan did not finish") {
+            corruptPortal.persistenceState.loaded && corruptPortal.categoryControlsReady && corruptPortal.categoryApplications.count == specs.count
+        }
+        corruptPortal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Corrupt-file portal open did not settle") { corruptPortal.occupied && !corruptPortal.presentationAnimating }
+        let corruptCanvas = try XCTUnwrap(corruptPortal.canvas)
+        XCTAssertFalse(corruptCanvas.items.contains(where: { $0.id == ShelfLibrary.mostUsedSectionID }))
+
+        // Launch failure and subsequent live activation must not overwrite the corrupt file.
+        corruptCanvas.activate?("test.most.0")
+        try await waitUntil("Failed launch departure did not finish") { !corruptPortal.occupied }
+        failNextLaunch = false
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: NSWorkspace.shared,
+            userInfo: [NSWorkspace.applicationUserInfoKey: runningApp]
+        )
+        await corruptPortal.drainSaves()
+        XCTAssertEqual(try Data(contentsOf: usageURL), corruptPayload, "Corrupt shelf-usage.json must not be clobbered by usage writes")
+
+        // Turning Most used OFF deletes the corrupt file and clears save protection; re-enabling seeds cleanly.
+        corruptPortal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: false)
+        await corruptPortal.drainSaves()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: usageURL.path))
+        corruptPortal.configure(.init(), alignment: .center, animation: .scale, showMostUsed: true)
+        try await waitUntil("Re-enabling after corrupt delete did not recreate valid shelf-usage.json") {
+            FileManager.default.fileExists(atPath: usageURL.path)
+        }
+        XCTAssertNotNil(try ShelfUsageHistory.load(from: usageURL))
+
+        // Failed launch does not record usage; successful launch does.
+        corruptPortal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopen after recovery did not settle") { corruptPortal.occupied && !corruptPortal.presentationAnimating }
+        failNextLaunch = true
+        corruptCanvas.activate?("test.most.0")
+        try await waitUntil("Failed launch departure did not close") { !corruptPortal.occupied }
+        await corruptPortal.drainSaves()
+        XCTAssertNil(try ShelfUsageHistory.load(from: usageURL)?.entries["test.most.0"])
+
+        corruptPortal.toggle(at: anchor, on: screen, style: .init())
+        try await waitUntil("Reopen for successful launch did not settle") { corruptPortal.occupied && !corruptPortal.presentationAnimating }
+        failNextLaunch = false
+        corruptCanvas.activate?("test.most.0")
+        try await waitUntil("Successful launch departure did not close") { !corruptPortal.occupied }
+        await corruptPortal.drainSaves()
+        XCTAssertNotNil(try ShelfUsageHistory.load(from: usageURL)?.entries["test.most.0"])
+        try await corruptPortal.stop()
     }
 }

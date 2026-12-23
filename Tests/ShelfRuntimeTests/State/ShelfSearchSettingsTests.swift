@@ -29,6 +29,18 @@ final class ShelfSearchSettingsTests: XCTestCase {
         settings.defaults.set("invalid-density",forKey:"shelfDensity")
         XCTAssertEqual(Settings(suite:suite).shelfConfiguration.density,.standard)
 
+        XCTAssertTrue(settings.shelfShowMostUsed)
+        XCTAssertTrue(model.binding(\.shelfShowMostUsed).wrappedValue)
+        model.refresh()
+        let beforeMostUsedRevision = model.revision
+        model.binding(\.shelfShowMostUsed).wrappedValue = false
+        model.refresh()
+        XCTAssertNotEqual(model.revision, beforeMostUsedRevision)
+        XCTAssertFalse(model.binding(\.shelfShowMostUsed).wrappedValue)
+        XCTAssertFalse(Settings(suite:suite).shelfShowMostUsed)
+        model.binding(\.shelfShowMostUsed).wrappedValue = true
+        XCTAssertTrue(Settings(suite:suite).shelfShowMostUsed)
+
         model.resetGrid()
         XCTAssertEqual(Settings(suite:suite).shelfConfiguration,.init())
     }

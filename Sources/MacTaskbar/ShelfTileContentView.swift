@@ -193,11 +193,20 @@ struct ShelfTileOutline: Shape {
                     RoundedRectangle(cornerRadius:14).fill(Color.primary.opacity(face.pressed ? 0.13 : 0.055))
                         .frame(width:selection.width,height:selection.height).position(x:selection.midX,y:selection.midY)
                 }
-                Text(item.name).font(.system(size:choice ? 28 : 15,weight:letter ? .medium : .regular))
-                    .foregroundStyle(item.available ? (letter && !choice ? Color.secondary : Color.primary) : Color(nsColor:.tertiaryLabelColor))
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(width:max(0,rect.width),height:rect.height,alignment:choice ? .center : .leading)
-                    .position(x:rect.midX,y:rect.midY)
+                let foreground = item.available ? (letter && !choice ? Color.secondary : Color.primary) : Color(nsColor:.tertiaryLabelColor)
+                if choice && item.id == ShelfLibrary.mostUsedLetterID {
+                    Image(systemName:"star.fill")
+                        .font(.system(size:17,weight:.medium))
+                        .foregroundStyle(foreground)
+                        .frame(width:max(0,rect.width),height:rect.height,alignment:.center)
+                        .position(x:rect.midX,y:rect.midY)
+                } else {
+                    Text(item.name).font(.system(size:choice ? 19 : 15,weight:letter ? .medium : .regular))
+                        .foregroundStyle(foreground)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(width:max(0,rect.width),height:rect.height,alignment:choice ? .center : .leading)
+                        .position(x:rect.midX,y:rect.midY)
+                }
             }
         }.frame(width:size.width,height:size.height,alignment:.topLeading).accessibilityHidden(true)
     }

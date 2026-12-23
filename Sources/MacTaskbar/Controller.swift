@@ -270,7 +270,7 @@ import TaskbarCore
         stickies.setEnabled(settings.stickiesEnabled, style: settings.style, cardSize: settings.stickiesCardSize,
                             customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) })
         stickies.start()
-        shelf.configure(settings.shelfConfiguration,alignment: settings.barAlignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style)
+        shelf.configure(settings.shelfConfiguration,alignment: settings.barAlignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style,showMostUsed: settings.shelfShowMostUsed)
         shelf.start()
         workArea.configure(enabled: settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
         displays = DisplayState.read()
@@ -290,7 +290,7 @@ import TaskbarCore
             self.appliedRenderingMode = self.settings.style.renderingMode
             self.appliedTheme = self.settings.theme
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
-            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style)
+            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style,showMostUsed: self.settings.shelfShowMostUsed)
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
             if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                 self.refreshNotificationBadges()

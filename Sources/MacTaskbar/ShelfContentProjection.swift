@@ -86,14 +86,20 @@ struct ShelfContentProjection {
 
     init(tree: ShelfArrangement, applications: [String:ShelfApplication], visibleCatalogue: [ShelfApplication],
          parents: [String:String], mode: ShelfBrowseMode, folder: String?, query: String,
-         selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])], alphabet: Bool,
+         selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])],
+         mostUsed: [ShelfApplication], alphabet: Bool,
          folderLimits:(columns:Int,rows:Int,wideColumns:Int), badges: [String:String]) {
         scope = folder; title = folder.flatMap { tree.folders[$0]?.name } ?? ""
         self.query = query; self.mode = mode; self.alphabet = alphabet; positions = tree.positions ?? [:]
         let list = mode == .list && query.isEmpty
         var ids = tree.visibleItems(in:folder,hiding:hidden)
         if list {
-            ids = alphabet ? ShelfLibrary.letters.map { "letter:"+$0 } : sections.flatMap { ["section:"+$0.letter] + $0.apps.map(\.id) }
+            if alphabet {
+                ids = [ShelfLibrary.mostUsedLetterID] + ShelfLibrary.letters.map { "letter:"+$0 }
+            } else {
+                let frequent = mostUsed.isEmpty ? [] : [ShelfLibrary.mostUsedSectionID] + mostUsed.map { ShelfLibrary.mostUsedRowID(for: $0.id) }
+                ids = frequent + sections.flatMap { ["section:"+$0.letter] + $0.apps.map(\.id) }
+            }
         }
         if !query.isEmpty {
             let normalizedQuery = ShelfSearch.normalize(query)
@@ -105,7 +111,15 @@ struct ShelfContentProjection {
         }
         self.selection = selection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
         for id in ids {
-            if list, id.hasPrefix("section:") || id.hasPrefix("letter:") {
+            if list, id == ShelfLibrary.mostUsedLetterID {
+                items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"Jump to Most used",folder:false,
+                                              available:!mostUsed.isEmpty,presentation:.letterChoice))
+                artworkIDs.append([])
+            } else if list, id == ShelfLibrary.mostUsedSectionID {
+                items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"Choose another section",folder:false,
+                                              available:true,presentation:.letterHeader))
+                artworkIDs.append([])
+            } else if list, id.hasPrefix("section:") || id.hasPrefix("letter:") {
                 let letter = String(id.split(separator:":").last!)
                 items.append(ShelfTileContent(id:id,name:letter,detail:alphabet ? "Jump to letter" : "Choose another letter",folder:false,
                                               available:sections.contains(where:{$0.letter == letter}),presentation:alphabet ? .letterChoice : .letterHeader))
@@ -119,10 +133,11 @@ struct ShelfContentProjection {
                 items.append(tile)
                 artworkIDs.append(tile.previewIDs)
             } else {
-                let app = applications[id], parent = parents[id].flatMap { tree.folders[$0]?.name }
-                items.append(ShelfTileContent(id:id,name:app?.name ?? id,detail:app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",
-                                              folder:false,available:app != nil,presentation:list ? .list : .grid,notificationBadge:badges[id]))
-                artworkIDs.append([id])
+                let appID = list ? ShelfLibrary.appID(forRowID: id) : id
+                let app = applications[appID], parent = parents[appID].flatMap { tree.folders[$0]?.name }
+                items.append(ShelfTileContent(id:id,name:app?.name ?? appID,detail:app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",
+                                              folder:false,available:app != nil,presentation:list ? .list : .grid,notificationBadge:badges[appID]))
+                artworkIDs.append([appID])
             }
         }
     }

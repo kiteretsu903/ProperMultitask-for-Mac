@@ -271,6 +271,10 @@ final class Settings {
         get { defaults.object(forKey: "shelfNotificationBadges") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "shelfNotificationBadges"); changed?() }
     }
+    var shelfShowMostUsed: Bool {
+        get { defaults.object(forKey: "shelfShowMostUsed") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "shelfShowMostUsed"); changed?() }
+    }
     var taskbarNotificationBadges: Bool {
         get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }

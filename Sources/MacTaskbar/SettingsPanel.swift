@@ -235,7 +235,7 @@ struct ShelfCategoryManagerData {
             "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
-            "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)",
+            "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)|\(s.shelfShowMostUsed)",
             "\(controller.shelf.categoryUIRevision)",
             "\(s.taskbarNotificationBadges)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
@@ -963,6 +963,7 @@ struct ShelfCategoryManagerData {
                     subtitle: "Only available for apps shown in the Dock (pinned or running).",
                     id: "shelf-notification-badges"
                 )
+                toggle("Show Most used in List", \Settings.shelfShowMostUsed, id: "shelf-show-most-used")
             } header: {
                 VStack(alignment: .leading, spacing: 18) {
                     if model.aiAvailability.shouldShowEntry && !settings.dismissedAICategoryBanner {

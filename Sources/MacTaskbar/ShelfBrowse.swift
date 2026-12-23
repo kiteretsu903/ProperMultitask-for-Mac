@@ -38,7 +38,27 @@ enum ShelfLibrary {
             return .init(id:app.id,categoryID:"category:"+name,categoryName:name)
         }
     }
+    static let mostUsedSectionKey = "most-used"
+    static let mostUsedHeaderTitle = "Most used"
+    static let mostUsedSectionID = "section:" + mostUsedSectionKey
+    static let mostUsedLetterID = "letter:" + mostUsedSectionKey
+    static let mostUsedRowPrefix = "frequent:"
     static let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init) + ["#"]
+    static let indexKeys = [mostUsedSectionKey] + letters
+    static func mostUsedRowID(for appID: String) -> String {
+        mostUsedRowPrefix + appID
+    }
+    static func isMostUsedRow(_ id: String) -> Bool {
+        id.hasPrefix(mostUsedRowPrefix)
+    }
+    static func appID(forRowID id: String) -> String {
+        isMostUsedRow(id) ? String(id.dropFirst(mostUsedRowPrefix.count)) : id
+    }
+    static func sectionKey(forHeaderID id: String) -> String? {
+        guard id.hasPrefix("section:") else { return nil }
+        let key = String(id.dropFirst("section:".count))
+        return key.isEmpty ? nil : key
+    }
     static func letter(_ name: String) -> String {
         let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
         let latin = clean.applyingTransform(.toLatin,reverse:false) ?? clean

@@ -827,12 +827,15 @@ final class ShelfTile: NSView {
     func cancelLetterJumpMotion() {
         content.layer?.removeAnimation(forKey:"shelf-letter-jump")
     }
+    private static func sectionKeys(in items: [ShelfTileContent]) -> Set<String> {
+        Set(items.compactMap { $0.presentation == .letterHeader ? ShelfLibrary.sectionKey(forHeaderID: $0.id) : nil })
+    }
     func scrollToListItem(_ id:String, animated:Bool = false) {
         guard verticalList, let i = items.firstIndex(where:{$0.id == id}), let frame = pageLayout.frame(at:i) else { return }
         cancelOuterBounce()
         let previous = listScrollY
         let displayed = content.layer?.presentation()?.transform.m42 ?? 0
-        indexTargetLetter = items[i].presentation == .letterHeader ? items[i].name : nil
+        indexTargetLetter = items[i].presentation == .letterHeader ? ShelfLibrary.sectionKey(forHeaderID: items[i].id) : nil
         setListScroll(i == 0 ? 0 : frame.minY)
         // Materialize the target before playback. A small directional glide is
         // independent of section distance, so fast scrubbing never chases a
@@ -855,8 +858,10 @@ final class ShelfTile: NSView {
             // Several short tail sections share the same clamped offset. Keep
             // the user's index target until actual list navigation takes over.
             letterIndex.setCurrent(letter)
-        } else if let index = maximum > 1 && listScrollY >= maximum-1 ? pageLayout.geometry.listHeaders.last : pageLayout.geometry.listHeader(at:listScrollY), items.indices.contains(index) {
-            letterIndex.setCurrent(items[index].name)
+        } else if let index = maximum > 1 && listScrollY >= maximum-1 ? pageLayout.geometry.listHeaders.last : pageLayout.geometry.listHeader(at:listScrollY),
+                  items.indices.contains(index),
+                  let key = ShelfLibrary.sectionKey(forHeaderID: items[index].id) {
+            letterIndex.setCurrent(key)
         }
         verticalScrollChanged?()
     }
@@ -1810,7 +1815,7 @@ final class ShelfTile: NSView {
             listSelection.update(animated:selectionChanged)
             empty.isHidden = !items.isEmpty
             empty.text = "No applications in this view"
-            letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
+            letterIndex.configure(available:Self.sectionKeys(in:items))
             renderedCanvasSize = bounds.size
             laidOutSize = bounds.size; laidOutScope = nil; laidOutSearching = false; laidOutCount = items.count
             updateRootHeaderVisibility(forFolderClose:closingFolder)
@@ -1883,7 +1888,7 @@ final class ShelfTile: NSView {
         }
         empty.isHidden = !items.isEmpty
         empty.text = searching ? "No matching applications" : "No applications in this view"
-        letterIndex.configure(available:Set(items.filter { $0.presentation == .letterHeader }.map(\.name)))
+        letterIndex.configure(available:Self.sectionKeys(in:items))
         // The flight needs final page geometry, not a synchronous SwiftUI layout
         // of the retained root, header and all their descendants.
         if reuseRoot {
@@ -2212,7 +2217,7 @@ final class ShelfTile: NSView {
                                 pageLayout:layout,items:projection.items,rootPositions:projection.positions,
                                 selected:projection.selection,listScrollY:clampedListY,categorySize:categorySize,
                                 categoryAnchorsGrid:mode == .categories ? grid : nil,projection:projection,
-                                availableLetters:Set(projection.items.filter { $0.presentation == .letterHeader }.map(\.name)),
+                                availableLetters:Self.sectionKeys(in:projection.items),
                                 revision:revision,canvasSize:bounds.size)
     }
     func repositionBrowseScene(_ scene: ShelfBrowseScene, page: Int, listScrollY: CGFloat, selection: String?) {
@@ -2254,7 +2259,7 @@ final class ShelfTile: NSView {
         let previousPage = targetPage
         let previousScrollY = scroll.contentView.bounds.minY
         let previousPages = pages
-        let previousLetters = Set(items.filter { $0.presentation == .letterHeader }.map(\.name))
+        let previousLetters = Self.sectionKeys(in:items)
         let incomingAligned = scene.alignedWithPage
         scene.content.unfreezePresentation()
         scene.content.sceneSelection = nil

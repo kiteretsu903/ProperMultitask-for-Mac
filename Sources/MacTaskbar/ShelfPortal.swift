@@ -81,6 +81,185 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var artworkDeliveryActive = false
     private var browseSave: Task<Void,Never>?
     private var browsePreferencesURL: URL { directory.appendingPathComponent("shelf-browse.json") }
+    private var showMostUsed = true
+    private var usageHistory = ShelfUsageHistory()
+    private var usageLoaded = false
+    private var usageLoadFailed = false
+    private var needsSpotlightUsageSeed = false
+    private var usageSeedToken: UInt64 = 0
+    private var usageSeedTask: Task<Void,Never>?
+    private var usageSaveTask: Task<Void,Never>?
+    private var sessionMostUsedIDs: [String]?
+    private var deferredUsageProjection = false
+    private var usageURL: URL { directory.appendingPathComponent("shelf-usage.json") }
+    private func computeMostUsedIDs(at now: TimeInterval = Date().timeIntervalSince1970) -> [String] {
+        guard showMostUsed else { return [] }
+        let eligible = Set(visibleCatalogue.map(\.id))
+        return usageHistory.topAppIDs(among: eligible, limit: ShelfUsageHistory.defaultLimit, at: now)
+    }
+    private func resolvedMostUsedApps() -> [ShelfApplication] {
+        guard showMostUsed else { return [] }
+        let ids: [String]
+        if occupied && !preparingHiddenContent {
+            if let frozen = sessionMostUsedIDs {
+                ids = frozen
+            } else {
+                let computed = computeMostUsedIDs()
+                sessionMostUsedIDs = computed
+                ids = computed
+            }
+        } else {
+            ids = computeMostUsedIDs()
+        }
+        return ids.compactMap { id in
+            guard !hiddenApplications.contains(id) else { return nil }
+            return apps[id]
+        }
+    }
+    private func enqueueUsageSave() {
+        guard !usageLoadFailed else { return }
+        let snapshot = usageHistory
+        let url = usageURL
+        let previous = usageSaveTask
+        usageSaveTask = Task.detached(priority: .utility) {
+            await previous?.value
+            do {
+                try snapshot.save(to: url)
+            } catch {
+                NSLog("Could not save App Panel usage history: %@", error.localizedDescription)
+            }
+        }
+    }
+    private func enqueueUsageDelete() {
+        let url = usageURL
+        let previous = usageSaveTask
+        usageSaveTask = Task.detached(priority: .utility) {
+            await previous?.value
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            } catch {
+                NSLog("Could not remove App Panel usage history: %@", error.localizedDescription)
+            }
+        }
+    }
+    private func invalidateListBrowseScene() {
+        if let stale = warmBrowseScenes.removeValue(forKey: .list), stale.stage.superview === canvas?.parkedBrowseHost {
+            stale.stage.removeFromSuperview()
+        }
+        if browsePreferences.mode == .list || retiringBrowseScene?.mode == .list || browsePreview?.mode == .list {
+            invalidateBrowseSceneCache()
+        }
+    }
+    private func setShowMostUsed(_ enabled: Bool) {
+        guard showMostUsed != enabled else { return }
+        showMostUsed = enabled
+        usageSeedToken &+= 1
+        usageSeedTask?.cancel()
+        usageSeedTask = nil
+        sessionMostUsedIDs = nil
+        invalidateListBrowseScene()
+        hiddenContentPrepared = false
+        if enabled {
+            usageLoaded = true
+            needsSpotlightUsageSeed = true
+            scheduleSpotlightUsageSeedIfNeeded()
+        } else {
+            usageLoaded = true
+            usageLoadFailed = false
+            needsSpotlightUsageSeed = false
+            usageHistory = ShelfUsageHistory()
+            enqueueUsageDelete()
+        }
+        projectUsageChanges()
+    }
+    private func scheduleSpotlightUsageSeedIfNeeded() {
+        guard intent.lifecycle == .running, showMostUsed, usageLoaded, needsSpotlightUsageSeed,
+              categoryCatalogueReady, !catalogue.isEmpty, usageSeedTask == nil else { return }
+        usageSeedToken &+= 1
+        let token = usageSeedToken
+        let generation = intent.generation
+        let targets = catalogue.map { ($0.id, $0.url) }
+        usageSeedTask = Task.detached(priority: .utility) { [weak self] in
+            var entries: [(id: String, useCount: Int, lastUsed: TimeInterval?)] = []
+            for (id, url) in targets {
+                if Task.isCancelled { return }
+                guard let item = MDItemCreateWithURL(nil, url as CFURL) else { continue }
+                let useCount = (MDItemCopyAttribute(item, "kMDItemUseCount" as CFString) as? NSNumber)?.intValue ?? 0
+                let lastUsed = (MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date)?.timeIntervalSince1970
+                if useCount > 0 || lastUsed != nil {
+                    entries.append((id: id, useCount: useCount, lastUsed: lastUsed))
+                }
+            }
+            if Task.isCancelled { return }
+            let collected = entries
+            await MainActor.run { [weak self] in
+                guard let self, self.usageSeedToken == token else { return }
+                self.usageSeedTask = nil
+                guard self.intent.lifecycle == .running, self.intent.generation == generation,
+                      self.showMostUsed, self.needsSpotlightUsageSeed else { return }
+                self.needsSpotlightUsageSeed = false
+                let now = Date().timeIntervalSince1970
+                var seededAny = false
+                for entry in collected {
+                    if self.usageHistory.seed(appID: entry.id, useCount: entry.useCount, lastUsed: entry.lastUsed, at: now) {
+                        seededAny = true
+                    }
+                }
+                self.enqueueUsageSave()
+                guard seededAny else { return }
+                self.invalidateListBrowseScene()
+                self.hiddenContentPrepared = false
+                if !self.occupied {
+                    self.sessionMostUsedIDs = nil
+                } else if self.sessionMostUsedIDs?.isEmpty != false {
+                    self.sessionMostUsedIDs = nil
+                    self.projectUsageChanges()
+                }
+            }
+        }
+    }
+    private func usageAppID(for running: NSRunningApplication?) -> String? {
+        guard let running else { return nil }
+        if let bundleID = running.bundleIdentifier, !bundleID.isEmpty, apps[bundleID] != nil {
+            return bundleID
+        }
+        if let url = running.bundleURL {
+            let pathID = "path:" + url.resolvingSymlinksInPath().standardizedFileURL.absoluteString
+            if apps[pathID] != nil { return pathID }
+        }
+        return nil
+    }
+    private func recordUsage(appID: String, at timestamp: TimeInterval = Date().timeIntervalSince1970) {
+        guard showMostUsed, usageLoaded, apps[appID] != nil, !hiddenApplications.contains(appID) else { return }
+        guard usageHistory.record(appID: appID, at: timestamp) else { return }
+        enqueueUsageSave()
+        if !occupied {
+            sessionMostUsedIDs = nil
+            invalidateListBrowseScene()
+            hiddenContentPrepared = false
+        }
+    }
+    private func removeFromMostUsed(_ appID: String) {
+        guard showMostUsed, usageHistory.remove(appID: appID) else { return }
+        enqueueUsageSave()
+        sessionMostUsedIDs = occupied ? computeMostUsedIDs() : nil
+        invalidateListBrowseScene()
+        hiddenContentPrepared = false
+        projectUsageChanges()
+    }
+    private func projectUsageChanges() {
+        guard browsePreferences.mode == .list && intent.query.isEmpty else {
+            deferredUsageProjection = false
+            return
+        }
+        if canProjectBadgeChanges {
+            deferredUsageProjection = false
+            project()
+        } else if occupied {
+            deferredUsageProjection = true
+        }
+    }
     private var apps: [String:ShelfApplication] = [:]
     private var deferredCatalogue: (values:[ShelfApplication],preset:Bool,confirmed:Bool)?
     private var catalogueAdmissionOrder: [String] = []
@@ -151,6 +330,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 tree: tree,applications: apps,visibleCatalogue: visibleCatalogue,
                 parents: browsingSnapshot?.index.parents ?? [:],mode: mode,folder: nil,query: "",
                 selection: nil,hidden: hiddenApplications,sections: mode == .list ? alphabetSections : [],
+                mostUsed: mode == .list ? resolvedMostUsedApps() : [],
                 alphabet: false,folderLimits: limits,badges: [:]
             )
             geometry = ShelfCanvas.makeContentGeometry(for: size,mode: mode,gridDimensions: grid,projection: projection)
@@ -322,11 +502,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var revealEnvelope = NSRect.zero
     private var revealHost: ShelfRevealHost?
     private(set) var launchDepartureActive = false
-    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie, style: TaskbarStyle? = nil) {
+    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie, style: TaskbarStyle? = nil, showMostUsed: Bool? = nil) {
         let geometryChanged = value != configuration || self.alignment != alignment
         let animationChanged = self.animation != animation
         let styleChanged = style.map { $0 != currentStyle } ?? false
         let backendChanged = style.map { $0.usesLiquidGlass != currentStyle.usesLiquidGlass } ?? false
+        let mostUsedChanged = showMostUsed.map { $0 != self.showMostUsed } ?? false
+        guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged || mostUsedChanged else { return }
+        if mostUsedChanged, let enabled = showMostUsed { setShowMostUsed(enabled) }
         guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged else { return }
         if gestureSession != nil || deferredOpeningGesture != nil { cancelGesturePresentation(notify:true) }
         // A settled material switch also changes the effective animation. Keep
@@ -407,7 +590,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         writer = storage ?? ShelfSnapshotWriter(url: directory.appendingPathComponent("launcher-layout.json"))
         metrics = ShelfMetrics(enabled: proof)
     }
-    deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel() }
+    deinit { memoryPressure?.cancel(); idleReclaimWork?.cancel(); usageSeedTask?.cancel() }
     var occupied: Bool { presence.occupiesTaskbar }
     var artworkDiagnostics: [String:Int] { artwork.diagnostics }
     var displayID: UInt32? { presence.displayID }
@@ -432,6 +615,34 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     drainPendingFailurePrompts()
                 }
             }
+            if showMostUsed && !usageLoaded {
+                let url = usageURL
+                let pendingSave = usageSaveTask
+                let loadedUsage: Result<ShelfUsageHistory?, Error> = await Task.detached(priority: .utility) {
+                    await pendingSave?.value
+                    do { return .success(try ShelfUsageHistory.load(from: url)) }
+                    catch { return .failure(error) }
+                }.value
+                guard intent.generation == generation, intent.lifecycle == .running else { return }
+                if showMostUsed && !usageLoaded {
+                    usageLoaded = true
+                    switch loadedUsage {
+                    case .success(let saved?):
+                        usageHistory = saved
+                        usageLoadFailed = false
+                        needsSpotlightUsageSeed = false
+                    case .success(nil):
+                        usageHistory = ShelfUsageHistory()
+                        usageLoadFailed = false
+                        needsSpotlightUsageSeed = true
+                    case .failure(let error):
+                        NSLog("Failed to load %@: %@", url.path, error.localizedDescription)
+                        usageHistory = ShelfUsageHistory()
+                        usageLoadFailed = true
+                        needsSpotlightUsageSeed = false
+                    }
+                }
+            }
             let cached = await index.cached()
             guard intent.generation == generation, intent.lifecycle == .running else { return }
             // Start scanning before the first AppKit layout so a cold window
@@ -449,8 +660,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace,NSWorkspace.activeSpaceDidChangeNotification) { [weak self] in self?.dismiss(.spaceChanged) }
-        observe(workspace,NSWorkspace.didActivateApplicationNotification) { [weak self] in
+        observeNotification(workspace,NSWorkspace.didActivateApplicationNotification) { [weak self] note in
             guard let self else { return }
+            let running = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication) ?? NSWorkspace.shared.frontmostApplication
+            if let appID = self.usageAppID(for: running) {
+                self.recordUsage(appID: appID)
+            }
             self.recordEvent("workspaceActivation",details: ["frontPID":NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1,"frontBundle":NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"])
             // Activation notifications can precede the key-window handoff, and
             // a nonactivating panel can remain key over another active app.
@@ -465,7 +680,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.dismiss(.outsideInteraction)
             }
         }
-        for name in [NSWorkspace.didLaunchApplicationNotification,NSWorkspace.didTerminateApplicationNotification,NSWorkspace.didMountNotification,NSWorkspace.didUnmountNotification] {
+        observeNotification(workspace,NSWorkspace.didLaunchApplicationNotification) { [weak self] note in
+            guard let self else { return }
+            if let appID = self.usageAppID(for: note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication) {
+                self.recordUsage(appID: appID)
+            }
+            self.requestScan()
+        }
+        for name in [NSWorkspace.didTerminateApplicationNotification,NSWorkspace.didMountNotification,NSWorkspace.didUnmountNotification] {
             observe(workspace,name) { [weak self] in self?.requestScan() }
         }
         observe(workspace,NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
@@ -500,6 +722,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor () -> Void) {
         tokens.append((center,center.addObserver(forName: name,object: nil,queue: .main) { _ in MainActor.assumeIsolated { action() } }))
+    }
+    private func observeNotification(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (Notification) -> Void) {
+        tokens.append((center,center.addObserver(forName: name,object: nil,queue: .main) { note in MainActor.assumeIsolated { action(note) } }))
     }
     private func requestScan() {
         rescanWork?.cancel()
@@ -567,12 +792,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 enqueueSave(cleaned,sequence:sequence)
             }
         }
+        if confirmed, showMostUsed, usageLoaded {
+            let validIDs = Set(values.map(\.id))
+            if usageHistory.prune(keeping: validIDs) {
+                enqueueUsageSave()
+                invalidateBrowseSceneCache()
+            }
+        }
         let changed = catalogue != values
         if confirmed { categoryCatalogueReady = true }
         if changed { librarySnapshot = nil; cachedSections = nil }
         let needsPreset = applyPreset && loaded && loadError == nil && !layout.applePresetApplied && !values.isEmpty
         guard changed || needsPreset || organizationChanged else {
             if confirmed { synchronizeCategories() }
+            scheduleSpotlightUsageSeedIfNeeded()
             artwork.retryFailuresIfDue(); return
         }
         hiddenContentPrepared = false
@@ -581,7 +814,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if changed {
             catalogue = values; browsingSnapshot = nil
             apps = Dictionary(values.map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
+            if let current = sessionMostUsedIDs {
+                if current.isEmpty && !values.isEmpty {
+                    sessionMostUsedIDs = nil
+                } else if current.contains(where: { apps[$0] == nil || hiddenApplications.contains($0) }) {
+                    sessionMostUsedIDs = nil
+                }
+            }
         }
+        scheduleSpotlightUsageSeedIfNeeded()
         if confirmed { synchronizeCategories() }
         if applyPreset, loaded, loadError == nil, !layout.applePresetApplied, !values.isEmpty {
             let preset = ShelfApplePreset.apply(to: layout.browsing(appending: values.map(\.id)),installedIDs: values.map(\.id))
@@ -634,7 +875,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func acceptCategorySnapshot(_ snapshot: ShelfCategorySnapshot, deferDuringMotion: Bool = false) {
         guard snapshot.revision >= categorySnapshot.revision else { return }
+        let hiddenChanged = categorySnapshot.state.hiddenApplications != snapshot.state.hiddenApplications
         categorySnapshot = snapshot; categoryError = snapshot.loadError; librarySnapshot = nil
+        if hiddenChanged {
+            if !occupied || sessionMostUsedIDs?.contains(where: { snapshot.state.hiddenApplications.contains($0) }) == true {
+                sessionMostUsedIDs = nil
+            }
+        }
         if snapshot.loadError == nil { pendingCategoryFailurePrompt = nil; pendingCategoryFailureIsReconcile = false }
         cachedSections = nil; invalidateBrowseSceneCache()
         canvas?.configureCategoryEditing(available:categoryControlsReady)
@@ -1313,6 +1560,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // Grid views always open on page 0; within-session tab bookmarks
             // start fresh per opening while shortcut/pinch still keep listScroll.
             browseBookmarks.removeAll()
+            sessionMostUsedIDs = nil
+            invalidateBrowseSceneCache()
         }
         if !intent.wantsVisible {
             if animation.usesGenie { invalidateBrowseSceneCache() }
@@ -1539,7 +1788,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.deliverArtwork()
         }
         c.removalKind = { [weak self] id in
-            guard let app = self?.apps[id], !ShelfRemovalKind.protectedPath(app.url) else { return .protected }
+            let appID = ShelfLibrary.appID(forRowID: id)
+            guard let app = self?.apps[appID], !ShelfRemovalKind.protectedPath(app.url) else { return .protected }
             return app.removalKind
         }
         c.removeApp = { [weak self] in self?.confirmRemoval($0) }
@@ -2180,6 +2430,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         pendingCategoryFailureIsReconcile = false
         cancelVisiblePrompts()
         deferredBadgeProjection = false
+        deferredUsageProjection = false
+        sessionMostUsedIDs = nil
         for monitor in [localMonitor,globalMonitor,keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localMonitor = nil; globalMonitor = nil; keyMonitor = nil
         stopAppRootWatcher(); diagnosticsTimer?.invalidate(); diagnosticsTimer = nil
@@ -2214,7 +2466,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         contentProjection = prepared ?? ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
                                                    parents:browsingSnapshot?.index.parents ?? [:],mode:browsePreferences.mode,
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
-                                                   sections:browsePreferences.mode == .list ? alphabetSections : [],alphabet:alphabetPresented,
+                                                   sections:browsePreferences.mode == .list ? alphabetSections : [],
+                                                   mostUsed:browsePreferences.mode == .list ? resolvedMostUsedApps() : [],
+                                                   alphabet:alphabetPresented,
                                                    folderLimits:canvas.folderLimits,badges:activeBadges)
         intent.focus = contentProjection.selection
         canvas.rootPositions = contentProjection.positions
@@ -2322,7 +2576,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         scene.content.applyArtwork(prepared)
     }
     private var hasDeferredPresentation: Bool {
-        deferredBadgeProjection || deferredCategoryProjection || deferredCatalogue != nil || !deferredArtwork.isEmpty
+        deferredBadgeProjection || deferredCategoryProjection || deferredUsageProjection || deferredCatalogue != nil || !deferredArtwork.isEmpty
     }
     private func flushDeferredPresentation() {
         guard intent.lifecycle == .running, intent.drag == nil, !presentationAnimating, !projectingView,
@@ -2335,6 +2589,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if deferredCategoryProjection, (!occupied || canProjectCategoryChanges) {
             deferredCategoryProjection = false
             if occupied { project() }
+        }
+        if deferredUsageProjection, canProjectBadgeChanges {
+            deferredUsageProjection = false
+            if browsePreferences.mode == .list && intent.query.isEmpty { project() }
         }
         if deferredBadgeProjection, canProjectBadgeChanges {
             deferredBadgeProjection = false
@@ -2464,7 +2722,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let activeBadges = notificationBadgesEnabled ? notificationBadges : [:]
         var projection = ShelfContentProjection(tree:tree,applications:apps,visibleCatalogue:visibleCatalogue,
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
-            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],alphabet:false,folderLimits:canvas.folderLimits,badges:activeBadges)
+            hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],
+            mostUsed:mode == .list ? resolvedMostUsedApps() : [],
+            alphabet:false,folderLimits:canvas.folderLimits,badges:activeBadges)
         populateArtwork(&projection)
         let requestedPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:Int.max) } ?? (bookmark?.page ?? 0)
         let scene = canvas.makeBrowseScene(mode:mode,page:requestedPage,listScrollY:listY,
@@ -2968,28 +3228,35 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if browsePreferences.mode == .list, intent.query.isEmpty {
             if id.hasPrefix("section:") { toggleAlphabet(); return }
             if id.hasPrefix("letter:") {
+                if id == ShelfLibrary.mostUsedLetterID {
+                    guard !resolvedMostUsedApps().isEmpty else { return }
+                    alphabetPresented = false; project(); canvas?.scrollToListItem(ShelfLibrary.mostUsedSectionID)
+                    canvas?.animateBrowseChange(); return
+                }
                 let letter = String(id.dropFirst(7))
                 guard alphabetSections.contains(where:{$0.letter == letter}) else { return }
                 alphabetPresented = false; project(); canvas?.scrollToListItem("section:"+letter)
                 canvas?.animateBrowseChange(); return
             }
         }
+        let isMostUsedRow = ShelfLibrary.isMostUsedRow(id)
+        let appID = ShelfLibrary.appID(forRowID: id)
         let tree = browsing(mode:browsePreferences.mode)
-        if tree.folders[id] != nil {
+        if !isMostUsedRow, tree.folders[appID] != nil {
             alertPopover.dismiss(animated: true)
             // Expanded-folder menus may ask to open their own folder before
             // renaming. Keep its original Home bookmark and current page.
-            guard intent.folder != id else { return }
+            guard intent.folder != appID else { return }
             if browsePreferences.mode == .categories { canvas?.setEditingApps(false) }
             interruptPagePlayback()
-            _ = canvas?.folderAnchor(id)
-            let drag = intent.drag; intent.focus = id
-            if intent.folder == nil, let index = contentProjection.items.firstIndex(where: { $0.id == id }), let canvas { intent.page = canvas.pageLayout.geometry.page(for: index) }
-            intent.openFolder(id); intent.drag = drag
+            _ = canvas?.folderAnchor(appID)
+            let drag = intent.drag; intent.focus = appID
+            if intent.folder == nil, let index = contentProjection.items.firstIndex(where: { $0.id == appID }), let canvas { intent.page = canvas.pageLayout.geometry.page(for: index) }
+            intent.openFolder(appID); intent.drag = drag
             project(); canvas?.animateScopeChange(); canvas?.window?.makeFirstResponder(canvas?.content); return
         }
         guard canvas?.editingApps != true, !removingApp else { return }
-        guard let app = apps[id], intent.beginLaunch() != nil else { return }
+        guard let app = apps[appID], intent.beginLaunch() != nil else { return }
         let crossSpace = requiresSpaceSwitch(app.url)
         recordEvent("launchCommitted",details:["crossSpace":crossSpace])
         let epoch = intent.presentationEpoch &+ 1, generation = intent.generation
@@ -2998,8 +3265,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                   self.intent.presentationEpoch == epoch, !self.intent.wantsVisible else { return }
             self.recordEvent("launchRequested",details:["crossSpace":crossSpace,"panelVisible":self.panel?.isVisible ?? false])
             self.applicationLauncher(app.url) { [weak self] error in
-                guard let self, let error else { return }
-                self.recordEvent("launchFailed",details:["app":app.id,"error":error.localizedDescription])
+                guard let self else { return }
+                if let error {
+                    self.recordEvent("launchFailed",details:["app":app.id,"error":error.localizedDescription])
+                } else {
+                    self.recordUsage(appID: app.id)
+                }
             }
         }
         // Only a known cross-Space target waits: finish a 2x departure and hide
@@ -3292,8 +3563,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         presentDialog(dialog)
     }
     private func confirmRemoval(_ id: String) {
+        let appID = ShelfLibrary.appID(forRowID: id)
         guard !removingApp, activeDialog == nil, intent.wantsVisible, loaded,
-              intent.drag == nil, let app = apps[id], panel != nil else { return }
+              intent.drag == nil, let app = apps[appID], panel != nil else { return }
         if let loadError { presentLoadFailure(loadError); return }
         if let saveError { presentSaveFailure(saveError); return }
         let target: ShelfRemovalTarget
@@ -3406,18 +3678,20 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         var menu = AppMenu()
         let tree = browsing(mode:browsePreferences.mode)
         if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
-        if let folder = tree.folders[id] {
+        let isMostUsedRow = ShelfLibrary.isMostUsedRow(id)
+        let appID = ShelfLibrary.appID(forRowID: id)
+        if !isMostUsedRow, let folder = tree.folders[appID] {
             if browsePreferences.mode == .categories {
-                menu.command("Open Category") { [weak self] in self?.activate(id) }
+                menu.command("Open Category") { [weak self] in self?.activate(appID) }
                 guard loaded, loadError == nil, saveError == nil else { return menu }
                 menu.command("Arrange Categories…") { [weak self] in self?.canvas?.setEditingApps(true) }
                 menu.divider()
                 menu.command("Manage Apps & Categories…",symbol:"square.grid.2x2",enabled:categoryControlsReady) { [weak self] in
-                    self?.onManageCategories?(id)
+                    self?.onManageCategories?(appID)
                 }
                 return menu
             }
-            menu.command("Open Folder") { [weak self] in self?.activate(id) }
+            menu.command("Open Folder") { [weak self] in self?.activate(appID) }
             guard loaded, loadError == nil, saveError == nil, browsePreferences.mode == .custom else { return menu }
             menu.command("Rename Folder…") { [weak self] in
                 guard let self else { return }
@@ -3425,7 +3699,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.recordEvent("rename",details: ["phase":"requestedAfterMenu"])
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.intent.wantsVisible, self.intent.presentationEpoch == epoch else { return }
-                    self.activate(id); self.renameID = id; self.canvas?.beginRename(folder.name)
+                    self.activate(appID); self.renameID = appID; self.canvas?.beginRename(folder.name)
                 }
             }
             var sizes = AppMenu()
@@ -3437,46 +3711,52 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 case .nine: icon = "square.grid.3x3"
                 case .eighteen, .twentySeven: icon = "rectangle.grid.3x2"
                 }
-                sizes.command(size.title,symbol:icon,checked:folder.size == size) { [weak self] in self?.change(.resize(id,size)) }
+                sizes.command(size.title,symbol:icon,checked:folder.size == size) { [weak self] in self?.change(.resize(appID,size)) }
             }
             menu.submenu("Folder Size",symbol:"square.grid.2x2",sizes)
             menu.divider()
             menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
-            menu.command("Ungroup Folder") { [weak self] in self?.change(.dissolve(id)) }
+            menu.command("Ungroup Folder") { [weak self] in self?.change(.dissolve(appID)) }
             return menu
         }
         menu.command("Open") { [weak self] in self?.activate(id) }
-        if let app = apps[id] {
+        if let app = apps[appID] {
             menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
         }
-        guard loaded, loadError == nil, saveError == nil else { return menu }
-        if apps[id] != nil && !id.hasPrefix("path:") {
+        if isMostUsedRow, apps[appID] != nil {
             menu.divider()
-            let pinned = isPinnedToTaskbar?(id) ?? false
-            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol:pinned ? "pin.slash" : "pin") { [weak self] in
-                self?.onTogglePinToTaskbar?(id)
+            menu.command("Remove from Most used",symbol:"star.slash") { [weak self] in
+                self?.removeFromMostUsed(appID)
             }
         }
-        if browsePreferences.mode == .custom, browsingSnapshot?.index.parents[id] != nil {
-            menu.command("Move Out of Folder") { [weak self] in self?.change(.move(id,folder: nil,index: tree.root.count)) }
+        guard loaded, loadError == nil, saveError == nil else { return menu }
+        if apps[appID] != nil && !appID.hasPrefix("path:") {
+            menu.divider()
+            let pinned = isPinnedToTaskbar?(appID) ?? false
+            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol:pinned ? "pin.slash" : "pin") { [weak self] in
+                self?.onTogglePinToTaskbar?(appID)
+            }
         }
-        if browsePreferences.mode == .categories, customCategories, apps[id] != nil, let custom = categorySnapshot.state.custom {
+        if !isMostUsedRow, browsePreferences.mode == .custom, browsingSnapshot?.index.parents[appID] != nil {
+            menu.command("Move Out of Folder") { [weak self] in self?.change(.move(appID,folder: nil,index: tree.root.count)) }
+        }
+        if !isMostUsedRow, browsePreferences.mode == .categories, customCategories, apps[appID] != nil, let custom = categorySnapshot.state.custom {
             var destinations = AppMenu()
             for group in custom.groups {
-                destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[id] != group.id,checked:custom.assignments[id] == group.id) { [weak self] in
-                    Task { await self?.changeCategories(.edit(.moveApps([id],to:group.id))) }
+                destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[appID] != group.id,checked:custom.assignments[appID] == group.id) { [weak self] in
+                    Task { await self?.changeCategories(.edit(.moveApps([appID],to:group.id))) }
                 }
             }
             menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
         }
         menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
-        if let app = apps[id] {
+        if let app = apps[appID] {
             menu.divider()
             menu.command("Hide from App Panel",symbol:"eye.slash",enabled:categoryControlsReady) { [weak self] in
-                Task { await self?.changeCategories(.visibility([id],hidden:true)) }
+                Task { await self?.changeCategories(.visibility([appID],hidden:true)) }
             }
             if !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
-                menu.command("Move to Trash…",symbol:"trash") { [weak self] in self?.confirmRemoval(id) }
+                menu.command("Move to Trash…",symbol:"trash") { [weak self] in self?.confirmRemoval(appID) }
             }
         }
         return menu
@@ -3504,7 +3784,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     var persistenceState: (loaded: Bool, layout: ShelfArrangement, accepted: UInt64, durable: UInt64, error: String?) {
         (loaded,layout,sequence,durable,saveError)
     }
-    func drainSaves() async { await saveTail?.value }
+    func drainSaves() async { await saveTail?.value; await usageSaveTask?.value }
     func stop() async throws {
         guard intent.lifecycle != .stopped else { return }
         cancelGesturePreparation()
@@ -3512,12 +3792,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         categoryCatalogueReady = false
         deferredCatalogue = nil; scanAgain = false
         catalogueAdmissionOrder.removeAll()
+        usageSeedToken &+= 1
+        usageSeedTask?.cancel(); usageSeedTask = nil
+        sessionMostUsedIDs = nil; usageLoaded = false; usageLoadFailed = false; needsSpotlightUsageSeed = false; deferredUsageProjection = false
         dismiss(.hostShutdown); intent.beginStop()
         discovery?.cancel(); discovery = nil; rescanWork?.cancel(); queryWork?.cancel()
         idleReclaimWork?.cancel(); idleReclaimWork = nil
         memoryPressure?.cancel(); memoryPressure = nil
         for (center,token) in tokens { center.removeObserver(token) }; tokens.removeAll()
-        artwork.stop(); stopAppRootWatcher(); cancelNewAppAICategorization(); await saveTail?.value; await browseSave?.value; _ = await categoryTask?.value
+        artwork.stop(); stopAppRootWatcher(); cancelNewAppAICategorization(); await saveTail?.value; await browseSave?.value; await usageSaveTask?.value; _ = await categoryTask?.value
         intent.finishStop()
         if let saveError { throw ShelfDataError.invalid(saveError) }
     }

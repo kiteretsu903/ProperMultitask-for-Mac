@@ -15,17 +15,24 @@ import SwiftUI
     var body: some View {
         let value = state.presentation
         VStack(spacing:0) {
-            ForEach(ShelfLibrary.letters,id:\.self) { letter in
-                Button { state.choose?(letter) } label: {
-                    Text(letter).font(.system(size:12,weight:.medium))
-                        .foregroundStyle(letter == value.current ? Color.primary : Color.secondary)
-                        .frame(width:value.size.width,height:value.size.height/CGFloat(ShelfLibrary.letters.count))
-                        .contentShape(Rectangle())
+            ForEach(ShelfLibrary.indexKeys,id:\.self) { key in
+                let isMostUsed = key == ShelfLibrary.mostUsedSectionKey
+                Button { state.choose?(key) } label: {
+                    Group {
+                        if isMostUsed {
+                            Image(systemName:"star.fill").font(.system(size:10,weight:.semibold))
+                        } else {
+                            Text(key).font(.system(size:12,weight:.medium))
+                        }
+                    }
+                    .foregroundStyle(key == value.current ? Color.primary : Color.secondary)
+                    .frame(width:value.size.width,height:value.size.height/CGFloat(ShelfLibrary.indexKeys.count))
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(!value.available.contains(letter))
-                .accessibilityIdentifier("shelf-index-"+letter)
-                .accessibilityLabel("Jump to "+letter)
-                .accessibilityAddTraits(letter == value.current ? .isSelected : [])
+                .buttonStyle(.plain).disabled(!value.available.contains(key))
+                .accessibilityIdentifier("shelf-index-"+key)
+                .accessibilityLabel("Jump to "+(isMostUsed ? ShelfLibrary.mostUsedHeaderTitle : key))
+                .accessibilityAddTraits(key == value.current ? .isSelected : [])
             }
         }.frame(width:value.size.width,height:value.size.height)
     }
@@ -33,14 +40,20 @@ import SwiftUI
 @MainActor private struct ShelfIndexBubbleContent: View {
     @ObservedObject var state: ShelfIndexState
     var body: some View {
-        Text(state.presentation.current ?? "").font(.system(size:24,weight:.medium))
-            .frame(width:48,height:48).accessibilityHidden(true)
+        Group {
+            if state.presentation.current == ShelfLibrary.mostUsedSectionKey {
+                Image(systemName:"star.fill").font(.system(size:20,weight:.medium))
+            } else {
+                Text(state.presentation.current ?? "").font(.system(size:24,weight:.medium))
+            }
+        }
+        .frame(width:48,height:48).accessibilityHidden(true)
     }
 }
 
 // One held mouse gesture owns the whole rail, including gaps between letters.
 @MainActor final class ShelfLetterIndex: NSView {
-    let letters = ShelfLibrary.letters
+    let letters = ShelfLibrary.indexKeys
     private let state = ShelfIndexState()
     private let host: NSHostingView<ShelfIndexContent>
     private let bubbleHost: NSHostingView<ShelfIndexBubbleContent>
