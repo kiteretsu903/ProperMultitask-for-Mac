@@ -176,7 +176,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                 Spacer(minLength:0)
                 if model.aiAvailability.shouldShowEntry {
                     Button(action:openAIOrganizer) {
-                        Label("Organize with AI…",systemImage:"sparkles")
+                        Label("Organize with AI…",systemImage:ShelfAIArtwork.symbolName)
                     }
                     .controlSize(.small)
                     .disabled(!model.categoryControlsReady || !model.aiAvailability.isAvailable)

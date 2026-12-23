@@ -251,6 +251,7 @@ struct ShelfCategoryManagerData {
             overrideDigest,
             hiddenIDs.joined(separator: "|"),
             s.dismissedSetupAlerts.sorted().joined(separator: "|"),
+            "\(s.dismissedAICategoryBanner)",
             "\(accessibilityGranted)|\(screenRecordingGranted)|\(rectangleAvailable)|\(restartAvailable)|\(s.autoRestartRectangle)|\(rectangleExternalChange)|\(rectangleCanReapply)|\(controller.rectangle.layoutHelperUrlEnabled)|\(rectangleLayoutHelperAvailable)|\(rectangleLayoutHelperNeedsMaster)|\(rectangleLayoutHelperRestartAvailable)|\(rectangleRestarting)|\(rectangleLayoutHelperError)|\(controller.rectangle.running != nil)",
             rectangleSummary, status, controller.loginLaunch.status,
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
@@ -952,6 +953,21 @@ struct ShelfCategoryManagerData {
 
     private var launchpad: some View {
         Group {
+            if model.aiAvailability.shouldShowEntry && !settings.dismissedAICategoryBanner {
+                Section {
+                    ShelfAIHeroBanner(
+                        availability: model.aiAvailability,
+                        appCount: model.categoryManagerApplications.count,
+                        ready: model.categoryControlsReady,
+                        organize: { model.owner?.showAIOrganizer() },
+                        dismiss: {
+                            settings.dismissedAICategoryBanner = true
+                            model.refresh()
+                        }
+                    )
+                }
+            }
+
             Section {
                 Picker("Appearance", selection: model.binding(\Settings.shelfAppearance)) {
                     ForEach(ShelfAppearance.allCases, id: \.self) { Text($0.title).tag($0) }

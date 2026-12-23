@@ -93,31 +93,31 @@ enum ShelfModernCategory: String, CaseIterable, Sendable {
     var promptScope: String {
         switch self {
         case .browsers:
-            return "Web browsers handling http/https (Safari, Chrome, Firefox, Brave, Edge, Arc)"
+            return "Web browsers handling http/https (Safari, Chrome, Firefox, Brave, Edge, Arc, Dia)"
         case .ai:
-            return "AI assistants, local LLM runners, AI chat/image/voice/transcription apps (ChatGPT, Claude, Gemini, LM Studio, Ollama); NOT firewalls or system drivers"
+            return "AI assistants, local LLM runners, AI chat/image/voice/agent apps (ChatGPT, Claude, Gemini, LM Studio, Ollama, Mochi Diffusion); NOT firewalls, encryption vaults, subtitle tools, or drivers"
         case .developer:
-            return "IDEs, code editors, terminals, compilers, containers, SDKs, Git/API/database tools"
+            return "IDEs, code editors, terminals, compilers, containers, SDKs, Git/API/database tools (Xcode, VS Code, Cursor, Docker, OrbStack, Terminal)"
         case .communication:
-            return "Messaging, email, voice/video calls, team chat and meetings (Slack, Discord, Zoom, Mail, Messages, WeChat, LINE, Teams, VooV)"
+            return "Messaging, email, voice/video calls, team chat and meetings (Slack, Discord, Zoom, Mail, Messages, WeChat, LINE, Teams, TencentMeeting, VooV); NOT calendar apps"
         case .productivity:
-            return "Notes, calendars, tasks, office documents, PDFs, launchers, contacts, time/focus tools"
+            return "Notes, calendars (Calendar, Google Calendar), tasks, office suites (Word, Excel, PowerPoint, Google Docs/Sheets/Drive, Pages), PDF tools, launchers (Alfred, Raycast), contacts, focus blockers"
         case .design:
-            return "Graphic/UI design, 3D modeling, photo editing, illustration, vector/CAD"
+            return "Graphic/UI design, 3D modeling, photo editing, illustration, vector/CAD (Figma, Cinema 4D, Blender, Photoshop, Lunacy, Photos)"
         case .media:
-            return "Audio/video players, music, podcasts, video/audio/subtitle editing, screen recording, media downloaders"
+            return "Audio/video players, music, podcasts, video/audio/subtitle editing and generation (33字幕, ArcTime, Final Cut, Audacity, HandBrake), screen recording, media downloaders (Bili23), audio enhancers (eqMac)"
         case .reading:
-            return "E-books, dictionaries, flashcards, language learning, academic reference, news, maps, weather"
+            return "E-books (Kindle, calibre, Books), dictionaries and vocabulary/language learning (EuDic, Anki, 英语, 听力, 词典, 単語), academic reference (Zotero), news, maps, weather"
         case .games:
-            return "Video games, chess, game launchers"
+            return "Video games, chess, game launchers (Steam, Chess, Games)"
         case .finance:
-            return "Trading, stocks, banking, budgeting, accounting"
+            return "Trading, stocks, banking, budgeting, accounting (Stocks, 富途牛牛)"
         case .securityNetwork:
-            return "VPNs, firewalls, antivirus, encryption, password/2FA authenticators, remote desktop, network monitors"
+            return "VPNs (Astrill), firewalls (LuLu), antivirus (ESET), encrypted vaults (Cryptomator), password/2FA authenticators (Okta Verify, Passwords), remote desktop (AnyDesk, Windows App), network monitors"
         case .utilities:
-            return "Third-party general utilities, hardware/display/printer/audio helpers, cleaners, virtualization, archive tools"
+            return "Third-party general utilities, virtualization (Parallels Desktop, UTM), hardware/display/printer/peripheral helpers, cleaners (AppCleaner), archivers, screenshot/clipboard/window utilities"
         case .system:
-            return "Built-in macOS system apps and system utilities (System Settings, Activity Monitor, Disk Utility, Console, Calculator, Clock)"
+            return "Built-in macOS system apps and system utilities (System Settings, Activity Monitor, Disk Utility, Console, Calculator, Clock, AirPort Utility, Archive Utility)"
         }
     }
 }
@@ -872,8 +872,12 @@ enum ShelfAICategorizer {
         - \(otherKey): Only if an app clearly does not fit any category above.
 
         Rules:
-        - Use real-world knowledge of the app (name, bundle ID, URL/file hints) instead of blindly copying generic Apple labels like productivity or utilities.
-        - Put web browsers in browsers; team chat/meetings in communication; VPNs, firewalls, antivirus, 2FA, encryption, and remote desktop in security_network; third-party system/hardware/VM helpers in utilities; macOS built-in system apps in system.
+        - Apple's built-in (apple:...) tag is often inaccurate or overly broad (for example, subtitle or media apps tagged developer-tools, browsers tagged productivity, or security tools tagged utilities). Always prioritize what the app actually does based on its name (including Chinese, Japanese, and Korean names), bundle ID, and file/URL hints.
+        - Put subtitle editors/makers (e.g. 字幕, ArcTime), media downloaders, and video/audio editors in media.
+        - Put dictionaries, flashcards, e-books, and language-listening/learning apps (e.g. 听力, 英语, 词典, 単語) in reading.
+        - Put calendar apps (including Google Calendar) in productivity, NOT communication.
+        - Put VPNs, firewalls, antivirus, encrypted vaults, 2FA authenticators, and remote desktop apps in security_network.
+        - Put third-party virtualization, cleaner, and hardware/display helpers in utilities; reserve system for built-in macOS apps.
         """
     }()
 

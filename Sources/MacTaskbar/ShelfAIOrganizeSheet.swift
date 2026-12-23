@@ -2,6 +2,142 @@ import AppKit
 import SwiftUI
 import TaskbarCore
 
+enum ShelfAIArtwork {
+    static var symbolName: String {
+        NSImage(systemSymbolName: "apple.intelligence", accessibilityDescription: nil) != nil
+            ? "apple.intelligence"
+            : "sparkles"
+    }
+
+    static var gradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.23, green: 0.51, blue: 0.98),
+                Color(red: 0.68, green: 0.34, blue: 0.96),
+                Color(red: 0.94, green: 0.31, blue: 0.58),
+                Color(red: 0.98, green: 0.56, blue: 0.24),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var softFill: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.23, green: 0.51, blue: 0.98).opacity(0.09),
+                Color(red: 0.68, green: 0.34, blue: 0.96).opacity(0.08),
+                Color(red: 0.94, green: 0.31, blue: 0.58).opacity(0.07),
+                Color(red: 0.98, green: 0.56, blue: 0.24).opacity(0.07),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var softBorder: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.23, green: 0.51, blue: 0.98).opacity(0.32),
+                Color(red: 0.68, green: 0.34, blue: 0.96).opacity(0.28),
+                Color(red: 0.94, green: 0.31, blue: 0.58).opacity(0.26),
+                Color(red: 0.98, green: 0.56, blue: 0.24).opacity(0.24),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+@MainActor struct ShelfAIHeroBanner: View {
+    let availability: ShelfAIAvailability
+    let appCount: Int
+    let ready: Bool
+    let organize: () -> Void
+    let dismiss: () -> Void
+    @State private var hoveringDismiss = false
+
+    private var subtitleText: String {
+        if let reason = availability.unavailableReason {
+            return reason
+        }
+        if appCount > 0 {
+            return "Automatically sort your \(appCount) apps into clean, modern categories on your Mac."
+        }
+        return "Automatically sort your apps into clean, modern categories on your Mac."
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(ShelfAIArtwork.softFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(ShelfAIArtwork.softBorder, lineWidth: 0.75)
+                        )
+                    Image(systemName: ShelfAIArtwork.symbolName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(ShelfAIArtwork.gradient)
+                }
+                .frame(width: 38, height: 38)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Organize Apps with Apple Intelligence")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitleText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.trailing, 8)
+
+                Spacer(minLength: 4)
+
+                Button("Organize…", action: organize)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(!ready || !availability.isAvailable)
+                    .padding(.trailing, 18)
+                    .accessibilityIdentifier("category-ai-hero-organize")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(ShelfAIArtwork.softFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(ShelfAIArtwork.softBorder, lineWidth: 0.75)
+            )
+
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(hoveringDismiss ? .primary : .secondary)
+                    .frame(width: 20, height: 20)
+                    .background(
+                        Circle().fill(Color.primary.opacity(hoveringDismiss ? 0.08 : 0))
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .onHover { hoveringDismiss = $0 }
+            .padding(6)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss Apple Intelligence banner")
+            .accessibilityIdentifier("category-ai-hero-dismiss")
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowBackground(Color.clear)
+    }
+}
+
 @MainActor final class ShelfAIOrganizeController: ObservableObject {
     enum ModeChoice: String, CaseIterable, Identifiable {
         case freshModern
@@ -15,21 +151,20 @@ import TaskbarCore
         case preview(ShelfAIOrganizeProposal)
     }
 
-    static let changedFilterID = "preview:changed"
-    static let allAppsFilterID = "preview:all"
-
     let model: SettingsPanelModel
     @Published var modeChoice: ModeChoice = .freshModern
     @Published var existingScope: ShelfAIExistingScope = .onlyOther
     @Published var phase: Phase = .setup
-    @Published var selectedScope: String? = changedFilterID
+    @Published var openedCategoryID: String?
     @Published var query = ""
-    @Published var renameGroupID: String?
+    @Published var renamingGroupID: String?
     @Published var renameText = ""
     @Published var applying = false
     @Published var errorMessage: String?
     @Published private(set) var snapshotApps: [ShelfApplication] = []
     @Published private(set) var snapshotRecords: [ShelfCategoryApplication] = []
+
+    var onPhaseSizeChange: ((NSSize) -> Void)?
 
     private var snapshotRevision: UInt64 = 0
     private var runToken: UInt64 = 0
@@ -57,18 +192,34 @@ import TaskbarCore
 
     func prepareForOpen() {
         cancelTask()
-        phase = .setup
         modeChoice = .freshModern
         existingScope = otherCountInCurrentLayout > 0 ? .onlyOther : .allApps
-        selectedScope = Self.changedFilterID
+        openedCategoryID = nil
         query = ""
-        renameGroupID = nil
+        renamingGroupID = nil
         renameText = ""
         applying = false
         errorMessage = nil
         snapshotApps = []
         snapshotRecords = []
         iconCache.removeAll()
+        phase = .setup
+    }
+
+    func targetWindowSize(for phase: Phase) -> NSSize {
+        switch phase {
+        case .setup:
+            return NSSize(width: 470, height: canUseExistingMode ? 310 : 230)
+        case .running:
+            return NSSize(width: 420, height: 220)
+        case .preview:
+            return NSSize(width: 700, height: 520)
+        }
+    }
+
+    private func setPhase(_ next: Phase) {
+        phase = next
+        onPhaseSizeChange?(targetWindowSize(for: next))
     }
 
     func cancelTask() {
@@ -77,10 +228,14 @@ import TaskbarCore
         runTask = nil
     }
 
-    func cancelRunAndResetToSetup() {
+    func cancelRunAndReset(closeIfSingleMode: () -> Void) {
         cancelTask()
-        phase = .setup
         errorMessage = nil
+        if canUseExistingMode {
+            setPhase(.setup)
+        } else {
+            closeIfSingleMode()
+        }
     }
 
     func start() {
@@ -98,7 +253,7 @@ import TaskbarCore
         let effectiveMode: ShelfAIOrganizeMode
         if modeChoice == .existingCategories, canUseExistingMode {
             if existingScope == .onlyOther, otherCountInCurrentLayout == 0 {
-                errorMessage = "Other has no apps to classify. Switch to All apps to reorganize existing categories."
+                errorMessage = "Other has no apps to sort. Switch to All apps instead."
                 return
             }
             effectiveMode = .existingCategories(existingScope)
@@ -117,10 +272,11 @@ import TaskbarCore
         snapshotRecords = records
         snapshotRevision = baseRevision
         errorMessage = nil
-        renameGroupID = nil
+        openedCategoryID = nil
+        renamingGroupID = nil
         renameText = ""
         query = ""
-        phase = .running(.init(completed: 0, total: max(1, apps.count), phase: "Preparing…"))
+        setPhase(.running(.init(completed: 0, total: max(1, apps.count), phase: "Preparing…")))
 
         runTask = Task { [weak self] in
             guard let self else { return }
@@ -137,19 +293,35 @@ import TaskbarCore
                 }
                 guard !Task.isCancelled, self.runToken == token else { return }
                 self.runTask = nil
-                self.selectedScope = proposal.changedCount(for: apps) > 0 ? Self.changedFilterID : Self.allAppsFilterID
-                self.phase = .preview(proposal)
+                self.openedCategoryID = nil
+                self.setPhase(.preview(proposal))
             } catch is CancellationError {
                 guard self.runToken == token else { return }
                 self.runTask = nil
-                self.phase = .setup
+                self.setPhase(.setup)
             } catch {
                 guard self.runToken == token else { return }
                 self.runTask = nil
                 self.errorMessage = error.localizedDescription
-                self.phase = .setup
+                self.setPhase(.setup)
             }
         }
+    }
+
+    func openCategory(_ id: String) {
+        openedCategoryID = id
+        query = ""
+        renamingGroupID = nil
+        renameText = ""
+        errorMessage = nil
+    }
+
+    func closeCategory() {
+        openedCategoryID = nil
+        query = ""
+        renamingGroupID = nil
+        renameText = ""
+        errorMessage = nil
     }
 
     func moveApp(_ appID: String, to targetGroupID: String) {
@@ -165,17 +337,16 @@ import TaskbarCore
 
     func beginRename(_ group: ShelfCategoryGroup) {
         guard group.id != ShelfCategoryLayout.otherID, !applying else { return }
-        selectedScope = group.id
-        renameGroupID = group.id
+        renamingGroupID = group.id
         renameText = group.name
         errorMessage = nil
     }
 
     func commitRename() {
-        guard let groupID = renameGroupID, case var .preview(proposal) = phase, !applying else { return }
+        guard let groupID = renamingGroupID, case var .preview(proposal) = phase, !applying else { return }
         do {
             try proposal.renameGroup(groupID, to: renameText, installed: snapshotRecords)
-            renameGroupID = nil
+            renamingGroupID = nil
             renameText = ""
             errorMessage = nil
             phase = .preview(proposal)
@@ -207,7 +378,7 @@ import TaskbarCore
             return shared
         }
         let fallback = NSWorkspace.shared.icon(forFile: app.url.path)
-        fallback.size = NSSize(width: 28, height: 28)
+        fallback.size = NSSize(width: 32, height: 32)
         iconCache[app.id] = fallback
         return fallback
     }
@@ -220,28 +391,50 @@ import TaskbarCore
     init(model: SettingsPanelModel) {
         controller = ShelfAIOrganizeController(model: model)
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 740, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 310),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         super.init()
-        window.title = "Organize with Apple Intelligence"
+        window.title = "Apple Intelligence"
         window.identifier = .init("category-ai-organizer")
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.contentMinSize = NSSize(width: 420, height: 220)
         window.contentViewController = NSHostingController(
             rootView: ShelfAIOrganizeView(controller: controller, close: { [weak self] in self?.close() })
         )
+        controller.onPhaseSizeChange = { [weak self] target in
+            self?.resize(to: target, animate: true)
+        }
     }
 
     func show(parent: NSWindow) {
         controller.prepareForOpen()
+        let shouldAutoStart = !controller.canUseExistingMode && controller.totalAppCount > 0
+        let initialSize = shouldAutoStart
+            ? controller.targetWindowSize(for: .running(.init(completed: 0, total: 1, phase: "")))
+            : controller.targetWindowSize(for: .setup)
+        resize(to: initialSize, animate: false)
         if window.sheetParent == nil {
             parent.beginSheet(window)
         }
         window.makeKeyAndOrderFront(nil)
+        if shouldAutoStart {
+            controller.start()
+        }
+    }
+
+    private func resize(to contentSize: NSSize, animate: Bool) {
+        let minWidth = min(contentSize.width, 420)
+        let minHeight = min(contentSize.height, 220)
+        window.contentMinSize = NSSize(width: minWidth, height: minHeight)
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize))
+        let current = window.frame
+        frame.origin.x = current.midX - frame.width / 2
+        frame.origin.y = current.maxY - frame.height
+        window.setFrame(frame, display: true, animate: animate && window.isVisible)
     }
 
     func close() {
@@ -273,60 +466,52 @@ import TaskbarCore
                 previewView(proposal)
             }
         }
-        .frame(minWidth: 640, minHeight: 420)
     }
 
     private var setupView: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: ShelfAIArtwork.symbolName)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(ShelfAIArtwork.gradient)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Organize with Apple Intelligence")
-                            .font(.headline)
-                        Text("Runs privately on your Mac. Review and adjust every category before applying.")
-                            .font(.caption)
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("Runs privately on your Mac.")
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    modeOptionCard(
+                VStack(spacing: 8) {
+                    setupChoiceRow(
                         choice: .freshModern,
-                        title: "Fresh modern categories",
-                        subtitle: "Rebuild all \(controller.totalAppCount) apps into balanced desktop categories (Browsers, AI, Developer, Security & Network, Utilities, System, and more). Empty and single-app categories are omitted or folded into Other."
+                        title: "New categories",
+                        subtitle: "Create a fresh set of categories for all \(controller.totalAppCount) apps."
                     )
 
                     if controller.canUseExistingMode {
-                        modeOptionCard(
+                        setupChoiceRow(
                             choice: .existingCategories,
-                            title: "Sort into my existing categories",
-                            subtitle: "Keep your current category list and grid positions, and assign apps into matching groups."
+                            title: "Keep my categories",
+                            subtitle: "Sort apps into your current custom groups."
                         )
 
                         if controller.modeChoice == .existingCategories {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Apps to classify")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                Picker("Apps to classify", selection: $controller.existingScope) {
-                                    Text("Only apps in Other (\(controller.otherCountInCurrentLayout))")
+                            HStack(spacing: 10) {
+                                Picker("Scope", selection: $controller.existingScope) {
+                                    Text("Other only (\(controller.otherCountInCurrentLayout))")
                                         .tag(ShelfAIExistingScope.onlyOther)
                                     Text("All apps (\(controller.totalAppCount))")
                                         .tag(ShelfAIExistingScope.allApps)
                                 }
-                                .pickerStyle(.radioGroup)
+                                .pickerStyle(.segmented)
                                 .labelsHidden()
-                                .disabled(controller.otherCountInCurrentLayout == 0)
-                                if controller.otherCountInCurrentLayout == 0 {
-                                    Text("Other is currently empty, so all apps will be classified.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                .fixedSize()
+                                Spacer(minLength: 0)
                             }
-                            .padding(.leading, 26)
+                            .padding(.leading, 32)
                             .padding(.top, 2)
                         }
                     }
@@ -334,21 +519,18 @@ import TaskbarCore
 
                 if let error = controller.errorMessage {
                     Text(error)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(20)
+            .padding(22)
 
             Divider()
 
             HStack {
-                Text("Hidden apps are preserved.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", action: close)
                     .keyboardShortcut(.cancelAction)
@@ -358,264 +540,92 @@ import TaskbarCore
                     .disabled(controller.totalAppCount == 0 || !controller.model.categoryControlsReady)
                     .accessibilityIdentifier("ai-organize-start")
             }
-            .padding(14)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
     }
 
-    private func modeOptionCard(choice: ShelfAIOrganizeController.ModeChoice, title: String, subtitle: String) -> some View {
+    private func setupChoiceRow(choice: ShelfAIOrganizeController.ModeChoice, title: String, subtitle: String) -> some View {
         let selected = controller.modeChoice == choice
         return Button {
             controller.modeChoice = choice
+            controller.errorMessage = nil
         } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.6))
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? Color.primary.opacity(0.06) : Color.clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.1), lineWidth: 1)
-            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 
     private func runningView(_ progress: ShelfAIOrganizeProgress) -> some View {
         VStack(spacing: 0) {
             Spacer()
-            VStack(spacing: 14) {
-                Image(systemName: "sparkles")
+            VStack(spacing: 12) {
+                Image(systemName: ShelfAIArtwork.symbolName)
                     .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                Text(progress.phase)
-                    .font(.headline)
+                    .foregroundStyle(ShelfAIArtwork.gradient)
+                Text("Organizing your apps…")
+                    .font(.system(size: 15, weight: .semibold))
                 ProgressView(value: progress.fraction)
                     .progressViewStyle(.linear)
-                    .frame(width: 320)
-                Text("This runs locally on Apple Silicon and will not modify your saved categories until you apply.")
-                    .font(.caption)
+                    .frame(width: 260)
+                Text(progress.completed > 0 ? "\(progress.completed) of \(progress.total) apps" : progress.phase)
+                    .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
             }
-            .padding(24)
+            .padding(.horizontal, 24)
             Spacer()
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") { controller.cancelRunAndResetToSetup() }
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("ai-organize-cancel-run")
+                Button("Cancel") {
+                    controller.cancelRunAndReset(closeIfSingleMode: close)
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("ai-organize-cancel-run")
             }
-            .padding(14)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
     }
 
     private func previewView(_ proposal: ShelfAIOrganizeProposal) -> some View {
         let apps = controller.snapshotApps
         let members = Dictionary(grouping: apps) { proposal.layout.assignments[$0.id] ?? ShelfCategoryLayout.otherID }
-        let changedApps = apps.filter { proposal.didChange($0.id) }
-        let isChangedScope = controller.selectedScope == ShelfAIOrganizeController.changedFilterID
-        let isAllScope = controller.selectedScope == ShelfAIOrganizeController.allAppsFilterID
-        let selectedGroup = proposal.layout.groups.first { $0.id == controller.selectedScope }
-        let scopeApps: [ShelfApplication] = isChangedScope ? changedApps : isAllScope ? apps : (selectedGroup.flatMap { members[$0.id] } ?? [])
-        let trimmedQuery = controller.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visibleApps = trimmedQuery.isEmpty ? scopeApps : scopeApps.filter { $0.name.localizedStandardContains(trimmedQuery) }
-        let nonEmptyGroupCount = proposal.layout.groups.filter { $0.id != ShelfCategoryLayout.otherID || !(members[$0.id] ?? []).isEmpty }.count
+        let visibleGroups = proposal.layout.groups.filter { group in
+            group.id != ShelfCategoryLayout.otherID || !(members[group.id] ?? []).isEmpty
+        }
 
         return VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .foregroundStyle(Color.accentColor)
-                Text("Preview: \(nonEmptyGroupCount) categories · \(changedApps.count) \(changedApps.count == 1 ? "app" : "apps") changed")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button("Back") {
-                    controller.phase = .setup
-                    controller.errorMessage = nil
-                }
-                .disabled(controller.applying)
+            if let openID = controller.openedCategoryID,
+               let group = proposal.layout.groups.first(where: { $0.id == openID }) {
+                categoryDetailView(group: group, apps: members[group.id] ?? [], proposal: proposal)
+            } else {
+                categoryGridOverview(groups: visibleGroups, members: members, totalApps: apps.count, proposal: proposal)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            HSplitView {
-                VStack(alignment: .leading, spacing: 8) {
-                    List(selection: $controller.selectedScope) {
-                        Section("Overview") {
-                            HStack {
-                                Text("Changed")
-                                Spacer()
-                                Text("\(changedApps.count)").foregroundStyle(.secondary).monospacedDigit()
-                            }.tag(ShelfAIOrganizeController.changedFilterID)
-                            HStack {
-                                Text("All Apps")
-                                Spacer()
-                                Text("\(apps.count)").foregroundStyle(.secondary).monospacedDigit()
-                            }.tag(ShelfAIOrganizeController.allAppsFilterID)
-                        }
-                        Section("Categories") {
-                            ForEach(proposal.layout.groups) { group in
-                                let groupApps = members[group.id] ?? []
-                                let movedIn = groupApps.filter { proposal.didChange($0.id) }.count
-                                let row = HStack(spacing: 6) {
-                                    Text(group.name).lineLimit(1)
-                                    Spacer()
-                                    if movedIn > 0 {
-                                        Text("+\(movedIn)")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(Color.accentColor)
-                                    }
-                                    Text("\(groupApps.count)")
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
-                                .tag(group.id)
-
-                                if group.id != ShelfCategoryLayout.otherID {
-                                    row.contextMenu {
-                                        Button("Rename…") {
-                                            controller.beginRename(group)
-                                            renameFocused = true
-                                        }
-                                    }
-                                } else {
-                                    row
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.sidebar)
-
-                    if let group = selectedGroup, group.id != ShelfCategoryLayout.otherID, controller.renameGroupID == nil {
-                        HStack {
-                            Button("Rename Category…") {
-                                controller.beginRename(group)
-                                renameFocused = true
-                            }
-                            .controlSize(.small)
-                            .disabled(controller.applying)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
-                    }
-
-                    if controller.renameGroupID != nil {
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("Category name", text: $controller.renameText)
-                                .textFieldStyle(.roundedBorder)
-                                .focused($renameFocused)
-                                .onSubmit { controller.commitRename() }
-                            HStack {
-                                Button("Cancel") {
-                                    controller.renameGroupID = nil
-                                    controller.errorMessage = nil
-                                }
-                                .controlSize(.small)
-                                Spacer()
-                                Button("Save") { controller.commitRename() }
-                                    .controlSize(.small)
-                                    .disabled(controller.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
-                    }
-                }
-                .frame(minWidth: 210, idealWidth: 240, maxWidth: 280)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(isChangedScope ? "Changed Apps" : isAllScope ? "All Apps" : (selectedGroup?.name ?? "Select a category"))
-                            .font(.headline)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(visibleApps.count == 1 ? "1 app" : "\(visibleApps.count) apps")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    TextField("Search apps", text: $controller.query)
-                        .textFieldStyle(.roundedBorder)
-
-                    List(visibleApps, id: \.id) { app in
-                        let currentGroupID = proposal.layout.assignments[app.id] ?? ShelfCategoryLayout.otherID
-                        let currentGroupName = proposal.groupName(for: currentGroupID)
-                        let previousName = proposal.previousName(for: app.id)
-                        HStack(spacing: 10) {
-                            Image(nsImage: controller.icon(for: app))
-                                .resizable()
-                                .frame(width: 26, height: 26)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(app.name).lineLimit(1)
-                                if let previousName {
-                                    Text("from \(previousName)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            Menu {
-                                ForEach(proposal.layout.groups.filter { $0.id != currentGroupID }) { target in
-                                    Button(target.name) {
-                                        controller.moveApp(app.id, to: target.id)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(currentGroupName).lineLimit(1)
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 9, weight: .semibold))
-                                }
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(Color.primary.opacity(0.05))
-                                )
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .disabled(controller.applying)
-                        }
-                        .frame(height: 36)
-                    }
-                    .listStyle(.inset)
-                    .scrollContentBackground(.hidden)
-                    .overlay {
-                        if visibleApps.isEmpty {
-                            Text(trimmedQuery.isEmpty ? "No apps in this view" : "No matching apps")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(14)
-                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .disabled(controller.applying)
 
             Divider()
 
@@ -623,26 +633,26 @@ import TaskbarCore
                 VStack(alignment: .leading, spacing: 2) {
                     if let error = controller.errorMessage {
                         Text(error)
-                            .font(.caption)
+                            .font(.system(size: 12))
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if proposal.fallbackCount > 0 {
-                        Text("\(proposal.fallbackCount) \(proposal.fallbackCount == 1 ? "app" : "apps") could not be classified and kept a fallback category.")
-                            .font(.caption)
+                        Text("\(proposal.fallbackCount) \(proposal.fallbackCount == 1 ? "app" : "apps") kept a fallback category.")
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Text(proposal.mode.isFreshModern
-                         ? "Switches to Custom grouping and enables Apple Intelligence for newly installed apps."
+                         ? "Applies as Custom categories and sorts new apps with Apple Intelligence."
                          : "Updates assignments in your existing custom categories.")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancel", action: close)
                     .keyboardShortcut(.cancelAction)
                     .disabled(controller.applying)
-                Button(controller.applying ? "Applying…" : "Apply Categories") {
+                Button(controller.applying ? "Applying…" : "Apply") {
                     controller.apply(completion: close)
                 }
                 .keyboardShortcut(.defaultAction)
@@ -650,12 +660,310 @@ import TaskbarCore
                 .disabled(controller.applying)
                 .accessibilityIdentifier("ai-organize-apply")
             }
-            .padding(12)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .onChange(of: controller.selectedScope) { _, scope in
-            if controller.renameGroupID != scope {
-                controller.renameGroupID = nil
+    }
+
+    private func categoryGridOverview(
+        groups: [ShelfCategoryGroup],
+        members: [String: [ShelfApplication]],
+        totalApps: Int,
+        proposal: ShelfAIOrganizeProposal
+    ) -> some View {
+        let columns = [GridItem(.adaptive(minimum: 195, maximum: 230), spacing: 12)]
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: ShelfAIArtwork.symbolName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(ShelfAIArtwork.gradient)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(groups.count) Categories")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("\(totalApps) apps · Click any category to review or adjust")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if controller.canUseExistingMode {
+                    Button("Options") {
+                        controller.closeCategory()
+                        controller.phase = .setup
+                        controller.onPhaseSizeChange?(controller.targetWindowSize(for: .setup))
+                    }
+                    .controlSize(.small)
+                    .disabled(controller.applying)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(groups) { group in
+                        ShelfAIPreviewCategoryCard(
+                            group: group,
+                            apps: members[group.id] ?? [],
+                            iconForApp: { controller.icon(for: $0) },
+                            open: { controller.openCategory(group.id) },
+                            rename: group.id == ShelfCategoryLayout.otherID ? nil : {
+                                controller.openCategory(group.id)
+                                controller.beginRename(group)
+                                renameFocused = true
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 18)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .disabled(controller.applying)
+        }
+    }
+
+    private func categoryDetailView(
+        group: ShelfCategoryGroup,
+        apps: [ShelfApplication],
+        proposal: ShelfAIOrganizeProposal
+    ) -> some View {
+        let trimmed = controller.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visibleApps = trimmed.isEmpty ? apps : apps.filter { $0.name.localizedStandardContains(trimmed) }
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    controller.closeCategory()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Categories")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+
+                if controller.renamingGroupID == group.id {
+                    TextField("Category name", text: $controller.renameText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 210)
+                        .focused($renameFocused)
+                        .onSubmit { controller.commitRename() }
+                    Button("Save") { controller.commitRename() }
+                        .controlSize(.small)
+                        .disabled(controller.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") {
+                        controller.renamingGroupID = nil
+                        controller.errorMessage = nil
+                    }
+                    .controlSize(.small)
+                } else {
+                    Text(group.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    if group.id != ShelfCategoryLayout.otherID {
+                        Button {
+                            controller.beginRename(group)
+                            renameFocused = true
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .help("Rename category")
+                        .disabled(controller.applying)
+                    }
+                }
+
+                Spacer()
+
+                Text(apps.count == 1 ? "1 app" : "\(apps.count) apps")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            if apps.count > 10 {
+                TextField("Filter apps", text: $controller.query)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(visibleApps, id: \.id) { app in
+                        ShelfAIPreviewAppRow(
+                            app: app,
+                            icon: controller.icon(for: app),
+                            currentGroupID: group.id,
+                            targets: proposal.layout.groups.filter { $0.id != group.id },
+                            disabled: controller.applying,
+                            moveTo: { targetID in controller.moveApp(app.id, to: targetID) }
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if visibleApps.isEmpty {
+                    Text(trimmed.isEmpty ? "No apps in this category" : "No matching apps")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+    }
+}
+
+@MainActor private struct ShelfAIPreviewCategoryCard: View {
+    let group: ShelfCategoryGroup
+    let apps: [ShelfApplication]
+    let iconForApp: (ShelfApplication) -> NSImage
+    let open: () -> Void
+    let rename: (() -> Void)?
+    @State private var hovered = false
+
+    private var displayedApps: [ShelfApplication] {
+        apps.count > 6 ? Array(apps.prefix(5)) : apps
+    }
+
+    private var overflowCount: Int {
+        max(0, apps.count - 5)
+    }
+
+    var body: some View {
+        let card = Button(action: open) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(group.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(apps.count)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                let iconColumns = Array(repeating: GridItem(.fixed(32), spacing: 8), count: 3)
+                LazyVGrid(columns: iconColumns, alignment: .leading, spacing: 8) {
+                    ForEach(displayedApps, id: \.id) { app in
+                        Image(nsImage: iconForApp(app))
+                            .resizable()
+                            .frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
+                    }
+                    if apps.count > 6 {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                            Text("+\(overflowCount)")
+                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 32, height: 32)
+                    }
+                }
+                .frame(minHeight: 72, alignment: .topLeading)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.primary.opacity(hovered ? 0.065 : 0.035))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(hovered ? 0.14 : 0.07), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { hovered = $0 }
+
+        if let rename {
+            card.contextMenu {
+                Button("Rename…", action: rename)
+            }
+        } else {
+            card
+        }
+    }
+}
+
+@MainActor private struct ShelfAIPreviewAppRow: View {
+    let app: ShelfApplication
+    let icon: NSImage
+    let currentGroupID: String
+    let targets: [ShelfCategoryGroup]
+    let disabled: Bool
+    let moveTo: (String) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: icon)
+                .resizable()
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            Text(app.name)
+                .font(.system(size: 13))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(targets) { target in
+                    Button(target.name) { moveTo(target.id) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Move")
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(!disabled)
+            .disabled(disabled)
+            .accessibilityLabel("Move \(app.name) to another category")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(hovered ? 0.045 : 0))
+        )
+        .onHover { hovered = $0 }
     }
 }

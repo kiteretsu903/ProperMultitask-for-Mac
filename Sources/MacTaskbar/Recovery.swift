@@ -321,6 +321,13 @@ final class Settings {
         get { defaults.object(forKey: "unifyExclusions") as? Bool ?? false }
         set { defaults.set(newValue,forKey: "unifyExclusions"); changed?() }
     }
+    var dismissedAICategoryBanner: Bool {
+        get { defaults.object(forKey: "dismissedAICategoryBanner") as? Bool ?? false }
+        set {
+            guard newValue != dismissedAICategoryBanner else { return }
+            defaults.set(newValue, forKey: "dismissedAICategoryBanner"); changed?()
+        }
+    }
     var dismissedSetupAlerts: Set<String> {
         get { Set((defaults.stringArray(forKey: "dismissedSetupAlerts") ?? []).filter { !$0.isEmpty }) }
         set {
