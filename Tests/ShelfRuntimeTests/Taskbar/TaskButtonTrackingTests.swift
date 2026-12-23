@@ -296,7 +296,7 @@ final class TaskButtonTrackingTests: XCTestCase {
                 let h = style.metrics.controlHeight
                 button.text = ""
                 button.compactContent = true
-                button.frame = CGRect(x:0,y:0,width:TaskButton.naturalCapsuleWidth("",style:style)*style.size.scale,height:h)
+                button.frame = CGRect(x:0,y:0,width:TaskButton.compactCapsuleWidth(style:style)*style.size.scale,height:h)
                 button.applyStyle(style)
                 let presentation = try XCTUnwrap(button.controlPresentation)
                 let normal = presentation.geometry
@@ -421,7 +421,6 @@ final class TaskButtonTrackingTests: XCTestCase {
                                            readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
         defer {
             controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
-            controller.widthUpdate?.cancel()
             controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
             controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
             controller.settings.defaults.removePersistentDomain(forName: suite)
@@ -433,7 +432,6 @@ final class TaskButtonTrackingTests: XCTestCase {
         controller.settings.autoHideTaskbar = false
         controller.settings.groupItemsByApp = true
         controller.settings.mergeMode = .never
-        controller.settings.itemWidthMode = .adaptive
         controller.settings.taskbarNotificationBadges = true
         controller.badgeReader.badges = ["test.mail": "6841"]
         controller.windows = [
@@ -456,7 +454,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
         XCTAssertNil(panel.buttons[1].notificationBadge)
         XCTAssertNil(panel.buttons[2].notificationBadge)
-        XCTAssertGreaterThan(panel.buttons[0].frame.width, panel.buttons[1].frame.width)
+        XCTAssertEqual(panel.buttons[0].frame.width, panel.buttons[1].frame.width, accuracy: 0.5)
         XCTAssertEqual(panel.buttons[1].frame.width, panel.buttons[2].frame.width, accuracy: 0.5)
 
         // Closing the first window promotes the badge onto the new leftmost button.
@@ -465,7 +463,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(panel.buttons.count, 2)
         XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
         XCTAssertNil(panel.buttons[1].notificationBadge)
-        XCTAssertGreaterThan(panel.buttons[0].frame.width, panel.buttons[1].frame.width)
+        XCTAssertEqual(panel.buttons[0].frame.width, panel.buttons[1].frame.width, accuracy: 0.5)
 
         // Merging retains the badge on the single grouped button.
         controller.settings.mergeMode = .always
@@ -473,6 +471,111 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertEqual(panel.buttons.count, 1)
         XCTAssertEqual(panel.buttons[0].count, 2)
         XCTAssertEqual(panel.buttons[0].notificationBadge, "6841")
+    }
+
+    @MainActor func testElasticCompressionIconCollapseAndAppsLabelPreservation() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.elastic-layout-test." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
+        defer {
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: 1]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.groupItemsByApp = true
+        controller.settings.showAppsLabel = true
+        controller.settings.stickiesEnabled = false
+        controller.settings.floatingCapsules = false
+        controller.settings.barSize = .s
+        controller.settings.capsuleGap = 3
+        controller.settings.buttonWidth = 200
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+        let style = controller.settings.barStyle
+        let metrics = style.metrics
+        let scale = style.size.scale
+        let gap = metrics.spacing / scale
+        let leading = metrics.leadingInset + style.launcherWidth(showLabel: true) + metrics.spacing
+        let available = max(0, display.screen.frame.width - metrics.trailingInset - leading) / scale
+        let fullCapacity = Int(floor((available + gap) / (200 + gap)))
+        let floorCapacity = Int(floor((available + gap) / (LayoutEngine.minimumLabeledWidth + gap)))
+        guard fullCapacity >= 1, floorCapacity > fullCapacity else {
+            throw XCTSkip("Display width \(display.screen.frame.width) too narrow for elastic layout test")
+        }
+
+        func makeWindows(_ count: Int) -> [TrackedWindow] {
+            (0..<count).map { index in
+                TrackedWindow(
+                    identity: .init(pid: Int32(300 + index), launched: 1, windowID: UInt32(index + 1)),
+                    appName: "App \(index)",
+                    bundleID: "test.elastic.\(index)",
+                    title: "Document \(index)",
+                    frame: display.geometry.frame.insetBy(dx: 80, dy: 80),
+                    spaces: [1],
+                    minimized: false,
+                    appHidden: false,
+                    focused: index == 0
+                )
+            }
+        }
+
+        // Stage 2: Uniform elastic compression between buttonWidth and minimumLabeledWidth without overflow.
+        let compressedCount = fullCapacity + 1
+        controller.settings.mergeMode = .whenFull
+        controller.windows = makeWindows(compressedCount)
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.count, compressedCount)
+        XCTAssertTrue(panel.buttons.allSatisfy { $0.accessibilityIdentifier() != "overflow" })
+        let compressedWidth = try XCTUnwrap(panel.buttons.first).frame.width
+        XCTAssertLessThan(compressedWidth, 200 * scale)
+        XCTAssertGreaterThanOrEqual(compressedWidth, LayoutEngine.minimumLabeledWidth * scale - 0.5)
+        for button in panel.buttons {
+            XCTAssertFalse(button.compactContent)
+            XCTAssertFalse(button.text.isEmpty)
+            XCTAssertEqual(button.frame.width, compressedWidth, accuracy: 0.5)
+        }
+
+        // Stage 3: Below 104pt floor, When Full and Always collapse uniformly to icon-only while preserving Apps label.
+        let collapsedCount = floorCapacity + 1
+        controller.windows = makeWindows(collapsedCount)
+        let compactWidth = TaskButton.compactCapsuleWidth(style: style) * scale
+        for mode in [AppMergeMode.whenFull, .always] {
+            controller.settings.mergeMode = mode
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+            XCTAssertEqual(panel.buttons.count, collapsedCount)
+            XCTAssertTrue(panel.buttons.allSatisfy { $0.accessibilityIdentifier() != "overflow" })
+            for button in panel.buttons {
+                XCTAssertTrue(button.compactContent)
+                XCTAssertTrue(button.text.isEmpty)
+                XCTAssertTrue(button.icon === TaskbarIconCache.fallbackApplicationIcon)
+                XCTAssertEqual(button.frame.width, compactWidth, accuracy: 0.5)
+            }
+            XCTAssertEqual(panel.shelfButton.text, "Apps")
+            XCTAssertFalse(panel.shelfButton.roundedSquare)
+        }
+
+        // Never holds labeled capsules at min(buttonWidth, 104) and overflows instead of collapsing to icon-only.
+        controller.settings.mergeMode = .never
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        XCTAssertEqual(panel.buttons.last?.accessibilityIdentifier(), "overflow")
+        let visibleWindows = panel.buttons.dropLast()
+        XCTAssertFalse(visibleWindows.isEmpty)
+        for button in visibleWindows {
+            XCTAssertFalse(button.compactContent)
+            XCTAssertFalse(button.text.isEmpty)
+            XCTAssertEqual(button.frame.width, LayoutEngine.minimumLabeledWidth * scale, accuracy: 0.5)
+        }
+        XCTAssertEqual(panel.shelfButton.text, "Apps")
     }
 
     func testTaskbarIconCachePreservesIdentityForIdenticalPixelsAndReplacesOnChange() throws {
@@ -492,6 +595,133 @@ final class TaskButtonTrackingTests: XCTestCase {
         XCTAssertTrue(fallbackPrepared === firstPrepared, "Transient nil lookup must preserve previous NSImage instance")
         let changedPrepared = try XCTUnwrap(cache.image(for: preparedApp, now: 310, preparedFrom: { bitmap(color: .systemOrange) }))
         XCTAssertFalse(changedPrepared === firstPrepared, "Changed source must replace prepared NSImage instance")
+    }
+
+    @MainActor func testMidBarInsertionDelaysRevealAndBlocksRightClickWhileSettling() throws {
+        _ = NSApplication.shared
+        guard let display = DisplayState.read().first else { throw XCTSkip("Requires an active display") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.mid-bar-reveal-test." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [display.uuid: ActiveSpace(id: 1, kind: .desktop)] })
+        defer {
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            controller.desktopPanelCache.removeAll(); controller.panels.values.forEach { $0.stopPresentation() }
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        controller.displays = [display]
+        controller.activeSpaces = [display.uuid: 1]
+        controller.settings.allSpaces = false
+        controller.settings.autoHideTaskbar = false
+        controller.settings.alignment = .left
+        controller.settings.groupItemsByApp = true
+        controller.settings.mergeMode = .never
+        controller.settings.buttonWidth = 140
+        let a1 = TrackedWindow(identity: .init(pid: 401, launched: 1, windowID: 1), appName: "Alpha", bundleID: "test.alpha",
+                               title: "A1", frame: display.geometry.frame.insetBy(dx: 80, dy: 80), spaces: [1],
+                               minimized: false, appHidden: false, focused: true)
+        let a2 = TrackedWindow(identity: .init(pid: 401, launched: 1, windowID: 2), appName: "Alpha", bundleID: "test.alpha",
+                               title: "A2", frame: display.geometry.frame.insetBy(dx: 90, dy: 90), spaces: [1],
+                               minimized: false, appHidden: false, focused: false)
+        let b1 = TrackedWindow(identity: .init(pid: 402, launched: 1, windowID: 3), appName: "Beta", bundleID: "test.beta",
+                               title: "B1", frame: display.geometry.frame.insetBy(dx: 100, dy: 100), spaces: [1],
+                               minimized: false, appHidden: false, focused: false)
+        let c1 = TrackedWindow(identity: .init(pid: 403, launched: 1, windowID: 4), appName: "Gamma", bundleID: "test.gamma",
+                               title: "C1", frame: display.geometry.frame.insetBy(dx: 110, dy: 110), spaces: [1],
+                               minimized: false, appHidden: false, focused: false)
+        controller.windows = [a1, b1]
+
+        let panel = controller.makePanel(display: display)
+        controller.panels[display.geometry.id] = panel
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        let beforeMidInsert = panel.layoutPositions()
+
+        // Insert A2 between stationary A1 and sliding B1 on a left-aligned bar.
+        controller.windows = [a1, a2, b1]
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        panel.animateLayoutTransition(from: beforeMidInsert)
+
+        let buttonA1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-1" })
+        let buttonA2 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-2" })
+        let buttonB1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-3" })
+
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertTrue(panel.isSettlingLayout)
+            XCTAssertNil(buttonA1.layer?.animation(forKey: "reorder-settle"))
+            XCTAssertNil(buttonA1.layer?.animation(forKey: "layout-reveal"))
+            XCTAssertNotNil(buttonB1.layer?.animation(forKey: "reorder-settle"))
+            let reveal = try XCTUnwrap(buttonA2.layer?.animation(forKey: "layout-reveal") as? CAKeyframeAnimation)
+            XCTAssertEqual(reveal.keyPath, "opacity")
+            XCTAssertEqual((reveal.values as? [NSNumber])?.first?.floatValue, 0)
+            XCTAssertEqual((reveal.values as? [NSNumber])?.last?.floatValue, 1)
+
+            // Right-clicking a button while the layout is settling must be ignored.
+            var contextOpened = 0
+            buttonB1.context = { contextOpened += 1; return AppMenu() }
+            let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: buttonB1.convert(NSPoint(x: 10, y: 10), to: nil),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 1
+            ))
+            buttonB1.rightMouseDown(with: rightClick)
+            XCTAssertEqual(contextOpened, 0)
+        }
+
+        // Appending C1 at the trailing edge does not overlap any sliding neighbor and needs no reveal delay.
+        panel.stopPresentation()
+        XCTAssertFalse(panel.isSettlingLayout)
+        XCTAssertNil(buttonA2.layer?.animation(forKey: "layout-reveal"))
+        let beforeAppend = panel.layoutPositions()
+        controller.windows = [a1, a2, b1, c1]
+        controller.renderPanel(panel, on: display, space: 1, preparing: true)
+        panel.animateLayoutTransition(from: beforeAppend)
+        let buttonC1 = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-4" })
+        XCTAssertNil(buttonC1.layer?.animation(forKey: "layout-reveal"))
+    }
+
+    @MainActor func testVistaRunningIndicatorGlowPreservesVerticalOverflow() throws {
+        _ = NSApplication.shared
+        let style = TaskbarStyle(vistaMark: .petals)
+        let h = style.metrics.controlHeight
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: h + 24, height: h + 24))
+        container.wantsLayer = true
+        let button = TaskButton()
+        button.reorderItem = LayoutItem(app: "test.vista", windows: [])
+        button.compactContent = true
+        button.frame = NSRect(x: 12, y: 12, width: h, height: h)
+        container.addSubview(button)
+        let window = NSPanel(contentRect: container.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.contentView = container
+        defer { window.orderOut(nil) }
+
+        func belowBottomBlue(running: Bool) throws -> CGFloat {
+            button.showsRunningIndicator = running
+            button.applyStyle(style)
+            window.layoutIfNeeded()
+            container.displayIfNeeded()
+            let rep = try XCTUnwrap(container.bitmapImageRepForCachingDisplay(in: container.bounds))
+            container.cacheDisplay(in: container.bounds, to: rep)
+            // Non-flipped container: button spans y = 12..12+h; below its bottom edge is y < 12.
+            // In NSBitmapImageRep top-left coordinates, below button bottom is y > container.bounds.height - 12.
+            let scale = CGFloat(rep.pixelsHigh) / container.bounds.height
+            let belowBottomRow = Int((container.bounds.height - 12) * scale) + 1
+            let centerX = Int((12 + h / 2) * scale)
+            let sample = try XCTUnwrap(rep.colorAt(x: centerX, y: belowBottomRow)?.usingColorSpace(.sRGB))
+            return sample.blueComponent * sample.alphaComponent
+        }
+
+        let withoutIndicator = try belowBottomBlue(running: false)
+        let withIndicator = try belowBottomBlue(running: true)
+        XCTAssertGreaterThan(withIndicator - withoutIndicator, 0.05,
+                             "Vista running indicator cyan bottom glow must not be vertically clipped")
     }
 
 }

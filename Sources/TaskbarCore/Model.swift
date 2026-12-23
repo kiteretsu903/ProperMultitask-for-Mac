@@ -45,6 +45,14 @@ public struct BarLayout {
     public var overflow: [LayoutItem]
     public var widths: [CGFloat]
     public var collapsedApps: Set<String>
+    public var collapsedToIcons: Bool
+    public init(items: [LayoutItem], overflow: [LayoutItem], widths: [CGFloat], collapsedApps: Set<String>, collapsedToIcons: Bool) {
+        self.items = items
+        self.overflow = overflow
+        self.widths = widths
+        self.collapsedApps = collapsedApps
+        self.collapsedToIcons = collapsedToIcons
+    }
 }
 public enum AppMergeMode: String, CaseIterable {
     case always, whenFull, never
@@ -61,12 +69,30 @@ public enum TaskbarAppDisplayOverride: String, Codable, CaseIterable, Sendable {
     public var title: String { self == .alwaysMerge ? "Always Merge" : "Icon Only" }
 }
 public enum LayoutEngine {
-    public static func layout(_ input: [LayoutItem], available: CGFloat, previousGroups: Set<String> = [], spacing: CGFloat = 3, buttonWidth: CGFloat = 164, groupByApp: Bool = true, mergeMode: AppMergeMode = .whenFull,
-                              preferredWidths: [String:CGFloat]? = nil, groupWidths: [String:CGFloat] = [:], forcedMergedApps: Set<String> = [],
-                              pinnedApps: Set<String> = [], stubWidths: [String:CGFloat] = [:], dividerReserve: CGFloat = 0) -> BarLayout {
-        let width = max(1, buttonWidth)
-        let gap = spacing, room = available
+    public static let minimumLabeledWidth: CGFloat = 104
+
+    public static func layout(
+        _ input: [LayoutItem],
+        available: CGFloat,
+        previousGroups: Set<String> = [],
+        spacing: CGFloat = 3,
+        buttonWidth: CGFloat = 164,
+        groupByApp: Bool = true,
+        mergeMode: AppMergeMode = .whenFull,
+        showMergedAppName: Bool = true,
+        compactWidths: [String: CGFloat] = [:],
+        defaultCompactWidth: CGFloat = 32,
+        forcedMergedApps: Set<String> = [],
+        iconOnlyApps: Set<String> = [],
+        pinnedApps: Set<String> = [],
+        dividerReserve: CGFloat = 0
+    ) -> BarLayout {
+        let width = buttonWidth.isFinite ? max(1, buttonWidth) : 164
+        let minLabeled = min(width, Self.minimumLabeledWidth)
+        let gap = spacing.isFinite ? max(0, spacing) : 0
+        let room = available.isFinite ? available : 0
         let reserve = dividerReserve.isFinite ? max(0, dividerReserve) : 0
+        let fallbackCompact = defaultCompactWidth.isFinite ? max(1, defaultCompactWidth) : 32
         let mode: AppMergeMode = groupByApp ? mergeMode : .never
         let runningApps = Set(input.filter { !$0.windows.isEmpty }.map(\.app))
         let forced = forcedMergedApps.intersection(runningApps)
@@ -81,50 +107,91 @@ public enum LayoutEngine {
             }
             return result
         }
-        func itemWidth(_ item: LayoutItem, grouped: Bool) -> CGFloat {
-            if item.windows.isEmpty {
-                return stubWidths[item.app].map { min(width, max(1, $0)) } ?? width
-            }
-            if grouped {
-                guard let natural = groupWidths[item.app] else { return width }
-                return min(width, max(1, natural))
-            }
-            guard let preferredWidths, let natural = item.windows.first.flatMap({ preferredWidths[$0] }) else {
-                return width
-            }
-            return min(width, max(1, natural))
+        func compactWidth(for item: LayoutItem) -> CGFloat {
+            let raw = compactWidths[item.app].flatMap { $0.isFinite ? $0 : nil } ?? fallbackCompact
+            return min(width, max(1, raw))
+        }
+        func isInherentlyCompact(_ item: LayoutItem, groups: Set<String>) -> Bool {
+            item.windows.isEmpty || iconOnlyApps.contains(item.app) || (groups.contains(item.app) && !showMergedAppName)
+        }
+        func fullWidth(for item: LayoutItem, groups: Set<String>) -> CGFloat {
+            isInherentlyCompact(item, groups: groups) ? compactWidth(for: item) : width
         }
         func hasDivider(for items: [LayoutItem]) -> Bool {
             reserve > 0 && items.contains { pinnedApps.contains($0.app) } && items.contains { !pinnedApps.contains($0.app) }
         }
-        func required(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
-            let itemSum = items.reduce(0) { $0+itemWidth($1,grouped:groups.contains($1.app)) }
-            let spacingSum = max(0, CGFloat(items.count - 1)) * gap
-            return itemSum + spacingSum + (hasDivider(for: items) ? reserve : 0)
+        func overhead(for items: [LayoutItem]) -> CGFloat {
+            max(0, CGFloat(items.count - 1)) * gap + (hasDivider(for: items) ? reserve : 0)
         }
-        // Keep a spare slot before expanding existing groups, avoiding churn.
+        func required(_ items: [LayoutItem], groups: Set<String>) -> CGFloat {
+            items.reduce(0) { $0 + fullWidth(for: $1, groups: groups) } + overhead(for: items)
+        }
+
+        let epsilon: CGFloat = 1e-6
+
+        // Stage 1: Merge multi-window apps under When Full (keeping a spare slot before unmerging to avoid churn).
         let forcedItems = make(forced)
-        if mode == .whenFull && required(forcedItems,groups:forced)+(forcedItems.isEmpty ? 0 : gap)+width <= room { groups = forced }
-        let candidates = Dictionary(grouping: input.filter { !$0.windows.isEmpty },by: \.app).filter { $0.value.count > 1 && !forced.contains($0.key) }
+        if mode == .whenFull && required(forcedItems, groups: forced) + (forcedItems.isEmpty ? 0 : gap) + width <= room + epsilon {
+            groups = forced
+        }
+        let candidates = Dictionary(grouping: input.filter { !$0.windows.isEmpty }, by: \.app)
+            .filter { $0.value.count > 1 && !forced.contains($0.key) }
             .sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }
-        for candidate in candidates where mode == .whenFull && required(make(groups),groups:groups) > room { groups.insert(candidate.key) }
+        for candidate in candidates where mode == .whenFull && required(make(groups), groups: groups) > room + epsilon {
+            groups.insert(candidate.key)
+        }
+
         let items = make(groups)
-        let widths = items.map { itemWidth($0,grouped:groups.contains($0.app)) }
+        let compactFlags = items.map { isInherentlyCompact($0, groups: groups) }
+        let fullWidths = zip(items, compactFlags).map { $1 ? compactWidth(for: $0) : width }
+
+        // Stage 2: Fit at full width, or compress labeled items uniformly down to minLabeled.
+        if fullWidths.reduce(0, +) + overhead(for: items) <= room + epsilon {
+            return BarLayout(items: items, overflow: [], widths: fullWidths, collapsedApps: groups, collapsedToIcons: false)
+        }
+
+        let labeledCount = compactFlags.filter { !$0 }.count
+        var widths = fullWidths
+        var collapsedToIcons = false
+        if labeledCount > 0 {
+            let compactSum = zip(items, compactFlags).reduce(CGFloat(0)) { $1.1 ? $0 + compactWidth(for: $1.0) : $0 }
+            let fixedSum = compactSum + overhead(for: items)
+            let compressed = (room - fixedSum) / CGFloat(labeledCount)
+            if compressed + epsilon >= minLabeled {
+                let target = max(minLabeled, min(width, compressed))
+                widths = zip(items, compactFlags).map { $1 ? compactWidth(for: $0) : target }
+                return BarLayout(items: items, overflow: [], widths: widths, collapsedApps: groups, collapsedToIcons: false)
+            }
+            // Stage 3: Collapse uniformly to icon-only below the labeled floor unless merging is disabled.
+            if mode != .never {
+                collapsedToIcons = true
+                widths = items.map { compactWidth(for: $0) }
+            } else {
+                widths = zip(items, compactFlags).map { $1 ? compactWidth(for: $0) : minLabeled }
+            }
+        }
+
+        // Stage 4: Overflow fallback when resolved widths still exceed available space.
         var count = items.count
-        if required(items,groups:groups) > room {
+        if widths.reduce(0, +) + overhead(for: items) > room + epsilon {
             count = 0; var used: CGFloat = 0; var sawPinned = false; var addedDivider = false
-            for (item, natural) in zip(items, widths) {
+            for (item, resolvedWidth) in zip(items, widths) {
                 let isPinned = pinnedApps.contains(item.app)
                 let extra = (!isPinned && sawPinned && !addedDivider) ? reserve : 0
-                guard used+extra+natural+gap <= max(0,room-36) else { break }
-                used += extra+natural+gap
+                guard used + extra + resolvedWidth + gap <= max(0, room - 36) + epsilon else { break }
+                used += extra + resolvedWidth + gap
                 if isPinned { sawPinned = true }
                 if extra > 0 { addedDivider = true }
                 count += 1
             }
         }
-        return BarLayout(items: Array(items.prefix(count)),overflow: Array(items.dropFirst(count)),
-                         widths: Array(widths.prefix(count)),collapsedApps: groups)
+        return BarLayout(
+            items: Array(items.prefix(count)),
+            overflow: Array(items.dropFirst(count)),
+            widths: Array(widths.prefix(count)),
+            collapsedApps: groups,
+            collapsedToIcons: collapsedToIcons
+        )
     }
 }
 

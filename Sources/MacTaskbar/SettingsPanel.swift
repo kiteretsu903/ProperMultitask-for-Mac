@@ -234,7 +234,7 @@ struct ShelfCategoryManagerData {
             "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)",
             "\(controller.shelf.categoryUIRevision)",
-            "\(s.itemWidthMode)|\(s.keepItemWidthsStable)|\(s.taskbarNotificationBadges)",
+            "\(s.taskbarNotificationBadges)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
             "\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
             s.excludedTaskbarApps.joined(separator: "|"),
@@ -725,22 +725,12 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                Picker("Item width", selection: model.binding(\Settings.itemWidthMode)) {
-                    ForEach(TaskbarWidthMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("item-width-mode")
-
                 slider(
-                    settings.itemWidthMode == .adaptive ? "Maximum width" : "Capsule width",
+                    "Capsule width",
                     model.binding(\Settings.buttonWidth),
                     range: Settings.buttonWidthRange,
                     id: "button-width"
                 )
-
-                if settings.itemWidthMode == .adaptive {
-                    toggle("Keep item widths stable", \Settings.keepItemWidthsStable, id: "stable-item-widths")
-                }
 
                 if !settings.vistaAero {
                     toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")

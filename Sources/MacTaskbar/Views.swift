@@ -52,6 +52,19 @@ final class TaskButton: NSView, NSDraggingSource {
         titleWidths.setObject(NSNumber(value: Double(width)),forKey: key)
         return width
     }
+    /// Logical width for an icon-only capsule (including optional count and notification badges).
+    static func compactCapsuleWidth(count: Int = 1, notificationBadge: String? = nil, style: TaskbarStyle) -> CGFloat {
+        let height = style.metrics.controlHeight / style.size.scale
+        let countWidth = count > 1 ? TaskbarControlGeometry.countWidth(count, fontScale: style.size.textCompensation) : 0
+        let notifWidth = (notificationBadge?.isEmpty == false) ? TaskbarControlGeometry.notificationWidth(notificationBadge!) : 0
+        if countWidth == 0 && notifWidth == 0 { return height }
+        let icon = style.edgeToEdgeAppIcons ? height : height * 0.9
+        let trailingWidth: CGFloat
+        if countWidth > 0 && notifWidth > 0 { trailingWidth = 18 + countWidth + 4 + notifWidth }
+        else if countWidth > 0 { trailingWidth = 18 + countWidth }
+        else { trailingWidth = 18 + notifWidth }
+        return max(height, icon + trailingWidth)
+    }
     var selected = false
     func setWindowStateFeedback(selected: Bool,windowInactive: Bool) {
         guard self.selected != selected || self.windowInactive != windowInactive else { return }
@@ -235,7 +248,10 @@ final class TaskButton: NSView, NSDraggingSource {
     }
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovered = true; controlSurface?.update(button: self); enter?() }
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovered = false; controlSurface?.update(button: self); leave?() }
-    override func rightMouseDown(with event: NSEvent) { if let menu = context?() { contextPresenter.popUp(menu,with:event,for:self) } }
+    override func rightMouseDown(with event: NSEvent) {
+        guard isEnabled, (window as? BarPanel)?.isSettlingLayout != true else { return }
+        if let menu = context?() { contextPresenter.popUp(menu,with:event,for:self) }
+    }
     static func containsFiles(_ pasteboard: NSPasteboard) -> Bool {
         pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
@@ -449,30 +465,70 @@ final class BarPanel: NSPanel {
         })
     }
 
-    func animateCenteredLayout(from positions: [String:LayoutPosition]) {
+    func animateLayoutTransition(from positions: [String:LayoutPosition]) {
         // An unchanged inventory refresh must not restart an in-flight animation.
         // Retarget changed slots from their on-screen positions, not the old destinations.
+        let tracked = layoutTrackedViews
         let anchor = positions[shelfButton.accessibilityIdentifier()]
-        let origins = Dictionary(uniqueKeysWithValues: layoutTrackedViews.compactMap { entry -> (String,NSRect)? in
+        var origins: [String:NSRect] = [:]
+        var inserted: [(view: NSView, start: NSRect)] = []
+        for entry in tracked {
             let key = entry.id, view = entry.view
             if let old = positions[key] {
-                guard old.target.origin != view.frame.origin else { return nil }
-                return (key,old.visible)
+                guard old.target.origin != view.frame.origin else { continue }
+                origins[key] = old.visible
+                continue
             }
-            // Newly inserted controls inherit the persistent Launchpad anchor's
-            // visible displacement, including an interrupted inventory change.
-            guard let anchor else { return nil }
-            return (key,view.frame.offsetBy(dx: anchor.visible.minX-shelfButton.frame.minX,
-                                            dy: anchor.visible.minY-shelfButton.frame.minY))
-        })
-        // Fluent's fast-out, slow-in curve: responsive departure and a soft stop,
-        // without the oscillation of an underdamped spring.
-        animateLayout(from: origins,duration: 0.25,
-                      timing: CAMediaTimingFunction(controlPoints: 0,0,0,1))
+            // Newly inserted controls inherit the nearest preceding persistent control's
+            // right-edge displacement so they glide in lockstep in both left and center alignment.
+            let start: NSRect
+            if let preceding = tracked
+                .filter({ $0.view !== view && $0.view.frame.minX <= view.frame.minX && positions[$0.id] != nil })
+                .max(by: { $0.view.frame.minX < $1.view.frame.minX }),
+               let prevOld = positions[preceding.id] {
+                start = view.frame.offsetBy(
+                    dx: prevOld.visible.maxX - preceding.view.frame.maxX,
+                    dy: prevOld.visible.minY - preceding.view.frame.minY
+                )
+                origins[key] = start
+            } else if let anchor {
+                start = view.frame.offsetBy(
+                    dx: anchor.visible.minX - shelfButton.frame.minX,
+                    dy: anchor.visible.minY - shelfButton.frame.minY
+                )
+                origins[key] = start
+            } else {
+                start = view.frame
+            }
+            inserted.append((view, start))
+        }
+        // Reveal newly inserted controls only after sliding persistent neighbors
+        // clear their path so mid-bar insertions never visually overlap.
+        let persistent = tracked.compactMap { entry -> (end: NSRect, start: NSRect)? in
+            guard let old = positions[entry.id] else { return nil }
+            return (entry.view.frame, old.visible)
+        }
+        let revealing = inserted.compactMap { item -> NSView? in
+            let end = item.view.frame, start = item.start
+            let overlapsNeighbor = persistent.contains { other in
+                if other.end.minX >= end.maxX - 0.5 {
+                    return other.start.minX < start.maxX - 0.5
+                }
+                if other.end.maxX <= end.minX + 0.5 {
+                    return other.start.maxX > start.minX + 0.5
+                }
+                return other.start.intersects(start)
+            }
+            return overlapsNeighbor ? item.view : nil
+        }
+        // Match TaskbarControlState's opticalWidth curve (0.18s, 0.16/1/0.3/1) so
+        // horizontal slides and capsule width transitions stay locked together.
+        animateLayout(from: origins, revealing: revealing, duration: 0.18,
+                      timing: CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1))
     }
 
     func animateReorder(from frames: [String:NSRect]) {
-        animateLayout(from: frames,duration: 0.18,
+        animateLayout(from: frames, revealing: [], duration: 0.18,
                       timing: CAMediaTimingFunction(controlPoints: 0.16,1,0.3,1))
     }
 
@@ -599,7 +655,7 @@ final class BarPanel: NSPanel {
         }
     }
 
-    private func animateLayout(from frames: [String:NSRect], duration: CFTimeInterval,
+    private func animateLayout(from frames: [String:NSRect], revealing: [NSView], duration: CFTimeInterval,
                                timing: CAMediaTimingFunction) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let moving = layoutTrackedViews.compactMap { entry -> (NSView,NSRect)? in
@@ -612,7 +668,7 @@ final class BarPanel: NSPanel {
             }
             return (entry.view,old)
         }
-        guard !moving.isEmpty else { return }
+        guard !moving.isEmpty || !revealing.isEmpty else { return }
         background.controls.layer?.removeAnimation(forKey: kCATransition)
         reorderMotionGeneration += 1
         let generation = reorderMotionGeneration
@@ -631,6 +687,18 @@ final class BarPanel: NSPanel {
             motion.timingFunction = timing
             ShelfMotionRate.configure(motion)
             view.layer?.add(motion,forKey: "reorder-settle")
+        }
+        for view in revealing {
+            let reveal = CAKeyframeAnimation(keyPath: "opacity")
+            reveal.values = [Float(0), Float(0), Float(1)]
+            reveal.keyTimes = [0, 0.5, 1]
+            reveal.timingFunctions = [
+                CAMediaTimingFunction(name: .linear),
+                CAMediaTimingFunction(name: .easeOut),
+            ]
+            reveal.duration = duration
+            ShelfMotionRate.configure(reveal)
+            view.layer?.add(reveal, forKey: "layout-reveal")
         }
         CATransaction.commit()
     }
@@ -869,7 +937,10 @@ final class BarPanel: NSPanel {
     private func cancelLayoutMotion() {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
-        ([shelfButton, stickiesButton, pinnedDivider]+buttons).forEach { $0.layer?.removeAnimation(forKey: "reorder-settle") }
+        ([shelfButton, stickiesButton, pinnedDivider]+buttons).forEach {
+            $0.layer?.removeAnimation(forKey: "reorder-settle")
+            $0.layer?.removeAnimation(forKey: "layout-reveal")
+        }
     }
     private func stopMotion() {
         cancelLayoutMotion()

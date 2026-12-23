@@ -12,8 +12,6 @@ struct DesktopPanelContent: Equatable {
     let style: TaskbarStyle
     let alignment: TaskbarAlignment
     let buttonWidth: Double
-    let widthMode: TaskbarWidthMode
-    let stableWidths: Bool
     let showAppsLabel: Bool
     let stickiesEnabled: Bool
     let groupByApp: Bool
@@ -172,7 +170,7 @@ extension TaskbarController {
                 let snapshot = DesktopPanelContent(windows: current,
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
-                    widthMode:settings.itemWidthMode,stableWidths:settings.keepItemWidthsStable,showAppsLabel:settings.showAppsLabel,
+                    showAppsLabel:settings.showAppsLabel,
                     stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,

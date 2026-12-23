@@ -72,9 +72,6 @@ import TaskbarCore
     var onStatusMenuChange: (() -> Void)?
     private var handlingSpaceChange = false
     var windowOrder = TaskbarOrder()
-    var itemWidths = TaskbarWidthCache()
-    var widthConfiguration: TaskbarWidthConfiguration?
-    var widthUpdate: DispatchWorkItem?
     var reorderDisplayID: UInt32?
     var orderURL: URL { stateDirectory.appendingPathComponent("window-order.json") }
     var panels: [UInt32: BarPanel] = [:]
@@ -1016,7 +1013,6 @@ import TaskbarCore
     }
     func stopInventoryRefresh() {
         desktopPanelCache.cancelPreparation()
-        widthUpdate?.cancel(); widthUpdate = nil
         preview.hide(animated:false)
         stickies.hide(animated:false)
         fileDragProbe.reset(); fileDragProbe.changed = nil
@@ -1183,7 +1179,6 @@ import TaskbarCore
         let oldHiddenDisplays = fullscreenHiddenDisplays
         let oldSpaceTransitions = pendingSpaceTransitions
         windows = next
-        itemWidths.retain(Set(next.map(\.token)))
         if let focusFeedback {
             let id: WindowIdentity
             switch focusFeedback { case .focused(let target), .minimized(let target): id = target }
@@ -1719,12 +1714,25 @@ import TaskbarCore
         let barWidth = panel.frame.width > 0 ? panel.frame.width : display.screen.frame.width
         let barRight = barWidth - metrics.trailingInset
         let overflowWidth = 36 * scale
-        let natural = adaptiveWidths(for: allCurrent)
-        var stubWidths: [String: CGFloat] = [:]
+        let defaultCompactWidth = buttonHeight / scale
+        let activeBadges = settings.taskbarNotificationBadges ? badgeReader.badges : [:]
+        var compactWidths: [String: CGFloat] = [:]
         for bundleID in pinnedIDs where currentByApp[bundleID]?.isEmpty ?? true {
-            let badge = settings.taskbarNotificationBadges ? badgeReader.badges[bundleID] : nil
-            stubWidths[bundleID] = TaskButton.naturalCapsuleWidth("", count: 1, notificationBadge: badge, style: style)
+            compactWidths[bundleID] = TaskButton.compactCapsuleWidth(
+                count: 1,
+                notificationBadge: activeBadges[bundleID],
+                style: style
+            )
         }
+        for (bundleID, members) in currentByApp {
+            compactWidths[bundleID] = TaskButton.compactCapsuleWidth(
+                count: members.count,
+                notificationBadge: activeBadges[bundleID],
+                style: style
+            )
+        }
+        let forcedMergedApps = Set(settings.taskbarAppDisplayOverrides.keys)
+        let iconOnlyApps = Set(settings.taskbarAppDisplayOverrides.filter { $0.value == .iconOnly }.keys)
         let dividerMetrics = TaskbarPinnedDivider.metrics(for: style)
         let layout = LayoutEngine.layout(
             pinnedInputs + unpinnedInputs,
@@ -1734,11 +1742,12 @@ import TaskbarCore
             buttonWidth: settings.buttonWidth,
             groupByApp: settings.groupItemsByApp,
             mergeMode: settings.mergeMode,
-            preferredWidths: natural.windows,
-            groupWidths: natural.groups,
-            forcedMergedApps: Set(settings.taskbarAppDisplayOverrides.keys),
+            showMergedAppName: settings.showMergedAppName,
+            compactWidths: compactWidths,
+            defaultCompactWidth: defaultCompactWidth,
+            forcedMergedApps: forcedMergedApps,
+            iconOnlyApps: iconOnlyApps,
             pinnedApps: pinnedSet,
-            stubWidths: stubWidths,
             dividerReserve: dividerMetrics.reserve / scale
         )
         return (layout, windowByToken, pinnedIDs, pinnedSet, dividerMetrics, leadingSpace, barRight, overflowWidth)
@@ -1777,7 +1786,6 @@ import TaskbarCore
             panel.targetPresented && !panel.isSliding && !panel.desktopArrivalPending && reorderDisplayID == nil
         let discoveryUpdate = preparing || spaceChanged || desktopDiscoveryPending.contains(display.geometry.id) ||
             deferredDiscoveryUpdates.contains(display.geometry.id)
-        let animateCenter = settings.barAlignment == .center && canAnimate && !discoveryUpdate
         if spaceChanged && !fullscreen && !panel.fullscreenActive { panel.prepareDesktopChange() }
         panel.configureFrame(display: display,height: style.panelHeight)
         let allCurrent = taskbarWindows(on: display,space: space)
@@ -1861,7 +1869,7 @@ import TaskbarCore
                 let key = "pinned-\(bundleID)"
                 let b = reusable[key] ?? TaskButton()
                 b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
-                b.icon = otherDesktopMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID)
+                b.icon = otherDesktopMembers.first.flatMap { appIcons[TaskbarAppIdentity($0.identity)] } ?? pinnedIcon(for: bundleID) ?? TaskbarIconCache.fallbackApplicationIcon
                 b.text = ""; b.count = 1; b.notificationBadge = badge
                 b.isMergedApp = false; b.compactContent = true
                 b.roundedSquare = badge?.isEmpty ?? true
@@ -1922,10 +1930,10 @@ import TaskbarCore
             guard let window = members.first else { continue }
             let override = settings.taskbarAppDisplayOverrides[window.bundleID]
             let merged = layout.collapsedApps.contains(window.bundleID) || override != nil
-            let iconOnly = override == .iconOnly || (merged && !settings.showMergedAppName)
+            let iconOnly = layout.collapsedToIcons || override == .iconOnly || (merged && !settings.showMergedAppName)
             let key = !merged ? "window-\(window.identity.windowID)" : "group-\(window.bundleID)"
             let b = reusable[key] ?? TaskButton(); b.frame = NSRect(x: x,y: buttonY,width: layout.widths[i]*scale,height: buttonHeight)
-            b.icon = appIcons[TaskbarAppIdentity(window.identity)] ?? (isPinned ? pinnedIcon(for: window.bundleID) : nil)
+            b.icon = appIcons[TaskbarAppIdentity(window.identity)] ?? (isPinned ? pinnedIcon(for: window.bundleID) : nil) ?? TaskbarIconCache.fallbackApplicationIcon
             b.text = iconOnly ? "" : (merged ? window.appName : (window.title.isEmpty ? window.appName : window.title)); b.count = members.count
             let rawBadge = settings.taskbarNotificationBadges ? badgeReader.badges[window.bundleID] : nil
             b.notificationBadge = (rawBadge?.isEmpty == false && badgedApps.insert(window.bundleID).inserted) ? rawBadge : nil
@@ -2025,7 +2033,7 @@ import TaskbarCore
                 stickies.updateAnchor(screenRect(panel.stickiesButton), on: display.geometry.id)
             }
         }
-        let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged && settings.itemWidthMode == .adaptive
+        let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged
         let registeredSlots = globalShortcut.registeredSlotNumbers
         var slotCounter = 0
         for button in panel.buttons {
@@ -2036,16 +2044,18 @@ import TaskbarCore
                 button.setShortcutBadge(nil, animated: false)
             }
         }
-        (panel.buttons + [panel.shelfButton] + (stickiesEnabled ? [panel.stickiesButton] : [])).forEach { $0.applyStyle(style,animatedWidth:animateWidth) }
+        // Artwork replacements fade even if they arrive in a later scan. A new
+        // local item is not an artwork replacement and retains its normal motion.
+        let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
+            (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
+        (panel.buttons + [panel.shelfButton] + (stickiesEnabled ? [panel.stickiesButton] : [])).forEach {
+            $0.applyStyle(style, animatedWidth: animateWidth && !fadeContent)
+        }
         previous.filter { old in !panel.buttons.contains { $0 === old } }.forEach { $0.removeFromSuperview() }
         if !nativeFullscreen { panel.desktopPresentationSpace = nextSpace }
         // Custom fullscreen lives in an ordinary desktop. Its own panel can be
         // revealed there without borrowing the native overlay's all-Spaces flags.
         panel.configureFullscreenAccess(fullscreen && nativeFullscreen)
-        // Artwork replacements fade even if they arrive in a later scan. A new
-        // local item is not an artwork replacement and retains its normal motion.
-        let fadeContent = canAnimate && !spaceChanged && !panel.desktopArrivalPending && !fullscreen && !leavingFullscreen &&
-            (discoveryUpdate || panel.hasArtworkReplacement(since: previousAppearance))
         if fadeContent { panel.animateContentUpdate(from: previousAppearance) }
         if !preparing && !fullscreen && !leavingFullscreen &&
             panel.renderedSpace != nil && !panel.isVisible && !panel.desktopArrivalPending && panel.targetPresented {
@@ -2065,7 +2075,7 @@ import TaskbarCore
         if leavingFullscreen { panel.setPresented(false,animated: false) }
         panel.setPresented(true,animated: !panel.desktopArrivalPending)
         if let frames = reorderFrom { panel.animateReorder(from: frames) }
-        else if animateCenter && !fadeContent { panel.animateCenteredLayout(from: previousPositions) }
+        else if animateWidth && !fadeContent { panel.animateLayoutTransition(from: previousPositions) }
         panel.background.reconcilePointerLight()
     }
     func shouldHideBar(on display: UInt32) -> Bool {
@@ -2614,7 +2624,6 @@ import TaskbarCore
             "workAreaAdjustments":workArea.adjustmentCount,"workAreaPausedWindows":workArea.pausedCount,
             "lastWorkAreaAdjustment":workArea.lastAdjustment,
             "groupItemsByApp":settings.groupItemsByApp,
-            "itemWidthMode":settings.itemWidthMode.rawValue,"keepItemWidthsStable":settings.keepItemWidthsStable,
             "mergeMode":settings.mergeMode.rawValue,"showMergedAppName":settings.showMergedAppName,
             "fullscreenRevealDelay":settings.fullscreenRevealDelay,
             "fullscreenReasons":Dictionary(uniqueKeysWithValues: fullscreenDetector.reasons.map { (String($0.key),$0.value) }),

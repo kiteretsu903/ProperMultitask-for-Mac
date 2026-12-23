@@ -14,7 +14,6 @@ TASKBAR_CORE_ALLOWED_IMPORTS = {"Foundation", "CoreGraphics", "CoreFoundation", 
 
 SETTINGS_ACCESSOR_ALLOWLIST = {
     "Sources/MacTaskbar/Recovery.swift",
-    "Sources/MacTaskbar/AdaptiveWidths.swift",
     "Sources/MacTaskbar/StageManagerPreview.swift",
     "Sources/MacTaskbar/ShelfPinchRecognizer.swift",
     "Sources/MacTaskbar/ExcludedApps.swift",

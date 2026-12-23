@@ -337,7 +337,18 @@ private struct TaskbarPlateShape: Shape {
     var body: some View {
         if let value = state.value {
             Button { state.activate?() } label: {
-                TaskbarControlContent(value:value)
+                Group {
+                    if value.isOrb {
+                        TaskbarControlContent(value:value)
+                    } else {
+                        TaskbarControlContent(value:value)
+                            .frame(width:state.opticalWidth,height:value.geometry.size.height,alignment:.topLeading)
+                            .padding(.vertical, 16)
+                            .clipped()
+                            .padding(.vertical, -16)
+                            .frame(width:value.geometry.size.width,height:value.geometry.size.height,alignment:.topLeading)
+                    }
+                }
                     .background {
                         if !value.geometry.isStandaloneIcon && !value.style.isVista {
                             TaskbarPlateShape(geometry:value.geometry).fill(Color.white.opacity(1.0/255))
@@ -610,7 +621,8 @@ private struct TaskbarPlateShape: Shape {
             // Fade only the material and its shadow. Leave room outside the plate for the glass rim.
             if needsEdgeFadeMask {
                 let fade = (host.layer?.mask as? CAGradientLayer) ?? CAGradientLayer()
-                fade.frame = bounds.insetBy(dx:-bounds.height,dy:-bounds.height)
+                let maskWidth = max(bounds.width, state.opticalWidth) + 2 * bounds.height
+                fade.frame = CGRect(x:-bounds.height,y:-bounds.height,width:maskWidth,height:bounds.height*3)
                 let start = edgeFadeStart - fade.frame.minX
                 fade.startPoint = CGPoint(x:start/fade.frame.width,y:0.5)
                 fade.endPoint = CGPoint(x:(start+3)/fade.frame.width,y:0.5)

@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import TaskbarCore
 
 struct TaskbarAppIdentity: Hashable {
@@ -35,6 +36,11 @@ final class TaskbarIconCache {
         return prepared.image
     }
     func retain(_ apps: Set<TaskbarAppIdentity>) { entries = entries.filter { apps.contains($0.key) } }
+
+    static let fallbackApplicationIcon: NSImage = {
+        let generic = NSWorkspace.shared.icon(for: .applicationBundle)
+        return prepare(generic) ?? generic
+    }()
 
     static func prepare(_ image: NSImage?) -> NSImage? {
         prepareWithDigest(image)?.image
