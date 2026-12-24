@@ -28,6 +28,7 @@ final class TaskButton: NSView, NSDraggingSource {
     var icon: NSImage?
     var text = ""
     var count = 1
+    var showsSingleCount = false
     var notificationBadge: String? = nil
     var isMergedApp = false
     var compactContent = false
@@ -64,6 +65,10 @@ final class TaskButton: NSView, NSDraggingSource {
         else if countWidth > 0 { trailingWidth = 18 + countWidth }
         else { trailingWidth = 18 + notifWidth }
         return max(height, icon + trailingWidth)
+    }
+    /// Scaled width for a utility capsule (matching `style.metrics.controlHeight` when no count chip is shown).
+    static func utilityCapsuleWidth(count: Int, showsCount: Bool, style: TaskbarStyle) -> CGFloat {
+        TaskbarControlGeometry.utilityCapsuleWidth(count: count, showsCount: showsCount, style: style)
     }
     var selected = false
     func setWindowStateFeedback(selected: Bool) {
@@ -412,15 +417,17 @@ final class BarPanel: NSPanel {
         let icon: ObjectIdentifier?
         let text: String
         let count: Int
+        let showsSingleCount: Bool
         let merged: Bool
         let compact: Bool
         let hidden: Bool
     }
 
     func contentAppearance() -> [ContentAppearance] {
-        ([shelfButton, stickiesButton] + buttons).map {
+        ([shelfButton, runningAppsButton, stickiesButton] + buttons).map {
             ContentAppearance(id: $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
+                showsSingleCount: $0.showsSingleCount,
                 merged: $0.isMergedApp,compact: $0.compactContent,hidden: $0.isHidden)
         }
     }
@@ -445,7 +452,10 @@ final class BarPanel: NSPanel {
     }
 
     private var layoutTrackedViews: [(id: String, view: NSView)] {
-        var tracked: [(id: String, view: NSView)] = ([shelfButton] + (stickiesButton.isHidden ? [] : [stickiesButton]) + buttons).map {
+        var tracked: [(id: String, view: NSView)] = ([shelfButton]
+            + (runningAppsButton.isHidden ? [] : [runningAppsButton])
+            + (stickiesButton.isHidden ? [] : [stickiesButton])
+            + buttons).map {
             ($0.accessibilityIdentifier(), $0)
         }
         if !pinnedDivider.isHidden { tracked.append(("__pinned-divider",pinnedDivider)) }
@@ -715,6 +725,7 @@ final class BarPanel: NSPanel {
     }
 
     let shelfButton = TaskButton()
+    let runningAppsButton = TaskButton()
     let stickiesButton = TaskButton()
     let pinnedDivider = TaskbarPinnedDivider()
     var buttons: [TaskButton] = []
@@ -763,6 +774,14 @@ final class BarPanel: NSPanel {
         shelfButton.toolTip = "App Panel"
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
+        runningAppsButton.icon = NSImage(systemSymbolName: "square.stack", accessibilityDescription: "Running Apps")
+        runningAppsButton.isLaunchpadGrid = true
+        runningAppsButton.setAccessibilityLabel("Running Apps")
+        runningAppsButton.setAccessibilityIdentifier("taskbar-running-apps")
+        runningAppsButton.toolTip = "Running Apps"
+        runningAppsButton.roundedSquare = true
+        runningAppsButton.isHidden = true
+        background.controls.addSubview(runningAppsButton)
         stickiesButton.icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Stickies")
         stickiesButton.isLaunchpadGrid = true
         stickiesButton.setAccessibilityLabel("Stickies")
@@ -941,7 +960,7 @@ final class BarPanel: NSPanel {
     func resetDesktopInteraction() {
         background.suspendPointerLight(animated: false)
         background.clearReorderMarker()
-        for button in buttons + [shelfButton, stickiesButton] {
+        for button in buttons + [shelfButton, runningAppsButton, stickiesButton] {
             button.endFileDrag(); button.hovered = false; button.highlight(false); button.setShortcutBadge(nil, animated: false)
         }
     }
@@ -956,7 +975,7 @@ final class BarPanel: NSPanel {
         reorderMotionGeneration += 1; isSettlingLayout = false
         background.controls.layer?.removeAnimation(forKey: kCATransition)
         resetLayoutZPositions()
-        ([shelfButton, stickiesButton, pinnedDivider]+buttons).forEach {
+        ([shelfButton, runningAppsButton, stickiesButton, pinnedDivider]+buttons).forEach {
             $0.layer?.removeAnimation(forKey: "reorder-settle")
             $0.layer?.removeAnimation(forKey: "layout-reveal")
         }
@@ -986,7 +1005,7 @@ final class BarPanel: NSPanel {
         return !containsControl(at:point)
     }
     func containsControl(at point: NSPoint) -> Bool {
-        (buttons + [shelfButton, stickiesButton]).contains { b in
+        (buttons + [shelfButton, runningAppsButton, stickiesButton]).contains { b in
             !b.isHidden && convertToScreen(b.convert(b.bounds,to: nil)).contains(point)
         }
     }

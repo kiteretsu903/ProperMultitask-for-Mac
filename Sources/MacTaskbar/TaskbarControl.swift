@@ -16,6 +16,9 @@ struct TaskbarControlGeometry: Equatable {
     var isStandaloneIcon: Bool { edgeIcon && size.width == size.height }
     let contour: ConcentricCapsule
     let badgeRadius: CGFloat
+    static let countBadgeLogicalHeight: CGFloat = 16
+    static let utilityCountBadgeGap: CGFloat = 4
+    static let utilityCountBadgeTrailingInset: CGFloat = 8
     static let notificationBadgeLogicalHeight: CGFloat = 16
     static func notificationFontSize(forBadgeHeight height: CGFloat) -> CGFloat {
         NotificationBadgeStyle.roundedHalfPoint(max(8, height * 0.64))
@@ -31,12 +34,21 @@ struct TaskbarControlGeometry: Equatable {
     static func countWidth(_ count: Int, fontScale: CGFloat = 1) -> CGFloat {
         max(16,ceil(textSize(String(count),font:.monospacedDigitSystemFont(ofSize:11*fontScale,weight:.semibold)).width)+6)
     }
+    static func utilityCapsuleWidth(count: Int, showsCount: Bool, style: TaskbarStyle) -> CGFloat {
+        let h = style.metrics.controlHeight
+        guard showsCount, count >= 1 else { return h }
+        let scale = style.size.scale
+        let canvasSide = h * 0.65
+        let leading = (h - canvasSide) / 2
+        let badgeWidth = countWidth(count, fontScale: style.size.textCompensation) * scale
+        return max(h, leading + canvasSide + utilityCountBadgeGap * scale + badgeWidth + utilityCountBadgeTrailingInset * scale)
+    }
     static func notificationWidth(_ text: String) -> CGFloat {
         guard text.count > 1 else { return notificationBadgeLogicalHeight }
         let fontSize = notificationFontSize(forBadgeHeight: notificationBadgeLogicalHeight)
         return max(notificationBadgeLogicalHeight, ceil(textSize(text, font: .monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)).width) + 8)
     }
-    init(size: CGSize, style: TaskbarStyle, text: String, count: Int, notificationBadge: String? = nil, compact: Bool, launcher: Bool, appIcon: Bool, roundedSquare: Bool, displayScale: CGFloat) {
+    init(size: CGSize, style: TaskbarStyle, text: String, count: Int, showsSingleCount: Bool = false, notificationBadge: String? = nil, compact: Bool, launcher: Bool, appIcon: Bool, roundedSquare: Bool, displayScale: CGFloat) {
         self.size = size
         let scale = style.size.scale, h = size.height
         let hBadge = NotificationBadgeStyle.roundedHalfPoint(Self.notificationBadgeLogicalHeight * scale)
@@ -46,12 +58,15 @@ struct TaskbarControlGeometry: Equatable {
         isVista = style.isVista
         edgeIcon = style.edgeToEdgeAppIcons && appIcon
         let showsTitle = !compact && !text.isEmpty
+        let showsCount = TaskbarControlPresentation.showsCountBadge(count: count, showsSingleCount: showsSingleCount)
+        let utilityBadge = launcher && !showsTitle && showsCount
         let canvasSide = h * (launcher ? (showsTitle ? 0.60 : 0.65) : (edgeIcon ? 1 : 0.8))
-        let inset = edgeIcon ? 0 : h*0.1
-        let minTrailingX = inset+canvasSide+6*scale
-        let farRight = size.width-10*scale
-        let badgeSize = count > 1 ? Self.countWidth(count,fontScale:style.size.textCompensation)*scale : 0
-        let badgeReserve = badgeSize > 0 ? badgeSize+4*scale : 0
+        let inset = utilityBadge ? (h - canvasSide) / 2 : (edgeIcon ? 0 : h*0.1)
+        let minTrailingX = inset + canvasSide + (utilityBadge ? Self.utilityCountBadgeGap : 6)*scale
+        let farRight = size.width - (utilityBadge ? Self.utilityCountBadgeTrailingInset : 10)*scale
+        let badgeWidth = showsCount ? Self.countWidth(count,fontScale:style.size.textCompensation)*scale : 0
+        let badgeHeight = showsCount ? Self.countBadgeLogicalHeight*scale : 0
+        let badgeReserve = badgeWidth > 0 ? badgeWidth+4*scale : 0
         var rightEdge = farRight
         if let notif = notificationBadge, !notif.isEmpty {
             let naturalNotifWidth: CGFloat
@@ -73,8 +88,8 @@ struct TaskbarControlGeometry: Equatable {
         } else {
             self.notificationBadge = .zero
         }
-        badge = (count > 1 && rightEdge-badgeSize >= minTrailingX)
-            ? CGRect(x:rightEdge-badgeSize,y:(h-badgeSize)/2,width:badgeSize,height:badgeSize)
+        badge = (showsCount && rightEdge - badgeWidth >= minTrailingX - 0.01)
+            ? CGRect(x:rightEdge-badgeWidth,y:(h-badgeHeight)/2,width:badgeWidth,height:badgeHeight)
             : .zero
         let end = !badge.isEmpty ? badge.minX-8*scale : (!self.notificationBadge.isEmpty ? self.notificationBadge.minX-8*scale : farRight)
         let gap = (launcher ? 5.0 : 6.0)*scale
@@ -90,7 +105,7 @@ struct TaskbarControlGeometry: Equatable {
             iconX = (size.width-canvasSide-gap-min(measured,titleWidth)-gridInset)/2
         } else {
             titleWidth = showsTitle ? available : 0
-            iconX = text.isEmpty && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset
+            iconX = !showsTitle && badge.isEmpty && self.notificationBadge.isEmpty ? (size.width-canvasSide)/2 : inset
         }
         // Title and badge spacing reserve the full canvas. Center its opaque face separately.
         let body = style.isVista ? h*16.8/26 : canvasSide * (824 / 1024)
@@ -110,7 +125,7 @@ struct TaskbarControlGeometry: Equatable {
         }
         title = CGRect(x:iconX+canvasSide+gap,y:(h-lineHeight)/2,width:titleWidth,height:lineHeight)
         let outer = style.layout.cornerRadius(for:size,roundedSquare:roundedSquare)
-        badgeRadius = badgeSize*outer/max(1,h)
+        badgeRadius = badgeHeight*outer/max(1,h)
     }
 }
 
@@ -121,6 +136,7 @@ struct TaskbarControlPresentation: Equatable {
     let template: Bool
     let text: String
     let count: Int
+    let showsSingleCount: Bool
     let notificationBadge: String?
     let label: String
     let identifier: String
@@ -132,6 +148,10 @@ struct TaskbarControlPresentation: Equatable {
     let hovered: Bool
     var isOrb: Bool { style.isVista && identifier == "taskbar-app-shelf" }
     var selectionVisible: Bool { selected && !launcher && style.selectionStrength > 0 }
+    var showsCountBadge: Bool { Self.showsCountBadge(count: count, showsSingleCount: showsSingleCount) }
+    static func showsCountBadge(count: Int, showsSingleCount: Bool) -> Bool {
+        showsSingleCount ? count >= 1 : count > 1
+    }
 }
 
 @MainActor private final class TaskbarControlState: ObservableObject {
@@ -286,12 +306,27 @@ private struct TaskbarPlateShape: Shape {
                     .frame(width:geometry.title.width,height:geometry.title.height,alignment:.leading)
                     .position(x:geometry.title.midX,y:geometry.title.midY)
             }
-            if value.count > 1 {
+            if value.showsCountBadge, !geometry.badge.isEmpty {
+                let chipShape = RoundedRectangle(cornerRadius:geometry.badgeRadius,style:.continuous)
+                let badgeFill: Color = value.showsSingleCount
+                    ? (value.style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
+                    : (value.style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                let badgeForeground: Color = {
+                    if contrast == .increased { return .primary }
+                    if value.showsSingleCount {
+                        return value.style.dark
+                            ? (value.style.usesLiquidGlass || value.style.isVista ? Color(white:0.84) : .primary)
+                            : Color(white:0.28)
+                    }
+                    return value.style.usesLiquidGlass || value.style.isVista
+                        ? Color(white:value.style.dark ? 0.84 : 0.36)
+                        : .primary
+                }()
                 BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
-                    .foregroundStyle(value.style.usesLiquidGlass || value.style.isVista ? Color(white:value.style.dark ? 0.84 : 0.36) : Color.primary)
+                    .foregroundStyle(badgeForeground)
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
-                    .background((value.style.dark ? Color.white : .black).opacity(value.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:geometry.badgeRadius))
-                    .overlay(RoundedRectangle(cornerRadius:geometry.badgeRadius).strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
+                    .background(badgeFill,in:chipShape)
+                    .overlay(chipShape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
                     .position(x:geometry.badge.midX,y:geometry.badge.midY)
             }
             if let notif = value.notificationBadge, !notif.isEmpty, !geometry.notificationBadge.isEmpty {
@@ -573,6 +608,7 @@ private struct TaskbarPlateShape: Shape {
         // Normal keeps a steady hover fill under the moving highlight.
         light.alphaValue = button.style.usesLiquidGlass ? 1 : 0.5
         let geometry = TaskbarControlGeometry(size:bounds.size,style:button.style,text:button.text,count:button.count,
+            showsSingleCount:button.showsSingleCount,
             notificationBadge:button.notificationBadge,
             compact:button.compactContent,launcher:button.isLaunchpadGrid,appIcon:button.reorderItem != nil,roundedSquare:button.roundedSquare,
             displayScale:button.window?.backingScaleFactor ?? button.layer?.contentsScale ?? 1)
@@ -606,6 +642,7 @@ private struct TaskbarPlateShape: Shape {
         let value = TaskbarControlPresentation(geometry:geometry,style:button.style,
             icon:button.icon,
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
+            showsSingleCount:button.showsSingleCount,
             notificationBadge:button.notificationBadge,
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
             selected:button.selected,launcher:button.isLaunchpadGrid,
