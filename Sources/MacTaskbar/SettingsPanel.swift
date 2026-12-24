@@ -642,7 +642,7 @@ struct ShelfCategoryManagerData {
                         }
                     }
                 }
-                toggle("Show Mac Taskbar in the menu bar", \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
+                toggle("Show ProperTaskbar in the menu bar", \Settings.showMenuBarIcon, id: "show-menu-bar-icon")
             } header: {
                 sectionTitle("Startup & Menu Bar")
             }
@@ -715,7 +715,7 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                Button("Quit Mac Taskbar") { NSApp.terminate(nil) }
+                Button("Quit ProperTaskbar") { NSApp.terminate(nil) }
             } header: {
                 sectionTitle("Application")
             }
@@ -1001,7 +1001,7 @@ struct ShelfCategoryManagerData {
                 .accessibilityIdentifier("app-panel-only-mode")
 
                 if settings.appPanelOnlyMode {
-                    note("Tip: Pin Mac Taskbar to the macOS Dock to click its icon and open App Panel like Launchpad.")
+                    note("Tip: Pin ProperTaskbar to the macOS Dock to click its icon and open App Panel like Launchpad.")
                 }
             } header: {
                 sectionTitle("Mode")

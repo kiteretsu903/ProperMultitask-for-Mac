@@ -168,7 +168,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertEqual(onlyMenuTitles.first, "Open App Panel")
         XCTAssertTrue(onlyMenuTitles.contains("Manage Apps & Categories…"))
         XCTAssertTrue(onlyMenuTitles.contains("Settings…"))
-        XCTAssertTrue(onlyMenuTitles.contains("Quit Mac Taskbar"))
+        XCTAssertTrue(onlyMenuTitles.contains("Quit ProperTaskbar"))
         XCTAssertFalse(onlyMenuTitles.contains("Taskbar Style"))
         XCTAssertFalse(onlyMenuTitles.contains("Auto-hide Taskbar"))
 

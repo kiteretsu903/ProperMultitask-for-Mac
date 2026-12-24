@@ -101,7 +101,7 @@ import XCTest
                 XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
             }
         }
-        for title in ["Auto-hide Taskbar", "Quit Mac Taskbar"] {
+        for title in ["Auto-hide Taskbar", "Quit ProperTaskbar"] {
             let item = try XCTUnwrap(statusMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
@@ -151,7 +151,7 @@ import XCTest
 
         hosted.delegate?.menuNeedsUpdate?(hosted)
         hosted.update()
-        for title in ["Taskbar Style", "Show Windows From", "Auto-hide Taskbar", "Settings…", "Quit Mac Taskbar"] {
+        for title in ["Taskbar Style", "Show Windows From", "Auto-hide Taskbar", "Settings…", "Quit ProperTaskbar"] {
             XCTAssertTrue(hosted.items.contains { $0.title == title }, "Missing status menu item \(title)")
         }
 

@@ -210,7 +210,7 @@ def check_prerelease_compat(root: Path, errors: list[str]) -> None:
                 continue
             m = pat.search(stripped)
             if m:
-                errors.append(f"[no-prerelease-compat] `{m.group(1)}` in {rel}:{lineno}; Mac Taskbar is unreleased, so replace formats outright without version/migration layers.")
+                errors.append(f"[no-prerelease-compat] `{m.group(1)}` in {rel}:{lineno}; ProperTaskbar is unreleased, so replace formats outright without version/migration layers.")
 
 
 def check_animation_and_appkit(root: Path, errors: list[str]) -> None:

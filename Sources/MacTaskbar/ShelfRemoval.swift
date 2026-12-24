@@ -82,7 +82,7 @@ enum ShelfRemovalFailure {
     }
     @MainActor static func dialog(name: String, target: ShelfRemovalTarget, error: Error) -> AppDialog {
         let canAuthorize = ShelfAuthorizedTrash.supports(target.url)
-        let message = (canAuthorize ? "Administrator permission is required to move this app to the Trash." : "Finish removing this app in Finder.") + "\n\nOr allow Mac Taskbar in System Settings → Privacy & Security → App Management."
+        let message = (canAuthorize ? "Administrator permission is required to move this app to the Trash." : "Finish removing this app in Finder.") + "\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management."
         var actions: [AppDialog.Action] = []
         if canAuthorize { actions.append(.init(id:ShelfRemovalRecoveryAction.authorize.rawValue,title:"Authorize and Move to Trash",destructive:true)) }
         actions.append(.init(id:ShelfRemovalRecoveryAction.finder.rawValue,title:"Show in Finder"))

@@ -3343,13 +3343,13 @@ import TaskbarCore
             menu.divider()
             menu.command("Settings…", symbol: "gearshape") { [weak self] in self?.showSettings() }
             menu.divider()
-            menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+            menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
             return menu
         }
         appendTaskbarControls(to: &menu)
         menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
-        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
         return menu
     }
     func taskbarContextMenu() -> AppMenu? {
@@ -3358,7 +3358,7 @@ import TaskbarCore
         appendTaskbarControls(to: &menu)
         menu.command("Taskbar Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }
         menu.divider()
-        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
         return menu
     }
     private func appsContextMenu() -> AppMenu {
@@ -3372,7 +3372,7 @@ import TaskbarCore
         appendTaskbarControls(to: &menu)
         menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .general) }
         menu.divider()
-        menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
         return menu
     }
     private func stickiesContextMenu(anchor: NSRect, on screen: NSScreen) -> AppMenu {

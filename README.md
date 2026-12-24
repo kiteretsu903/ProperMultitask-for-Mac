@@ -1,4 +1,4 @@
-# Mac Taskbar
+# ProperTaskbar
 
 A native Swift/AppKit taskbar with window buttons, snapshot previews and an App Panel launcher. The deployment target is macOS 14+.
 
@@ -12,7 +12,7 @@ A native Swift/AppKit taskbar with window buttons, snapshot previews and an App 
 
 ## Build and use
 
-The normal bundle command is:
+The build uses Xcode’s asset compiler to package the Icon Composer artwork in `dist/ProperTaskbar.app`.
 
 ```sh
 bash scripts/build.sh

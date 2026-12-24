@@ -19,15 +19,15 @@ fi
 source scripts/swift-sdk-options.sh
 swift build "${taskbar_sdk_options[@]}" "${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}" --disable-sandbox --cache-path .build/cache -c "$taskbar_build_configuration"
 build_dir="$(swift build "${taskbar_sdk_options[@]}" "${taskbar_swift_sandbox_options[@]+"${taskbar_swift_sandbox_options[@]}"}" --disable-sandbox -c "$taskbar_build_configuration" --show-bin-path)"
-mkdir -p 'dist/Mac Taskbar.app/Contents/MacOS' 'dist/Mac Taskbar.app/Contents/Helpers' 'dist/Taskbar Fixture.app/Contents/MacOS'
-cp "$build_dir/TaskbarTrash" 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new'
-mv 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash.new' 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'
-cp "$build_dir/MacTaskbar" 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new'
-mv 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar.new' 'dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar'
+mkdir -p 'dist/ProperTaskbar.app/Contents/MacOS' 'dist/ProperTaskbar.app/Contents/Helpers' 'dist/Taskbar Fixture.app/Contents/MacOS'
+cp "$build_dir/TaskbarTrash" 'dist/ProperTaskbar.app/Contents/Helpers/TaskbarTrash.new'
+mv 'dist/ProperTaskbar.app/Contents/Helpers/TaskbarTrash.new' 'dist/ProperTaskbar.app/Contents/Helpers/TaskbarTrash'
+cp "$build_dir/ProperTaskbar" 'dist/ProperTaskbar.app/Contents/MacOS/ProperTaskbar.new'
+mv 'dist/ProperTaskbar.app/Contents/MacOS/ProperTaskbar.new' 'dist/ProperTaskbar.app/Contents/MacOS/ProperTaskbar'
 cp "$build_dir/TaskbarFixture" 'dist/Taskbar Fixture.app/Contents/MacOS/TaskbarFixture.new'
 mv 'dist/Taskbar Fixture.app/Contents/MacOS/TaskbarFixture.new' 'dist/Taskbar Fixture.app/Contents/MacOS/TaskbarFixture'
 python3 scripts/bundle.py
-codesign --force --sign "$sign_identity" --identifier app.mactaskbar.trash 'dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash'
-codesign --force --sign "$sign_identity" --identifier app.mactaskbar.local 'dist/Mac Taskbar.app'
+codesign --force --sign "$sign_identity" --identifier app.mactaskbar.trash 'dist/ProperTaskbar.app/Contents/Helpers/TaskbarTrash'
+codesign --force --sign "$sign_identity" --identifier app.mactaskbar.local 'dist/ProperTaskbar.app'
 codesign --force --sign "$sign_identity" --identifier app.mactaskbar.fixture 'dist/Taskbar Fixture.app'
-python3 -c 'import sys; sys.path.insert(0, "scripts"); from proof_support import verify_build_metadata; verify_build_metadata("dist/Mac Taskbar.app/Contents/MacOS/MacTaskbar"); verify_build_metadata("dist/Mac Taskbar.app/Contents/Helpers/TaskbarTrash")'
+python3 -c 'import sys; sys.path.insert(0, "scripts"); from proof_support import verify_build_metadata; verify_build_metadata("dist/ProperTaskbar.app/Contents/MacOS/ProperTaskbar"); verify_build_metadata("dist/ProperTaskbar.app/Contents/Helpers/TaskbarTrash")'

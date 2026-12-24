@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "MacTaskbar",
+    name: "ProperTaskbar",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "MacTaskbar", targets: ["MacTaskbar"]),
+    products: [.executable(name: "ProperTaskbar", targets: ["MacTaskbar"]),
                .executable(name: "TaskbarFixture", targets: ["TaskbarFixture"]),
                .executable(name: "TaskbarTrash", targets: ["TaskbarTrash"])],
     dependencies: [.package(path: "Vendor/GenieWarpMesh")],

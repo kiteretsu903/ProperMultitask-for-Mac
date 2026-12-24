@@ -1266,7 +1266,7 @@ import TaskbarCore
                 self.statusMessage = "Import failed: \(error.localizedDescription)"
                 self.onDataChanged?()
                 self.presentErrorAlert(title: "Could Not Import Stickies",
-                                       message: "The selected file is not a valid Mac Taskbar stickies export. \(error.localizedDescription)",
+                                       message: "The selected file is not a valid ProperTaskbar stickies export. \(error.localizedDescription)",
                                        on: parentWindow)
                 return
             }
@@ -1355,7 +1355,7 @@ import TaskbarCore
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return "MacTaskbar-Stickies-\(formatter.string(from: Date())).json"
+        return "ProperTaskbar-Stickies-\(formatter.string(from: Date())).json"
     }
 
     // MARK: - Helpers & Motion

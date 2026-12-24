@@ -1,4 +1,4 @@
-# Mac Taskbar
+# ProperTaskbar
 
 ## Build, lint, and test
 
@@ -9,7 +9,7 @@
 
 ## Compatibility
 
-Mac Taskbar is unreleased. Never add or retain compatibility layers: replace old formats, settings, names, flags, and interfaces outright and update all callers, tests, and active docs in the same change. Retain current-version recovery for invalid or corrupt payloads without accepting older formats of our own.
+ProperTaskbar is unreleased. Never add or retain compatibility layers: replace old formats, settings, names, flags, and interfaces outright and update all callers, tests, and active docs in the same change. Retain current-version recovery for invalid or corrupt payloads without accepting older formats of our own.
 
 ## Simplicity and boundaries
 

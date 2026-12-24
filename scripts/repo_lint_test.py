@@ -129,7 +129,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("[doc-links-and-symbols]", joined)
 
     def test_doc_budget_and_allowed_locations(self):
-        self.write("AGENTS.md", "# Mac Taskbar\nSee [notes](docs/notes/sample.md).\n")
+        self.write("AGENTS.md", "# ProperTaskbar\nSee [notes](docs/notes/sample.md).\n")
         self.write("docs/notes/sample.md", "# Sample Note\nNon-derivable OS constraint.\n")
         res = repo_lint.lint(self.root)
         self.assertTrue(res["ok"], res["errors"])

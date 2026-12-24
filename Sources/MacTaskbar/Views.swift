@@ -745,7 +745,7 @@ final class BarPanel: NSPanel {
         }
         super.init(contentRect: NSRect(x: display.screen.frame.minX,y: display.screen.frame.minY,width: display.screen.frame.width,height: 32),
                    styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Mac Taskbar"; identifier = NSUserInterfaceItemIdentifier("taskbar-\(displayID)")
+        title = "ProperTaskbar"; identifier = NSUserInterfaceItemIdentifier("taskbar-\(displayID)")
         level = .statusBar; isOpaque = false; backgroundColor = .clear; hasShadow = false
         hidesOnDeactivate = false; isFloatingPanel = true; becomesKeyOnlyIfNeeded = true
         // Explicitly opt out of joining other apps' fullscreen Spaces. Merely

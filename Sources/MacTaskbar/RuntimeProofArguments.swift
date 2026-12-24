@@ -6,7 +6,7 @@ enum RuntimeProofArguments {
         var errorDescription: String? { message }
     }
     static let helpText = """
-    MacTaskbar options:
+    ProperTaskbar options:
       --state-dir PATH             Use a custom state directory (required for proof modes)
       --shelf-proof                Run isolated App Panel proof mode (requires --state-dir)
       --shelf-proof-app-root PATH  Custom application root directory for --shelf-proof

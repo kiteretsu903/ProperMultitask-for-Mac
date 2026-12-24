@@ -79,7 +79,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                     symbol: "person.crop.circle.badge.exclamationmark",
                     title: "Login Items",
                     severity: .optional,
-                    summary: "Approve Mac Taskbar in Login Items to start at login.",
+                    summary: "Approve ProperTaskbar in Login Items to start at login.",
                     actionTitle: "Login Items"
                 )
             case .inputRecovery:

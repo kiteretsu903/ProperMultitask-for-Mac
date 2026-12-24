@@ -15,7 +15,7 @@ enum ShelfAuthorizedTrash {
     static func script(helper: URL, request: AuthorizedTrashRequest) throws -> String {
         let encoded = try JSONEncoder().encode(request).base64EncodedString()
         let command = shellQuote(helper.path)+" "+shellQuote(encoded)
-        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral("Mac Taskbar needs permission to move this application to the Trash.")
+        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral("ProperTaskbar needs permission to move this application to the Trash.")
     }
     static func execute(_ source: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
@@ -42,7 +42,7 @@ enum ShelfAuthorizedTrash {
         try target.validate()
         guard supports(target.url) else { throw ShelfRemovalError("Please continue removing this application in Finder.") }
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TaskbarTrash")
-        guard FileManager.default.isExecutableFile(atPath:helper.path) else { throw ShelfRemovalError("The administrator removal tool is missing. Please reinstall Mac Taskbar.") }
+        guard FileManager.default.isExecutableFile(atPath:helper.path) else { throw ShelfRemovalError("The administrator removal tool is missing. Please reinstall ProperTaskbar.") }
         let request = AuthorizedTrashRequest(source:target.url,identity:target.identity,userID:getuid())
         let output = try await execute(script(helper:helper,request:request))
         guard let data = output.data(using:.utf8),

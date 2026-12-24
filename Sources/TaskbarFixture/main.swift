@@ -19,7 +19,7 @@ final class Canvas: NSView {
         NSBezierPath(roundedRect: NSRect(x: 24,y: 24,width: max(10,bounds.width-48),height: max(10,bounds.height-48)),xRadius: 16,yRadius: 16).fill()
         "WINDOW \(index)".draw(at: CGPoint(x: 48,y: bounds.height-72),withAttributes: [.font:NSFont.monospacedSystemFont(ofSize: 12,weight: .medium),.foregroundColor:color])
         "One window,\none place.".draw(in: NSRect(x: 48,y: bounds.height-210,width: max(10,bounds.width-96),height: 122),withAttributes: [.font:NSFont.systemFont(ofSize: 38,weight: .semibold),.foregroundColor:NSColor.white])
-        "Mac Taskbar · native E2E fixture".draw(at: CGPoint(x: 48,y: 54),withAttributes: [.font:NSFont.systemFont(ofSize: 12),.foregroundColor:NSColor.lightGray])
+        "ProperTaskbar · native E2E fixture".draw(at: CGPoint(x: 48,y: 54),withAttributes: [.font:NSFont.systemFont(ofSize: 12),.foregroundColor:NSColor.lightGray])
     }
 }
 
