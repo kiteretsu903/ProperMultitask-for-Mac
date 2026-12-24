@@ -122,16 +122,24 @@ import TaskbarCore
         let backdrop = NSPanel(contentRect:screen.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         backdrop.title = "Full-size preview backdrop"
         backdrop.setAccessibilityIdentifier("full-size-preview-backdrop")
-        backdrop.level = NSWindow.Level(rawValue:NSWindow.Level.mainMenu.rawValue-1)
+        // TaskbarPanel runs at .floating (isFloatingPanel = true); stay below it and above normal windows.
+        backdrop.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue-1)
+        backdrop.appearance = NSAppearance(named:.darkAqua)
         backdrop.isOpaque = false; backdrop.backgroundColor = .clear
         backdrop.hasShadow = false; backdrop.hidesOnDeactivate = false; backdrop.ignoresMouseEvents = true
         backdrop.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
         backdrop.animationBehavior = .none
         let blur = NSVisualEffectView(frame:NSRect(origin:.zero,size:screen.frame.size))
         blur.autoresizingMask = [.width,.height]
+        blur.appearance = NSAppearance(named:.darkAqua)
         blur.material = .fullScreenUI
         blur.blendingMode = .behindWindow
         blur.state = .active
+        let scrim = NSView(frame:blur.bounds)
+        scrim.autoresizingMask = [.width,.height]
+        scrim.wantsLayer = true
+        scrim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
+        blur.addSubview(scrim)
         backdrop.contentView = blur
         return backdrop
     }

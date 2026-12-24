@@ -247,8 +247,9 @@ import XCTest
         for veil in fullActive.backdropPanels {
             XCTAssertTrue(veil.ignoresMouseEvents)
             XCTAssertGreaterThan(veil.level.rawValue, NSWindow.Level.normal.rawValue)
-            XCTAssertLessThan(veil.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+            XCTAssertLessThan(veil.level.rawValue, NSWindow.Level.floating.rawValue)
             XCTAssertLessThan(veil.level.rawValue, activePanel.level.rawValue)
+            XCTAssertEqual(veil.appearance?.bestMatch(from: [.darkAqua, .aqua]), .darkAqua)
             let blur = try XCTUnwrap(veil.contentView as? NSVisualEffectView)
             XCTAssertEqual(blur.blendingMode, .behindWindow)
             XCTAssertEqual(blur.state, .active)
