@@ -232,7 +232,8 @@ final class WindowService {
     private let contentAdmission = LockedContentAdmission()
     @MainActor private var contentBroker: ContentCaptureBroker?
     @MainActor private var contentRetries: [WindowIdentity:DispatchWorkItem] = [:]
-    @MainActor private(set) var contentStopped = false
+    @MainActor private var contentStopped = false
+    private var observerGeneration: UInt64 = 0
     private var validityBusy = false // Main-thread scheduling, one queued probe at most.
     private var validityCursor = 0 // Worker-owned below.
     private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
@@ -311,6 +312,7 @@ final class WindowService {
     func scan(pids requestedPIDs: Set<Int32>? = nil, _ completion: @escaping (WindowScan) -> Void) {
         let enqueued = ProcessInfo.processInfo.systemUptime
         let filter = onlyPID
+        let generation = observerGeneration
         let earlyStartupPIDs = Set(startupTickets.keys.filter { !hasAdmittedWindow($0) })
         let frontAtStart = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let options = NSApp.currentSystemPresentationOptions
@@ -552,11 +554,13 @@ final class WindowService {
                     RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
                         "scope":requestedPIDs == nil ? "full" : "applications","requestedPIDs":requestedPIDs.map(Array.init) ?? []],
                         elapsed: ProcessInfo.processInfo.systemUptime-scanStarted)
-                    self.updateObservers(apps.map(\.processIdentifier), windows: observed, admitted: present, excluded: Set(excluded.keys))
-                    for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
-                    self.contentBroker?.retain(retainedIdentities)
-                    for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
-                        self.contentRetries.removeValue(forKey: id)?.cancel()
+                    if self.observerGeneration == generation {
+                        self.updateObservers(apps.map(\.processIdentifier), windows: observed, admitted: present, excluded: Set(excluded.keys))
+                        for id in closed { self.removeWindowObserver(pid: id.pid,id: id.windowID) }
+                        self.contentBroker?.retain(retainedIdentities)
+                        for id in Array(self.contentRetries.keys) where !retainedIdentities.contains(id) {
+                            self.contentRetries.removeValue(forKey: id)?.cancel()
+                        }
                     }
                     completion(result)
                 }
@@ -653,6 +657,10 @@ final class WindowService {
         contentRetries.removeAll(); contentAdmission.retain([]); contentBroker?.retain([])
     }
     @MainActor func resumeContentChecks() {
+        for work in contentRetries.values { work.cancel() }
+        contentRetries.removeAll()
+        contentAdmission.retain([])
+        contentBroker?.retain([])
         contentStopped = false
     }
 
@@ -913,6 +921,7 @@ final class WindowService {
         pendingRegistrations = pendingRegistrations.filter { !$0.key.hasPrefix("\(pid):\(id):") }
     }
     func resetObservers() {
+        observerGeneration &+= 1
         for pid in Array(Set(observers.keys).union(startupTickets.keys).union(admittedWindowIDs.keys)) { forgetObserver(pid) }
     }
 

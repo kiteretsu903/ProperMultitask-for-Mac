@@ -2495,8 +2495,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func outsideClick(_ event: NSEvent, source: String) {
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
-        recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":opener.contains(point),"overShelf":panel?.frame.contains(point) == true])
-        guard activeDialog == nil, occupied, !opener.contains(point), !visibleInteractionFrame.contains(point) else { return }
+        let overOpener = !centeredPresentation && opener.contains(point)
+        recordEvent("outsideMouse",details: ["source":source,"windowNumber":event.windowNumber,"windowTitle":event.window?.title ?? "external","x":point.x,"y":point.y,"overOpener":overOpener,"overShelf":panel?.frame.contains(point) == true])
+        guard activeDialog == nil, occupied, !overOpener, !visibleInteractionFrame.contains(point) else { return }
         dismiss(.outsideInteraction)
     }
     private func cancelVisiblePrompts() {

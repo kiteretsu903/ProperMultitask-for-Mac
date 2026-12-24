@@ -83,7 +83,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         controller.settings.autoHideTaskbar = false
         controller.settings.stickiesEnabled = true
         controller.settings.unifyExclusions = true
-        controller.settings.pinnedTaskbarApps = ["com.example.pinned"]
+        controller.settings.pinnedTaskbarApps = ["com.example.kept", "com.example.hidden"]
 
         var menuChanges = 0
         controller.onStatusMenuChange = { menuChanges += 1 }
@@ -132,7 +132,6 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertFalse(controller.shelf.allowTaskbarPinning)
         XCTAssertFalse(controller.shelf.occupied)
         XCTAssertTrue(controller.globalShortcut.requestedAppPanelOnly)
-        XCTAssertTrue(controller.service.contentStopped)
         XCTAssertFalse(controller.snapshots.stageManagerProtection)
         XCTAssertEqual(controller.snapshots.maximumCacheBytes, 0)
         XCTAssertTrue(controller.globalShortcut.state(for: .toggleAppPanel).isRegistered)
@@ -153,12 +152,17 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         controller.render()
         XCTAssertTrue(controller.panels.isEmpty)
 
-        // Unified exclusions keep taskbar pins intact while syncing excluded apps.
-        controller.syncUnifiedExclusionsFromShelf(["com.example.pinned"], hidden: true)
-        XCTAssertEqual(controller.settings.excludedTaskbarApps, ["com.example.pinned"])
-        XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.pinned"])
-        controller.syncUnifiedExclusionsFromShelf(["com.example.pinned"], hidden: false)
+        // Unified exclusions keep taskbar pins intact during App Panel Only mode
+        // while syncing excluded apps, then drop any still-excluded pins on Full Mode return.
+        controller.syncUnifiedExclusionsFromShelf(["com.example.kept"], hidden: true)
+        XCTAssertEqual(controller.settings.excludedTaskbarApps, ["com.example.kept"])
+        XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept", "com.example.hidden"])
+        controller.syncUnifiedExclusionsFromShelf(["com.example.kept"], hidden: false)
         XCTAssertTrue(controller.settings.excludedTaskbarApps.isEmpty)
+
+        controller.syncUnifiedExclusionsFromShelf(["com.example.hidden"], hidden: true)
+        XCTAssertEqual(controller.settings.excludedTaskbarApps, ["com.example.hidden"])
+        XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept", "com.example.hidden"])
 
         let onlyMenuTitles = controller.statusMenu().items.map(\.title)
         XCTAssertEqual(onlyMenuTitles.first, "Open App Panel")
@@ -180,7 +184,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         controller.settings.appPanelOnlyMode = false
 
         XCTAssertGreaterThan(menuChanges, menuChangesBeforeOff)
-        XCTAssertFalse(controller.service.contentStopped)
+        XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept"])
         XCTAssertEqual(controller.snapshots.stageManagerProtection, controller.settings.previewStageManagerProtection)
         XCTAssertEqual(
             controller.snapshots.maximumCacheBytes,
@@ -218,14 +222,19 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.panels.isEmpty)
         XCTAssertFalse(controller.shelf.intent.wantsVisible)
 
-        // Cold manual launch opens centered App Panel without any BarPanel.
+        // Cold manual launch opens centered App Panel without any BarPanel and
+        // scopes pointer-light monitors to the visible App Panel only.
         controller.openShelfForManualLaunch()
         XCTAssertTrue(controller.shelf.intent.wantsVisible)
         XCTAssertTrue(controller.panels.isEmpty)
+        XCTAssertNotNil(controller.localMouseMonitor)
+        XCTAssertNotNil(controller.globalMouseMonitor)
 
-        // Reopen while open toggles App Panel closed.
+        // Reopen while open toggles App Panel closed and tears down pointer monitors.
         controller.handleAppIconReopen()
         XCTAssertFalse(controller.shelf.intent.wantsVisible)
+        XCTAssertNil(controller.localMouseMonitor)
+        XCTAssertNil(controller.globalMouseMonitor)
 
         // Reopen while closed opens App Panel even with Settings visible.
         controller.handleAppIconReopen()

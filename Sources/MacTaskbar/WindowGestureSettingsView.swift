@@ -110,6 +110,7 @@ import TaskbarCore
                         .fixedSize(horizontal: false, vertical: true)
 
                     if wg.resolvedEngine == .rectangle,
+                       !model.settings.appPanelOnlyMode,
                        model.settings.keepTaskbarSpaceClear,
                        !model.settings.autoHideTaskbar,
                        model.controller.rectangle.installed,

@@ -154,6 +154,7 @@ import TaskbarCore
     private var runningBundleIDs = Set<String>()
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
+    private var mouseMonitorsScopedToShelf = false
     private var appliedRenderingMode: SurfaceRenderingMode = .normal
     private var appliedTheme = ""
     private var appliedOverlayOpacity: Double = 0
@@ -235,9 +236,13 @@ import TaskbarCore
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
         scheduleBadgeTimerIfNeeded()
         shelf.onVisibilityChange = { [weak self] visible, displayID in
-            self?.globalGesture.updateVisible(visible, displayID: displayID)
-            self?.windowGesture.updateVisibleShelf(visible)
-            self?.scheduleBadgeTimerIfNeeded()
+            guard let self else { return }
+            self.globalGesture.updateVisible(visible, displayID: displayID)
+            self.windowGesture.updateVisibleShelf(visible)
+            if self.settings.appPanelOnlyMode {
+                self.syncMouseMonitors()
+            }
+            self.scheduleBadgeTimerIfNeeded()
         }
         shelf.onPresenceChange = { [weak self] presence in
             guard let self else { return }
@@ -248,6 +253,8 @@ import TaskbarCore
             }
             if !self.settings.appPanelOnlyMode {
                 self.updateFullscreenReveal(renderChanges: false); self.render()
+            } else {
+                self.syncMouseMonitors()
             }
             self.scheduleBadgeTimerIfNeeded()
         }
@@ -391,7 +398,7 @@ import TaskbarCore
         }
         configureOpeningShortcut()
         refreshSetupAlerts()
-        installMouseMonitors()
+        syncMouseMonitors()
         for (name,active) in [(NSMenu.didBeginTrackingNotification,true),(NSMenu.didEndTrackingNotification,false)] {
             tokens.append(NotificationCenter.default.addObserver(forName: name,object: nil,queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -497,21 +504,33 @@ import TaskbarCore
         if settings.appPanelOnlyMode { rectangle.refresh(self) }
         if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
     }
-    private func installMouseMonitors() {
-        guard !inventoryStopped, !settings.appPanelOnlyMode else { return }
-        let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
+    private func syncMouseMonitors() {
+        guard !inventoryStopped else { removeMouseMonitors(); return }
+        if !settings.appPanelOnlyMode {
+            if mouseMonitorsScopedToShelf { removeMouseMonitors() }
+            installMouseMonitors(events: [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp], scopedToShelf: false)
+        } else if shelf.intent.wantsVisible {
+            if !mouseMonitorsScopedToShelf { removeMouseMonitors() }
+            installMouseMonitors(events: [.mouseMoved], scopedToShelf: true)
+        } else {
+            removeMouseMonitors()
+        }
+    }
+    private func installMouseMonitors(events: NSEvent.EventTypeMask, scopedToShelf: Bool) {
+        mouseMonitorsScopedToShelf = scopedToShelf
         if globalMouseMonitor == nil {
-            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
                 MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
             }
         }
         if localMouseMonitor == nil {
-            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseEvents) { [weak self] event in
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
                 MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }; return event
             }
         }
     }
     private func removeMouseMonitors() {
+        mouseMonitorsScopedToShelf = false
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
@@ -562,7 +581,7 @@ import TaskbarCore
         hasRenderedInitialScan = false
     }
     private func enterAppPanelOnlyMode() {
-        removeMouseMonitors()
+        syncMouseMonitors()
         cancelPreviewHover()
         preview.hide(animated: false)
         previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
@@ -574,7 +593,7 @@ import TaskbarCore
     }
     private func exitAppPanelOnlyMode() {
         service.resumeContentChecks()
-        installMouseMonitors()
+        syncMouseMonitors()
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         preview.applyStyle(settings.style)
         let latestSpaces = readActiveSpaces()
@@ -3186,7 +3205,10 @@ import TaskbarCore
         let addedFromShelf = hidden.subtracting(currentExcluded)
         if !addedFromShelf.isEmpty {
             settings.excludedTaskbarApps = Array(currentExcluded.union(addedFromShelf)).sorted()
-            settings.pinnedTaskbarApps.removeAll { addedFromShelf.contains($0) }
+        }
+        let effectiveExcluded = currentExcluded.union(addedFromShelf)
+        if settings.pinnedTaskbarApps.contains(where: { effectiveExcluded.contains($0) }) {
+            settings.pinnedTaskbarApps.removeAll { effectiveExcluded.contains($0) }
         }
         guard shelf.categoryControlsReady else { return }
         let catalogIDs = Set(shelf.categoryApplications.map(\.id))
