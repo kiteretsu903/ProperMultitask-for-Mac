@@ -385,11 +385,11 @@ final class TaskButtonTrackingTests: XCTestCase {
     }
 
     @MainActor func testSmallNotificationBadgeCentersVisibleDigits() throws {
-        let button = TaskButton()
-        var style = TaskbarStyle()
-        style.size = .xs
-        button.frame = NSRect(x:0,y:0,width:120,height:style.metrics.controlHeight)
-        for text in ["1","11","28","8"] {
+        func measure(_ text: String, size: TaskbarSize) throws -> (badge: CGRect, ink: CGRect, centroidX: CGFloat) {
+            let button = TaskButton()
+            var style = TaskbarStyle()
+            style.size = size
+            button.frame = NSRect(x:0,y:0,width:120,height:style.metrics.controlHeight)
             button.notificationBadge = text
             button.applyStyle(style)
             let value = try XCTUnwrap(button.controlPresentation)
@@ -397,19 +397,47 @@ final class TaskButtonTrackingTests: XCTestCase {
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data:try XCTUnwrap(drag.single.tiffRepresentation)))
             let badge = value.geometry.notificationBadge.applying(CGAffineTransform(scaleX:2,y:2))
             var ink = CGRect.null
-            var weight: CGFloat = 0, moment: CGFloat = 0
+            var weight: CGFloat = 0, momentX: CGFloat = 0
             for y in Int(badge.minY+2)..<Int(badge.maxY-2) {
                 for x in Int(badge.minX+2)..<Int(badge.maxX-2) {
                     if let color = bitmap.colorAt(x:x,y:y)?.usingColorSpace(.sRGB), color.greenComponent > 0.65 {
                         weight += color.greenComponent
-                        moment += (CGFloat(x)+0.5)*color.greenComponent
+                        momentX += (CGFloat(x)+0.5)*color.greenComponent
                         ink = ink.union(CGRect(x:x,y:y,width:1,height:1))
                     }
                 }
             }
-            XCTAssertEqual(moment/weight,badge.midX,accuracy:0.65,text)
-            XCTAssertEqual(ink.midY,badge.midY,accuracy:1)
+            return (badge, ink, momentX/weight)
         }
+
+        // Multi-digit badges remain balanced by horizontal ink centroid.
+        for text in ["11","28"] {
+            let m = try measure(text, size: .xs)
+            XCTAssertEqual(m.centroidX, m.badge.midX, accuracy: 0.65, text)
+            XCTAssertEqual(m.ink.midY, m.badge.midY, accuracy: 1, text)
+        }
+
+        // Symmetric single digits center without 0.5px frame-rounding bias, even on odd-pixel .m (14.5pt = 29px).
+        for size in [TaskbarSize.xs, .m] {
+            for text in ["0","8"] {
+                let m = try measure(text, size: size)
+                XCTAssertEqual(m.centroidX, m.badge.midX, accuracy: 0.25, "\(size) \(text)")
+                XCTAssertEqual(m.ink.midX, m.badge.midX, accuracy: 0.5, "\(size) \(text)")
+                XCTAssertEqual(m.ink.midY, m.badge.midY, accuracy: 0.5, "\(size) \(text)")
+            }
+        }
+
+        // Single "1" keeps SF Pro's gentler optical sidebearing rather than over-shifting to 100% ink centroid.
+        let one = try measure("1", size: .m)
+        XCTAssertLessThan(one.ink.midX, one.badge.midX)
+        XCTAssertGreaterThan(one.centroidX, one.badge.midX + 0.2)
+        XCTAssertEqual(one.ink.midY, one.badge.midY, accuracy: 0.5)
+
+        // Top-heavy "7" receives a subtle downward vertical nudge while staying centered horizontally.
+        let seven = try measure("7", size: .m)
+        XCTAssertEqual(seven.ink.midX, seven.badge.midX, accuracy: 0.6)
+        XCTAssertGreaterThan(seven.ink.midY, seven.badge.midY)
+        XCTAssertEqual(seven.ink.midY, seven.badge.midY, accuracy: 1)
     }
 
     @MainActor func testNotificationBadgeAppearsOnlyOnLeftmostWindowPerApp() throws {

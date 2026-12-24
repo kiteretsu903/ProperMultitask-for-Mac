@@ -93,7 +93,10 @@ enum NotificationBadgeStyle {
     }
 }
 
-// Center the visible outlines as a group, keeping the monospaced advances between digits.
+// Center numeric outlines inside the badge frame without child-frame rounding bias:
+// single digits follow SF Pro's untracked tabular sidebearings, multi-digit strings
+// balance by horizontal ink centroid, and vertical placement aligns to capHeight/2
+// with a slight downward optical adjustment for top-heavy "7".
 struct BadgeText: View {
     let text: String
     let fontSize: CGFloat
@@ -106,11 +109,22 @@ struct BadgeText: View {
     }
     private final class CachedLayout: @unchecked Sendable {
         let path: Path
-        let transform: CGAffineTransform
+        let anchor: CGPoint
         let width: CGFloat
         let height: CGFloat
-        init(path: Path, transform: CGAffineTransform, width: CGFloat, height: CGFloat) {
-            self.path = path; self.transform = transform; self.width = width; self.height = height
+        init(path: Path, anchor: CGPoint, width: CGFloat, height: CGFloat) {
+            self.path = path; self.anchor = anchor; self.width = width; self.height = height
+        }
+    }
+    private struct GlyphShape: Shape {
+        let path: Path
+        let anchor: CGPoint
+        func path(in rect: CGRect) -> Path {
+            path.applying(CGAffineTransform(
+                a:1,b:0,c:0,d:-1,
+                tx:rect.midX-anchor.x,
+                ty:rect.midY+anchor.y
+            ))
         }
     }
     private static let layoutLock = NSLock()
@@ -124,15 +138,28 @@ struct BadgeText: View {
             return cached
         }
         let font = NSFont.monospacedDigitSystemFont(ofSize:fontSize,weight:weight)
-        guard let ink = Self.digitOutlines(text:text,font:font) else { return nil }
+        guard let (ink, advance) = Self.digitOutlines(text:text,font:font) else { return nil }
         let bounds = ink.boundingBoxOfPath
-        let width = ceil((text as NSString).size(withAttributes:[.font:font]).width)
+        let width = ceil(advance)
         let height = ceil(bounds.height)
-        // Keep the ends of uneven strings such as 1118 inside the text frame.
-        let room = max(0,(width-bounds.width)/2)
-        let shift = min(room,max(-room,bounds.midX-Self.horizontalCentroid(ink)))
-        let transform = CGAffineTransform(a:1,b:0,c:0,d:-1,tx:width/2-bounds.midX+shift,ty:height/2+bounds.midY)
-        let entry = CachedLayout(path: Path(ink), transform: transform, width: width, height: height)
+        let isAllSevens = text.utf8.allSatisfy { $0 == 55 }
+        let centroid = (text.count > 1 || isAllSevens) ? Self.centroid(ink) : .zero
+        let anchorX: CGFloat
+        if text.count == 1 {
+            // Match SF Pro's untracked tabular cell center (measured from symmetric "0")
+            // so single digits keep native optical sidebearings without trailing tracking.
+            anchorX = text == "0"
+                ? bounds.midX
+                : (Self.digitOutlines(text:"0",font:font)?.path.boundingBoxOfPath.midX ?? advance/2)
+        } else {
+            // Keep the ends of uneven strings such as 1118 inside the text frame.
+            let room = max(0,(width-bounds.width)/2)
+            let shift = min(room,max(-room,bounds.midX-centroid.x))
+            anchorX = bounds.midX - shift
+        }
+        let capMidY = font.capHeight / 2
+        let anchorY = isAllSevens ? capMidY + (centroid.y - capMidY) * 0.25 : capMidY
+        let entry = CachedLayout(path: Path(ink), anchor: CGPoint(x:anchorX,y:anchorY), width: width, height: height)
         Self.layoutLock.withLock {
             if Self.layoutCache[key] == nil {
                 if Self.layoutCache.count >= 128, let oldest = Self.layoutOrder.first {
@@ -150,10 +177,12 @@ struct BadgeText: View {
         let font = NSFont.monospacedDigitSystemFont(ofSize:fontSize,weight:weight)
         ViewThatFits(in:.horizontal) {
             if let layout = cachedLayout() {
-                layout.path
-                    .applying(layout.transform)
+                GlyphShape(path: layout.path, anchor: layout.anchor)
                     .fill()
-                    .frame(width:layout.width,height:layout.height)
+                    .frame(
+                        minWidth: layout.width, idealWidth: layout.width, maxWidth: .infinity,
+                        minHeight: layout.height, idealHeight: layout.height, maxHeight: .infinity
+                    )
                     .accessibilityLabel(text)
             }
             Text(text).font(Font(font)).lineLimit(1).truncationMode(.tail)
@@ -162,9 +191,9 @@ struct BadgeText: View {
 
     // Signed polygon areas subtract the counters in digits such as 6 and 8.
     // Flatten only for measurement. The original curves are drawn unchanged.
-    private static func horizontalCentroid(_ path: CGPath) -> CGFloat {
+    private static func centroid(_ path: CGPath) -> CGPoint {
         var start = CGPoint.zero, previous = CGPoint.zero
-        var twiceArea: CGFloat = 0, moment: CGFloat = 0
+        var twiceArea: CGFloat = 0, momentX: CGFloat = 0, momentY: CGFloat = 0
         path.flattened(threshold:0.01).applyWithBlock { pointer in
             let element = pointer.pointee
             let next: CGPoint
@@ -179,15 +208,21 @@ struct BadgeText: View {
             }
             let cross = previous.x*next.y - next.x*previous.y
             twiceArea += cross
-            moment += (previous.x+next.x)*cross
+            momentX += (previous.x+next.x)*cross
+            momentY += (previous.y+next.y)*cross
             previous = next
         }
-        return twiceArea == 0 ? path.boundingBoxOfPath.midX : moment/(3*twiceArea)
+        guard twiceArea != 0 else {
+            let bounds = path.boundingBoxOfPath
+            return CGPoint(x:bounds.midX,y:bounds.midY)
+        }
+        return CGPoint(x:momentX/(3*twiceArea),y:momentY/(3*twiceArea))
     }
 
-    private static func digitOutlines(text: String, font: NSFont) -> CGPath? {
+    private static func digitOutlines(text: String, font: NSFont) -> (path: CGPath, advance: CGFloat)? {
         guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:[.font:font]))
+        let advance = CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))
         let path = CGMutablePath()
         for run in CTLineGetGlyphRuns(line) as! [CTRun] {
             for i in 0..<CTRunGetGlyphCount(run) {
@@ -200,6 +235,6 @@ struct BadgeText: View {
                 path.addPath(outline,transform:CGAffineTransform(translationX:position.x,y:position.y))
             }
         }
-        return path
+        return (path, advance)
     }
 }
