@@ -2768,10 +2768,16 @@ import TaskbarCore
         }
     }
     func activateFromPreview(_ window: TrackedWindow) {
-        guard windows.contains(where:{ $0.identity == window.identity }) else {
+        guard let current = windows.first(where:{ $0.identity == window.identity }) else {
             preview.fullSize.cancel(animated:false); return
         }
-        let id = window.identity
+        let id = current.identity
+        if current.minimized {
+            // Yield the stage immediately so macOS's native unminimize animation does not clash with a static full-size preview.
+            preview.fullSize.cancel(animated:settings.previewSmoothTransition,fadeDuration:0.08,backdropFadeDuration:0.08)
+            activate(current)
+            return
+        }
         let token = preview.fullSize.beginActivation(id,smoothTransition:settings.previewSmoothTransition) { [weak self] in
             guard let self, !self.inventoryStopped,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == id.pid else { return false }
@@ -2784,7 +2790,7 @@ import TaskbarCore
                 ($0[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
             }
         }
-        activate(window,previewHandoff:token)
+        activate(current,previewHandoff:token)
     }
     func activate(_ window: TrackedWindow, previewHandoff: UUID? = nil) {
         let revision = beginCapsuleAction().revision

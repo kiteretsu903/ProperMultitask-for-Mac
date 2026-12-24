@@ -81,14 +81,46 @@ import TaskbarCore
         stopLiveRefresh()
         hoverCheck?.invalidate(); hoverCheck = nil
         phase = .activating; setDeadline(3)
+        // Stop any in-progress fade-in so clicking mid-entrance never keeps darkening before reversing.
+        fades.removeValue(forKey:panel.windowNumber)?.cancel()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var cutoutApplied = false
+        if !reduceMotion && panel.alphaValue >= 0.99 {
+            applyBackdropCutout(for:panel.frame)
+            cutoutApplied = true
+        }
+        for veil in backdropPanels {
+            fades.removeValue(forKey:veil.windowNumber)?.cancel()
+            if !reduceMotion && veil.alphaValue > 0 {
+                fade(veil,alpha:0,duration:0.14) { [weak self] in
+                    veil.orderOut(nil)
+                    self?.backdropPanels.removeAll { $0 === veil }
+                    self?.retiring.removeAll { $0 === veil }
+                }
+            } else {
+                veil.orderOut(nil)
+            }
+        }
+        backdropPanels.removeAll { !$0.isVisible }
         activation?.cancel()
         activation = Task { [weak self] in
             var confirmations = 0
             while !Task.isCancelled {
                 let confirmed = await ready()
                 guard !Task.isCancelled, let self, self.revision == token, self.phase == .activating else { return }
-                confirmations = confirmed ? confirmations+1 : 0
-                if confirmations >= 2 { self.cancel(fadeDuration:0.08); return }
+                if confirmed {
+                    confirmations += 1
+                    if !cutoutApplied, let currentPanel = self.panel {
+                        self.applyBackdropCutout(for:currentPanel.frame)
+                        cutoutApplied = true
+                    }
+                    // Real window is already on top of normal level; drop preview shadow to avoid double shadows.
+                    self.panel?.hasShadow = false
+                    if confirmations >= 2 { self.completeActivation(); return }
+                } else {
+                    confirmations = 0
+                    self.panel?.hasShadow = true
+                }
                 try? await Task.sleep(nanoseconds:20_000_000)
             }
         }
@@ -97,6 +129,53 @@ import TaskbarCore
     func activationFailed(_ token: UUID) {
         guard revision == token, phase == .activating else { return }
         cancel(animated:false)
+    }
+    private func applyBackdropCutout(for windowFrame: CGRect) {
+        guard windowFrame.width > 0, windowFrame.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for veil in backdropPanels where veil.isVisible {
+            guard let scrim = veil.contentView, let layer = scrim.layer else { continue }
+            let hole = windowFrame.offsetBy(dx:-veil.frame.minX,dy:-veil.frame.minY)
+            guard scrim.bounds.intersects(hole) else { continue }
+            let mask = CAShapeLayer()
+            mask.frame = scrim.bounds
+            mask.fillRule = .evenOdd
+            let cutout = CGMutablePath()
+            cutout.addRect(scrim.bounds)
+            let radius = min(12,hole.width/2,hole.height/2)
+            cutout.addRoundedRect(in:hole,cornerWidth:radius,cornerHeight:radius)
+            mask.path = cutout
+            layer.mask = mask
+        }
+    }
+    private func completeActivation() {
+        let wasActive = panel != nil || isPreparing
+        revision = UUID(); request?.cancel(); request = nil
+        stopLiveRefresh(); protectedSize = nil
+        activation?.cancel(); activation = nil; deadline?.cancel(); deadline = nil; phase = .hover
+        hoverCheck?.invalidate(); hoverCheck = nil
+        if let localKey { NSEvent.removeMonitor(localKey) }; localKey = nil
+        if let globalKey { NSEvent.removeMonitor(globalKey) }; globalKey = nil
+        // Preserve already-running backdrop fade-outs while handing off immediately to the live window.
+        let oldBackdrops = backdropPanels
+        backdropPanels.removeAll()
+        for veil in oldBackdrops {
+            if veil.isVisible && fades[veil.windowNumber] != nil {
+                retiring.append(veil)
+            } else {
+                fades.removeValue(forKey:veil.windowNumber)?.cancel()
+                veil.orderOut(nil)
+            }
+        }
+        if let old = panel {
+            fades.removeValue(forKey:old.windowNumber)?.cancel()
+            old.orderOut(nil)
+            cacheReleases.removeValue(forKey:old.windowNumber)?()
+        }
+        panel = nil; identity = nil; isPreparing = false
+        if wasActive { onActivityChanged?() }
     }
 
     private func fade(_ panel: NSPanel, alpha: CGFloat, duration: Double, completion: @escaping () -> Void = {}) {
@@ -283,7 +362,7 @@ import TaskbarCore
         if suppressedIdentity == id { suppressedIdentity = nil }
         cancel(for:id)
     }
-    func cancel(for id: WindowIdentity? = nil, animated: Bool = true, fadeDuration: Double = 0.10) {
+    func cancel(for id: WindowIdentity? = nil, animated: Bool = true, fadeDuration: Double = 0.10, backdropFadeDuration: Double? = nil) {
         let wasActive = panel != nil || isPreparing
         if let id, identity != id { return }
         revision = UUID(); request?.cancel(); request = nil
@@ -298,11 +377,12 @@ import TaskbarCore
         }
         let oldBackdrops = backdropPanels
         backdropPanels.removeAll()
+        let veilDuration = backdropFadeDuration ?? (fadeDuration+0.06)
         for veil in oldBackdrops {
             fades.removeValue(forKey:veil.windowNumber)?.cancel()
             if animated && veil.alphaValue > 0 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 retiring.append(veil)
-                fade(veil,alpha:0,duration:fadeDuration+0.06) { [weak self] in
+                fade(veil,alpha:0,duration:veilDuration) { [weak self] in
                     veil.orderOut(nil); self?.retiring.removeAll { $0 === veil }
                 }
             } else { veil.orderOut(nil) }

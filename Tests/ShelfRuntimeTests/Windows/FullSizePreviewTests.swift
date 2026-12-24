@@ -304,4 +304,83 @@ import XCTest
         XCTAssertFalse(settings.previewFullBackdrop)
     }
 
+    func testActivationHandoffMasksBackdropDropsShadowAndYieldsForMinimizedRestore() async throws {
+        let normalItem = try window(61)
+        var minimizedItem = try window(62); minimizedItem.minimized = true
+        let image = NSImage(size: normalItem.frame.size)
+        let snapshots = SnapshotService(captureImage: { _, _ in image }, permission: { true }, stageManagerEnabled: { false })
+
+        // Option 1A: non-minimized activation cuts out target rect from backdrop, drops preview shadow, and orders panel out cleanly.
+        let full = FullSizePreviewController()
+        defer { full.cancel(animated: false) }
+        full.schedule(normalItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: true, hovered: { true }, resolve: { normalItem })
+        await settle()
+        let panel = try XCTUnwrap(full.panel)
+        let deadline = Date().addingTimeInterval(0.6)
+        while Date() < deadline && (panel.alphaValue < 0.99 || full.backdropPanels.contains { $0.alphaValue < 0.99 }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let targetVeil = try XCTUnwrap(full.backdropPanels.first { $0.frame.intersects(panel.frame) })
+        XCTAssertNil(targetVeil.contentView?.layer?.mask, "Hover backdrop must stay uniform before activation")
+        XCTAssertTrue(panel.hasShadow)
+
+        var ready = false
+        let token = full.beginActivation(normalItem.identity, smoothTransition: true) { ready }
+        XCTAssertNotNil(token)
+        XCTAssertTrue(full.isActivating(normalItem.identity))
+        XCTAssertTrue(panel.hasShadow, "Keep preview shadow until real window is confirmed on top")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let mask = try XCTUnwrap(targetVeil.contentView?.layer?.mask as? CAShapeLayer)
+            XCTAssertEqual(mask.fillRule, .evenOdd)
+            let hole = panel.frame.offsetBy(dx: -targetVeil.frame.minX, dy: -targetVeil.frame.minY)
+            let center = CGPoint(x: hole.midX, y: hole.midY)
+            let outside = CGPoint(x: targetVeil.contentView!.bounds.minX + 2, y: targetVeil.contentView!.bounds.minY + 2)
+            XCTAssertFalse(try XCTUnwrap(mask.path).contains(center, using: .evenOdd), "Target window region must be excluded from dim backdrop")
+            if !hole.contains(outside) {
+                XCTAssertTrue(try XCTUnwrap(mask.path).contains(outside, using: .evenOdd), "Surrounding screen must remain dimmed while fading out")
+            }
+        }
+
+        ready = true
+        let handoffDeadline = Date().addingTimeInterval(0.5)
+        while Date() < handoffDeadline && full.panel != nil {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertNil(full.panel)
+        XCTAssertFalse(panel.isVisible, "Preview panel must hand off directly without lingering in retiring")
+        XCTAssertFalse(full.retiring.contains { $0 === panel })
+        XCTAssertFalse(panel.hasShadow, "Preview shadow must clear once real window is confirmed on top")
+        XCTAssertTrue(full.backdropPanels.isEmpty)
+
+        // Option 2A: clicking a minimized window from preview yields immediately without entering activation hold.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.minimized-preview-restore." + UUID().uuidString
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [:] }, snapshotService: snapshots)
+        defer {
+            controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+            controller.preview.hide(animated: false)
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel(); controller.admissionFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        XCTAssertTrue(controller.acceptScan(WindowScan(
+            windows: [minimizedItem], successfulPIDs: [42], runningPIDs: [42], activeSpaces: [:], confirmedClosed: [],
+            serverWindowIDs: [minimizedItem.identity.windowID], fullscreenSurfaces: [], frontPID: nil, presentingPID: nil),
+            spaceRevision: controller.spaceRevision))
+        controller.preview.fullSize.schedule(minimizedItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: true, hovered: { true }, resolve: { minimizedItem })
+        await settle()
+        let minimizedPanel = try XCTUnwrap(controller.preview.fullSize.panel)
+        controller.activateFromPreview(minimizedItem)
+        XCTAssertFalse(controller.preview.fullSize.isActivating(minimizedItem.identity), "Minimized restore must not hold FullSizePreview over native unminimize animation")
+        XCTAssertNil(controller.preview.fullSize.panel)
+        XCTAssertTrue(controller.preview.fullSize.backdropPanels.isEmpty)
+        let retireDeadline = Date().addingTimeInterval(0.3)
+        while Date() < retireDeadline && minimizedPanel.isVisible {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertFalse(minimizedPanel.isVisible)
+    }
+
 }
