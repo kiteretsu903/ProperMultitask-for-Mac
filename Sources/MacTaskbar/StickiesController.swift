@@ -97,6 +97,9 @@ import TaskbarCore
     private var idleReleaseWork: DispatchWorkItem?
     private var isAnimatingOut = false
     private var targetPanelFrame: NSRect?
+    private var lastVisibleDisplayID: UInt32?
+    private var handoffMotion: PanelMotion?
+    private var handoffMotionDestination: NSRect?
     private var currentStyle = TaskbarStyle()
     private var currentCardSize: StickyCardSize = .standard
     private var currentCustomCardHeight: CGFloat?
@@ -151,6 +154,9 @@ import TaskbarCore
 
     deinit {
         MainActor.assumeIsolated {
+            _ = handoffMotion?.interrupt()
+            handoffMotion = nil
+            handoffMotionDestination = nil
             hoverSchedule?.cancel()
             hoverDismissWork?.cancel()
             presentationCompletionWork?.cancel()
@@ -236,26 +242,74 @@ import TaskbarCore
     }
 
     private func releasePanel() {
+        _ = handoffMotion?.interrupt()
+        handoffMotion = nil
+        handoffMotionDestination = nil
         idleReleaseWork?.cancel()
         idleReleaseWork = nil
         generation = UUID()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
-        idleReleaseWork?.cancel()
-        idleReleaseWork = nil
         isAnimatingOut = false
         pendingKeyFocusToken = nil
         targetPanelFrame = nil
+        lastVisibleDisplayID = nil
         panel?.orderOut(nil)
         panel = nil
         chrome = nil
         sceneModel = nil
     }
 
+    private func stopHandoffMotion(restoreContent: Bool) {
+        let hadMotion = handoffMotion != nil || handoffMotionDestination != nil
+        if let motion = handoffMotion {
+            _ = motion.interrupt()
+            handoffMotion = nil
+        }
+        handoffMotionDestination = nil
+        guard hadMotion, restoreContent, let panel, let chrome else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let layer = chrome.layer {
+            layer.removeAnimation(forKey: "stickies-handoff-close-position")
+            layer.removeAnimation(forKey: "stickies-handoff-close-opacity")
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 1
+            layer.anchorPoint = .zero
+            layer.position = .zero
+        }
+        if panel.contentView !== chrome {
+            chrome.removeFromSuperview()
+            panel.contentView = chrome
+        }
+        CATransaction.commit()
+    }
+
+    private func settleHandoffMotion() {
+        guard handoffMotion != nil || handoffMotionDestination != nil else { return }
+        let destination = handoffMotionDestination ?? targetPanelFrame
+        stopHandoffMotion(restoreContent: true)
+        guard let panel, let chrome else { return }
+        panel.disableScreenUpdatesUntilFlush()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let destination {
+            panel.setFrame(destination, display: false)
+        }
+        chrome.frame = NSRect(origin: .zero, size: panel.frame.size)
+        chrome.needsLayout = true
+        chrome.layoutSubtreeIfNeeded()
+        panel.alphaValue = 1
+        let plateRect = Self.plateRect(forWindowFrame: panel.frame)
+        panel.ignoresMouseEvents = !plateRect.contains(NSEvent.mouseLocation)
+        CATransaction.commit()
+    }
+
     // MARK: - Presentation
 
     func scheduleHover(anchor: NSRect, screen: NSScreen, style: TaskbarStyle,
-                       cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval) {
+                       cardSize: StickyCardSize, customCardHeight: CGFloat? = nil, showDelay: TimeInterval,
+                       handoffFrom: HoverPopoverPose? = nil) {
         let targetDisplayID = Self.screenDisplayID(screen)
         if mode == .locked && displayID == targetDisplayID { return }
         if mode == .hover && displayID == targetDisplayID {
@@ -264,7 +318,7 @@ import TaskbarCore
             stopHoverDismiss()
             return
         }
-        if hoverSchedule != nil && hoverTargetDisplayID == targetDisplayID {
+        if hoverSchedule != nil && hoverTargetDisplayID == targetDisplayID && handoffFrom == nil {
             anchorRect = anchor
             currentScreen = screen
             return
@@ -273,6 +327,13 @@ import TaskbarCore
         hoverRevision &+= 1
         hoverTargetDisplayID = targetDisplayID
         let revision = hoverRevision
+        if let handoffFrom {
+            hoverTargetDisplayID = nil
+            guard mode != .locked, NSEvent.pressedMouseButtons == 0 else { return }
+            open(at: anchor, on: screen, style: style, cardSize: cardSize,
+                 customCardHeight: customCardHeight, mode: .hover, handoffFrom: handoffFrom)
+            return
+        }
         let delay = isVisible ? 0 : max(0, showDelay)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.hoverRevision == revision else { return }
@@ -329,7 +390,8 @@ import TaskbarCore
 
     private func open(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                       cardSize: StickyCardSize, customCardHeight: CGFloat?,
-                      mode targetMode: PresentationMode, createAfterLoad: Bool = false) {
+                      mode targetMode: PresentationMode, createAfterLoad: Bool = false,
+                      handoffFrom: HoverPopoverPose? = nil) {
         presentationGeneration &+= 1
         let openGen = presentationGeneration
         onWillPresent?()
@@ -339,26 +401,32 @@ import TaskbarCore
                 await self.ensureLoaded()
                 guard self.presentationGeneration == openGen else { return }
                 if targetMode == .hover {
-                    let point = NSEvent.mouseLocation
-                    guard anchor.contains(point), NSEvent.pressedMouseButtons == 0 else { return }
+                    guard NSEvent.pressedMouseButtons == 0 else { return }
+                    if handoffFrom == nil {
+                        guard anchor.contains(NSEvent.mouseLocation) else { return }
+                    }
                 }
                 self.presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                                customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
+                                customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad,
+                                handoffFrom: handoffFrom)
             }
             return
         }
         presentNow(at: anchor, on: screen, style: style, cardSize: cardSize,
-                   customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad)
+                   customCardHeight: customCardHeight, mode: targetMode, createNew: createAfterLoad,
+                   handoffFrom: handoffFrom)
     }
 
     private func presentNow(at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                             cardSize: StickyCardSize, customCardHeight: CGFloat?,
-                            mode targetMode: PresentationMode, createNew: Bool) {
+                            mode targetMode: PresentationMode, createNew: Bool,
+                            handoffFrom: HoverPopoverPose? = nil) {
         let destinationID = Self.screenDisplayID(screen)
         let previousDisplayID = displayID
         let wasVisible = isVisible
         let wasAnimatingOut = isAnimatingOut
         let interruptedPose = wasAnimatingOut ? chrome?.presentationMotionState : nil
+        stopHandoffMotion(restoreContent: true)
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
@@ -449,6 +517,7 @@ import TaskbarCore
 
         panel = p
         displayID = destinationID
+        lastVisibleDisplayID = destinationID
         mode = targetMode
         p.allowKeyFocus = (targetMode == .locked)
         p.prefersActiveGlass = style.usesLiquidGlass
@@ -462,6 +531,50 @@ import TaskbarCore
         let openingFocusID = model.focusedNoteID
         let openingFocusRevision = model.focusRequestRevision
         let alreadyOnDisplay = wasVisible && previousDisplayID == destinationID && p.isVisible
+
+        if let handoffFrom, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !alreadyOnDisplay {
+            contentChrome.setPresentationPose(opacity: 1, translationY: 0)
+            let sourceFrame = handoffFrom.motionSourceWindowFrame(
+                forTargetWindowFrame: targetFrame.integral,
+                plateInsets: Self.plateInsets
+            )
+            let replacement = (p.contentView === contentChrome) ? nil : contentChrome
+            if replacement != nil {
+                contentChrome.removeFromSuperview()
+            }
+            handoffMotionDestination = targetFrame.integral
+            handoffMotion = PanelMotion(
+                panel: p,
+                to: targetFrame,
+                alpha: 1,
+                curve: HoverPopoverMotion.handoffCurve,
+                from: (frame: sourceFrame, alpha: handoffFrom.alpha),
+                content: replacement
+            ) { [weak self] in
+                guard let self else { return }
+                self.handoffMotion = nil
+                self.handoffMotionDestination = nil
+                guard self.generation == token, let panel = self.panel else { return }
+                self.updateMousePassthrough(at: NSEvent.mouseLocation)
+                self.finishLockedPresentationFocus(
+                    in: panel,
+                    token: token,
+                    fallbackNoteID: openingFocusID,
+                    openingFocusRevision: openingFocusRevision
+                )
+            }
+            if targetMode == .locked {
+                NSApp.activate(ignoringOtherApps: true)
+                p.orderFrontRegardless()
+                p.makeKey()
+                pendingKeyFocusToken = p.isKeyWindow ? nil : token
+            } else {
+                pendingKeyFocusToken = nil
+                p.orderFrontRegardless()
+            }
+            onPresentationChanged?()
+            return
+        }
 
         if !alreadyOnDisplay || !p.frame.equalTo(targetFrame) {
             p.setFrame(targetFrame, display: alreadyOnDisplay)
@@ -538,6 +651,7 @@ import TaskbarCore
 
     func promoteToLockedOpen() {
         guard mode == .hover, let panel else { return }
+        settleHandoffMotion()
         mode = .locked
         pendingKeyFocusToken = nil
         stopHoverDismiss()
@@ -549,13 +663,32 @@ import TaskbarCore
         onPresentationChanged?()
     }
 
+    func dismissForHandoff() {
+        cancelHoverSchedule()
+        stopHoverDismiss()
+        let hadVisibleState = isVisible || isAnimatingOut || panel?.isVisible == true
+        flushDebouncedSaveAsync()
+        presentationCompletionWork?.cancel()
+        presentationCompletionWork = nil
+        mode = .hidden
+        displayID = nil
+        pendingKeyFocusToken = nil
+        targetPanelFrame = nil
+        generation = UUID()
+        finalizeHiddenState(orderOut: true)
+        if hadVisibleState {
+            onPresentationChanged?()
+        }
+    }
+
     func hide(animated: Bool = true) {
         cancelHoverSchedule()
         stopHoverDismiss()
-        guard isVisible || panel?.isVisible == true else { return }
+        guard isVisible || isAnimatingOut || panel?.isVisible == true else { return }
         if isAnimatingOut && animated && panel?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             return
         }
+        let activeHandoffDestination = handoffMotionDestination ?? targetPanelFrame
         flushDebouncedSaveAsync()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
@@ -581,16 +714,70 @@ import TaskbarCore
             return
         }
 
+        let closeDuration: TimeInterval = 0.16
+        let closeTiming = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+        if let motion = handoffMotion {
+            let liveFrame = motion.visibleFrame
+            let liveAlpha = motion.visibleAlpha
+            let dest = activeHandoffDestination ?? panel.frame
+            _ = motion.interrupt()
+            handoffMotion = nil
+            handoffMotionDestination = dest
+            isAnimatingOut = true
+            if let layer = chrome?.layer {
+                let sx = liveFrame.width / max(1, dest.width)
+                let sy = liveFrame.height / max(1, dest.height)
+                let startPos = NSPoint(x: liveFrame.minX - panel.frame.minX, y: liveFrame.minY - panel.frame.minY)
+                let endPos = NSPoint(x: startPos.x, y: startPos.y - 8)
+                let frozenScale = CATransform3DMakeScale(sx, sy, 1)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.anchorPoint = .zero
+                layer.transform = frozenScale
+                layer.position = endPos
+                layer.opacity = 0
+                CATransaction.commit()
+
+                let move = CABasicAnimation(keyPath: "position")
+                move.fromValue = startPos
+                move.toValue = endPos
+                move.duration = closeDuration
+                move.timingFunction = closeTiming
+                move.fillMode = .forwards
+                move.isRemovedOnCompletion = false
+                ShelfMotionRate.configure(move)
+
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = liveAlpha
+                fade.toValue = 0
+                fade.duration = closeDuration
+                fade.timingFunction = closeTiming
+                fade.fillMode = .forwards
+                fade.isRemovedOnCompletion = false
+                ShelfMotionRate.configure(fade)
+
+                layer.add(move, forKey: "stickies-handoff-close-position")
+                layer.add(fade, forKey: "stickies-handoff-close-opacity")
+            }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.mode == .hidden, self.generation == hideToken else { return }
+                self.finalizeHiddenState(orderOut: true)
+            }
+            presentationCompletionWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + closeDuration, execute: work)
+            onPresentationChanged?()
+            return
+        }
+
         let startPose = chrome?.presentationMotionState ?? (opacity: Float(1), translationY: CGFloat(0))
         isAnimatingOut = true
-        let closeDuration: TimeInterval = 0.16
         chrome?.animatePresentation(
             fromOpacity: startPose.opacity,
             toOpacity: 0,
             fromY: startPose.translationY,
             toY: -8,
             duration: closeDuration,
-            timing: CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
+            timing: closeTiming
         )
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.mode == .hidden, self.generation == hideToken else { return }
@@ -602,11 +789,15 @@ import TaskbarCore
     }
 
     private func finalizeHiddenState(orderOut: Bool) {
+        stopHandoffMotion(restoreContent: true)
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
         idleReleaseWork = nil
         isAnimatingOut = false
+        if orderOut {
+            lastVisibleDisplayID = nil
+        }
         clearUndoState()
         sceneModel?.isLockedOpen = false
         sceneModel?.requestFocus(noteID: nil)
@@ -690,22 +881,74 @@ import TaskbarCore
         floatingWindows.values.forEach { $0.clampToVisibleScreens() }
     }
 
+    private static let plateInsets = NSEdgeInsets(
+        top: PreviewChrome.shadowInset,
+        left: PreviewChrome.shadowInset,
+        bottom: PreviewChrome.shadowInset + StickiesChrome.motionBottomSlack,
+        right: PreviewChrome.shadowInset
+    )
+
     var presentationFrame: NSRect? {
-        panel?.frame
+        handoffMotion?.visibleFrame ?? panel?.frame
     }
 
     private var visibleFrame: NSRect? {
-        presentationFrame.map(Self.plateRect(forWindowFrame:))
+        if let handoffMotion, let dest = handoffMotionDestination {
+            return HoverPopoverPose.livePlateFrame(
+                visualWindowFrame: handoffMotion.visibleFrame,
+                restingWindowFrame: dest,
+                plateInsets: Self.plateInsets
+            )
+        }
+        return panel.map { Self.plateRect(forWindowFrame: $0.frame) }
+    }
+
+    func visiblePlatePose(on displayID: UInt32) -> HoverPopoverPose? {
+        guard let panel, panel.isVisible else { return nil }
+        if let motion = handoffMotion, let dest = handoffMotionDestination {
+            guard isVisible && self.displayID == displayID else { return nil }
+            let plate = HoverPopoverPose.livePlateFrame(
+                visualWindowFrame: motion.visibleFrame,
+                restingWindowFrame: dest,
+                plateInsets: Self.plateInsets
+            )
+            let alpha = motion.visibleAlpha
+            guard !plate.isEmpty, alpha > 0.001 else { return nil }
+            return HoverPopoverPose(plateFrame: plate, alpha: alpha)
+        }
+        let matchesDisplay = (isVisible && self.displayID == displayID) ||
+            (isAnimatingOut && lastVisibleDisplayID == displayID)
+        guard matchesDisplay else { return nil }
+        if isAnimatingOut, let dest = handoffMotionDestination, let chrome, panel.contentView !== chrome, let layer = chrome.layer {
+            let source = layer.presentation() ?? layer
+            let visualFrame = NSRect(
+                x: panel.frame.minX + source.position.x,
+                y: panel.frame.minY + source.position.y,
+                width: dest.width * source.transform.m11,
+                height: dest.height * source.transform.m22
+            )
+            let livePlate = HoverPopoverPose.livePlateFrame(
+                visualWindowFrame: visualFrame,
+                restingWindowFrame: dest,
+                plateInsets: Self.plateInsets
+            )
+            let liveAlpha = CGFloat(source.opacity) * panel.alphaValue
+            guard !livePlate.isEmpty, liveAlpha > 0.001 else { return nil }
+            return HoverPopoverPose(plateFrame: livePlate, alpha: liveAlpha)
+        }
+        let basePlate = Self.plateRect(forWindowFrame: panel.frame)
+        let motionState = chrome?.presentationMotionState ?? (opacity: Float(panel.alphaValue), translationY: 0)
+        let livePlate = basePlate.offsetBy(dx: 0, dy: motionState.translationY)
+        let liveAlpha = CGFloat(motionState.opacity) * panel.alphaValue
+        guard !livePlate.isEmpty, liveAlpha > 0.001 else { return nil }
+        return HoverPopoverPose(plateFrame: livePlate, alpha: liveAlpha)
     }
 
     private static func plateRect(forWindowFrame frame: NSRect) -> NSRect {
-        let inset = PreviewChrome.shadowInset
-        let slack = StickiesChrome.motionBottomSlack
-        return NSRect(
-            x: frame.minX + inset,
-            y: frame.minY + inset + slack,
-            width: max(0, frame.width - inset * 2),
-            height: max(0, frame.height - inset * 2 - slack)
+        HoverPopoverPose.livePlateFrame(
+            visualWindowFrame: frame,
+            restingWindowFrame: frame,
+            plateInsets: plateInsets
         )
     }
 
@@ -1059,6 +1302,7 @@ import TaskbarCore
         let clamped = StickyStripLayout.clampedCardHeight(proposedHeight)
         guard currentCustomCardHeight != clamped else { return }
         currentCustomCardHeight = clamped
+        settleHandoffMotion()
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen, cardSize: currentCardSize, customCardHeight: clamped)
         sceneModel?.cardBodyHeight = computed.layout.cardBodyHeight
@@ -1410,6 +1654,9 @@ import TaskbarCore
             visibleFrame: screen.visibleFrame
         )
         var plateFrame = computed.frame
+        let baseMaxY = max(screen.frame.minY + StickyStripLayout.screenMargin,
+                           screen.frame.maxY - plateFrame.size.height - StickyStripLayout.screenMargin)
+        plateFrame.origin.y = min(anchor.maxY + HoverPopoverMotion.anchorGap, baseMaxY).rounded()
         var extraHeight: CGFloat = 0
         if loadError != nil || saveError != nil {
             extraHeight += 40
@@ -1440,11 +1687,15 @@ import TaskbarCore
         let targetFrame = computed.frame
         let currentTarget = targetPanelFrame ?? panel.frame
         guard !targetFrame.equalTo(currentTarget) else {
-            if focusSearch, mode == .locked, let searchField = findSearchField(in: panel.contentView) {
-                panel.makeFirstResponder(searchField)
+            if focusSearch, mode == .locked {
+                settleHandoffMotion()
+                if let searchField = findSearchField(in: panel.contentView) {
+                    panel.makeFirstResponder(searchField)
+                }
             }
             return
         }
+        settleHandoffMotion()
         targetPanelFrame = targetFrame
 
         let searchFocused = focusSearch || isSearchResponder(in: panel)

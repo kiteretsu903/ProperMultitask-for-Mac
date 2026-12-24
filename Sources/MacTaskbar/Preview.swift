@@ -57,6 +57,7 @@ enum PreviewAction: CaseIterable, Hashable {
     private var retiring: [PreviewPanel] = []
     private var generation = UUID()
     private var motions: [Int:PanelMotion] = [:]
+    private var motionDestinations: [Int:NSRect] = [:]
     private(set) var isPresenting = false
     private(set) var isDismissing = false
     private(set) var isSwitching = false
@@ -143,10 +144,12 @@ enum PreviewAction: CaseIterable, Hashable {
     }
 
     private func cancelMotion(_ panel: NSPanel) {
+        motionDestinations.removeValue(forKey: panel.windowNumber)
         motions.removeValue(forKey: panel.windowNumber)?.cancel()
     }
     private func interruptMotion(_ panel: NSPanel) -> (frame: NSRect, alpha: CGFloat)? {
-        motions.removeValue(forKey: panel.windowNumber)?.interrupt()
+        motionDestinations.removeValue(forKey: panel.windowNumber)
+        return motions.removeValue(forKey: panel.windowNumber)?.interrupt()
     }
     func syncWindows(_ liveWindows: [TrackedWindow]) {
         let byID = Dictionary(uniqueKeysWithValues: liveWindows.map { ($0.identity, $0) })
@@ -214,8 +217,11 @@ enum PreviewAction: CaseIterable, Hashable {
                          completion: @escaping () -> Void) {
         cancelMotion(panel)
         let number = panel.windowNumber
+        motionDestinations[number] = frame.integral
         motions[number] = PanelMotion(panel:panel,to:frame,alpha:alpha,curve:curve,from:from,content:content) { [weak self] in
-            self?.motions[number] = nil; completion()
+            self?.motions[number] = nil
+            self?.motionDestinations[number] = nil
+            completion()
         }
     }
 
@@ -238,7 +244,7 @@ enum PreviewAction: CaseIterable, Hashable {
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
         retiring.append(old); isDismissing = true
         animate(old,to: old.frame.offsetBy(dx: 0,dy: -8),alpha: 0,
-                curve: .timing(duration: 0.16,function: CAMediaTimingFunction(controlPoints:1.0/3,0,2.0/3,1.0/3))) { [weak self] in
+                curve: HoverPopoverMotion.closeCurve) { [weak self] in
             old.orderOut(nil)
             self?.retiring.removeAll { $0 === old }
             self?.isDismissing = !(self?.retiring.isEmpty ?? true)
@@ -249,6 +255,28 @@ enum PreviewAction: CaseIterable, Hashable {
         observedSnapshots?.displayedThumbnails = []
         replayShow = nil; stopObservingProtection?(); stopObservingProtection = nil; observedSnapshots = nil
         teardownPanels(animated: animated, preservingActivation: id)
+    }
+    func dismissForHandoff() {
+        observedSnapshots?.displayedThumbnails = []
+        replayShow = nil; stopObservingProtection?(); stopObservingProtection = nil; observedSnapshots = nil
+        fullSize.reset(animated: false)
+        fullHoverCard = nil
+        cancelPreparation()
+        cancelRefreshTasks()
+        generation = UUID(); isPresenting = false; isSwitching = false
+        displayID = nil
+        for old in retiring {
+            _ = interruptMotion(old)
+            old.orderOut(nil)
+        }
+        retiring.removeAll(); isDismissing = false
+        guard let old = panel else { return }
+        closedIdentities.removeAll()
+        panel = nil; cards.forEach { $0.retire() }; cards = []
+        _ = interruptMotion(old)
+        old.ignoresMouseEvents = true
+        old.orderOut(nil)
+        onActivityChanged?()
     }
     func hide(on display: UInt32) {
         if preparationDisplay == display { cancelPreparation() }
@@ -273,7 +301,45 @@ enum PreviewAction: CaseIterable, Hashable {
         return motions[panel.windowNumber]?.visibleAlpha ?? panel.alphaValue
     }
     private var visibleFrame: NSRect? {
-        presentationFrame?.insetBy(dx:PreviewChrome.shadowInset,dy:PreviewChrome.shadowInset)
+        guard let panel else { return nil }
+        let number = panel.windowNumber
+        if let motion = motions[number], let dest = motionDestinations[number] {
+            return HoverPopoverPose.livePlateFrame(
+                visualWindowFrame: motion.visibleFrame,
+                restingWindowFrame: dest,
+                shadowInset: PreviewChrome.shadowInset
+            )
+        }
+        return panel.frame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
+    }
+    func visiblePlatePose(on displayID: UInt32) -> HoverPopoverPose? {
+        if let panel, self.displayID == displayID, panel.isVisible, let plate = visibleFrame {
+            let alpha = presentationAlpha
+            guard !plate.isEmpty, alpha > 0.001 else { return nil }
+            return HoverPopoverPose(plateFrame: plate, alpha: alpha)
+        }
+        if let old = retiring.last(where: {
+            $0.isVisible &&
+            ($0.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }) {
+            let number = old.windowNumber
+            let plate: NSRect
+            let alpha: CGFloat
+            if let motion = motions[number], let dest = motionDestinations[number] {
+                plate = HoverPopoverPose.livePlateFrame(
+                    visualWindowFrame: motion.visibleFrame,
+                    restingWindowFrame: dest,
+                    shadowInset: PreviewChrome.shadowInset
+                )
+                alpha = motion.visibleAlpha
+            } else {
+                plate = old.frame.insetBy(dx: PreviewChrome.shadowInset, dy: PreviewChrome.shadowInset)
+                alpha = old.alphaValue
+            }
+            guard !plate.isEmpty, alpha > 0.001 else { return nil }
+            return HoverPopoverPose(plateFrame: plate, alpha: alpha)
+        }
+        return nil
     }
     func containsPoint(_ point: NSPoint) -> Bool { visibleFrame?.contains(point) ?? false }
     var containsMouse: Bool { containsPoint(NSEvent.mouseLocation) }
@@ -286,6 +352,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               sessionAlreadyStarted: Bool = false,
+              handoffFrom: HoverPopoverPose? = nil,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
@@ -311,7 +378,8 @@ enum PreviewAction: CaseIterable, Hashable {
         guard snapshots.permitted && !missing.isEmpty else {
             guard isStillValid() else { return }
             present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                    previewHeight:previewHeight,canCreateWindow:canCreateWindow,choose:choose,perform:perform)
+                    previewHeight:previewHeight,handoffFrom:handoffFrom,
+                    canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return
         }
         let requestID = preparationID
@@ -331,12 +399,14 @@ enum PreviewAction: CaseIterable, Hashable {
             guard isStillValid() else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                          previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
+                         handoffFrom:handoffFrom,
                          canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
     }
     private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
+              handoffFrom: HoverPopoverPose? = nil,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
@@ -359,17 +429,19 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         fullSize.reset()
         let existing = displayID == destinationID ? panel : nil
-        let interruptedPose: (frame: NSRect, alpha: CGFloat)?
+        let existingPlatePose: HoverPopoverPose?
         if let existing {
             cancelRefreshTasks()
-            interruptedPose = interruptMotion(existing) ?? (existing.frame,existing.alphaValue)
+            let livePlate = visibleFrame
+            let interrupted = interruptMotion(existing) ?? (existing.frame, existing.alphaValue)
+            existingPlatePose = livePlate.map { HoverPopoverPose(plateFrame: $0, alpha: interrupted.alpha) }
             generation = UUID(); cards.forEach { $0.retire() }; cards = []
             isPresenting = false; isSwitching = false
         } else {
             // Separate monitors may have different scales or a gap between them.
             // Start on the destination display instead of flying across desktops.
             teardownPanels(animated: false)
-            interruptedPose = nil
+            existingPlatePose = nil
         }
         snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
         closedIdentities = initialClosed
@@ -382,7 +454,7 @@ enum PreviewAction: CaseIterable, Hashable {
         // PanelMotion integralizes the destination. Align the origin first so
         // odd preview widths cannot gain an extra point of right-hand padding.
         let plateFrame = NSRect(x: min(max(anchor.midX-width/2,screen.frame.minX+8),screen.frame.maxX-width-8).rounded(),
-                                y: min(anchor.maxY+8,screen.frame.maxY-height-8).rounded(),width: width,height: height)
+                                y: min(anchor.maxY+HoverPopoverMotion.anchorGap,screen.frame.maxY-height-8).rounded(),width: width,height: height)
         let finalFrame = plateFrame.insetBy(dx:-PreviewChrome.shadowInset,dy:-PreviewChrome.shadowInset)
         _ = TaskbarGlassAppearance.isPreviewInstalled
         let p = existing ?? PreviewPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
@@ -453,11 +525,34 @@ enum PreviewAction: CaseIterable, Hashable {
             chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return
         }
         if existing != nil {
+            let fromPose = existingPlatePose.map {
+                (frame: $0.motionSourceWindowFrame(forTargetWindowFrame: finalFrame.integral, shadowInset: PreviewChrome.shadowInset),
+                 alpha: $0.alpha)
+            }
             isSwitching = true
             animate(p,to: finalFrame,alpha: 1,
-                    curve: .spring(perceptualDuration: 0.19,bounce: 0.04,fadeDuration: 0.18),
-                    from: interruptedPose,content: needsReplacementChrome ? chrome : nil) { [weak self] in
-                if self?.generation == token { self?.isSwitching = false }
+                    curve: HoverPopoverMotion.handoffCurve,
+                    from: fromPose,content: needsReplacementChrome ? chrome : nil) { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.isSwitching = false
+                self.updateMousePassthrough(at: NSEvent.mouseLocation)
+            }
+            p.orderFrontRegardless()
+            return
+        }
+        if let handoffFrom {
+            let sourceFrame = handoffFrom.motionSourceWindowFrame(
+                forTargetWindowFrame: finalFrame.integral,
+                shadowInset: PreviewChrome.shadowInset
+            )
+            isSwitching = true
+            animate(p, to: finalFrame, alpha: 1,
+                    curve: HoverPopoverMotion.handoffCurve,
+                    from: (frame: sourceFrame, alpha: handoffFrom.alpha),
+                    content: chrome) { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.isSwitching = false
+                self.updateMousePassthrough(at: NSEvent.mouseLocation)
             }
             p.orderFrontRegardless()
             return
@@ -467,8 +562,10 @@ enum PreviewAction: CaseIterable, Hashable {
         p.alphaValue = 0; p.setFrame(finalFrame.offsetBy(dx: 0,dy: -10),display: false)
         p.orderFrontRegardless(); isPresenting = true
         animate(p,to: finalFrame,alpha: 1,
-                curve: .timing(duration: 0.22,function: CAMediaTimingFunction(controlPoints:1.0/3,1,2.0/3,1))) { [weak self] in
-            if self?.generation == token { self?.isPresenting = false }
+                curve: HoverPopoverMotion.openCurve) { [weak self] in
+            guard let self, self.generation == token else { return }
+            self.isPresenting = false
+            self.updateMousePassthrough(at: NSEvent.mouseLocation)
         }
     }
     private func refresh(card:PreviewCard,window:TrackedWindow,snapshots:SnapshotService,
