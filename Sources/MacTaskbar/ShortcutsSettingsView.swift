@@ -144,7 +144,11 @@ import TaskbarCore
 
     private var stickiesSection: some View {
         Section {
-            if !settings.stickiesEnabled {
+            if settings.appPanelOnlyMode {
+                Text("Unavailable in App Panel only mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !settings.stickiesEnabled {
                 HStack(spacing: 8) {
                     Text("Stickies is turned off.")
                         .font(.caption)
@@ -161,15 +165,22 @@ import TaskbarCore
 
             ForEach(ShortcutAction.stickiesActions) { action in
                 shortcutRow(for: action)
-                    .disabled(!settings.stickiesEnabled)
+                    .disabled(settings.appPanelOnlyMode || !settings.stickiesEnabled)
             }
         } header: {
             Text("Stickies").font(.headline)
         }
+        .disabled(settings.appPanelOnlyMode)
     }
 
     private var taskbarSection: some View {
         Section {
+            if settings.appPanelOnlyMode {
+                Text("Unavailable in App Panel only mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Picker("Switch to items 1–9", selection: taskbarSlotModifierBinding) {
                 ForEach(TaskbarSlotModifier.allCases, id: \.self) { modifier in
                     Text(modifier.pickerTitle).tag(modifier)
@@ -203,6 +214,7 @@ import TaskbarCore
         } header: {
             Text("Taskbar").font(.headline)
         }
+        .disabled(settings.appPanelOnlyMode)
     }
 
     private var applicationSection: some View {
@@ -245,14 +257,17 @@ import TaskbarCore
 
                     Divider().padding(.vertical, 2)
 
-                    Text("Stickies (when editing)")
-                        .font(.subheadline.weight(.medium))
-                    builtInRow("New sticky", "⌘N")
-                    builtInRow("Search stickies", "⌘F")
-                    builtInRow("Bold / Italic / Code", "⌘B / ⌘I / ⌘E")
-                    builtInRow("Strikethrough", "⌘⇧X")
-                    builtInRow("Font size", "⌘+ / ⌘− / ⌘0")
-                    builtInRow("Dock floating sticky / Exit", "⌘W / ⎋")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Stickies (when editing)")
+                            .font(.subheadline.weight(.medium))
+                        builtInRow("New sticky", "⌘N")
+                        builtInRow("Search stickies", "⌘F")
+                        builtInRow("Bold / Italic / Code", "⌘B / ⌘I / ⌘E")
+                        builtInRow("Strikethrough", "⌘⇧X")
+                        builtInRow("Font size", "⌘+ / ⌘− / ⌘0")
+                        builtInRow("Dock floating sticky / Exit", "⌘W / ⎋")
+                    }
+                    .opacity(settings.appPanelOnlyMode ? 0.5 : 1)
                 }
             }
         }

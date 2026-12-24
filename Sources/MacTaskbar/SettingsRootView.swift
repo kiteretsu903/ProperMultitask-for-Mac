@@ -14,14 +14,16 @@ import SwiftUI
     }
 }
 
-enum SettingsPrompt: Identifiable {
+enum SettingsPrompt: Identifiable, Equatable {
     case resetCategories
     case resetShortcuts
+    case enableAppPanelOnly
 
     var id: String {
         switch self {
         case .resetCategories: return "reset-categories"
         case .resetShortcuts: return "reset-shortcuts"
+        case .enableAppPanelOnly: return "enable-app-panel-only"
         }
     }
 }
@@ -208,6 +210,13 @@ private struct SettingsSidebarIcon: View {
                     message: Text("App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared."),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
                     secondaryButton: .destructive(Text("Reset Shortcuts")) { navigation.answer?(prompt, true) }
+                )
+            case .enableAppPanelOnly:
+                Alert(
+                    title: Text("Enable App Panel Only Mode?"),
+                    message: Text("Turns off the Taskbar, Window Previews, Stickies, Taskbar shortcuts, and Work Area / Rectangle bottom gap. App Panel (via shortcut, pinch gesture, or app icon), Window Gestures, and the menu bar icon stay active. Your existing settings are preserved and restored when you turn this off."),
+                    primaryButton: .default(Text("Enable")) { navigation.answer?(prompt, true) },
+                    secondaryButton: .cancel { navigation.answer?(prompt, false) }
                 )
             }
         }

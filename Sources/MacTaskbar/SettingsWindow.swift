@@ -206,6 +206,12 @@ enum SettingsPage: String, CaseIterable {
         navigation.prompt = .resetShortcuts
     }
 
+    func confirmEnableAppPanelOnly() {
+        guard !controller.settings.appPanelOnlyMode, window.attachedSheet == nil,
+              navigation.prompt == nil, !controller.rectangle.isSettling else { return }
+        navigation.prompt = .enableAppPanelOnly
+    }
+
     private func answer(_ prompt: SettingsPrompt, accepted: Bool) {
         navigation.prompt = nil
         switch prompt {
@@ -215,6 +221,13 @@ enum SettingsPage: String, CaseIterable {
             if accepted {
                 controller.settings.shortcutSettings = .defaults
                 updateStatus()
+            }
+        case .enableAppPanelOnly:
+            if accepted {
+                controller.settings.appPanelOnlyMode = true
+                updateStatus()
+            } else {
+                model.objectWillChange.send()
             }
         }
     }

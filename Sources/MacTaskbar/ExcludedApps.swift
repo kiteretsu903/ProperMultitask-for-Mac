@@ -525,18 +525,25 @@ extension SettingsPanelModel {
             Section {
                 Toggle("Use one list for Taskbar and App Panel", isOn: model.unifyExclusions)
                     .toggleStyle(.switch)
+                    .disabled(model.settings.appPanelOnlyMode)
                     .accessibilityIdentifier("exclusions-unify-toggle")
                 Text(
-                    model.settings.unifyExclusions
-                        ? "Excluded apps are hidden from both the Taskbar and the App Panel."
-                        : "Manage Taskbar exclusions and App Panel hidden apps separately."
+                    model.settings.appPanelOnlyMode
+                        ? "Applies in Full Mode. In App Panel only mode, manage App Panel hidden apps directly below."
+                        : (model.settings.unifyExclusions
+                            ? "Excluded apps are hidden from both the Taskbar and the App Panel."
+                            : "Manage Taskbar exclusions and App Panel hidden apps separately.")
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if model.settings.unifyExclusions {
+            if model.settings.appPanelOnlyMode {
+                appPanelSection
+                taskbarSection
+                    .disabled(true)
+            } else if model.settings.unifyExclusions {
                 unifiedSection
             } else {
                 taskbarSection

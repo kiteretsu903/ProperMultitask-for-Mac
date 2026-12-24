@@ -51,6 +51,27 @@ struct ShelfCategoryManagerData {
         Binding(get: { self.settings.groupItemsByApp }, set: { self.controller.setGroupItemsByApp($0) })
     }
 
+    var appPanelOnlyMode: Binding<Bool> {
+        Binding(
+            get: { self.settings.appPanelOnlyMode },
+            set: { enabled in
+                guard enabled != self.settings.appPanelOnlyMode else { return }
+                if enabled {
+                    if let owner = self.owner {
+                        owner.confirmEnableAppPanelOnly()
+                        self.objectWillChange.send()
+                    } else {
+                        self.settings.appPanelOnlyMode = true
+                        self.refresh()
+                    }
+                } else {
+                    self.settings.appPanelOnlyMode = false
+                    self.refresh()
+                }
+            }
+        )
+    }
+
     func scaled(_ key: ReferenceWritableKeyPath<Settings, Double>, by factor: Double) -> Binding<Double> {
         Binding(get: { self.settings[keyPath: key] * factor }, set: { self.settings[keyPath: key] = $0 / factor })
     }
@@ -192,10 +213,19 @@ struct ShelfCategoryManagerData {
         settings.shelfGestureEnabled && controller.globalGesture.needsAttention
     }
 
+    var accessibilityRequired: Bool {
+        !settings.appPanelOnlyMode
+            || settings.shortcutSettings.appPanelMode == .doubleTapRightCommand
+            || settings.shelfGestureEnabled
+            || settings.windowGestureSettings.enabled
+            || settings.shelfNotificationBadges
+    }
+
     func sidebarWarning(for page: SettingsPage) -> Bool {
         switch page {
         case .general:
-            return !accessibilityGranted || (settings.previews && !screenRecordingGranted)
+            return (accessibilityRequired && !accessibilityGranted)
+                || (!settings.appPanelOnlyMode && settings.previews && !screenRecordingGranted)
         case .shortcuts:
             return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission
         case .gestures:
@@ -239,7 +269,7 @@ struct ShelfCategoryManagerData {
             "\(controller.shelf.categoryUIRevision)",
             "\(s.taskbarNotificationBadges)",
             "\(s.selectionTintMode)|\(s.selectionCustomColor)|\(s.selectionStrength)",
-            "\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
+            "\(s.appPanelOnlyMode)|\(s.showMenuBarIcon)|\(s.showDisplayStyleMenu)|\(s.middleClickClosesWindow)|\(s.unifyExclusions)",
             s.excludedTaskbarApps.joined(separator: "|"),
             s.excludedWindowGestureApps.joined(separator: "|"),
             s.pinnedTaskbarApps.joined(separator: "|"),
@@ -370,6 +400,36 @@ struct ShelfCategoryManagerData {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+@MainActor struct AppPanelOnlyBanner: View {
+    let title: String
+    let turnOff: () -> Void
+
+    var body: some View {
+        Section {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: 16))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Your existing settings are preserved and restored when you turn off App Panel only mode.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Turn Off App Panel Only Mode", action: turnOff)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("disable-app-panel-only-mode")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
 
@@ -603,9 +663,13 @@ struct ShelfCategoryManagerData {
             Section {
                 permissionDetailRow(
                     title: WindowControlPermission.name,
-                    required: true,
-                    status: model.accessibilityGranted ? .ok("Enabled") : .issue("Not enabled"),
-                    description: "Needed for window management, Dock badges, shortcuts, and gestures.",
+                    required: model.accessibilityRequired,
+                    status: model.accessibilityGranted
+                        ? .ok("Enabled")
+                        : (model.accessibilityRequired ? .issue("Not enabled") : .off("Not needed")),
+                    description: settings.appPanelOnlyMode
+                        ? "Needed for Dock badges, Double-tap Right ⌘, and gestures."
+                        : "Needed for window management, Dock badges, shortcuts, and gestures.",
                     id: "general-permission-window-control"
                 ) {
                     SettingsWindow.openAX()
@@ -614,12 +678,17 @@ struct ShelfCategoryManagerData {
                 permissionDetailRow(
                     title: "Screen Recording",
                     required: false,
-                    status: model.screenRecordingGranted ? .ok("Enabled") : (settings.previews ? .issue("Not enabled") : .off("Off")),
-                    description: "Only needed for live window previews when hovering over taskbar items.",
+                    status: settings.appPanelOnlyMode
+                        ? .off("Not needed")
+                        : (model.screenRecordingGranted ? .ok("Enabled") : (settings.previews ? .issue("Not enabled") : .off("Off"))),
+                    description: settings.appPanelOnlyMode
+                        ? "Not needed in App Panel only mode."
+                        : "Only needed for live window previews when hovering over taskbar items.",
                     id: "general-permission-screen-recording"
                 ) {
                     model.owner?.openSC()
                 }
+                .disabled(settings.appPanelOnlyMode)
             } header: {
                 if settings.dismissedSetupAlerts.isEmpty {
                     sectionTitle("Permissions & System")
@@ -684,213 +753,260 @@ struct ShelfCategoryManagerData {
 
     private var taskbar: some View {
         Group {
-            Section {
-                if settings.vistaAero {
-                    Picker("Style", selection: model.binding(\Settings.vistaEdition)) {
-                        ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .accessibilityIdentifier("vista-edition")
-                    VistaOrbSettings(model:model)
-                    note("The taskbar stays translucent when windows are maximized. Turn off Vista Aero to restore your previous style.")
-                } else {
-                    Picker("Appearance", selection: model.binding(\Settings.theme)) {
-                        Text("Follow System").tag("system")
-                        Text("Dark").tag("black")
-                        Text("Light").tag("white")
-                    }
-                    .accessibilityIdentifier("taskbar-theme")
-
-                    slider("Background opacity", model.scaled(\Settings.backgroundOpacity, by: 100), range: 0...100, unit: "%", id: "overlay-opacity")
-
-                    Picker("Style", selection: model.binding(\Settings.layout)) {
-                        ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .accessibilityIdentifier("taskbar-layout")
+            if settings.appPanelOnlyMode {
+                AppPanelOnlyBanner(title: "Taskbar is unavailable in App Panel only mode.") {
+                    model.appPanelOnlyMode.wrappedValue = false
                 }
-
-                Picker("Size", selection: model.binding(\Settings.barSize)) {
-                    ForEach(TaskbarSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("bar-size")
-
-                Picker("Alignment", selection: settings.vistaAero ? .constant(.left) : model.binding(\Settings.alignment)) {
-                    Text("Left").tag(TaskbarAlignment.left)
-                    Text("Center").tag(TaskbarAlignment.center)
-                }
-                .accessibilityIdentifier("taskbar-alignment")
-                .disabled(settings.vistaAero)
-
-                if SurfaceRenderingMode.supportsLiquidGlass {
-                    toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
-                }
-            } header: {
-                sectionTitle("Appearance")
             }
 
-            Section {
-                slider(
-                    "Capsule width",
-                    model.binding(\Settings.buttonWidth),
-                    range: Settings.buttonWidthRange,
-                    id: "button-width"
-                )
+            Group {
+                Section {
+                    if settings.vistaAero {
+                        Picker("Style", selection: model.binding(\Settings.vistaEdition)) {
+                            ForEach(VistaEdition.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .accessibilityIdentifier("vista-edition")
+                        VistaOrbSettings(model:model)
+                        note("The taskbar stays translucent when windows are maximized. Turn off Vista Aero to restore your previous style.")
+                    } else {
+                        Picker("Appearance", selection: model.binding(\Settings.theme)) {
+                            Text("Follow System").tag("system")
+                            Text("Dark").tag("black")
+                            Text("Light").tag("white")
+                        }
+                        .accessibilityIdentifier("taskbar-theme")
+
+                        slider("Background opacity", model.scaled(\Settings.backgroundOpacity, by: 100), range: 0...100, unit: "%", id: "overlay-opacity")
+
+                        Picker("Style", selection: model.binding(\Settings.layout)) {
+                            ForEach(TaskbarLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .accessibilityIdentifier("taskbar-layout")
+                    }
+
+                    Picker("Size", selection: model.binding(\Settings.barSize)) {
+                        ForEach(TaskbarSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("bar-size")
+
+                    Picker("Alignment", selection: settings.vistaAero ? .constant(.left) : model.binding(\Settings.alignment)) {
+                        Text("Left").tag(TaskbarAlignment.left)
+                        Text("Center").tag(TaskbarAlignment.center)
+                    }
+                    .accessibilityIdentifier("taskbar-alignment")
+                    .disabled(settings.vistaAero)
+
+                    if SurfaceRenderingMode.supportsLiquidGlass {
+                        toggle("Vista Aero", \Settings.vistaAero, id: "vista-aero")
+                    }
+                } header: {
+                    sectionTitle("Appearance")
+                }
+
+                Section {
+                    slider(
+                        "Capsule width",
+                        model.binding(\Settings.buttonWidth),
+                        range: Settings.buttonWidthRange,
+                        id: "button-width"
+                    )
+
+                    if !settings.vistaAero {
+                        toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
+                    }
+
+                    toggle(
+                        "Show notification badges",
+                        \Settings.taskbarNotificationBadges,
+                        subtitle: "Only available for apps shown in the Dock (pinned or running).",
+                        id: "taskbar-notification-badges"
+                    )
+                } header: {
+                    sectionTitle("Capsules")
+                }
+
+                Section {
+                    PinnedAppsSettings(model: model)
+                } header: {
+                    sectionTitle("Pinned Apps")
+                }
+
+                Section {
+                    toggle("Auto-hide taskbar", \Settings.autoHideTaskbar, id: "auto-hide")
+                    slider("Reveal delay", model.scaled(\Settings.fullscreenRevealDelay, by: 1000), range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
+                    toggle(
+                        "Reserve space for taskbar",
+                        \Settings.keepTaskbarSpaceClear,
+                        subtitle: "Prevents maximized windows from overlapping the taskbar.",
+                        id: "work-area"
+                    )
+                    if !model.status.isEmpty { note(model.status) }
+                } header: {
+                    sectionTitle("Auto-Hide & Work Area")
+                }
 
                 if !settings.vistaAero {
-                    toggle("Show Apps label", \Settings.showAppsLabel, id: "show-apps-label")
-                }
-
-                toggle(
-                    "Show notification badges",
-                    \Settings.taskbarNotificationBadges,
-                    subtitle: "Only available for apps shown in the Dock (pinned or running).",
-                    id: "taskbar-notification-badges"
-                )
-            } header: {
-                sectionTitle("Capsules")
-            }
-
-            Section {
-                PinnedAppsSettings(model: model)
-            } header: {
-                sectionTitle("Pinned Apps")
-            }
-
-            Section {
-                toggle("Auto-hide taskbar", \Settings.autoHideTaskbar, id: "auto-hide")
-                slider("Reveal delay", model.scaled(\Settings.fullscreenRevealDelay, by: 1000), range: 0...3000, step: 100, unit: "ms", id: "reveal-delay")
-                toggle(
-                    "Reserve space for taskbar",
-                    \Settings.keepTaskbarSpaceClear,
-                    subtitle: "Prevents maximized windows from overlapping the taskbar.",
-                    id: "work-area"
-                )
-                if !model.status.isEmpty { note(model.status) }
-            } header: {
-                sectionTitle("Auto-Hide & Work Area")
-            }
-
-            if !settings.vistaAero {
-                Section {
-                    SettingsDisclosure(title: "Selected item", symbol: "paintpalette") {
-                        Picker("Tint", selection: model.binding(\Settings.selectionTintMode)) {
-                            ForEach(SelectionTintMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Section {
+                        SettingsDisclosure(title: "Selected item", symbol: "paintpalette") {
+                            Picker("Tint", selection: model.binding(\Settings.selectionTintMode)) {
+                                ForEach(SelectionTintMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                            }
+                            .accessibilityIdentifier("selection-tint-source")
+                            if settings.selectionTintMode == .custom {
+                                ColorPicker("Custom color", selection: model.selectionColor, supportsOpacity: false)
+                                    .accessibilityIdentifier("selection-tint-color")
+                            }
+                            if settings.selectionTintMode != .disabled {
+                                slider("Tint strength", model.scaled(\Settings.selectionStrength, by: 100), range: 0...100, unit: "%", id: "selection-tint-strength")
+                            }
                         }
-                        .accessibilityIdentifier("selection-tint-source")
-                        if settings.selectionTintMode == .custom {
-                            ColorPicker("Custom color", selection: model.selectionColor, supportsOpacity: false)
-                                .accessibilityIdentifier("selection-tint-color")
-                        }
-                        if settings.selectionTintMode != .disabled {
-                            slider("Tint strength", model.scaled(\Settings.selectionStrength, by: 100), range: 0...100, unit: "%", id: "selection-tint-strength")
+                    }
+
+                    Section {
+                        SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
+                            slider("Outer margins", model.binding(\Settings.outerMargin), range: 0...24, id: "outer-margins")
+                            slider("Between capsules", model.binding(\Settings.capsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
+                            toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
                         }
                     }
                 }
-
-                Section {
-                    SettingsDisclosure(title: "Spacing & icons", symbol: "arrow.left.and.right") {
-                        slider("Outer margins", model.binding(\Settings.outerMargin), range: 0...24, id: "outer-margins")
-                        slider("Between capsules", model.binding(\Settings.capsuleGap), range: 0...TaskbarSpacing.maximumCapsuleGap, id: "capsule-gap")
-                        toggle("Icons fill capsule height", \Settings.edgeToEdgeAppIcons, id: "edge-icons")
-                    }
-                }
             }
+            .disabled(settings.appPanelOnlyMode)
         }
     }
 
     private var windows: some View {
         Group {
-            Section {
-                Picker("Show windows from", selection: model.binding(\Settings.allSpaces)) {
-                    Text("Current Desktop").tag(false)
-                    Text("All Desktops").tag(true)
+            if settings.appPanelOnlyMode {
+                AppPanelOnlyBanner(title: "Window settings are unavailable in App Panel only mode.") {
+                    model.appPanelOnlyMode.wrappedValue = false
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("all-spaces")
-            } header: {
-                sectionTitle("Display Scope")
             }
 
-            Section {
-                Toggle("Group windows by app", isOn: model.groupItemsByApp)
-                    .toggleStyle(.switch)
-                    .accessibilityIdentifier("group-items")
-
-                Picker("Merge windows", selection: model.binding(\Settings.mergeMode)) {
-                    ForEach(AppMergeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            Group {
+                Section {
+                    Picker("Show windows from", selection: model.binding(\Settings.allSpaces)) {
+                        Text("Current Desktop").tag(false)
+                        Text("All Desktops").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("all-spaces")
+                } header: {
+                    sectionTitle("Display Scope")
                 }
-                .pickerStyle(.segmented)
-                .disabled(!settings.groupItemsByApp)
-                .accessibilityIdentifier("merge-mode")
 
-                toggle("Show app name on merged items", \Settings.showMergedAppName, id: "merged-name")
-                    .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
-            } header: {
-                sectionTitle("Grouping & Merging")
-            }
+                Section {
+                    Toggle("Group windows by app", isOn: model.groupItemsByApp)
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("group-items")
 
-            Section {
-                PerAppDisplaySettings(model: model)
-                toggle("Show Display Style in right-click menu", \Settings.showDisplayStyleMenu, id: "show-display-style-menu")
-            } header: {
-                sectionTitle("Per-App Display")
-            }
+                    Picker("Merge windows", selection: model.binding(\Settings.mergeMode)) {
+                        ForEach(AppMergeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!settings.groupItemsByApp)
+                    .accessibilityIdentifier("merge-mode")
 
-            Section {
-                toggle("Middle-click to close window", \Settings.middleClickClosesWindow, id: "middle-click-closes-window")
-            } header: {
-                sectionTitle("Actions")
+                    toggle("Show app name on merged items", \Settings.showMergedAppName, id: "merged-name")
+                        .disabled(!settings.groupItemsByApp || settings.mergeMode == .never)
+                } header: {
+                    sectionTitle("Grouping & Merging")
+                }
+
+                Section {
+                    PerAppDisplaySettings(model: model)
+                    toggle("Show Display Style in right-click menu", \Settings.showDisplayStyleMenu, id: "show-display-style-menu")
+                } header: {
+                    sectionTitle("Per-App Display")
+                }
+
+                Section {
+                    toggle("Middle-click to close window", \Settings.middleClickClosesWindow, id: "middle-click-closes-window")
+                } header: {
+                    sectionTitle("Actions")
+                }
             }
+            .disabled(settings.appPanelOnlyMode)
         }
     }
 
     private var previews: some View {
         Group {
-            Section {
-                toggle("Show previews on hover", \Settings.previews, id: "preview-enabled")
-                slider("Preview height", model.binding(\Settings.previewHeight), range: PreviewLayout.heightRange, step: 10, id: "preview-height")
+            if settings.appPanelOnlyMode {
+                AppPanelOnlyBanner(title: "Window previews are unavailable in App Panel only mode.") {
+                    model.appPanelOnlyMode.wrappedValue = false
+                }
+            }
+
+            Group {
+                Section {
+                    toggle("Show previews on hover", \Settings.previews, id: "preview-enabled")
+                    slider("Preview height", model.binding(\Settings.previewHeight), range: PreviewLayout.heightRange, step: 10, id: "preview-height")
+                        .disabled(!settings.previews)
+                    if settings.previews && !model.screenRecordingGranted {
+                        VStack(alignment: .leading, spacing: 6) {
+                            note("Window previews need Screen Recording permission.")
+                            Button("Open Screen Recording Settings") { model.owner?.openSC() }
+                                .accessibilityIdentifier("previews-open-screen-recording")
+                        }
+                    }
+                } header: {
+                    sectionTitle("Hover Previews")
+                }
+
+                Section {
+                    Group {
+                        Picker("Thumbnail quality", selection: model.binding(\Settings.previewSmallQuality)) {
+                            ForEach(PreviewCaptureQuality.thumbnailOptions, id: \.self) { Text($0.thumbnailTitle).tag($0) }
+                        }
+                        .accessibilityIdentifier("preview-small-quality")
+
+                        Picker("Full-size quality", selection: model.binding(\Settings.previewFullQuality)) {
+                            ForEach(PreviewCaptureQuality.fullSizeOptions, id: \.self) { Text($0.fullSizeTitle).tag($0) }
+                        }
+                        .accessibilityIdentifier("preview-full-quality")
+
+                        slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
+                    }
                     .disabled(!settings.previews)
-                if settings.previews && !model.screenRecordingGranted {
-                    VStack(alignment: .leading, spacing: 6) {
-                        note("Window previews need Screen Recording permission.")
-                        Button("Open Screen Recording Settings") { model.owner?.openSC() }
-                            .accessibilityIdentifier("previews-open-screen-recording")
-                    }
+
+                    toggle(
+                        "Dim background during full-size preview",
+                        \Settings.previewFullBackdrop,
+                        subtitle: "Softly dims other windows behind the full-size preview.",
+                        id: "preview-full-backdrop"
+                    )
+                } header: {
+                    sectionTitle("Quality & Behavior")
                 }
-            } header: {
-                sectionTitle("Hover Previews")
             }
-
-            Section {
-                Group {
-                    Picker("Thumbnail quality", selection: model.binding(\Settings.previewSmallQuality)) {
-                        ForEach(PreviewCaptureQuality.thumbnailOptions, id: \.self) { Text($0.thumbnailTitle).tag($0) }
-                    }
-                    .accessibilityIdentifier("preview-small-quality")
-
-                    Picker("Full-size quality", selection: model.binding(\Settings.previewFullQuality)) {
-                        ForEach(PreviewCaptureQuality.fullSizeOptions, id: \.self) { Text($0.fullSizeTitle).tag($0) }
-                    }
-                    .accessibilityIdentifier("preview-full-quality")
-
-                    slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
-                }
-                .disabled(!settings.previews)
-
-                toggle(
-                    "Dim background during full-size preview",
-                    \Settings.previewFullBackdrop,
-                    subtitle: "Softly dims other windows behind the full-size preview.",
-                    id: "preview-full-backdrop"
-                )
-            } header: {
-                sectionTitle("Quality & Behavior")
-            }
+            .disabled(settings.appPanelOnlyMode)
         }
     }
 
     private var advanced: some View {
         Group {
+            Section {
+                Toggle(isOn: model.appPanelOnlyMode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("App Panel only mode")
+                        Text("Turns off the Taskbar, Window Previews, Stickies, and Taskbar shortcuts while keeping App Panel and Window Gestures active.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("app-panel-only-mode")
+
+                if settings.appPanelOnlyMode {
+                    note("Tip: Pin Mac Taskbar to the macOS Dock to click its icon and open App Panel like Launchpad.")
+                }
+            } header: {
+                sectionTitle("Mode")
+            }
+
             Section {
                 toggle(
                     "Preview image caching",
@@ -902,6 +1018,7 @@ struct ShelfCategoryManagerData {
             } header: {
                 sectionTitle("Performance")
             }
+            .disabled(settings.appPanelOnlyMode)
 
             Section {
                 Group {
@@ -919,21 +1036,21 @@ struct ShelfCategoryManagerData {
                         .accessibilityIdentifier("preview-protected-cache-usage")
                     }
                 }
-                .disabled(!settings.previews)
+                .disabled(settings.appPanelOnlyMode || !settings.previews)
 
                 Toggle("Match Rectangle's bottom gap", isOn: model.rectangleEnabled)
                     .toggleStyle(.switch)
-                    .disabled(!model.rectangleAvailable)
+                    .disabled(settings.appPanelOnlyMode || !model.rectangleAvailable)
                     .accessibilityIdentifier("rectangle-compatibility")
                 Toggle("Restart Rectangle automatically", isOn: model.binding(\Settings.autoRestartRectangle))
                     .toggleStyle(.switch)
-                    .disabled(!model.rectangleAvailable && !model.restartAvailable)
+                    .disabled(settings.appPanelOnlyMode || (!model.rectangleAvailable && !model.restartAvailable))
                     .accessibilityIdentifier("rectangle-auto-restart")
                 note(model.rectangleSummary)
                 HStack(spacing: 8) {
                     if model.rectangleExternalChange {
                         Button("Use Taskbar Gap") { model.reapplyRectangleGap() }
-                            .disabled(!model.rectangleCanReapply)
+                            .disabled(settings.appPanelOnlyMode || !model.rectangleCanReapply)
                             .accessibilityIdentifier("rectangle-reapply-gap")
                     }
                     Button("Restart Rectangle") { model.restartRectangleNow() }
@@ -951,7 +1068,7 @@ struct ShelfCategoryManagerData {
             } header: {
                 sectionTitle("Preview Behavior")
             }
-            .disabled(!settings.previews)
+            .disabled(settings.appPanelOnlyMode || !settings.previews)
         }
     }
 
@@ -965,7 +1082,11 @@ struct ShelfCategoryManagerData {
                 Picker("Animation", selection: model.binding(\Settings.shelfAnimation)) {
                     ForEach(ShelfAnimation.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .disabled(settings.appPanelOnlyMode)
                 .accessibilityIdentifier("shelf-animation")
+                if settings.appPanelOnlyMode {
+                    note("Uses a centered zoom and fade animation in App Panel only mode.")
+                }
                 toggle(
                     "Show notification badges",
                     \Settings.shelfNotificationBadges,
@@ -1122,88 +1243,97 @@ struct ShelfCategoryManagerData {
 
     private var stickies: some View {
         Group {
-            Section {
-                toggle(
-                    "Enable Stickies",
-                    \Settings.stickiesEnabled,
-                    subtitle: "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.",
-                    id: "stickies-enabled"
-                )
-            } header: {
-                sectionTitle("Stickies")
+            if settings.appPanelOnlyMode {
+                AppPanelOnlyBanner(title: "Stickies is unavailable in App Panel only mode.") {
+                    model.appPanelOnlyMode.wrappedValue = false
+                }
             }
 
-            Section {
-                HStack {
-                    Text("Global shortcuts")
-                    Spacer()
-                    Text(model.controller.globalShortcut.stickiesSummaryStatus)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
+            Group {
+                Section {
+                    toggle(
+                        "Enable Stickies",
+                        \Settings.stickiesEnabled,
+                        subtitle: "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.",
+                        id: "stickies-enabled"
+                    )
+                } header: {
+                    sectionTitle("Stickies")
                 }
-                .accessibilityIdentifier("stickies-shortcuts-status")
 
-                Button("Configure in Shortcuts…") {
-                    model.owner?.navigation.select(.shortcuts)
-                }
-                .accessibilityIdentifier("stickies-open-shortcuts-tab")
-            } header: {
-                sectionTitle("Shortcuts")
-            }
-
-            Section {
-                Picker("Card size", selection: model.binding(\Settings.stickiesCardSize)) {
-                    ForEach(StickyCardSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("stickies-card-size")
-            } header: {
-                sectionTitle("Appearance")
-            }
-
-            Section {
-                LabeledContent("Saved stickies", value: "\(model.stickiesCount)")
-                    .accessibilityIdentifier("stickies-count")
-
-                if let loadError = model.stickiesLoadError {
-                    note(loadError)
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("stickies-load-error")
-                    Button("Retry Loading Stickies") {
-                        Task {
-                            await model.controller.stickies.retryLoad()
-                            model.refresh()
-                        }
+                Section {
+                    HStack {
+                        Text("Global shortcuts")
+                        Spacer()
+                        Text(model.controller.globalShortcut.stickiesSummaryStatus)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
                     }
-                    .accessibilityIdentifier("stickies-retry-load")
-                } else if let saveError = model.stickiesSaveError {
-                    note(saveError)
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("stickies-save-error")
-                    Button("Retry Saving Stickies") {
-                        Task {
-                            await model.controller.stickies.retrySave()
-                            model.refresh()
-                        }
+                    .accessibilityIdentifier("stickies-shortcuts-status")
+
+                    Button("Configure in Shortcuts…") {
+                        model.owner?.navigation.select(.shortcuts)
                     }
-                    .accessibilityIdentifier("stickies-retry-save")
+                    .accessibilityIdentifier("stickies-open-shortcuts-tab")
+                } header: {
+                    sectionTitle("Shortcuts")
                 }
 
-                HStack(spacing: 10) {
-                    Button("Import…") { model.controller.stickies.importStickies(from: model.owner?.window) }
-                        .accessibilityIdentifier("stickies-import")
-                    Button("Export…") { model.controller.stickies.exportStickies(from: model.owner?.window) }
-                        .disabled(model.stickiesLoadError != nil)
-                        .accessibilityIdentifier("stickies-export")
+                Section {
+                    Picker("Card size", selection: model.binding(\Settings.stickiesCardSize)) {
+                        ForEach(StickyCardSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("stickies-card-size")
+                } header: {
+                    sectionTitle("Appearance")
                 }
 
-                if !model.stickiesStatusMessage.isEmpty {
-                    note(model.stickiesStatusMessage)
-                        .accessibilityIdentifier("stickies-status-message")
+                Section {
+                    LabeledContent("Saved stickies", value: "\(model.stickiesCount)")
+                        .accessibilityIdentifier("stickies-count")
+
+                    if let loadError = model.stickiesLoadError {
+                        note(loadError)
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("stickies-load-error")
+                        Button("Retry Loading Stickies") {
+                            Task {
+                                await model.controller.stickies.retryLoad()
+                                model.refresh()
+                            }
+                        }
+                        .accessibilityIdentifier("stickies-retry-load")
+                    } else if let saveError = model.stickiesSaveError {
+                        note(saveError)
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("stickies-save-error")
+                        Button("Retry Saving Stickies") {
+                            Task {
+                                await model.controller.stickies.retrySave()
+                                model.refresh()
+                            }
+                        }
+                        .accessibilityIdentifier("stickies-retry-save")
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("Import…") { model.controller.stickies.importStickies(from: model.owner?.window) }
+                            .accessibilityIdentifier("stickies-import")
+                        Button("Export…") { model.controller.stickies.exportStickies(from: model.owner?.window) }
+                            .disabled(model.stickiesLoadError != nil)
+                            .accessibilityIdentifier("stickies-export")
+                    }
+
+                    if !model.stickiesStatusMessage.isEmpty {
+                        note(model.stickiesStatusMessage)
+                            .accessibilityIdentifier("stickies-status-message")
+                    }
+                } header: {
+                    sectionTitle("Data")
                 }
-            } header: {
-                sectionTitle("Data")
             }
+            .disabled(settings.appPanelOnlyMode)
         }
     }
 }
