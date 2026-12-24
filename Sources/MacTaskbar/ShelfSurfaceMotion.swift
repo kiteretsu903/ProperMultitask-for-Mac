@@ -74,18 +74,12 @@ import SwiftUI
         }
     }
 
-    func animateMaterial(_ material:ShelfFolderMaterial,on layer:CALayer,from source:CGSize,to target:CGSize) {
+    func animatePath(_ material:ShelfFolderMaterial,on layer:CALayer,from source:CGSize,to target:CGSize) {
         animate(layer,"path") {
             let size = CGSize(width:source.width+(target.width-source.width)*$0.size,
                               height:source.height+(target.height-source.height)*$0.size)
             return material.path(in:CGRect(origin:.zero,size:size),progress:$0.size)
         }
-        let style = material.style
-        if !style.opaque {
-            animate(layer,"fillColor") { style.fill(at:$0.size).cgColor }
-        }
-        animate(layer,"strokeColor") { style.stroke(at:$0.size).cgColor }
-        animate(layer,"lineWidth") { ShelfFolderPlateStyle.width(at:$0.size) }
     }
 
     func scale(_ layer:CALayer,_ value:(Pose)->CGFloat) {

@@ -360,19 +360,18 @@ private struct ShelfScenePath: Shape {
 struct ShelfFolderMaterial {
     static let expandedRadius: CGFloat = 28
     let contour: ConcentricCapsule
-    let style: ShelfFolderPlateStyle
-    let opaqueFill: CGColor?
+    let fill: CGColor
+    let stroke: CGColor
 
     func path(in rect:CGRect,progress:CGFloat) -> CGPath {
         contour.expanded(toRadius:Self.expandedRadius,progress:progress).path(in:rect)
     }
 
     func apply(to layer:CAShapeLayer,expanded:Bool) {
-        let progress:CGFloat = expanded ? 1 : 0
-        layer.path = path(in:layer.bounds,progress:progress)
-        layer.fillColor = opaqueFill ?? style.fill(at:progress).cgColor
-        layer.strokeColor = style.stroke(at:progress).cgColor
-        layer.lineWidth = ShelfFolderPlateStyle.width(at:progress)
+        layer.path = path(in:layer.bounds,progress:expanded ? 1 : 0)
+        layer.fillColor = fill
+        layer.strokeColor = stroke
+        layer.lineWidth = ShelfFolderPlateStyle.lineWidth
     }
 }
 
@@ -395,11 +394,9 @@ struct ShelfFolderMaterial {
     func configure(contour:ConcentricCapsule, size:CGSize, largeShadow:Bool, dark:Bool, opaque:Bool, scale:CGFloat, appearance:NSAppearance) {
         if layer is CAShapeLayer {
             let style = ShelfFolderPlateStyle(dark:dark,opaque:opaque)
-            var opaqueFill: CGColor?
-            if opaque {
-                appearance.performAsCurrentDrawingAppearance { opaqueFill = style.fill.cgColor }
-            }
-            material = ShelfFolderMaterial(contour:contour,style:style,opaqueFill:opaqueFill)
+            var fill: CGColor!
+            appearance.performAsCurrentDrawingAppearance { fill = style.fill.cgColor }
+            material = ShelfFolderMaterial(contour:contour,fill:fill,stroke:style.stroke.cgColor)
             layer.contentsScale = scale
             return
         }

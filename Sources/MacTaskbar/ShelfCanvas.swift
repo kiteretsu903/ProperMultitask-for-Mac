@@ -1500,7 +1500,7 @@ final class ShelfTile: NSView {
         folderPlateHost.isHidden = true
         unanchoredPlate.cornerCurve = .continuous
         unanchoredPlate.cornerRadius = ShelfFolderMaterial.expandedRadius
-        unanchoredPlate.borderWidth = ShelfFolderPlateStyle.width(at:1)
+        unanchoredPlate.borderWidth = ShelfFolderPlateStyle.lineWidth
         folderPlateHost.layer!.addSublayer(unanchoredPlate)
         [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
@@ -1731,8 +1731,8 @@ final class ShelfTile: NSView {
             var resolved = shelfStyle
             resolved.dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
             let plate = ShelfFolderPlateStyle(dark:resolved.dark)
-            unanchoredPlate.backgroundColor = plate.fill(at:1).cgColor
-            unanchoredPlate.borderColor = plate.stroke(at:1).cgColor
+            unanchoredPlate.backgroundColor = plate.fill.cgColor
+            unanchoredPlate.borderColor = plate.stroke.cgColor
             if motionMaterialFallback { resolved.renderingMode = .normal }
             // Snapshot only foreground counterparts; never recreate the live backing.
             if !motionMaterialFallback {
@@ -2405,7 +2405,7 @@ final class ShelfTile: NSView {
             motion.animatePlate(folderPlate,from:anchor.insetBy(dx:-pad,dy:-pad),to:folderPlate.frame)
             if let expandedPlate {
                 if let material = expandedPlate.material {
-                    motion.animateMaterial(material,on:folderPlate,from:anchor.size,to:folderFrame.size)
+                    motion.animatePath(material,on:folderPlate,from:anchor.size,to:folderFrame.size)
                 }
                 folderMorph.animateShadows(of:expandedPlate,to:folderFrame,motion:motion)
             }

@@ -788,12 +788,16 @@ struct ShelfCategoryPreviewDensitySnapshot {
                 return
             }
             let plate = CAShapeLayer()
+            let style = ShelfFolderPlateStyle(dark:dark,opaque:opaque)
             canvas.effectiveAppearance.performAsCurrentDrawingAppearance {
-                plate.fillColor = ShelfFolderPlateStyle(dark:dark,opaque:opaque).fill.cgColor
+                plate.fillColor = style.fill.cgColor
             }
             if glass {
                 plate.strokeColor = (dark ? NSColor.white : .black).withAlphaComponent(0.18).cgColor
                 plate.lineWidth = 0.5
+            } else {
+                plate.strokeColor = style.stroke.cgColor
+                plate.lineWidth = ShelfFolderPlateStyle.lineWidth
             }
             if animatedMorph {
                 queue(plate,"path") { Self.lerp(contour,endContour,$0).path(in:Self.lerp(oldRect,newRect,$0)) }
