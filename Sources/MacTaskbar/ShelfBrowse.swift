@@ -29,7 +29,7 @@ struct ShelfBrowsePreferences: Codable {
         }
     }
 }
-enum ShelfTilePresentation { case grid, list, letterHeader, letterChoice }
+enum ShelfTilePresentation { case grid, list, letterHeader }
 enum ShelfLibrary {
     static func categoryApplications(_ apps: [ShelfApplication]) -> [ShelfCategoryApplication] {
         sorted(apps).map { app in
@@ -41,7 +41,6 @@ enum ShelfLibrary {
     static let mostUsedSectionKey = "most-used"
     static let mostUsedHeaderTitle = "Most used"
     static let mostUsedSectionID = "section:" + mostUsedSectionKey
-    static let mostUsedLetterID = "letter:" + mostUsedSectionKey
     static let mostUsedRowPrefix = "frequent:"
     static let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init) + ["#"]
     static let indexKeys = [mostUsedSectionKey] + letters

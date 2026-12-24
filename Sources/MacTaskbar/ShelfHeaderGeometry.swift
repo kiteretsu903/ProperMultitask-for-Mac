@@ -8,7 +8,6 @@ struct ShelfHeaderGeometry {
     let modes: CGRect
     let density: CGRect
     let categories: CGRect
-    let alphabet: CGRect
 
     init(width: CGFloat, contentInset: CGFloat, glass: Bool, searching: Bool, actionCenterVisible: Bool = false) {
         let y: CGFloat = 28, height: CGFloat = 36
@@ -20,9 +19,8 @@ struct ShelfHeaderGeometry {
         let auxiliaryY = y+(height-auxiliarySize)/2
         density = CGRect(x:modes.minX-auxiliarySize-10,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
         categories = CGRect(x:density.minX-auxiliarySize-8,y:auxiliaryY,width:auxiliarySize,height:auxiliarySize)
-        alphabet = CGRect(x:modes.minX-66,y:auxiliaryY,width:54,height:auxiliarySize)
         // Reserve auxiliary space even when its controls are hidden.
-        let controlsLeft = min(alphabet.minX,categories.minX)
+        let controlsLeft = categories.minX
         let actionCenterReserve: CGFloat = actionCenterVisible ? auxiliarySize + 8 : 0
         let searchWidth = searching ? max(80,right-contentInset-auxiliarySize-10) : min(320,max(80,controlsLeft-contentInset-auxiliarySize-22-actionCenterReserve))
         search = CGRect(x:contentInset,y:y,width:searchWidth,height:height)

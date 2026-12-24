@@ -21,7 +21,7 @@ import TaskbarCore
         XCTAssertEqual(Array(folder.previewIDs.prefix(folder.directPreviewCount)),visible.map { apps[$0].id })
         XCTAssertEqual(Set(folder.previewIDs).count,folder.previewIDs.count)
         canvas.style(.init(renderingMode:.liquidGlass))
-        canvas.configureBrowse(mode:.categories,size:.nine,alphabet:false)
+        canvas.configureBrowse(mode:.categories,size:.nine)
         func root() { canvas.project([folder],scope:nil,title:"",searching:false,selection:nil) }
         root()
         let tile = try XCTUnwrap(canvas.content.tile(at:0))
@@ -245,7 +245,7 @@ import TaskbarCore
         for dark in [true,false] {
             let size:ShelfFolderSize = dark ? .eighteen : .small
             canvas.style(.init(renderingMode:.normal),appearance:dark ? .dark : .light)
-            canvas.configureBrowse(mode:dark ? .categories : .custom,size:size,alphabet:false)
+            canvas.configureBrowse(mode:dark ? .categories : .custom,size:size)
             var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:size,category:dark)
             folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
             folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
@@ -313,7 +313,7 @@ import TaskbarCore
         let folder = ShelfTileContent(id:"folder:dev",name:"Productivity",detail:"",folder:true,available:true,
             artwork:apps.flatMap(\.artwork),size:.eighteen,previewIDs:apps.map(\.id),category:true)
         canvas.style(.init(renderingMode:.liquidGlass))
-        canvas.configureBrowse(mode:.categories,size:.eighteen,alphabet:false)
+        canvas.configureBrowse(mode:.categories,size:.eighteen)
         canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
         let tile = try XCTUnwrap(canvas.content.tile(at:0))
         _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
@@ -341,7 +341,7 @@ import TaskbarCore
         _ = NSApplication.shared
         guard !ShelfInteractionMotion.reduced else { return }
         let canvas = ShelfCanvas(frame:NSRect(x:0,y:0,width:1440,height:1000))
-        canvas.configureBrowse(mode:.categories,size:.eighteen,alphabet:false)
+        canvas.configureBrowse(mode:.categories,size:.eighteen)
         var apps = (0..<33).map { ShelfTileContent(id:"app:\($0)",name:"App",detail:"",folder:false,available:true,artwork:[ShelfTileContent.placeholder]) }
         apps[5].notificationBadge = "2"
         var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.eighteen,category:true)
@@ -447,7 +447,7 @@ import TaskbarCore
             var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:size,category:size != .small)
             folder.projectPreview(members:apps.map(\.id),limits:canvas.folderLimits)
             folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
-            canvas.configureBrowse(mode:folder.category ? .categories : .custom,size:size,alphabet:false)
+            canvas.configureBrowse(mode:folder.category ? .categories : .custom,size:size)
             canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
             let tile = try XCTUnwrap(canvas.content.tile(at:0))
             _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
@@ -803,7 +803,7 @@ import TaskbarCore
         var category = ShelfTileContent(id:"category:Six",name:"Graphics & Design",detail:"",folder:true,available:true,size:.four,category:true)
         category.projectPreview(members:apps.map(\.id),limits:limits)
         category.artwork = Array(repeating:ShelfTileContent.placeholder,count:category.previewIDs.count)
-        canvas.configureBrowse(mode:.categories,size:.four,alphabet:false)
+        canvas.configureBrowse(mode:.categories,size:.four)
         canvas.project([category],scope:nil,title:"",searching:false,selection:nil)
         _ = try XCTUnwrap(canvas.folderAnchor(category.id))
         canvas.project(apps,scope:category.id,title:category.name,searching:false,selection:nil)
@@ -847,7 +847,7 @@ import TaskbarCore
         var folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,size:.small,category:false)
         folder.projectPreview(members:apps.map(\.id),limits:limits)
         folder.artwork = Array(repeating:ShelfTileContent.placeholder,count:folder.previewIDs.count)
-        canvas.configureBrowse(mode:.custom,size:.small,alphabet:false)
+        canvas.configureBrowse(mode:.custom,size:.small)
         canvas.project([folder],scope:nil,title:"",searching:false,selection:nil)
         _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
         canvas.project(apps,scope:folder.id,title:folder.name,searching:false,selection:nil)
@@ -898,7 +898,7 @@ import TaskbarCore
         folderB.artwork = Array(repeating:blue,count:folderB.previewIDs.count)
         let originalBPreview = folderB.previewIDs
 
-        canvas.configureBrowse(mode:.custom,size:.small,alphabet:false)
+        canvas.configureBrowse(mode:.custom,size:.small)
         canvas.project([folderA,folderB],scope:nil,title:"",searching:false,selection:nil)
         window.layoutIfNeeded()
         canvas.displayIfNeeded()

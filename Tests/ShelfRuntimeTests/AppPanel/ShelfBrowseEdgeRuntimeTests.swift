@@ -193,7 +193,7 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
         }
     }
 
-    @MainActor func testAlphabetGridPreservesHomeBookmarkAndForwardBounceDirection() async throws {
+    @MainActor func testListRoundtripPreservesHomeBookmarkAndForwardBounceDirection() async throws {
         try await withPortal(glass:false) { portal,canvas,_ in
             let page = canvas.pages-1
             XCTAssertGreaterThan(page,0)
@@ -205,9 +205,6 @@ final class ShelfBrowseEdgeRuntimeTests: XCTestCase {
             canvas.modePicker.choose(.list)
             try await wait("List did not open") { canvas.verticalList && !canvas.browseTransition.active }
             XCTAssertEqual(portal.intent.rootFocus,portal.intent.focus)
-            portal.toggleAlphabet()
-            XCTAssertTrue(canvas.alphabetPresented)
-            XCTAssertEqual(canvas.pages,1)
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let input = Input()
                 try input.pull(canvas,direction:1)

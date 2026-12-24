@@ -78,28 +78,23 @@ struct ShelfContentProjection {
     var title = ""
     var query = ""
     var mode: ShelfBrowseMode = .custom
-    var alphabet = false
     var selection: String?
-    var verticalList: Bool { mode == .list && query.isEmpty && !alphabet }
+    var verticalList: Bool { mode == .list && query.isEmpty }
 
     init() {}
 
     init(tree: ShelfArrangement, applications: [String:ShelfApplication], visibleCatalogue: [ShelfApplication],
          parents: [String:String], mode: ShelfBrowseMode, folder: String?, query: String,
          selection: String?, hidden: Set<String>, sections: [(letter:String,apps:[ShelfApplication])],
-         mostUsed: [ShelfApplication], alphabet: Bool,
+         mostUsed: [ShelfApplication],
          folderLimits:(columns:Int,rows:Int,wideColumns:Int), badges: [String:String]) {
         scope = folder; title = folder.flatMap { tree.folders[$0]?.name } ?? ""
-        self.query = query; self.mode = mode; self.alphabet = alphabet; positions = tree.positions ?? [:]
+        self.query = query; self.mode = mode; positions = tree.positions ?? [:]
         let list = mode == .list && query.isEmpty
         var ids = tree.visibleItems(in:folder,hiding:hidden)
         if list {
-            if alphabet {
-                ids = [ShelfLibrary.mostUsedLetterID] + ShelfLibrary.letters.map { "letter:"+$0 }
-            } else {
-                let frequent = mostUsed.isEmpty ? [] : [ShelfLibrary.mostUsedSectionID] + mostUsed.map { ShelfLibrary.mostUsedRowID(for: $0.id) }
-                ids = frequent + sections.flatMap { ["section:"+$0.letter] + $0.apps.map(\.id) }
-            }
+            let frequent = mostUsed.isEmpty ? [] : [ShelfLibrary.mostUsedSectionID] + mostUsed.map { ShelfLibrary.mostUsedRowID(for: $0.id) }
+            ids = frequent + sections.flatMap { ["section:"+$0.letter] + $0.apps.map(\.id) }
         }
         if !query.isEmpty {
             let normalizedQuery = ShelfSearch.normalize(query)
@@ -109,20 +104,17 @@ struct ShelfContentProjection {
                 a.1 == b.1 ? (applications[a.0]?.name ?? a.0).localizedStandardCompare(applications[b.0]?.name ?? b.0) == .orderedAscending : a.1 < b.1
             }.map { $0.0 }
         }
-        self.selection = selection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+        let selectable = list ? ids.filter { !$0.hasPrefix("section:") } : ids
+        self.selection = selection.flatMap { selectable.contains($0) ? $0 : nil } ?? selectable.first
         for id in ids {
-            if list, id == ShelfLibrary.mostUsedLetterID {
-                items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"Jump to Most used",folder:false,
-                                              available:!mostUsed.isEmpty,presentation:.letterChoice))
-                artworkIDs.append([])
-            } else if list, id == ShelfLibrary.mostUsedSectionID {
-                items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"Choose another section",folder:false,
+            if list, id == ShelfLibrary.mostUsedSectionID {
+                items.append(ShelfTileContent(id:id,name:ShelfLibrary.mostUsedHeaderTitle,detail:"",folder:false,
                                               available:true,presentation:.letterHeader))
                 artworkIDs.append([])
-            } else if list, id.hasPrefix("section:") || id.hasPrefix("letter:") {
+            } else if list, id.hasPrefix("section:") {
                 let letter = String(id.split(separator:":").last!)
-                items.append(ShelfTileContent(id:id,name:letter,detail:alphabet ? "Jump to letter" : "Choose another letter",folder:false,
-                                              available:sections.contains(where:{$0.letter == letter}),presentation:alphabet ? .letterChoice : .letterHeader))
+                items.append(ShelfTileContent(id:id,name:letter,detail:"",folder:false,
+                                              available:sections.contains(where:{$0.letter == letter}),presentation:.letterHeader))
                 artworkIDs.append([])
             } else if let folder = tree.folders[id] {
                 let members = tree.visibleItems(in:id,hiding:hidden)

@@ -490,8 +490,9 @@ final class ShelfTile: NSView {
         pageAccessible = visible; refreshAccessibility()
     }
     private func refreshAccessibility() {
+        let interactive = content?.presentation != .letterHeader
         let value = ShelfTileAccessibility.Value(visible:pageAccessible && !dragConcealed,
-            enabled:content.map { $0.available || $0.folder } ?? false,selected:chosen,
+            enabled:interactive && (content.map { $0.available || $0.folder } ?? false),selected:interactive && chosen,
             name:content?.name ?? "",identifier:"shelf-item-"+(content?.id ?? ""),
             help:content?.detail ?? "")
         if semantics.value != value { semantics.value = value }
@@ -508,8 +509,8 @@ final class ShelfTile: NSView {
         canvas?.removeApp?(id)
     }
     func updateRemovalControl() {
-        visual.setEditing(canvas?.editingApps == true && !dragConcealed && content?.presentation != .letterHeader && content?.presentation != .letterChoice)
-        let kind = content.flatMap { $0.folder || $0.presentation == .letterHeader || $0.presentation == .letterChoice ? nil : canvas?.removalKind?($0.id) }
+        visual.setEditing(canvas?.editingApps == true && !dragConcealed && content?.presentation != .letterHeader)
+        let kind = content.flatMap { $0.folder || $0.presentation == .letterHeader ? nil : canvas?.removalKind?($0.id) }
         removeButton.isHidden = canvas?.editingApps != true || kind == nil || kind == .protected
         refreshAccessibility()
         removeButton.renderingMode = canvas?.rendersLiquidGlass == true ? .liquidGlass : .normal
@@ -584,8 +585,7 @@ final class ShelfTile: NSView {
         switch presentation {
         case .grid: return visibleArtworkFrame.contains(point)
         case .list: return listSelectionFrame.contains(point)
-        case .letterChoice: return bounds.insetBy(dx: 8, dy: 8).contains(point)
-        case .letterHeader: return bounds.contains(point)
+        case .letterHeader: return false
         }
     }
     var listSelectionFrame: NSRect {
@@ -665,7 +665,7 @@ final class ShelfTile: NSView {
         canvas?.activate?(id); return true
     }
     func showContextMenu() -> Bool {
-        guard superview === canvas?.content, semantics.value.visible, canvas?.bodyInputBlocked != true, window?.isVisible == true,
+        guard superview === canvas?.content, semantics.value.visible, content?.presentation != .letterHeader, canvas?.bodyInputBlocked != true, window?.isVisible == true,
               !isHiddenOrHasHiddenAncestor, let id = content?.id else { return false }
         // AX must return before native menu tracking begins, allowing the
         // accessibility client to query and choose the newly opened menu.
@@ -688,7 +688,7 @@ final class ShelfTile: NSView {
         origin = event.locationInWindow; dragStarted = false; pressed = true
         canvas?.keyboardFocusVisible = false
         canvas?.arm(id); window?.makeFirstResponder(canvas?.content)
-        guard canvas?.editingApps == false, content?.presentation != .letterHeader, content?.presentation != .letterChoice else { return }
+        guard canvas?.editingApps == false, content?.presentation != .letterHeader else { return }
         let timer = Timer(timeInterval: 0.6,repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.origin != nil, !self.dragStarted, self.window?.isVisible == true,
@@ -796,15 +796,12 @@ final class ShelfTile: NSView {
         updateRootHeaderVisibility()
     }
     private var categorySize: ShelfFolderSize = .nine
-    let letterButton = ShelfHeaderAction(.text("A–Z"),identifier:"shelf-alphabet",label:"Choose letter",help:"Choose letter")
     let letterIndex = ShelfLetterIndex(frame:.zero)
     var browseMode: ShelfBrowseMode = .custom
-    var alphabetPresented = false
     var browseModeChanged: ((ShelfBrowseMode) -> Void)?
     var categorySizeChanged: ((ShelfFolderSize) -> Void)?
-    var showAlphabet: (() -> Void)?
     var verticalScrollChanged: (() -> Void)?
-    var verticalList: Bool { browseMode == .list && !searching && !alphabetPresented }
+    var verticalList: Bool { browseMode == .list && !searching }
     var listScrollY: CGFloat { scroll.contentView.bounds.minY }
     private var indexTargetLetter: String?
     func beginListScrolling() {
@@ -836,11 +833,15 @@ final class ShelfTile: NSView {
         let previous = listScrollY
         let displayed = content.layer?.presentation()?.transform.m42 ?? 0
         indexTargetLetter = items[i].presentation == .letterHeader ? ShelfLibrary.sectionKey(forHeaderID: items[i].id) : nil
-        setListScroll(i == 0 ? 0 : frame.minY)
+        let firstApp = items.firstIndex { $0.presentation != .letterHeader }
+        let firstRowY = firstApp.flatMap { pageLayout.frame(at: $0)?.minY }
+        let atTop = i == 0 || (firstRowY.map { frame.minY <= $0 + 0.5 } ?? false)
+        setListScroll(atTop ? 0 : frame.minY)
         // Materialize the target before playback. A small directional glide is
         // independent of section distance, so fast scrubbing never chases a
         // long scroll animation or snapshots hundreds of intermediate rows.
         content.layoutSubtreeIfNeeded()
+        listSelection.update(animated: false)
         guard animated, !ShelfInteractionMotion.reduced, abs(listScrollY-previous) > 0.5, let layer = content.layer else { return }
         let glide = CABasicAnimation(keyPath:"transform.translation.y")
         glide.fromValue = max(-18,min(18,displayed+(listScrollY > previous ? 14 : -14)))
@@ -865,10 +866,10 @@ final class ShelfTile: NSView {
         }
         verticalScrollChanged?()
     }
-    func configureBrowse(mode:ShelfBrowseMode,size:ShelfFolderSize,alphabet:Bool) {
-        if browseChange != .adopt && (browseMode != mode || alphabetPresented != alphabet) { laidOutSize = .zero; indexTargetLetter = nil }
-        else if browseMode != mode || alphabetPresented != alphabet { indexTargetLetter = nil }
-        browseMode = mode; alphabetPresented = alphabet; modePicker.select(mode,animated:browseChange == .none)
+    func configureBrowse(mode:ShelfBrowseMode,size:ShelfFolderSize) {
+        if browseChange != .adopt && browseMode != mode { laidOutSize = .zero; indexTargetLetter = nil }
+        else if browseMode != mode { indexTargetLetter = nil }
+        browseMode = mode; modePicker.select(mode,animated:browseChange == .none)
         categorySize = size
         updateDensityPickerMenu()
     }
@@ -887,7 +888,6 @@ final class ShelfTile: NSView {
         densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Category layout",menu:menu)
     }
     private func manageCategoryGroups() { manageCategories?() }
-    private func chooseLetter() { showAlphabet?() }
     let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:"Taskbar settings",help:"Taskbar settings")
     let actionCenterButton = ShelfHeaderAction(.symbol("exclamationmark.circle"),identifier:"shelf-action-center",label:"Action Center",help:"Action Center")
     private(set) var alertCount = 0
@@ -1078,7 +1078,7 @@ final class ShelfTile: NSView {
             if verticalList {
                 let rowHeight = tiles.first {
                     !$0.isHidden && $0.alphaValue >= 0.99 && !$0.inFolderFlight &&
-                    $0.content != nil && $0.content?.presentation != .letterHeader && $0.content?.presentation != .letterChoice
+                    $0.content != nil && $0.content?.presentation != .letterHeader
                 }?.frame.height ?? 0
                 edgeRadius = 1.5*rowHeight
             } else {
@@ -1093,7 +1093,7 @@ final class ShelfTile: NSView {
             for tile in tiles {
                 guard !tile.isHidden, tile.alphaValue >= 0.99, !tile.inFolderFlight,
                       let item = tile.content,
-                      item.presentation != .letterHeader, item.presentation != .letterChoice,
+                      item.presentation != .letterHeader,
                       tile.frame.intersects(visibleInContent) else { continue }
                 let localRect: NSRect
                 let localOutline: CGPath
@@ -1407,7 +1407,6 @@ final class ShelfTile: NSView {
         modePicker.changed = { [weak self] in self?.browseModeChanged?($0) }
         updateDensityPickerMenu()
         categoryManagerButton.action = { [weak self] in self?.manageCategoryGroups() }
-        letterButton.action = { [weak self] in self?.chooseLetter() }
         letterIndex.jump = { [weak self] letter in
             guard let self, !self.bodyInputBlocked else { return }
             self.scrollToListItem("section:"+letter,animated:true)
@@ -1423,14 +1422,28 @@ final class ShelfTile: NSView {
         search.moveDown = { [weak self] in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = true; self.window?.makeFirstResponder(self.content)
-            if self.selected == nil {
-                let index = self.pageLayout.geometry.indices(on: self.targetPage).first ?? 0
-                if self.items.indices.contains(index) { self.select(self.items[index].id) }
+            if self.verticalList {
+                let visible = self.scroll.documentVisibleRect
+                let isVisible: (Int) -> Bool = { index in
+                    guard self.items.indices.contains(index),
+                          self.items[index].presentation != .letterHeader,
+                          let frame = self.pageLayout.frame(at: index) else { return false }
+                    return frame.maxY > visible.minY + 1 && frame.minY < visible.maxY - 1
+                }
+                let currentIndex = self.selected.flatMap { id in self.items.firstIndex { $0.id == id } }
+                if currentIndex.map(isVisible) != true {
+                    let index = self.pageLayout.geometry.listIndices(in: visible).first(where: isVisible)
+                        ?? self.items.firstIndex { $0.presentation != .letterHeader }
+                    if let index, self.items.indices.contains(index) { self.select(self.items[index].id) }
+                }
+            } else if self.selected == nil {
+                let index = self.pageLayout.geometry.indices(on: self.targetPage).first
+                if let index, self.items.indices.contains(index) { self.select(self.items[index].id) }
             }
         }
         search.stepPage = { [weak self] step in
             guard let self, !self.folderPresented, !self.heading.editing, !self.keyboardFocusVisible,
-                  !self.composing, !self.alphabetPresented, !self.searching,
+                  !self.composing, !self.searching,
                   self.search.text.isEmpty, self.search.activeEditor?.string.isEmpty != false else { return }
             self.cancelCategoryDensityMotion()
             if self.closingFolder { self.finishFolderTailForInput() }
@@ -1489,7 +1502,7 @@ final class ShelfTile: NSView {
         unanchoredPlate.cornerRadius = ShelfFolderMaterial.expandedRadius
         unanchoredPlate.borderWidth = ShelfFolderPlateStyle.width(at:1)
         folderPlateHost.layer!.addSublayer(unanchoredPlate)
-        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
+        [material,rootBackdrop,folderPlateHost,folderForegroundClip,modePicker,search,settingsButton,actionCenterButton,densityPicker,categoryManagerButton,empty,letterIndex,pageIndicators].forEach { addSubview($0) }
         pageIndicators.state.navigate = { [weak self] page in
             guard let self, !self.bodyInputBlocked else { return }
             self.keyboardFocusVisible = false; self.navigate?(page)
@@ -1520,13 +1533,12 @@ final class ShelfTile: NSView {
     }
     private func updateRootPackingDimensions() {
         let dimensions: (columns:Int,rows:Int)
-        if alphabetPresented && !searching { dimensions = (7,4) }
-        else if browseMode == .categories && !searching { dimensions = categoryGridDimensions }
+        if browseMode == .categories && !searching { dimensions = categoryGridDimensions }
         else { dimensions = (rootGridColumns,rootGridRows) }
         pageLayout.geometry.columns = dimensions.columns; pageLayout.geometry.rows = dimensions.rows
     }
     var folderForegroundViews: [NSView] { [heading,scroll,pageIndicators,empty] }
-    private var rootHeaderViews: [NSView] { [search,settingsButton,actionCenterButton,modePicker,densityPicker,categoryManagerButton,letterButton] }
+    private var rootHeaderViews: [NSView] { [search,settingsButton,actionCenterButton,modePicker,densityPicker,categoryManagerButton] }
     private func updateRootHeaderVisibility(forFolderClose: Bool = false) {
         let hidden = folderPresented && !forFolderClose
         search.isHidden = hidden
@@ -1541,7 +1553,6 @@ final class ShelfTile: NSView {
             (transitionActive && browseTransition.participatesInTransition(letterIndex))
         densityPicker.isHidden = !showDensity || searchTransition || hidden
         categoryManagerButton.isHidden = !showManager || searchTransition || hidden
-        letterButton.isHidden = browseMode != .list || !alphabetPresented || searchTransition || hidden
         letterIndex.isHidden = !showIndex || editingApps || hidden
         if letterIndex.isHidden { letterIndex.endScrubbing(animated:false) }
     }
@@ -1568,12 +1579,9 @@ final class ShelfTile: NSView {
         densityPicker.frame = header.density
         updateDensityPickerMenu()
         categoryManagerButton.frame = header.categories
-        letterButton.frame = header.alphabet
         actionCenterButton.frame = header.actionCenter
         resizeSearchHeader(to:header.search,settingsFrame:header.settings,animated:!folderPresented && !ShelfInteractionMotion.reduced)
         updateRootHeaderVisibility(forFolderClose:closingFolder || openingFolder)
-        let letterLabel = alphabetPresented ? "Back to application list" : "Choose letter"
-        letterButton.configure(.text(alphabetPresented ? "Back" : "A–Z"),label:letterLabel,help:letterLabel)
         let listWidth = ShelfContentLayout.listBodyWidth(bounds.width)
         let listFrame = listContentFrame
         let indexHeight = min(listFrame.height,CGFloat(letterIndex.letters.count)*19)
@@ -1691,7 +1699,7 @@ final class ShelfTile: NSView {
         }
         search.setMotionSuppressed(active)
         modePicker.setMotionSuppressed(active)
-        for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton] {
+        for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton] {
             button.setMotionSuppressed(active)
         }
     }
@@ -1737,7 +1745,7 @@ final class ShelfTile: NSView {
             modePicker.controlStyle = headerStyle
             letterIndex.renderingMode = resolved.renderingMode
             letterIndex.calibratedGlass = calibratedGlassControls
-            for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton,letterButton] {
+            for button in [settingsButton,actionCenterButton,densityPicker,categoryManagerButton] {
                 button.controlStyle = headerStyle
             }
             search.controlStyle = headerStyle
@@ -2253,7 +2261,7 @@ final class ShelfTile: NSView {
         }
         CATransaction.commit()
     }
-    var canAdoptBrowseScene: Bool { scope == nil && retainedRoot == nil && !searching && !alphabetPresented }
+    var canAdoptBrowseScene: Bool { scope == nil && retainedRoot == nil && !searching }
     func adoptBrowseScene(_ scene: ShelfBrowseScene) {
         precondition(scope == nil && retainedRoot == nil)
         let previousPage = targetPage
@@ -2273,7 +2281,7 @@ final class ShelfTile: NSView {
         swap(&items,&scene.items); swap(&rootPositions,&scene.rootPositions)
         swap(&selected,&scene.selected); swap(&categoryAnchorsGrid,&scene.categoryAnchorsGrid)
         swap(&browseMode,&scene.mode); swap(&categorySize,&scene.categorySize)
-        searching = false; alphabetPresented = false
+        searching = false
         let clampedPage = min(max(0,scene.page),max(0,pages-1))
         targetPage = clampedPage
         if browseMode == .list || incomingAligned {
@@ -2310,14 +2318,6 @@ final class ShelfTile: NSView {
         browseTransition.perform(to:mode,targetPages:targetPages,targetPage:targetPage,targetLetters:targetLetters,
                                  retired:retiredScene,reduced:ShelfInteractionMotion.reduced,
                                  finished:finished,commitTakeover:commitTakeover,update:update)
-    }
-    func animateBrowseChange() {
-        guard let layer = scroll.layer else { return }
-        let fade = CABasicAnimation(keyPath:"opacity")
-        fade.fromValue = Float(0.72); fade.toValue = Float(1); fade.duration = 0.16
-        fade.timingFunction = CAMediaTimingFunction(name:.easeOut)
-        ShelfMotionRate.configure(fade)
-        layer.add(fade,forKey:"shelf-browse-fade")
     }
     private var folderMotion: ShelfFolderMotion?
     var contentMotionActive: Bool { folderMotion != nil }
@@ -2704,7 +2704,7 @@ final class ShelfTile: NSView {
     }
     func wheel(_ event:NSEvent) { suspendPointerLight(); if !routeWheel(event), verticalList { scroll.scrollNatively(event) } }
     func emptySearchPageStep(for event: NSEvent) -> Int? {
-        guard !folderPresented, !heading.editing, !keyboardFocusVisible, !composing, !alphabetPresented,
+        guard !folderPresented, !heading.editing, !keyboardFocusVisible, !composing,
               !searching, search.text.isEmpty, search.activeEditor?.string.isEmpty != false else { return nil }
         if let editor = window?.firstResponder as? NSTextView, editor !== search.activeEditor { return nil }
         let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
@@ -2778,9 +2778,26 @@ final class ShelfTile: NSView {
             return false
         }
         keyboardFocusVisible = true
-        let current = items.firstIndex { $0.id == selected } ?? min(items.count-1,(pageLayout.geometry.indices(on: targetPage).first ?? 0))
-        let index = event.keyCode == 115 ? 0 : event.keyCode == 119 ? items.count-1 : verticalList ? max(0,min(items.count-1,current+([124,125].contains(event.keyCode) ? 1 : -1))) : pageLayout.geometry.neighbor(of: current,key: event.keyCode)
-        select(items[index].id); if verticalList { scrollToListItem(items[index].id) } else { navigate?(pageLayout.geometry.page(for: index)) }; return true
+        let fallback = verticalList
+            ? (items.indices.first { items[$0].presentation != .letterHeader } ?? 0)
+            : min(items.count-1,(pageLayout.geometry.indices(on: targetPage).first ?? 0))
+        let current = items.firstIndex { $0.id == selected && (!verticalList || $0.presentation != .letterHeader) } ?? fallback
+        let index: Int
+        if event.keyCode == 115 {
+            index = verticalList ? (items.indices.first { items[$0].presentation != .letterHeader } ?? 0) : 0
+        } else if event.keyCode == 119 {
+            index = verticalList ? (items.indices.last { items[$0].presentation != .letterHeader } ?? items.count-1) : items.count-1
+        } else {
+            index = pageLayout.geometry.neighbor(of: current, key: event.keyCode)
+        }
+        if verticalList {
+            scrollToListItem(items[index].id)
+            select(items[index].id)
+        } else {
+            select(items[index].id)
+            navigate?(pageLayout.geometry.page(for: index))
+        }
+        return true
     }
     private func showSettings() { if editingApps { setEditingApps(false) } else { openSettings?() } }
     func focusSearch(explicit: Bool = true) {

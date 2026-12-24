@@ -75,7 +75,7 @@ final class ShelfBrowseTests: XCTestCase {
             window.isReleasedWhenClosed = false; window.contentView = canvas
             defer { window.contentView = nil; window.close() }
             canvas.style(.init())
-            canvas.configureBrowse(mode:category ? .categories : .custom,size:size == .twentySeven ? .eighteen : size,alphabet:false)
+            canvas.configureBrowse(mode:category ? .categories : .custom,size:size == .twentySeven ? .eighteen : size)
             let folder = ShelfTileContent(id:"folder:test",name:"Tools",detail:"",folder:true,available:true,artwork:[ShelfTileContent.placeholder],size:size,previewIDs:["app:0"],category:category)
             let apps = (0..<20).map { ShelfTileContent(id:"app:\($0)",name:"App \($0)",detail:"",folder:false,available:true) }
             canvas.rootPositions = [folder.id:.init(page:1,column:0,row:0)]
@@ -277,17 +277,22 @@ final class ShelfBrowseTests: XCTestCase {
         }
         XCTAssertNil(portal.intent.folder); XCTAssertTrue(canvas.verticalList)
         XCTAssertEqual(canvas.items.filter { $0.presentation == .list }.count,32)
+        let settleDeadline = CACurrentMediaTime() + 1.5
+        while canvas.browseTransition.active && CACurrentMediaTime() < settleDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(canvas.browseTransition.active)
         canvas.scrollToListItem("section:Z")
         let savedY = canvas.listScrollY; XCTAssertGreaterThan(savedY,0)
-        portal.toggleAlphabet()
-        XCTAssertTrue(portal.alphabetPresented); XCTAssertEqual(canvas.items.count,28)
-        XCTAssertEqual(canvas.items.first?.id,ShelfLibrary.mostUsedLetterID)
-        XCTAssertEqual(canvas.items.first?.available,false)
         XCTAssertFalse(canvas.letterIndex.available.contains(ShelfLibrary.mostUsedSectionKey))
-        canvas.activate?(ShelfLibrary.mostUsedLetterID); XCTAssertTrue(portal.alphabetPresented)
-        XCTAssertFalse(canvas.items.first(where:{$0.id == "letter:B"})!.available)
-        canvas.activate?("letter:B"); XCTAssertTrue(portal.alphabetPresented)
-        canvas.activate?("letter:A"); XCTAssertFalse(portal.alphabetPresented); XCTAssertEqual(canvas.listScrollY,0,accuracy:1)
+        XCTAssertFalse(canvas.letterIndex.available.contains("B"))
+        XCTAssertTrue(canvas.letterIndex.available.contains("A"))
+        // Section headers are static and non-interactive.
+        canvas.activate?("section:A")
+        XCTAssertTrue(canvas.verticalList)
+        XCTAssertEqual(canvas.listScrollY,savedY,accuracy:1)
+        canvas.letterIndex.jump?("A")
+        XCTAssertEqual(canvas.listScrollY,0,accuracy:1)
         canvas.scrollToListItem("section:Z")
         canvas.search.text = "Alpha"; canvas.queryChanged?("Alpha")
         try await Task.sleep(nanoseconds:100_000_000)
@@ -536,7 +541,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(folderLabelHit?.registeredDraggedTypes.contains(ShelfCanvas.dragType) == true)
 
         let listApp = ShelfTileContent(id:"app:0",name:"Calculator",detail:"Application",folder:false,available:true,presentation:.list)
-        canvas.configureBrowse(mode:.list,size:.nine,alphabet:false)
+        canvas.configureBrowse(mode:.list,size:.nine)
         canvas.project([listApp],scope:nil,title:"",searching:false,selection:nil)
         let listTile = try XCTUnwrap(canvas.content.tile(at:0))
         let listHitPoint = NSPoint(x:listTile.listSelectionFrame.midX,y:listTile.listSelectionFrame.midY)
@@ -583,7 +588,7 @@ final class ShelfBrowseTests: XCTestCase {
                                       previewIDs: ["app:0"], category: true, notificationBadge: "3")
         let apps = [ShelfTileContent(id: "app:0", name: "Messages", detail: "", folder: false,
                                      available: true, artwork: [icon], notificationBadge: "3")]
-        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .nine)
         canvas.project([folder], scope: nil, title: "", searching: false, selection: nil)
         _ = try XCTUnwrap(canvas.folderAnchor(folder.id))
         canvas.project(apps, scope: folder.id, title: folder.name, searching: false, selection: nil)
@@ -711,12 +716,12 @@ final class ShelfBrowseTests: XCTestCase {
         let nineCards = [makeCategory("category:Six", count: 6, size: .nine),
                          makeCategory("category:Twelve", count: 12, size: .nine, badge: "9")]
 
-        canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .four)
         canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil)
         window.layoutIfNeeded()
         canvas.displayIfNeeded()
 
-        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .nine)
         canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
 
         let morph = try XCTUnwrap(canvas.categoryDensityMorph)
@@ -740,7 +745,7 @@ final class ShelfBrowseTests: XCTestCase {
 
         // Interrupt mid-flight back to 4-grid.
         try await Task.sleep(for: .milliseconds(80))
-        canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .four)
         canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         let reversedMorph = try XCTUnwrap(canvas.categoryDensityMorph)
         XCTAssertTrue(reversedMorph.isPreviewMorph)
@@ -761,12 +766,12 @@ final class ShelfBrowseTests: XCTestCase {
 
         if #available(macOS 26.0, *) {
             canvas.style(.init(renderingMode: .liquidGlass))
-            canvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+            canvas.configureBrowse(mode: .categories, size: .four)
             canvas.project(fourCards, scope: nil, title: "", searching: false, selection: nil)
             window.layoutIfNeeded()
             canvas.displayIfNeeded()
 
-            canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+            canvas.configureBrowse(mode: .categories, size: .nine)
             canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
             let plateLayer = tile0.visual.state.folderPlate(liquidGlass: true).layer
             let slotLayers = try XCTUnwrap(plateLayer.superlayer?.sublayers)
@@ -795,7 +800,7 @@ final class ShelfBrowseTests: XCTestCase {
         // Editing mode keeps moving plates and skips the static icon overlay.
         canvas.setEditingApps(true)
         XCTAssertNil(canvas.captureCategoryPreviewDensitySnapshot())
-        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .nine)
         canvas.project(nineCards, scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         XCTAssertNil(canvas.categoryDensityMorph)
         canvas.setEditingApps(false)
@@ -851,7 +856,7 @@ final class ShelfBrowseTests: XCTestCase {
         // Tiny display footprint guard must pack an oversized wide folder without crashing across projection and scene builders.
         let tiny = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 320, height: 310))
         let wide = ShelfTileContent(id: "category:Wide", name: "Wide", detail: "", folder: true, available: true, size: .eighteen, category: true)
-        tiny.configureBrowse(mode: .categories, size: .eighteen, alphabet: false)
+        tiny.configureBrowse(mode: .categories, size: .eighteen)
         tiny.project([wide], scope: nil, title: "", searching: false, selection: nil)
         tiny.layoutSubtreeIfNeeded()
         XCTAssertEqual(tiny.pageLayout.geometry.grid.placements.count, 1)
@@ -1036,6 +1041,85 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertFalse(canvas.modePicker.isHidden)
 
         try await portal.stop()
+    }
+
+    @MainActor func testListKeyboardNavigationPreservesTopHeaderVisibleSelectionAndColumns() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+        let canvas = ShelfCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 480))
+        var style = TaskbarStyle()
+        style.renderingMode = .liquidGlass
+        canvas.style(style, appearance: .dark)
+        window.contentView = canvas
+        canvas.configureBrowse(mode: .list, size: .nine)
+        var items: [ShelfTileContent] = [
+            ShelfTileContent(id: "section:A", name: "A", detail: "", folder: false, available: true, presentation: .letterHeader)
+        ]
+        for i in 0..<24 {
+            items.append(ShelfTileContent(id: "app:a\(i)", name: String(format: "Alpha %02d", i), detail: "Application", folder: false, available: true, presentation: .list))
+        }
+        items.append(ShelfTileContent(id: "section:Z", name: "Z", detail: "", folder: false, available: true, presentation: .letterHeader))
+        for i in 0..<24 {
+            items.append(ShelfTileContent(id: "app:z\(i)", name: String(format: "Zeta %02d", i), detail: "Application", folder: false, available: true, presentation: .list))
+        }
+        canvas.project(items, scope: nil, title: "", searching: false, selection: "app:a0")
+        canvas.layoutSubtreeIfNeeded()
+        canvas.content.prepare()
+        canvas.content.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(canvas.pageLayout.geometry.listColumns, 2)
+        XCTAssertEqual(canvas.selected, "app:a0")
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+
+        func keyEvent(_ code: UInt16, _ text: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+
+        // PageDown while empty search is focused scrolls List, then moveDown selects a visible app (not offscreen app:a0).
+        XCTAssertTrue(canvas.handleEmptySearchPageKey(try keyEvent(121, "\u{f72d}")))
+        XCTAssertGreaterThan(canvas.listScrollY, 100)
+        canvas.search.moveDown?()
+        let visibleSelected = try XCTUnwrap(canvas.selected)
+        XCTAssertNotEqual(visibleSelected, "app:a0")
+        let visibleIndex = try XCTUnwrap(canvas.items.firstIndex { $0.id == visibleSelected })
+        XCTAssertNotEqual(canvas.items[visibleIndex].presentation, .letterHeader)
+        let visibleFrame = try XCTUnwrap(canvas.pageLayout.frame(at: visibleIndex))
+        XCTAssertTrue(visibleFrame.intersects(canvas.scroll.documentVisibleRect))
+
+        // Home and Up on the first row keep listScrollY at 0 so the leading section header stays visible.
+        XCTAssertTrue(canvas.key(try keyEvent(115, "\u{f729}")))
+        XCTAssertEqual(canvas.selected, "app:a0")
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+        XCTAssertTrue(canvas.key(try keyEvent(126, "\u{f700}")))
+        XCTAssertEqual(canvas.selected, "app:a0")
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+
+        // Right moves to col 1 of row 0; Up there also keeps listScrollY at 0.
+        XCTAssertTrue(canvas.key(try keyEvent(124, "\u{f703}")))
+        XCTAssertEqual(canvas.selected, "app:a1")
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+        XCTAssertTrue(canvas.key(try keyEvent(126, "\u{f700}")))
+        XCTAssertEqual(canvas.selected, "app:a1")
+        XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
+
+        // In 2-column List mode, Down arrow moves to the next row in the same column instead of jumping sideways.
+        let col1Row0 = try XCTUnwrap(canvas.pageLayout.frame(at: try XCTUnwrap(canvas.items.firstIndex { $0.id == "app:a1" })))
+        XCTAssertTrue(canvas.key(try keyEvent(125, "\u{f701}")))
+        XCTAssertEqual(canvas.selected, "app:a3")
+        let col1Row1 = try XCTUnwrap(canvas.pageLayout.frame(at: try XCTUnwrap(canvas.items.firstIndex { $0.id == "app:a3" })))
+        XCTAssertEqual(col1Row1.midX, col1Row0.midX, accuracy: 1)
+        XCTAssertGreaterThan(col1Row1.midY, col1Row0.midY)
+
+        // End jumps outside the prepared band and materializes the Liquid Glass selection plate at the last app.
+        XCTAssertTrue(canvas.key(try keyEvent(119, "\u{f72b}")))
+        XCTAssertEqual(canvas.selected, "app:z23")
+        XCTAssertGreaterThan(canvas.listScrollY, 500)
+        if canvas.rendersLiquidGlass {
+            XCTAssertTrue(canvas.listSelection.surface.superview === canvas.content)
+            XCTAssertEqual(canvas.listSelection.surface.layer?.opacity ?? 0, 1, accuracy: 0.01)
+        }
     }
 
     @MainActor func testReopenAlwaysLandsOnHomePageZeroAndSelectsVisualFirstItem() async throws {
@@ -1240,18 +1324,20 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(canvas.letterIndex.available.contains(ShelfLibrary.mostUsedSectionKey))
         XCTAssertEqual(canvas.letterIndex.currentLetter, ShelfLibrary.mostUsedSectionKey)
 
-        // Clicking section:most-used opens the 28-item 7x4 jump grid with letter:most-used at slot 0.
+        // Section headers are pure static headers; activating them is a no-op and the index rail jumps to Most used.
         canvas.scrollToListItem("section:Z")
-        XCTAssertGreaterThan(canvas.listScrollY, 0)
+        let scrolledY = canvas.listScrollY
+        XCTAssertGreaterThan(scrolledY, 0)
         canvas.activate?(ShelfLibrary.mostUsedSectionID)
-        XCTAssertTrue(portal.alphabetPresented)
-        XCTAssertEqual(canvas.items.count, 28)
-        XCTAssertEqual(canvas.pageLayout.geometry.columns, 7)
-        XCTAssertEqual(canvas.pageLayout.geometry.rows, 4)
-        XCTAssertEqual(canvas.items.first?.id, ShelfLibrary.mostUsedLetterID)
-        XCTAssertEqual(canvas.items.first?.available, true)
-        canvas.activate?(ShelfLibrary.mostUsedLetterID)
-        XCTAssertFalse(portal.alphabetPresented)
+        XCTAssertTrue(canvas.verticalList)
+        XCTAssertEqual(canvas.listScrollY, scrolledY, accuracy: 1)
+        canvas.activate?("section:A")
+        XCTAssertTrue(canvas.verticalList)
+        XCTAssertEqual(canvas.listScrollY, scrolledY, accuracy: 1)
+        let headerTile = try XCTUnwrap(canvas.content.preparedTiles.first { $0.content?.id == "section:Z" })
+        XCTAssertFalse(headerTile.containsPointerTarget(NSPoint(x: headerTile.bounds.midX, y: headerTile.bounds.midY)))
+        XCTAssertFalse(headerTile.activateItem())
+        canvas.letterIndex.jump?(ShelfLibrary.mostUsedSectionKey)
         XCTAssertEqual(canvas.listScrollY, 0, accuracy: 1)
         XCTAssertEqual(canvas.letterIndex.currentLetter, ShelfLibrary.mostUsedSectionKey)
 
@@ -1278,9 +1364,6 @@ final class ShelfBrowseTests: XCTestCase {
         let persistedAfterLive = try XCTUnwrap(try ShelfUsageHistory.load(from: usageURL))
         XCTAssertNotNil(persistedAfterLive.entries[liveBundleID])
         XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Most used stays frozen while open")
-        portal.toggleAlphabet()
-        portal.toggleAlphabet()
-        XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Reprojection while open stays frozen")
         // Dock badge updates while open must refresh badges without unfreezing Most used order.
         portal.updateNotificationBadges(["test.most.1": "3"])
         XCTAssertEqual(Array(canvas.items.dropFirst().prefix(6).map(\.id)), expectedAfterRemove, "Badge update while open must keep Most used frozen")

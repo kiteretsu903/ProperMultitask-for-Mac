@@ -76,7 +76,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private var browseBookmarks: [ShelfBrowseMode:(page:Int,focus:String?)] = [:]
     private var listScroll: CGFloat = 0
-    private(set) var alphabetPresented = false
     private var projectingView = false
     private var artworkDeliveryActive = false
     private var browseSave: Task<Void,Never>?
@@ -312,7 +311,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let geometry: ShelfContentLayout
         if let canvas, !contentProjection.artworkIDs.isEmpty,
            contentProjection.mode == mode, contentProjection.scope == nil,
-           contentProjection.query.isEmpty, !contentProjection.alphabet {
+           contentProjection.query.isEmpty {
             projection = contentProjection
             geometry = canvas.pageLayout.geometry
         } else {
@@ -331,7 +330,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 parents: browsingSnapshot?.index.parents ?? [:],mode: mode,folder: nil,query: "",
                 selection: nil,hidden: hiddenApplications,sections: mode == .list ? alphabetSections : [],
                 mostUsed: mode == .list ? resolvedMostUsedApps() : [],
-                alphabet: false,folderLimits: limits,badges: [:]
+                folderLimits: limits,badges: [:]
             )
             geometry = ShelfCanvas.makeContentGeometry(for: size,mode: mode,gridDimensions: grid,projection: projection)
         }
@@ -1081,7 +1080,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if intent.folder != nil { intent.back() }
         // During a settle, focus already belongs to the destination page.
         browseBookmarks[browsePreferences.mode] = (intent.target,intent.page == intent.target ? intent.focus : nil)
-        browsePreferences.mode = mode; alphabetPresented = false
+        browsePreferences.mode = mode
         canvas?.search.text = ""
         let bookmark = browseBookmarks[mode]
         let requestedPage = max(0,entryPage ?? bookmark?.page ?? 0)
@@ -1090,9 +1089,10 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         intent.cancelPointer(); intent.folder = nil; intent.page = targetPage; intent.target = targetPage
         intent.rootPage = targetPage; intent.focus = targetFocus; intent.offset = Double(targetPage)
         if let prepared {
-            let resolvedFocus = targetFocus.flatMap { id in prepared.items.contains { $0.id == id } ? id : nil }
-                ?? prepared.pageLayout.geometry.indices(on:targetPage).first.flatMap { prepared.items.indices.contains($0) ? prepared.items[$0].id : nil }
-                ?? prepared.items.first?.id
+            let selectable: (ShelfTileContent) -> Bool = { $0.presentation != .letterHeader }
+            let resolvedFocus = targetFocus.flatMap { id in prepared.items.contains { $0.id == id && selectable($0) } ? id : nil }
+                ?? prepared.pageLayout.geometry.indices(on:targetPage).first(where: { prepared.items.indices.contains($0) && selectable(prepared.items[$0]) }).map { prepared.items[$0].id }
+                ?? prepared.items.first(where: selectable)?.id
             prepared.selected = resolvedFocus
             prepared.projection.selection = resolvedFocus
             let incomingProjection = prepared.projection
@@ -1157,12 +1157,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if !usePerIconMorph, let beforeSnapshot, occupied {
             canvas?.animateCategoryDensityTransition(from:beforeSnapshot)
         }
-    }
-    func toggleAlphabet() {
-        guard browsePreferences.mode == .list, intent.query.isEmpty, canvas?.composing != true else { return }
-        canvas?.setEditingApps(false); intent.cancelPointer()
-        alphabetPresented.toggle(); project(); canvas?.animateBrowseChange()
-        canvas?.window?.makeFirstResponder(canvas?.content)
     }
     @discardableResult func trackGesture(_ sample: ShelfPinchSnapshot, at anchor: NSRect, on screen: NSScreen, style: TaskbarStyle,
                                         latestSample: (() -> ShelfPinchSnapshot?)? = nil,
@@ -1567,7 +1561,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if animation.usesGenie { invalidateBrowseSceneCache() }
             canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
         }
-        if intent.wantsVisible { alphabetPresented = false }
         if intent.wantsVisible {
             idleReclaimWork?.cancel()
             idleReclaimWork = nil
@@ -1780,7 +1773,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         c.categorySizeChanged = { [weak self] in self?.setCategorySize($0) }
         c.categoryDensityMotionEnded = { [weak self] in self?.flushDeferredPresentation() }
         c.manageCategories = { [weak self] in self?.onManageCategories?(nil) }
-        c.showAlphabet = { [weak self] in self?.toggleAlphabet() }
         c.verticalScrollChanged = { [weak self] in
             guard let self, self.occupied, !self.preparingHiddenContent, !self.projectingView,
                   self.canvas?.verticalList == true else { return }
@@ -2455,7 +2447,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         projectingView = true
         let restoreY = listScroll
         defer { projectingView = false }
-        canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize,alphabet:alphabetPresented)
+        canvas.configureBrowse(mode:browsePreferences.mode,size:browsePreferences.categorySize)
         canvas.configureCategoryEditing(available:categoryControlsReady)
         let tree = browsing(mode:browsePreferences.mode)
         if let folder = intent.folder, tree.folders[folder] == nil ||
@@ -2468,7 +2460,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                                                    folder:intent.folder,query:intent.query,selection:intent.focus,hidden:hiddenApplications,
                                                    sections:browsePreferences.mode == .list ? alphabetSections : [],
                                                    mostUsed:browsePreferences.mode == .list ? resolvedMostUsedApps() : [],
-                                                   alphabet:alphabetPresented,
                                                    folderLimits:canvas.folderLimits,badges:activeBadges)
         intent.focus = contentProjection.selection
         canvas.rootPositions = contentProjection.positions
@@ -2631,7 +2622,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func query(_ text: String) {
         if !text.isEmpty || canvas?.search.text.isEmpty == false { alertPopover.dismiss(animated: true) }
         if canvas?.verticalList == true, intent.query.isEmpty { listScroll = canvas?.listScrollY ?? 0 }
-        alphabetPresented = false
         queryWork?.cancel()
         cancelDrag(restore: true); cancelNavigation(); canvas?.cancelContentMotion()
         let generation = intent.generation
@@ -2672,7 +2662,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func isRootBrowseEdgeEligible(_ canvas: ShelfCanvas) -> Bool {
         intent.folder == nil && canvas.canAdoptBrowseScene && intent.query.isEmpty && !canvas.searching && canvas.search.text.isEmpty &&
-        !alphabetPresented && !canvas.editingApps && !canvas.letterIndex.scrubbing &&
+        !canvas.editingApps && !canvas.letterIndex.scrubbing &&
         activeDialog == nil && !removingApp && !canvas.contentMotionActive && !presentationAnimating
     }
     private func requestBrowseSceneArtwork(_ scene: ShelfBrowseScene) {
@@ -2724,7 +2714,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             parents:ShelfArrangementIndex(tree).parents,mode:mode,folder:nil,query:"",selection:bookmark?.focus,
             hidden:hiddenApplications,sections:mode == .list ? alphabetSections : [],
             mostUsed:mode == .list ? resolvedMostUsedApps() : [],
-            alphabet:false,folderLimits:canvas.folderLimits,badges:activeBadges)
+            folderLimits:canvas.folderLimits,badges:activeBadges)
         populateArtwork(&projection)
         let requestedPage = entryFrom.map { ShelfBrowseMode.edgeEntryPage(entering:mode,from:$0,pages:Int.max) } ?? (bookmark?.page ?? 0)
         let scene = canvas.makeBrowseScene(mode:mode,page:requestedPage,listScrollY:listY,
@@ -3225,20 +3215,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard activeDialog == nil else { return }
         guard intent.wantsVisible, canvas?.bodyInputBlocked != true, canvas?.search.text == intent.query else { return }
         canvas?.cancelCategoryDensityMotion()
-        if browsePreferences.mode == .list, intent.query.isEmpty {
-            if id.hasPrefix("section:") { toggleAlphabet(); return }
-            if id.hasPrefix("letter:") {
-                if id == ShelfLibrary.mostUsedLetterID {
-                    guard !resolvedMostUsedApps().isEmpty else { return }
-                    alphabetPresented = false; project(); canvas?.scrollToListItem(ShelfLibrary.mostUsedSectionID)
-                    canvas?.animateBrowseChange(); return
-                }
-                let letter = String(id.dropFirst(7))
-                guard alphabetSections.contains(where:{$0.letter == letter}) else { return }
-                alphabetPresented = false; project(); canvas?.scrollToListItem("section:"+letter)
-                canvas?.animateBrowseChange(); return
-            }
-        }
+        if id.hasPrefix("section:") { return }
         let isMostUsedRow = ShelfLibrary.isMostUsedRow(id)
         let appID = ShelfLibrary.appID(forRowID: id)
         let tree = browsing(mode:browsePreferences.mode)
@@ -3291,7 +3268,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             queryWork?.cancel(); cancelNavigation(); canvas?.cancelContentMotion()
             canvas?.search.text = ""; intent.search(""); project(); return
         }
-        if alphabetPresented { toggleAlphabet(); return }
         if intent.folder != nil { back(); return }; dismiss(.escape)
     }
     private func back() {
@@ -3677,7 +3653,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func contextMenu(_ id: String) -> AppMenu {
         var menu = AppMenu()
         let tree = browsing(mode:browsePreferences.mode)
-        if id.hasPrefix("section:") || id.hasPrefix("letter:") { return menu }
+        if id.hasPrefix("section:") { return menu }
         let isMostUsedRow = ShelfLibrary.isMostUsedRow(id)
         let appID = ShelfLibrary.appID(forRowID: id)
         if !isMostUsedRow, let folder = tree.folders[appID] {

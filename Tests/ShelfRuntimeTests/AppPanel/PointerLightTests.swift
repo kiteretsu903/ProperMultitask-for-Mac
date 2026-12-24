@@ -148,7 +148,7 @@ import TaskbarCore
 
         let apps = (0..<40).map { ShelfTileContent(id: "app:\($0)", name: "App \($0)", detail: "", folder: false, available: true, presentation: .list) }
         canvas.style(.init())
-        canvas.configureBrowse(mode: .list, size: .nine, alphabet: false)
+        canvas.configureBrowse(mode: .list, size: .nine)
         canvas.project(apps, scope: nil, title: "", searching: false, selection: nil)
         canvas.layoutSubtreeIfNeeded()
 
@@ -445,7 +445,7 @@ import TaskbarCore
             size: .nine, previewIDs: tenIds, miniatureCount: 2, category: true
         )
         growthCanvas.style(.init(), appearance: .dark)
-        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.configureBrowse(mode: .categories, size: .nine)
         growthCanvas.project([growableBefore], scope: nil, title: "", searching: false, selection: nil)
         growthCanvas.layoutSubtreeIfNeeded()
         let tileGrow = try XCTUnwrap(growthCanvas.content.tile(at: 0))
@@ -487,7 +487,7 @@ import TaskbarCore
             artwork: Array(repeating: ShelfTileContent.placeholder, count: 4),
             size: .nine, previewIDs: fourIds, category: true
         )
-        growthCanvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        growthCanvas.configureBrowse(mode: .categories, size: .four)
         growthCanvas.project([densityFour], scope: nil, title: "", searching: false, selection: nil)
         growthCanvas.layoutSubtreeIfNeeded()
         let denseTile = try XCTUnwrap(growthCanvas.content.tile(at: 0))
@@ -499,7 +499,7 @@ import TaskbarCore
         let fourActive = try activeGrowthSlot(foreground: true)
         let fourGlowWidth = slotGlowWidth(fourActive)
 
-        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.configureBrowse(mode: .categories, size: .nine)
         growthCanvas.project([densityNine], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         growthCanvas.layoutSubtreeIfNeeded()
         XCTAssertNil(growthCanvas.pointerLight.target)
@@ -518,7 +518,7 @@ import TaskbarCore
         // mid-animation keeps lighting suspended until settlement, then lights the entered preview.
         growthCanvas.suspendPointerLight()
         growthPanel.mockedMouse = .zero
-        growthCanvas.configureBrowse(mode: .categories, size: .four, alphabet: false)
+        growthCanvas.configureBrowse(mode: .categories, size: .four)
         growthCanvas.project([densityFour], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         growthCanvas.layoutSubtreeIfNeeded()
         growthPanel.mockedMouse = sharedPreviewPoint
@@ -538,7 +538,7 @@ import TaskbarCore
         XCTAssertEqual(growthCanvas.pointerLight.target, "folder:dense:preview:0")
 
         // Opening a context menu mid-density animation keeps lighting suppressed even after settlement.
-        growthCanvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        growthCanvas.configureBrowse(mode: .categories, size: .nine)
         growthCanvas.project([densityNine, extraCategory], scope: nil, title: "", searching: false, selection: nil, animateCategoryDensity: true)
         NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
         RunLoop.main.run(until: Date().addingTimeInterval(settleWait))
@@ -606,7 +606,7 @@ import TaskbarCore
             category: true,
             notificationBadge: "99+"
         )
-        canvas.configureBrowse(mode: .categories, size: .nine, alphabet: false)
+        canvas.configureBrowse(mode: .categories, size: .nine)
         canvas.project([badgedFolder], scope: nil, title: "", searching: false, selection: nil)
         canvas.layoutSubtreeIfNeeded()
         let folderTile = try XCTUnwrap(canvas.content.tile(at: 0))

@@ -184,29 +184,19 @@ struct ShelfTileOutline: Shape {
                 ShelfTileCaption(item:item,size:face.captionFrame.size)
                     .position(x:face.captionFrame.midX,y:face.captionFrame.midY)
             } else {
-                let letter = item.presentation == .letterHeader || item.presentation == .letterChoice
-                let choice = item.presentation == .letterChoice
-                let rect = choice ? CGRect(x:8,y:(size.height-36)/2,width:size.width-16,height:36)
-                    : CGRect(x:letter ? 8 : 62,y:(size.height-20)/2,width:size.width-(letter ? 16 : 100),height:20)
-                if (choice || face.focus || face.pressed) && !(item.presentation == .list && face.glass) {
-                    let selection = item.presentation == .list ? face.listSelectionFrame : CGRect(origin:.zero,size:size).insetBy(dx:choice ? 8 : 2,dy:choice ? 8 : 3)
+                let header = item.presentation == .letterHeader
+                let rect = CGRect(x:header ? 8 : 62,y:(size.height-20)/2,width:size.width-(header ? 16 : 100),height:20)
+                if !header && (face.focus || face.pressed) && !face.glass {
+                    let selection = face.listSelectionFrame
                     RoundedRectangle(cornerRadius:14).fill(Color.primary.opacity(face.pressed ? 0.13 : 0.055))
                         .frame(width:selection.width,height:selection.height).position(x:selection.midX,y:selection.midY)
                 }
-                let foreground = item.available ? (letter && !choice ? Color.secondary : Color.primary) : Color(nsColor:.tertiaryLabelColor)
-                if choice && item.id == ShelfLibrary.mostUsedLetterID {
-                    Image(systemName:"star.fill")
-                        .font(.system(size:17,weight:.medium))
-                        .foregroundStyle(foreground)
-                        .frame(width:max(0,rect.width),height:rect.height,alignment:.center)
-                        .position(x:rect.midX,y:rect.midY)
-                } else {
-                    Text(item.name).font(.system(size:choice ? 19 : 15,weight:letter ? .medium : .regular))
-                        .foregroundStyle(foreground)
-                        .lineLimit(1).truncationMode(.tail)
-                        .frame(width:max(0,rect.width),height:rect.height,alignment:choice ? .center : .leading)
-                        .position(x:rect.midX,y:rect.midY)
-                }
+                let foreground = item.available ? (header ? Color.secondary : Color.primary) : Color(nsColor:.tertiaryLabelColor)
+                Text(item.name).font(.system(size:15,weight:header ? .medium : .regular))
+                    .foregroundStyle(foreground)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(width:max(0,rect.width),height:rect.height,alignment:.leading)
+                    .position(x:rect.midX,y:rect.midY)
             }
         }.frame(width:size.width,height:size.height,alignment:.topLeading).accessibilityHidden(true)
     }

@@ -302,7 +302,7 @@ enum ShelfReveal {
     override var isFlipped: Bool { true }
     override func resizeSubviews(withOldSize oldSize: NSSize) {}
     static let headerAnimationKey = "shelf-header-opacity"
-    private var headerViews: [NSView] { [canvas.modePicker,canvas.search,canvas.settingsButton,canvas.actionCenterButton,canvas.densityPicker,canvas.categoryManagerButton,canvas.letterButton] }
+    private var headerViews: [NSView] { [canvas.modePicker,canvas.search,canvas.settingsButton,canvas.actionCenterButton,canvas.densityPicker,canvas.categoryManagerButton] }
     var headerOpacity: Float {
         headerViews.map { $0.layer?.presentation()?.opacity ?? Float($0.alphaValue) }.max() ?? 0
     }
