@@ -28,6 +28,76 @@ final class ShelfServiceTests: XCTestCase {
         let restored = await writer.load(); XCTAssertEqual(restored.layout.root,["b","a"])
         try await portal.stop()
     }
+
+    @MainActor func testAllowTaskbarPinningControlsAppContextMenuItems() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: []))
+        portal.configure(.init(), alignment: .center, animation: .scale, centeredPresentation: true, allowTaskbarPinning: true)
+        portal.start()
+        for _ in 0..<200 where !portal.persistenceState.loaded { try await Task.sleep(nanoseconds: 1_000_000) }
+        portal.applyCatalogue([
+            ShelfApplication(id: "com.example.demo", name: "Demo", url: URL(fileURLWithPath: "/Applications/Demo.app"), alternatives: [], revision: "1", keys: [])
+        ], confirmed: true)
+        portal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+        let canvas = try XCTUnwrap(portal.canvas)
+
+        portal.isPinnedToTaskbar = { _ in false }
+        let unpinnedItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
+        XCTAssertTrue(unpinnedItems.contains { $0.title == "Pin to Taskbar" })
+
+        portal.isPinnedToTaskbar = { _ in true }
+        let pinnedItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
+        XCTAssertTrue(pinnedItems.contains { $0.title == "Unpin from Taskbar" })
+
+        portal.configure(.init(), alignment: .center, animation: .scale, centeredPresentation: true, allowTaskbarPinning: false)
+        let hiddenPinItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
+        XCTAssertFalse(hiddenPinItems.contains { $0.title == "Pin to Taskbar" || $0.title == "Unpin from Taskbar" })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Open" })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Show in Finder" })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Edit Apps…" })
+
+        try await portal.stop()
+    }
+
+    @MainActor func testOutsideDismissRecordsDebounceUptimeOnlyWhenDismissingPresentedShelf() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let portal = ShelfPortal(directory: directory, catalogueProvider: ApplicationIndex(directory: directory, roots: []), gestureReduceMotion: { true })
+        portal.configure(.init(), alignment: .center, animation: .scale, centeredPresentation: true)
+        portal.start()
+
+        XCTAssertNil(portal.lastOutsideDismissUptime)
+        portal.dismiss(.outsideInteraction)
+        XCTAssertNil(portal.lastOutsideDismissUptime, "Dismissing an already-closed shelf must not record an outside-dismiss timestamp")
+
+        portal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+        portal.dismiss(.escape)
+        XCTAssertNil(portal.lastOutsideDismissUptime, "Escape dismissal must not record an outside-dismiss timestamp")
+        for _ in 0..<200 where portal.occupied { try await Task.sleep(nanoseconds: 5_000_000) }
+
+        portal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+        let before = ProcessInfo.processInfo.systemUptime
+        portal.dismiss(.outsideInteraction)
+        let after = ProcessInfo.processInfo.systemUptime
+        let recorded = try XCTUnwrap(portal.lastOutsideDismissUptime)
+        XCTAssertGreaterThanOrEqual(recorded, before)
+        XCTAssertLessThanOrEqual(recorded, after)
+
+        try await portal.stop()
+    }
+
+    func testSetupAlertItemBuildUsesAppPanelOnlyAccessibilitySummary() {
+        let standard = SetupAlertItem.build(from: [.accessibility])
+        XCTAssertEqual(standard.first?.summary, "Required for windows, shortcuts, and gestures.")
+
+        let appPanelOnly = SetupAlertItem.build(from: [.accessibility], appPanelOnly: true)
+        XCTAssertEqual(appPanelOnly.first?.summary, "Required for shortcuts, gestures, and badges.")
+    }
 }
 private final class RuntimeSaveFault: @unchecked Sendable {
     private let lock = NSLock(); private var enabled = true

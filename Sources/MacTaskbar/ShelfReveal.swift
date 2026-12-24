@@ -34,6 +34,54 @@ enum ShelfReveal {
 
 }
 
+/// Centered scale + opacity response for App Panel Only Mode.
+/// Uses the same centered geometry space as ShelfGestureOverpull without Genie,
+/// taskbar-anchored Scale, or Soft Focus blur.
+final class ShelfCenteredRevealMotion {
+    static let openDuration: TimeInterval = 0.20
+    static let closeDuration: TimeInterval = 0.16
+    static let reducedDuration: TimeInterval = 0.10
+
+    var start: CFTimeInterval
+    let duration: TimeInterval
+    let reduced: Bool
+    let closing: Bool
+    let poses: [Double]
+
+    init(closing: Bool, reduced: Bool, from: Double) {
+        start = CACurrentMediaTime()
+        self.closing = closing
+        self.reduced = reduced
+        let origin = min(1, max(0, from))
+        let target = closing ? 0.0 : 1.0
+        let distance = abs(target - origin)
+        let base = reduced ? Self.reducedDuration : (closing ? Self.closeDuration : Self.openDuration)
+        duration = distance > 0 ? max(reduced ? 0.04 : 0.06, base * distance) : 0
+        let steps = max(2, Int(ceil(max(duration, 0.04) * 120)))
+        poses = (0...steps).map { i in
+            let t = Double(i) / Double(steps)
+            let eased: Double
+            if reduced {
+                eased = ShelfReveal.ease(t)
+            } else if closing {
+                eased = t * t * (3 - 2 * t)
+            } else {
+                let u = 1 - t
+                eased = 1 - u * u * u
+            }
+            return origin + (target - origin) * eased
+        }
+    }
+
+    func sample(at time: CFTimeInterval) -> Double {
+        guard duration > 0 else { return poses.last ?? (closing ? 0 : 1) }
+        let index = min(1, max(0, (time - start) / duration)) * Double(poses.count - 1)
+        let i = min(Int(index), poses.count - 2)
+        let t = index - Double(i)
+        return poses[i] + (poses[i + 1] - poses[i]) * t
+    }
+}
+
 /// Transform the rendered tree without resizing AppKit controls or their field editor.
 @MainActor final class ShelfRevealHost: NSView {
     let canvas: ShelfCanvas
@@ -448,6 +496,10 @@ enum ShelfReveal {
         revealPlate?.layer?.removeAnimation(forKey:"shelf-reveal")
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         softShadow.removeAnimation(forKey:"shelf-reveal")
+        if !keepingFlatBackdrop {
+            softShadow.transform = CATransform3DIdentity
+            softShadow.opacity = 1
+        }
         restoreFocusFilter()
         if !keepingFlatBackdrop, let hidden = savedCompositorMaterialHidden {
             canvas.material.isHidden = hidden; savedCompositorMaterialHidden = nil
@@ -465,6 +517,64 @@ enum ShelfReveal {
         canvas.layer?.filters = savedFocusFilters
         canvas.layerUsesCoreImageFilters = savedFocusUsesCI
         savedFocusFilters = nil; focusInstalled = false
+    }
+    private func centeredPoseTransform(progress: Double, on layer: CALayer) -> CATransform3D {
+        let frame = ShelfGestureOverpull.presentationFrame(NSRect(origin:.zero,size:logicalSize),progress:progress)
+        let scale = logicalSize.width > 0 ? frame.width/logicalSize.width : CGFloat(0.92+0.08*progress)
+        let dx = layer.bounds.width*(0.5-layer.anchorPoint.x)
+        let dy = layer.bounds.height*(0.5-layer.anchorPoint.y)
+        var transform = CATransform3DMakeScale(scale,scale,1)
+        transform.m41 = dx*(1-scale)
+        transform.m42 = dy*(1-scale)
+        return transform
+    }
+    func settleCenteredReveal() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        motionView.layer?.removeAnimation(forKey:"shelf-reveal")
+        motionView.layer?.transform = CATransform3DIdentity
+        motionView.layer?.opacity = 1
+        softShadow.removeAnimation(forKey:"shelf-reveal")
+        softShadow.transform = CATransform3DIdentity
+        softShadow.opacity = 1
+        CATransaction.commit()
+    }
+    func animateCentered(_ motion: ShelfCenteredRevealMotion) {
+        cancelDeparture()
+        cancelReveal()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let canonical = NSRect(origin:.zero,size:logicalSize)
+        clipView.frame = canonical
+        motionView.frame = canonical
+        if canvas.frame != canonical { canvas.frame = canonical }
+        canvas.layoutSubtreeIfNeeded()
+        updateShadowShape()
+        let content = canvas.layer!, motionPlane = motionView.layer!
+        content.anchorPoint = .zero; content.position = .zero
+        content.transform = CATransform3DIdentity; content.opacity = 1
+        let poses = motion.poses
+        let last = poses.count-1
+        let opacityValues = poses.map { NSNumber(value:$0) }
+        for layer in [motionPlane,softShadow] {
+            layer.anchorPoint = .zero
+            layer.position = .zero
+            layer.opacity = Float(poses[last])
+            var tracks: [CAAnimation] = [ShelfSpring.track("opacity",values:opacityValues,duration:motion.duration)]
+            if motion.reduced {
+                layer.transform = CATransform3DIdentity
+            } else {
+                let transforms = poses.map { NSValue(caTransform3D:centeredPoseTransform(progress:$0,on:layer)) }
+                layer.transform = transforms[last].caTransform3DValue
+                tracks.append(ShelfSpring.track("transform",values:transforms,duration:motion.duration))
+            }
+            let group = CAAnimationGroup()
+            group.animations = tracks
+            group.duration = motion.duration
+            group.fillMode = .both
+            group.isRemovedOnCompletion = false
+            ShelfMotionRate.configure(group)
+            layer.add(group,forKey:"shelf-reveal")
+        }
     }
     func animate(_ motion:ShelfRevealMotion,origin seed:NSRect,destination final:NSRect,softFocus:Bool) {
         cancelDeparture()
