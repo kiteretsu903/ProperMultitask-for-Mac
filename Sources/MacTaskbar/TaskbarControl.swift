@@ -127,12 +127,11 @@ struct TaskbarControlPresentation: Equatable {
     let enabled: Bool
     let selected: Bool
     let launcher: Bool
-    let inactive: Bool
     let showsRunningIndicator: Bool
     let pressed: Bool
     let hovered: Bool
     var isOrb: Bool { style.isVista && identifier == "taskbar-app-shelf" }
-    var selectionVisible: Bool { selected && !launcher && !inactive && style.selectionStrength > 0 }
+    var selectionVisible: Bool { selected && !launcher && style.selectionStrength > 0 }
 }
 
 @MainActor private final class TaskbarControlState: ObservableObject {
@@ -274,14 +273,11 @@ private struct TaskbarPlateShape: Shape {
                 }.foregroundStyle(value.style.dark ? Color.white : .black)
                     .frame(width:geometry.icon.width,height:geometry.icon.height)
                     .position(x:geometry.icon.midX,y:geometry.icon.midY)
-                    // Keep the hidden end of the plate from showing through a minimized icon.
-                    .contrast(value.inactive && geometry.edgeIcon && !geometry.isStandaloneIcon ? 0.6 : 1)
-                    .opacity(value.inactive && (!geometry.edgeIcon || geometry.isStandaloneIcon) ? 0.6 : 1)
             }
             if geometry.title.width > 0 {
                 Text(value.text).font(.system(size:geometry.titleFont,weight:geometry.isVista ? .regular : .medium))
                     .shadow(color:geometry.isVista ? .black.opacity(0.6) : .clear,radius:0.65,y:0.5)
-                    .foregroundStyle(value.inactive ? (geometry.isVista ? Color.white.opacity(0.75) : .secondary) : .primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1).truncationMode(.tail)
                     .alignmentGuide(VerticalAlignment.center) { dimensions in
                         guard let baseline = geometry.titleBaselineFromCenter else { return dimensions[VerticalAlignment.center] }
@@ -612,7 +608,7 @@ private struct TaskbarPlateShape: Shape {
             template:button.icon?.isTemplate == true || button.isLaunchpadGrid,text:button.text,count:button.count,
             notificationBadge:button.notificationBadge,
             label:button.accessibilityLabel() ?? button.text,identifier:button.accessibilityIdentifier(),enabled:button.isEnabled,
-            selected:button.selected,launcher:button.isLaunchpadGrid,inactive:button.windowInactive,
+            selected:button.selected,launcher:button.isLaunchpadGrid,
             showsRunningIndicator:button.showsRunningIndicator,
             pressed:button.isHighlighted,hovered:button.fileDragActive || (button.hovered && !glassHover))
         if Self.needsOpticsHost(value: value, geometry: geometry) {

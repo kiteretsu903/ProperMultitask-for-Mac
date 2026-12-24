@@ -103,6 +103,10 @@ struct PreviewCardGeometry {
         guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
         return frame.intersection(viewport).contains(screenPoint)
     }
+    var isVisibleInViewport: Bool {
+        guard active, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
+        return frame.intersects(viewport)
+    }
     func pointerInsideFullSizeZone(at point: CGPoint = NSEvent.mouseLocation) -> Bool {
         guard active, !actionPressSuppressed, let frame = screenFrame, let viewport = container?.viewportScreenRect else { return false }
         return frame.intersection(viewport).contains(point)
@@ -189,7 +193,10 @@ struct PreviewCardGeometry {
         if actionsPresented { actionsPresented = false }
         selectionInput?.cancelPress()
     }
-    func updateWindowState(_ window: TrackedWindow) { windowState = window }
+    func updateWindowState(_ window: TrackedWindow) {
+        guard windowState != window else { return }
+        windowState = window
+    }
     func applyStyle(_ value: TaskbarStyle) { if style != value { style = value } }
     init(window: TrackedWindow, status: String, style: TaskbarStyle, size: CGSize, imageHeight: CGFloat) {
         identity = window.identity; windowState = window; placeholder = status; self.style = style
@@ -716,18 +723,58 @@ private struct TrafficLightGlyph: View {
     func applyStyle(_ style:TaskbarStyle) { state.updateStyle(style); state.cards.forEach { $0.applyStyle(style) } }
 }
 
-@MainActor struct FullSizePreviewContent: View {
-    let image: NSImage
-    let label: String
-    var body: some View {
-        Image(nsImage:image).resizable().aspectRatio(contentMode:.fit)
-            .frame(maxWidth:.infinity,maxHeight:.infinity).allowedDynamicRange(.standard)
-            .accessibilityLabel(label)
+@MainActor final class FullSizePreviewSurface: NSView {
+    private let imageLayer = CALayer()
+    private(set) var image: NSImage
+
+    init(image: NSImage, label: String, frame: CGRect) {
+        self.image = image
+        super.init(frame: frame)
+        wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(label)
+        imageLayer.contentsGravity = .resizeAspect
+        imageLayer.minificationFilter = .trilinear
+        imageLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        imageLayer.wantsExtendedDynamicRangeContent = false
+        imageLayer.frame = bounds
+        layer?.addSublayer(imageLayer)
+        applyImage(image, animated: false)
     }
-}
-@MainActor final class FullSizePreviewSurface: NSHostingView<FullSizePreviewContent> {
-    var image: NSImage { rootView.image }
-    required init(rootView:FullSizePreviewContent) { super.init(rootView:rootView); sizingOptions = [] }
-    convenience init(image:NSImage,label:String,frame:CGRect) { self.init(rootView:.init(image:image,label:label)); self.frame = frame }
-    required init?(coder:NSCoder) { fatalError() }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        imageLayer.frame = bounds
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    func update(image newImage: NSImage) {
+        guard image !== newImage else { return }
+        image = newImage
+        applyImage(newImage, animated: true)
+    }
+
+    private func applyImage(_ newImage: NSImage, animated: Bool) {
+        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
+        let backing: Any = newImage.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? newImage
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.12
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            imageLayer.add(transition, forKey: "fullsize-crossfade")
+        } else {
+            imageLayer.removeAnimation(forKey: "fullsize-crossfade")
+        }
+        imageLayer.contents = backing
+    }
 }

@@ -382,4 +382,67 @@ import XCTest
         XCTAssertNil(snapshots.cached(itemA.identity), "Changing preview height must invalidate cached thumbnails")
     }
 
+    func testLiveRefreshFollowsCurrentWindowStateAndSkipsMinimizedHiddenOrClosed() async throws {
+        let active = window(301)
+        let minimizedLater = window(302)
+        var restoredLater = window(303); restoredLater.minimized = true
+        var hidden = window(304); hidden.appHidden = true
+        let closedLater = window(305)
+        let all = [active, minimizedLater, restoredLater, hidden, closedLater]
+
+        let initial = Dictionary(uniqueKeysWithValues: all.map { ($0.identity, NSImage(size: $0.frame.size)) })
+        let refreshedActive = NSImage(size: active.frame.size)
+        let refreshedRestored = NSImage(size: restoredLater.frame.size)
+        var counts: [WindowIdentity: Int] = [:]
+        var nextImages = initial
+        let snapshots = SnapshotService(captureImage: { id, _ in
+            counts[id, default: 0] += 1
+            return nextImages[id]
+        }, permission: { true }, stageManagerEnabled: { false })
+        for item in all { _ = await snapshots.capture(item.identity) }
+
+        let preview = PreviewController()
+        defer { preview.hide(animated: false) }
+        try show(preview, all, snapshots)
+        for _ in 0..<60 where preview.isPresenting || preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        let panel = try XCTUnwrap(preview.panel)
+        panel.layoutIfNeeded()
+
+        let activeCard = try XCTUnwrap(preview.cards.first { $0.identity == active.identity })
+        let minimizedCard = try XCTUnwrap(preview.cards.first { $0.identity == minimizedLater.identity })
+        let restoredCard = try XCTUnwrap(preview.cards.first { $0.identity == restoredLater.identity })
+        let hiddenCard = try XCTUnwrap(preview.cards.first { $0.identity == hidden.identity })
+        XCTAssertEqual(restoredCard.stateLabel, "Minimized")
+        XCTAssertEqual(hiddenCard.stateLabel, "Hidden")
+
+        // Mutate live inventory while the preview stays open: minimize one, restore one, close one.
+        var nowMinimized = minimizedLater; nowMinimized.minimized = true
+        var nowRestored = restoredLater; nowRestored.minimized = false
+        preview.syncWindows([active, nowMinimized, nowRestored, hidden])
+        XCTAssertEqual(minimizedCard.stateLabel, "Minimized")
+        XCTAssertNil(restoredCard.stateLabel)
+
+        nextImages[active.identity] = refreshedActive
+        nextImages[restoredLater.identity] = refreshedRestored
+        let beforeRefresh = counts
+
+        // Wait for the real production freshnessInterval (5s) tick.
+        let deadline = Date().addingTimeInterval(SnapshotService.freshnessInterval + 1.5)
+        while Date() < deadline && (activeCard.thumbnail !== refreshedActive || restoredCard.thumbnail !== refreshedRestored) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await settle()
+
+        XCTAssertTrue(activeCard.thumbnail === refreshedActive, "Visible active card must refresh on 5s cadence")
+        XCTAssertTrue(restoredCard.thumbnail === refreshedRestored, "Restored card must resume live refresh")
+        XCTAssertGreaterThan(counts[active.identity, default: 0], beforeRefresh[active.identity, default: 0])
+        XCTAssertGreaterThan(counts[restoredLater.identity, default: 0], beforeRefresh[restoredLater.identity, default: 0])
+        XCTAssertEqual(counts[minimizedLater.identity, default: 0], beforeRefresh[minimizedLater.identity, default: 0], "Minimized window must stop polling")
+        XCTAssertEqual(counts[hidden.identity, default: 0], beforeRefresh[hidden.identity, default: 0], "Hidden window must not poll")
+        XCTAssertEqual(counts[closedLater.identity, default: 0], beforeRefresh[closedLater.identity, default: 0], "Closed window must not poll")
+    }
+
 }

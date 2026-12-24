@@ -35,11 +35,16 @@ import TaskbarCore
 /// The display panel is below the thumbnails and never participates in hit tests.
 @MainActor final class FullSizePreviewController {
     private(set) var panel: NSPanel?
+    private(set) var backdropPanels: [NSPanel] = []
     private(set) var identity: WindowIdentity?
     private(set) var isPreparing = false
     var onActivityChanged: (() -> Void)?
     private var revision = UUID()
     private var request: Task<Void,Never>?
+    private var liveRefreshTimer: Timer?
+    private var liveRefreshTask: Task<Void,Never>?
+    private var syncedWindows: [WindowIdentity:TrackedWindow]?
+    private var protectedSize: CGSize?
     private var hoverCheck: Timer?
     private var localKey: Any?
     private var globalKey: Any?
@@ -73,6 +78,7 @@ import TaskbarCore
         guard identity == id, let panel, panel.isVisible else { return nil }
         revision = UUID(); let token = revision
         request?.cancel(); request = nil; isPreparing = false
+        stopLiveRefresh()
         hoverCheck?.invalidate(); hoverCheck = nil
         phase = .activating; setDeadline(3)
         activation?.cancel()
@@ -102,11 +108,98 @@ import TaskbarCore
         }
     }
 
+    func syncWindows(_ byID: [WindowIdentity:TrackedWindow]) {
+        syncedWindows = byID
+        if let id = identity, let live = byID[id], live.minimized || live.appHidden {
+            liveRefreshTask?.cancel(); liveRefreshTask = nil
+        }
+    }
+    private func stopLiveRefresh() {
+        liveRefreshTimer?.invalidate(); liveRefreshTimer = nil
+        liveRefreshTask?.cancel(); liveRefreshTask = nil
+    }
+    private func makeBackdropPanel(for screen: NSScreen) -> NSPanel {
+        let backdrop = NSPanel(contentRect:screen.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        backdrop.title = "Full-size preview backdrop"
+        backdrop.setAccessibilityIdentifier("full-size-preview-backdrop")
+        backdrop.level = NSWindow.Level(rawValue:NSWindow.Level.mainMenu.rawValue-1)
+        backdrop.isOpaque = false; backdrop.backgroundColor = .clear
+        backdrop.hasShadow = false; backdrop.hidesOnDeactivate = false; backdrop.ignoresMouseEvents = true
+        backdrop.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
+        backdrop.animationBehavior = .none
+        let blur = NSVisualEffectView(frame:NSRect(origin:.zero,size:screen.frame.size))
+        blur.autoresizingMask = [.width,.height]
+        blur.material = .fullScreenUI
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        backdrop.contentView = blur
+        return backdrop
+    }
+    private func startLiveRefresh(token: UUID, snapshots: SnapshotService, quality: PreviewCaptureQuality,
+                                  hovered: @escaping () -> Bool, resolve: @escaping () async -> TrackedWindow?) {
+        stopLiveRefresh()
+        let interval = SnapshotService.freshnessInterval
+        let timer = Timer(timeInterval:interval,repeats:true) { [weak self,weak snapshots] _ in
+            MainActor.assumeIsolated {
+                guard let self, let snapshots, self.revision == token, self.phase == .hover,
+                      let targetID = self.identity, self.panel?.isVisible == true, self.liveRefreshTask == nil,
+                      hovered(), snapshots.permitted else { return }
+                if let synced = self.syncedWindows {
+                    guard let live = synced[targetID], !live.minimized, !live.appHidden else { return }
+                }
+                self.liveRefreshTask = Task { [weak self] in
+                    defer {
+                        if let self, self.revision == token { self.liveRefreshTask = nil }
+                    }
+                    guard let current = await resolve(), !Task.isCancelled, let self,
+                          self.revision == token, self.phase == .hover, hovered(),
+                          !current.minimized, !current.appHidden,
+                          Self.validScreenFrame(current.frame,primaryHeight:DisplayState.primaryHeight) != nil else { return }
+                    let newRelease: (() -> Void)? = current.frame.size != self.protectedSize
+                        ? snapshots.protectFullSize(current.identity,quality:quality,size:current.frame.size)
+                        : nil
+                    var transferred = false
+                    defer { if !transferred { newRelease?() } }
+                    let policyRevision = snapshots.protectionRevision
+                    let image = await snapshots.capture(current.identity,fresh:true,quality:quality,fullSize:true,
+                                                        allowStale:false,size:current.frame.size)
+                    guard !Task.isCancelled, self.revision == token, self.phase == .hover, hovered(),
+                          snapshots.protectionRevision == policyRevision, snapshots.permitted,
+                          let image, let panel = self.panel, let surface = panel.contentView as? FullSizePreviewSurface else { return }
+                    guard let updated = await resolve(), !Task.isCancelled, self.revision == token,
+                          self.phase == .hover, hovered(), snapshots.protectionRevision == policyRevision,
+                          !updated.minimized, !updated.appHidden, updated.frame.size == current.frame.size,
+                          let frame = Self.validScreenFrame(updated.frame,primaryHeight:DisplayState.primaryHeight) else { return }
+                    if let newRelease {
+                        self.cacheReleases[panel.windowNumber]?()
+                        self.cacheReleases[panel.windowNumber] = newRelease
+                        transferred = true
+                        self.protectedSize = updated.frame.size
+                    }
+                    if panel.frame != frame { panel.setFrame(frame,display:true) }
+                    surface.update(image:image)
+                }
+            }
+        }
+        timer.tolerance = min(0.25,interval*0.1)
+        liveRefreshTimer = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+
     static func screenFrame(_ cgFrame: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(x:cgFrame.minX,y:primaryHeight-cgFrame.maxY,width:cgFrame.width,height:cgFrame.height)
     }
+    static func validScreenFrame(_ cgFrame: CGRect, primaryHeight: CGFloat) -> CGRect? {
+        guard cgFrame.origin.x.isFinite, cgFrame.origin.y.isFinite,
+              cgFrame.size.width.isFinite, cgFrame.size.height.isFinite,
+              cgFrame.size.width > 0, cgFrame.size.height > 0,
+              cgFrame.size.width <= 32768, cgFrame.size.height <= 32768 else { return nil }
+        let frame = screenFrame(cgFrame,primaryHeight:primaryHeight)
+        guard NSScreen.screens.contains(where:{ $0.frame.intersects(frame) }) else { return nil }
+        return frame
+    }
     func schedule(_ window: TrackedWindow, snapshots: SnapshotService, quality: PreviewCaptureQuality,
-                  delay: Double, hovered: @escaping () -> Bool,
+                  delay: Double, backdrop: Bool = true, hovered: @escaping () -> Bool,
                   resolve: @escaping () async -> TrackedWindow?) {
         guard suppressedIdentity != window.identity else { return }
         cancel()
@@ -137,7 +230,8 @@ import TaskbarCore
         }
         request = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(nanoseconds:UInt64(delay * 1_000_000_000)) }
-            guard !Task.isCancelled, hovered(), let current = await resolve() else {
+            guard !Task.isCancelled, hovered(), let current = await resolve(),
+                  Self.validScreenFrame(current.frame,primaryHeight:DisplayState.primaryHeight) != nil else {
                 if self?.revision == token { self?.cancel() }; return
             }
             // Capture full quality on demand, including hidden/minimized windows.
@@ -152,12 +246,10 @@ import TaskbarCore
             guard !Task.isCancelled, let self, self.revision == token else { return }
             guard hovered(), snapshots.protectionRevision == policyRevision, snapshots.permitted, let image, let final = await resolve(),
                   !Task.isCancelled, self.revision == token, snapshots.protectionRevision == policyRevision,
-                  final.frame.size == current.frame.size, hovered() else {
+                  final.frame.size == current.frame.size, hovered(),
+                  let frame = Self.validScreenFrame(final.frame,primaryHeight:DisplayState.primaryHeight) else {
                 if self.revision == token { self.cancel() }; return
             }
-            let frame = Self.screenFrame(final.frame,primaryHeight:DisplayState.primaryHeight)
-            guard frame.width > 0, frame.height > 0,
-                  NSScreen.screens.contains(where:{ $0.frame.intersects(frame) }) else { self.cancel(); return }
             let panel = NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             panel.title = "Full-size window preview"
             panel.setAccessibilityIdentifier("full-size-window-preview")
@@ -167,12 +259,21 @@ import TaskbarCore
             panel.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
             panel.animationBehavior = .none
             let view = FullSizePreviewSurface(image:image,label:"Full-size preview of \(final.title.isEmpty ? final.appName : final.title)",frame:NSRect(origin:.zero,size:frame.size))
+            let backdrops = backdrop ? NSScreen.screens.map(self.makeBackdropPanel(for:)) : []
             self.cacheReleases[panel.windowNumber] = release; transferred = true
-            panel.contentView = view; self.panel = panel; self.isPreparing = false; self.request = nil
+            self.protectedSize = final.frame.size
+            panel.contentView = view; self.panel = panel; self.backdropPanels = backdrops; self.isPreparing = false; self.request = nil
             self.onActivityChanged?()
-            panel.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
+            let initialAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0
+            for veil in backdrops {
+                veil.alphaValue = initialAlpha
+                veil.orderFrontRegardless()
+                self.fade(veil,alpha:1,duration:0.14)
+            }
+            panel.alphaValue = initialAlpha
             panel.orderFrontRegardless()
             self.fade(panel,alpha:1,duration:0.14)
+            self.startLiveRefresh(token:token,snapshots:snapshots,quality:quality,hovered:hovered,resolve:resolve)
         }
     }
     func escape() { suppressedIdentity = identity; cancel() }
@@ -186,6 +287,7 @@ import TaskbarCore
         let wasActive = panel != nil || isPreparing
         if let id, identity != id { return }
         revision = UUID(); request?.cancel(); request = nil
+        stopLiveRefresh(); protectedSize = nil
         activation?.cancel(); activation = nil; deadline?.cancel(); deadline = nil; phase = .hover
         hoverCheck?.invalidate(); hoverCheck = nil
         if let localKey { NSEvent.removeMonitor(localKey) }; localKey = nil
@@ -193,6 +295,17 @@ import TaskbarCore
         if !animated {
             for old in retiring { fades.removeValue(forKey:old.windowNumber)?.cancel(); old.orderOut(nil); cacheReleases.removeValue(forKey:old.windowNumber)?() }
             retiring.removeAll()
+        }
+        let oldBackdrops = backdropPanels
+        backdropPanels.removeAll()
+        for veil in oldBackdrops {
+            fades.removeValue(forKey:veil.windowNumber)?.cancel()
+            if animated && veil.alphaValue > 0 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                retiring.append(veil)
+                fade(veil,alpha:0,duration:fadeDuration) { [weak self] in
+                    veil.orderOut(nil); self?.retiring.removeAll { $0 === veil }
+                }
+            } else { veil.orderOut(nil) }
         }
         if let old = panel {
             fades.removeValue(forKey:old.windowNumber)?.cancel()
@@ -208,10 +321,11 @@ import TaskbarCore
     }
     deinit {
         MainActor.assumeIsolated {
-            request?.cancel(); activation?.cancel(); deadline?.cancel(); hoverCheck?.invalidate()
+            request?.cancel(); stopLiveRefresh(); activation?.cancel(); deadline?.cancel(); hoverCheck?.invalidate()
             if let localKey { NSEvent.removeMonitor(localKey) }
             if let globalKey { NSEvent.removeMonitor(globalKey) }
             fades.values.forEach { $0.cancel() }
+            backdropPanels.forEach { $0.orderOut(nil) }
             panel?.orderOut(nil); retiring.forEach { $0.orderOut(nil) }; cacheReleases.values.forEach { $0() }
         }
     }

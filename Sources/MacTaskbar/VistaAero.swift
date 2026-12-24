@@ -242,7 +242,7 @@ struct VistaButtonPlate: View {
     let dragImage: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var active: Bool { value.pressed || (value.selected && !value.inactive) }
+    private var active: Bool { value.pressed || value.selected }
 
     @ViewBuilder private func originPlate(_ border: TaskbarControlShape) -> some View {
         let metrics = value.style.metrics

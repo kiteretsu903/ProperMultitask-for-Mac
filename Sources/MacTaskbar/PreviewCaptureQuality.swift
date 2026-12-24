@@ -54,4 +54,8 @@ extension Settings {
         get { bounded("previewFullDelay",in: 0...2000,fallback: 1500) }
         set { defaults.set(newValue,forKey:"previewFullDelay"); changed?() }
     }
+    var previewFullBackdrop: Bool {
+        get { defaults.object(forKey:"previewFullBackdrop") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"previewFullBackdrop"); changed?() }
+    }
 }

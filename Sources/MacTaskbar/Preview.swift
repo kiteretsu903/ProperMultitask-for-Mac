@@ -62,6 +62,10 @@ enum PreviewAction: CaseIterable, Hashable {
     private(set) var isSwitching = false
     private var displayID: UInt32?
     private var refreshTasks: [Task<Void,Never>] = []
+    private var liveRefreshTasks: [WindowIdentity:Task<Void,Never>] = [:]
+    private var liveRefreshTimer: Timer?
+    private var latestWindows: [WindowIdentity:TrackedWindow]?
+    private var closedIdentities: Set<WindowIdentity> = []
     private var newWindowQueries: [Int32:Task<Bool,Never>] = [:]
     private var preparation: Task<Void,Never>?
     private var preparationID = UUID()
@@ -71,7 +75,12 @@ enum PreviewAction: CaseIterable, Hashable {
     private var replayShow: (() -> Void)?
     private var presentationStyle=TaskbarStyle()
 
-    deinit { MainActor.assumeIsolated { stopObservingProtection?() } }
+    deinit {
+        MainActor.assumeIsolated {
+            stopLiveRefresh()
+            stopObservingProtection?()
+        }
+    }
 
     private func observeProtection(_ snapshots: SnapshotService) {
         guard observedSnapshots !== snapshots else { return }
@@ -139,7 +148,64 @@ enum PreviewAction: CaseIterable, Hashable {
     private func interruptMotion(_ panel: NSPanel) -> (frame: NSRect, alpha: CGFloat)? {
         motions.removeValue(forKey: panel.windowNumber)?.interrupt()
     }
+    func syncWindows(_ liveWindows: [TrackedWindow]) {
+        let byID = Dictionary(uniqueKeysWithValues: liveWindows.map { ($0.identity, $0) })
+        latestWindows = byID
+        fullSize.syncWindows(byID)
+        guard !cards.isEmpty else { return }
+        var closed: Set<WindowIdentity> = []
+        for card in cards {
+            if let live = byID[card.identity] {
+                card.updateWindowState(live)
+                if live.minimized || live.appHidden {
+                    liveRefreshTasks.removeValue(forKey: card.identity)?.cancel()
+                }
+            } else {
+                closed.insert(card.identity)
+                liveRefreshTasks.removeValue(forKey: card.identity)?.cancel()
+            }
+        }
+        closedIdentities = closed
+    }
+    private func stopLiveRefresh() {
+        liveRefreshTimer?.invalidate(); liveRefreshTimer = nil
+        liveRefreshTasks.values.forEach { $0.cancel() }; liveRefreshTasks.removeAll()
+    }
+    private func startLiveRefresh(snapshots: SnapshotService) {
+        stopLiveRefresh()
+        let interval = SnapshotService.freshnessInterval
+        let token = generation
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self, weak snapshots] _ in
+            MainActor.assumeIsolated {
+                guard let self, let snapshots, self.generation == token else { return }
+                self.refreshVisibleThumbnails(snapshots: snapshots, token: token)
+            }
+        }
+        timer.tolerance = min(0.25, interval * 0.1)
+        liveRefreshTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    private func refreshVisibleThumbnails(snapshots: SnapshotService, token: UUID) {
+        guard let panel, panel.isVisible, snapshots.permitted, !isPresenting, !isSwitching else { return }
+        let policyRevision = snapshots.protectionRevision
+        for card in cards where card.active && card.isVisibleInViewport && !closedIdentities.contains(card.identity) && !card.windowState.minimized && !card.windowState.appHidden {
+            let id = card.identity
+            guard liveRefreshTasks[id] == nil else { continue }
+            liveRefreshTasks[id] = Task { [weak self, weak card] in
+                defer {
+                    if let self, self.generation == token { self.liveRefreshTasks[id] = nil }
+                }
+                let image = await snapshots.capture(id, fresh: true, allowStale: false)
+                guard !Task.isCancelled, let self, self.generation == token,
+                      snapshots.protectionRevision == policyRevision, let card, card.active,
+                      !self.closedIdentities.contains(id), !card.windowState.minimized, !card.windowState.appHidden else { return }
+                if let image { card.thumbnail = image }
+                card.placeholder = snapshots.placeholder(id)
+            }
+        }
+    }
     private func cancelRefreshTasks() {
+        stopLiveRefresh()
         refreshTasks.forEach { $0.cancel() }; refreshTasks.removeAll()
         newWindowQueries.values.forEach { $0.cancel() }; newWindowQueries.removeAll()
     }
@@ -165,6 +231,7 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         guard let old = panel else { return }
         observedSnapshots?.displayedThumbnails = []
+        closedIdentities.removeAll()
         panel = nil; cards.forEach { $0.retire() }; cards = []; cancelMotion(old)
         onActivityChanged?()
         old.ignoresMouseEvents = true
@@ -274,16 +341,20 @@ enum PreviewAction: CaseIterable, Hashable {
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        if panel != nil && displayID == destinationID && cards.map(\.identity) == windows.map(\.identity) {
-            snapshots.displayedThumbnails = Set(windows.map(\.identity))
+        let currentWindows = latestWindows.map { latest in windows.map { latest[$0.identity] ?? $0 } } ?? windows
+        let initialClosed = latestWindows.map { latest in Set(windows.map(\.identity).filter { latest[$0] == nil }) } ?? []
+        if panel != nil && displayID == destinationID && cards.map(\.identity) == currentWindows.map(\.identity) {
+            snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
+            closedIdentities = initialClosed
             if style != presentationStyle { applyStyle(style) }
             cancelRefreshTasks()
-            for (window,card) in zip(windows,cards) {
+            for (window,card) in zip(currentWindows,cards) {
                 card.updateWindowState(window)
                 if let image=initialImages[window.identity] ?? snapshots.cached(window.identity) { card.thumbnail=image }
                 card.placeholder=snapshots.placeholder(window.identity)
                 refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
             }
+            startLiveRefresh(snapshots:snapshots)
             return
         }
         fullSize.reset()
@@ -300,9 +371,10 @@ enum PreviewAction: CaseIterable, Hashable {
             teardownPanels(animated: false)
             interruptedPose = nil
         }
-        snapshots.displayedThumbnails = Set(windows.map(\.identity))
+        snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
+        closedIdentities = initialClosed
         let token = generation
-        let layout = PreviewLayout(windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
+        let layout = PreviewLayout(windowSizes: currentWindows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
                                    height: previewHeight,availableWidth: screen.visibleFrame.width-16,
                                    availableHeight: screen.visibleFrame.height-80)
         let width = layout.size.width
@@ -318,7 +390,7 @@ enum PreviewAction: CaseIterable, Hashable {
         p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance; p.animationBehavior = .none
         p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]
-        for (i,window) in windows.enumerated() {
+        for (i,window) in currentWindows.enumerated() {
             let card = PreviewCard(window: window,status: snapshots.placeholder(window.identity),style: style,size: layout.frames[i].size,imageHeight: layout.imageHeight)
             card.frame.origin = layout.frames[i].origin
             card.hoverChanged = { [weak self,weak card] entered in
@@ -373,6 +445,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let wasNil = panel == nil
         panel = p; displayID = destinationID
         if wasNil { onActivityChanged?() }
+        startLiveRefresh(snapshots:snapshots)
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             if needsReplacementChrome { p.contentView = chrome }

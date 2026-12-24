@@ -183,4 +183,125 @@ import XCTest
         XCTAssertFalse(controller.preview.fullSize.isPreparing)
     }
 
+    func testFullSizeBackdropAndLiveRefreshLifecycle() async throws {
+        let activeItem = try window(51)
+        let heldItem = try window(52)
+        var restoredItem = try window(53); restoredItem.minimized = true
+        var minimizedItem = try window(54); minimizedItem.minimized = true
+        let invalidItem = try window(55)
+
+        let firstImage = NSImage(size: activeItem.frame.size)
+        let secondImage = NSImage(size: activeItem.frame.size)
+        var images: [WindowIdentity: NSImage] = [
+            activeItem.identity: firstImage,
+            heldItem.identity: firstImage,
+            restoredItem.identity: firstImage,
+            minimizedItem.identity: firstImage,
+            invalidItem.identity: firstImage,
+        ]
+        var counts: [WindowIdentity: Int] = [:]
+        let snapshots = SnapshotService(captureImage: { id, _ in
+            counts[id, default: 0] += 1
+            return images[id]
+        }, permission: { true }, stageManagerEnabled: { false })
+
+        let fullActive = FullSizePreviewController()
+        let fullHeld = FullSizePreviewController()
+        let fullRestored = FullSizePreviewController()
+        let fullMinimized = FullSizePreviewController()
+        let fullInvalid = FullSizePreviewController()
+        defer {
+            fullActive.cancel(animated: false)
+            fullHeld.cancel(animated: false)
+            fullRestored.cancel(animated: false)
+            fullMinimized.cancel(animated: false)
+            fullInvalid.cancel(animated: false)
+        }
+
+        var restoredState = restoredItem
+        var invalidState = invalidItem
+        var minimizedResolveCalls = 0
+
+        fullActive.schedule(activeItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: true, hovered: { true }, resolve: { activeItem })
+        fullHeld.schedule(heldItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: false, hovered: { true }, resolve: { heldItem })
+        fullRestored.schedule(restoredItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: false, hovered: { true }, resolve: { restoredState })
+        fullMinimized.schedule(minimizedItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: false, hovered: { true }, resolve: {
+            minimizedResolveCalls += 1
+            return minimizedItem
+        })
+        fullInvalid.schedule(invalidItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: false, hovered: { true }, resolve: { invalidState })
+        await settle()
+
+        let activePanel = try XCTUnwrap(fullActive.panel)
+        let activeSurface = try XCTUnwrap(activePanel.contentView as? FullSizePreviewSurface)
+        let heldPanel = try XCTUnwrap(fullHeld.panel)
+        let heldSurface = try XCTUnwrap(heldPanel.contentView as? FullSizePreviewSurface)
+        let restoredSurface = try XCTUnwrap(fullRestored.panel?.contentView as? FullSizePreviewSurface)
+        XCTAssertTrue(activeSurface.image === firstImage)
+
+        // Backdrop behavioral invariants: covers every screen, stays below preview and menu bar, passes clicks through, hosts active behind-window blur.
+        XCTAssertEqual(fullActive.backdropPanels.count, NSScreen.screens.count)
+        for screen in NSScreen.screens {
+            XCTAssertTrue(fullActive.backdropPanels.contains { $0.frame.equalTo(screen.frame) }, "Backdrop must cover every display")
+        }
+        for veil in fullActive.backdropPanels {
+            XCTAssertTrue(veil.ignoresMouseEvents)
+            XCTAssertGreaterThan(veil.level.rawValue, NSWindow.Level.normal.rawValue)
+            XCTAssertLessThan(veil.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+            XCTAssertLessThan(veil.level.rawValue, activePanel.level.rawValue)
+            let blur = try XCTUnwrap(veil.contentView as? NSVisualEffectView)
+            XCTAssertEqual(blur.blendingMode, .behindWindow)
+            XCTAssertEqual(blur.state, .active)
+        }
+        XCTAssertTrue(fullHeld.backdropPanels.isEmpty, "Disabling backdrop must create no backdrop panels")
+
+        // Sync minimized inventory so periodic checks skip AX resolution entirely while minimized.
+        fullMinimized.syncWindows([minimizedItem.identity: minimizedItem])
+        let resolveCountBeforeTick = minimizedResolveCalls
+
+        // Prepare live-refresh transitions before the real 5s tick fires.
+        restoredState.minimized = false
+        fullRestored.syncWindows([restoredState.identity: restoredState])
+        invalidState.frame = CGRect(x: 100, y: 100, width: .nan, height: 1e20)
+        images[activeItem.identity] = secondImage
+        images[heldItem.identity] = secondImage
+        images[restoredItem.identity] = secondImage
+        images[invalidItem.identity] = secondImage
+        let beforeTick = counts
+
+        // Hold for selection right before the 5s tick so the 2s hold deadline spans the actual refresh tick.
+        try await Task.sleep(for: .milliseconds(4200))
+        XCTAssertTrue(fullHeld.holdForSelection(heldItem.identity))
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline && (activeSurface.image !== secondImage || restoredSurface.image !== secondImage) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await settle()
+
+        XCTAssertTrue(fullActive.panel === activePanel, "Live refresh must update surface in place")
+        XCTAssertTrue(activeSurface.image === secondImage)
+        XCTAssertTrue(restoredSurface.image === secondImage, "Restoring a minimized window must resume live refresh")
+        XCTAssertTrue(fullHeld.panel === heldPanel, "Held panel must still be open across the refresh tick")
+        XCTAssertTrue(fullHeld.selectionHeld)
+        XCTAssertEqual(counts[heldItem.identity, default: 0], beforeTick[heldItem.identity, default: 0], "Selection hold must pause live refresh")
+        XCTAssertTrue(heldSurface.image === firstImage)
+        XCTAssertEqual(minimizedResolveCalls, resolveCountBeforeTick, "Minimized full-size preview must skip AX resolution on tick")
+        XCTAssertEqual(counts[minimizedItem.identity, default: 0], beforeTick[minimizedItem.identity, default: 0], "Minimized full-size preview must not poll")
+        XCTAssertEqual(counts[invalidItem.identity, default: 0], beforeTick[invalidItem.identity, default: 0], "Nonfinite/out-of-range AX dimensions must be rejected before capture")
+
+        // Cancel tears down backdrop panels cleanly.
+        let veils = fullActive.backdropPanels
+        fullActive.cancel(animated: false)
+        XCTAssertTrue(fullActive.backdropPanels.isEmpty)
+        XCTAssertTrue(veils.allSatisfy { !$0.isVisible })
+
+        let suite = "app.mactaskbar.backdrop-setting-test." + UUID().uuidString
+        let settings = Settings(suite: suite)
+        defer { settings.defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(settings.previewFullBackdrop)
+        settings.previewFullBackdrop = false
+        XCTAssertFalse(settings.previewFullBackdrop)
+    }
+
 }

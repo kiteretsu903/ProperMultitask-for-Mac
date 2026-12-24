@@ -983,6 +983,7 @@ import TaskbarCore
                 }
                 if changed {
                     inventoryRevision &+= 1
+                    preview.syncWindows(windows)
                     snapshots.updateWindowStates(windows)
                     render()
                 }
@@ -1370,6 +1371,7 @@ import TaskbarCore
         }
         if !result.lifecycleOnly { workArea.schedule(self,freshWindows: result.windows) }
         if let id = preview.fullSize.identity, !next.contains(where:{ $0.identity == id }) { preview.fullSize.cancel() }
+        preview.syncWindows(next)
         snapshots.updateWindowStates(next)
         snapshots.retain(Set(next.map(\.identity)))
         let iconsChanged = previousAppIcons.count != appIcons.count ||
@@ -2069,7 +2071,6 @@ import TaskbarCore
                 b.groupsReorderPreview = true
                 configureReorderCallbacks(for: b)
                 b.selected = false
-                b.windowInactive = false
                 let (appName, running) = pinnedAppStatus(for: bundleID)
                 b.showsRunningIndicator = running
                 b.setAccessibilityLabel(running ? "\(appName), running" : appName)
@@ -2153,7 +2154,6 @@ import TaskbarCore
             b.groupsReorderPreview = isPinned || settings.groupItemsByApp
             configureReorderCallbacks(for: b)
             b.selected = selectedForFeedback(members)
-            b.windowInactive = inactiveForFeedback(members)
             let accessibilityLabel = members.count > 1 ? "\(window.appName), \(members.count) windows" :
                 (b.text.isEmpty ? window.appName : "\(window.appName): \(b.text)")
             b.setAccessibilityLabel(b.showsRunningIndicator && members.count == 1 ? "\(accessibilityLabel), running" : accessibilityLabel)
@@ -2198,7 +2198,7 @@ import TaskbarCore
             b.frame = NSRect(x: overflowX,y: buttonY,width: overflowWidth,height: buttonHeight)
             b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
             b.text = ""; b.count = 1; b.notificationBadge = nil; b.isMergedApp = false; b.compactContent = true; b.roundedSquare = true
-            b.pinnedBundleID = nil; b.reorderItem = nil; b.targetTokens = []; b.selected = false; b.windowInactive = false
+            b.pinnedBundleID = nil; b.reorderItem = nil; b.targetTokens = []; b.selected = false
             b.setAccessibilityLabel("More items")
             let hasOverflowStubs = layout.overflow.contains { $0.windows.isEmpty }
             let overflowPinnedItems = layout.overflow.filter { pinnedSet.contains($0.app) }
@@ -2551,6 +2551,7 @@ import TaskbarCore
             if self.preview.fullSize.identity == target.identity { return }
             self.preview.fullSize.schedule(target,snapshots:self.snapshots,quality:self.settings.previewFullQuality,
                                            delay:self.settings.previewFullDelay/1000,
+                                           backdrop:self.settings.previewFullBackdrop,
                                            hovered:{ [weak self,weak card] in
                 guard let self, let card else { return false }
                 guard !self.shelf.occupied && !self.trackingMenu && self.preview.cards.contains(where:{ $0 === card }) &&
@@ -2665,15 +2666,6 @@ import TaskbarCore
         case nil: return members.contains { $0.focused && !$0.minimized && !$0.appHidden }
         }
     }
-    func inactiveForFeedback(_ members: [TrackedWindow]) -> Bool {
-        members.allSatisfy { window in
-            switch focusFeedback {
-            case .focused(let id) where id == window.identity: return false
-            case .minimized(let id) where id == window.identity: return true
-            default: return window.minimized || window.appHidden
-            }
-        }
-    }
     @discardableResult
     func presentFocusFeedback(_ feedback: FocusFeedback?) -> Int {
         focusFeedbackProbe?.cancel(); focusFeedbackProbe = nil
@@ -2687,8 +2679,7 @@ import TaskbarCore
             for button in panel.buttons {
                 guard let item = button.reorderItem else { continue }
                 let members = item.windows.compactMap { token in windows.first { $0.token == token } }
-                let inactive = button.pinnedBundleID != nil ? (!members.isEmpty && inactiveForFeedback(members)) : inactiveForFeedback(members)
-                button.setWindowStateFeedback(selected: selectedForFeedback(members),windowInactive: inactive)
+                button.setWindowStateFeedback(selected: selectedForFeedback(members))
             }
         }
         if feedback != nil {

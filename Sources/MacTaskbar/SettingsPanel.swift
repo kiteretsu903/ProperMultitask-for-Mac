@@ -234,7 +234,7 @@ struct ShelfCategoryManagerData {
             "\(s.theme)|\(s.backgroundOpacity)|\(s.layout)|\(s.barSize)|\(s.alignment)|\(s.buttonWidth)|\(s.renderingMode)|\(s.pointerLight)",
             "\(s.outerMargin)|\(s.capsuleGap)|\(s.showAppsLabel)|\(s.groupItemsByApp)|\(s.mergeMode)|\(s.showMergedAppName)|\(s.edgeToEdgeAppIcons)",
             "\(s.autoHideTaskbar)|\(s.allSpaces)|\(s.fullscreenRevealDelay)|\(s.keepTaskbarSpaceClear)",
-            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
+            "\(s.previews)|\(s.previewHeight)|\(s.previewShowDelay)|\(s.previewHideDelay)|\(s.previewSmallQuality)|\(s.previewFullQuality)|\(s.previewFullDelay)|\(s.previewFullBackdrop)|\(s.previewImageCaching)|\(s.previewSmoothTransition)|\(s.previewStageManagerProtection)|\(controller.snapshots.protectedPreviewBytes)",
             "\(s.shelfAppearance)|\(s.shelfAnimation)|\(s.shelfConfiguration)|\(s.shelfNotificationBadges)|\(s.shelfShowMostUsed)",
             "\(controller.shelf.categoryUIRevision)",
             "\(s.taskbarNotificationBadges)",
@@ -862,21 +862,30 @@ struct ShelfCategoryManagerData {
             }
 
             Section {
-                Picker("Thumbnail quality", selection: model.binding(\Settings.previewSmallQuality)) {
-                    ForEach(PreviewCaptureQuality.thumbnailOptions, id: \.self) { Text($0.thumbnailTitle).tag($0) }
-                }
-                .accessibilityIdentifier("preview-small-quality")
+                Group {
+                    Picker("Thumbnail quality", selection: model.binding(\Settings.previewSmallQuality)) {
+                        ForEach(PreviewCaptureQuality.thumbnailOptions, id: \.self) { Text($0.thumbnailTitle).tag($0) }
+                    }
+                    .accessibilityIdentifier("preview-small-quality")
 
-                Picker("Full-size quality", selection: model.binding(\Settings.previewFullQuality)) {
-                    ForEach(PreviewCaptureQuality.fullSizeOptions, id: \.self) { Text($0.fullSizeTitle).tag($0) }
-                }
-                .accessibilityIdentifier("preview-full-quality")
+                    Picker("Full-size quality", selection: model.binding(\Settings.previewFullQuality)) {
+                        ForEach(PreviewCaptureQuality.fullSizeOptions, id: \.self) { Text($0.fullSizeTitle).tag($0) }
+                    }
+                    .accessibilityIdentifier("preview-full-quality")
 
-                slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
+                    slider("Full-size hover delay", model.fullPreviewDelay, range: 0...2, step: 0.1, unit: "s", id: "preview-full-delay")
+                }
+                .disabled(!settings.previews)
+
+                toggle(
+                    "Blur background during full-size preview",
+                    \Settings.previewFullBackdrop,
+                    subtitle: "Softly blurs other windows behind the full-size preview.",
+                    id: "preview-full-backdrop"
+                )
             } header: {
                 sectionTitle("Quality & Behavior")
             }
-            .disabled(!settings.previews)
         }
     }
 

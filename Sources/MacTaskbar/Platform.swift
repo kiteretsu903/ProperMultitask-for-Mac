@@ -46,7 +46,11 @@ enum AX {
         guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return (nil, .failure) }
         var point = CGPoint.zero, size = CGSize.zero
         guard AXValueGetValue(unsafeBitCast(p, to: AXValue.self), .cgPoint, &point),
-              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size) else { return (nil, .failure) }
+              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size),
+              point.x.isFinite, point.y.isFinite,
+              size.width.isFinite, size.height.isFinite,
+              size.width >= 0, size.height >= 0,
+              size.width <= 32768, size.height <= 32768 else { return (nil, .failure) }
         return (CGRect(origin: point, size: size), .success)
     }
     static func frame(_ e: AXUIElement) -> CGRect? {
@@ -1158,8 +1162,14 @@ final class WindowService {
         let width: Int; let height: Int
         init(id:WindowIdentity,quality:PreviewCaptureQuality,fullSize:Bool,size:CGSize?) {
             self.id = id; self.quality = quality; self.fullSize = fullSize
-            width = size.map { max(1,Int($0.width.rounded())) } ?? 0
-            height = size.map { max(1,Int($0.height.rounded())) } ?? 0
+            if let size, size.width.isFinite, size.height.isFinite,
+               size.width > 0, size.height > 0, size.width <= 32768, size.height <= 32768 {
+                width = max(1,Int(size.width.rounded()))
+                height = max(1,Int(size.height.rounded()))
+            } else {
+                width = 0
+                height = 0
+            }
         }
         var size: CGSize? { width == 0 ? nil : CGSize(width:width,height:height) }
     }

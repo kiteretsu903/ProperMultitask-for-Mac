@@ -66,12 +66,11 @@ final class TaskButton: NSView, NSDraggingSource {
         return max(height, icon + trailingWidth)
     }
     var selected = false
-    func setWindowStateFeedback(selected: Bool,windowInactive: Bool) {
-        guard self.selected != selected || self.windowInactive != windowInactive else { return }
-        self.selected = selected; self.windowInactive = windowInactive
+    func setWindowStateFeedback(selected: Bool) {
+        guard self.selected != selected else { return }
+        self.selected = selected
         controlSurface?.update(button: self)
     }
-    var windowInactive = false
     var hovered = false
     private(set) var shortcutBadgeNumber: Int?
     private(set) var style = TaskbarStyle()
@@ -415,7 +414,6 @@ final class BarPanel: NSPanel {
         let count: Int
         let merged: Bool
         let compact: Bool
-        let windowInactive: Bool
         let hidden: Bool
     }
 
@@ -423,7 +421,7 @@ final class BarPanel: NSPanel {
         ([shelfButton, stickiesButton] + buttons).map {
             ContentAppearance(id: $0.accessibilityIdentifier(),frame: $0.frame,
                 icon: $0.icon.map(ObjectIdentifier.init),text: $0.text,count: $0.count,
-                merged: $0.isMergedApp,compact: $0.compactContent,windowInactive: $0.windowInactive,hidden: $0.isHidden)
+                merged: $0.isMergedApp,compact: $0.compactContent,hidden: $0.isHidden)
         }
     }
 
