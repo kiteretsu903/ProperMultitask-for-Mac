@@ -296,11 +296,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var effectiveCanvasSize: NSSize {
         if let canvas { return canvas.bounds.size }
         if let hint = gestureWarmupTarget?() {
-            return Self.frame(anchor: hint.anchor,visible: hint.screen.visibleFrame,configuration: configuration,alignment: alignment).size
+            return resolvedFrame(anchor: hint.anchor,visible: hint.screen.visibleFrame).size
         }
         if let screen = NSScreen.main {
             let anchor = NSRect(x: screen.visibleFrame.midX,y: screen.visibleFrame.minY,width: 32,height: 32)
-            return Self.frame(anchor: anchor,visible: screen.visibleFrame,configuration: configuration,alignment: alignment).size
+            return resolvedFrame(anchor: anchor,visible: screen.visibleFrame).size
         }
         return NSSize(width: configuration.width,height: configuration.height)
     }
@@ -403,6 +403,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var opener = NSRect.zero
     private var currentStyle = TaskbarStyle()
     private var revealMotion: ShelfRevealMotion?
+    private var centeredRevealMotion: ShelfCenteredRevealMotion?
     private var revealSubmission: DispatchWorkItem?
     private var gesturePulse: ShelfDisplayPulse?
     private var pendingRevealFocus = false
@@ -461,10 +462,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var genieFailed = false
     private var genieFailureCount = 0
     private var animation: ShelfAnimation = .genie
-    private var genieEnabled: Bool { animation.usesGenie && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private(set) var centeredPresentation = false
+    private(set) var allowTaskbarPinning = true
+    private(set) var lastOutsideDismissUptime: TimeInterval?
+    private var usesGenieAnimation: Bool { !centeredPresentation && animation.usesGenie }
+    private var genieEnabled: Bool { usesGenieAnimation && !genieFailed && (layerGenieEnabled || (!currentStyle.usesLiquidGlass && GenieEffect.isAvailable)) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var genieDuration: TimeInterval { 0.50 / animation.playbackRate }
     var genieAnimating: Bool { genie.isAnimating || layerGenie.isAnimating }
-    var presentationDefersInventory: Bool { gestureSession != nil || revealSubmission != nil || revealMotion != nil || genieAnimating || revealHost?.isRevealing == true }
+    var presentationDefersInventory: Bool { gestureSession != nil || revealSubmission != nil || revealMotion != nil || centeredRevealMotion != nil || genieAnimating || revealHost?.isRevealing == true }
     var presentationAnimating: Bool { presentationDefersInventory || launchDepartureActive }
     var animationDiagnostics: [String:Any] {
         let frames = genie.diagnostics
@@ -493,6 +498,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private(set) var revealProgress: Double {
         get {
             if layerGenie.isAnimating { return 1-layerGenie.progress }
+            if let centered = centeredRevealMotion { return centered.sample(at:CACurrentMediaTime()) }
             return revealMotion?.sample(at:CACurrentMediaTime()).size ?? storedRevealProgress
         }
         set { storedRevealProgress = newValue }
@@ -501,13 +507,15 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var revealEnvelope = NSRect.zero
     private var revealHost: ShelfRevealHost?
     private(set) var launchDepartureActive = false
-    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie, style: TaskbarStyle? = nil, showMostUsed: Bool? = nil) {
-        let geometryChanged = value != configuration || self.alignment != alignment
+    func configure(_ value: ShelfConfiguration, alignment: TaskbarAlignment, appearance: ShelfAppearance = .dark, animation: ShelfAnimation = .genie, style: TaskbarStyle? = nil, showMostUsed: Bool? = nil, centeredPresentation: Bool = false, allowTaskbarPinning: Bool = true) {
+        let geometryChanged = value != configuration || self.alignment != alignment || self.centeredPresentation != centeredPresentation
         let animationChanged = self.animation != animation
         let styleChanged = style.map { $0 != currentStyle } ?? false
         let backendChanged = style.map { $0.usesLiquidGlass != currentStyle.usesLiquidGlass } ?? false
         let mostUsedChanged = showMostUsed.map { $0 != self.showMostUsed } ?? false
-        guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged || mostUsedChanged else { return }
+        let pinningChanged = self.allowTaskbarPinning != allowTaskbarPinning
+        guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged || mostUsedChanged || pinningChanged else { return }
+        if pinningChanged { self.allowTaskbarPinning = allowTaskbarPinning }
         if mostUsedChanged, let enabled = showMostUsed { setShowMostUsed(enabled) }
         guard geometryChanged || shelfAppearance != appearance || animationChanged || styleChanged else { return }
         if gestureSession != nil || deferredOpeningGesture != nil { cancelGesturePresentation(notify:true) }
@@ -517,11 +525,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         invalidateBrowseSceneCache()
         hiddenContentPrepared = false
         if geometryChanged { establishedRootGrid = nil }
-        configuration = value; self.alignment = alignment; shelfAppearance = appearance; self.animation = animation
+        configuration = value; self.alignment = alignment; shelfAppearance = appearance; self.animation = animation; self.centeredPresentation = centeredPresentation
         if let style { currentStyle = style }
         if geometryChanged { canvas?.configuration = value }
         // Drop a cached icon plane so a material switch cannot retain old glass.
-        if styleChanged || animationChanged { genieSurface?.motionLayer.shouldRasterize = false }
+        if styleChanged || animationChanged || geometryChanged { genieSurface?.motionLayer.shouldRasterize = false }
         if backendChanged, let surface = genieSurface {
             genie.cancel(); layerGenie.cancel(); revealHost?.windowWarpActive = false
             surface.restoreForMaterialChange()
@@ -534,7 +542,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 flushDeferredPresentation()
             } else { finishClose(epoch:intent.presentationEpoch) }
         }
-        canvas?.style(currentStyle,appearance: shelfAppearance,calibratedControls:animation.usesGenie); genieSurface?.refreshBackdrop()
+        canvas?.style(currentStyle,appearance: shelfAppearance,calibratedControls:usesGenieAnimation); genieSurface?.refreshBackdrop()
         if alertPopover.isShown {
             alertPopover.update(alerts:setupAlerts,usesLiquidGlass:canvas?.usesLiquidGlass ?? false,appearance:canvas?.effectiveAppearance)
         }
@@ -648,7 +656,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             // cannot hold up discovery. Cached apps remain available immediately.
             async let scan = index.scan()
             applyCatalogue(cached)
-            if !animation.usesGenie && panel == nil {
+            if !usesGenieAnimation && panel == nil {
                 makePanel()
                 canvas?.layoutSubtreeIfNeeded()
             }
@@ -708,9 +716,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func accessibilityDisplayChanged() {
         if gestureSession != nil { accessibilityAppearancePending = true; return }
         accessibilityAppearancePending = false
-        canvas?.style(currentStyle,appearance:shelfAppearance,calibratedControls:animation.usesGenie); genieSurface?.refreshBackdrop()
+        canvas?.style(currentStyle,appearance:shelfAppearance,calibratedControls:usesGenieAnimation); genieSurface?.refreshBackdrop()
         if readGestureReduceMotion() {
-            cancelRevealSubmission(); gesturePulse?.invalidate(); gesturePulse = nil; cancelGenie(); canvas?.cancelContentMotion()
+            cancelRevealSubmission(); revealMotion = nil; centeredRevealMotion = nil; gesturePulse?.invalidate(); gesturePulse = nil; cancelGenie(); canvas?.cancelContentMotion()
             if intent.wantsVisible {
                 revealProgress = 1; settleReveal()
                 _ = intent.presented(epoch: intent.presentationEpoch)
@@ -753,7 +761,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         // An empty launch has no existing grid to protect. Populate it once
         // as soon as discovery completes, on the same fixed-size icon plane.
         let initialGrid = catalogue.isEmpty && !values.isEmpty && intent.wantsVisible &&
-            (revealSubmission != nil || revealMotion != nil) && !animation.usesGenie
+            (revealSubmission != nil || revealMotion != nil || centeredRevealMotion != nil) && !usesGenieAnimation
         if intent.drag != nil || (presentationAnimating && !initialGrid) || horizontalMotionActive || canvas?.closingFolder == true || categoryBusy {
             deferredCatalogue = (values,applyPreset || deferredCatalogue?.preset == true,confirmed)
             return
@@ -1235,25 +1243,31 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             initializeHidden = direction == .inward && (panel?.isVisible != true || panel?.alphaValue == 0)
             recordEvent("gesturePreparationStarted",details:["token":sample.token,"phase":String(describing:sample.phase),
                           "hardwareTime":sample.inputTime ?? -1,"inputReceivedAt":sample.receivedTime ?? -1])
-            cancelRevealSubmission(); gesturePulse?.invalidate(); gesturePulse = nil; cancelGenie(preservingGlass:direction == .outward); revealHost?.cancelReveal(); revealHost?.cancelDeparture()
+            let interruptedCentered = direction == .outward ? centeredRevealMotion?.sample(at:CACurrentMediaTime()) : nil
+            cancelRevealSubmission(); revealMotion = nil; centeredRevealMotion = nil; gesturePulse?.invalidate(); gesturePulse = nil; cancelGenie(preservingGlass:direction == .outward); revealHost?.cancelReveal(); revealHost?.cancelDeparture()
             if direction == .inward {
                 preparingGesture=true; toggle(at:anchor,on:screen,style:style,preserveBrowsePosition:true); preparingGesture=false
             }
             guard let panel else { return false }
             let reduced = readGestureReduceMotion()
+            let initialVisibility = interruptedCentered ?? startingVisibility
+            let initialProgress = reduced ? (interruptedCentered != nil ? 1 : startingVisibility) : initialVisibility
             let limit = reduced ? 0 : ShelfGestureOverpull.limit(frame:revealFrame)
             let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
                 : ShelfGestureOverpull.envelope(frame:revealFrame,limit:limit,shadowInset:ShelfGestureOverpull.shadowPadding)
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            measureGesturePreparation("gestureEnvelope",active:true) { settleReveal(visibleOpacity:startingVisibility,envelope:envelope,draw:direction != .inward) }
+            measureGesturePreparation("gestureEnvelope",active:true) { settleReveal(visibleOpacity:initialVisibility,envelope:envelope,draw:direction != .inward && interruptedCentered == nil) }
             if direction == .inward {
                 measureGesturePreparation("project",active:true) { project() }
             }
             revealHost?.setHeaderVisible(true)
             revealHost?.beginGesturePresentation(reduced:reduced)
-            revealProgress = startingVisibility
-            startGesturePlayback(sample.token,direction:direction,from:startingVisibility,panel:panel,
-                                 overpullLimit:limit,reduced:reduced,progress:startingVisibility,freshHiddenOpening:initializeHidden && !reduced,
+            if interruptedCentered != nil {
+                revealHost?.setGesturePose(progress:initialProgress,alpha:initialVisibility)
+            }
+            revealProgress = initialVisibility
+            startGesturePlayback(sample.token,direction:direction,from:initialVisibility,panel:panel,
+                                 overpullLimit:limit,reduced:reduced,progress:initialProgress,freshHiddenOpening:initializeHidden && !reduced,
                                  startPulse:!(initializeHidden && !reduced),latestSample:latestSample,needsOpeningFocus:initializeHidden)
             if initializeHidden && !reduced { gestureSession?.firstDisplayInput = firstDisplayInput }
             if initializeHidden, !reduced, sample.phase == .tracking, let latestSample {
@@ -1535,13 +1549,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let wasOccupied = occupied, wasVisible = intent.wantsVisible, sameDisplay = displayID == id
         let styleChanged = currentStyle != style
         if styleChanged { invalidateBrowseSceneCache() }
-        let reuseWindow = (preparingGesture || !animation.usesGenie) && !nativeWindowNeedsRenewal && panel != nil
+        let reuseWindow = (preparingGesture || !usesGenieAnimation) && !nativeWindowNeedsRenewal && panel != nil
         if wasVisible { rememberBrowsePosition() }
         if launchDepartureActive { revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false }
         if dragID != nil { cancelDrag(restore: true) }
         cancelNavigation(); canvas?.cancelCategoryDensityMotion(); canvas?.browseTransition.cancel(); queryWork?.cancel()
-        let reverseGlass = style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
-            Self.frame(anchor:anchor,visible:display.visibleFrame,configuration:configuration,alignment:alignment) == revealFrame
+        let reverseGlass = !centeredPresentation && style.usesLiquidGlass && !styleChanged && sameDisplay && genieAnimating &&
+            resolvedFrame(anchor:anchor,visible:display.visibleFrame) == revealFrame
         intent.toggle(display:id,preservingContent:reverseGlass); onVisibilityChange?(intent.wantsVisible, intent.wantsVisible ? intent.display : nil); opener = anchor; currentStyle = style
         if reverseGlass {
             if intent.wantsVisible {
@@ -1558,7 +1572,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             invalidateBrowseSceneCache()
         }
         if !intent.wantsVisible {
-            if animation.usesGenie { invalidateBrowseSceneCache() }
+            if usesGenieAnimation { invalidateBrowseSceneCache() }
             canvas?.letterIndex.endScrubbing(animated:false); canvas?.cancelLetterJumpMotion()
         }
         if intent.wantsVisible {
@@ -1580,11 +1594,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
             canvas?.search.text = ""; canvas?.cancelContentMotion(); wheelInput = ShelfWheelInput()
             measureGesturePreparation("presence") { publishPresence() }
-            let destination = Self.frame(anchor: anchor,visible: display.visibleFrame,configuration: configuration,alignment: alignment)
+            let destination = resolvedFrame(anchor: anchor,visible: display.visibleFrame)
             let prepareLayout = !wasOccupied || !sameDisplay || destination != revealFrame
             let singlePassGenie = !preparingGesture && genieEnabled && layerGenieEnabled
             revealFrame = destination
-            revealEnvelope = ShelfReveal.envelope(anchor:opener,destination:destination)
+            revealEnvelope = centeredPresentation
+                ? destination.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
+                : ShelfReveal.envelope(anchor:opener,destination:destination)
             revealHost?.logicalSize = revealFrame.size
             // Prepare one full-size layout before exposing the icon-sized surface.
             if prepareLayout && !preparingGesture {
@@ -1594,17 +1610,17 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 canvas?.finishSearchHeaderResize()
                 cancelGenie()
                 if !singlePassGenie {
-                    let frame = genieEnabled || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    let frame = genieEnabled || centeredPresentation || readGestureReduceMotion()
                         ? destination.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
                     if panel?.frame != frame { panel?.setFrame(frame,display:false) }
                 }
                 revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
                 revealHost?.present(NSRect(origin: .zero,size: revealFrame.size),
-                                    preparingScale:animation.usesScale && !wasOccupied && reuseWindow && !styleChanged)
+                                    preparingScale:!centeredPresentation && animation.usesScale && !wasOccupied && reuseWindow && !styleChanged)
             }
             measureGesturePreparation("style") {
-                if !reuseWindow || styleChanged || canvas?.calibratedGlassControls != animation.usesGenie {
-                    canvas?.style(style,appearance:shelfAppearance,calibratedControls:animation.usesGenie)
+                if !reuseWindow || styleChanged || canvas?.calibratedGlassControls != usesGenieAnimation {
+                    canvas?.style(style,appearance:shelfAppearance,calibratedControls:usesGenieAnimation)
                 }
             }
             // Preparing the retained window can report its old clip position.
@@ -1618,7 +1634,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             if !singlePassGenie {
                 measureGesturePreparation("layout") { canvas?.layoutSubtreeIfNeeded() }
             }
-            if !wasOccupied || !sameDisplay { revealProgress = 0 }
+            if !wasOccupied || !sameDisplay { revealMotion = nil; centeredRevealMotion = nil; revealProgress = 0 }
             if genieEnabled && !genieAnimating { panel?.alphaValue = 0 }
             if !genieAnimating { revealHost?.setHeaderVisible(true) }
             if !singlePassGenie {
@@ -1626,12 +1642,12 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     panel?.orderFrontRegardless(); panel?.makeKey()
                     // Glass needs a key window now. The editor can wait until
                     // the first keystroke or settlement on a fresh flat reveal.
-                    pendingRevealFocus = firstPresentation && !animation.usesGenie && !wasOccupied
+                    pendingRevealFocus = firstPresentation && !usesGenieAnimation && !wasOccupied
                     if !pendingRevealFocus { canvas?.focusSearch(explicit:false) }
                 }
                 // Prepare the material and canvas while hidden so the first
                 // draw cannot consume the start of the Scale spring.
-                let prepareScale = animation.usesScale && !wasOccupied && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let prepareScale = !centeredPresentation && animation.usesScale && !wasOccupied && !readGestureReduceMotion()
                 if prepareScale {
                     let (seed,final) = Self.revealCoordinates(opener,destination,in:revealEnvelope)
                     revealHost?.prepareScale(animation,seed:seed,final:final)
@@ -1649,11 +1665,13 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     func updateVisibleFrame(on screen: NSScreen) {
         cancelGesturePresentation(notify:true)
         guard occupied, intent.wantsVisible else { return }
-        let destination = Self.frame(anchor: opener,visible: screen.visibleFrame,configuration: configuration,alignment: alignment)
+        let destination = resolvedFrame(anchor: opener,visible: screen.visibleFrame)
         guard destination != revealFrame else { return }
         cancelGenie()
         revealFrame = destination; revealHost?.logicalSize = destination.size
-        revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: destination)
+        revealEnvelope = centeredPresentation
+            ? destination.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
+            : ShelfReveal.envelope(anchor: opener,destination: destination)
         if revealProgress == 1 { settleReveal() }
         else { animateVisibility() }
         canvas?.layoutSubtreeIfNeeded()
@@ -1661,6 +1679,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func updateAnchor(_ anchor: NSRect, on display: UInt32) {
         if occupied && displayID == display { opener = anchor }
+    }
+    private func resolvedFrame(anchor: NSRect, visible: NSRect) -> NSRect {
+        centeredPresentation
+            ? Self.centeredFrame(visible: visible,configuration: configuration)
+            : Self.frame(anchor: anchor,visible: visible,configuration: configuration,alignment: alignment)
+    }
+    static func centeredFrame(visible: NSRect, configuration: ShelfConfiguration = .init()) -> NSRect {
+        let safe = visible.insetBy(dx: min(12,visible.width/8),dy: min(12,visible.height/8))
+        let width = min(configuration.width,max(1,safe.width))
+        let height = min(configuration.height,max(1,safe.height))
+        let x = min(max(safe.minX,(safe.midX-width/2).rounded()),safe.maxX-width)
+        let y = min(max(safe.minY,(safe.midY-height/2).rounded()),safe.maxY-height)
+        return NSRect(x: x,y: y,width: width,height: height).integral
     }
     static func frame(anchor: NSRect, visible: NSRect, configuration: ShelfConfiguration = .init(), alignment: TaskbarAlignment = .center) -> NSRect {
         let safe = visible.insetBy(dx: min(12,visible.width/8),dy: min(12,visible.height/8))
@@ -1693,7 +1724,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     // Button reveals only need the first backing. Pinch also keeps content warm
     // after catalogue changes. The real opening always chooses its own display.
     private var needsHiddenPreparation: Bool {
-        !hiddenContentPrepared && (gestureWarmupTarget != nil || (!animation.usesGenie && establishedRootGrid == nil))
+        !hiddenContentPrepared && (gestureWarmupTarget != nil || (!usesGenieAnimation && establishedRootGrid == nil))
     }
     private func scheduleHiddenPreparation() {
         guard intent.lifecycle == .running, loaded, categoryLoaded, !occupied, !presentationAnimating,
@@ -1708,8 +1739,8 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.makePanel()
             guard let panel = self.panel else { return }
             let hint = self.gestureWarmupTarget?()
-            let frame = hint.map { Self.frame(anchor:$0.anchor,visible:$0.screen.visibleFrame,
-                                              configuration:self.configuration,alignment:self.alignment) }
+            let frame = hint.map { self.resolvedFrame(anchor:$0.anchor,visible:$0.screen.visibleFrame) }
+                ?? (self.centeredPresentation ? NSScreen.main.map { Self.centeredFrame(visible:$0.visibleFrame,configuration:self.configuration) } : nil)
                 ?? NSRect(origin:.zero,size:NSSize(width:self.configuration.width,height:self.configuration.height))
             let savedIntent = self.intent, savedListScroll = self.listScroll, ignoresMouse = panel.ignoresMouseEvents
             self.preparingHiddenContent = true
@@ -1720,14 +1751,14 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.browsingSnapshot = nil; self.librarySnapshot = nil
             }
             panel.alphaValue = 0; panel.ignoresMouseEvents = true
-            self.canvas?.style(self.currentStyle,appearance:self.shelfAppearance,calibratedControls:self.animation.usesGenie)
+            self.canvas?.style(self.currentStyle,appearance:self.shelfAppearance,calibratedControls:self.usesGenieAnimation)
             self.revealHost?.logicalSize = frame.size
             let reduced = self.readGestureReduceMotion()
             let envelope = reduced ? frame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
                 : ShelfGestureOverpull.envelope(frame:frame,limit:0.1,shadowInset:ShelfGestureOverpull.shadowPadding)
             self.revealHost?.place(frame,in:envelope,opacity:0,draw:false)
             self.project(); self.revealHost?.setHeaderVisible(true)
-            if !reduced, let hint, self.animation.usesScale {
+            if !reduced, !self.centeredPresentation, let hint, self.animation.usesScale {
                 let window = ShelfReveal.envelope(anchor:hint.anchor,destination:frame)
                 let (seed,target) = Self.revealCoordinates(hint.anchor,frame,in:window)
                 self.revealHost?.prepareScale(self.animation,seed:seed,final:target)
@@ -1738,7 +1769,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             self.hiddenContentPrepared = true
             // Yield to any opening already queued during the first layout.
             // Only prime an editor if the same panel is still unused.
-            if !self.animation.usesGenie && self.establishedRootGrid == nil {
+            if !self.usesGenieAnimation && self.establishedRootGrid == nil {
                 DispatchQueue.main.async { [weak self, weak panel] in
                     guard let self, let panel, self.panel === panel, self.hiddenContentPrepared,
                           self.intent.lifecycle == .running, !self.occupied, self.establishedRootGrid == nil else { return }
@@ -1766,7 +1797,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         }
         let c = ShelfCanvas(frame: NSRect(origin: .zero,size: p.frame.size)); c.autoresizingMask = [.width,.height]
         c.configuration = configuration
-        c.style(currentStyle,appearance:shelfAppearance,calibratedControls:animation.usesGenie)
+        c.style(currentStyle,appearance:shelfAppearance,calibratedControls:usesGenieAnimation)
         let host = ShelfRevealHost(canvas: c,shadowInset:ShelfReveal.shadowInset); host.autoresizingMask = [.width,.height]
         p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
         c.browseModeChanged = { [weak self] in self?.switchBrowseMode($0) }
@@ -1915,6 +1946,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     func dismiss(_ reason: ShelfDismissal, launchSpeed: Double = 1, afterLaunchDeparture: (() -> Void)? = nil) {
         let wasAnimating = presentationAnimating
+        let wasPresented = occupied || intent.wantsVisible
         cancelGesturePresentation(notify:true)
         if authorizingRemoval {
             switch reason { case .outsideInteraction,.escape: return; default: break }
@@ -1926,6 +1958,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         switch reason { case .outsideInteraction,.escape,.appLaunch: immediate = false; default: immediate = true }
         // A second activation/click cannot restart the bounded launch departure.
         if launchDepartureActive && !immediate { return }
+        if case .outsideInteraction = reason, wasPresented {
+            lastOutsideDismissUptime = ProcessInfo.processInfo.systemUptime
+        }
         pendingRevealFocus = false
         cancelDrag(restore: true); cancelNavigation(); queryWork?.cancel()
         canvas?.browseTransition.cancel()
@@ -1935,7 +1970,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         canvas?.cancelRename(); renameID = nil
         if immediate && occupied {
             hiddenContentPrepared = false
-            let reuseFlatWindow = reason == .settings && !animation.usesGenie && !wasAnimating && genieSurface == nil
+            let reuseFlatWindow = reason == .settings && !usesGenieAnimation && !wasAnimating && genieSurface == nil
             if !reuseFlatWindow { nativeWindowNeedsRenewal = true }
         }
         intent.dismiss(immediate: immediate)
@@ -1945,7 +1980,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             canvas?.finishSearchHeaderResize()
             revealHost?.setHeaderVisible(false); revealHost?.cancelReveal(); revealHost?.cancelDeparture(); launchDepartureActive = false
             revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
-            revealMotion = nil; opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
+            revealMotion = nil; centeredRevealMotion = nil; opacity = 0; revealProgress = 0; endVisibleSession(); publishPresence(); flushDeferredPresentation()
         } else if case .appLaunch = reason {
             let wasAnimating = presentationAnimating
             cancelRevealSubmission()
@@ -1986,14 +2021,55 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         cancelRevealSubmission()
         guard let panel else { return }
         let epoch = intent.presentationEpoch, opening = intent.wantsVisible
-        if genieEnabled { revealMotion = nil; animateGenie(epoch:epoch,opening:opening); return }
+        if genieEnabled { revealMotion = nil; centeredRevealMotion = nil; animateGenie(epoch:epoch,opening:opening); return }
         // A material switch can leave a settled Genie viewport around the
         // host. Flat tracks use window-local coordinates throughout.
         if genieSurface != nil {
             unwrapGenieSurface()
             revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
         }
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduced = readGestureReduceMotion()
+        if centeredPresentation {
+            let envelope = revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
+            revealEnvelope = envelope
+            if panel.frame != envelope { panel.setFrame(envelope,display:false) }
+            revealHost?.setBoundsOrigin(NSPoint(x:-ShelfReveal.shadowInset,y:-ShelfReveal.shadowInset))
+            canvas?.suspendPointerLight()
+            let submit = DispatchWorkItem { [weak self] in
+                guard let self, let host = self.revealHost, self.intent.presentationEpoch == epoch else { return }
+                self.revealSubmission = nil
+                let currentProgress = self.revealProgress
+                if self.revealMotion == nil && self.centeredRevealMotion == nil && currentProgress == (opening ? 1 : 0) {
+                    self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)
+                    return
+                }
+                let motion = ShelfCenteredRevealMotion(closing:!opening,reduced:reduced,from:currentProgress)
+                if motion.duration == 0 {
+                    self.centeredRevealMotion = nil
+                    self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)
+                    return
+                }
+                self.revealMotion = nil
+                CATransaction.begin()
+                CATransaction.setCompletionBlock { [weak self, motion] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.intent.presentationEpoch == epoch,
+                              self.centeredRevealMotion === motion else { return }
+                        self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)
+                    }
+                }
+                host.animateCentered(motion)
+                if opening && self.pendingRevealFocus { self.panel?.displayIfNeeded() }
+                self.panel?.alphaValue = 1
+                motion.start = CACurrentMediaTime()
+                self.centeredRevealMotion = motion
+                CATransaction.commit()
+                CATransaction.flush()
+            }
+            revealSubmission = submit
+            DispatchQueue.main.async(execute:submit)
+            return
+        }
         revealEnvelope = ShelfReveal.envelope(anchor: opener,destination: revealFrame)
         let envelope = reduced ? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset) : revealEnvelope
         if panel.frame != envelope { panel.setFrame(envelope,display:false) }
@@ -2003,10 +2079,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let submit = DispatchWorkItem { [weak self] in
             guard let self, let host = self.revealHost, self.intent.presentationEpoch == epoch else { return }
             self.revealSubmission = nil
-            if self.revealMotion == nil && self.revealProgress == (opening ? 1 : 0) {
+            if self.revealMotion == nil && self.centeredRevealMotion == nil && self.revealProgress == (opening ? 1 : 0) {
                 self.finishReveal(epoch:epoch,opening:opening,reduced:reduced)
                 return
             }
+            self.centeredRevealMotion = nil
             let motion = ShelfRevealMotion(animation:self.animation,closing:!opening,reduced:reduced,
                                            from:self.revealProgress,previous:self.revealMotion)
             CATransaction.begin()
@@ -2032,16 +2109,27 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     // The model is already at the destination. On actual input, release
     // the residual travel at the same point as an opening folder.
     private func finishRevealForInput() {
-        guard intent.wantsVisible, revealSubmission == nil, let motion = revealMotion, !motion.reduced,
+        guard intent.wantsVisible, revealSubmission == nil else { return }
+        if let motion = centeredRevealMotion {
+            guard !motion.reduced, CACurrentMediaTime()-motion.start >= motion.duration*0.7 else { return }
+            finishReveal(epoch:intent.presentationEpoch,opening:true,reduced:false,handlingInput:true)
+            return
+        }
+        guard let motion = revealMotion, !motion.reduced,
               CACurrentMediaTime()-motion.start >= ShelfSpring.openingInteractionDelay*motion.duration/ShelfSpring.duration(closing:false) else { return }
         finishReveal(epoch:intent.presentationEpoch,opening:true,reduced:false,handlingInput:true)
     }
 
     private func finishReveal(epoch:UInt64,opening:Bool,reduced:Bool,handlingInput:Bool = false) {
+        let wasCentered = centeredRevealMotion != nil
         revealMotion = nil
+        centeredRevealMotion = nil
         revealProgress = opening ? 1 : 0
         guard opening else { finishClose(epoch:epoch); return }
-        if !reduced && revealHost?.settleFlatReveal() == true {
+        if wasCentered {
+            revealHost?.settleCenteredReveal()
+            opacity = 1
+        } else if !reduced && revealHost?.settleFlatReveal() == true {
             opacity = 1
         } else { settleReveal() }
         _ = intent.presented(epoch:epoch)
@@ -2239,6 +2327,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func settleReveal(visibleOpacity: Double = 1, envelope: NSRect? = nil, draw: Bool = true) {
         revealMotion = nil
+        centeredRevealMotion = nil
         let envelope = envelope ?? revealFrame.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
         opacity = visibleOpacity
         if currentStyle.usesLiquidGlass, let surface = genieSurface, surface.usesNativeMaterial, panel?.isVisible == true {
@@ -2252,6 +2341,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private func finishClose(epoch: UInt64) {
         guard intent.presented(epoch: epoch), !intent.wantsVisible else { return }
         revealMotion = nil
+        centeredRevealMotion = nil
         canvas?.keyboardFocusVisible = false
         canvas?.suspendPointerLight()
         panel?.alphaValue = 0; panel?.orderOut(nil); cancelGenie(resetWarp:false)
@@ -2367,7 +2457,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     // The temporary animation envelope overlaps the opener. Keep repeated physical
     // clicks on that icon working even while this window covers the taskbar button.
     @discardableResult func handleCoveredOpener(_ event: NSEvent) -> Bool {
-        guard occupied, let panel, event.window === panel else { return false }
+        guard !centeredPresentation, occupied, let panel, event.window === panel else { return false }
         let point = panel.convertPoint(toScreen:event.locationInWindow)
         guard opener.contains(point) else { return false }
         // During pinch overpull the live plate can cover the opener itself.
@@ -3706,7 +3796,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
             }
         }
         guard loaded, loadError == nil, saveError == nil else { return menu }
-        if apps[appID] != nil && !appID.hasPrefix("path:") {
+        if allowTaskbarPinning && apps[appID] != nil && !appID.hasPrefix("path:") {
             menu.divider()
             let pinned = isPinnedToTaskbar?(appID) ?? false
             menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol:pinned ? "pin.slash" : "pin") { [weak self] in

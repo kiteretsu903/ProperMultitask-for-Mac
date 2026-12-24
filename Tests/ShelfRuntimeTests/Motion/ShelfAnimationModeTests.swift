@@ -591,4 +591,150 @@ final class ShelfAnimationModeTests: XCTestCase {
         }
     }
 
+    @MainActor func testCenteredFrameCentersAndClampsWithinSafeInset() {
+        let config = ShelfConfiguration()
+        let full = ShelfPortal.centeredFrame(visible: NSRect(x: 0, y: 0, width: 1920, height: 1080), configuration: config)
+        XCTAssertEqual(full, NSRect(x: 460, y: 180, width: 1000, height: 720))
+
+        let odd = ShelfPortal.centeredFrame(visible: NSRect(x: 1920, y: 100, width: 1441, height: 901), configuration: config)
+        XCTAssertEqual(odd.size, NSSize(width: 1000, height: 720))
+        XCTAssertEqual(odd.midX, 1920 + 1441 / 2.0, accuracy: 0.5)
+        XCTAssertEqual(odd.midY, 100 + 901 / 2.0, accuracy: 0.5)
+
+        let compact = ShelfPortal.centeredFrame(visible: NSRect(x: 10, y: 20, width: 600, height: 400), configuration: config)
+        XCTAssertEqual(compact, NSRect(x: 22, y: 32, width: 576, height: 376))
+
+        let tiny = ShelfPortal.centeredFrame(visible: NSRect(x: 0, y: 0, width: 64, height: 48), configuration: config)
+        XCTAssertEqual(tiny, NSRect(x: 8, y: 6, width: 48, height: 36))
+    }
+
+    @MainActor func testCenteredPresentationUsesCenteredScaleOpacityAndHandsOffToPinch() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let config = ShelfConfiguration()
+        let expectedFrame = ShelfPortal.centeredFrame(visible: screen.visibleFrame, configuration: config)
+        let cases: [(ShelfAnimation, SurfaceRenderingMode)] = [
+            (.genie, .normal),
+            (.scale, .liquidGlass),
+            (.softFocusFast, .normal),
+        ]
+        for (animation, mode) in cases {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let portal = ShelfPortal(
+                directory: directory,
+                catalogueProvider: ApplicationIndex(directory: directory, roots: []),
+                gestureReduceMotion: { false }
+            )
+            let style = TaskbarStyle(renderingMode: mode)
+            portal.configure(config, alignment: .left, animation: animation, style: style, centeredPresentation: true)
+            portal.start()
+            do {
+                portal.toggleFromShortcut(at: .zero, on: screen, style: style)
+                let panel = try XCTUnwrap(portal.panel)
+                let host = try XCTUnwrap(panel.contentView as? ShelfRevealHost)
+                XCTAssertEqual(portal.visibleInteractionFrame, expectedFrame)
+                XCTAssertEqual(portal.animationDiagnostics["backend"] as? String, "coreAnimation")
+                for closing in [false, true] {
+                    if closing { portal.dismiss(.escape) }
+                    try await self.waitUntil("Centered reveal did not start") { host.isRevealing }
+                    XCTAssertFalse(portal.genieAnimating)
+                    XCTAssertFalse(host.keepsFlatSurface)
+                    XCTAssertFalse(host.canvas.material.isHidden)
+                    XCTAssertNil(host.layer?.mask)
+                    let clip = try XCTUnwrap(host.canvas.superview?.superview)
+                    XCTAssertNil(clip.layer?.mask)
+                    XCTAssertNil(host.canvas.layer?.animation(forKey: "shelf-reveal"))
+                    let motionLayer = try XCTUnwrap(host.canvas.superview?.layer)
+                    for layer in [motionLayer, host.softShadow] {
+                        let group = try XCTUnwrap(layer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+                        let tracks = try XCTUnwrap(group.animations as? [CAKeyframeAnimation])
+                        let opacity = try XCTUnwrap(tracks.first { $0.keyPath == "opacity" }?.values as? [NSNumber])
+                        XCTAssertEqual(opacity.first?.doubleValue ?? -1, closing ? 1 : 0, accuracy: 0.001)
+                        XCTAssertEqual(opacity.last?.doubleValue ?? -1, closing ? 0 : 1, accuracy: 0.001)
+                        let transforms = try XCTUnwrap(tracks.first { $0.keyPath == "transform" }?.values as? [NSValue])
+                        let first = try XCTUnwrap(transforms.first?.caTransform3DValue)
+                        let last = try XCTUnwrap(transforms.last?.caTransform3DValue)
+                        XCTAssertEqual(first.m11, closing ? 1.0 : 0.92, accuracy: 0.001)
+                        XCTAssertEqual(first.m22, closing ? 1.0 : 0.92, accuracy: 0.001)
+                        XCTAssertEqual(last.m11, closing ? 0.92 : 1.0, accuracy: 0.001)
+                        XCTAssertEqual(last.m22, closing ? 0.92 : 1.0, accuracy: 0.001)
+                        XCTAssertEqual(first.m24, 0)
+                        XCTAssertEqual(last.m24, 0)
+                        let collapsed = closing ? last : first
+                        let expectedCollapsed = ShelfGestureOverpull.presentationFrame(
+                            NSRect(origin: .zero, size: host.logicalSize),
+                            progress: 0
+                        )
+                        XCTAssertEqual(collapsed.m41, expectedCollapsed.minX, accuracy: 0.01)
+                        XCTAssertEqual(collapsed.m42, host.logicalSize.height - expectedCollapsed.maxY, accuracy: 0.01)
+                    }
+                    try await self.waitUntil("Centered reveal did not settle") { !portal.presentationAnimating }
+                    XCTAssertEqual(portal.revealProgress, closing ? 0 : 1)
+                }
+
+                // Handoff: open via shortcut, interrupt mid-opening with outward pinch without snapping to full open.
+                portal.toggleFromShortcut(at: .zero, on: screen, style: style)
+                try await self.waitUntil("Mid-opening progress not reached") { host.isRevealing && portal.revealProgress > 0.05 && portal.revealProgress < 0.95 }
+                let handoffProgress = portal.revealProgress
+                XCTAssertTrue(portal.trackGesture(.init(token: 1, direction: .outward, ownsGesture: true, amount: 0.25, velocity: 1.5, phase: .tracking), at: .zero, on: screen, style: style))
+                let takenOverProgress = try XCTUnwrap(portal.animationDiagnostics["gestureProgress"] as? Double)
+                XCTAssertLessThan(takenOverProgress, 1.0)
+                XCTAssertGreaterThanOrEqual(takenOverProgress, max(0, handoffProgress - 0.05))
+                XCTAssertTrue(portal.trackGesture(.init(token: 1, direction: .outward, ownsGesture: true, amount: 0.6, velocity: 2.5, phase: .ended), at: .zero, on: screen, style: style))
+                try await self.waitUntil("Outward pinch close did not settle") { !portal.occupied && !portal.presentationAnimating }
+
+                // Handoff: open via inward pinch at centered frame, close via Escape.
+                XCTAssertTrue(portal.trackGesture(.init(token: 2, direction: .inward, ownsGesture: true, amount: 0.6, velocity: 2.5, phase: .tracking), at: .zero, on: screen, style: style))
+                XCTAssertTrue(portal.trackGesture(.init(token: 2, direction: .inward, ownsGesture: true, amount: 0.6, velocity: 2.5, phase: .ended), at: .zero, on: screen, style: style))
+                try await self.waitUntil("Inward pinch open did not settle") { portal.intent.wantsVisible && !portal.presentationAnimating }
+                XCTAssertEqual(portal.visibleInteractionFrame, expectedFrame)
+                portal.dismiss(.escape)
+                try await self.waitUntil("Centered close after pinch did not settle") { !portal.occupied && !portal.presentationAnimating }
+                try await portal.stop()
+            } catch {
+                try? await portal.stop()
+                throw error
+            }
+        }
+    }
+
+    @MainActor func testCenteredPresentationRespectsReduceMotionWithOpacityOnlyFade() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let portal = ShelfPortal(
+            directory: directory,
+            catalogueProvider: ApplicationIndex(directory: directory, roots: []),
+            gestureReduceMotion: { true }
+        )
+        portal.configure(.init(), alignment: .center, animation: .genie, style: .init(), centeredPresentation: true)
+        portal.start()
+        do {
+            portal.toggleFromShortcut(at: .zero, on: screen, style: .init())
+            let host = try XCTUnwrap(portal.panel?.contentView as? ShelfRevealHost)
+            for closing in [false, true] {
+                if closing { portal.dismiss(.escape) }
+                try await self.waitUntil("Reduced centered fade did not start") { host.isRevealing }
+                XCTAssertFalse(portal.genieAnimating)
+                let motionLayer = try XCTUnwrap(host.canvas.superview?.layer)
+                for layer in [motionLayer, host.softShadow] {
+                    let group = try XCTUnwrap(layer.animation(forKey: "shelf-reveal") as? CAAnimationGroup)
+                    let tracks = try XCTUnwrap(group.animations as? [CAKeyframeAnimation])
+                    let opacity = try XCTUnwrap(tracks.first { $0.keyPath == "opacity" }?.values as? [NSNumber])
+                    XCTAssertEqual(opacity.first?.doubleValue ?? -1, closing ? 1 : 0, accuracy: 0.001)
+                    XCTAssertEqual(opacity.last?.doubleValue ?? -1, closing ? 0 : 1, accuracy: 0.001)
+                    XCTAssertNil(tracks.first { $0.keyPath == "transform" })
+                    XCTAssertTrue(CATransform3DIsIdentity(layer.transform))
+                }
+                try await self.waitUntil("Reduced centered fade did not settle") { !portal.presentationAnimating }
+            }
+            try await portal.stop()
+        } catch {
+            try? await portal.stop()
+            throw error
+        }
+    }
+
 }

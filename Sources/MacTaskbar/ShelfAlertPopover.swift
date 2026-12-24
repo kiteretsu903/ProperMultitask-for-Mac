@@ -22,7 +22,8 @@ struct SetupAlertItem: Identifiable, Equatable {
         canLaunchRectangle: Bool = false,
         rectangleOnlyInMacOSMode: Bool = false,
         windowGestureNeedsRecovery: Bool = false,
-        appPanelNeedsRecovery: Bool = false
+        appPanelNeedsRecovery: Bool = false,
+        appPanelOnly: Bool = false
     ) -> [SetupAlertItem] {
         ids.map { id in
             switch id {
@@ -32,7 +33,9 @@ struct SetupAlertItem: Identifiable, Equatable {
                     symbol: "hand.raised.fill",
                     title: accessibilityName,
                     severity: .required,
-                    summary: "Required for windows, shortcuts, and gestures.",
+                    summary: appPanelOnly
+                        ? "Required for shortcuts, gestures, and badges."
+                        : "Required for windows, shortcuts, and gestures.",
                     actionTitle: "Open Settings"
                 )
             case .screenRecording:
