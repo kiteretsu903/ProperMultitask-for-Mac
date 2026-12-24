@@ -124,23 +124,15 @@ import TaskbarCore
         backdrop.setAccessibilityIdentifier("full-size-preview-backdrop")
         // TaskbarPanel runs at .floating (isFloatingPanel = true); stay below it and above normal windows.
         backdrop.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue-1)
-        backdrop.appearance = NSAppearance(named:.darkAqua)
         backdrop.isOpaque = false; backdrop.backgroundColor = .clear
         backdrop.hasShadow = false; backdrop.hidesOnDeactivate = false; backdrop.ignoresMouseEvents = true
         backdrop.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
         backdrop.animationBehavior = .none
-        let blur = NSVisualEffectView(frame:NSRect(origin:.zero,size:screen.frame.size))
-        blur.autoresizingMask = [.width,.height]
-        blur.appearance = NSAppearance(named:.darkAqua)
-        blur.material = .fullScreenUI
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        let scrim = NSView(frame:blur.bounds)
+        let scrim = NSView(frame:NSRect(origin:.zero,size:screen.frame.size))
         scrim.autoresizingMask = [.width,.height]
         scrim.wantsLayer = true
-        scrim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
-        blur.addSubview(scrim)
-        backdrop.contentView = blur
+        scrim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.20).cgColor
+        backdrop.contentView = scrim
         return backdrop
     }
     private func startLiveRefresh(token: UUID, snapshots: SnapshotService, quality: PreviewCaptureQuality,
@@ -276,7 +268,7 @@ import TaskbarCore
             for veil in backdrops {
                 veil.alphaValue = initialAlpha
                 veil.orderFrontRegardless()
-                self.fade(veil,alpha:1,duration:0.14)
+                self.fade(veil,alpha:1,duration:0.20)
             }
             panel.alphaValue = initialAlpha
             panel.orderFrontRegardless()
@@ -310,7 +302,7 @@ import TaskbarCore
             fades.removeValue(forKey:veil.windowNumber)?.cancel()
             if animated && veil.alphaValue > 0 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 retiring.append(veil)
-                fade(veil,alpha:0,duration:fadeDuration) { [weak self] in
+                fade(veil,alpha:0,duration:fadeDuration+0.06) { [weak self] in
                     veil.orderOut(nil); self?.retiring.removeAll { $0 === veil }
                 }
             } else { veil.orderOut(nil) }

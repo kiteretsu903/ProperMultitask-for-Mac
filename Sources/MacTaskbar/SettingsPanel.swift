@@ -878,9 +878,9 @@ struct ShelfCategoryManagerData {
                 .disabled(!settings.previews)
 
                 toggle(
-                    "Blur background during full-size preview",
+                    "Dim background during full-size preview",
                     \Settings.previewFullBackdrop,
-                    subtitle: "Softly blurs other windows behind the full-size preview.",
+                    subtitle: "Softly dims other windows behind the full-size preview.",
                     id: "preview-full-backdrop"
                 )
             } header: {

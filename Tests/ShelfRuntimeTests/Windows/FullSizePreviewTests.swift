@@ -239,7 +239,7 @@ import XCTest
         let restoredSurface = try XCTUnwrap(fullRestored.panel?.contentView as? FullSizePreviewSurface)
         XCTAssertTrue(activeSurface.image === firstImage)
 
-        // Backdrop behavioral invariants: covers every screen, stays below preview and menu bar, passes clicks through, hosts active behind-window blur.
+        // Backdrop behavioral invariants: covers every screen, stays below taskbar and preview, passes clicks through, softly dims without obscuring.
         XCTAssertEqual(fullActive.backdropPanels.count, NSScreen.screens.count)
         for screen in NSScreen.screens {
             XCTAssertTrue(fullActive.backdropPanels.contains { $0.frame.equalTo(screen.frame) }, "Backdrop must cover every display")
@@ -249,10 +249,9 @@ import XCTest
             XCTAssertGreaterThan(veil.level.rawValue, NSWindow.Level.normal.rawValue)
             XCTAssertLessThan(veil.level.rawValue, NSWindow.Level.floating.rawValue)
             XCTAssertLessThan(veil.level.rawValue, activePanel.level.rawValue)
-            XCTAssertEqual(veil.appearance?.bestMatch(from: [.darkAqua, .aqua]), .darkAqua)
-            let blur = try XCTUnwrap(veil.contentView as? NSVisualEffectView)
-            XCTAssertEqual(blur.blendingMode, .behindWindow)
-            XCTAssertEqual(blur.state, .active)
+            let scrimAlpha = try XCTUnwrap(veil.contentView?.layer?.backgroundColor?.alpha)
+            XCTAssertGreaterThan(scrimAlpha, 0)
+            XCTAssertLessThan(scrimAlpha, 0.5)
         }
         XCTAssertTrue(fullHeld.backdropPanels.isEmpty, "Disabling backdrop must create no backdrop panels")
 
