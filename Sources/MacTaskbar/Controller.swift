@@ -766,6 +766,8 @@ import TaskbarCore
             switch action {
             case .toggleAppPanel:
                 toggleShelfFromShortcut()
+            case .toggleRunningApps:
+                break
             case .toggleStickies, .newSticky, .newFloatingSticky:
                 handleStickyShortcut(action)
             case .previousTaskbarWindow:

@@ -1,0 +1,379 @@
+import Foundation
+
+public enum PopoverOpenTrigger: String, CaseIterable, Codable, Sendable {
+    case hover
+    case click
+
+    public var title: String {
+        switch self {
+        case .hover: return "Hover"
+        case .click: return "Click"
+        }
+    }
+}
+
+public enum RunningAppSectionKind: String, CaseIterable, Sendable {
+    case noOpenWindows
+    case running
+    case background
+}
+
+public struct RunningAppEntry: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let pid: Int32?
+    public let processStartTime: TimeInterval?
+    public let bundleID: String
+    public let name: String
+    public let bundlePath: String?
+    public let section: RunningAppSectionKind
+    public let windowCount: Int
+    public let isHidden: Bool
+    public let isMinimizedOnly: Bool
+    public let isFrontmost: Bool
+    public let isFinder: Bool
+    public let canQuit: Bool
+    public let isSkippedOnQuitAll: Bool
+    public let coalitionPIDs: [Int32]
+
+    public init(
+        id: String,
+        pid: Int32?,
+        processStartTime: TimeInterval? = nil,
+        bundleID: String,
+        name: String,
+        bundlePath: String?,
+        section: RunningAppSectionKind,
+        windowCount: Int,
+        isHidden: Bool,
+        isMinimizedOnly: Bool,
+        isFrontmost: Bool,
+        isFinder: Bool,
+        canQuit: Bool,
+        isSkippedOnQuitAll: Bool,
+        coalitionPIDs: [Int32]
+    ) {
+        self.id = id
+        self.pid = pid
+        self.processStartTime = processStartTime
+        self.bundleID = bundleID
+        self.name = name
+        self.bundlePath = bundlePath
+        self.section = section
+        self.windowCount = max(0, windowCount)
+        self.isHidden = isHidden
+        self.isMinimizedOnly = isMinimizedOnly
+        self.isFrontmost = isFrontmost
+        self.isFinder = isFinder
+        self.canQuit = canQuit
+        self.isSkippedOnQuitAll = isSkippedOnQuitAll
+        self.coalitionPIDs = coalitionPIDs
+    }
+}
+
+public struct RunningAppsSnapshot: Equatable, Sendable {
+    public let noOpenWindows: [RunningAppEntry]
+    public let running: [RunningAppEntry]
+    public let background: [RunningAppEntry]
+    public let hasWindowAccess: Bool
+
+    public static let empty = Self(
+        noOpenWindows: [],
+        running: [],
+        background: [],
+        hasWindowAccess: false
+    )
+
+    public init(
+        noOpenWindows: [RunningAppEntry],
+        running: [RunningAppEntry],
+        background: [RunningAppEntry],
+        hasWindowAccess: Bool
+    ) {
+        self.noOpenWindows = hasWindowAccess ? noOpenWindows : []
+        self.running = running
+        self.background = background
+        self.hasWindowAccess = hasWindowAccess
+    }
+
+    public var quitAllTargets: [RunningAppEntry] {
+        noOpenWindows.filter { $0.canQuit && !$0.isSkippedOnQuitAll }
+    }
+
+    public var badgeCount: Int {
+        countNonFinder(noOpenWindows) + countNonFinder(running) + countNonFinder(background)
+    }
+
+    private func countNonFinder(_ entries: [RunningAppEntry]) -> Int {
+        entries.reduce(0) { $0 + ($1.isFinder ? 0 : 1) }
+    }
+}
+
+public struct LiveRunningApp: Equatable, Sendable {
+    public let pid: Int32
+    public let processStartTime: TimeInterval?
+    public let bundleID: String
+    public let name: String
+    public let bundlePath: String?
+    public let isHidden: Bool
+    public let isFrontmost: Bool
+
+    public init(
+        pid: Int32,
+        processStartTime: TimeInterval? = nil,
+        bundleID: String,
+        name: String,
+        bundlePath: String?,
+        isHidden: Bool = false,
+        isFrontmost: Bool = false
+    ) {
+        self.pid = pid
+        self.processStartTime = processStartTime
+        self.bundleID = bundleID
+        self.name = name
+        self.bundlePath = bundlePath
+        self.isHidden = isHidden
+        self.isFrontmost = isFrontmost
+    }
+}
+
+public struct AppWindowSummary: Equatable, Sendable {
+    public let totalCount: Int
+    public let minimizedCount: Int
+
+    public init(totalCount: Int, minimizedCount: Int = 0) {
+        let clampedTotal = max(0, totalCount)
+        self.totalCount = clampedTotal
+        self.minimizedCount = max(0, min(clampedTotal, minimizedCount))
+    }
+
+    public var isMinimizedOnly: Bool {
+        totalCount > 0 && minimizedCount == totalCount
+    }
+}
+
+public struct ExitedBackgroundApp: Equatable, Sendable {
+    public let asn: UInt64
+    public let exitedPID: Int32?
+    public let bundleID: String
+    public let name: String
+    public let bundlePath: String?
+    public let coalitionPIDs: [Int32]
+
+    public init(
+        asn: UInt64,
+        exitedPID: Int32? = nil,
+        bundleID: String,
+        name: String,
+        bundlePath: String?,
+        coalitionPIDs: [Int32]
+    ) {
+        self.asn = asn
+        self.exitedPID = exitedPID
+        self.bundleID = bundleID
+        self.name = name
+        self.bundlePath = bundlePath
+        self.coalitionPIDs = coalitionPIDs
+    }
+}
+
+public enum RunningAppsGrouping {
+    public static let finderBundleID = "com.apple.finder"
+
+    /// System processes that may report `.regular` activation policy or Foreground
+    /// LaunchServices type but are never shown as user Dock apps.
+    public static let excludedSystemBundleIDs: Set<String> = [
+        "com.apple.campo",
+        "com.apple.siri",
+        "com.apple.loginwindow",
+        "com.apple.dock",
+        "com.apple.windowmanager",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.systemuiserver",
+        "com.apple.spotlight",
+        "com.apple.screensaver.engine",
+        "com.apple.usernotificationcenter",
+        "com.apple.universalcontrol",
+        "com.apple.coreservices.uiagent",
+        "com.apple.coreservicesuiagent",
+        "com.apple.securityagent",
+        "com.apple.powerchime",
+        "com.apple.airplayuiagent",
+        "com.apple.textinputmenuagent",
+        "com.apple.textinputswitcher",
+    ]
+
+    public static func isExcludedSystemBundleID(_ bundleID: String) -> Bool {
+        let normalized = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return false }
+        return excludedSystemBundleIDs.contains(normalized)
+    }
+
+    public static func isFinderBundleID(_ bundleID: String) -> Bool {
+        bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == finderBundleID
+    }
+
+    public static func build(
+        liveApps: [LiveRunningApp],
+        windowsByPID: [Int32: AppWindowSummary],
+        verifiedWindowPIDs: Set<Int32>,
+        backgroundApps: [ExitedBackgroundApp],
+        hasWindowAccess: Bool,
+        excludedQuitAllBundleIDs: Set<String>
+    ) -> RunningAppsSnapshot {
+        let normalizedExcludedQuitAll = Set(
+            excludedQuitAllBundleIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+
+        var seenLivePIDs: Set<Int32> = []
+        var livePathsByBundleID: [String: Set<String>] = [:]
+        var liveBundleIDsWithoutPath: Set<String> = []
+        var liveBundlePaths: Set<String> = []
+
+        var noOpenWindows: [RunningAppEntry] = []
+        var running: [RunningAppEntry] = []
+
+        for app in liveApps {
+            guard app.pid > 0, seenLivePIDs.insert(app.pid).inserted else { continue }
+            guard !isExcludedSystemBundleID(app.bundleID) else { continue }
+
+            let normalizedBundleID = app.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normalizedPath = normalizeBundlePath(app.bundlePath)
+            if !normalizedBundleID.isEmpty {
+                if let normalizedPath {
+                    livePathsByBundleID[normalizedBundleID, default: []].insert(normalizedPath)
+                } else {
+                    liveBundleIDsWithoutPath.insert(normalizedBundleID)
+                }
+            }
+            if let normalizedPath {
+                liveBundlePaths.insert(normalizedPath)
+            }
+
+            let isFinder = isFinderBundleID(app.bundleID)
+            let summary = hasWindowAccess ? (windowsByPID[app.pid] ?? AppWindowSummary(totalCount: 0)) : AppWindowSummary(totalCount: 0)
+            let isConfirmedWindowless = hasWindowAccess && verifiedWindowPIDs.contains(app.pid) && summary.totalCount == 0 && !isFinder
+            let section: RunningAppSectionKind = isConfirmedWindowless ? .noOpenWindows : .running
+            let isSkippedOnQuitAll = !isFinder && !normalizedBundleID.isEmpty && normalizedExcludedQuitAll.contains(normalizedBundleID)
+
+            let entry = RunningAppEntry(
+                id: "pid:\(app.pid)",
+                pid: app.pid,
+                processStartTime: app.processStartTime,
+                bundleID: app.bundleID,
+                name: resolvedDisplayName(name: app.name, bundlePath: app.bundlePath, bundleID: app.bundleID),
+                bundlePath: app.bundlePath,
+                section: section,
+                windowCount: summary.totalCount,
+                isHidden: app.isHidden,
+                isMinimizedOnly: summary.isMinimizedOnly,
+                isFrontmost: app.isFrontmost,
+                isFinder: isFinder,
+                canQuit: !isFinder,
+                isSkippedOnQuitAll: isSkippedOnQuitAll,
+                coalitionPIDs: []
+            )
+
+            if section == .noOpenWindows {
+                noOpenWindows.append(entry)
+            } else {
+                running.append(entry)
+            }
+        }
+
+        var seenBackgroundIDs: Set<String> = []
+        var background: [RunningAppEntry] = []
+
+        for bg in backgroundApps {
+            guard !isExcludedSystemBundleID(bg.bundleID), !isFinderBundleID(bg.bundleID) else { continue }
+            let entryID = backgroundEntryID(asn: bg.asn, bundleID: bg.bundleID, bundlePath: bg.bundlePath)
+            guard seenBackgroundIDs.insert(entryID).inserted else { continue }
+
+            if let exitedPID = bg.exitedPID, seenLivePIDs.contains(exitedPID) {
+                continue
+            }
+            if bg.coalitionPIDs.contains(where: { seenLivePIDs.contains($0) }) {
+                continue
+            }
+
+            let normalizedBundleID = bg.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normalizedPath = normalizeBundlePath(bg.bundlePath)
+            if !normalizedBundleID.isEmpty {
+                if let livePaths = livePathsByBundleID[normalizedBundleID] {
+                    if normalizedPath == nil || livePaths.contains(normalizedPath!) {
+                        continue
+                    }
+                } else if liveBundleIDsWithoutPath.contains(normalizedBundleID) {
+                    continue
+                }
+            } else if let normalizedPath, liveBundlePaths.contains(normalizedPath) {
+                continue
+            }
+
+            let sanitizedCoalitionPIDs = Array(Set(bg.coalitionPIDs.filter { $0 > 0 })).sorted()
+            background.append(
+                RunningAppEntry(
+                    id: entryID,
+                    pid: nil,
+                    processStartTime: nil,
+                    bundleID: bg.bundleID,
+                    name: resolvedDisplayName(name: bg.name, bundlePath: bg.bundlePath, bundleID: bg.bundleID),
+                    bundlePath: bg.bundlePath,
+                    section: .background,
+                    windowCount: 0,
+                    isHidden: false,
+                    isMinimizedOnly: false,
+                    isFrontmost: false,
+                    isFinder: false,
+                    canQuit: true,
+                    isSkippedOnQuitAll: false,
+                    coalitionPIDs: sanitizedCoalitionPIDs
+                )
+            )
+        }
+
+        return RunningAppsSnapshot(
+            noOpenWindows: sortEntries(noOpenWindows),
+            running: sortEntries(running),
+            background: sortEntries(background),
+            hasWindowAccess: hasWindowAccess
+        )
+    }
+
+    private static func backgroundEntryID(asn: UInt64, bundleID: String, bundlePath: String?) -> String {
+        if asn != 0 {
+            return "asn:\(asn)"
+        }
+        let normalizedBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedPath = normalizeBundlePath(bundlePath) ?? ""
+        return "asn:0:\(normalizedBundleID):\(normalizedPath)"
+    }
+
+    private static func normalizeBundlePath(_ path: String?) -> String? {
+        guard let path else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(fileURLWithPath: trimmed).standardizedFileURL.path.lowercased()
+    }
+
+    private static func resolvedDisplayName(name: String, bundlePath: String?, bundleID: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let bundlePath, !bundlePath.isEmpty {
+            let fallback = URL(fileURLWithPath: bundlePath).deletingPathExtension().lastPathComponent
+            if !fallback.isEmpty { return fallback }
+        }
+        let trimmedID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedID.isEmpty ? "Unknown App" : trimmedID
+    }
+
+    private static func sortEntries(_ entries: [RunningAppEntry]) -> [RunningAppEntry] {
+        entries.sorted { lhs, rhs in
+            let order = lhs.name.localizedStandardCompare(rhs.name)
+            if order != .orderedSame {
+                return order == .orderedAscending
+            }
+            return lhs.id < rhs.id
+        }
+    }
+}

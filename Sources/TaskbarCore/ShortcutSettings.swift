@@ -75,6 +75,7 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
 
 public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case toggleAppPanel
+    case toggleRunningApps
     case toggleStickies
     case newSticky
     case newFloatingSticky
@@ -89,6 +90,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
     public var title: String {
         switch self {
         case .toggleAppPanel: return "Toggle App Panel"
+        case .toggleRunningApps: return "Toggle Running Apps"
         case .toggleStickies: return "Toggle Stickies"
         case .newSticky: return "New Sticky"
         case .newFloatingSticky: return "New Floating Sticky"
@@ -109,6 +111,10 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
         }
     }
 
+    public var requiresRunningAppsEnabled: Bool {
+        self == .toggleRunningApps
+    }
+
     public var hotKeyID: UInt32 {
         switch self {
         case .toggleAppPanel: return 1
@@ -120,6 +126,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
         case .toggleAutoHideTaskbar: return 7
         case .toggleDesktopScope: return 8
         case .openSettings: return 9
+        case .toggleRunningApps: return 10
         }
     }
 
@@ -319,7 +326,11 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         return copy
     }
 
-    public func activeBinding(for action: ShortcutAction, stickiesEnabled: Bool = true) -> KeyCombo? {
+    public func activeBinding(
+        for action: ShortcutAction,
+        stickiesEnabled: Bool = true,
+        runningAppsEnabled: Bool = true
+    ) -> KeyCombo? {
         if action == .toggleAppPanel {
             guard appPanelMode == .custom else { return nil }
             return bindings[.toggleAppPanel].flatMap { $0.isAcceptable ? $0 : nil }
@@ -327,12 +338,22 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         if action.requiresStickiesEnabled && !stickiesEnabled {
             return nil
         }
+        if action.requiresRunningAppsEnabled && !runningAppsEnabled {
+            return nil
+        }
         return bindings[action].flatMap { $0.isAcceptable ? $0 : nil }
     }
 
-    public func activeSingleBindings(stickiesEnabled: Bool = true) -> [(ShortcutAction, KeyCombo)] {
+    public func activeSingleBindings(
+        stickiesEnabled: Bool = true,
+        runningAppsEnabled: Bool = true
+    ) -> [(ShortcutAction, KeyCombo)] {
         ShortcutAction.allCases.compactMap { action in
-            activeBinding(for: action, stickiesEnabled: stickiesEnabled).map { (action, $0) }
+            activeBinding(
+                for: action,
+                stickiesEnabled: stickiesEnabled,
+                runningAppsEnabled: runningAppsEnabled
+            ).map { (action, $0) }
         }
     }
 

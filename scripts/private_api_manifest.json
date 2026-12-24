@@ -292,6 +292,48 @@
       "owner": ["Sources/MacTaskbar/ShelfRemoval.swift"],
       "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
       "last_verified_macos": "27.2"
+    },
+    {
+      "symbol": "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices",
+      "kind": "launchservices",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "dlopen returns nil; macOS 27+ background-app discovery and LaunchServices stop degrade cleanly to empty/fallback.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "_LSCopyMatchingApplications",
+      "kind": "launchservices",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app discovery.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "_LSCopyApplicationInformation",
+      "kind": "launchservices",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app inspection.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "_LSASNToUInt64",
+      "kind": "launchservices",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "Missing symbol disables macOS 27+ exited-with-subordinates background app discovery.",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "_LSKillApplication",
+      "kind": "launchservices",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "Missing symbol or non-zero status falls back to terminating same-UID coalition PIDs via NSRunningApplication and kill().",
+      "last_verified_macos": "27.3"
+    },
+    {
+      "symbol": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+      "kind": "settings-url",
+      "owner": ["Sources/MacTaskbar/RunningAppsMonitor.swift"],
+      "failure_behavior": "NSWorkspace.shared.open returns false if System Settings pane URL changes.",
+      "last_verified_macos": "27.3"
     }
   ]
 }
