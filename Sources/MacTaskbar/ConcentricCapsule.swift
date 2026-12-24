@@ -6,8 +6,13 @@ struct ConcentricCapsule: Hashable {
     let padding: CGFloat
     var span: CGFloat { iconSide + 2 * padding }
     private static let templateRadius: CGFloat = 0.22
+    // Match the 45-degree corner depth of the concentric offset to TemplateCapsule's (78.1029 / 1024) diagonal.
+    private static let shadowPaddingScale: CGFloat = (1 - sqrt(0.5)) / (78.1029 / 1024)
     var effectiveRadius: CGFloat { iconSide * Self.templateRadius + padding }
     var cornerExtent: CGFloat { iconSide * (373 / 1024) + padding }
+    func shadowReference(in size: CGSize) -> CGFloat {
+        min(min(size.width,size.height),iconSide+padding*Self.shadowPaddingScale)
+    }
 
     func inset(by amount: CGFloat) -> Self {
         Self(iconSide: iconSide, padding: padding - amount)

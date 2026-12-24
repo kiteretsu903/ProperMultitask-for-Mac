@@ -139,9 +139,9 @@ private struct ShelfHeaderActionStyle: ButtonStyle {
                 control.background {
                     let plate = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
                     let ink = dark ? Color.white : Color.black
-                    plate.fill(opaque ? Color(nsColor:.controlBackgroundColor) : ink.opacity(dark ? 0.075 : 0.06))
-                        .overlay(plate.strokeBorder(ink.opacity(contrast == .increased ? 0.6 : 0.14),
-                                                    lineWidth:contrast == .increased ? 1 : 0.5))
+                    plate.fill(opaque ? Color(nsColor:.controlBackgroundColor) : Color.black.opacity(dark ? 0.20 : 0.055))
+                        .overlay(plate.stroke(contrast == .increased ? Color.primary.opacity(0.6) : (opaque ? Color(nsColor:.separatorColor) : ink.opacity(0.14)),
+                                              lineWidth:(opaque || contrast == .increased) ? 1 : 0.5))
                         .allowsHitTesting(false)
                 }
             }

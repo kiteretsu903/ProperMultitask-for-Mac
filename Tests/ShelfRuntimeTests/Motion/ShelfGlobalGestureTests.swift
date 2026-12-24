@@ -208,10 +208,10 @@ final class ShelfGlobalGestureTests: XCTestCase {
         XCTAssertTrue(bus.isShelfSessionClaimed)
     }
 
-    @MainActor func testDefaultOffMissingPermissionAndCaptureFailureDoNotStartDeviceInput() {
+    @MainActor func testDefaultOnMissingPermissionAndCaptureFailureDoNotStartDeviceInput() {
         let suite = "gesture-test-\(UUID())", settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
-        XCTAssertFalse(settings.shelfGestureEnabled)
+        XCTAssertTrue(settings.shelfGestureEnabled)
         let input = Input(), capture = Capture()
         var trusted = false
         let service = ShelfGlobalGesture(source: input, capture: capture, desktop: Desktop(), permission: { trusted })

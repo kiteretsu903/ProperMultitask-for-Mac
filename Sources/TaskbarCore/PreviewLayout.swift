@@ -12,7 +12,7 @@ public struct PreviewLayout {
     public static var imageInset: Double { chromeInset+documentInset+cardInset }
     // Left 3-dot capsule (70 pt), 8 pt gap, Quit capsule (48 pt), two 12 pt insets, and card padding.
     public static let minimumCardWidth: Double = 166
-    public static let defaultHeight: Double = 180
+    public static let defaultHeight: Double = 240
     public static let heightRange = 120.0...320.0
     public static func normalizedHeight(_ value: Double) -> Double {
         guard value.isFinite else { return defaultHeight }

@@ -27,8 +27,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let value = state.presentation
-        let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width)
-        let segmentHeight = max(0,value.size.height-8)
+        let normal = value.style == .normal
+        let inset = ShelfHeaderGeometry.modeSegmentInset(normal:normal)
+        let segmentWidth = ShelfHeaderGeometry.modeSegmentWidth(for:value.size.width,normal:normal)
+        let segmentHeight = max(0,value.size.height-inset*2)
         let dark = colorScheme == .dark
         let glassInk = dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85)
         let buttons = HStack(spacing:ShelfHeaderGeometry.modeSegmentSpacing) {
@@ -45,7 +47,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 .accessibilityAddTraits(value.mode == mode ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(inset)
         .frame(width:value.size.width,height:value.size.height)
 
         Group {
@@ -289,7 +291,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
     }
     func frame(for value:ShelfBrowseMode) -> CGRect {
         let index = ShelfBrowseMode.allCases.firstIndex(of:value)!
-        return ShelfHeaderGeometry.modeSegmentFrame(in:bounds.size,at:index)
+        return ShelfHeaderGeometry.modeSegmentFrame(in:bounds.size,at:index,normal:controlStyle == .normal)
     }
     private func updateHover(at point: CGPoint, animated: Bool) {
         guard !motionSuppressed else {
@@ -377,7 +379,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         indicatorView.presentSelection(face,visible:false,dark:dark,opaque:false)
         let radius = controlStyle == .normal ? ShelfHeaderGeometry.controlRadius : bounds.height/2
-        trackOptics.present(CGPath(roundedRect:bounds,cornerWidth:radius,cornerHeight:radius,transform:nil),style:controlStyle)
+        let trackOutline = controlStyle == .normal
+            ? RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:bounds).cgPath
+            : CGPath(roundedRect:bounds,cornerWidth:radius,cornerHeight:radius,transform:nil)
+        trackOptics.present(trackOutline,style:controlStyle)
         if interactiveTransition {
             refreshHover(animated:false)
             return
@@ -386,7 +391,10 @@ private struct ShelfModeButtonStyle: ButtonStyle {
         let moved = selectionOptics.faceFrame != face
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let segmentRadius = controlStyle == .normal ? ShelfHeaderGeometry.segmentRadius : face.height/2
-        selectionOptics.present(CGPath(roundedRect:face,cornerWidth:segmentRadius,cornerHeight:segmentRadius,transform:nil),style:controlStyle)
+        let selectionOutline = controlStyle == .normal
+            ? RoundedRectangle(cornerRadius:segmentRadius,style:.continuous).path(in:face).cgPath
+            : CGPath(roundedRect:face,cornerWidth:segmentRadius,cornerHeight:segmentRadius,transform:nil)
+        selectionOptics.present(selectionOutline,style:controlStyle)
         CATransaction.commit()
         if moved && animated {
             let motion = CABasicAnimation(keyPath:"position")

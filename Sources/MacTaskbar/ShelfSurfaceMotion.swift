@@ -313,10 +313,10 @@ import SwiftUI
         }
         if ShelfIconGeometry.shadowImage != nil {
             let shadow = CALayer()
-            let span = sourceTile.folderContour.span
-            ShelfIconGeometry.configureShadow(shadow,body:frame,cornerReference:span)
+            let reference = sourceTile.folderContour.shadowReference(in:sourceTile.visibleArtworkFrame.size)
+            ShelfIconGeometry.configureShadow(shadow,body:frame,cornerReference:reference)
             let opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:plate.slice != nil,large:sourceTile.content?.size != .small)
-            attach(shadow,pad:span*ShelfIconGeometry.outsetFraction,opacity:Double(opacity))
+            attach(shadow,pad:reference*ShelfIconGeometry.outsetFraction,opacity:Double(opacity))
         }
     }
 

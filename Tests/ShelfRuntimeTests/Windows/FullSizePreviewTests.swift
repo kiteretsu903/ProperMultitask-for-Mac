@@ -299,9 +299,9 @@ import XCTest
         let suite = "app.mactaskbar.backdrop-setting-test." + UUID().uuidString
         let settings = Settings(suite: suite)
         defer { settings.defaults.removePersistentDomain(forName: suite) }
-        XCTAssertTrue(settings.previewFullBackdrop)
-        settings.previewFullBackdrop = false
         XCTAssertFalse(settings.previewFullBackdrop)
+        settings.previewFullBackdrop = true
+        XCTAssertTrue(settings.previewFullBackdrop)
     }
 
     func testActivationHandoffMasksBackdropDropsShadowAndYieldsForMinimizedRestore() async throws {

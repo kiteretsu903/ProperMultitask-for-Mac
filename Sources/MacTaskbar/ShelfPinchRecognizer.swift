@@ -330,7 +330,7 @@ struct ShelfPinchRecognizer {
 
 extension Settings {
     var shelfGestureEnabled: Bool {
-        get { defaults.bool(forKey:"shelfGestureEnabled") }
+        get { defaults.object(forKey:"shelfGestureEnabled") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"shelfGestureEnabled"); changed?() }
     }
 }

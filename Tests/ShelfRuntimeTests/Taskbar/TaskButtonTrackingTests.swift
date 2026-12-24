@@ -239,22 +239,23 @@ final class TaskButtonTrackingTests: XCTestCase {
         let suite = UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
-        let continuous = settings.barStyle.metrics
-        settings.outerMargin = 8
-        settings.capsuleGap = 0
-        settings.chooseStandardLayout(.floating)
-        XCTAssertLessThan(settings.barStyle.metrics.controlY,continuous.controlY)
-        XCTAssertEqual(settings.barStyle.metrics.spacing,continuous.spacing)
+        let floating = settings.barStyle.metrics
+        XCTAssertTrue(settings.floatingCapsules)
         settings.outerMargin = 2
         settings.capsuleGap = 11
+        settings.chooseStandardLayout(.continuous)
+        XCTAssertGreaterThan(settings.barStyle.metrics.controlY,floating.controlY)
+        XCTAssertEqual(settings.barStyle.metrics.spacing,floating.spacing)
+        settings.outerMargin = 8
+        settings.capsuleGap = 0
 
         let restored = Settings(suite:suite)
         restored.renderingMode = .liquidGlass
-        XCTAssertEqual(restored.barStyle.metrics.controlY,2)
-        XCTAssertEqual(restored.barStyle.metrics.spacing,11)
-        restored.chooseStandardLayout(.continuous)
         XCTAssertEqual(restored.barStyle.metrics.controlY,8)
         XCTAssertEqual(restored.barStyle.metrics.spacing,0)
+        restored.chooseStandardLayout(.floating)
+        XCTAssertEqual(restored.barStyle.metrics.controlY,2)
+        XCTAssertEqual(restored.barStyle.metrics.spacing,11)
     }
 
     @MainActor func testVistaCustomMarkRoundTripAndRemoval() throws {

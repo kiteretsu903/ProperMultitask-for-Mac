@@ -80,15 +80,14 @@ import SwiftUI
         .background {
             if state.controlStyle == .normal && focused && state.revealsCaret {
                 let shape = RoundedRectangle(cornerRadius:ShelfHeaderGeometry.controlRadius,style:.continuous)
-                shape.fill(Color.white.opacity(colorScheme == .dark ? 0.055 : 0.30))
-                    .overlay {
-                        if contrast == .increased {
-                            shape.strokeBorder(Color.primary,lineWidth:2)
-                        } else if opaque && colorScheme == .light {
-                            shape.strokeBorder(Color.primary.opacity(0.55),lineWidth:1)
-                        }
+                Group {
+                    if contrast == .increased {
+                        shape.stroke(Color.primary,lineWidth:2)
+                    } else if opaque && colorScheme == .light {
+                        shape.stroke(Color.primary.opacity(0.55),lineWidth:1)
                     }
-                    .allowsHitTesting(false)
+                }
+                .allowsHitTesting(false)
             }
         }
         .onChange(of:state.focusRequest, initial:true) { _, value in if value > 0 { focused = true } }
@@ -187,7 +186,8 @@ import SwiftUI
     init() {
         foreground = ShelfSearchHost(rootView:ShelfSearchContent(state:state))
         super.init(frame:.zero); wantsLayer = true; clipsToBounds = false
-        setAccessibilityElement(false); foreground.sizingOptions = []
+        setAccessibilityElement(false)
+        foreground.sizingOptions = []; foreground.wantsLayer = true; foreground.clipsToBounds = false
         searchHoverLayer.cornerCurve = .continuous; searchHoverLayer.opacity = 0; searchHoverLayer.zPosition = 5
         clearHoverLayer.cornerCurve = .continuous; clearHoverLayer.opacity = 0; clearHoverLayer.zPosition = 6
         state.composing = { [weak self] in self?.activeEditor?.hasMarkedText() == true }
@@ -383,7 +383,10 @@ import SwiftUI
     override func layout() { super.layout(); updateGeometry() }
     private func updateGeometry() {
         foreground.frame = bounds
-        optics.present(CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil),style:controlStyle)
+        let outline = controlStyle == .normal
+            ? RoundedRectangle(cornerRadius:cornerRadius,style:.continuous).path(in:bounds).cgPath
+            : CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil)
+        optics.present(outline,style:controlStyle)
         refreshHoverAppearance()
         window?.invalidateCursorRects(for:self)
     }

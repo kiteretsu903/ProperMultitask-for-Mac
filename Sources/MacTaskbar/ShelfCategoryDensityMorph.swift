@@ -789,12 +789,12 @@ struct ShelfCategoryPreviewDensitySnapshot {
             }
             if !glass, ShelfIconGeometry.shadowImage != nil {
                 let shadowLayer = CALayer()
-                ShelfIconGeometry.configureShadow(shadowLayer,body:oldRect,cornerReference:contour.span)
+                ShelfIconGeometry.configureShadow(shadowLayer,body:oldRect,cornerReference:contour.shadowReference(in:oldRect.size))
                 shadowLayer.opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:shadowSize != .small)
                 if animatedMorph {
                     queue(shadowLayer,"bounds") {
                         let r = Self.lerp(oldRect,newRect,$0)
-                        let pad = Self.lerp(contour,endContour,$0).span*ShelfIconGeometry.outsetFraction
+                        let pad = Self.lerp(contour,endContour,$0).shadowReference(in:r.size)*ShelfIconGeometry.outsetFraction
                         return NSValue(rect:NSRect(x:0,y:0,width:r.width+2*pad,height:r.height+2*pad))
                     }
                     queue(shadowLayer,"position") {
@@ -802,7 +802,8 @@ struct ShelfCategoryPreviewDensitySnapshot {
                         return NSValue(point:NSPoint(x:r.midX,y:r.midY))
                     }
                     queue(shadowLayer,"contentsScale") {
-                        CGFloat(ShelfIconGeometry.rendition)*ShelfIconGeometry.bodyFraction/max(1,Self.lerp(contour,endContour,$0).span)
+                        let r = Self.lerp(oldRect,newRect,$0)
+                        return CGFloat(ShelfIconGeometry.rendition)*ShelfIconGeometry.bodyFraction/max(1,Self.lerp(contour,endContour,$0).shadowReference(in:r.size))
                     }
                 }
                 host.addSublayer(shadowLayer); ownedLayers.append(shadowLayer)

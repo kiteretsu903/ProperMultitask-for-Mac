@@ -70,12 +70,13 @@ private struct ShelfControlOutline: Shape {
                 Color.clear.glassEffect(.regular,in:shape)
             } else {
                 let normal = value.style == .normal
+                let ink = dark ? Color.white : Color.black
                 switch role {
                 case .track:
                     shape.fill(opaque ? Color(nsColor:.windowBackgroundColor) : Color.black.opacity(dark ? 0.20 : 0.055))
                 case .button:
                     if normal {
-                        shape.fill(opaque ? Color(nsColor:.textBackgroundColor) : Color.primary.opacity(0.075))
+                        shape.fill(opaque ? Color(nsColor:.textBackgroundColor) : Color.black.opacity(dark ? 0.20 : 0.055))
                     } else {
                         shape.fill(Color.white.opacity(dark ? 0.12 : 0.8))
                             .overlay(shape.stroke(Color.primary.opacity(0.10),lineWidth:0.5))
@@ -86,6 +87,8 @@ private struct ShelfControlOutline: Shape {
                 }
                 if normal && (opaque || contrast == .increased) {
                     shape.stroke(contrast == .increased ? Color.primary.opacity(0.6) : Color(nsColor:.separatorColor),lineWidth:1)
+                } else if normal && role != .selection {
+                    shape.stroke(ink.opacity(0.14),lineWidth:0.5)
                 }
             }
         }.frame(width:value.size.width,height:value.size.height)

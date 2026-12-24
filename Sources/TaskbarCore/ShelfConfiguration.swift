@@ -92,7 +92,7 @@ public enum ShelfAppearance: String, CaseIterable, Sendable {
     }
 }
 
-/// Existing explicit choices remain available; settings default to Soft Focus Fast.
+/// Existing explicit choices remain available; settings default to Soft Focus.
 public enum ShelfAnimation: String, CaseIterable, Sendable {
     case genie, genieFast, scale, scaleFast, softFocus, softFocusFast
     public var usesGenie: Bool { self == .genie || self == .genieFast }

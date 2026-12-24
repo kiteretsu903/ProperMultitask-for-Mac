@@ -31,13 +31,16 @@ struct ShelfHeaderGeometry {
     static let controlRadius: CGFloat = 7
     static let segmentRadius: CGFloat = 5
     static let modeSegmentSpacing: CGFloat = 4
+    static func modeSegmentInset(normal: Bool) -> CGFloat { normal ? 3 : 4 }
 
-    static func modeSegmentWidth(for totalWidth: CGFloat) -> CGFloat {
-        max(0,(totalWidth-8-modeSegmentSpacing*2)/3)
+    static func modeSegmentWidth(for totalWidth: CGFloat, normal: Bool) -> CGFloat {
+        let inset = modeSegmentInset(normal:normal)
+        return max(0,(totalWidth-inset*2-modeSegmentSpacing*2)/3)
     }
 
-    static func modeSegmentFrame(in size: CGSize, at index: Int) -> CGRect {
-        let width = modeSegmentWidth(for:size.width)
-        return CGRect(x:4+CGFloat(index)*(width+modeSegmentSpacing),y:4,width:width,height:max(0,size.height-8))
+    static func modeSegmentFrame(in size: CGSize, at index: Int, normal: Bool) -> CGRect {
+        let inset = modeSegmentInset(normal:normal)
+        let width = modeSegmentWidth(for:size.width,normal:normal)
+        return CGRect(x:inset+CGFloat(index)*(width+modeSegmentSpacing),y:inset,width:width,height:max(0,size.height-inset*2))
     }
 }

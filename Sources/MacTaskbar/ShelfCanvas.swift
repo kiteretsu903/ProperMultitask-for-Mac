@@ -302,7 +302,7 @@ private struct ShelfLiftOutline: Shape {
         let initialOrigin = CGPoint(x:pointer.x-grabLocal.x,y:pointer.y-grabLocal.y)
         let outline = Path(contour.path(in:CGRect(origin:.zero,size:size)))
         let shadow = NSHostingView(rootView:ShelfGlassLiftShadowContent(outline:outline,size:size,inset:Self.shadowInset))
-        let restingShadow = NSHostingView(rootView:ShelfGlassRestingShadowContent(outline:outline,size:size,cornerReferenceSize:contour.span,inset:Self.shadowInset,state:restingShadowState))
+        let restingShadow = NSHostingView(rootView:ShelfGlassRestingShadowContent(outline:outline,size:size,cornerReferenceSize:contour.shadowReference(in:size),inset:Self.shadowInset,state:restingShadowState))
         let glass = NSHostingView(rootView:ShelfGlassLiftPlateContent(outline:outline,size:size))
         shadowHost = shadow
         restingShadowHost = restingShadow
@@ -3301,7 +3301,7 @@ final class ShelfTile: NSView {
             }
             targetItem = item
             targetTile = content.tile(at:i)
-            targetCornerReference = (targetTile?.folderContour ?? geometry.folderContour).span
+            targetCornerReference = (targetTile?.folderContour ?? geometry.folderContour).shadowReference(in:art.size)
             destination = convert(art.offsetBy(dx:attr.minX,dy:attr.minY),from:content); break
         }
         let end = destination ?? liftStartFrame

@@ -51,11 +51,11 @@ extension Settings {
         set { defaults.set(newValue.rawValue,forKey:"previewFullQuality"); changed?() }
     }
     var previewFullDelay: Double {
-        get { bounded("previewFullDelay",in: 0...2000,fallback: 1500) }
+        get { bounded("previewFullDelay",in: 0...2000,fallback: 200) }
         set { defaults.set(newValue,forKey:"previewFullDelay"); changed?() }
     }
     var previewFullBackdrop: Bool {
-        get { defaults.object(forKey:"previewFullBackdrop") as? Bool ?? true }
+        get { defaults.object(forKey:"previewFullBackdrop") as? Bool ?? false }
         set { defaults.set(newValue,forKey:"previewFullBackdrop"); changed?() }
     }
 }

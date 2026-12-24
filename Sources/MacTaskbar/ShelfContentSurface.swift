@@ -189,7 +189,7 @@ struct ShelfBadgePaths {
     let face: ShelfTileFace
     var body: some View {
         if face.plateVisible, let image = ShelfIconGeometry.shadowImage {
-            let reference = face.geometry.folderContour.span
+            let reference = face.geometry.folderContour.shadowReference(in:face.geometry.visibleArtworkFrame.size)
             let scale = 128*ShelfIconGeometry.bodyFraction/reference
             let cap = 63.5/scale
             let frame = face.geometry.visibleArtworkFrame.insetBy(dx:-reference*ShelfIconGeometry.outsetFraction,dy:-reference*ShelfIconGeometry.outsetFraction)

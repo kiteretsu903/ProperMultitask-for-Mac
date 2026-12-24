@@ -74,7 +74,7 @@ enum ShortcutRecovery {
 
 final class Settings {
     var renderingMode: SurfaceRenderingMode {
-        get { defaults.string(forKey:"surfaceRenderingMode").flatMap(SurfaceRenderingMode.init(rawValue:)) ?? .normal }
+        get { defaults.string(forKey:"surfaceRenderingMode").flatMap(SurfaceRenderingMode.init(rawValue:)) ?? (SurfaceRenderingMode.supportsLiquidGlass ? .liquidGlass : .normal) }
         set { defaults.set(newValue.rawValue,forKey:"surfaceRenderingMode"); changed?() }
     }
     var liquidGlassEnabled: Bool {
@@ -85,9 +85,9 @@ final class Settings {
         get {
             if renderingMode.resolved == .liquidGlass {
                 let saved = defaults.string(forKey:"glassShelfAnimation").flatMap(ShelfAnimation.init(rawValue:))
-                return saved ?? .softFocusFast
+                return saved ?? .softFocus
             }
-            return defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .softFocusFast
+            return defaults.string(forKey: "shelfAnimation").flatMap(ShelfAnimation.init(rawValue:)) ?? .softFocus
         }
         set {
             defaults.set(newValue.rawValue,forKey:liquidGlassEnabled ? "glassShelfAnimation" : "shelfAnimation")
@@ -181,7 +181,10 @@ final class Settings {
         defaults.set(false,forKey:"vistaAero")
         self.layout = layout
     }
-    var floatingCapsules: Bool { get { defaults.bool(forKey: "floatingCapsules") } set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() } }
+    var floatingCapsules: Bool {
+        get { defaults.object(forKey: "floatingCapsules") as? Bool ?? true }
+        set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() }
+    }
     var stickiesEnabled: Bool {
         get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }
@@ -212,7 +215,7 @@ final class Settings {
     }
     static let buttonWidthRange = 80.0...400.0
     var buttonWidth: Double {
-        get { bounded("maximumButtonWidth",in: Self.buttonWidthRange,fallback: 164) }
+        get { bounded("maximumButtonWidth",in: Self.buttonWidthRange,fallback: 188) }
         set { defaults.set(newValue,forKey: "maximumButtonWidth"); changed?() }
     }
     var autoHideTaskbar: Bool {
@@ -245,7 +248,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "\(spacingPrefix).outerMargin"); changed?() }
     }
     var keepTaskbarSpaceClear: Bool {
-        get { defaults.bool(forKey: "keepTaskbarSpaceClear") }
+        get { defaults.object(forKey: "keepTaskbarSpaceClear") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "keepTaskbarSpaceClear"); changed?() }
     }
     var autoRestartRectangle: Bool {
