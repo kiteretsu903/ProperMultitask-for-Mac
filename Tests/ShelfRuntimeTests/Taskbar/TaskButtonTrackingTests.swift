@@ -199,25 +199,37 @@ final class TaskButtonTrackingTests: XCTestCase {
     @MainActor func testVistaReflectionTracksPointerAndClearsOnReuse() throws {
         try withButton { _, button in
             button.text = "Window"
-            let style = TaskbarStyle(vistaMark:.petals)
-            button.applyStyle(style)
-            let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
-            let lights = try XCTUnwrap(surface.vistaLight?.layer?.sublayers).compactMap { $0 as? CAGradientLayer }
-            XCTAssertFalse(lights.isEmpty)
-            let original = button.frame
-            button.presentPointerLight(at:NSPoint(x:20,y:10),edgeRadius:48)
-            XCTAssertTrue(lights.allSatisfy { $0.opacity > 0 })
-            let left = lights.map(\.position.x)
-            button.presentPointerLight(at:NSPoint(x:80,y:10),edgeRadius:48)
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                XCTAssertTrue(zip(left,lights).allSatisfy { $0 < $1.position.x })
+            var previousLight: VistaLightView?
+            for edition in VistaEdition.allCases {
+                let style = TaskbarStyle(vistaEdition: edition, vistaMark: .petals)
+                button.applyStyle(style)
+                let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
+                let vistaLight = try XCTUnwrap(surface.vistaLight)
+                if let previousLight { XCTAssertTrue(vistaLight !== previousLight) }
+                previousLight = vistaLight
+                let lights = try XCTUnwrap(vistaLight.layer?.sublayers).compactMap { $0 as? CAGradientLayer }
+                XCTAssertFalse(lights.isEmpty)
+                XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 })
+                let original = button.frame
+                button.presentPointerLight(at:NSPoint(x:20,y:10),edgeRadius:48)
+                XCTAssertTrue(lights.allSatisfy { $0.opacity > 0 })
+                let left = lights.map(\.position.x)
+                button.presentPointerLight(at:NSPoint(x:80,y:10),edgeRadius:48)
+                if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    XCTAssertTrue(zip(left,lights).allSatisfy { $0 < $1.position.x })
+                }
+                XCTAssertEqual(button.frame,original)
+                button.highlight(true)
+                XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 })
+                button.highlight(false)
+                button.clearPointerLight(animated:false)
+                XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 && $0.animationKeys()?.isEmpty != false })
+                let presentation = try XCTUnwrap(button.controlPresentation)
+                let artwork = try XCTUnwrap(TaskbarDragArtwork.render([(button.frame, presentation)], grabbed: presentation.identifier, scale: 2))
+                XCTAssertGreaterThan(artwork.single.size.width, 0)
+                XCTAssertGreaterThan(artwork.single.size.height, 0)
             }
-            XCTAssertEqual(button.frame,original)
-            button.highlight(true)
-            XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 })
-            button.highlight(false)
-            button.clearPointerLight(animated:false)
-            XCTAssertTrue(lights.allSatisfy { $0.opacity == 0 && $0.animationKeys()?.isEmpty != false })
+            let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? ControlSurface }.first)
             button.applyStyle(TaskbarStyle())
             XCTAssertNil(surface.vistaLight)
         }

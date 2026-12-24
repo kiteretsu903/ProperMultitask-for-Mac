@@ -30,34 +30,37 @@ import AppKit
             light.opacity = 0
             layer?.addSublayer(light)
         }
-        let blue = NSColor(srgbRed: 0.17, green: 0.61, blue: 1, alpha: 1)
+        let blue = NSColor(srgbRed: 0.14, green: 0.68, blue: 1, alpha: 1)
         if let reflection {
             // Spread the outer light across the rim and keep the brightest reflection inside.
-            let ice = NSColor(srgbRed: 0.72, green: 0.90, blue: 1, alpha: 1)
-            bloom.colors = [0, 0.03, 0.50, 0.27, 0].map { blue.withAlphaComponent($0).cgColor }
+            let ice = NSColor(srgbRed: 0.68, green: 0.96, blue: 1, alpha: 1)
+            bloom.colors = [0, 0.04, 0.56, 0.28, 0].map { blue.withAlphaComponent($0).cgColor }
             bloom.locations = [0, 0.48, 0.66, 0.8, 1]
-            core.colors = [0.04, 0.07, 0.24, 0].map { ice.withAlphaComponent($0).cgColor }
+            core.colors = [0.04, 0.08, 0.28, 0].map { ice.withAlphaComponent($0).cgColor }
             core.locations = [0, 0.59, 0.83, 1]
             reflection.type = .radial
             reflection.startPoint = core.startPoint
             reflection.endPoint = core.endPoint
-            reflection.colors = [0.48, 0.18, 0].map { NSColor.white.withAlphaComponent($0).cgColor }
+            reflection.colors = [0.50, 0.18, 0].map { NSColor.white.withAlphaComponent($0).cgColor }
             reflection.opacity = 0
             core.addSublayer(reflection)
         } else if let ambient {
-            let slate = NSColor(srgbRed: 0.21, green: 0.42, blue: 0.74, alpha: 1)
-            ambient.colors = [0.60, 0.35, 0].map { slate.withAlphaComponent($0).cgColor }
-            bloom.colors = [0.86, 0.55, 0.19, 0].map { blue.withAlphaComponent($0).cgColor }
-            bloom.locations = [0, 0.28, 0.65, 1]
-            let ice = NSColor(srgbRed: 0.71, green: 0.96, blue: 1, alpha: 1)
-            core.colors = [0.97, 0.61, 0].map { ice.withAlphaComponent($0).cgColor }
+            let cerulean = NSColor(srgbRed: 0.14, green: 0.48, blue: 0.92, alpha: 1)
+            ambient.colors = [0.46, 0.24, 0].map { cerulean.withAlphaComponent($0).cgColor }
+            let aqua = NSColor(srgbRed: 0.22, green: 0.78, blue: 1, alpha: 1)
+            bloom.colors = [0.76, 0.44, 0.14, 0].map { aqua.withAlphaComponent($0).cgColor }
+            bloom.locations = [0, 0.28, 0.62, 1]
+            let ice = NSColor(srgbRed: 0.84, green: 0.98, blue: 1, alpha: 1)
+            core.colors = [0.92, 0.48, 0].map { ice.withAlphaComponent($0).cgColor }
         } else {
-            let indigo = NSColor(srgbRed: 0.27, green: 0.50, blue: 0.98, alpha: 1)
-            bloom.colors = [indigo.withAlphaComponent(0.76).cgColor, indigo.withAlphaComponent(0.43).cgColor,
-                            blue.withAlphaComponent(0.20).cgColor, blue.withAlphaComponent(0).cgColor]
-            bloom.locations = [0, 0.32, 0.64, 1]
-            let cyan = NSColor(srgbRed: 0.30, green: 0.95, blue: 1, alpha: 1)
-            core.colors = [0.86, 0.44, 0].map { cyan.withAlphaComponent($0).cgColor }
+            let aqua = NSColor(srgbRed: 0.34, green: 0.86, blue: 1, alpha: 1)
+            let cerulean = NSColor(srgbRed: 0.16, green: 0.60, blue: 0.98, alpha: 1)
+            let deep = NSColor(srgbRed: 0.12, green: 0.44, blue: 0.88, alpha: 1)
+            bloom.colors = [aqua.withAlphaComponent(0.64).cgColor, cerulean.withAlphaComponent(0.36).cgColor,
+                            deep.withAlphaComponent(0.14).cgColor, deep.withAlphaComponent(0).cgColor]
+            bloom.locations = [0, 0.30, 0.62, 1]
+            let ice = NSColor(srgbRed: 0.84, green: 0.98, blue: 1, alpha: 1)
+            core.colors = [0.90, 0.42, 0].map { ice.withAlphaComponent($0).cgColor }
         }
     }
     required init?(coder: NSCoder) { fatalError() }

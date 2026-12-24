@@ -248,7 +248,7 @@ private struct TaskbarPlateShape: Shape {
                 let diameter = value.style.orbDiameter
                 VistaOrb(choice:mark,custom:value.style.vistaImage)
                     .brightness(value.pressed ? -0.12 : 0)
-                    .shadow(color:.black.opacity(0.36),radius:1)
+                    .shadow(color:.black.opacity(0.50),radius:1.2,y:0.4)
                     .scaleEffect(diameter/42)
                     .position(x:geometry.size.width/2,y:diameter/2)
             } else if let icon = value.icon {
@@ -750,9 +750,10 @@ private struct TaskbarPlateShape: Shape {
         Group {
             if state.style.isVista {
                 HStack(spacing:0) {
-                    Color.black.opacity(0.58)
-                    Color.white.opacity(0.34)
-                }.opacity(state.style.vistaEdition == .modern ? 0.66 : 1)
+                    Color.black.opacity(state.style.vistaEdition == .modern ? 0.55 : 0.48)
+                    Color.white.opacity(0.24)
+                }
+                .blur(radius: state.style.vistaEdition == .origin ? 0.25 : 0)
             } else if state.style.layout.isFloating {
                 Group {
                     if state.style.usesLiquidGlass, #available(macOS 26,*) {

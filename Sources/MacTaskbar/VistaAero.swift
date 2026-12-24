@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -27,18 +28,44 @@ enum VistaMark: String, CaseIterable {
 }
 
 extension Color {
-    fileprivate init(_ hex: Int) {
+    fileprivate init(_ hex: Int, opacity: Double = 1) {
         self.init(
-            .sRGB, red: Double(hex >> 16) / 255, green: Double(hex >> 8 & 255) / 255,
-            blue: Double(hex & 255) / 255)
+            .sRGB,
+            red: Double((hex >> 16) & 255) / 255,
+            green: Double((hex >> 8) & 255) / 255,
+            blue: Double(hex & 255) / 255,
+            opacity: opacity
+        )
     }
 }
+
 private let spectrum = [0x8ad742, 0xffda30, 0xff8a22, 0xf33956, 0xab56ec, 0x20bbff].map {
     Color($0)
 }
+
 private func vertical(_ colors: Color...) -> LinearGradient {
     LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
 }
+
+private func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+    let t = min(1, max(0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3 - 2 * t)
+}
+
+private func opticalSigmoid(_ x: Double, center: Double, widthPt: Double) -> Double {
+    let k = 4.0 / max(0.3, widthPt)
+    return 1.0 / (1.0 + exp(-k * (x - center)))
+}
+
+private func gauss(_ x: Double, _ mu: Double, _ sigma: Double) -> Double {
+    let d = (x - mu) / sigma
+    return exp(-0.5 * d * d)
+}
+
+private func colorByte(_ value: Double) -> UInt8 {
+    UInt8(min(255, max(0, (value * 255).rounded())))
+}
+
 private struct VistaGlyph: View {
     let choice: VistaMark
     let custom: NSImage?
@@ -96,88 +123,453 @@ private struct VistaGlyph: View {
         }.compositingGroup().shadow(color: .black.opacity(0.62), radius: 0.85, y: 0.55)
     }
 }
+
 struct VistaOrb: View {
     let choice: VistaMark
     let custom: NSImage?
     var body: some View {
         ZStack {
-            Circle().fill(vertical(Color(0xc7ebff), Color(0x275382), Color(0x051128), Color(0x478ec3)))
-                .overlay(Circle().strokeBorder(.black.opacity(0.62), lineWidth: 0.72))
-            Circle().fill(
-                RadialGradient(
-                    colors: [Color(0xc9fcff), Color(0x128dda), Color(0x093970), Color(0x040f25)],
-                    center: UnitPoint(x: 0.48, y: 1.04), startRadius: 0, endRadius: 36)
-            ).padding(2)
-            Circle().strokeBorder(.white.opacity(0.37), lineWidth: 0.65).padding(2)
-            VistaGlyph(choice: choice, custom: custom).offset(y: -1.1)
-            Circle().strokeBorder(vertical(.black.opacity(0.4), .clear, Color(0x8ce8ff).opacity(0.44)), lineWidth: 2.4)
-                .padding(2).blur(radius: 1.2)
-            Ellipse().fill(vertical(.white.opacity(0.74), .white.opacity(0.23), .white.opacity(0.015)))
-                .frame(width: 33, height: 19).rotationEffect(.degrees(-15)).offset(x: -1, y: -9).blur(radius: 0.45)
-            Ellipse().fill(vertical(.white.opacity(0.85), .clear)).frame(width: 15, height: 3.3).blur(radius: 0.6).offset(
-                y: -17)
-            Circle().strokeBorder(
-                vertical(.white.opacity(0.55), .clear, .cyan.opacity(0.5)), lineWidth: 1
-            ).padding(1.3)
-        }.frame(width: 42, height: 42)
+            Circle()
+                .fill(vertical(Color(0x2c4760), Color(0x07101d), Color(0x030812), Color(0x1a3852)))
+                .overlay(Circle().strokeBorder(.black.opacity(0.82), lineWidth: 0.85))
+            // Anchor the turquoise caustic just below the 34pt bottom crop so its cyan glow blooms cleanly up the lower edge.
+            Circle()
+                .fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color(0x9cfcff), location: 0.0),
+                            .init(color: Color(0x16caef), location: 0.24),
+                            .init(color: Color(0x094e88), location: 0.54),
+                            .init(color: Color(0x041734), location: 0.82),
+                            .init(color: Color(0x020a18), location: 1.0),
+                        ],
+                        center: UnitPoint(x: 0.5, y: 0.84),
+                        startRadius: 0.5,
+                        endRadius: 31
+                    )
+                )
+                .padding(1.4)
+            Circle()
+                .strokeBorder(
+                    RadialGradient(
+                        colors: [.clear, .black.opacity(0.50)],
+                        center: .center,
+                        startRadius: 13.5,
+                        endRadius: 20
+                    ),
+                    lineWidth: 2.6
+                )
+                .padding(1.4)
+            VistaGlyph(choice: choice, custom: custom)
+                .scaleEffect(0.95)
+                .offset(y: -0.5)
+            // Symmetrical pearl-ice upper dome lens reflection conforming to the sphere.
+            Circle()
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color(0xf4fbff, opacity: 0.78), location: 0.0),
+                            .init(color: Color(0xd8eef9, opacity: 0.42), location: 0.24),
+                            .init(color: Color(0xaad4ec, opacity: 0.14), location: 0.44),
+                            .init(color: .clear, location: 0.50),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .mask {
+                    Ellipse()
+                        .frame(width: 38.5, height: 24.5)
+                        .offset(y: -8.2)
+                }
+                .padding(1.6)
+                .blur(radius: 0.35)
+                .blendMode(.screen)
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0.80), location: 0.0),
+                            .init(color: .white.opacity(0.24), location: 0.26),
+                            .init(color: .clear, location: 0.52),
+                            .init(color: Color(0x45e8ff, opacity: 0.22), location: 0.78),
+                            .init(color: Color(0x9cfcff, opacity: 0.66), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.9
+                )
+                .padding(1.5)
+                .blur(radius: 0.3)
+        }
+        .frame(width: 42, height: 42)
     }
 }
 
-// The broad reflection varies across the bar. Every button uses the same
-// vertical light profile, with its rim drawn separately along the actual contour.
-@MainActor private enum ModernReflection: Hashable {
-    case bar, normal, selected, pressed
+private enum OriginPlateState: Hashable {
+    case idle, hovered, selected, pressed
+}
 
-    private static var cache: [TaskbarSize: [Self: Image]] = [:]
+private struct OriginBarKey: Hashable {
+    let heightPx: Int
+    let scaleMilli: Int
+}
 
-    func image(for style: TaskbarStyle) -> Image? {
-        if let image = Self.cache[style.size]?[self] { return image }
-        let plate = self != .bar
-        let height = plate ? style.metrics.controlHeight : style.metrics.barHeight
-        let w = plate ? 1 : 192
-        let h = Int((height * 2).rounded())
+private struct OriginPlateKey: Hashable {
+    let contour: ConcentricCapsule
+    let heightPx: Int
+    let barHeightPx: Int
+    let controlYPx: Int
+    let scaleMilli: Int
+    let state: OriginPlateState
+}
+
+private struct BakedOriginPlate {
+    let image: Image
+    let padPt: CGFloat
+    let capPt: CGFloat
+}
+
+// Pre-baked optical textures for both editions so normal frames do no per-frame filtering.
+@MainActor private enum VistaOptics {
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let originHorizonSplit = 0.48
+    private static let originHorizonBasePt = 4.6
+
+    private static var modernBarCache: [Int: Image] = [:]
+    private static var originBarCache: [OriginBarKey: Image] = [:]
+    private static var originPlateCache: [OriginPlateKey: BakedOriginPlate] = [:]
+
+    static func modernBarSpecular(for style: TaskbarStyle) -> Image? {
+        let height = style.metrics.barHeight
+        let h = max(1, Int((height * 2).rounded()))
+        if let cached = modernBarCache[h] { return cached }
+        let w = 512
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        func bell(_ t: Double) -> Double { exp(-t * t) }
-        func byte(_ value: Double) -> UInt8 { UInt8((value * 255).rounded()) }
+        let shoulderGain = 0.27
+        let diagonalGain = 0.11
 
         for j in 0..<h {
             let v = (Double(j) + 0.5) / Double(h)
-            let dark: Double
-            switch self {
-            case .bar: dark = 0.12 + 0.26 * bell((v - 0.72) / 0.38)
-            case .normal: dark = 0.052
-            case .selected: dark = 0.43
-            case .pressed: dark = 0.58
-            }
+            let yPt = v * Double(height)
+            let shoulderBase = pow(max(0, 1.0 - v / 0.36), 2.35)
+            let upperLipGlint = gauss(yPt, 1.0, 1.15) * 0.55
+            let verticalSpec = (shoulderBase * 0.72 + upperLipGlint * 0.42) * shoulderGain
+            let diagVert = 0.28 + 0.72 * (1.0 - smoothstep(0.05, 0.72, v))
+
             for i in 0..<w {
-                // A gently curved face reflects a broad overhead light and a lower bounce.
                 let u = (Double(i) + 0.5) / Double(w)
-                let lateral = plate ? 0 : u - 0.35
-                let angle = 2 * atan((0.5 - v) * 0.81 + 0.14 * lateral)
-                let panel = bell((angle - 0.60) / 0.46) * (0.65 + 0.35 * bell(lateral / 0.33))
-                let bounce = bell((angle + 0.81) / 0.18)
-                let light = panel * (plate ? 0.118 : 0.32) + bounce * (plate ? 0.055 : 0.025)
-                let spec = light * (self == .selected || self == .pressed ? 0.42 : 1)
-                let index = (j * w + i) * 4
-                pixels[index] = byte(spec * 0.98)
-                pixels[index + 1] = byte(spec * 0.995)
-                pixels[index + 2] = byte(spec)
-                pixels[index + 3] = byte(spec + (1 - spec) * dark)
+                let horizMod = 0.84 + 0.16 * gauss(u, 0.32, 0.38) + 0.08 * gauss(u, 0.78, 0.28)
+                let diagCoord = u - v * 0.041
+                let band1 = gauss(diagCoord, 0.19, 0.042) * 0.95
+                let band2 = gauss(diagCoord, 0.255, 0.013) * 0.82
+                let band3 = gauss(diagCoord, 0.54, 0.058) * 0.72
+                let band4 = gauss(diagCoord, 0.82, 0.038) * 0.68
+                let diagonalSpec = (band1 + band2 + band3 + band4) * diagVert * diagonalGain
+
+                let total = min(0.85, verticalSpec * horizMod + diagonalSpec)
+                let idx = (j * w + i) * 4
+                pixels[idx] = colorByte(total * 0.94)
+                pixels[idx + 1] = colorByte(total * 0.97)
+                pixels[idx + 2] = colorByte(total)
+                pixels[idx + 3] = colorByte(total)
             }
         }
+
         guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let bitmap = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                  bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+              let bitmap = CGImage(
+                  width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: w * 4, space: colorSpace,
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return nil }
         let image = Image(decorative: bitmap, scale: 2).resizable()
-        Self.cache[style.size, default: [:]][self] = image
+        modernBarCache[h] = image
         return image
+    }
+
+    static func originBarSpecular(for style: TaskbarStyle) -> Image? {
+        let height = style.metrics.barHeight
+        let h = max(1, Int((height * 2).rounded()))
+        let scaleMilli = Int((style.size.scale * 1000).rounded())
+        let key = OriginBarKey(heightPx: h, scaleMilli: scaleMilli)
+        if let cached = originBarCache[key] { return cached }
+
+        let sNorm = Double(style.size.scale) / 0.8
+        let horizonY = originHorizonSplit * Double(height)
+        let horizonWidthPt = originHorizonBasePt * sNorm
+        var pixels = [UInt8](repeating: 0, count: h * 4)
+
+        for j in 0..<h {
+            let v = (Double(j) + 0.5) / Double(h)
+            let yPt = v * Double(height)
+            let upperMask = 1.0 - opticalSigmoid(yPt, center: horizonY, widthPt: horizonWidthPt)
+            let tUpper = min(1.0, max(0.0, yPt / max(1.0, horizonY)))
+
+            let rUpper = 0.175 + (0.470 - 0.175) * pow(1.0 - tUpper, 1.15)
+            let gUpper = 0.180 + (0.505 - 0.180) * pow(1.0 - tUpper, 1.15)
+            let bUpper = 0.220 + (0.525 - 0.220) * pow(1.0 - tUpper, 1.10)
+
+            let topChamfer = gauss(yPt, 1.05 * sNorm, 0.55 * sNorm) * 0.10
+            let topEdgeFade = smoothstep(0.0, 0.85 * sNorm, yPt)
+            let bottomBounce = pow(smoothstep(0.84, 0.96, v), 1.6) * 0.03 * (1.0 - smoothstep(0.95, 1.0, v))
+
+            let r = min(1.0, ((rUpper + topChamfer) * upperMask * topEdgeFade + bottomBounce * 0.85) * 0.96)
+            let g = min(1.0, ((gUpper + topChamfer) * upperMask * topEdgeFade + bottomBounce * 0.95) * 0.96)
+            let b = min(1.0, ((bUpper + topChamfer) * upperMask * topEdgeFade + bottomBounce * 1.10) * 0.96)
+
+            let idx = j * 4
+            pixels[idx] = colorByte(r)
+            pixels[idx + 1] = colorByte(g)
+            pixels[idx + 2] = colorByte(b)
+            pixels[idx + 3] = colorByte(max(r, max(g, b)))
+        }
+
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let bitmap = CGImage(
+                  width: 1, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: 4, space: colorSpace,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        let image = Image(decorative: bitmap, scale: 2).resizable()
+        originBarCache[key] = image
+        return image
+    }
+
+    static func originButtonPlate(
+        contour: ConcentricCapsule,
+        height: CGFloat,
+        style: TaskbarStyle,
+        state: OriginPlateState
+    ) -> BakedOriginPlate? {
+        guard height > 2 else { return nil }
+        let metrics = style.metrics
+        let key = OriginPlateKey(
+            contour: contour,
+            heightPx: Int((height * 2).rounded()),
+            barHeightPx: Int((metrics.barHeight * 2).rounded()),
+            controlYPx: Int((metrics.controlY * 2).rounded()),
+            scaleMilli: Int((style.size.scale * 1000).rounded()),
+            state: state
+        )
+        if let cached = originPlateCache[key] { return cached }
+
+        let padPt: CGFloat = 3.0
+        let scale: CGFloat = 2.0
+        let capPt = max(1.0, min(floor(height) / 2 - 0.5, ceil((contour.cornerExtent + 1.5) * 2) / 2))
+        let bakeWidth = max(ceil(contour.span), 2 * capPt + 4.0)
+        let totalW = bakeWidth + 2 * padPt
+        let totalH = height + 2 * padPt
+        let pxW = max(1, Int((totalW * scale).rounded()))
+        let pxH = max(1, Int((totalH * scale).rounded()))
+
+        guard let ctx = CGContext(
+            data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: pxW * 4,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.translateBy(x: 0, y: CGFloat(pxH))
+        ctx.scaleBy(x: scale, y: -scale)
+        let verticalOffset = (CGFloat(pxH) / scale - height) / 2
+        ctx.translateBy(x: padPt, y: verticalOffset)
+
+        let rect = CGRect(x: 0, y: 0, width: bakeWidth, height: height)
+        let outerPath = contour.path(in: rect)
+        let innerInset: CGFloat = 0.85
+        let innerPath = contour.inset(by: innerInset).path(in: rect.insetBy(dx: innerInset, dy: innerInset))
+
+        switch state {
+        case .selected, .pressed:
+            let pressed = state == .pressed
+            ctx.saveGState()
+            ctx.addPath(outerPath)
+            ctx.clip()
+            ctx.setFillColor(
+                CGColor(
+                    srgbRed: pressed ? 0.008 : 0.015,
+                    green: pressed ? 0.014 : 0.022,
+                    blue: pressed ? 0.024 : 0.035,
+                    alpha: pressed ? 0.72 : 0.56
+                )
+            )
+            ctx.fill(rect)
+            let cavityColors = [
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: pressed ? 0.70 : 0.58),
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: pressed ? 0.36 : 0.24),
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: pressed ? 0.24 : 0.16),
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: pressed ? 0.14 : 0.08),
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: cavityColors, locations: [0, 0.20, 0.52, 1]) {
+                ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.addPath(outerPath)
+            ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: pressed ? 0.80 : 0.72))
+            ctx.setLineWidth(0.9)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.addPath(innerPath)
+            ctx.setLineWidth(0.85)
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
+            let rimColors = [
+                CGColor(srgbRed: 0.75, green: 0.80, blue: 0.85, alpha: pressed ? 0.05 : 0.08),
+                CGColor(srgbRed: 0.75, green: 0.80, blue: 0.85, alpha: pressed ? 0.03 : 0.05),
+                CGColor(srgbRed: 0.80, green: 0.87, blue: 0.93, alpha: pressed ? 0.15 : 0.25),
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: rimColors, locations: [0, 0.5, 1]) {
+                ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            ctx.restoreGState()
+
+        case .idle, .hovered:
+            let hovered = state == .hovered
+            let sNorm = Double(style.size.scale) / 0.8
+            let horizonWidthPt = originHorizonBasePt * sNorm
+            let barBreak = Double(metrics.barHeight) * originHorizonSplit - Double(metrics.controlY)
+            let btnBreak = barBreak - 0.9 * sNorm
+            let btnBend = max(1.8, horizonWidthPt * 0.95)
+            let steps = 48
+            var gColors: [CGColor] = []
+            var gLocs: [CGFloat] = []
+            gColors.reserveCapacity(steps + 1)
+            gLocs.reserveCapacity(steps + 1)
+            for s in 0...steps {
+                let v = Double(s) / Double(steps)
+                let yPt = v * Double(height)
+                let lowerBtn = opticalSigmoid(yPt, center: btnBreak, widthPt: btnBend)
+                let tUpper = min(1.0, max(0.0, yPt / max(1.0, btnBreak)))
+                let capAlpha = 0.14 * (0.35 + 0.65 * pow(1.0 - tUpper, 1.3))
+                let aboveBar = 1.0 - smoothstep(barBreak - 0.5 * sNorm, barBreak + horizonWidthPt * 0.8, yPt)
+                let darkAlpha = 0.15 * (0.35 + 0.65 * aboveBar)
+                if lowerBtn < 0.5 {
+                    let alpha = capAlpha * (1.0 - lowerBtn * 2.0)
+                    gColors.append(CGColor(srgbRed: 0.88, green: 0.91, blue: 0.95, alpha: alpha))
+                } else {
+                    let alpha = darkAlpha * ((lowerBtn - 0.5) * 2.0)
+                    gColors.append(CGColor(srgbRed: 0.01, green: 0.02, blue: 0.03, alpha: alpha))
+                }
+                gLocs.append(CGFloat(v))
+            }
+
+            ctx.saveGState()
+            ctx.addPath(outerPath)
+            ctx.clip()
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: gColors as CFArray, locations: gLocs) {
+                ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.addPath(outerPath)
+            ctx.setLineWidth(0.85)
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
+            let outerRimColors = [
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.42),
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.52),
+                CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.60),
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: outerRimColors, locations: [0, 0.55, 1]) {
+                ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.addPath(innerPath)
+            ctx.setLineWidth(0.90)
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
+            let boost: CGFloat = hovered ? 1.45 : 1.0
+            let innerRimColors = [
+                CGColor(srgbRed: 0.92, green: 0.95, blue: 0.98, alpha: min(0.72, 0.42 * boost)),
+                CGColor(srgbRed: 0.84, green: 0.88, blue: 0.92, alpha: 0.22 * boost),
+                CGColor(srgbRed: 0.74, green: 0.79, blue: 0.84, alpha: 0.10),
+                CGColor(srgbRed: 0.74, green: 0.79, blue: 0.84, alpha: 0.08),
+                hovered
+                    ? CGColor(srgbRed: 0.55, green: 0.94, blue: 1.0, alpha: 0.62)
+                    : CGColor(srgbRed: 0.84, green: 0.89, blue: 0.94, alpha: 0.18),
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: innerRimColors, locations: [0.0, 0.28, 0.54, 0.80, 1.0]) {
+                ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            ctx.restoreGState()
+        }
+
+        guard var finalCG = ctx.makeImage() else { return nil }
+        let ciExtent = CGRect(x: 0, y: 0, width: pxW, height: pxH)
+        let blurred = CIImage(cgImage: finalCG).applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 0.35 * scale]).cropped(to: ciExtent)
+        if let rendered = ciContext.createCGImage(blurred, from: ciExtent, format: .RGBA8, colorSpace: colorSpace) {
+            finalCG = rendered
+        }
+
+        let baked = BakedOriginPlate(image: Image(decorative: finalCG, scale: scale), padPt: padPt, capPt: capPt)
+        originPlateCache[key] = baked
+        return baked
     }
 }
 
-private let originReflectionSplit: CGFloat = 0.47
+private struct OriginOrbSocket: View {
+    let orbX: CGFloat
+    let orbCenterY: CGFloat
+    let orbRadius: CGFloat
+    let scale: CGFloat
+
+    var body: some View {
+        let sNorm = scale / 0.8
+        let wellRadius = orbRadius + 2.4 * scale
+        let lipRadius = wellRadius + 1.25 * sNorm
+        ZStack {
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.62), location: 0.0),
+                            .init(color: .black.opacity(0.42), location: 0.36),
+                            .init(color: Color(0x7a8a98, opacity: 0.34), location: 0.56),
+                            .init(color: Color(0xb6c8d8, opacity: 0.58), location: 0.78),
+                            .init(color: Color(0xcfe0ee, opacity: 0.65), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: max(1.0, 1.35 * sNorm)
+                )
+                .frame(width: lipRadius * 2, height: lipRadius * 2)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color(0x010307, opacity: 0.96), location: 0.0),
+                            .init(color: Color(0x02050c, opacity: 0.92), location: 0.84),
+                            .init(color: Color(0x060b14, opacity: 0.78), location: 0.96),
+                            .init(color: Color(0x0a111c, opacity: 0.45), location: 1.0),
+                        ],
+                        center: .center,
+                        startRadius: orbRadius * 0.70,
+                        endRadius: wellRadius
+                    )
+                )
+                .frame(width: wellRadius * 2, height: wellRadius * 2)
+
+            Circle()
+                .strokeBorder(.black.opacity(0.75), lineWidth: max(0.8, 0.95 * sNorm))
+                .frame(width: wellRadius * 2, height: wellRadius * 2)
+        }
+        .blur(radius: 0.30)
+        .position(x: orbX, y: orbCenterY)
+    }
+}
 
 @available(macOS 26, *)
 struct VistaBackdrop: View {
@@ -189,48 +581,79 @@ struct VistaBackdrop: View {
         let height = style.metrics.barHeight
         let x = style.metrics.leadingInset + style.launcherWidth(showLabel: false) / 2
         let radius = style.orbDiameter / 2
+        let orbCenterY = height - style.launcherHeight + radius
         let rim = 3.5 * style.size.scale
-        // Keep the reflection break soft at every bar size without blurring the outline.
-        let feather = 0.45 / height
         return ZStack {
             if modern {
-                ModernReflection.bar.image(for: style)
+                VistaOptics.modernBarSpecular(for: style)?
+                    .blendMode(.screen)
                 VStack(spacing: 0) {
-                    Color.black.opacity(0.36).frame(height: 0.5)
+                    Color.black.opacity(0.72).frame(height: 0.5)
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0.24), location: 0.0),
+                            .init(color: .white.opacity(0.38), location: 0.32),
+                            .init(color: .white.opacity(0.28), location: 0.68),
+                            .init(color: .white.opacity(0.22), location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 0.5)
+                    .blendMode(.screen)
                     Spacer(minLength: 0)
                 }
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [.black.opacity(0.75), Color(0x040912, opacity: 0.55), .clear],
+                            center: .center,
+                            startRadius: radius * 0.78,
+                            endRadius: radius + rim + 1.5
+                        )
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                vertical(.black.opacity(0.60), .white.opacity(0.14), Color(0x90d8ff, opacity: 0.28)),
+                                lineWidth: 0.7
+                            )
+                            .padding(1.5)
+                    )
+                    .frame(width: 2 * (radius + rim), height: 2 * (radius + rim))
+                    .position(x: x, y: orbCenterY)
             } else {
-                Rectangle().fill(LinearGradient(stops: [
-                    .init(color: Color.white.opacity(0.55), location: 0),
-                    .init(color: Color.white.opacity(0.42), location: 0.15),
-                    .init(color: Color.white.opacity(0.28), location: originReflectionSplit - feather),
-                    .init(color: Color.black.opacity(0.37), location: originReflectionSplit + feather),
-                    .init(color: Color.black.opacity(0.43), location: 0.66),
-                    .init(color: Color.black.opacity(0.30), location: 1),
-                ], startPoint: .top, endPoint: .bottom))
+                VistaOptics.originBarSpecular(for: style)?
+                    .blendMode(.plusLighter)
                 VStack(spacing: 0) {
-                    Color.black.opacity(0.45).frame(height: 0.5)
+                    Color.black.opacity(0.45).frame(height: 0.65)
                     Spacer(minLength: 0)
-                    Color.white.opacity(0.16).frame(height: 0.5)
                 }
+                OriginOrbSocket(orbX: x, orbCenterY: orbCenterY, orbRadius: radius, scale: style.size.scale)
             }
-            Circle().fill(vertical(Color(0x01040b), Color(0x080f1c), Color(0x426781)))
-                .overlay(Circle().strokeBorder(vertical(.black.opacity(0.64), .white.opacity(0.30),
-                                                        .white.opacity(0.68)), lineWidth: 0.85))
-                .frame(width: 2 * (radius + rim), height: 2 * (radius + rim))
-                .position(x: x, y: height - style.launcherHeight + radius)
         }.clipped()
     }
 
     var body: some View {
         ZStack {
             if opaque {
-                Color(0x303d43)
+                Color(modern ? 0x0c1119 : 0x141b24)
             } else {
-                // Crop away the refracting rim without rasterizing the live backdrop.
-                Color.clear.glassEffect(.regular, in: Rectangle()).padding(-16).clipped()
-                Color.gray.opacity(0.04).blendMode(.saturation)
-                Color(0x090a0a).opacity(modern ? 0.24 : 0.22)
+                // Crop away the refracting rim without rasterizing the live clear glass.
+                Color.clear.glassEffect(.clear, in: Rectangle()).padding(-16).clipped()
+                if modern {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color(0x04070d, opacity: 0.50), location: 0.0),
+                            .init(color: Color(0x03060b, opacity: 0.58), location: 0.50),
+                            .init(color: Color(0x020408, opacity: 0.66), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Color(0x04070d, opacity: 0.72)
+                }
             }
             finish
         }
@@ -244,42 +667,109 @@ struct VistaButtonPlate: View {
 
     private var active: Bool { value.pressed || value.selected }
 
-    @ViewBuilder private func originPlate(_ border: TaskbarControlShape) -> some View {
-        let metrics = value.style.metrics
-        let h = metrics.controlHeight
-        let barBreak = metrics.barHeight * originReflectionSplit - metrics.controlY
-        let lift: CGFloat = active ? 0.5 : 1
-        if active {
-            border.fill(Color.black.opacity(value.pressed ? 0.60 : 0.42))
-            border.fill(vertical(.black.opacity(0.32), .clear, .clear, .white.opacity(0.045)))
+    @ViewBuilder private func originPlate() -> some View {
+        let state: OriginPlateState = value.pressed ? .pressed : value.selected ? .selected : value.hovered ? .hovered : .idle
+        if let baked = VistaOptics.originButtonPlate(
+            contour: value.geometry.contour,
+            height: value.geometry.size.height,
+            style: value.style,
+            state: state
+        ) {
+            let cap = baked.padPt + baked.capPt
+            baked.image
+                .resizable(capInsets: EdgeInsets(top: 0, leading: cap, bottom: 0, trailing: cap), resizingMode: .stretch)
+                .padding(-baked.padPt)
         }
-        // Shade the exposed strip of the bar's highlight, then taper as the bar itself darkens.
-        border.fill(LinearGradient(stops: [
-            .init(color: Color.white.opacity(active ? 0 : 0.26), location: 0),
-            .init(color: Color.white.opacity(active ? 0 : 0.12), location: (barBreak - lift - 0.4) / h),
-            .init(color: Color.black.opacity(active ? 0.32 : 0.52), location: (barBreak - lift + 0.4) / h),
-            .init(color: Color.black.opacity(active ? 0 : 0.19), location: (barBreak + 0.45) / h),
-            .init(color: Color.black.opacity(active ? 0 : 0.10), location: 1),
-        ], startPoint: .top, endPoint: .bottom))
-        border.strokeBorder(.black.opacity(active ? 0.54 : 0.27), lineWidth: 0.8)
-        border.inset(by: 0.85).strokeBorder(
-            vertical(.white.opacity(active ? 0.04 : 0.32), .white.opacity(0.10),
-                     .white.opacity(active ? 0.30 : 0.15)), lineWidth: 0.7)
-            .blur(radius: 0.32)
     }
 
     @ViewBuilder private func modernPlate(_ border: TaskbarControlShape) -> some View {
-        let face: ModernReflection = value.pressed ? .pressed : active ? .selected : .normal
-        face.image(for: value.style)?.clipShape(border)
-        border.strokeBorder(.black.opacity(0.19), lineWidth: 0.5)
-        border.inset(by: 0.5).strokeBorder(LinearGradient(stops: [
-            .init(color: .white.opacity(0.33), location: 0),
-            .init(color: .white.opacity(0.10), location: 0.20),
-            .init(color: .white.opacity(0.015), location: 0.48),
-            .init(color: .white.opacity(0.025), location: 0.78),
-            .init(color: .white.opacity(0.11), location: 1),
-        ], startPoint: .top, endPoint: .bottom), lineWidth: 0.65)
-        .opacity(active ? 0.42 : 1)
+        if active {
+            let pressed = value.pressed
+            border.fill(Color(pressed ? 0x010307 : 0x02050a, opacity: pressed ? 0.68 : 0.52))
+            border.fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(pressed ? 0.74 : 0.62), location: 0.0),
+                        .init(color: .black.opacity(pressed ? 0.34 : 0.22), location: 0.18),
+                        .init(color: .black.opacity(pressed ? 0.10 : 0.0), location: 0.42),
+                        .init(color: Color(0x6ab4ff, opacity: pressed ? 0.02 : 0.05), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            border.strokeBorder(.black.opacity(pressed ? 0.55 : 0.45), lineWidth: 1.5)
+                .blur(radius: 1.0)
+                .clipShape(border)
+            border.strokeBorder(.black.opacity(pressed ? 0.76 : 0.68), lineWidth: 0.6)
+            border.inset(by: 0.55).strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(pressed ? 0.02 : 0.04), location: 0.0),
+                        .init(color: .clear, location: 0.25),
+                        .init(color: .clear, location: 0.74),
+                        .init(color: Color(0xcce8ff, opacity: pressed ? 0.16 : 0.28), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
+        } else {
+            border.fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: .black.opacity(0.14), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            border.fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(0.15), location: 0.0),
+                        .init(color: .white.opacity(0.06), location: 0.14),
+                        .init(color: .clear, location: 0.28),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .blendMode(.screen)
+            border.strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.32), location: 0.0),
+                        .init(color: .black.opacity(0.46), location: 0.55),
+                        .init(color: .black.opacity(0.62), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.55
+            )
+            border.inset(by: 0.55).strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(value.hovered ? 0.56 : 0.40), location: 0.0),
+                        .init(color: .white.opacity(value.hovered ? 0.22 : 0.14), location: 0.18),
+                        .init(color: .white.opacity(0.025), location: 0.46),
+                        .init(color: .white.opacity(0.03), location: 0.78),
+                        .init(
+                            color: Color(value.hovered ? 0x8ef2ff : 0xd6ecff, opacity: value.hovered ? 0.62 : 0.16),
+                            location: 1.0
+                        ),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.7
+            )
+            .blendMode(.screen)
+        }
     }
 
     var body: some View {
@@ -288,12 +778,18 @@ struct VistaButtonPlate: View {
             value.geometry.title.isEmpty && value.geometry.badge.isEmpty
             && value.geometry.notificationBadge.isEmpty
         ZStack {
-            if dragImage && !plain { border.fill(vertical(Color(0x505a64), Color(0x151922))) }
+            if dragImage && !plain {
+                if value.style.vistaEdition == .modern {
+                    border.fill(vertical(Color(0x28323e), Color(0x0c1119), Color(0x070a10)))
+                } else {
+                    border.fill(vertical(Color(0x4b5560), Color(0x2e3640), Color(0x10151d), Color(0x0c1118)))
+                }
+            }
             if active || !plain {
                 if value.style.vistaEdition == .modern {
                     modernPlate(border)
                 } else {
-                    originPlate(border)
+                    originPlate()
                 }
                 if contrast == .increased { border.strokeBorder(.white.opacity(0.7), lineWidth: 1) }
             }
