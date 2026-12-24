@@ -114,6 +114,21 @@ final class SetupHealthTests: XCTestCase {
         ))
         XCTAssertTrue(noPermissionNeeded.active.isEmpty)
 
+        let carbonShortcutRecoveryWithoutAX = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false,
+            previewsEnabled: true,
+            screenRecordingGranted: false,
+            windowGestureEnabled: false,
+            windowGestureConflict: false,
+            loginAtLoginEnabled: false,
+            loginNeedsApproval: false,
+            shortcutNeedsRecovery: true,
+            gestureNeedsRecovery: false,
+            appPanelOnly: true,
+            accessibilityRequired: false
+        ))
+        XCTAssertEqual(carbonShortcutRecoveryWithoutAX.active, [.inputRecovery])
+
         let requiresAccessibilityAndWindowGestures = SetupHealth.evaluate(SetupHealthInput(
             accessibilityGranted: false,
             previewsEnabled: true,

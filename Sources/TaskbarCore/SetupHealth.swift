@@ -103,7 +103,8 @@ public enum SetupHealth {
         if input.loginAtLoginEnabled && input.loginNeedsApproval {
             active.append(.loginItemsApproval)
         }
-        if input.accessibilityGranted && (input.shortcutNeedsRecovery || input.gestureNeedsRecovery || input.windowGestureNeedsRecovery) {
+        if (input.accessibilityGranted || !input.accessibilityRequired) &&
+            (input.shortcutNeedsRecovery || input.gestureNeedsRecovery || input.windowGestureNeedsRecovery) {
             active.append(.inputRecovery)
         }
         let visible = active.filter { !input.dismissed.contains($0.rawValue) }
