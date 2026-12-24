@@ -72,7 +72,7 @@ import TaskbarCore
     var canEnable: Bool { allowed && snapshot.ready && installed && !restarting }
     private func context(_ c: TaskbarController) -> RectangleGapContext {
         let screens = c.displays.map(\.screen)
-        return RectangleGapContext(barHeight: c.settings.autoHideTaskbar ? nil : c.settings.barStyle.metrics.barHeight,
+        return RectangleGapContext(barHeight: (c.settings.appPanelOnlyMode || c.settings.autoHideTaskbar) ? nil : c.settings.barStyle.metrics.barHeight,
             bottomInsets: screens.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             mainScreenBottomInsets: screens.filter { $0 == NSScreen.screens.first }.map { max(0,$0.visibleFrame.minY - $0.frame.minY) },
             processToken: processToken)
@@ -498,6 +498,7 @@ import TaskbarCore
         let restart = gapNeedsRestart ? " Restart Rectangle to apply." : ""
         if !enabled { return "Off" + restart }
         let scope = snapshot.mainScreenOnly ? "main display only" : "all displays"
+        if c.settings.appPanelOnlyMode { return "Paused in App Panel only mode.\(restart)" }
         if c.settings.autoHideTaskbar { return "Paused during auto-hide.\(restart)" }
         let gap = snapshot.state?.lastApplied.number ?? 0
         let gapText = gap.formatted(.number.precision(.fractionLength(0)))

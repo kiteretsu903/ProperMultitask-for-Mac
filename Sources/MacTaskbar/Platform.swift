@@ -232,7 +232,7 @@ final class WindowService {
     private let contentAdmission = LockedContentAdmission()
     @MainActor private var contentBroker: ContentCaptureBroker?
     @MainActor private var contentRetries: [WindowIdentity:DispatchWorkItem] = [:]
-    @MainActor private var contentStopped = false
+    @MainActor private(set) var contentStopped = false
     private var validityBusy = false // Main-thread scheduling, one queued probe at most.
     private var validityCursor = 0 // Worker-owned below.
     private var validityBackoff: [WindowIdentity:(failures: Int,until: Double)] = [:]
@@ -651,6 +651,9 @@ final class WindowService {
         contentStopped = true
         for work in contentRetries.values { work.cancel() }
         contentRetries.removeAll(); contentAdmission.retain([]); contentBroker?.retain([])
+    }
+    @MainActor func resumeContentChecks() {
+        contentStopped = false
     }
 
     private func hasAdmittedWindow(_ pid: Int32) -> Bool {

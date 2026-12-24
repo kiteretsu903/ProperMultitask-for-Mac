@@ -62,7 +62,11 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
         }
         controller.onStatusMenuChange = syncStatusBar
         syncStatusBar()
-        controller.start(launchedAtLogin:LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent))
+        let launchedAtLogin = LaunchOrigin.isLoginEvent(NSAppleEventManager.shared().currentAppleEvent)
+        controller.start(launchedAtLogin: launchedAtLogin)
+        if !launchedAtLogin && !isE2E && !shelfProof && workAreaProofPID == nil && controller.settings.appPanelOnlyMode {
+            controller.openShelfForManualLaunch()
+        }
         if shelfProof, arguments.contains("--show-shelf"), let display = controller.displays.first,
            let bar = controller.panels[display.geometry.id] {
             controller.shelf.toggle(at: controller.screenRect(bar.shelfButton),on: display.screen,style: controller.settings.style)
@@ -73,6 +77,10 @@ catch { print("Mac Taskbar could not take ownership of this state directory: \(e
             controller.e2e = runner; runner.start()
         }
         #endif
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        controller?.handleAppIconReopen()
+        return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }

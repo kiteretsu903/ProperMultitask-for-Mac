@@ -158,6 +158,7 @@ import TaskbarCore
     private var appliedTheme = ""
     private var appliedOverlayOpacity: Double = 0
     private var appliedRectangleBarHeight: Double?
+    private var appliedAppPanelOnlyMode = false
 
     init(stateDirectory: URL, e2e: Bool, settingsSuite: String? = nil, shelfProof: Bool = false, writeStatusFile: Bool = false,
          readActiveSpaces: (() -> [String: ActiveSpace])? = nil,
@@ -173,9 +174,9 @@ import TaskbarCore
                             catalogueProvider: shelfProof ? shelfProofAppRoot.map { ApplicationIndex(directory:stateDirectory,roots:[$0]) } : nil)
         stickies = StickiesController(url: stateDirectory.appendingPathComponent("stickies.json"))
         settings = Settings(suite: e2e ? "app.mactaskbar.e2e" : settingsSuite)
-        snapshots.stageManagerProtection = settings.previewStageManagerProtection
+        snapshots.stageManagerProtection = !settings.appPanelOnlyMode && settings.previewStageManagerProtection
         snapshots.smallQuality = settings.previewSmallQuality
-        snapshots.maximumCacheBytes = settings.previewImageCaching ? SnapshotService.defaultMaximumCacheBytes : 0
+        snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         snapshots.preferredThumbnailHeight = settings.previewHeight
         rectangle = RectangleCompatibility(directory: stateDirectory,allowed: !e2e && settingsSuite == nil && !shelfProof)
         globalShortcut = globalShortcutService ?? GlobalShortcutManager(directory:stateDirectory,allowSystemOverride:!e2e && settingsSuite == nil && !shelfProof)
@@ -199,7 +200,10 @@ import TaskbarCore
         appliedRenderingMode = settings.style.renderingMode
         appliedTheme = settings.theme
         appliedOverlayOpacity = settings.backgroundOpacity
-        appliedRectangleBarHeight = settings.autoHideTaskbar ? nil : settings.barStyle.metrics.barHeight
+        appliedAppPanelOnlyMode = settings.appPanelOnlyMode
+        appliedRectangleBarHeight = (settings.appPanelOnlyMode || settings.autoHideTaskbar) ? nil : settings.barStyle.metrics.barHeight
+        snapshots.stageManagerProtection = !settings.appPanelOnlyMode && settings.previewStageManagerProtection
+        snapshots.maximumCacheBytes = (!settings.appPanelOnlyMode && settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
         fileDragProbe.changed = { [weak self] in self?.updateMousePassthrough() }
         preview.onActivityChanged = { [weak self] in self?.syncPreviewCacheActivity() }
         service.scanPublication.shouldDefer = { [weak self] in self?.shelf.presentationDefersInventory == true }
@@ -210,8 +214,10 @@ import TaskbarCore
             self.showSettings(page:.launchpad); self.settingsWindow?.showCategoryManager(selecting:group)
         }
         shelf.onCategoriesChanged = { [weak self] in
-            self?.reconcileUnifiedExclusions()
-            self?.settingsWindow?.updateStatus()
+            guard let self else { return }
+            self.reconcileUnifiedExclusions()
+            self.settingsWindow?.updateStatus()
+            self.onStatusMenuChange?()
         }
         shelf.isPinnedToTaskbar = { [weak self] id in self?.settings.pinnedTaskbarApps.contains(id) ?? false }
         shelf.onTogglePinToTaskbar = { [weak self] id in self?.togglePinApp(id) }
@@ -224,7 +230,7 @@ import TaskbarCore
         badgeReader.changed = { [weak self] in
             guard let self else { return }
             self.shelf.updateNotificationBadges(self.badgeReader.badges)
-            if self.settings.taskbarNotificationBadges { self.render() }
+            if !self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges { self.render() }
         }
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
         scheduleBadgeTimerIfNeeded()
@@ -240,7 +246,9 @@ import TaskbarCore
                 self.globalShortcut.cancelSlotOverlay()
                 self.cancelPreviewHover(); self.preview.hide(); self.stickies.hide(animated: false)
             }
-            self.updateFullscreenReveal(renderChanges: false); self.render()
+            if !self.settings.appPanelOnlyMode {
+                self.updateFullscreenReveal(renderChanges: false); self.render()
+            }
             self.scheduleBadgeTimerIfNeeded()
         }
         stickies.onWillPresent = { [weak self] in
@@ -267,20 +275,27 @@ import TaskbarCore
         stickies.onCardHeightChanged = { [weak self] height in
             self?.settings.stickiesCardHeight = height
         }
-        stickies.setEnabled(settings.stickiesEnabled, style: settings.style, cardSize: settings.stickiesCardSize,
+        stickies.setEnabled(settings.stickiesEnabled && !settings.appPanelOnlyMode, style: settings.style, cardSize: settings.stickiesCardSize,
                             customCardHeight: settings.stickiesCardHeight.map { CGFloat($0) })
         stickies.start()
-        shelf.configure(settings.shelfConfiguration,alignment: settings.barAlignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style,showMostUsed: settings.shelfShowMostUsed)
+        shelf.configure(settings.shelfConfiguration,alignment: settings.barAlignment,appearance: settings.shelfAppearance,animation: settings.shelfAnimation,style: settings.style,showMostUsed: settings.shelfShowMostUsed,centeredPresentation: settings.appPanelOnlyMode,allowTaskbarPinning: !settings.appPanelOnlyMode)
         shelf.start()
-        workArea.configure(enabled: settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
+        workArea.configure(enabled: !settings.appPanelOnlyMode && settings.keepTaskbarSpaceClear && !settings.autoHideTaskbar)
         displays = DisplayState.read()
         service.onInventoryEvent = { [weak self] event in self?.scheduleRefresh(event) }
         settings.changed = { [weak self] in
             guard let self else { return }
-            self.configureOpeningShortcut()
-            self.snapshots.stageManagerProtection = self.settings.previewStageManagerProtection
+            let appPanelOnlyChanged = self.appliedAppPanelOnlyMode != self.settings.appPanelOnlyMode
+            self.appliedAppPanelOnlyMode = self.settings.appPanelOnlyMode
+            if appPanelOnlyChanged && self.shelf.occupied {
+                self.shelf.dismiss(.taskbarRebuild)
+            }
+            if appPanelOnlyChanged && self.settings.appPanelOnlyMode {
+                self.enterAppPanelOnlyMode()
+            }
+            self.snapshots.stageManagerProtection = !self.settings.appPanelOnlyMode && self.settings.previewStageManagerProtection
             self.snapshots.smallQuality = self.settings.previewSmallQuality
-            self.snapshots.maximumCacheBytes = self.settings.previewImageCaching ? SnapshotService.defaultMaximumCacheBytes : 0
+            self.snapshots.maximumCacheBytes = (!self.settings.appPanelOnlyMode && self.settings.previewImageCaching) ? SnapshotService.defaultMaximumCacheBytes : 0
             self.snapshots.preferredThumbnailHeight = self.settings.previewHeight
             let pinnedSet = Set(self.settings.pinnedTaskbarApps)
             self.pinnedIcons = self.pinnedIcons.filter { pinnedSet.contains($0.key) }
@@ -290,15 +305,16 @@ import TaskbarCore
             self.appliedRenderingMode = self.settings.style.renderingMode
             self.appliedTheme = self.settings.theme
             self.appliedOverlayOpacity = self.settings.backgroundOpacity
-            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style,showMostUsed: self.settings.shelfShowMostUsed)
+            self.shelf.configure(self.settings.shelfConfiguration,alignment: self.settings.barAlignment,appearance: self.settings.shelfAppearance,animation: self.settings.shelfAnimation,style: self.settings.style,showMostUsed: self.settings.shelfShowMostUsed,centeredPresentation: self.settings.appPanelOnlyMode,allowTaskbarPinning: !self.settings.appPanelOnlyMode)
+            self.configureOpeningShortcut()
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
-            if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
+            if (!self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges) || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                 self.refreshNotificationBadges()
             } else {
                 self.badgeReader.clear()
             }
             self.scheduleBadgeTimerIfNeeded()
-            let nextRectangleBarHeight = self.settings.autoHideTaskbar ? nil : self.settings.barStyle.metrics.barHeight
+            let nextRectangleBarHeight = (self.settings.appPanelOnlyMode || self.settings.autoHideTaskbar) ? nil : self.settings.barStyle.metrics.barHeight
             let rectangleHeightChanged = self.appliedRectangleBarHeight != nextRectangleBarHeight
             self.appliedRectangleBarHeight = nextRectangleBarHeight
             if rectangleHeightChanged {
@@ -306,26 +322,31 @@ import TaskbarCore
             } else {
                 self.rectangle.refresh(self)
             }
-            self.refreshSetupAlerts()
-            self.workArea.configure(enabled: self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
-            self.stickies.setEnabled(self.settings.stickiesEnabled, style: self.settings.style, cardSize: self.settings.stickiesCardSize,
+            self.workArea.configure(enabled: !self.settings.appPanelOnlyMode && self.settings.keepTaskbarSpaceClear && !self.settings.autoHideTaskbar)
+            self.stickies.setEnabled(self.settings.stickiesEnabled && !self.settings.appPanelOnlyMode, style: self.settings.style, cardSize: self.settings.stickiesCardSize,
                                      customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
-            self.scheduleRefresh()
-            for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
-            self.updateFullscreenReveal(renderChanges: false)
-            if modeChanged || themeChanged || overlayChanged {
-                self.cancelPreviewHover(); self.preview.applyStyle(self.settings.style)
-                // Update inactive desktops and retiring surfaces immediately too;
-                // inventory/layout reconciliation may be deferred during motion.
-                let bars = Array(self.panels.values) + Array(self.desktopPanelCache.panels.values)
-                    + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
-                for bar in bars {
-                    bar.background.configure(self.settings.barStyle)
-                    (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.barStyle) }
-                }
-            } else { self.preview.hide() }
+            self.refreshSetupAlerts()
+            if appPanelOnlyChanged && !self.settings.appPanelOnlyMode {
+                self.exitAppPanelOnlyMode()
+            } else if !self.settings.appPanelOnlyMode {
+                self.scheduleRefresh()
+                for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
+                self.updateFullscreenReveal(renderChanges: false)
+                if modeChanged || themeChanged || overlayChanged {
+                    self.cancelPreviewHover(); self.preview.applyStyle(self.settings.style)
+                    // Update inactive desktops and retiring surfaces immediately too;
+                    // inventory/layout reconciliation may be deferred during motion.
+                    let bars = Array(self.panels.values) + Array(self.desktopPanelCache.panels.values)
+                        + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
+                    for bar in bars {
+                        bar.background.configure(self.settings.barStyle)
+                        (bar.buttons + [bar.shelfButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.barStyle) }
+                    }
+                } else { self.preview.hide() }
+                self.render()
+            }
             self.settingsWindow?.updateStatus()
-            self.render(); self.writeStatus()
+            self.writeStatus()
         }
         loginLaunch.changed = { [weak self] in self?.writeStatus(); self?.refreshSetupAlerts() }
         rectangle.changed = { [weak self] in
@@ -370,20 +391,14 @@ import TaskbarCore
         }
         configureOpeningShortcut()
         refreshSetupAlerts()
-        let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
-            MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
-        }
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseEvents) { [weak self] event in
-            MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }; return event
-        }
+        installMouseMonitors()
         for (name,active) in [(NSMenu.didBeginTrackingNotification,true),(NSMenu.didEndTrackingNotification,false)] {
             tokens.append(NotificationCenter.default.addObserver(forName: name,object: nil,queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.trackingMenu = active
                     self.pointerDidMove()
-                    if !active { self.resumeDesktopPreparationIfNeeded() }
+                    if !active && !self.settings.appPanelOnlyMode { self.resumeDesktopPreparationIfNeeded() }
                 }
             })
         }
@@ -414,6 +429,7 @@ import TaskbarCore
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.inventoryStopped else { return }
                 self.windowGesture.refreshEngineStateIfChanged()
+                guard !self.settings.appPanelOnlyMode else { return }
                 // Menu-bar apps can change a pin without a window or a launch notification.
                 let current = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
                 let previous = self.runningBundleIDs
@@ -434,7 +450,7 @@ import TaskbarCore
                 self.loginLaunch.refresh()
                 self.refreshSetupAlerts()
                 self.triggerValidityBurst()
-                if self.settings.taskbarNotificationBadges || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
+                if (!self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges) || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                     self.refreshNotificationBadges()
                 }
                 self.scheduleBadgeTimerIfNeeded()
@@ -472,12 +488,103 @@ import TaskbarCore
                     self.scheduleCalibrationTimer()
                     self.scheduleBadgeTimerIfNeeded()
                     self.triggerValidityBurst()
+                    self.startValidityChecks()
                     self.refresh()
                 }
             })
         }
         refresh()
-        if LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
+        if settings.appPanelOnlyMode { rectangle.refresh(self) }
+        if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
+    }
+    private func installMouseMonitors() {
+        guard !inventoryStopped, !settings.appPanelOnlyMode else { return }
+        let mouseEvents: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]
+        if globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseEvents) { [weak self] event in
+                MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }
+            }
+        }
+        if localMouseMonitor == nil {
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseEvents) { [weak self] event in
+                MainActor.assumeIsolated { self?.pointerDidMove(event: event.type) }; return event
+            }
+        }
+    }
+    private func removeMouseMonitors() {
+        if let monitor = globalMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMonitor = nil
+        }
+        if let monitor = localMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMonitor = nil
+        }
+    }
+    private func tearDownTaskbarPanels() {
+        for panel in panels.values { panel.stopPresentation() }
+        panels.removeAll()
+        desktopPanelCache.removeAll()
+        desktopPanelCache.needsDeferredPreparation = false
+        fullscreenReveal.removeAll()
+        fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
+        fileDragProbe.reset()
+        fullscreenDetector.reset()
+        slotBadgeDisplayID = nil
+        reorderDisplayID = nil
+        hoverDisplayID = nil
+        suppressedPreviewCapsule = nil
+        desktopDiscoveryPending.removeAll()
+        deferredDesktopDiscovery.removeAll()
+        deferredDiscoveryUpdates.removeAll()
+        pendingSpaceTransitions.removeAll()
+        nativeFullscreenSpaces.removeAll()
+    }
+    private func pauseWindowInventory() {
+        timer?.invalidate(); timer = nil
+        validityBurstUntil = 0
+        debounce?.cancel(); debounce = nil
+        fullscreenFollowup?.cancel(); fullscreenFollowup = nil
+        admissionFollowup?.cancel(); admissionFollowup = nil; admissionFollowupPIDs = nil
+        for state in pendingAXRetries.values { state.work?.cancel() }
+        pendingAXRetries.removeAll()
+        deferredFullscreenCheck = false
+        focusFeedbackProbe?.cancel(); focusFeedbackProbe = nil; focusFeedback = nil
+        capsuleActionPermit.cancel(); capsuleActionRevision &+= 1
+        motionWork.cancelPending()
+        _ = refreshSchedule.begin()
+        inventoryRevision &+= 1
+        service.resetObservers()
+        service.stopContentChecks()
+        windows.removeAll()
+        missing.removeAll()
+        appIcons.removeAll()
+        hasRenderedInitialScan = false
+    }
+    private func enterAppPanelOnlyMode() {
+        removeMouseMonitors()
+        cancelPreviewHover()
+        preview.hide(animated: false)
+        previewDismissTimer?.invalidate(); previewDismissTimer = nil; previewOutsideSince = nil
+        snapshots.stopProtectedPreviews()
+        snapshots.updateWindowStates([])
+        snapshots.retain([])
+        pauseWindowInventory()
+        tearDownTaskbarPanels()
+    }
+    private func exitAppPanelOnlyMode() {
+        service.resumeContentChecks()
+        installMouseMonitors()
+        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        preview.applyStyle(settings.style)
+        let latestSpaces = readActiveSpaces()
+        activeSpaces = [:]
+        updateSpaceDestinations(latestSpaces.mapValues(\.id), states: latestSpaces)
+        rebuildPanels()
+        scheduleCalibrationTimer()
+        startValidityChecks()
+        refresh()
+        reconcileUnifiedExclusions()
     }
     private func armShortcutRecoveryWatchdog() {
         guard !shelfProof, !watchdogStarted, let path = Bundle.main.executableURL else { return }
@@ -506,6 +613,7 @@ import TaskbarCore
         globalShortcut.configure(
             settings: settings.shortcutSettings,
             stickiesEnabled: settings.stickiesEnabled,
+            appPanelOnly: settings.appPanelOnlyMode,
             forceLaunchpadTakeover: true
         )
         startWatchdogIfNeeded()
@@ -606,8 +714,8 @@ import TaskbarCore
     private func configureOpeningGestureInput() {
         if settings.shelfGestureEnabled || settings.shelfAnimation.usesScale {
             shelf.prepareGesturePresentation(target:{ [weak self] in
-                guard let self, let target = self.shelfOpeningTarget(self.settings.shelfGestureDisplay) else { return nil }
-                return (self.screenRect(target.bar.shelfButton),target.display.screen)
+                guard let self, let target = self.shelfPresentationTarget(self.settings.shelfGestureDisplay) else { return nil }
+                return (target.anchor, target.display.screen)
             })
         } else { shelf.cancelGesturePreparation() }
         globalGesture.updateDisplayMode(settings.shelfGestureDisplay)
@@ -617,7 +725,7 @@ import TaskbarCore
         if openingInputsStopped { globalShortcut.stop() }
         else if openingInputSuspended { globalShortcut.pause() }
         else if shortcutRecording { globalShortcut.pauseForRecording() }
-        else { globalShortcut.configure(settings: settings.shortcutSettings, stickiesEnabled: settings.stickiesEnabled) }
+        else { globalShortcut.configure(settings: settings.shortcutSettings, stickiesEnabled: settings.stickiesEnabled, appPanelOnly: settings.appPanelOnlyMode) }
         startWatchdogIfNeeded()
     }
     private func configureOpeningShortcut() {
@@ -642,22 +750,27 @@ import TaskbarCore
             case .toggleStickies, .newSticky, .newFloatingSticky:
                 handleStickyShortcut(action)
             case .previousTaskbarWindow:
+                guard !settings.appPanelOnlyMode else { return }
                 stepTaskbarWindow(forward: false)
             case .nextTaskbarWindow:
+                guard !settings.appPanelOnlyMode else { return }
                 stepTaskbarWindow(forward: true)
             case .toggleAutoHideTaskbar:
+                guard !settings.appPanelOnlyMode else { return }
                 settings.autoHideTaskbar.toggle()
             case .toggleDesktopScope:
+                guard !settings.appPanelOnlyMode else { return }
                 settings.allSpaces.toggle()
             case .openSettings:
                 showSettings()
             }
         case .taskbarSlot(let slot):
+            guard !settings.appPanelOnlyMode else { return }
             activateTaskbarSlot(slot)
         }
     }
     private func handleStickyShortcut(_ action: ShortcutAction) {
-        guard settings.stickiesEnabled else { return }
+        guard !settings.appPanelOnlyMode, settings.stickiesEnabled else { return }
         cancelPreviewHover(); preview.hide(animated: false)
         if shelf.occupied { shelf.dismiss(.escape) }
         if action == .newFloatingSticky {
@@ -745,6 +858,7 @@ import TaskbarCore
         }
     }
     func activateTaskbarSlot(_ slot: Int) {
+        guard !settings.appPanelOnlyMode else { return }
         if shelf.occupied { shelf.dismiss(.escape) }
         stickies.hide(animated: false)
         cancelPreviewHover(); preview.hide(animated: false)
@@ -774,7 +888,7 @@ import TaskbarCore
     }
     func setTaskbarSlotBadgesVisible(_ visible: Bool) {
         if visible {
-            guard !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
+            guard !settings.appPanelOnlyMode, !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
                   !shelf.occupied, !stickies.isVisible,
                   let display = targetDisplayForTaskbarShortcut(),
                   let panel = panels[display.geometry.id] else { return }
@@ -813,26 +927,66 @@ import TaskbarCore
             }
         }
     }
-    private func shelfOpeningTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, bar: BarPanel)? {
+    private func targetDisplay(for mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> DisplayState? {
         if retainingPanel, shelf.occupied, let id = shelf.displayID,
-           let display = displays.first(where:{ $0.geometry.id == id }), let bar = panels[id] { return (display,bar) }
-        let id = mode.displayID(pointer:NSEvent.mouseLocation,mainDisplayID:CGMainDisplayID(),
-                                frames:displays.map { ($0.geometry.id,$0.screen.frame) })
-        guard let display = displays.first(where:{ $0.geometry.id == id }), let bar = panels[display.geometry.id] else { return nil }
-        return (display,bar)
+           let display = displays.first(where: { $0.geometry.id == id }) {
+            return display
+        }
+        let id = mode.displayID(pointer: NSEvent.mouseLocation, mainDisplayID: CGMainDisplayID(),
+                                frames: displays.map { ($0.geometry.id, $0.screen.frame) })
+        return displays.first(where: { $0.geometry.id == id })
+    }
+    private func shelfOpeningTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, bar: BarPanel)? {
+        guard let display = targetDisplay(for: mode, retainingPanel: retainingPanel),
+              let bar = panels[display.geometry.id] else { return nil }
+        return (display, bar)
+    }
+    private func shelfPresentationTarget(_ mode: ShelfGestureDisplay, retainingPanel: Bool = false) -> (display: DisplayState, anchor: NSRect)? {
+        if settings.appPanelOnlyMode {
+            guard let display = targetDisplay(for: mode, retainingPanel: retainingPanel) else { return nil }
+            let anchor = ShelfPortal.centeredFrame(visible: display.screen.visibleFrame, configuration: settings.shelfConfiguration)
+            return (display, anchor)
+        }
+        guard let (display, bar) = shelfOpeningTarget(mode, retainingPanel: retainingPanel) else { return nil }
+        return (display, screenRect(bar.shelfButton))
     }
     private func toggleShelfFromOpeningInput(displayMode: ShelfGestureDisplay, retainingPanel: Bool = false) {
         guard !openingInputSuspended, !shortcutRecording else { return }
         if shelf.intent.wantsVisible { shelf.dismiss(.escape); return }
-        guard let (display,bar) = shelfOpeningTarget(displayMode,retainingPanel:retainingPanel) else { return }
-        shelf.toggleFromShortcut(at:screenRect(bar.shelfButton),on:display.screen,style:settings.style)
+        guard let target = shelfPresentationTarget(displayMode, retainingPanel: retainingPanel) else { return }
+        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+    }
+    func toggleShelfOnPointerDisplay() {
+        if shelf.intent.wantsVisible {
+            shelf.dismiss(.escape)
+            return
+        }
+        guard let target = shelfPresentationTarget(.pointer) else { return }
+        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+    }
+    func openShelfForManualLaunch() {
+        guard settings.appPanelOnlyMode, !shelf.intent.wantsVisible,
+              let target = shelfPresentationTarget(.pointer) else { return }
+        shelf.toggleFromShortcut(at: target.anchor, on: target.display.screen, style: settings.style)
+    }
+    func handleAppIconReopen() {
+        if settings.appPanelOnlyMode {
+            if !shelf.intent.wantsVisible,
+               let last = shelf.lastOutsideDismissUptime,
+               ProcessInfo.processInfo.systemUptime - last < 0.25 {
+                return
+            }
+            toggleShelfOnPointerDisplay()
+        } else {
+            showSettings()
+        }
     }
     func handleShelfGestureProgress(_ sample:ShelfPinchSnapshot, latestSample:(() -> ShelfPinchSnapshot?)? = nil,
                                     firstDisplayInput:(() -> ShelfPinchFirstDisplayInput?)? = nil) {
         if sample.phase == .cancelled { shelf.cancelGesture(sample.token); return }
         if !openingInputsStopped, !openingInputSuspended, !shortcutRecording,
-           let (display,bar) = shelfOpeningTarget(settings.shelfGestureDisplay,retainingPanel:true),
-           shelf.trackGesture(sample,at:screenRect(bar.shelfButton),on:display.screen,style:settings.style,
+           let target = shelfPresentationTarget(settings.shelfGestureDisplay, retainingPanel: true),
+           shelf.trackGesture(sample,at:target.anchor,on:target.display.screen,style:settings.style,
                               latestSample:latestSample,firstDisplayInput:firstDisplayInput) { return }
         if sample.phase == .ended { globalGesture.completePresentation(sample.token) }
     }
@@ -840,6 +994,20 @@ import TaskbarCore
         globalShortcut.cancelSlotOverlay()
         globalGesture.invalidateSession()
         windowGesture.invalidateSession()
+        if settings.appPanelOnlyMode {
+            handlingSpaceChange = true
+            defer { handlingSpaceChange = false }
+            spaceRevision &+= 1
+            let latest = readActiveSpaces()
+            let next = activeSpaces.merging(latest.mapValues(\.id), uniquingKeysWith: { _, new in new })
+            let changed = next != activeSpaces
+            activeSpaces = next
+            if changed {
+                shelf.dismiss(.spaceChanged)
+            }
+            writeStatus()
+            return
+        }
         preview.fullSize.cancel(animated:false)
         handlingSpaceChange = true
         defer { handlingSpaceChange = false }
@@ -937,6 +1105,7 @@ import TaskbarCore
            note.name == NSWorkspace.didActivateApplicationNotification {
             windowGesture.refreshSystemSettings()
         }
+        guard !settings.appPanelOnlyMode else { return }
         if let filter = service.onlyPID, app?.processIdentifier != filter { return }
         let pid = app?.processIdentifier
         if let target = preview.fullSize.identity {
@@ -993,8 +1162,15 @@ import TaskbarCore
         scheduleRefresh(.init(kind,pid: pid))
         scheduleBadgeTimerIfNeeded()
     }
+    var accessibilityRequired: Bool {
+        !settings.appPanelOnlyMode
+            || settings.shortcutSettings.appPanelMode == .doubleTapRightCommand
+            || settings.shelfGestureEnabled
+            || settings.windowGestureSettings.enabled
+            || settings.shelfNotificationBadges
+    }
     private var needsPermissionOrRecoveryRetry: Bool {
-        !AXIsProcessTrusted() || (
+        (accessibilityRequired && !AXIsProcessTrusted()) || (
             !openingInputsStopped && !openingInputSuspended && !shortcutRecording && (
                 globalShortcut.needsPermissionRetry ||
                 (settings.shelfGestureEnabled && !globalGesture.registered && globalGesture.awaitingPermission) ||
@@ -1005,7 +1181,7 @@ import TaskbarCore
         )
     }
     private func scheduleCalibrationTimer() {
-        guard !inventoryStopped, !systemAsleep else { return }
+        guard !inventoryStopped, !systemAsleep, !settings.appPanelOnlyMode else { return }
         if timer?.isValid == true { return }
         let calibration = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1017,7 +1193,7 @@ import TaskbarCore
         timer = calibration
     }
     func triggerValidityBurst(duration: TimeInterval = 1.5) {
-        guard !inventoryStopped, !systemAsleep else { return }
+        guard !inventoryStopped, !systemAsleep, !settings.appPanelOnlyMode else { return }
         validityBurstUntil = max(validityBurstUntil, ProcessInfo.processInfo.systemUptime + duration)
         ensureValidityTimer(interval: 0.2)
     }
@@ -1037,7 +1213,7 @@ import TaskbarCore
             validityTimer?.invalidate(); validityTimer = nil; validityTimerInterval = 0
             return
         }
-        if validityBurstUntil > ProcessInfo.processInfo.systemUptime {
+        if !settings.appPanelOnlyMode && validityBurstUntil > ProcessInfo.processInfo.systemUptime {
             ensureValidityTimer(interval: 0.2)
         } else if needsPermissionOrRecoveryRetry {
             ensureValidityTimer(interval: 1.0)
@@ -1059,7 +1235,7 @@ import TaskbarCore
         }
         if axChanged { refreshSetupAlerts() }
         let now = ProcessInfo.processInfo.systemUptime
-        let inBurst = now < validityBurstUntil
+        let inBurst = !settings.appPanelOnlyMode && now < validityBurstUntil
         if inBurst, !shelf.presentationAnimating, axTrusted {
             let visible = displays.isEmpty && service.onlyPID != nil ? windows :
                 displays.flatMap { windows(on: $0) }
@@ -1078,6 +1254,7 @@ import TaskbarCore
             ProcessInfo.processInfo.endActivity(activity)
             latencyActivity = nil
         }
+        removeMouseMonitors()
         desktopPanelCache.cancelPreparation()
         preview.hide(animated:false)
         stickies.hide(animated:false)
@@ -1128,7 +1305,7 @@ import TaskbarCore
         return true
     }
     func scheduleRefresh(_ event: InventoryEvent = .init(.manual)) {
-        guard !inventoryStopped else { return }
+        guard !inventoryStopped, !settings.appPanelOnlyMode else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let immediate = inventoryRefreshDelay == 0 ||
             (!scanInFlight && refreshSchedule.isEmpty && [.launch, .created, .destroyed].contains(event.kind))
@@ -1139,7 +1316,7 @@ import TaskbarCore
     private func armRefresh() {
         debounce?.cancel()
         debounce = nil
-        guard !inventoryStopped, !scanInFlight, let deadline = refreshSchedule.deadline else { return }
+        guard !inventoryStopped, !settings.appPanelOnlyMode, !scanInFlight, let deadline = refreshSchedule.deadline else { return }
         let item = DispatchWorkItem { [weak self] in self?.executeScheduledRefresh() }
         let delay = max(0,deadline-ProcessInfo.processInfo.systemUptime)
         debounce = item
@@ -1150,13 +1327,13 @@ import TaskbarCore
         }
     }
     func refresh(fullscreenCheck: Bool = false) {
-        guard !inventoryStopped else { return }
+        guard !inventoryStopped, !settings.appPanelOnlyMode else { return }
         if fullscreenCheck { deferredFullscreenCheck = true }
         refreshSchedule.enqueue(.init(.calibration),now: ProcessInfo.processInfo.systemUptime)
         executeScheduledRefresh()
     }
     private func executeScheduledRefresh() {
-        guard !inventoryStopped, !scanInFlight else { return }
+        guard !inventoryStopped, !settings.appPanelOnlyMode, !scanInFlight else { return }
         if motionWork.deferIfNeeded(.refresh,{ [weak self] in self?.executeScheduledRefresh() }) {
             return
         }
@@ -1209,6 +1386,7 @@ import TaskbarCore
     @discardableResult
     func acceptScan(_ result: WindowScan, spaceRevision revision: UInt64, fullscreenCheck: Bool = false,
                     inventoryRevision: UInt64? = nil, feedbackRevision: Int? = nil) -> Bool {
+        guard !settings.appPanelOnlyMode else { return false }
         // The scan may contain focus, geometry and fullscreen evidence from the
         // previous Space. Reject it as a whole before any state or window actions.
         guard revision == spaceRevision else { return false }
@@ -1524,8 +1702,11 @@ import TaskbarCore
         lastActivityAt = ProcessInfo.processInfo.systemUptime
     }
     private func displayedBadgeBundleIDs() -> Set<String> {
-        var ids = Set(settings.pinnedTaskbarApps)
-        for window in windows { ids.insert(window.bundleID) }
+        var ids = Set<String>()
+        if !settings.appPanelOnlyMode {
+            ids.formUnion(settings.pinnedTaskbarApps)
+            for window in windows { ids.insert(window.bundleID) }
+        }
         if settings.shelfNotificationBadges && shelf.intent.wantsVisible {
             ids.formUnion(shelf.allBundleIDs)
         }
@@ -1533,7 +1714,9 @@ import TaskbarCore
     }
     private func refreshNotificationBadges() {
         guard !inventoryStopped, !systemAsleep else { return }
-        guard settings.taskbarNotificationBadges || (settings.shelfNotificationBadges && shelf.intent.wantsVisible) else { return }
+        let taskbarActive = !settings.appPanelOnlyMode && settings.taskbarNotificationBadges
+        let shelfActive = settings.shelfNotificationBadges && shelf.intent.wantsVisible
+        guard taskbarActive || shelfActive else { return }
         lastBadgeRefreshAt = ProcessInfo.processInfo.systemUptime
         badgeReader.refresh(for: displayedBadgeBundleIDs())
     }
@@ -1543,11 +1726,12 @@ import TaskbarCore
             return
         }
         let shelfActive = settings.shelfNotificationBadges && shelf.intent.wantsVisible
-        let taskbarActive = settings.taskbarNotificationBadges && (
+        let taskbarActive = !settings.appPanelOnlyMode && settings.taskbarNotificationBadges && (
             displays.isEmpty || displays.contains { !shouldHideBar(on: $0.geometry.id) }
         )
         guard shelfActive || taskbarActive else {
             badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
+            if settings.appPanelOnlyMode { badgeReader.clear() }
             return
         }
         let wasStopped = badgeTimer == nil
@@ -1772,10 +1956,14 @@ import TaskbarCore
             !latest.contains { $0.uuid == old.uuid && $0.geometry == old.geometry }
         }
         displays = latest // Refresh NSScreen references even when only visibleFrame changed.
-        stickies.reclampFloatingWindows()
+        if !settings.appPanelOnlyMode {
+            stickies.reclampFloatingWindows()
+        }
         if geometryChanged {
-            preview.hide()
-            stickies.hide()
+            if !settings.appPanelOnlyMode {
+                preview.hide()
+                stickies.hide()
+            }
             rebuildPanels()
         }
         if let id = shelf.displayID, let display = latest.first(where: { $0.geometry.id == id }) {
@@ -1786,6 +1974,13 @@ import TaskbarCore
     }
 
     func rebuildPanels() {
+        if settings.appPanelOnlyMode {
+            tearDownTaskbarPanels()
+            if let id = shelf.displayID, !displays.contains(where: { $0.geometry.id == id }) {
+                shelf.dismiss(.displayRemoved)
+            }
+            return
+        }
         // Reconcile in place. Resolution/scale changes do not require a new
         // NSPanel, and adding a monitor must not blank the surviving monitors.
         let valid = Dictionary(uniqueKeysWithValues: displays.map { ($0.geometry.id,$0.uuid) })
@@ -1823,7 +2018,7 @@ import TaskbarCore
         render()
     }
     func canPrepareDesktopPanels() -> Bool {
-        guard !shelf.occupied, reorderDisplayID == nil, !trackingMenu,
+        guard !settings.appPanelOnlyMode, !shelf.occupied, reorderDisplayID == nil, !trackingMenu,
               !panels.values.contains(where: { $0.desktopArrivalPending || $0.isSliding }) else { return false }
         let latest = readActiveSpaces()
         return displays.allSatisfy { display in
@@ -1832,6 +2027,14 @@ import TaskbarCore
         }
     }
     func render(reorderFrom: [UInt32:[String:NSRect]] = [:], only displayIDs: Set<UInt32>? = nil) {
+        if settings.appPanelOnlyMode {
+            if !panels.isEmpty || !desktopPanelCache.panels.isEmpty || !desktopPanelCache.fullscreen.isEmpty || !desktopPanelCache.retiring.isEmpty {
+                tearDownTaskbarPanels()
+            }
+            scheduleBadgeTimerIfNeeded()
+            settingsWindow?.updateStatus()
+            return
+        }
         // A single full reconciliation supersedes partial maintenance updates.
         // Pointer/Space routing is outside this gate and remains immediate.
         if !handlingSpaceChange && motionWork.deferIfNeeded(.render,{ [weak self] in self?.render() }) { return }
@@ -2285,12 +2488,21 @@ import TaskbarCore
         panel.background.reconcilePointerLight()
     }
     func shouldHideBar(on display: UInt32) -> Bool {
+        if settings.appPanelOnlyMode { return true }
         if shelf.occupied && shelf.displayID == display { return false }
         if stickies.isVisible && stickies.displayID == display { return false }
         if slotBadgeDisplayID == display && !fullscreenHiddenDisplays.contains(display) { return false }
         return (settings.autoHideTaskbar || fullscreenHiddenDisplays.contains(display)) && fullscreenReveal[display]?.revealed != true
     }
     func pointerDidMove(event: NSEvent.EventType? = nil) {
+        if settings.appPanelOnlyMode {
+            if trackingMenu {
+                shelf.suspendPointerLight()
+            } else {
+                shelf.updatePointerLight(at: NSEvent.mouseLocation)
+            }
+            return
+        }
         if let event, [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp].contains(event) {
             recordActivity()
             triggerValidityBurst()
@@ -2339,6 +2551,11 @@ import TaskbarCore
         }
     }
     func updateFullscreenReveal(renderChanges: Bool = true) {
+        if settings.appPanelOnlyMode {
+            fullscreenReveal.removeAll()
+            fullscreenPointerTimer?.invalidate(); fullscreenPointerTimer = nil
+            return
+        }
         let hidden = settings.autoHideTaskbar ? Set(displays.map { $0.geometry.id }) : fullscreenHiddenDisplays
         let point = NSEvent.mouseLocation, now = ProcessInfo.processInfo.systemUptime
         var changed = false
@@ -2852,6 +3069,7 @@ import TaskbarCore
             "refreshDiagnostics":RefreshDiagnostics.shared.snapshot(),
             "preparedDesktopPanelCount":desktopPanelCache.panels.count,
             "preparedDesktopPanels":desktopPanelCache.status(),
+            "appPanelOnlyMode":settings.appPanelOnlyMode,
             "autoHideTaskbar":settings.autoHideTaskbar,
             "keepTaskbarSpaceClear":settings.keepTaskbarSpaceClear,
             "rectangleCompatibility":rectangle.enabled,"rectangleRestartRequired":rectangle.needsRestart,
@@ -2954,13 +3172,15 @@ import TaskbarCore
             var excluded = settings.excludedTaskbarApps
             for id in validIDs where !excluded.contains(id) { excluded.append(id) }
             settings.excludedTaskbarApps = excluded
-            settings.pinnedTaskbarApps.removeAll { validIDs.contains($0) }
+            if !settings.appPanelOnlyMode {
+                settings.pinnedTaskbarApps.removeAll { validIDs.contains($0) }
+            }
         } else {
             settings.excludedTaskbarApps.removeAll { validIDs.contains($0) }
         }
     }
     func reconcileUnifiedExclusions() {
-        guard settings.unifyExclusions, !isReconcilingUnifiedExclusions else { return }
+        guard !settings.appPanelOnlyMode, settings.unifyExclusions, !isReconcilingUnifiedExclusions else { return }
         let hidden = Set(shelf.hiddenApplications.filter(isValidPersistentBundleID))
         let currentExcluded = Set(settings.excludedTaskbarApps)
         let addedFromShelf = hidden.subtracting(currentExcluded)
@@ -3077,6 +3297,27 @@ import TaskbarCore
     }
     func statusMenu() -> AppMenu {
         var menu = AppMenu()
+        if settings.appPanelOnlyMode {
+            menu.command("Open App Panel", symbol: "square.grid.2x2") { [weak self] in
+                self?.toggleShelfOnPointerDisplay()
+            }
+            menu.command("Manage Apps & Categories…", symbol: "square.grid.2x2", enabled: shelf.categoryControlsReady) { [weak self] in
+                guard let self else { return }
+                self.showSettings(page: .launchpad)
+                self.settingsWindow?.showCategoryManager()
+            }
+            let alerts = setupHealthSummary.visible
+            if !alerts.isEmpty {
+                menu.command("Setup & Permissions (\(alerts.count))…", symbol: "exclamationmark.triangle") { [weak self] in
+                    self?.showSettings(page: .general)
+                }
+            }
+            menu.divider()
+            menu.command("Settings…", symbol: "gearshape") { [weak self] in self?.showSettings() }
+            menu.divider()
+            menu.command("Quit Mac Taskbar") { NSApp.terminate(nil) }
+            return menu
+        }
         appendTaskbarControls(to: &menu)
         menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
@@ -3261,6 +3502,8 @@ import TaskbarCore
             gestureNeedsRecovery: gestureNeedsRecovery,
             windowGestureNeedsRecovery: windowGestureNeedsRecovery,
             windowGestureNeedsEngine: windowGesture.needsEngineAlert,
+            appPanelOnly: settings.appPanelOnlyMode,
+            accessibilityRequired: accessibilityRequired,
             dismissed: settings.dismissedSetupAlerts
         ))
     }
@@ -3271,7 +3514,8 @@ import TaskbarCore
             canLaunchRectangle: windowGesture.needsRectangleLaunch,
             rectangleOnlyInMacOSMode: settings.windowGestureSettings.snapMode == .macOS && settings.windowGestureSettings.hasRectangleOnlyAction,
             windowGestureNeedsRecovery: windowGestureNeedsRecovery,
-            appPanelNeedsRecovery: shortcutNeedsRecovery || gestureNeedsRecovery
+            appPanelNeedsRecovery: shortcutNeedsRecovery || gestureNeedsRecovery,
+            appPanelOnly: settings.appPanelOnlyMode
         )
     }
     func launchRectangleInBackground() {
