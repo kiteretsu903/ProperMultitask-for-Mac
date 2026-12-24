@@ -207,7 +207,7 @@ final class ShelfBrowseTests: XCTestCase {
         let layoutURL = directory.appendingPathComponent("launcher-layout.json")
         let original = try JSONEncoder().encode(tree); try original.write(to:layoutURL)
         let portal = ShelfPortal(directory:directory,catalogueProvider:ApplicationIndex(directory:directory,roots:[root]))
-        portal.configure(.init(),alignment:.center,animation:.scale)
+        portal.configure(.init(),alignment:.center,animation:.scale,showMostUsed:false)
         portal.start(); try await Task.sleep(nanoseconds:350_000_000)
         let screen = try XCTUnwrap(NSScreen.main)
         portal.toggle(at:NSRect(x:screen.visibleFrame.midX,y:screen.visibleFrame.minY,width:32,height:32),on:screen,style:.init())
@@ -1453,11 +1453,18 @@ final class ShelfBrowseTests: XCTestCase {
         try await waitUntil("Re-enabling after corrupt delete did not recreate valid shelf-usage.json") {
             FileManager.default.fileExists(atPath: usageURL.path)
         }
-        XCTAssertNotNil(try ShelfUsageHistory.load(from: usageURL))
+        let recovered = try XCTUnwrap(try ShelfUsageHistory.load(from: usageURL))
 
         // Failed launch does not record usage; successful launch does.
         corruptPortal.toggle(at: anchor, on: screen, style: .init())
         try await waitUntil("Reopen after recovery did not settle") { corruptPortal.occupied && !corruptPortal.presentationAnimating }
+        // Spotlight can seed even a freshly created fixture before its first launch.
+        if recovered.entries["test.most.0"] != nil {
+            let menu = try XCTUnwrap(corruptCanvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: "test.most.0")))
+            try XCTUnwrap(menu.items.first { $0.title == "Remove from Most used" }).perform()
+            await corruptPortal.drainSaves()
+            XCTAssertNil(try ShelfUsageHistory.load(from: usageURL)?.entries["test.most.0"])
+        }
         failNextLaunch = true
         corruptCanvas.activate?("test.most.0")
         try await waitUntil("Failed launch departure did not close") { !corruptPortal.occupied }

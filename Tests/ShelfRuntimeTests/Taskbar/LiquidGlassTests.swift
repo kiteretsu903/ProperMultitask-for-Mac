@@ -59,7 +59,13 @@ import TaskbarCore
                     let track = try XCTUnwrap(layer.animation(forKey:"shelf-folder-"+key) as? CAKeyframeAnimation)
                     return try XCTUnwrap(track.values as? [NSValue])
                 }
-                XCTAssertEqual(try samples(shadow,"position"),try samples(plate,"position"))
+                let shadowPositions = try samples(shadow,"position")
+                let platePositions = try samples(plate,"position")
+                XCTAssertEqual(shadowPositions.count,platePositions.count)
+                for (a,b) in zip(shadowPositions,platePositions) {
+                    XCTAssertEqual(a.pointValue.x,b.pointValue.x,accuracy:1e-9)
+                    XCTAssertEqual(a.pointValue.y,b.pointValue.y,accuracy:1e-9)
+                }
                 let outset = shadow.bounds.width - plate.bounds.width
                 for (a,b) in zip(try samples(shadow,"bounds"),try samples(plate,"bounds")) {
                     XCTAssertEqual(a.rectValue.width-b.rectValue.width,outset,accuracy:0.01)
