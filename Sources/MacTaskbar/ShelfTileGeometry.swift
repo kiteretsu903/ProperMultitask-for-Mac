@@ -18,6 +18,7 @@ import TaskbarCore
         let side = category ? max(1,min(size.width-24,size.height-32)) : max(1,min(94,size.width-12,size.height-28))
         return NSRect(x:(size.width-side)/2,y:category ? 4 : 5,width:side,height:side)
     }
+    private static let smallFolderOpticalOutset: CGFloat = 0.019
     private static func folderFrame(cell: CGSize, size: ShelfFolderSize, category: Bool) -> CGRect {
         let span = CGFloat(size.squareColumnSpan)
         if category {
@@ -27,7 +28,10 @@ import TaskbarCore
             return frame
         }
         let appBody = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false))
-        if size == .small { return appBody }
+        if size == .small {
+            let outset = appBody.width*smallFolderOpticalOutset
+            return appBody.insetBy(dx:-outset,dy:-outset)
+        }
         let bandHeight = appBody.height+cell.height
         let side = min(appBody.width+cell.width,bandHeight)
         let x = (cell.width*2-side)/2
@@ -81,8 +85,10 @@ import TaskbarCore
         return NSRect(x:more.minX+CGFloat(index%2)*(side+gap),y:more.minY+CGFloat(index/2)*(side+gap),width:side,height:side)
     }
     static func folderContour(cell: CGSize, size: ShelfFolderSize, category: Bool) -> ConcentricCapsule {
+        guard size != .small else {
+            return ConcentricCapsule(iconSide:folderFrame(cell:cell,size:.small,category:category).width,padding:0)
+        }
         let appSide = ShelfIconGeometry.body(in:gridArtworkFrame(cell,category:false)).width
-        guard size != .small else { return ConcentricCapsule(iconSide:appSide,padding:0) }
         // Wide cards repeat the nine-grid pitch without growing their corner icons.
         let unit = folderFrame(cell:cell,size:size == .four ? .four : .nine,category:category)
         let length = min(unit.width,unit.height)

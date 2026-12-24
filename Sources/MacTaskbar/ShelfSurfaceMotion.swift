@@ -296,14 +296,14 @@ import SwiftUI
     // Carry both resting shadows with the rim, preserving their fixed outsets.
     // The settled panel has no drop shadow. Size also tracks mid-flight reversals.
     func animateShadows(of plate:ShelfFolderPlate,to frame:CGRect,motion:ShelfFolderMotion) {
-        guard let slice = plate.slice, let host = plate.layer.superlayer else { return }
+        guard let host = plate.layer.superlayer else { return }
         func attach(_ shadow:CALayer, pad:CGFloat, opacity:Double) {
             host.insertSublayer(shadow,below:plate.layer)
             shadows.append(shadow)
             motion.animatePlate(shadow,from:anchor.insetBy(dx:-pad,dy:-pad),to:shadow.frame)
             motion.animate(shadow,"opacity") { opacity*(1-$0.size) }
         }
-        if let image = slice.shadow {
+        if let slice = plate.slice, let image = slice.shadow {
             let shadow = CALayer()
             shadow.contents = image
             shadow.contentsScale = plate.layer.contentsScale
@@ -315,7 +315,7 @@ import SwiftUI
             let shadow = CALayer()
             let span = sourceTile.folderContour.span
             ShelfIconGeometry.configureShadow(shadow,body:frame,cornerReference:span)
-            let opacity = ShelfIconGeometry.glassShadowOpacity(large:sourceTile.content?.size != .small)
+            let opacity = ShelfIconGeometry.shadowOpacity(liquidGlass:plate.slice != nil,large:sourceTile.content?.size != .small)
             attach(shadow,pad:span*ShelfIconGeometry.outsetFraction,opacity:Double(opacity))
         }
     }

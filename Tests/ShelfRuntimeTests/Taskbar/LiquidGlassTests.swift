@@ -280,6 +280,15 @@ import TaskbarCore
                 XCTAssertNil(plate.animation(forKey:"shelf-folder-fillColor"))
                 XCTAssertNil(plate.animation(forKey:"shelf-folder-strokeColor"))
                 XCTAssertNil(plate.animation(forKey:"shelf-folder-lineWidth"))
+                if ShelfIconGeometry.shadowImage != nil {
+                    let host = try XCTUnwrap(plate.superlayer)
+                    let shadows = (host.sublayers ?? []).prefix { $0 !== plate }.filter { $0.contents != nil }
+                    XCTAssertEqual(shadows.count,1)
+                    let shadow = try XCTUnwrap(shadows.first)
+                    let opacities = try XCTUnwrap((shadow.animation(forKey:"shelf-folder-opacity") as? CAKeyframeAnimation)?.values as? [Double])
+                    XCTAssertEqual(try XCTUnwrap(opacities.first),Double(ShelfIconGeometry.shadowOpacity(liquidGlass:false,large:size != .small)),accuracy:0.01)
+                    XCTAssertEqual(try XCTUnwrap(opacities.last),0,accuracy:0.01)
+                }
                 let paths = try samples("path",as:CGPath.self)
                 let first = try XCTUnwrap(paths.first).boundingBoxOfPath
                 XCTAssertEqual(first.width,path.boundingBoxOfPath.width,accuracy:0.01)
@@ -638,7 +647,7 @@ import TaskbarCore
         XCTAssertEqual(glassTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
         XCTAssertNotNil(ShelfOpticalGeometry.plate(state:glassTile.visual.state,motion:glassTile.visual.motion,origin:.zero,viewport:nil,time:CACurrentMediaTime()))
 
-        // Regular apps and Normal folders use the bitmap carrier. Only the lift casts a shadow.
+        // Regular apps and Normal-mode folders stay on the bitmap liftLayer path, with Normal folder settle preserving resting shadow.
         let appTile = ShelfTile(frame:NSRect(x:120,y:0,width:100,height:120))
         appTile.configure(.init(id:"app:test",name:"App",detail:"",folder:false,available:true),canvas:canvas)
         canvas.content.addSubview(appTile)
@@ -658,11 +667,18 @@ import TaskbarCore
         XCTAssertTrue(canvas.liftLayer.superlayer === canvas.liftOverlay.layer)
         normalSource.finished()
         XCTAssertEqual(canvas.liftLayer.shadowOpacity,0)
-        XCTAssertTrue(canvas.liftLayer.sublayers?.isEmpty ?? true)
+        if ShelfIconGeometry.shadowImage != nil {
+            XCTAssertTrue(canvas.liftRestingShadowLayer.superlayer === canvas.liftLayer)
+            XCTAssertGreaterThan(canvas.liftRestingShadowLayer.opacity,0)
+            if !ShelfInteractionMotion.reduced {
+                XCTAssertNotNil(canvas.liftRestingShadowLayer.animation(forKey:"shelf-opacity"))
+            }
+        }
         for _ in 0..<50 where canvas.liftLayer.superlayer != nil {
             try await Task.sleep(for:.milliseconds(20))
         }
         XCTAssertNil(canvas.liftLayer.superlayer)
+        XCTAssertNil(canvas.liftRestingShadowLayer.superlayer)
         XCTAssertNil(canvas.dragLiftID)
         XCTAssertEqual(normalTile.visual.motion.opacity(at:CACurrentMediaTime()),1)
     }

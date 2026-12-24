@@ -38,9 +38,10 @@ import AppKit
     static var insetFraction: CGFloat { (1-bodyFraction)/2 }
     static var outsetFraction: CGFloat { insetFraction/bodyFraction }
     static var shadowImage: CGImage? { calibration.shadow }
-    // Glass supplies its own optical shadow in addition to the workspace shadow.
-    static func glassShadowOpacity(large: Bool) -> Float {
-        0.4*(large ? 0.9 : 1)
+    // Neutral folder fill makes a source-identical shadow feel heavier. Native
+    // Glass also supplies its own optical shadow, so compensate its total weight.
+    static func shadowOpacity(liquidGlass: Bool, large: Bool) -> Float {
+        (liquidGlass ? 0.4 : 0.8)*(large ? 0.9 : 1)
     }
     static func body(in canvas: CGRect) -> CGRect {
         canvas.insetBy(dx:canvas.width*insetFraction,dy:canvas.height*insetFraction)

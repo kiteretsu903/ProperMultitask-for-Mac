@@ -188,7 +188,7 @@ struct ShelfBadgePaths {
 @MainActor private struct ShelfTileShadowContent: View {
     let face: ShelfTileFace
     var body: some View {
-        if face.glass, face.plateVisible, let image = ShelfIconGeometry.shadowImage {
+        if face.plateVisible, let image = ShelfIconGeometry.shadowImage {
             let reference = face.geometry.folderContour.span
             let scale = 128*ShelfIconGeometry.bodyFraction/reference
             let cap = 63.5/scale
@@ -197,7 +197,7 @@ struct ShelfBadgePaths {
                 .resizable(capInsets:EdgeInsets(top:cap,leading:cap,bottom:cap,trailing:cap),resizingMode:.stretch)
                 .frame(width:frame.width,height:frame.height)
                 .position(x:frame.midX,y:frame.midY)
-                .opacity(Double(ShelfIconGeometry.glassShadowOpacity(large:face.item.size != .small)))
+                .opacity(Double(ShelfIconGeometry.shadowOpacity(liquidGlass:face.glass,large:face.item.size != .small)))
         }
     }
 }
@@ -316,6 +316,8 @@ struct ShelfBadgePaths {
                     content:ZStack(alignment:.topLeading) {
                         if !motion.concealed(at:time), motion.value.flyingPreviews == nil {
                             ShelfTileShadowContent(face:face)
+                                .frame(width:face.size.width,height:face.size.height,alignment:.topLeading)
+                                .scaleEffect(motion.folderScale(at:time))
                         }
                         // Normal plates share the foreground's browse defocus and
                         // leave this slot only while the folder is expanded.
