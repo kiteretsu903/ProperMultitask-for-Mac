@@ -541,4 +541,138 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         global.handleDoubleTapInput(type: .flagsChanged, keyCode: 54, modifierFlags: [], timestamp: 1.60)
         XCTAssertEqual(triggers, [.action(.toggleAppPanel)])
     }
+
+    func testAppPanelOnlyModeFiltersShortcutsCancelsSlotOverlayAndRestoresOnDisable() async throws {
+        let dir = directory()
+        let fixture = SystemHotKeyFixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var accessibilityGranted = true
+        var registeredIDs: [UInt32] = []
+        let global = GlobalShortcutManager(
+            directory: dir,
+            allowSystemOverride: true,
+            control: fixture,
+            permission: { accessibilityGranted },
+            registerHotKey: { id, _, _ in
+                if id == TaskbarSlotModifier.hotKeyID(forSlot: 3) || id == ShortcutAction.toggleStickies.hotKeyID {
+                    return (OSStatus(eventHotKeyExistsErr), nil)
+                }
+                registeredIDs.append(id)
+                return (noErr, {})
+            }
+        )
+        defer { global.stop() }
+
+        var overlayEvents: [Bool] = []
+        global.onSlotOverlayChanged = { overlayEvents.append($0) }
+
+        var settings = ShortcutSettings(appPanelMode: .custom)
+        settings.assign(.defaultAppPanelCustom, to: .toggleAppPanel)
+        settings.assign(KeyCombo(keyCode: 40, modifiers: KeyCombo.commandBit, keyName: "K"), to: .openSettings)
+        settings.assign(KeyCombo(keyCode: 1, modifiers: KeyCombo.optionBit, keyName: "S"), to: .toggleStickies)
+        settings.assign(KeyCombo(keyCode: 45, modifiers: KeyCombo.controlBit, keyName: "N"), to: .newSticky)
+        settings.assign(KeyCombo(keyCode: 3, modifiers: KeyCombo.controlBit, keyName: "F"), to: .newFloatingSticky)
+        settings.assign(KeyCombo(keyCode: 123, modifiers: KeyCombo.optionBit, keyName: "←"), to: .previousTaskbarWindow)
+        settings.assign(KeyCombo(keyCode: 124, modifiers: KeyCombo.optionBit, keyName: "→"), to: .nextTaskbarWindow)
+        settings.assign(KeyCombo(keyCode: 4, modifiers: KeyCombo.optionBit, keyName: "H"), to: .toggleAutoHideTaskbar)
+        settings.assign(KeyCombo(keyCode: 2, modifiers: KeyCombo.optionBit, keyName: "D"), to: .toggleDesktopScope)
+        settings.setTaskbarSlotModifier(.option)
+
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertTrue(global.hasRegistrationFailure)
+        let fullFingerprint = global.statusFingerprint
+
+        // Show slot overlay before switching to App Panel Only Mode to verify it is cancelled cleanly.
+        global.handleSlotHoldInput(type: .flagsChanged, modifierFlags: .option)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertTrue(global.slotOverlayVisible)
+        XCTAssertEqual(overlayEvents, [true])
+
+        // Enable App Panel Only Mode with Accessibility revoked and stickies disabled.
+        accessibilityGranted = false
+        registeredIDs.removeAll()
+        global.configure(settings: settings, stickiesEnabled: false, appPanelOnly: true)
+        XCTAssertTrue(global.requestedAppPanelOnly)
+        XCTAssertFalse(global.slotOverlayVisible)
+        XCTAssertEqual(overlayEvents, [true, false])
+        XCTAssertEqual(
+            Set(registeredIDs),
+            Set([ShortcutAction.toggleAppPanel.hotKeyID, ShortcutAction.openSettings.hotKeyID])
+        )
+        XCTAssertTrue(global.state(for: .toggleAppPanel).isRegistered)
+        XCTAssertTrue(global.state(for: .openSettings).isRegistered)
+        for action in ShortcutAction.taskbarActions + ShortcutAction.stickiesActions {
+            XCTAssertEqual(global.state(for: action), .off, "Expected \(action) to stay off in App Panel Only Mode")
+        }
+        XCTAssertEqual(global.taskbarSlotsState, .off)
+        XCTAssertTrue(global.registeredSlotNumbers.isEmpty)
+        XCTAssertFalse(global.hasRegistrationFailure)
+        XCTAssertFalse(global.awaitingPermission)
+        XCTAssertFalse(global.needsPermissionRetry)
+        XCTAssertEqual(global.summaryStatus, "2 active")
+        XCTAssertNotEqual(global.statusFingerprint, fullFingerprint)
+        XCTAssertFalse(global.receiveHotKey(id: ShortcutAction.toggleAutoHideTaskbar.hotKeyID, kind: UInt32(kEventHotKeyPressed)))
+        XCTAssertFalse(global.receiveHotKey(id: TaskbarSlotModifier.hotKeyID(forSlot: 1), kind: UInt32(kEventHotKeyPressed)))
+        XCTAssertTrue(global.receiveHotKey(id: ShortcutAction.openSettings.hotKeyID, kind: UInt32(kEventHotKeyPressed)))
+
+        // Holding the taskbar slot modifier while App Panel Only Mode is active must not reopen the slot overlay.
+        global.handleSlotHoldInput(type: .flagsChanged, modifierFlags: .option)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertFalse(global.slotOverlayVisible)
+        XCTAssertEqual(overlayEvents, [true, false])
+
+        // Pause and recording transitions keep disabled taskbar/stickies shortcuts off.
+        global.pause()
+        XCTAssertEqual(global.state(for: .toggleAppPanel), .paused)
+        XCTAssertEqual(global.state(for: .openSettings), .paused)
+        XCTAssertEqual(global.state(for: .toggleAutoHideTaskbar), .off)
+        XCTAssertEqual(global.state(for: .toggleStickies), .off)
+        XCTAssertEqual(global.taskbarSlotsState, .off)
+
+        global.pauseForRecording()
+        XCTAssertEqual(global.state(for: .toggleAppPanel), .recording)
+        XCTAssertEqual(global.state(for: .openSettings), .recording)
+        XCTAssertEqual(global.state(for: .toggleAutoHideTaskbar), .off)
+        XCTAssertEqual(global.state(for: .toggleStickies), .off)
+        XCTAssertEqual(global.taskbarSlotsState, .off)
+
+        // Switching back to full mode re-registers taskbar, stickies, and 1-9 slot shortcuts cleanly.
+        accessibilityGranted = true
+        registeredIDs.removeAll()
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertFalse(global.requestedAppPanelOnly)
+        XCTAssertTrue(global.state(for: .toggleAutoHideTaskbar).isRegistered)
+        XCTAssertTrue(global.state(for: .newSticky).isRegistered)
+        XCTAssertEqual(global.registeredSlotNumbers, Set([1, 2, 4, 5, 6, 7, 8, 9]))
+        XCTAssertTrue(global.hasRegistrationFailure)
+    }
+
+    func testAppPanelOnlyModeSettingPersistenceAndChangeDeduplication() {
+        let suite = "app.mactaskbar.app-panel-only-setting.\(UUID())"
+        let settings = Settings(suite: suite)
+        defer { settings.defaults.removePersistentDomain(forName: suite) }
+
+        var changes = 0
+        settings.changed = { changes += 1 }
+
+        XCTAssertFalse(settings.appPanelOnlyMode)
+        settings.appPanelOnlyMode = false
+        XCTAssertEqual(changes, 0)
+
+        settings.appPanelOnlyMode = true
+        XCTAssertTrue(settings.appPanelOnlyMode)
+        XCTAssertEqual(changes, 1)
+
+        settings.appPanelOnlyMode = true
+        XCTAssertEqual(changes, 1)
+
+        let reloaded = Settings(suite: suite)
+        XCTAssertTrue(reloaded.appPanelOnlyMode)
+
+        settings.appPanelOnlyMode = false
+        XCTAssertFalse(settings.appPanelOnlyMode)
+        XCTAssertFalse(reloaded.appPanelOnlyMode)
+        XCTAssertEqual(changes, 2)
+    }
 }

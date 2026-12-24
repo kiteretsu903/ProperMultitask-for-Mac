@@ -279,6 +279,13 @@ final class Settings {
         get { defaults.object(forKey: "taskbarNotificationBadges") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "taskbarNotificationBadges"); changed?() }
     }
+    var appPanelOnlyMode: Bool {
+        get { defaults.bool(forKey: "appPanelOnlyMode") }
+        set {
+            guard newValue != appPanelOnlyMode else { return }
+            defaults.set(newValue, forKey: "appPanelOnlyMode"); changed?()
+        }
+    }
     var showMenuBarIcon: Bool {
         get { defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "showMenuBarIcon"); changed?() }

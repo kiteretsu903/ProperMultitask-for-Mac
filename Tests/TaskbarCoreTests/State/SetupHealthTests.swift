@@ -97,4 +97,60 @@ final class SetupHealthTests: XCTestCase {
         ))
         XCTAssertTrue(automaticMacOSUniversalOnly.active.isEmpty)
     }
+
+    func testAppPanelOnlySuppressesScreenRecordingAndGatesAccessibility() {
+        let noPermissionNeeded = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false,
+            previewsEnabled: true,
+            screenRecordingGranted: false,
+            windowGestureEnabled: false,
+            windowGestureConflict: false,
+            loginAtLoginEnabled: false,
+            loginNeedsApproval: false,
+            shortcutNeedsRecovery: false,
+            gestureNeedsRecovery: false,
+            appPanelOnly: true,
+            accessibilityRequired: false
+        ))
+        XCTAssertTrue(noPermissionNeeded.active.isEmpty)
+
+        let requiresAccessibilityAndWindowGestures = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: false,
+            previewsEnabled: true,
+            screenRecordingGranted: false,
+            windowGestureEnabled: true,
+            windowGestureConflict: true,
+            loginAtLoginEnabled: true,
+            loginNeedsApproval: true,
+            shortcutNeedsRecovery: true,
+            gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: true,
+            windowGestureNeedsEngine: true,
+            appPanelOnly: true,
+            accessibilityRequired: true
+        ))
+        XCTAssertEqual(requiresAccessibilityAndWindowGestures.active, [
+            .accessibility,
+            .trackpadGestureConflict,
+            .windowGestureEngine,
+            .loginItemsApproval,
+        ])
+
+        let grantedWithWindowGestureRecovery = SetupHealth.evaluate(SetupHealthInput(
+            accessibilityGranted: true,
+            previewsEnabled: true,
+            screenRecordingGranted: false,
+            windowGestureEnabled: true,
+            windowGestureConflict: false,
+            loginAtLoginEnabled: false,
+            loginNeedsApproval: false,
+            shortcutNeedsRecovery: false,
+            gestureNeedsRecovery: false,
+            windowGestureNeedsRecovery: true,
+            windowGestureNeedsEngine: false,
+            appPanelOnly: true,
+            accessibilityRequired: true
+        ))
+        XCTAssertEqual(grantedWithWindowGestureRecovery.active, [.inputRecovery])
+    }
 }

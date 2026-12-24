@@ -35,6 +35,8 @@ public struct SetupHealthInput: Equatable, Sendable {
     public var gestureNeedsRecovery: Bool
     public var windowGestureNeedsRecovery: Bool
     public var windowGestureNeedsEngine: Bool
+    public var appPanelOnly: Bool
+    public var accessibilityRequired: Bool
     public var dismissed: Set<String>
 
     public init(
@@ -49,6 +51,8 @@ public struct SetupHealthInput: Equatable, Sendable {
         gestureNeedsRecovery: Bool,
         windowGestureNeedsRecovery: Bool = false,
         windowGestureNeedsEngine: Bool = false,
+        appPanelOnly: Bool = false,
+        accessibilityRequired: Bool = true,
         dismissed: Set<String> = []
     ) {
         self.accessibilityGranted = accessibilityGranted
@@ -62,6 +66,8 @@ public struct SetupHealthInput: Equatable, Sendable {
         self.gestureNeedsRecovery = gestureNeedsRecovery
         self.windowGestureNeedsRecovery = windowGestureNeedsRecovery
         self.windowGestureNeedsEngine = windowGestureNeedsEngine
+        self.appPanelOnly = appPanelOnly
+        self.accessibilityRequired = accessibilityRequired
         self.dismissed = dismissed
     }
 }
@@ -82,10 +88,10 @@ public enum SetupHealth {
     /// Evaluates active setup and permission alerts with root-cause deduplication.
     public static func evaluate(_ input: SetupHealthInput) -> SetupAlertSummary {
         var active: [SetupAlertID] = []
-        if !input.accessibilityGranted {
+        if input.accessibilityRequired && !input.accessibilityGranted {
             active.append(.accessibility)
         }
-        if input.previewsEnabled && !input.screenRecordingGranted {
+        if !input.appPanelOnly && input.previewsEnabled && !input.screenRecordingGranted {
             active.append(.screenRecording)
         }
         if input.windowGestureEnabled && input.windowGestureConflict {

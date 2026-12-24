@@ -98,6 +98,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     private(set) var requestedSettings = ShortcutSettings.disabled
     private(set) var requestedStickiesEnabled = true
+    private(set) var requestedAppPanelOnly = false
     private(set) var actionStates: [ShortcutAction: ShortcutRegistrationState] = [:]
     private(set) var taskbarSlotsState: ShortcutRegistrationState = .off
     private(set) var registeredSlotNumbers = Set<Int>()
@@ -170,10 +171,15 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         appPanelState.isRegistered
     }
 
+    private static func allowsAction(_ action: ShortcutAction, appPanelOnly: Bool) -> Bool {
+        !appPanelOnly || action == .toggleAppPanel || action == .openSettings
+    }
+
     var hasAnyEnabled: Bool {
         requestedSettings.appPanelMode != .off ||
-            requestedSettings.taskbarSlotModifier != .off ||
-            !requestedSettings.activeSingleBindings(stickiesEnabled: requestedStickiesEnabled).isEmpty
+            (!requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off) ||
+            requestedSettings.activeSingleBindings(stickiesEnabled: requestedStickiesEnabled)
+                .contains { Self.allowsAction($0.0, appPanelOnly: requestedAppPanelOnly) }
     }
 
     var hasRegistrationFailure: Bool {
@@ -235,14 +241,19 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         let actionPart = ShortcutAction.allCases
             .map { "\($0.rawValue)=\(actionStates[$0]?.message ?? "Off")" }
             .joined(separator: "|")
-        return "\(paused)|\(recording)|\(restorationRequired)|\(taskbarSlotsState.message)|\(slotOverlayVisible)|\(actionPart)"
+        return "\(requestedAppPanelOnly)|\(paused)|\(recording)|\(restorationRequired)|\(taskbarSlotsState.message)|\(slotOverlayVisible)|\(actionPart)"
     }
 
     func state(for action: ShortcutAction) -> ShortcutRegistrationState {
         actionStates[action] ?? .off
     }
 
-    func configure(settings: ShortcutSettings, stickiesEnabled: Bool, forceLaunchpadTakeover: Bool = false) {
+    func configure(
+        settings: ShortcutSettings,
+        stickiesEnabled: Bool,
+        appPanelOnly: Bool = false,
+        forceLaunchpadTakeover: Bool = false
+    ) {
         let normalized = settings.normalized
         let canReuseConfiguration = configured &&
             !paused &&
@@ -252,21 +263,27 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             !needsPermissionRetry &&
             !forceLaunchpadTakeover &&
             requestedSettings == normalized &&
-            requestedStickiesEnabled == stickiesEnabled
+            requestedStickiesEnabled == stickiesEnabled &&
+            requestedAppPanelOnly == appPanelOnly
         if canReuseConfiguration { return }
 
         requestedSettings = normalized
         requestedStickiesEnabled = stickiesEnabled
+        requestedAppPanelOnly = appPanelOnly
         paused = false
         recording = false
         unregister()
 
         var candidates: [(trigger: GlobalShortcutTrigger, id: UInt32, combo: KeyCombo)] = []
-        for (action, combo) in normalized.activeSingleBindings(stickiesEnabled: stickiesEnabled) {
+        for (action, combo) in normalized.activeSingleBindings(stickiesEnabled: stickiesEnabled)
+        where Self.allowsAction(action, appPanelOnly: appPanelOnly) {
             candidates.append((.action(action), action.hotKeyID, combo))
         }
-        for (slot, combo) in normalized.taskbarSlotModifier.slotCombos() {
-            candidates.append((.taskbarSlot(slot), TaskbarSlotModifier.hotKeyID(forSlot: slot), combo))
+        let taskbarSlotsEnabled = !appPanelOnly && normalized.taskbarSlotModifier != .off
+        if taskbarSlotsEnabled {
+            for (slot, combo) in normalized.taskbarSlotModifier.slotCombos() {
+                candidates.append((.taskbarSlot(slot), TaskbarSlotModifier.hotKeyID(forSlot: slot), combo))
+            }
         }
 
         if forceLaunchpadTakeover {
@@ -333,8 +350,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         taskbarSlotsState = .off
         registeredSlotNumbers = []
 
-        for action in ShortcutAction.stickiesActions where !stickiesEnabled && normalized.bindings[action] != nil {
-            actionStates[action] = .unavailable("Stickies is turned off.")
+        if !appPanelOnly {
+            for action in ShortcutAction.stickiesActions where !stickiesEnabled && normalized.bindings[action] != nil {
+                actionStates[action] = .unavailable("Stickies is turned off.")
+            }
         }
 
         var failedSlots: [Int] = []
@@ -383,7 +402,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             }
         }
 
-        if normalized.taskbarSlotModifier != .off {
+        if taskbarSlotsEnabled {
             if failedSlots.isEmpty && registeredSlotNumbers.count == 9 {
                 taskbarSlotsState = .ready("Ready (\(normalized.taskbarSlotModifier.summaryTitle))")
             } else if !registeredSlotNumbers.isEmpty {
@@ -395,7 +414,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         }
 
         let needsDoubleTap = normalized.appPanelMode == .doubleTapRightCommand
-        let needsModifierHold = normalized.taskbarSlotModifier != .off
+        let needsModifierHold = taskbarSlotsEnabled
         if needsDoubleTap || needsModifierHold {
             if permission() {
                 slotOverlayMonitorPendingPermission = false
@@ -433,6 +452,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         recording = false
         configured = false
         requestedSettings = .disabled
+        requestedAppPanelOnly = false
         activeOwnedLeaseCombo = nil
         externallySupersededLaunchpadCombo = nil
         unregister()
@@ -457,12 +477,13 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             paused = false
             leaseReleaseError = true
         }
-        for action in ShortcutAction.allCases where actionStates[action] != nil ||
+        for action in ShortcutAction.allCases where Self.allowsAction(action, appPanelOnly: requestedAppPanelOnly) &&
+            (actionStates[action] != nil ||
             (action == .toggleAppPanel && requestedSettings.appPanelMode != .off) ||
-            requestedSettings.bindings[action] != nil {
+            requestedSettings.bindings[action] != nil) {
             actionStates[action] = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
         }
-        if requestedSettings.taskbarSlotModifier != .off {
+        if !requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off {
             taskbarSlotsState = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
         }
         changed?()
@@ -472,10 +493,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         paused = false
         recording = true
         unregister()
-        for action in ShortcutAction.allCases where actionStates[action] != nil {
+        for action in ShortcutAction.allCases where Self.allowsAction(action, appPanelOnly: requestedAppPanelOnly) && actionStates[action] != nil {
             actionStates[action] = .recording
         }
-        if requestedSettings.taskbarSlotModifier != .off {
+        if !requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off {
             taskbarSlotsState = .recording
         }
         changed?()
@@ -598,7 +619,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     }
 
     func handleSlotHoldInput(type: NSEvent.EventType, modifierFlags: NSEvent.ModifierFlags) {
-        guard configured, !paused, !recording, requestedSettings.taskbarSlotModifier != .off else { return }
+        guard configured, !paused, !recording, !requestedAppPanelOnly, requestedSettings.taskbarSlotModifier != .off else { return }
         let expected = NSEvent.ModifierFlags(rawValue: UInt(requestedSettings.taskbarSlotModifier.modifierMask))
         let relevant = modifierFlags.intersection(Self.relevantModifiers)
         switch type {
@@ -614,6 +635,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
                     guard let self else { return }
                     self.slotHoldWork = nil
                     guard self.configured, !self.paused, !self.recording,
+                          !self.requestedAppPanelOnly,
                           !self.slotHoldCancelled,
                           self.requestedSettings.taskbarSlotModifier != .off else { return }
                     self.showSlotOverlay()
@@ -705,7 +727,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     private func syncSecondaryCancelMonitors() {
         let needsCancel = configured && !paused && !recording && globalMonitor != nil && localMonitor != nil && (
             (requestedSettings.appPanelMode == .doubleTapRightCommand && appPanelRegistered && doubleTapState != .idle) ||
-            (requestedSettings.taskbarSlotModifier != .off && (slotHoldWork != nil || slotOverlayVisible))
+            (!requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off && (slotHoldWork != nil || slotOverlayVisible))
         )
         if needsCancel {
             guard secondaryGlobalMonitor == nil, secondaryLocalMonitor == nil else { return }
