@@ -352,6 +352,21 @@ import XCTest
         XCTAssertFalse(panel.hasShadow, "Preview shadow must clear once real window is confirmed on top")
         XCTAssertTrue(full.backdropPanels.isEmpty)
 
+        // Clicking during a partial entrance fade retires the preview instead of freezing it translucent.
+        full.schedule(normalItem, snapshots: snapshots, quality: .native, delay: 0, backdrop: true, hovered: { true }, resolve: { normalItem })
+        await settle()
+        let partialPanel = try XCTUnwrap(full.panel)
+        partialPanel.alphaValue = 0.4
+        XCTAssertNil(full.beginActivation(normalItem.identity, smoothTransition: true) { false })
+        XCTAssertFalse(full.isActivating(normalItem.identity))
+        XCTAssertNil(full.panel)
+        XCTAssertTrue(full.backdropPanels.isEmpty)
+        let partialDeadline = Date().addingTimeInterval(0.3)
+        while Date() < partialDeadline && partialPanel.isVisible {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertFalse(partialPanel.isVisible)
+
         // Option 2A: clicking a minimized window from preview yields immediately without entering activation hold.
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "app.mactaskbar.minimized-preview-restore." + UUID().uuidString

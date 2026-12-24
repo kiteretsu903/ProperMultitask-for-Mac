@@ -76,19 +76,19 @@ import TaskbarCore
     @discardableResult func beginActivation(_ id: WindowIdentity, smoothTransition: Bool = true, ready: @escaping () async -> Bool) -> UUID? {
         guard smoothTransition else { cancel(animated:false); return nil }
         guard identity == id, let panel, panel.isVisible else { return nil }
+        guard panel.alphaValue >= 0.9 else {
+            cancel(animated:true,fadeDuration:0.08,backdropFadeDuration:0.08)
+            return nil
+        }
         revision = UUID(); let token = revision
         request?.cancel(); request = nil; isPreparing = false
         stopLiveRefresh()
         hoverCheck?.invalidate(); hoverCheck = nil
         phase = .activating; setDeadline(3)
-        // Stop any in-progress fade-in so clicking mid-entrance never keeps darkening before reversing.
         fades.removeValue(forKey:panel.windowNumber)?.cancel()
+        panel.alphaValue = 1
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        var cutoutApplied = false
-        if !reduceMotion && panel.alphaValue >= 0.99 {
-            applyBackdropCutout(for:panel.frame)
-            cutoutApplied = true
-        }
+        if !reduceMotion { applyBackdropCutout(for:panel.frame) }
         for veil in backdropPanels {
             fades.removeValue(forKey:veil.windowNumber)?.cancel()
             if !reduceMotion && veil.alphaValue > 0 {
@@ -110,10 +110,6 @@ import TaskbarCore
                 guard !Task.isCancelled, let self, self.revision == token, self.phase == .activating else { return }
                 if confirmed {
                     confirmations += 1
-                    if !cutoutApplied, let currentPanel = self.panel {
-                        self.applyBackdropCutout(for:currentPanel.frame)
-                        cutoutApplied = true
-                    }
                     // Real window is already on top of normal level; drop preview shadow to avoid double shadows.
                     self.panel?.hasShadow = false
                     if confirmations >= 2 { self.completeActivation(); return }
