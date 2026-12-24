@@ -675,4 +675,56 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertFalse(reloaded.appPanelOnlyMode)
         XCTAssertEqual(changes, 2)
     }
+
+    func testAppPanelOnlyPreservesExternalLaunchpadSupersessionForPausedBindings() {
+        let dir = directory()
+        let fixture = SystemHotKeyFixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let global = GlobalShortcutManager(
+            directory: dir,
+            allowSystemOverride: true,
+            control: fixture,
+            permission: { true },
+            registerHotKey: { _, _, _ in (noErr, {}) }
+        )
+        defer { global.stop() }
+
+        var settings = ShortcutSettings(appPanelMode: .off)
+        settings.assign(.defaultAppPanelCustom, to: .toggleAutoHideTaskbar)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertFalse(fixture.state.enabled)
+
+        // Without external edits, pausing in App Panel Only releases Launchpad and Full Mode re-acquires it.
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: true)
+        XCTAssertTrue(fixture.state.enabled)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertFalse(fixture.state.enabled)
+
+        // External re-enable detected before pausing stays preserved across App Panel Only round-trip.
+        fixture.state = ShelfSystemHotKeyState(keyCode: 118, modifiers: 0, enabled: true)
+        settings.assign(KeyCombo(keyCode: 40, modifiers: KeyCombo.commandBit, keyName: "K"), to: .openSettings)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertTrue(fixture.state.enabled)
+
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: true)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertTrue(fixture.state.enabled, "Returning from App Panel Only must not overwrite an externally re-enabled Launchpad shortcut")
+
+        // Explicit retry re-acquires the Launchpad lease, and an external edit followed immediately by App Panel Only is also preserved.
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false, forceLaunchpadTakeover: true)
+        XCTAssertFalse(fixture.state.enabled)
+
+        fixture.state = ShelfSystemHotKeyState(keyCode: 118, modifiers: 0, enabled: true)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: true)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertTrue(fixture.state.enabled, "External Launchpad edit before entering App Panel Only must stay intact on Full Mode return")
+
+        // Removing the binding clears the superseded state so reassigning later takes over normally.
+        settings.assign(nil, to: .toggleAutoHideTaskbar)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: true)
+        settings.assign(.defaultAppPanelCustom, to: .toggleAutoHideTaskbar)
+        global.configure(settings: settings, stickiesEnabled: true, appPanelOnly: false)
+        XCTAssertFalse(fixture.state.enabled)
+    }
 }

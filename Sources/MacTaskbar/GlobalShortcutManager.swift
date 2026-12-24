@@ -274,6 +274,11 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         recording = false
         unregister()
 
+        var configuredCombos = normalized.activeSingleBindings(stickiesEnabled: true).map(\.1)
+        if normalized.taskbarSlotModifier != .off {
+            configuredCombos.append(contentsOf: normalized.taskbarSlotModifier.slotCombos().map(\.1))
+        }
+
         var candidates: [(trigger: GlobalShortcutTrigger, id: UInt32, combo: KeyCombo)] = []
         for (action, combo) in normalized.activeSingleBindings(stickiesEnabled: stickiesEnabled)
         where Self.allowsAction(action, appPanelOnly: appPanelOnly) {
@@ -289,15 +294,16 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         if forceLaunchpadTakeover {
             externallySupersededLaunchpadCombo = nil
         } else if let superseded = externallySupersededLaunchpadCombo,
-                  !candidates.contains(where: { $0.combo.sameBinding(superseded) }) {
+                  !configuredCombos.contains(where: { $0.sameBinding(superseded) }) {
             externallySupersededLaunchpadCombo = nil
         }
+        let previousOwnedLeaseCombo = activeOwnedLeaseCombo
         if let activeOwned = activeOwnedLeaseCombo,
            !candidates.contains(where: { $0.combo.sameBinding(activeOwned) }) {
             activeOwnedLeaseCombo = nil
         }
 
-        let currentSystemHotKey = candidates.isEmpty ? nil : lease.control.read()
+        let currentSystemHotKey = (candidates.isEmpty && previousOwnedLeaseCombo == nil) ? nil : lease.control.read()
         let matchingSystem = currentSystemHotKey.flatMap { system in
             candidates.first { system.matches($0.combo) }
         }
@@ -305,11 +311,12 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             matchingSystem.map { lease.reusable(for: $0.combo, owner: getpid()) } == true
 
         if !forceLaunchpadTakeover,
-           let match = matchingSystem,
-           !keepOwnedLease,
-           let previousOwned = activeOwnedLeaseCombo,
-           previousOwned.sameBinding(match.combo) {
-            externallySupersededLaunchpadCombo = match.combo
+           let previousOwned = previousOwnedLeaseCombo,
+           configuredCombos.contains(where: { $0.sameBinding(previousOwned) }),
+           let system = currentSystemHotKey,
+           system.matches(previousOwned),
+           !(allowSystemOverride && lease.reusable(for: previousOwned, owner: getpid())) {
+            externallySupersededLaunchpadCombo = previousOwned
             activeOwnedLeaseCombo = nil
         }
 

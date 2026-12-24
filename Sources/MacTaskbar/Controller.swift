@@ -317,8 +317,8 @@ import TaskbarCore
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
             if (!self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges) || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                 self.refreshNotificationBadges()
-            } else {
-                self.badgeReader.clear()
+            } else if !self.settings.appPanelOnlyMode || !self.settings.shelfNotificationBadges || !self.shelf.occupied {
+                self.clearNotificationBadges()
             }
             self.scheduleBadgeTimerIfNeeded()
             let nextRectangleBarHeight = (self.settings.appPanelOnlyMode || self.settings.autoHideTaskbar) ? nil : self.settings.barStyle.metrics.barHeight
@@ -1731,6 +1731,10 @@ import TaskbarCore
         }
         return ids
     }
+    private func clearNotificationBadges() {
+        lastBadgeRefreshAt = 0
+        badgeReader.clear()
+    }
     private func refreshNotificationBadges() {
         guard !inventoryStopped, !systemAsleep else { return }
         let taskbarActive = !settings.appPanelOnlyMode && settings.taskbarNotificationBadges
@@ -1750,7 +1754,9 @@ import TaskbarCore
         )
         guard shelfActive || taskbarActive else {
             badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
-            if settings.appPanelOnlyMode { badgeReader.clear() }
+            if settings.appPanelOnlyMode && (!settings.shelfNotificationBadges || !shelf.occupied) {
+                clearNotificationBadges()
+            }
             return
         }
         let wasStopped = badgeTimer == nil

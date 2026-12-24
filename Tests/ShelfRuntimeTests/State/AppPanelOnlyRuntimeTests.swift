@@ -289,4 +289,43 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         controller.settings.appPanelOnlyMode = false
         XCTAssertTrue(controller.accessibilityRequired)
     }
+
+    func testAppPanelOnlyBadgeRetentionAcrossCloseReversalAndClearOnDismiss() throws {
+        let (controller, suite, dir) = try makeController(appPanelOnly: true)
+        defer { tearDownController(controller, suite: suite, dir: dir) }
+
+        controller.settings.shelfNotificationBadges = true
+        controller.start(launchedAtLogin: true)
+        try XCTSkipIf(controller.displays.isEmpty, "No active display available")
+
+        controller.openShelfForManualLaunch()
+        XCTAssertTrue(controller.shelf.intent.wantsVisible)
+        XCTAssertTrue(controller.shelf.occupied)
+
+        controller.badgeReader.badges = ["com.example.mail": "3"]
+
+        // Starting an animated close keeps badges intact while the shelf is still occupied.
+        controller.shelf.dismiss(.escape)
+        XCTAssertFalse(controller.shelf.intent.wantsVisible)
+        XCTAssertTrue(controller.shelf.occupied)
+        XCTAssertEqual(controller.badgeReader.badges, ["com.example.mail": "3"])
+
+        // Rapid close/reopen reversal retains badges without dropping them.
+        controller.openShelfForManualLaunch()
+        XCTAssertTrue(controller.shelf.intent.wantsVisible)
+        XCTAssertEqual(controller.badgeReader.badges, ["com.example.mail": "3"])
+
+        // Full dismissal clears badges once the shelf is no longer occupied.
+        controller.shelf.dismiss(.taskbarRebuild)
+        XCTAssertFalse(controller.shelf.occupied)
+        XCTAssertTrue(controller.badgeReader.badges.isEmpty)
+
+        // Disabling shelf badges clears immediately even while occupied.
+        controller.openShelfForManualLaunch()
+        XCTAssertTrue(controller.shelf.occupied)
+        controller.badgeReader.badges = ["com.example.mail": "5"]
+        controller.settings.shelfNotificationBadges = false
+        XCTAssertTrue(controller.shelf.occupied)
+        XCTAssertTrue(controller.badgeReader.badges.isEmpty)
+    }
 }
