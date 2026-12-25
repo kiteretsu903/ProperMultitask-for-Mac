@@ -70,7 +70,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:760,height:520),
                           styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
         super.init()
-        window.title = "Manage Apps & Categories"; window.identifier = .init("category-groups-manager")
+        window.title = L10n.tr("Manage Apps & Categories"); window.identifier = .init("category-groups-manager")
         window.isReleasedWhenClosed = false; window.delegate = self
         window.contentMinSize = NSSize(width:680,height:420)
         window.contentViewController = NSHostingController(rootView:
@@ -120,7 +120,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         let countText = visible == members.count ? "\(visible)" : "\(visible)/\(members.count)"
         let highlighted = hoveredGroup == item.id
         let row = ShelfCategoryGroupTarget(
-            name:item.name,
+            name:item.displayName,
             count:countText,
             identifier:"category-group-"+item.id,
             available:model.customCategories && model.categoryControlsReady,
@@ -143,11 +143,11 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         }
         if model.customCategories && item.id != ShelfCategoryLayout.otherID {
             row.contextMenu {
-                Button("Rename…") {
+                Button(L10n.tr("Rename…")) {
                     selection.group = item.id
                     nameEditor = item.id; name = item.name; editingName = true
                 }
-                Button("Delete…",role:.destructive) { pendingDeletion = item }
+                Button(L10n.tr("Delete…"),role:.destructive) { pendingDeletion = item }
             }.tag(item.id)
         } else {
             row.tag(item.id)
@@ -163,24 +163,24 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
         let toShow = selected.filter { data.hiddenApplications.contains($0.id) }.map(\.id)
         VStack(spacing:0) {
             HStack(spacing:12) {
-                Picker("Grouping",selection:model.categoryGrouping) {
+                Picker(L10n.tr("Grouping"),selection:model.categoryGrouping) {
                     ForEach(ShelfCategoryGrouping.allCases,id:\.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .accessibilityLabel("Category grouping")
+                    .accessibilityLabel(L10n.tr("Category grouping"))
                     .accessibilityIdentifier("category-manager-grouping")
                     .disabled(!model.categoryControlsReady)
                 if !model.customCategories {
-                    Text("Automatic groups apps by their built-in category. Switch to Custom to edit categories.")
+                    Text(L10n.tr("Automatic groups apps by their built-in category. Switch to Custom to edit categories."))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength:0)
                 if model.aiAvailability.shouldShowEntry {
                     Button(action:openAIOrganizer) {
-                        Label("Organize with AI…",systemImage:ShelfAIArtwork.symbolName)
+                        Label(L10n.tr("Organize with AI…"),systemImage:ShelfAIArtwork.symbolName)
                     }
                     .controlSize(.small)
                     .disabled(!model.categoryControlsReady || !model.aiAvailability.isAvailable)
-                    .help(model.aiAvailability.unavailableReason ?? "Organize apps with Apple Intelligence")
+                    .help(model.aiAvailability.unavailableReason ?? L10n.tr("Organize apps with Apple Intelligence"))
                     .accessibilityIdentifier("category-manager-ai-organize")
                 }
             }.padding(.horizontal,16).padding(.vertical,10)
@@ -188,51 +188,51 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
             HSplitView {
                 VStack(alignment:.leading,spacing:8) {
                     List(selection:$selection.group) {
-                        Section("App Panel") {
+                        Section(L10n.tr("App Panel")) {
                             HStack {
-                                Text("All Apps")
+                                Text(L10n.tr("All Apps"))
                                 Spacer()
                                 Text("\(data.applications.count)").foregroundStyle(.secondary).monospacedDigit()
                             }.tag(ShelfCategoryManagerSelection.allAppsID).accessibilityIdentifier("category-all-apps")
                             HStack {
-                                Text("Hidden")
+                                Text(L10n.tr("Hidden"))
                                 Spacer()
                                 Text("\(data.applications.filter { data.hiddenApplications.contains($0.id) }.count)").foregroundStyle(.secondary).monospacedDigit()
                             }.tag(ShelfCategoryManagerSelection.hiddenAppsID).accessibilityIdentifier("category-hidden-apps")
                         }
-                        Section("Categories") {
+                        Section(L10n.tr("Categories")) {
                             ForEach(data.layout.groups) { item in
                                 groupRow(item,data:data)
                             }
                         }
-                    }.listStyle(.sidebar).accessibilityLabel("Application scopes")
+                    }.listStyle(.sidebar).accessibilityLabel(L10n.tr("Application scopes"))
                     if model.customCategories {
                         VStack(alignment:.leading,spacing:8) {
                             HStack(spacing:6) {
                                 Button { nameEditor = "new"; name = ""; editingName = true } label: { Image(systemName:"plus") }
-                                    .help("New Category").accessibilityLabel("New Category")
+                                    .help(L10n.tr("New Category")).accessibilityLabel(L10n.tr("New Category"))
                                     .accessibilityIdentifier("category-group-new")
                                 Button { pendingDeletion = group } label: { Image(systemName:"minus") }
-                                    .help("Delete Category").accessibilityLabel("Delete Category")
+                                    .help(L10n.tr("Delete Category")).accessibilityLabel(L10n.tr("Delete Category"))
                                     .accessibilityIdentifier("category-group-delete")
                                     .disabled(group == nil || group?.id == ShelfCategoryLayout.otherID)
                                 Spacer()
                                 Button { moveGroup(-1) } label: { Image(systemName:"arrow.up") }
-                                    .help("Move category up").accessibilityLabel("Move category up")
+                                    .help(L10n.tr("Move category up")).accessibilityLabel(L10n.tr("Move category up"))
                                     .disabled(!canMoveGroup(-1))
                                 Button { moveGroup(1) } label: { Image(systemName:"arrow.down") }
-                                    .help("Move category down").accessibilityLabel("Move category down")
+                                    .help(L10n.tr("Move category down")).accessibilityLabel(L10n.tr("Move category down"))
                                     .disabled(!canMoveGroup(1))
                             }.buttonStyle(.borderless)
                             if nameEditor != nil {
                                 VStack(alignment:.leading,spacing:8) {
-                                    TextField("Category name",text:$name).textFieldStyle(.roundedBorder)
+                                    TextField(L10n.tr("Category name"),text:$name).textFieldStyle(.roundedBorder)
                                         .focused($editingName).onSubmit(saveName)
                                         .accessibilityIdentifier("category-group-name")
                                     HStack {
-                                        Button("Cancel") { nameEditor = nil }
+                                        Button(L10n.tr("Cancel")) { nameEditor = nil }
                                         Spacer()
-                                        Button(nameEditor == "new" ? "Add" : "Save",action:saveName)
+                                        Button(nameEditor == "new" ? L10n.tr("Add") : L10n.tr("Save"),action:saveName)
                                             .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                                             .accessibilityIdentifier("category-group-name-save")
                                     }
@@ -243,34 +243,34 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                 }.frame(minWidth:220,idealWidth:245,maxWidth:290)
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
-                        Text(allApps ? "All Apps" : hiddenApps ? "Hidden Apps" : group?.name ?? "Select a category").font(.headline).lineLimit(1)
+                        Text(allApps ? L10n.tr("All Apps") : hiddenApps ? L10n.tr("Hidden Apps") : group?.displayName ?? L10n.tr("Select a category")).font(.headline).lineLimit(1)
                         Spacer()
-                        Text(apps.count == 1 ? "1 app" : "\(apps.count) apps").foregroundStyle(.secondary)
+                        Text(apps.count == 1 ? L10n.tr("1 app") : L10n.fmt("%lld apps", apps.count)).foregroundStyle(.secondary)
                     }
                     if model.customCategories, let group {
                         HStack {
-                            Picker("Sort",selection:Binding(get:{ group.appSort },set:{ model.changeCategories(.edit(.sortApps(group.id,$0))) })) {
+                            Picker(L10n.tr("Sort"),selection:Binding(get:{ group.appSort },set:{ model.changeCategories(.edit(.sortApps(group.id,$0))) })) {
                                 ForEach(ShelfCategoryAppSort.allCases,id:\.self) { Text($0.title).tag($0) }
                             }.pickerStyle(.segmented).accessibilityIdentifier("category-app-order")
                             if group.appSort == .custom {
                                 Button { moveApps(-1,apps:apps,group:group) } label: { Image(systemName:"arrow.up") }
-                                    .help("Move selected apps up").accessibilityLabel("Move selected apps up")
+                                    .help(L10n.tr("Move selected apps up")).accessibilityLabel(L10n.tr("Move selected apps up"))
                                     .accessibilityIdentifier("category-app-up")
                                     .disabled(!canMoveApps(-1,apps:apps,group:group))
                                 Button { moveApps(1,apps:apps,group:group) } label: { Image(systemName:"arrow.down") }
-                                    .help("Move selected apps down").accessibilityLabel("Move selected apps down")
+                                    .help(L10n.tr("Move selected apps down")).accessibilityLabel(L10n.tr("Move selected apps down"))
                                     .accessibilityIdentifier("category-app-down")
                                     .disabled(!canMoveApps(1,apps:apps,group:group))
                             }
                         }
                     }
-                    TextField(allApps ? "Search all apps" : hiddenApps ? "Search hidden apps" : "Search apps in this category",text:$query).textFieldStyle(.roundedBorder)
+                    TextField(allApps ? L10n.tr("Search all apps") : hiddenApps ? L10n.tr("Search hidden apps") : L10n.tr("Search apps in this category"),text:$query).textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("category-app-search")
                     ShelfCategoryAppTable(applications:filteredApps,data:data,showsGroups:allApps || hiddenApps,
                                           customCategories:model.customCategories,selection:$selectedApps,drag:drag,
                                           canDrag:model.customCategories && model.categoryControlsReady,
                                           enabled:model.categoryControlsReady,
-                                          label:allApps ? "All installed apps" : hiddenApps ? "Hidden apps" : "Apps in selected category",
+                                          label:allApps ? L10n.tr("All installed apps") : hiddenApps ? L10n.tr("Hidden apps") : L10n.tr("Apps in selected category"),
                                           iconForApp:{ model.controller.shelf.cachedCategoryIcon(for: $0) },
                                           moveApp:{ appID, targetID in
                                               model.changeCategories(.edit(.moveApps([appID],to:targetID))) { success in
@@ -281,29 +281,29 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                         .frame(minHeight:80,maxHeight:.infinity)
                         .overlay {
                             if filteredApps.isEmpty {
-                                Text(query.isEmpty ? (hiddenApps ? "No hidden apps" : "No apps in this category") : "No matching apps")
+                                Text(query.isEmpty ? (hiddenApps ? L10n.tr("No hidden apps") : L10n.tr("No apps in this category")) : L10n.tr("No matching apps"))
                                     .foregroundStyle(.secondary)
                             }
                         }
                     if !selected.isEmpty {
                         HStack(spacing:10) {
-                            Text("\(selected.count) selected")
+                            Text(L10n.fmt("%lld selected", selected.count))
                                 .font(.caption).foregroundStyle(.secondary)
                             if !toHide.isEmpty {
-                                Button("Hide") { changeVisibility(toHide,hidden:true) }
-                                    .help("Hide from App Panel").accessibilityLabel("Hide from App Panel")
+                                Button(L10n.tr("Hide")) { changeVisibility(toHide,hidden:true) }
+                                    .help(L10n.tr("Hide from App Panel")).accessibilityLabel(L10n.tr("Hide from App Panel"))
                                     .accessibilityIdentifier("category-app-hide")
                             }
                             if !toShow.isEmpty {
-                                Button("Show") { changeVisibility(toShow,hidden:false) }
-                                    .help("Show in App Panel").accessibilityLabel("Show in App Panel")
+                                Button(L10n.tr("Show")) { changeVisibility(toShow,hidden:false) }
+                                    .help(L10n.tr("Show in App Panel")).accessibilityLabel(L10n.tr("Show in App Panel"))
                                     .accessibilityIdentifier("category-app-show")
                             }
                             Spacer()
                             if model.customCategories {
-                                Menu("Move to Category") {
+                                Menu(L10n.tr("Move to Category")) {
                                     ForEach(data.layout.groups.filter { $0.id != selection.group }) { target in
-                                        Button(target.name) {
+                                        Button(target.displayName) {
                                             model.changeCategories(.edit(.moveApps(selected.map(\.id),to:target.id))) { success in
                                                 if success { selectedApps.removeAll() }
                                             }
@@ -322,7 +322,7 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                         .fixedSize(horizontal:false,vertical:true).accessibilityIdentifier("category-manager-status")
                 }
                 Spacer()
-                Button("Done",action:close).keyboardShortcut(.cancelAction)
+                Button(L10n.tr("Done"),action:close).keyboardShortcut(.cancelAction)
                     .disabled(model.controller.shelf.categoryBusy).accessibilityIdentifier("category-manager-done")
             }.padding(12)
         }.frame(minWidth:680,minHeight:420)
@@ -337,14 +337,14 @@ private struct ShelfCategoryManagerDragPayload: Codable, Equatable, Sendable {
                 selection.reconcile(groups:data.layout.groups)
                 selectedApps.formIntersection(Set(filteredApps.map(\.id)))
             }
-            .alert("Delete this category?",isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion = nil } })) {
-                Button("Cancel",role:.cancel) { pendingDeletion = nil }
-                Button("Delete Category",role:.destructive) {
+            .alert(L10n.tr("Delete this category?"),isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion = nil } })) {
+                Button(L10n.tr("Cancel"),role:.cancel) { pendingDeletion = nil }
+                Button(L10n.tr("Delete Category"),role:.destructive) {
                     if let item = pendingDeletion { model.changeCategories(.edit(.delete(item.id))) }
                     pendingDeletion = nil
                 }
             } message: {
-                Text("Apps in “\(pendingDeletion?.name ?? "")” will move to Other.")
+                Text(L10n.fmt("Apps in “%@” will move to Other.", pendingDeletion?.displayName ?? ""))
             }
     }
     private func changeVisibility(_ ids: [String], hidden: Bool) {

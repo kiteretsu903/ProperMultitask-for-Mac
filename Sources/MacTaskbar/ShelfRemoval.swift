@@ -32,7 +32,7 @@ struct ShelfRemovalTarget {
         let canonical = url.resolvingSymlinksInPath().standardizedFileURL
         let kind = ShelfRemovalKind.inspect(canonical)
         guard canonical.path == url.standardizedFileURL.path, kind != .protected else {
-            throw ShelfRemovalError("This application cannot be removed from App Panel.")
+            throw ShelfRemovalError(L10n.tr("This application cannot be removed from App Panel."))
         }
         self.url = canonical; self.kind = kind
         self.identity = try TrashFileIdentity.read(canonical)
@@ -40,14 +40,14 @@ struct ShelfRemovalTarget {
     func validate() throws {
         let latest = try Self(url: url)
         guard latest.kind == kind, latest.identity == identity else {
-            throw ShelfRemovalError("The application changed. Please try again.")
+            throw ShelfRemovalError(L10n.tr("The application changed. Please try again."))
         }
     }
     @MainActor func recycle() async throws {
         try validate()
         let result = try await NSWorkspace.shared.recycle([url])
         guard result.keys.contains(where: { $0.standardizedFileURL.path == url.path }), !FileManager.default.fileExists(atPath: url.path) else {
-            throw ShelfRemovalError("The application was not moved to the Trash.")
+            throw ShelfRemovalError(L10n.tr("The application was not moved to the Trash."))
         }
     }
 }
@@ -82,14 +82,16 @@ enum ShelfRemovalFailure {
     }
     @MainActor static func dialog(name: String, target: ShelfRemovalTarget, error: Error) -> AppDialog {
         let canAuthorize = ShelfAuthorizedTrash.supports(target.url)
-        let message = (canAuthorize ? "Administrator permission is required to move this app to the Trash." : "Finish removing this app in Finder.") + "\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management."
+        let message = canAuthorize
+            ? L10n.tr("Administrator permission is required to move this app to the Trash.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management.")
+            : L10n.tr("Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management.")
         var actions: [AppDialog.Action] = []
-        if canAuthorize { actions.append(.init(id:ShelfRemovalRecoveryAction.authorize.rawValue,title:"Authorize and Move to Trash",destructive:true)) }
-        actions.append(.init(id:ShelfRemovalRecoveryAction.finder.rawValue,title:"Show in Finder"))
-        actions.append(.init(id:ShelfRemovalRecoveryAction.appManagement.rawValue,title:"App Management…"))
-        actions.append(.init(id:ShelfRemovalRecoveryAction.cancel.rawValue,title:"Cancel",cancel:true))
+        if canAuthorize { actions.append(.init(id:ShelfRemovalRecoveryAction.authorize.rawValue,title:L10n.tr("Authorize and Move to Trash"),destructive:true)) }
+        actions.append(.init(id:ShelfRemovalRecoveryAction.finder.rawValue,title:L10n.tr("Show in Finder")))
+        actions.append(.init(id:ShelfRemovalRecoveryAction.appManagement.rawValue,title:L10n.tr("App Management…")))
+        actions.append(.init(id:ShelfRemovalRecoveryAction.cancel.rawValue,title:L10n.tr("Cancel"),cancel:true))
         let codes = errors(error).map { "\($0.domain) (\($0.code))" }.joined(separator:" → ")
-        return AppDialog(title:"macOS denied permission to remove “\(name)”",message:message,
+        return AppDialog(title:L10n.fmt("macOS denied permission to remove “%@”", name),message:message,
             icon:NSWorkspace.shared.icon(forFile:target.url.path),details:target.url.path+"\n"+error.localizedDescription+"\n"+codes,actions:actions)
     }
     static let appManagementURL = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")!

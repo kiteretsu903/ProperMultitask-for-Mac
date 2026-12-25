@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor struct ShelfCategoryAppTable: NSViewRepresentable {
     let applications: [ShelfApplication]
@@ -107,11 +108,12 @@ import SwiftUI
                     }
                     .accessibilityElement(children:.combine)
                     .accessibilityIdentifier("category-app-"+app.id)
-                    if owner.customCategories, let currentGroup = owner.data.groupName(for:app.id) {
+                    if owner.customCategories, let rawGroup = owner.data.groupName(for:app.id) {
                         let currentID = owner.data.layout.assignments[app.id]
+                        let currentGroup = currentID == ShelfCategoryLayout.otherID ? L10n.tr("Other") : rawGroup
                         Menu {
                             ForEach(owner.data.layout.groups.filter { $0.id != currentID }) { target in
-                                Button(target.name) { owner.moveApp(app.id,target.id) }
+                                Button(target.displayName) { owner.moveApp(app.id,target.id) }
                             }
                         } label: {
                             HStack(spacing:3) {
@@ -126,8 +128,9 @@ import SwiftUI
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .disabled(!owner.enabled)
-                        .accessibilityLabel("Category for \(app.name): \(currentGroup)")
-                    } else if owner.showsGroups, let group = owner.data.groupName(for:app.id) {
+                        .accessibilityLabel(L10n.fmt("Category for %@: %@", app.name, currentGroup))
+                    } else if owner.showsGroups, let rawGroup = owner.data.groupName(for:app.id) {
+                        let group = owner.data.layout.assignments[app.id] == ShelfCategoryLayout.otherID ? L10n.tr("Other") : rawGroup
                         Text(group).font(.system(size:12)).foregroundStyle(.secondary)
                             .lineLimit(1).frame(maxWidth:130,alignment:.trailing)
                     }
@@ -144,8 +147,8 @@ import SwiftUI
                     .opacity(isHidden || isHovered ? 1 : 0)
                     .allowsHitTesting(isHidden || isHovered)
                     .disabled(!owner.enabled)
-                    .help(isHidden ? "Show in App Panel" : "Hide from App Panel")
-                    .accessibilityLabel(isHidden ? "Show \(app.name) in App Panel" : "Hide \(app.name) from App Panel")
+                    .help(isHidden ? L10n.tr("Show in App Panel") : L10n.tr("Hide from App Panel"))
+                    .accessibilityLabel(isHidden ? L10n.fmt("Show %@ in App Panel", app.name) : L10n.fmt("Hide %@ from App Panel", app.name))
                     .accessibilityIdentifier("category-app-visibility-"+app.id)
                 }
                 .frame(height:40)
@@ -230,7 +233,7 @@ import SwiftUI
         let apps = owner.applications.filter { selected.contains($0.id) }
         guard let data = owner.drag.data(apps.map(\.id)) else { return }
         let item = NSPasteboardItem(); item.setData(data,forType:.init(ShelfCategoryManagerDrag.type))
-        let image = ShelfManagerDragArtwork.image(title:apps.count == 1 ? apps[0].name : "\(apps.count) apps",
+        let image = ShelfManagerDragArtwork.image(title:apps.count == 1 ? apps[0].name : L10n.fmt("%lld apps", apps.count),
                                                   icons:apps.prefix(3).map { icons.image($0, shared: owner.iconForApp) },appearance:effectiveAppearance)
         let dragging = NSDraggingItem(pasteboardWriter:item), point = convert(event.locationInWindow,from:nil)
         dragging.setDraggingFrame(NSRect(x:point.x-18,y:point.y-23,width:image.size.width,height:image.size.height),contents:image)

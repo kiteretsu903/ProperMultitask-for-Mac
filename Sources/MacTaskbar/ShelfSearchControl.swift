@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor private final class ShelfSearchState: ObservableObject {
     @Published var text = ""
@@ -27,7 +28,7 @@ import SwiftUI
     var body: some View {
         HStack(spacing:10) {
             Image(systemName:"magnifyingglass").font(.system(size:14)).accessibilityHidden(true)
-            TextField("Search",text:Binding(get:{ state.text },set:{
+            TextField(L10n.tr("Search"),text:Binding(get:{ state.text },set:{
                 if state.text != $0 { state.revealCaret?() }
                 state.text = $0; state.changed?()
             }))
@@ -35,7 +36,7 @@ import SwiftUI
                 .autocorrectionDisabled(true).textContentType(nil)
                 .focused($focused).focusEffectDisabled()
                 .tint(state.revealsCaret ? Color.primary : .clear)
-                .accessibilityIdentifier("shelf-search").accessibilityLabel("Search apps")
+                .accessibilityIdentifier("shelf-search").accessibilityLabel(L10n.tr("Search apps"))
                 .accessibilityAddTraits(.isSearchField)
                 .onSubmit { state.submit?() }
                 .onKeyPress(.escape) {
@@ -73,7 +74,7 @@ import SwiftUI
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("shelf-search-clear")
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(L10n.tr("Clear search"))
             }
         }
         .padding(.leading,16).padding(.trailing,state.text.isEmpty ? 16 : 6).frame(maxWidth:.infinity,maxHeight:.infinity)

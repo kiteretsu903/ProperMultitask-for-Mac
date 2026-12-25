@@ -62,9 +62,9 @@ enum ShelfAIArtwork {
             return reason
         }
         if appCount > 0 {
-            return "Automatically sort your \(appCount) apps into clean, modern categories on your Mac."
+            return L10n.fmt("Automatically sort your %lld apps into clean, modern categories on your Mac.", appCount)
         }
-        return "Automatically sort your apps into clean, modern categories on your Mac."
+        return L10n.tr("Automatically sort your apps into clean, modern categories on your Mac.")
     }
 
     var body: some View {
@@ -85,7 +85,7 @@ enum ShelfAIArtwork {
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Organize Apps with Apple Intelligence")
+                    Text(L10n.tr("Organize Apps with Apple Intelligence"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(subtitleText)
@@ -97,7 +97,7 @@ enum ShelfAIArtwork {
 
                 Spacer(minLength: 4)
 
-                Button("Organize…", action: organize)
+                Button(L10n.tr("Organize…"), action: organize)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
                     .disabled(!ready || !availability.isAvailable)
@@ -129,8 +129,8 @@ enum ShelfAIArtwork {
             .focusEffectDisabled()
             .onHover { hoveringDismiss = $0 }
             .padding(6)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss Apple Intelligence banner")
+            .help(L10n.tr("Dismiss"))
+            .accessibilityLabel(L10n.tr("Dismiss Apple Intelligence banner"))
             .accessibilityIdentifier("category-ai-hero-dismiss")
         }
     }
@@ -240,18 +240,18 @@ enum ShelfAIArtwork {
         guard runTask == nil, !applying else { return }
         let availability = ShelfAIAvailability.current
         guard availability.isAvailable else {
-            errorMessage = availability.unavailableReason ?? "Apple Intelligence is unavailable on this Mac."
+            errorMessage = availability.unavailableReason ?? L10n.tr("Apple Intelligence is unavailable on this Mac.")
             return
         }
         guard model.categoryControlsReady else {
-            errorMessage = "Wait for the installed application scan to finish."
+            errorMessage = L10n.tr("Wait for the installed application scan to finish.")
             return
         }
 
         let effectiveMode: ShelfAIOrganizeMode
         if modeChoice == .existingCategories, canUseExistingMode {
             if existingScope == .onlyOther, otherCountInCurrentLayout == 0 {
-                errorMessage = "Other has no apps to sort. Switch to All apps instead."
+                errorMessage = L10n.tr("Other has no apps to sort. Switch to All apps instead.")
                 return
             }
             effectiveMode = .existingCategories(existingScope)
@@ -274,7 +274,7 @@ enum ShelfAIArtwork {
         renamingGroupID = nil
         renameText = ""
         query = ""
-        setPhase(.running(.init(completed: 0, total: max(1, apps.count), phase: "Preparing…")))
+        setPhase(.running(.init(completed: 0, total: max(1, apps.count), phase: L10n.tr("Preparing…"))))
 
         runTask = Task { [weak self] in
             guard let self else { return }
@@ -364,7 +364,7 @@ enum ShelfAIArtwork {
             if success {
                 completion()
             } else {
-                self.errorMessage = self.model.controller.shelf.categoryError ?? "Could not save categories."
+                self.errorMessage = self.model.controller.shelf.categoryError ?? L10n.tr("Could not save categories.")
             }
         }
     }
@@ -395,7 +395,7 @@ enum ShelfAIArtwork {
             defer: false
         )
         super.init()
-        window.title = "Apple Intelligence"
+        window.title = L10n.tr("Apple Intelligence")
         window.identifier = .init("category-ai-organizer")
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -475,9 +475,9 @@ enum ShelfAIArtwork {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(ShelfAIArtwork.gradient)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Organize with Apple Intelligence")
+                        Text(L10n.tr("Organize with Apple Intelligence"))
                             .font(.system(size: 15, weight: .semibold))
-                        Text("Runs privately on your Mac.")
+                        Text(L10n.tr("Runs privately on your Mac."))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     }
@@ -486,23 +486,23 @@ enum ShelfAIArtwork {
                 VStack(spacing: 8) {
                     setupChoiceRow(
                         choice: .freshModern,
-                        title: "New categories",
-                        subtitle: "Create a fresh set of categories for all \(controller.totalAppCount) apps."
+                        title: L10n.tr("New categories"),
+                        subtitle: L10n.fmt("Create a fresh set of categories for all %lld apps.", controller.totalAppCount)
                     )
 
                     if controller.canUseExistingMode {
                         setupChoiceRow(
                             choice: .existingCategories,
-                            title: "Keep my categories",
-                            subtitle: "Sort apps into your current custom groups."
+                            title: L10n.tr("Keep my categories"),
+                            subtitle: L10n.tr("Sort apps into your current custom groups.")
                         )
 
                         if controller.modeChoice == .existingCategories {
                             HStack(spacing: 10) {
-                                Picker("Scope", selection: $controller.existingScope) {
-                                    Text("Other only (\(controller.otherCountInCurrentLayout))")
+                                Picker(L10n.tr("Scope"), selection: $controller.existingScope) {
+                                    Text(L10n.fmt("Other only (%lld)", controller.otherCountInCurrentLayout))
                                         .tag(ShelfAIExistingScope.onlyOther)
-                                    Text("All apps (\(controller.totalAppCount))")
+                                    Text(L10n.fmt("All apps (%lld)", controller.totalAppCount))
                                         .tag(ShelfAIExistingScope.allApps)
                                 }
                                 .pickerStyle(.segmented)
@@ -531,9 +531,9 @@ enum ShelfAIArtwork {
 
             HStack {
                 Spacer()
-                Button("Cancel", action: close)
+                Button(L10n.tr("Cancel"), action: close)
                     .keyboardShortcut(.cancelAction)
-                Button("Organize") { controller.start() }
+                Button(L10n.tr("Organize")) { controller.start() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(controller.totalAppCount == 0 || !controller.model.categoryControlsReady)
@@ -586,12 +586,12 @@ enum ShelfAIArtwork {
                 Image(systemName: ShelfAIArtwork.symbolName)
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(ShelfAIArtwork.gradient)
-                Text("Organizing your apps…")
+                Text(L10n.tr("Organizing your apps…"))
                     .font(.system(size: 15, weight: .semibold))
                 ProgressView(value: progress.fraction)
                     .progressViewStyle(.linear)
                     .frame(width: 260)
-                Text(progress.completed > 0 ? "\(progress.completed) of \(progress.total) apps" : progress.phase)
+                Text(progress.completed > 0 ? L10n.fmt("%lld of %lld apps", progress.completed, progress.total) : progress.phase)
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -600,7 +600,7 @@ enum ShelfAIArtwork {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button(L10n.tr("Cancel")) {
                     controller.cancelRunAndReset(closeIfSingleMode: close)
                 }
                 .keyboardShortcut(.cancelAction)
@@ -637,21 +637,23 @@ enum ShelfAIArtwork {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if proposal.fallbackCount > 0 {
-                        Text("\(proposal.fallbackCount) \(proposal.fallbackCount == 1 ? "app" : "apps") kept a fallback category.")
+                        Text(proposal.fallbackCount == 1
+                             ? L10n.tr("1 app kept a fallback category.")
+                             : L10n.fmt("%lld apps kept a fallback category.", proposal.fallbackCount))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Text(proposal.mode.isFreshModern
-                         ? "Applies as Custom categories and sorts new apps with Apple Intelligence."
-                         : "Updates assignments in your existing custom categories.")
+                         ? L10n.tr("Applies as Custom categories and sorts new apps with Apple Intelligence.")
+                         : L10n.tr("Updates assignments in your existing custom categories."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel", action: close)
+                Button(L10n.tr("Cancel"), action: close)
                     .keyboardShortcut(.cancelAction)
                     .disabled(controller.applying)
-                Button(controller.applying ? "Applying…" : "Apply") {
+                Button(controller.applying ? L10n.tr("Applying…") : L10n.tr("Apply")) {
                     controller.apply(completion: close)
                 }
                 .keyboardShortcut(.defaultAction)
@@ -678,15 +680,15 @@ enum ShelfAIArtwork {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(ShelfAIArtwork.gradient)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("\(groups.count) Categories")
+                    Text(L10n.fmt("%lld Categories", groups.count))
                         .font(.system(size: 15, weight: .semibold))
-                    Text("\(totalApps) apps · Click any category to review or adjust")
+                    Text(L10n.fmt("%lld apps · Click any category to review or adjust", totalApps))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if controller.canUseExistingMode {
-                    Button("Options") {
+                    Button(L10n.tr("Options")) {
                         controller.closeCategory()
                         controller.phase = .setup
                         controller.onPhaseSizeChange?(controller.targetWindowSize(for: .setup))
@@ -739,7 +741,7 @@ enum ShelfAIArtwork {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("Categories")
+                        Text(L10n.tr("Categories"))
                             .font(.system(size: 13, weight: .medium))
                     }
                     .foregroundStyle(.secondary)
@@ -754,21 +756,21 @@ enum ShelfAIArtwork {
                 .focusEffectDisabled()
 
                 if controller.renamingGroupID == group.id {
-                    TextField("Category name", text: $controller.renameText)
+                    TextField(L10n.tr("Category name"), text: $controller.renameText)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 210)
                         .focused($renameFocused)
                         .onSubmit { controller.commitRename() }
-                    Button("Save") { controller.commitRename() }
+                    Button(L10n.tr("Save")) { controller.commitRename() }
                         .controlSize(.small)
                         .disabled(controller.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") {
+                    Button(L10n.tr("Cancel")) {
                         controller.renamingGroupID = nil
                         controller.errorMessage = nil
                     }
                     .controlSize(.small)
                 } else {
-                    Text(group.name)
+                    Text(group.displayName)
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                     if group.id != ShelfCategoryLayout.otherID {
@@ -784,14 +786,14 @@ enum ShelfAIArtwork {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
-                        .help("Rename category")
+                        .help(L10n.tr("Rename category"))
                         .disabled(controller.applying)
                     }
                 }
 
                 Spacer()
 
-                Text(apps.count == 1 ? "1 app" : "\(apps.count) apps")
+                Text(apps.count == 1 ? L10n.tr("1 app") : L10n.fmt("%lld apps", apps.count))
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -800,7 +802,7 @@ enum ShelfAIArtwork {
             .padding(.bottom, 12)
 
             if apps.count > 10 {
-                TextField("Filter apps", text: $controller.query)
+                TextField(L10n.tr("Filter apps"), text: $controller.query)
                     .textFieldStyle(.roundedBorder)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
@@ -825,7 +827,7 @@ enum ShelfAIArtwork {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if visibleApps.isEmpty {
-                    Text(trimmed.isEmpty ? "No apps in this category" : "No matching apps")
+                    Text(trimmed.isEmpty ? L10n.tr("No apps in this category") : L10n.tr("No matching apps"))
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -854,7 +856,7 @@ enum ShelfAIArtwork {
         let card = Button(action: open) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(group.name)
+                    Text(group.displayName)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -903,7 +905,7 @@ enum ShelfAIArtwork {
 
         if let rename {
             card.contextMenu {
-                Button("Rename…", action: rename)
+                Button(L10n.tr("Rename…"), action: rename)
             }
         } else {
             card
@@ -932,11 +934,11 @@ enum ShelfAIArtwork {
             Spacer(minLength: 8)
             Menu {
                 ForEach(targets) { target in
-                    Button(target.name) { moveTo(target.id) }
+                    Button(target.displayName) { moveTo(target.id) }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text("Move")
+                    Text(L10n.tr("Move"))
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                 }
@@ -955,7 +957,7 @@ enum ShelfAIArtwork {
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(!disabled)
             .disabled(disabled)
-            .accessibilityLabel("Move \(app.name) to another category")
+            .accessibilityLabel(L10n.fmt("Move %@ to another category", app.name))
         }
         .padding(.horizontal, 8)
         .frame(height: 38)

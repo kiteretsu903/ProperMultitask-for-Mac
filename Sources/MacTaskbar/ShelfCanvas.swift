@@ -515,7 +515,7 @@ final class ShelfTile: NSView {
         refreshAccessibility()
         removeButton.renderingMode = canvas?.rendersLiquidGlass == true ? .liquidGlass : .normal
         removeButton.calibratedGlass = canvas?.calibratedGlassControls == true
-        removeButton.toolTip = "Move to Trash"
+        removeButton.toolTip = L10n.tr("Move to Trash")
         let art = visibleArtworkFrame
         removeButton.frame = content?.presentation == .list ? NSRect(x:bounds.width-36,y:(bounds.height-24)/2,width:24,height:24) : NSRect(x: max(0,art.minX-9),y: max(0,art.minY-9),width: 24,height: 24)
         removeButton.presentation.update { $0.frame = removeButton.frame }
@@ -767,7 +767,7 @@ final class ShelfTile: NSView {
             item.cancelLongPress()
             item.updateRemovalControl()
         }
-        let label = editing ? "Done editing" : "Taskbar settings"
+        let label = editing ? L10n.tr("Done editing") : L10n.tr("Taskbar settings")
         settingsButton.configure(.symbol(editing ? "checkmark.circle.fill" : "gearshape"),label:label,help:label)
         updateRootHeaderVisibility()
         laidOutSize = .zero; needsLayout = true
@@ -788,8 +788,8 @@ final class ShelfTile: NSView {
         return true
     }
     let modePicker = ShelfModePicker(frame:.zero)
-    let densityPicker = ShelfHeaderAction(.symbol("square.grid.3x3"),identifier:"shelf-category-density",label:"Category layout",help:"Category layout")
-    let categoryManagerButton = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"shelf-category-manager",label:"Manage apps",help:"Manage apps")
+    let densityPicker = ShelfHeaderAction(.symbol("square.grid.3x3"),identifier:"shelf-category-density",label:L10n.tr("Category layout"),help:L10n.tr("Category layout"))
+    let categoryManagerButton = ShelfHeaderAction(.symbol("folder.badge.gearshape"),identifier:"shelf-category-manager",label:L10n.tr("Manage apps"),help:L10n.tr("Manage apps"))
     var manageCategories: (() -> Void)?
     func configureCategoryEditing(available: Bool) {
         categoryManagerButton.enabled = available
@@ -882,14 +882,14 @@ final class ShelfTile: NSView {
         densityMenu = (effective,available)
         let symbol = effective == .eighteen ? "rectangle.grid.3x2" : effective == .nine ? "square.grid.3x3" : "square.grid.2x2"
         var menu = AppMenu()
-        menu.command("Four-grid",symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
-        menu.command("Nine-grid",symbol:"square.grid.3x3",checked:effective == .nine) { [weak self] in self?.categorySizeChanged?(.nine) }
-        menu.command("Adaptive wide",symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
-        densityPicker.configure(.symbol(symbol),label:"Category layout",help:"Category layout",menu:menu)
+        menu.command(L10n.tr("Four-grid"),symbol:"square.grid.2x2",checked:effective == .four) { [weak self] in self?.categorySizeChanged?(.four) }
+        menu.command(L10n.tr("Nine-grid"),symbol:"square.grid.3x3",checked:effective == .nine) { [weak self] in self?.categorySizeChanged?(.nine) }
+        menu.command(L10n.tr("Adaptive wide"),symbol:"rectangle.grid.3x2",enabled:available,checked:effective == .eighteen) { [weak self] in self?.categorySizeChanged?(.eighteen) }
+        densityPicker.configure(.symbol(symbol),label:L10n.tr("Category layout"),help:L10n.tr("Category layout"),menu:menu)
     }
     private func manageCategoryGroups() { manageCategories?() }
-    let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:"Taskbar settings",help:"Taskbar settings")
-    let actionCenterButton = ShelfHeaderAction(.symbol("exclamationmark.circle"),identifier:"shelf-action-center",label:"Action Center",help:"Action Center")
+    let settingsButton = ShelfHeaderAction(.symbol("gearshape"),identifier:"shelf-settings",label:L10n.tr("Taskbar settings"),help:L10n.tr("Taskbar settings"))
+    let actionCenterButton = ShelfHeaderAction(.symbol("exclamationmark.circle"),identifier:"shelf-action-center",label:L10n.tr("Action Center"),help:L10n.tr("Action Center"))
     private(set) var alertCount = 0
     var onActionCenter: (() -> Void)?
     func setSetupAlertCount(_ count: Int) {
@@ -897,7 +897,7 @@ final class ShelfTile: NSView {
         let visibilityChanged = (alertCount == 0) != (clamped == 0)
         alertCount = clamped
         actionCenterButton.setBadgeCount(clamped)
-        let title = clamped > 0 ? "Action Center (\(clamped))" : "Action Center"
+        let title = clamped > 0 ? L10n.fmt("Action Center (%lld)", clamped) : L10n.tr("Action Center")
         actionCenterButton.configure(.symbol("exclamationmark.circle"),label:title,help:title)
         if visibilityChanged { laidOutSize = .zero; needsLayout = true }
         updateRootHeaderVisibility()
@@ -1823,7 +1823,7 @@ final class ShelfTile: NSView {
             content.refreshTileState()
             listSelection.update(animated:selectionChanged)
             empty.isHidden = !items.isEmpty
-            empty.text = "No applications in this view"
+            empty.text = L10n.tr("No applications in this view")
             letterIndex.configure(available:Self.sectionKeys(in:items))
             renderedCanvasSize = bounds.size
             laidOutSize = bounds.size; laidOutScope = nil; laidOutSearching = false; laidOutCount = items.count
@@ -1896,7 +1896,7 @@ final class ShelfTile: NSView {
             }
         }
         empty.isHidden = !items.isEmpty
-        empty.text = searching ? "No matching applications" : "No applications in this view"
+        empty.text = searching ? L10n.tr("No matching applications") : L10n.tr("No applications in this view")
         letterIndex.configure(available:Self.sectionKeys(in:items))
         // The flight needs final page geometry, not a synchronous SwiftUI layout
         // of the retained root, header and all their descendants.
@@ -2151,7 +2151,7 @@ final class ShelfTile: NSView {
         }
     }
     func updatePages() {
-        content.setAccessibilityValue("Page \(settledPage+1) of \(pages)")
+        content.setAccessibilityValue(L10n.fmt("Page %lld of %lld", settledPage+1, pages))
         layoutIndicators(); content.refreshTileState()
     }
     func indicatorLayout(for pageCount: Int, target: Int) -> NSRect {

@@ -1,12 +1,13 @@
 import AppKit
+import TaskbarCore
 
 enum ShelfGestureDisplay: String, CaseIterable {
     case pointer, main
 
     var title: String {
         switch self {
-        case .pointer: return "Pointer’s display"
-        case .main: return "Main display"
+        case .pointer: return L10n.tr("Pointer’s display")
+        case .main: return L10n.tr("Main display")
         }
     }
 

@@ -49,7 +49,7 @@ actor ApplicationIndex {
     func completeScan() throws -> [ShelfApplication] {
         let values = scan()
         guard lastScanComplete else {
-            throw ShelfDataError.invalid("The installed app scan did not finish. Try again when all app locations are available.")
+            throw ShelfDataError.invalid(L10n.tr("The installed app scan did not finish. Try again when all app locations are available."))
         }
         return values
     }

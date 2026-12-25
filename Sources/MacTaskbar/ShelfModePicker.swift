@@ -43,7 +43,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
                 }
                 .buttonStyle(ShelfModeButtonStyle { state.pressedChanged?(mode,$0) })
                 .accessibilityIdentifier("shelf-mode-"+mode.rawValue)
-                .accessibilityValue(value.mode == mode ? "Selected" : "")
+                .accessibilityValue(value.mode == mode ? L10n.tr("Selected") : "")
                 .accessibilityAddTraits(value.mode == mode ? .isSelected : [])
             }
         }
@@ -68,7 +68,7 @@ private struct ShelfModeButtonStyle: ButtonStyle {
             }
         }
         .accessibilityElement(children:.contain)
-        .accessibilityIdentifier("shelf-mode-tabs").accessibilityLabel("App Panel view")
+        .accessibilityIdentifier("shelf-mode-tabs").accessibilityLabel(L10n.tr("App Panel view"))
     }
 }
 

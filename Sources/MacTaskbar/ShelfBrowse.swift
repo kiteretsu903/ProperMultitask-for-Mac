@@ -33,13 +33,15 @@ enum ShelfTilePresentation { case grid, list, letterHeader }
 enum ShelfLibrary {
     static func categoryApplications(_ apps: [ShelfApplication]) -> [ShelfCategoryApplication] {
         sorted(apps).map { app in
-            let category = ShelfFolderNaming.name(categories:[app.category])
-            let name = category == "New Folder" ? "Other" : category
-            return .init(id:app.id,categoryID:"category:"+name,categoryName:name)
+            if let canonical = ShelfFolderNaming.canonicalCategory(categories:[app.category]) {
+                return .init(id:app.id,categoryID:"category:"+canonical,
+                             categoryName:ShelfFolderNaming.localizedName(forCanonicalCategory:canonical))
+            }
+            return .init(id:app.id,categoryID:ShelfCategoryLayout.otherID,categoryName:"Other")
         }
     }
     static let mostUsedSectionKey = "most-used"
-    static let mostUsedHeaderTitle = "Most used"
+    static var mostUsedHeaderTitle: String { L10n.tr("Most used") }
     static let mostUsedSectionID = "section:" + mostUsedSectionKey
     static let mostUsedRowPrefix = "frequent:"
     static let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init) + ["#"]
@@ -77,18 +79,19 @@ enum ShelfLibrary {
     }
     static func categories(_ apps: [ShelfApplication], size: ShelfFolderSize, order: [String] = []) -> ShelfArrangement {
         let groups = Dictionary(grouping:sorted(apps)) { app in
-            let name = ShelfFolderNaming.name(categories:[app.category])
-            return name == "New Folder" ? "Other" : name
+            ShelfFolderNaming.canonicalCategory(categories:[app.category]) ?? "Other"
         }
         let names = groups.keys.sorted { a,b in
             if a == "Other" { return false }; if b == "Other" { return true }
-            return a.localizedStandardCompare(b) == .orderedAscending
+            return ShelfFolderNaming.localizedName(forCanonicalCategory:a)
+                .localizedStandardCompare(ShelfFolderNaming.localizedName(forCanonicalCategory:b)) == .orderedAscending
         }
         var tree = ShelfArrangement()
         for name in names {
             let id = "category:" + name
             tree.root.append(id)
-            tree.folders[id] = ShelfFolder(name:name,apps:groups[name]!.map(\.id),size:size)
+            tree.folders[id] = ShelfFolder(name:ShelfFolderNaming.localizedName(forCanonicalCategory:name),
+                                           apps:groups[name]!.map(\.id),size:size)
         }
         var seen = Set<String>()
         tree.root = (order+tree.root).filter { tree.folders[$0] != nil && seen.insert($0).inserted }

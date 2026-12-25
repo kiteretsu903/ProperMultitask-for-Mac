@@ -974,7 +974,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 return true
             } catch {
                 if optimistic != nil { acceptCategorySnapshot(previous) }
-                let message = "Categories were not saved. Your previous categories were kept. \(error.localizedDescription)"
+                let message = L10n.fmt("Categories were not saved. Your previous categories were kept. %@", error.localizedDescription)
                 categoryError = message
                 if (intent.wantsVisible || occupied), (!isReconcile || message != lastPresentedReconcileError) {
                     pendingCategoryFailurePrompt = message
@@ -1785,21 +1785,21 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         guard panel == nil else { return }
         _ = TaskbarGlassAppearance.isShelfInstalled
         let p = ShelfPanel(contentRect: NSRect(x:0,y:0,width:configuration.width,height:configuration.height),styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        p.title = "App Panel"; p.identifier = .init("app-shelf")
+        p.title = L10n.tr("App Panel"); p.identifier = .init("app-shelf")
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false; p.isFloatingPanel = true; p.becomesKeyOnlyIfNeeded = false
         p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue+2); p.collectionBehavior = [.fullScreenAuxiliary,.ignoresCycle]
         p.animationBehavior = .none; p.isMovable = false
         p.acceptsMouseMovedEvents = true
         if let host = revealHost, canvas != nil {
-            p.contentView = genieSurface ?? host; p.setAccessibilityLabel("App Panel"); panel = p
+            p.contentView = genieSurface ?? host; p.setAccessibilityLabel(L10n.tr("App Panel")); panel = p
             return
         }
         let c = ShelfCanvas(frame: NSRect(origin: .zero,size: p.frame.size)); c.autoresizingMask = [.width,.height]
         c.configuration = configuration
         c.style(currentStyle,appearance:shelfAppearance,calibratedControls:usesGenieAnimation)
         let host = ShelfRevealHost(canvas: c,shadowInset:ShelfReveal.shadowInset); host.autoresizingMask = [.width,.height]
-        p.contentView = host; p.setAccessibilityLabel("App Panel"); panel = p; canvas = c; revealHost = host
+        p.contentView = host; p.setAccessibilityLabel(L10n.tr("App Panel")); panel = p; canvas = c; revealHost = host
         c.browseModeChanged = { [weak self] in self?.switchBrowseMode($0) }
         c.categorySizeChanged = { [weak self] in self?.setCategorySize($0) }
         c.categoryDensityMotionEnded = { [weak self] in self?.flushDeferredPresentation() }
@@ -3547,7 +3547,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 self.metrics.record("acceptedSaveToAcknowledgement",since: acceptedAt)
                 self.recordEvent("saveDurable",details: ["sequence":sequence])
             } catch {
-                self.saveError = "Arrangement not saved: \(error.localizedDescription)"
+                self.saveError = L10n.fmt("Arrangement not saved: %@", error.localizedDescription)
                 self.recordEvent("saveFailed",details: ["sequence":sequence])
                 if self.intent.wantsVisible {
                     self.pendingSaveFailurePrompt = true
@@ -3585,9 +3585,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func presentSaveFailure(_ message: String) {
         let dialog = AppDialog(
-            title:"Arrangement not saved",
+            title:L10n.tr("Arrangement not saved"),
             message:message,
-            actions:[.init(id:0,title:"Retry"),.init(id:1,title:"Cancel",cancel:true)]
+            actions:[.init(id:0,title:L10n.tr("Retry")),.init(id:1,title:L10n.tr("Cancel"),cancel:true)]
         )
         if presentDialog(dialog,completion:{ [weak self] response in
             if response == .action(0) { self?.retrySave() }
@@ -3597,9 +3597,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func presentLoadFailure(_ message: String) {
         let dialog = AppDialog(
-            title:"Could not load App Panel arrangement",
-            message:"\(message)\n\nEditing is disabled until the layout can be loaded.",
-            actions:[.init(id:0,title:"OK",cancel:true)]
+            title:L10n.tr("Could not load App Panel arrangement"),
+            message:L10n.fmt("%@\n\nEditing is disabled until the layout can be loaded.", message),
+            actions:[.init(id:0,title:L10n.tr("OK"),cancel:true)]
         )
         if presentDialog(dialog) {
             pendingLoadFailurePrompt = false
@@ -3607,9 +3607,9 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func presentCategoryFailure(_ message: String) {
         let dialog = AppDialog(
-            title:"Categories could not be updated",
+            title:L10n.tr("Categories could not be updated"),
             message:message,
-            actions:[.init(id:0,title:"OK",cancel:true)]
+            actions:[.init(id:0,title:L10n.tr("OK"),cancel:true)]
         )
         if presentDialog(dialog) {
             pendingCategoryFailurePrompt = nil
@@ -3621,11 +3621,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     }
     private func presentRemovalFailure(name: String, url: URL, error: Error) {
         let dialog = AppDialog(
-            title:"Could not remove “\(name)”",
+            title:L10n.fmt("Could not remove “%@”", name),
             message:error.localizedDescription,
             icon:NSWorkspace.shared.icon(forFile:url.path),
             details:url.path,
-            actions:[.init(id:0,title:"OK",cancel:true)]
+            actions:[.init(id:0,title:L10n.tr("OK"),cancel:true)]
         )
         presentDialog(dialog)
     }
@@ -3646,11 +3646,11 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
         }
-        let dialog = AppDialog(title:"Move “\(app.name)” to the Trash?",
-            message:running.isEmpty ? "This application will be moved to the Trash." : "The application will quit and be moved to the Trash.",
+        let dialog = AppDialog(title:L10n.fmt("Move “%@” to the Trash?", app.name),
+            message:running.isEmpty ? L10n.tr("This application will be moved to the Trash.") : L10n.tr("The application will quit and be moved to the Trash."),
             icon:NSWorkspace.shared.icon(forFile:target.url.path),
             details:target.url.path,
-            actions:[.init(id:0,title:"Move to Trash",destructive:true),.init(id:1,title:"Cancel",cancel:true)])
+            actions:[.init(id:0,title:L10n.tr("Move to Trash"),destructive:true),.init(id:1,title:L10n.tr("Cancel"),cancel:true)])
         presentDialog(dialog) { [weak self] response in
             guard let self, response == .action(0) else { return }
             self.removingApp = true
@@ -3660,7 +3660,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 do {
                     try target.validate()
                     for process in running where !process.isTerminated {
-                        guard process.terminate() else { throw ShelfRemovalError("Could not quit the application.") }
+                        guard process.terminate() else { throw ShelfRemovalError(L10n.tr("Could not quit the application.")) }
                     }
                     let deadline = ProcessInfo.processInfo.systemUptime + 15
                     while running.contains(where: { !$0.isTerminated }), ProcessInfo.processInfo.systemUptime < deadline {
@@ -3668,7 +3668,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                     }
                     guard !NSWorkspace.shared.runningApplications.contains(where: {
                         $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
-                    }) else { throw ShelfRemovalError("Quit the application and try again.") }
+                    }) else { throw ShelfRemovalError(L10n.tr("Quit the application and try again.")) }
                     try await target.recycle()
                     self.requestScan()
                 } catch {
@@ -3723,7 +3723,7 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 try target.validate()
                 guard !NSWorkspace.shared.runningApplications.contains(where: {
                     $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == target.url.path
-                }) else { throw ShelfRemovalError("Quit the application and try again.") }
+                }) else { throw ShelfRemovalError(L10n.tr("Quit the application and try again.")) }
                 try await ShelfAuthorizedTrash.recycle(target)
                 self.requestScan()
             } catch is CancellationError {
@@ -3749,18 +3749,18 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         let appID = ShelfLibrary.appID(forRowID: id)
         if !isMostUsedRow, let folder = tree.folders[appID] {
             if browsePreferences.mode == .categories {
-                menu.command("Open Category") { [weak self] in self?.activate(appID) }
+                menu.command(L10n.tr("Open Category")) { [weak self] in self?.activate(appID) }
                 guard loaded, loadError == nil, saveError == nil else { return menu }
-                menu.command("Arrange Categories…") { [weak self] in self?.canvas?.setEditingApps(true) }
+                menu.command(L10n.tr("Arrange Categories…")) { [weak self] in self?.canvas?.setEditingApps(true) }
                 menu.divider()
-                menu.command("Manage Apps & Categories…",symbol:"square.grid.2x2",enabled:categoryControlsReady) { [weak self] in
+                menu.command(L10n.tr("Manage Apps & Categories…"),symbol:"square.grid.2x2",enabled:categoryControlsReady) { [weak self] in
                     self?.onManageCategories?(appID)
                 }
                 return menu
             }
-            menu.command("Open Folder") { [weak self] in self?.activate(appID) }
+            menu.command(L10n.tr("Open Folder")) { [weak self] in self?.activate(appID) }
             guard loaded, loadError == nil, saveError == nil, browsePreferences.mode == .custom else { return menu }
-            menu.command("Rename Folder…") { [weak self] in
+            menu.command(L10n.tr("Rename Folder…")) { [weak self] in
                 guard let self else { return }
                 let epoch = self.intent.presentationEpoch
                 self.recordEvent("rename",details: ["phase":"requestedAfterMenu"])
@@ -3780,19 +3780,19 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
                 }
                 sizes.command(size.title,symbol:icon,checked:folder.size == size) { [weak self] in self?.change(.resize(appID,size)) }
             }
-            menu.submenu("Folder Size",symbol:"square.grid.2x2",sizes)
+            menu.submenu(L10n.tr("Folder Size"),symbol:"square.grid.2x2",sizes)
             menu.divider()
-            menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
-            menu.command("Ungroup Folder") { [weak self] in self?.change(.dissolve(appID)) }
+            menu.command(L10n.tr("Edit Apps…"),symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
+            menu.command(L10n.tr("Ungroup Folder")) { [weak self] in self?.change(.dissolve(appID)) }
             return menu
         }
-        menu.command("Open") { [weak self] in self?.activate(id) }
+        menu.command(L10n.tr("Open")) { [weak self] in self?.activate(id) }
         if let app = apps[appID] {
-            menu.command("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
+            menu.command(L10n.tr("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }
         }
         if isMostUsedRow, apps[appID] != nil {
             menu.divider()
-            menu.command("Remove from Most used",symbol:"star.slash") { [weak self] in
+            menu.command(L10n.tr("Remove from Most used"),symbol:"star.slash") { [weak self] in
                 self?.removeFromMostUsed(appID)
             }
         }
@@ -3800,30 +3800,30 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
         if allowTaskbarPinning && apps[appID] != nil && !appID.hasPrefix("path:") {
             menu.divider()
             let pinned = isPinnedToTaskbar?(appID) ?? false
-            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol:pinned ? "pin.slash" : "pin") { [weak self] in
+            menu.command(pinned ? L10n.tr("Unpin from Taskbar") : L10n.tr("Pin to Taskbar"),symbol:pinned ? "pin.slash" : "pin") { [weak self] in
                 self?.onTogglePinToTaskbar?(appID)
             }
         }
         if !isMostUsedRow, browsePreferences.mode == .custom, browsingSnapshot?.index.parents[appID] != nil {
-            menu.command("Move Out of Folder") { [weak self] in self?.change(.move(appID,folder: nil,index: tree.root.count)) }
+            menu.command(L10n.tr("Move Out of Folder")) { [weak self] in self?.change(.move(appID,folder: nil,index: tree.root.count)) }
         }
         if !isMostUsedRow, browsePreferences.mode == .categories, customCategories, apps[appID] != nil, let custom = categorySnapshot.state.custom {
             var destinations = AppMenu()
             for group in custom.groups {
-                destinations.command(group.name,enabled:categoryControlsReady && custom.assignments[appID] != group.id,checked:custom.assignments[appID] == group.id) { [weak self] in
+                destinations.command(group.displayName,enabled:categoryControlsReady && custom.assignments[appID] != group.id,checked:custom.assignments[appID] == group.id) { [weak self] in
                     Task { await self?.changeCategories(.edit(.moveApps([appID],to:group.id))) }
                 }
             }
-            menu.submenu("Move to Category",enabled:categoryControlsReady,destinations)
+            menu.submenu(L10n.tr("Move to Category"),enabled:categoryControlsReady,destinations)
         }
-        menu.command("Edit Apps…",symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
+        menu.command(L10n.tr("Edit Apps…"),symbol:"square.and.pencil") { [weak self] in self?.canvas?.setEditingApps(true) }
         if let app = apps[appID] {
             menu.divider()
-            menu.command("Hide from App Panel",symbol:"eye.slash",enabled:categoryControlsReady) { [weak self] in
+            menu.command(L10n.tr("Hide from App Panel"),symbol:"eye.slash",enabled:categoryControlsReady) { [weak self] in
                 Task { await self?.changeCategories(.visibility([appID],hidden:true)) }
             }
             if !ShelfRemovalKind.protectedPath(app.url), app.removalKind != .protected {
-                menu.command("Move to Trash…",symbol:"trash") { [weak self] in self?.confirmRemoval(appID) }
+                menu.command(L10n.tr("Move to Trash…"),symbol:"trash") { [weak self] in self?.confirmRemoval(appID) }
             }
         }
         return menu

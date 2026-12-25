@@ -85,14 +85,14 @@ final class ShelfSystemHotKeyLease {
     }
     func acquire(_ shortcut: KeyCombo, allowed: Bool) throws {
         guard let current = control.read(), current.enabled, current.matches(shortcut) else { return }
-        guard allowed else { throw Failure("Cannot override the system shortcut.") }
-        guard release() else { throw Failure("The original Launchpad shortcut could not be restored.") }
+        guard allowed else { throw Failure(L10n.tr("Cannot override the system shortcut.")) }
+        guard release() else { throw Failure(L10n.tr("The original Launchpad shortcut could not be restored.")) }
         let journal = Journal(ownerPID:getpid(),original:current)
         try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
         try JSONEncoder().encode(journal).write(to:url,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
         guard control.setEnabled(false), control.read()?.enabled == false else {
-            _ = release(); throw Failure("The system Launchpad shortcut could not be taken over.")
+            _ = release(); throw Failure(L10n.tr("The system Launchpad shortcut could not be taken over."))
         }
     }
     @discardableResult func release(expectedOwner: Int32? = nil) -> Bool {

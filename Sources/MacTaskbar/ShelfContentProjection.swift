@@ -119,7 +119,7 @@ struct ShelfContentProjection {
             } else if let folder = tree.folders[id] {
                 let members = tree.visibleItems(in:id,hiding:hidden)
                 let badge = AppBadgeAggregation.aggregate(members.compactMap { badges[$0] })
-                var tile = ShelfTileContent(id:id,name:folder.name,detail:"Folder, \(members.count) applications",folder:true,available:true,
+                var tile = ShelfTileContent(id:id,name:folder.name,detail:L10n.fmt("Folder, %lld applications", members.count),folder:true,available:true,
                                             size:folder.size,category:mode == .categories,notificationBadge:badge)
                 tile.projectPreview(members:members,limits:folderLimits)
                 items.append(tile)
@@ -127,7 +127,7 @@ struct ShelfContentProjection {
             } else {
                 let appID = list ? ShelfLibrary.appID(forRowID: id) : id
                 let app = applications[appID], parent = parents[appID].flatMap { tree.folders[$0]?.name }
-                items.append(ShelfTileContent(id:id,name:app?.name ?? appID,detail:app == nil ? "Application unavailable" : parent.map { "In folder \($0)" } ?? "Application",
+                items.append(ShelfTileContent(id:id,name:app?.name ?? appID,detail:app == nil ? L10n.tr("Application unavailable") : parent.map { L10n.fmt("In folder %@", $0) } ?? L10n.tr("Application"),
                                               folder:false,available:app != nil,presentation:list ? .list : .grid,notificationBadge:badges[appID]))
                 artworkIDs.append([appID])
             }

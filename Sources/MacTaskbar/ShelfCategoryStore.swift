@@ -50,7 +50,7 @@ actor ShelfCategoryStore {
                 let next = try readFile().map { try JSONDecoder().decode(ShelfCategoryState.self,from:$0) } ?? .init()
                 try next.validate(); state = next; loadError = nil
             } catch {
-                loadError = "Could not read category groups. The original file was kept. \(error.localizedDescription)"
+                loadError = L10n.fmt("Could not read category groups. The original file was kept. %@", error.localizedDescription)
             }
             loaded = true
         }
@@ -85,16 +85,16 @@ actor ShelfCategoryStore {
         case let .newApplications(value):
             // Reconcile already-known apps under the previous policy before
             // changing it. The new choice only affects future installations.
-            guard next.grouping == .custom else { throw ShelfDataError.invalid("Enable Custom grouping first.") }
+            guard next.grouping == .custom else { throw ShelfDataError.invalid(L10n.tr("Enable Custom grouping first.")) }
             next.newApplications = value
         case let .edit(change):
             guard next.grouping == .custom, next.custom != nil else {
-                throw ShelfDataError.invalid("Automatic grouping cannot be edited.")
+                throw ShelfDataError.invalid(L10n.tr("Automatic grouping cannot be edited."))
             }
             _ = try next.custom?.apply(change,installed:apps)
         case let .applyLayout(layout, expectedRevision, newApplications):
             guard revision == expectedRevision else {
-                throw ShelfDataError.invalid("Categories changed while organizing. Re-run organization to avoid overwriting newer changes.")
+                throw ShelfDataError.invalid(L10n.tr("Categories changed while organizing. Re-run organization to avoid overwriting newer changes."))
             }
             var adopted = layout
             try adopted.validate()
@@ -111,12 +111,12 @@ actor ShelfCategoryStore {
         case let .visibility(ids, hidden):
             let available = Set(apps.map(\.id))
             guard !ids.isEmpty, ids.allSatisfy({ hidden ? available.contains($0) : (available.contains($0) || next.hiddenApplications.contains($0)) }) else {
-                throw ShelfDataError.invalid("The selected apps changed. Refresh the application list and try again.")
+                throw ShelfDataError.invalid(L10n.tr("The selected apps changed. Refresh the application list and try again."))
             }
             if hidden { next.hiddenApplications.formUnion(ids) }
             else { next.hiddenApplications.subtract(ids) }
         case .reset:
-            guard next.grouping == .custom else { throw ShelfDataError.invalid("Enable Custom grouping first.") }
+            guard next.grouping == .custom else { throw ShelfDataError.invalid(L10n.tr("Enable Custom grouping first.")) }
             next.custom = .baseline(apps)
         case .reconcile: break
         }

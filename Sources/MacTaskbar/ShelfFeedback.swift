@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor private final class ShelfEmptyState: ObservableObject {
-    @Published var text = "Loading applications…"
+    @Published var text = L10n.tr("Loading applications…")
 }
 @MainActor private struct ShelfEmptyContent: View {
     @ObservedObject var state: ShelfEmptyState

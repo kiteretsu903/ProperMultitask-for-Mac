@@ -34,66 +34,66 @@ struct SetupAlertItem: Identifiable, Equatable {
                     title: accessibilityName,
                     severity: .required,
                     summary: appPanelOnly
-                        ? "Required for shortcuts, gestures, and badges."
-                        : "Required for windows, shortcuts, and gestures.",
-                    actionTitle: "Open Settings"
+                        ? L10n.tr("Required for shortcuts, gestures, and badges.")
+                        : L10n.tr("Required for windows, shortcuts, and gestures."),
+                    actionTitle: L10n.tr("Open Settings")
                 )
             case .screenRecording:
                 return SetupAlertItem(
                     id: id,
                     symbol: "rectangle.on.rectangle",
-                    title: "Screen Recording",
+                    title: L10n.tr("Screen Recording"),
                     severity: .optional,
-                    summary: "Needed for taskbar hover window previews.",
-                    actionTitle: "Open Settings"
+                    summary: L10n.tr("Needed for taskbar hover window previews."),
+                    actionTitle: L10n.tr("Open Settings")
                 )
             case .trackpadGestureConflict:
                 return SetupAlertItem(
                     id: id,
                     symbol: "hand.draw",
-                    title: "Trackpad Gesture",
+                    title: L10n.tr("Trackpad Gesture"),
                     severity: .optional,
-                    summary: "macOS uses \(windowGestureFingers)-finger gestures for system actions.",
-                    actionTitle: "Trackpad Settings"
+                    summary: L10n.fmt("macOS uses %lld-finger gestures for system actions.", windowGestureFingers),
+                    actionTitle: L10n.tr("Trackpad Settings")
                 )
             case .windowGestureEngine:
                 let summary: String
                 if canLaunchRectangle {
-                    summary = "Launch Rectangle to enable configured swipe actions."
+                    summary = L10n.tr("Launch Rectangle to enable configured swipe actions.")
                 } else if rectangleOnlyInMacOSMode {
-                    summary = "Switch Snap with to Rectangle or change actions."
+                    summary = L10n.tr("Switch Snap with to Rectangle or change actions.")
                 } else {
-                    summary = "Install Rectangle or select macOS Window Tiling actions."
+                    summary = L10n.tr("Install Rectangle or select macOS Window Tiling actions.")
                 }
                 return SetupAlertItem(
                     id: id,
                     symbol: "rectangle.split.2x2",
-                    title: "Window Gestures",
+                    title: L10n.tr("Window Gestures"),
                     severity: .optional,
                     summary: summary,
-                    actionTitle: canLaunchRectangle ? "Open Rectangle" : "Gesture Settings"
+                    actionTitle: canLaunchRectangle ? L10n.tr("Open Rectangle") : L10n.tr("Gesture Settings")
                 )
             case .loginItemsApproval:
                 return SetupAlertItem(
                     id: id,
                     symbol: "person.crop.circle.badge.exclamationmark",
-                    title: "Login Items",
+                    title: L10n.tr("Login Items"),
                     severity: .optional,
-                    summary: "Approve ProperTaskbar in Login Items to start at login.",
-                    actionTitle: "Login Items"
+                    summary: L10n.tr("Approve ProperTaskbar in Login Items to start at login."),
+                    actionTitle: L10n.tr("Login Items")
                 )
             case .inputRecovery:
                 let title: String
                 let summary: String
                 if windowGestureNeedsRecovery && !appPanelNeedsRecovery {
-                    title = "Window Gestures"
-                    summary = "Window swipe gesture capture needs reconnection."
+                    title = L10n.tr("Window Gestures")
+                    summary = L10n.tr("Window swipe gesture capture needs reconnection.")
                 } else if windowGestureNeedsRecovery && appPanelNeedsRecovery {
-                    title = "Shortcuts & Gestures"
-                    summary = "Keyboard shortcuts and trackpad gestures need reconnection."
+                    title = L10n.tr("Shortcuts & Gestures")
+                    summary = L10n.tr("Keyboard shortcuts and trackpad gestures need reconnection.")
                 } else {
-                    title = "Shortcuts & Gestures"
-                    summary = "Global keyboard shortcuts or pinch gesture need reconnection."
+                    title = L10n.tr("Shortcuts & Gestures")
+                    summary = L10n.tr("Global keyboard shortcuts or pinch gesture need reconnection.")
                 }
                 return SetupAlertItem(
                     id: id,
@@ -101,7 +101,7 @@ struct SetupAlertItem: Identifiable, Equatable {
                     title: title,
                     severity: .optional,
                     summary: summary,
-                    actionTitle: "Reconnect"
+                    actionTitle: L10n.tr("Reconnect")
                 )
             }
         }
@@ -166,8 +166,8 @@ struct SetupAlertItem: Identifiable, Equatable {
                 .onHover { inside in
                     closeHovered = inside
                 }
-                .help("Ignore")
-                .accessibilityLabel("Ignore \(alert.title)")
+                .help(L10n.tr("Ignore"))
+                .accessibilityLabel(L10n.fmt("Ignore %@", alert.title))
                 .accessibilityIdentifier("shelf-alert-ignore-\(alert.id.rawValue)")
             }
 
@@ -190,7 +190,7 @@ struct SetupAlertItem: Identifiable, Equatable {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        .accessibilityAction(named: "Ignore") {
+        .accessibilityAction(named: L10n.tr("Ignore")) {
             onIgnore(alert.id)
         }
         .onHover { inside in
@@ -218,11 +218,11 @@ struct SetupAlertItem: Identifiable, Equatable {
         let dark = colorScheme == .dark
         let content = VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Action Center")
+                Text(L10n.tr("Action Center"))
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if state.alerts.count >= 2 {
-                    Button("Ignore All", action: onIgnoreAll)
+                    Button(L10n.tr("Ignore All"), action: onIgnoreAll)
                         .buttonStyle(.borderless)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)

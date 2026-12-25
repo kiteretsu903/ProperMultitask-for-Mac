@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 /// One stable SwiftUI footer. Geometry and CA placement belong to the canvas;
 /// the presentation is the sole source of visible page IDs and button semantics.
@@ -61,8 +62,8 @@ private struct ShelfPageIndicatorStyle: ButtonStyle {
                     }
                 }
                 .accessibilityIdentifier("shelf-page-\(page)")
-                .accessibilityLabel("Page \(page+1) of \(value.pages)")
-                .accessibilityValue(page == value.settled ? "Current page" : "")
+                .accessibilityLabel(L10n.fmt("Page %lld of %lld", page+1, value.pages))
+                .accessibilityValue(page == value.settled ? L10n.tr("Current page") : "")
                 .accessibilityAddTraits(page == value.settled ? .isSelected : [])
             }
         }

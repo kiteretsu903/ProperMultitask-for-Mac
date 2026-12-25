@@ -15,7 +15,7 @@ enum ShelfAuthorizedTrash {
     static func script(helper: URL, request: AuthorizedTrashRequest) throws -> String {
         let encoded = try JSONEncoder().encode(request).base64EncodedString()
         let command = shellQuote(helper.path)+" "+shellQuote(encoded)
-        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral("ProperTaskbar needs permission to move this application to the Trash.")
+        return "do shell script "+appleScriptLiteral(command)+" with administrator privileges with prompt "+appleScriptLiteral(L10n.tr("ProperTaskbar needs permission to move this application to the Trash."))
     }
     static func execute(_ source: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
@@ -24,7 +24,7 @@ enum ShelfAuthorizedTrash {
             DispatchQueue.global(qos:.userInitiated).async {
                 var details: NSDictionary?
                 guard let script = NSAppleScript(source:source) else {
-                    continuation.resume(throwing:ShelfRemovalError("Could not prepare administrator validation.")); return
+                    continuation.resume(throwing:ShelfRemovalError(L10n.tr("Could not prepare administrator validation."))); return
                 }
                 let result = script.executeAndReturnError(&details)
                 if let details {
@@ -32,7 +32,7 @@ enum ShelfAuthorizedTrash {
                     if code == -128 {
                         continuation.resume(throwing:CancellationError())
                     } else {
-                        continuation.resume(throwing:ShelfRemovalError(details[NSAppleScript.errorMessage] as? String ?? "Administrator validation failed."))
+                        continuation.resume(throwing:ShelfRemovalError(details[NSAppleScript.errorMessage] as? String ?? L10n.tr("Administrator validation failed.")))
                     }
                 } else { continuation.resume(returning:result.stringValue ?? "") }
             }
@@ -40,14 +40,14 @@ enum ShelfAuthorizedTrash {
     }
     static func recycle(_ target: ShelfRemovalTarget) async throws {
         try target.validate()
-        guard supports(target.url) else { throw ShelfRemovalError("Please continue removing this application in Finder.") }
+        guard supports(target.url) else { throw ShelfRemovalError(L10n.tr("Please continue removing this application in Finder.")) }
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TaskbarTrash")
-        guard FileManager.default.isExecutableFile(atPath:helper.path) else { throw ShelfRemovalError("The administrator removal tool is missing. Please reinstall ProperTaskbar.") }
+        guard FileManager.default.isExecutableFile(atPath:helper.path) else { throw ShelfRemovalError(L10n.tr("The administrator removal tool is missing. Please reinstall ProperTaskbar.")) }
         let request = AuthorizedTrashRequest(source:target.url,identity:target.identity,userID:getuid())
         let output = try await execute(script(helper:helper,request:request))
         guard let data = output.data(using:.utf8),
               (try? JSONDecoder().decode(AuthorizedTrashResult.self,from:data))?.source == target.url.path else {
-            throw ShelfRemovalError("Could not verify the application was moved to your Trash.")
+            throw ShelfRemovalError(L10n.tr("Could not verify the application was moved to your Trash."))
         }
     }
 }

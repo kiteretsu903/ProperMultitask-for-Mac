@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor private final class ShelfIndexState: ObservableObject {
     struct Presentation: Equatable {
@@ -31,7 +32,7 @@ import SwiftUI
                 }
                 .buttonStyle(.plain).disabled(!value.available.contains(key))
                 .accessibilityIdentifier("shelf-index-"+key)
-                .accessibilityLabel("Jump to "+(isMostUsed ? ShelfLibrary.mostUsedHeaderTitle : key))
+                .accessibilityLabel(L10n.fmt("Jump to %@", isMostUsed ? ShelfLibrary.mostUsedHeaderTitle : key))
                 .accessibilityAddTraits(key == value.current ? .isSelected : [])
             }
         }.frame(width:value.size.width,height:value.size.height)
@@ -84,7 +85,7 @@ import SwiftUI
         bubbleHost = NSHostingView(rootView:ShelfIndexBubbleContent(state:state))
         super.init(frame:frame); wantsLayer = true
         setAccessibilityElement(false)
-        setAccessibilityLabel("Alphabet index")
+        setAccessibilityLabel(L10n.tr("Alphabet index"))
         clipsToBounds = false
         for surface in [markerSurface,bubbleSurface] {
             surface.wantsLayer = true

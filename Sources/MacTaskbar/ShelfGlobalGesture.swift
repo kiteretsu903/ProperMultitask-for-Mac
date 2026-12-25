@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import TaskbarCore
 
 @MainActor final class ShelfGlobalGesture {
     let source: any ShelfTrackpadInputProviding
@@ -17,7 +18,7 @@ import ApplicationServices
     private let targetDisplayLock = NSLock()
     private nonisolated(unsafe) var targetDisplayMode: ShelfGestureDisplay = .pointer
     private nonisolated(unsafe) var targetVisibleDisplayID: CGDirectDisplayID?
-    private(set) var status = "Off"
+    private(set) var status = L10n.tr("Off")
     private(set) var registered = false
     private(set) var captureFailed = false
     private(set) var awaitingPermission = false
@@ -204,25 +205,25 @@ import ApplicationServices
         if requested == enabled, self.paused == paused, (!enabled || paused || registered) { return }
         stop(); requested = enabled; self.paused = paused
         guard enabled else { changed?(); return }
-        guard !paused else { status = "Paused"; changed?(); return }
-        guard permission() else { awaitingPermission = true; status = "\(WindowControlPermission.name) permission required."; changed?(); return }
+        guard !paused else { status = L10n.tr("Paused"); changed?(); return }
+        guard permission() else { awaitingPermission = true; status = L10n.fmt("%@ permission required.", WindowControlPermission.name); changed?(); return }
         _ = desktop.start(); refreshEligibility()
-        guard eventTap.start() else { desktop.stop(); captureFailed = true; status = "Gesture capture unavailable."; changed?(); return }
+        guard eventTap.start() else { desktop.stop(); captureFailed = true; status = L10n.tr("Gesture capture unavailable."); changed?(); return }
         eventTap.failed = { [weak self] in
             guard let self else { return }
             self.teardownRuntime()
             if !self.permission() {
                 self.awaitingPermission = true
-                self.status = "\(WindowControlPermission.name) permission required."
+                self.status = L10n.fmt("%@ permission required.", WindowControlPermission.name)
             } else {
                 self.captureFailed = true
-                self.status = "Gesture capture stopped."
+                self.status = L10n.tr("Gesture capture stopped.")
             }
             self.changed?()
         }
-        guard source.start() else { eventTap.stop(); desktop.stop(); status = "No trackpad found."; changed?(); return }
+        guard source.start() else { eventTap.stop(); desktop.stop(); status = L10n.tr("No trackpad found."); changed?(); return }
         let monitor = makeMonitor { [weak self] in self?.restartDevices() }
-        guard monitor.start() else { source.stop(); eventTap.stop(); desktop.stop(); captureFailed = true; status = "Trackpad monitoring unavailable."; changed?(); return }
+        guard monitor.start() else { source.stop(); eventTap.stop(); desktop.stop(); captureFailed = true; status = L10n.tr("Trackpad monitoring unavailable."); changed?(); return }
         self.monitor = monitor; registered = true; syncPanelActive(); refreshEligibility()
     }
 
@@ -236,13 +237,13 @@ import ApplicationServices
         abortProgress(); source.stop()
         guard permission() else {
             teardownRuntime(); awaitingPermission = true
-            status = "\(WindowControlPermission.name) permission required."; changed?(); return
+            status = L10n.fmt("%@ permission required.", WindowControlPermission.name); changed?(); return
         }
         // Keep the active tap across device enumeration so the tail of an
         // already-owned native pinch cannot leak to Dock during hotplug.
         guard eventTap.recover(), source.start() else {
             teardownRuntime(); captureFailed = true
-            status = "Trackpad disconnected."; changed?(); return
+            status = L10n.tr("Trackpad disconnected."); changed?(); return
         }
         syncPanelActive()
         refreshEligibility()
@@ -253,11 +254,11 @@ import ApplicationServices
         desktop.check()
         guard permission() else {
             teardownRuntime(); awaitingPermission = true
-            status = "\(WindowControlPermission.name) permission required."; changed?(); return
+            status = L10n.fmt("%@ permission required.", WindowControlPermission.name); changed?(); return
         }
         if !eventTap.recover() {
             teardownRuntime(); captureFailed = true
-            status = "Gesture capture stopped."; changed?()
+            status = L10n.tr("Gesture capture stopped."); changed?()
         }
     }
 
@@ -307,7 +308,7 @@ import ApplicationServices
 
     func stop() {
         latestCaptureDecision = nil; captureFailed = false; awaitingPermission = false; requested = false; paused = false
-        teardownRuntime(); status = "Off"
+        teardownRuntime(); status = L10n.tr("Off")
     }
 
     private func directionAllowed() -> Bool {
@@ -323,11 +324,11 @@ import ApplicationServices
     }
 
     private func updateStatus() {
-        if source.deviceCount == 0 { status = "No trackpad connected" }
-        else if desktop.mode == .showDesktop { status = "Paused during Show Desktop" }
-        else if desktop.mode == .missionControl { status = "Paused during Mission Control" }
-        else if desktop.mode == .unknown { status = "Waiting for desktop state" }
-        else { status = "Ready" }
+        if source.deviceCount == 0 { status = L10n.tr("No trackpad connected") }
+        else if desktop.mode == .showDesktop { status = L10n.tr("Paused during Show Desktop") }
+        else if desktop.mode == .missionControl { status = L10n.tr("Paused during Mission Control") }
+        else if desktop.mode == .unknown { status = L10n.tr("Waiting for desktop state") }
+        else { status = L10n.tr("Ready") }
     }
 }
 

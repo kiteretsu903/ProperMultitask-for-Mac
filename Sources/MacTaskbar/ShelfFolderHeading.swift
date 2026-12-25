@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor private final class ShelfFolderHeadingState: ObservableObject {
     @Published var title = ""
@@ -20,13 +21,13 @@ import SwiftUI
     let session: Int
     @FocusState private var focused: Bool
     var body: some View {
-        TextField("Folder name",text:Binding(get:{ state.draft },set:{
+        TextField(L10n.tr("Folder name"),text:Binding(get:{ state.draft },set:{
             guard state.editing, state.session == session else { return }
             state.draft = $0; state.changed?()
         }))
             .textFieldStyle(.plain).multilineTextAlignment(.leading)
             .focused($focused).focusEffectDisabled()
-            .accessibilityLabel("Folder name").accessibilityIdentifier("shelf-folder-name")
+            .accessibilityLabel(L10n.tr("Folder name")).accessibilityIdentifier("shelf-folder-name")
             .onAppear { if state.editing, state.session == session { focused = true } }
             .onChange(of:focused) { _, value in state.focus?(value,session) }
             .onSubmit {
@@ -47,7 +48,7 @@ import SwiftUI
                 ShelfFolderNameInput(state:state,session:state.session).id(state.session)
             } else if state.editable {
                 Button(state.title) { state.rename?() }.buttonStyle(.plain)
-                    .help("Rename folder").accessibilityIdentifier("shelf-folder-title")
+                    .help(L10n.tr("Rename folder")).accessibilityIdentifier("shelf-folder-title")
             } else {
                 Text(state.title).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("shelf-folder-title")

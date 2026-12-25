@@ -513,7 +513,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
                 Button { tile.removeApplication() } label: { Color.clear.contentShape(Circle()) }
                     .buttonStyle(.plain).frame(width:removal.value.frame.width,height:removal.value.frame.height)
                     .position(x:removal.value.frame.midX,y:removal.value.frame.midY)
-                    .accessibilityLabel("Move to Trash").help(semantics.value.name)
+                    .accessibilityLabel(L10n.tr("Move to Trash")).help(semantics.value.name)
                     .accessibilityIdentifier("shelf-remove-"+(tile.content?.id ?? ""))
             }
         }.accessibilityElement(children:.contain).accessibilityHidden(!semantics.value.visible)
@@ -695,7 +695,7 @@ private struct ShelfFolderPlateSlot: NSViewRepresentable {
         foregroundPlane.wantsLayer = true; foregroundPlane.clipsToBounds = false
         foregroundPlane.setAccessibilityElement(false)
         addSubview(foregroundPlane)
-        setAccessibilityElement(false); setAccessibilityLabel("Applications")
+        setAccessibilityElement(false); setAccessibilityLabel(L10n.tr("Applications"))
         registerForDraggedTypes([ShelfCanvas.dragType])
         layout.changed = { [weak self] in self?.needsLayout = true }
     }

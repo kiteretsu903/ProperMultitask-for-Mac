@@ -25,9 +25,9 @@ enum ShelfAIAvailability: Equatable, Sendable {
         case .available, .unsupportedOS, .deviceNotEligible:
             return nil
         case .notEnabled:
-            return "Turn on Apple Intelligence in System Settings to use automatic categorization."
+            return L10n.tr("Turn on Apple Intelligence in System Settings to use automatic categorization.")
         case .modelNotReady:
-            return "Apple Intelligence is still preparing its on-device model. Try again shortly."
+            return L10n.tr("Apple Intelligence is still preparing its on-device model. Try again shortly.")
         }
     }
 
@@ -74,19 +74,19 @@ enum ShelfModernCategory: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .browsers: return "Browsers"
-        case .ai: return "AI"
-        case .developer: return "Developer"
-        case .communication: return "Communication"
-        case .productivity: return "Productivity"
-        case .design: return "Design & Creativity"
-        case .media: return "Media"
-        case .reading: return "Reading & Learning"
-        case .games: return "Games"
-        case .finance: return "Finance"
-        case .securityNetwork: return "Security & Network"
-        case .utilities: return "Utilities"
-        case .system: return "System"
+        case .browsers: return L10n.tr("Browsers")
+        case .ai: return L10n.tr("AI")
+        case .developer: return L10n.tr("Developer")
+        case .communication: return L10n.tr("Communication")
+        case .productivity: return L10n.tr("Productivity")
+        case .design: return L10n.tr("Design & Creativity")
+        case .media: return L10n.tr("Media")
+        case .reading: return L10n.tr("Reading & Learning")
+        case .games: return L10n.tr("Games")
+        case .finance: return L10n.tr("Finance")
+        case .securityNetwork: return L10n.tr("Security & Network")
+        case .utilities: return L10n.tr("Utilities")
+        case .system: return L10n.tr("System")
         }
     }
 
@@ -128,8 +128,8 @@ enum ShelfAIExistingScope: String, CaseIterable, Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .onlyOther: return "Only apps in Other"
-        case .allApps: return "All apps"
+        case .onlyOther: return L10n.tr("Only apps in Other")
+        case .allApps: return L10n.tr("All apps")
         }
     }
 }
@@ -163,7 +163,7 @@ struct ShelfAIOrganizeProposal: Equatable, Sendable {
     let fallbackCount: Int
 
     func groupName(for groupID: String) -> String {
-        layout.groups.first(where: { $0.id == groupID })?.name ?? "Other"
+        layout.groups.first(where: { $0.id == groupID })?.displayName ?? L10n.tr("Other")
     }
 
     func didChange(_ appID: String) -> Bool {
@@ -173,7 +173,7 @@ struct ShelfAIOrganizeProposal: Equatable, Sendable {
             return nextID != previousAssignments[appID]
         case .freshModern:
             let nextName = groupName(for: nextID)
-            let prevName = previousGroupNames[appID] ?? "Other"
+            let prevName = previousGroupNames[appID] ?? L10n.tr("Other")
             return nextName.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
                 != prevName.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         }
@@ -522,19 +522,19 @@ enum ShelfAICategorizer {
         let availability = ShelfAIAvailability.current
         guard availability.isAvailable else {
             throw ShelfAICategorizerError.unavailable(
-                availability.unavailableReason ?? "Apple Intelligence is unavailable on this Mac."
+                availability.unavailableReason ?? L10n.tr("Apple Intelligence is unavailable on this Mac.")
             )
         }
 
         let sortedApps = ShelfLibrary.sorted(apps)
         let records = ShelfLibrary.categoryApplications(sortedApps)
-        let groupNamesByID = Dictionary(uniqueKeysWithValues: currentLayout.groups.map { ($0.id, $0.name) })
+        let groupNamesByID = Dictionary(uniqueKeysWithValues: currentLayout.groups.map { ($0.id, $0.displayName) })
         var previousAssignments: [String: String] = [:]
         var previousGroupNames: [String: String] = [:]
         for app in sortedApps {
             let prevID = currentLayout.assignments[app.id] ?? ShelfCategoryLayout.otherID
             previousAssignments[app.id] = prevID
-            previousGroupNames[app.id] = groupNamesByID[prevID] ?? "Other"
+            previousGroupNames[app.id] = groupNamesByID[prevID] ?? L10n.tr("Other")
         }
 
         switch mode {
@@ -611,7 +611,7 @@ enum ShelfAICategorizer {
         previousGroupNames: [String: String],
         onProgress: @escaping @Sendable (ShelfAIOrganizeProgress) -> Void
     ) async throws -> ShelfAIOrganizeProposal {
-        onProgress(.init(completed: 0, total: max(1, apps.count), phase: "Inspecting installed apps…"))
+        onProgress(.init(completed: 0, total: max(1, apps.count), phase: L10n.tr("Inspecting installed apps…")))
         try Task.checkCancellation()
 
         var assigned: [String: ShelfModernCategory?] = [:]
@@ -627,7 +627,7 @@ enum ShelfAICategorizer {
 
         var completed = apps.count - toClassify.count
         var fallbackCount = 0
-        onProgress(.init(completed: completed, total: max(1, apps.count), phase: "Classifying apps with Apple Intelligence…"))
+        onProgress(.init(completed: completed, total: max(1, apps.count), phase: L10n.tr("Classifying apps with Apple Intelligence…")))
 
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
@@ -644,7 +644,7 @@ enum ShelfAICategorizer {
                 onProgress(.init(
                     completed: completed,
                     total: max(1, apps.count),
-                    phase: "Classifying apps (\(completed) of \(apps.count))…"
+                    phase: L10n.fmt("Classifying apps (%lld of %lld)…", completed, apps.count)
                 ))
             }
         }
@@ -688,7 +688,7 @@ enum ShelfAICategorizer {
             )
         }
 
-        onProgress(.init(completed: 0, total: targets.count, phase: "Inspecting installed apps…"))
+        onProgress(.init(completed: 0, total: targets.count, phase: L10n.tr("Inspecting installed apps…")))
         try Task.checkCancellation()
 
         let contexts = targets.map(ShelfAppClassificationContext.inspect)
@@ -700,7 +700,7 @@ enum ShelfAICategorizer {
         var updated: [String: String] = [:]
         var completed = 0
         var fallbackCount = 0
-        onProgress(.init(completed: 0, total: targets.count, phase: "Classifying apps with Apple Intelligence…"))
+        onProgress(.init(completed: 0, total: targets.count, phase: L10n.tr("Classifying apps with Apple Intelligence…")))
 
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
@@ -723,7 +723,7 @@ enum ShelfAICategorizer {
                 onProgress(.init(
                     completed: completed,
                     total: targets.count,
-                    phase: "Classifying apps (\(completed) of \(targets.count))…"
+                    phase: L10n.fmt("Classifying apps (%lld of %lld)…", completed, targets.count)
                 ))
             }
         }
