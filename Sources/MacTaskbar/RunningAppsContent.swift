@@ -703,6 +703,11 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 
+        // Let glass shadows extend behind the header without letting scrolling rows cover it.
+        let shadowRoom = model.style.usesLiquidGlass && !model.needsVerticalScroll
+            ? RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
+            : 0
+
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
                 if showWindowless {
@@ -717,14 +722,16 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     sectionCard(title: L10n.tr("Running in Background"), entries: s.background)
                 }
             }
-            .padding(.top, RunningAppsLayout.scrollTopInset)
+            .padding(.top, RunningAppsLayout.scrollTopInset + shadowRoom)
             .padding(.bottom, RunningAppsLayout.scrollBottomInset)
             .padding(.leading, RunningAppsLayout.contentLeadingInset)
             .padding(.trailing, trailingInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollDisabled(!model.needsVerticalScroll)
+        .padding(.top, -shadowRoom)
         .scrollIndicators(model.needsVerticalScroll ? .automatic : .hidden)
+        .zIndex(-1)
     }
 
     private func sectionCard(title: String, entries: [RunningAppEntry]) -> some View {
