@@ -10,22 +10,31 @@ struct RunningAppsLayout: Equatable {
     static let topChromeInset: CGFloat = 10
     static let headerHeight: CGFloat = 28
     static let headerDividerHeight: CGFloat = 9
-    static let scrollTopInset: CGFloat = 6
+    static let scrollTopInset: CGFloat = 8
     static let scrollBottomInset: CGFloat = 10
     static let contentLeadingInset: CGFloat = 10
     static let contentTrailingInset: CGFloat = 10
     static let contentTrailingScrollInset: CGFloat = 14
-    static let cardCornerRadius: CGFloat = 12
+    static let cardCornerRadius: CGFloat = 14
     static let cardPadding: CGFloat = 8
     static let cardHeaderHeight: CGFloat = 20
     static let cardHeaderBottomSpacing: CGFloat = 4
     static let rowHeight: CGFloat = 34
     static let rowVerticalSpacing: CGFloat = 2
     static let gridHorizontalSpacing: CGFloat = 4
-    static let sectionSpacing: CGFloat = 8
+    static let sectionSpacing: CGFloat = 10
+    static let actionPillHeight: CGFloat = 22
+    static let actionPillRadius: CGFloat = actionPillHeight / 2
     static let emptyStateHeight: CGFloat = 56
     static let minPlateHeight: CGFloat = 110
-    static let maxPlateHeightCap: CGFloat = 560
+    static let maxPlateHeightFraction: CGFloat = 0.72
+    static let maxPlateHeightCap: CGFloat = 660
+    static let screenVerticalMargin: CGFloat = 80
+
+    static func availableHeightCap(forVisibleHeight visibleHeight: CGFloat) -> CGFloat {
+        let cap = min(visibleHeight * maxPlateHeightFraction, maxPlateHeightCap, visibleHeight - screenVerticalMargin)
+        return max(minPlateHeight, cap)
+    }
 
     let plateWidth: CGFloat
     let plateHeight: CGFloat
@@ -321,12 +330,20 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     var body: some View {
         let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let destructive = optionKeyPressed
+        let pillShape = Capsule(style: .continuous)
         let pillFill: Color = if destructive {
             Color(nsColor: .systemRed).opacity(actionHovered ? (dark ? 0.34 : 0.24) : (dark ? 0.24 : 0.15))
         } else if actionHovered {
             Color(nsColor: .systemRed).opacity(dark ? 0.22 : 0.13)
         } else {
             Color.primary.opacity(dark ? 0.13 : 0.08)
+        }
+        let glassRedOpacity: Double = if destructive {
+            actionHovered ? (dark ? 0.28 : 0.20) : (dark ? 0.20 : 0.14)
+        } else if actionHovered {
+            dark ? 0.18 : 0.12
+        } else {
+            0
         }
         let pillForeground: Color = (destructive || actionHovered) ? Color(nsColor: .systemRed) : .primary
         let pillBorder: Color = if destructive {
@@ -375,11 +392,29 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                         .foregroundStyle(pillForeground)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule(style: .continuous).fill(pillFill))
-                        .overlay(Capsule(style: .continuous).strokeBorder(pillBorder, lineWidth: 0.5))
-                        .contentShape(Capsule(style: .continuous))
+                        .padding(.horizontal, 9)
+                        .frame(height: RunningAppsLayout.actionPillHeight)
+                        .background {
+                            if style.usesLiquidGlass {
+                                PreviewPlate(
+                                    style: style,
+                                    radius: RunningAppsLayout.actionPillRadius,
+                                    interactive: true
+                                )
+                                .overlay(
+                                    pillShape.fill(Color(nsColor: .systemRed).opacity(glassRedOpacity))
+                                )
+                            } else {
+                                pillShape.fill(pillFill)
+                            }
+                        }
+                        .overlay {
+                            if !style.usesLiquidGlass {
+                                pillShape.strokeBorder(pillBorder, lineWidth: 0.5)
+                            }
+                        }
+                        .contentShape(pillShape)
+                        .allowedDynamicRange(.standard)
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
@@ -561,7 +596,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 }
 
                 if showRunning {
-                    sectionCard(title: "Running", entries: s.running)
+                    sectionCard(title: "With Windows", entries: s.running)
                 }
 
                 if showBackground {
@@ -619,8 +654,22 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             }
         }
         .padding(RunningAppsLayout.cardPadding)
-        .background(cardShape.fill(cardFill))
-        .overlay(cardShape.strokeBorder(cardBorder, lineWidth: 0.5))
+        .background {
+            if model.style.usesLiquidGlass {
+                PreviewPlate(
+                    style: model.style,
+                    radius: RunningAppsLayout.cardCornerRadius,
+                    brightenedLightSurface: false
+                )
+            } else {
+                cardShape.fill(cardFill)
+            }
+        }
+        .overlay {
+            if !model.style.usesLiquidGlass {
+                cardShape.strokeBorder(cardBorder, lineWidth: 0.5)
+            }
+        }
     }
 
     private func rowView(for entry: RunningAppEntry) -> some View {
@@ -645,12 +694,26 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     private func quitWindowlessButton(count: Int) -> some View {
         let confirming = model.confirmingQuitAll
         let displayCount = confirming ? model.armedQuitAllTargets.count : count
+        let pillShape = Capsule(style: .continuous)
         let fill: Color = if confirming {
             Color(nsColor: .systemRed).opacity(quitAllHovered ? (dark ? 0.34 : 0.24) : (dark ? 0.24 : 0.16))
         } else {
             Color.primary.opacity(quitAllHovered ? (dark ? 0.14 : 0.09) : (dark ? 0.09 : 0.055))
         }
-        let foreground: Color = confirming ? Color(nsColor: .systemRed) : (quitAllHovered ? .primary : .secondary)
+        let glassRedOpacity: Double = if confirming {
+            quitAllHovered ? (dark ? 0.28 : 0.20) : (dark ? 0.20 : 0.14)
+        } else if quitAllHovered {
+            dark ? 0.18 : 0.12
+        } else {
+            0
+        }
+        let foreground: Color = if confirming {
+            Color(nsColor: .systemRed)
+        } else if model.style.usesLiquidGlass {
+            quitAllHovered ? Color(nsColor: .systemRed) : .primary
+        } else {
+            quitAllHovered ? .primary : .secondary
+        }
         let border: Color = if confirming {
             Color(nsColor: .systemRed).opacity(dark ? 0.52 : 0.44)
         } else if increasedContrast {
@@ -667,11 +730,29 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule(style: .continuous).fill(fill))
-                .overlay(Capsule(style: .continuous).strokeBorder(border, lineWidth: 0.5))
-                .contentShape(Capsule(style: .continuous))
+                .padding(.horizontal, 9)
+                .frame(height: RunningAppsLayout.actionPillHeight)
+                .background {
+                    if model.style.usesLiquidGlass {
+                        PreviewPlate(
+                            style: model.style,
+                            radius: RunningAppsLayout.actionPillRadius,
+                            interactive: true
+                        )
+                        .overlay(
+                            pillShape.fill(Color(nsColor: .systemRed).opacity(glassRedOpacity))
+                        )
+                    } else {
+                        pillShape.fill(fill)
+                    }
+                }
+                .overlay {
+                    if !model.style.usesLiquidGlass {
+                        pillShape.strokeBorder(border, lineWidth: 0.5)
+                    }
+                }
+                .contentShape(pillShape)
+                .allowedDynamicRange(.standard)
         }
         .buttonStyle(.plain)
         .onHover { inside in

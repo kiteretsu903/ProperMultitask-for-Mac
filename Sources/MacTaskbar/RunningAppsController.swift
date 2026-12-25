@@ -923,8 +923,7 @@ import TaskbarCore
         screen: NSScreen,
         snapshot: RunningAppsSnapshot
     ) -> (frame: NSRect, layout: RunningAppsLayout) {
-        let heightCap = min(screen.visibleFrame.height * 0.62, RunningAppsLayout.maxPlateHeightCap, screen.visibleFrame.height - 80)
-        let availableHeight = max(RunningAppsLayout.minPlateHeight, heightCap)
+        let availableHeight = RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
         let layout = RunningAppsLayout.compute(snapshot: snapshot, availableHeight: availableHeight)
         let plateWidth = layout.plateWidth
         let plateHeight = layout.plateHeight

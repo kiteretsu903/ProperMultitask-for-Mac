@@ -308,6 +308,27 @@ import XCTest
         XCTAssertEqual(layout7.plateWidth, RunningAppsLayout.twoColumnPlateWidth)
         XCTAssertFalse(layout7.needsVerticalScroll)
 
+        // Height cap formula allows ~23 apps across 3 cards without clipping or scrolling on standard displays.
+        XCTAssertEqual(RunningAppsLayout.maxPlateHeightCap, 660)
+        XCTAssertEqual(RunningAppsLayout.availableHeightCap(forVisibleHeight: 1000), 660)
+        XCTAssertEqual(RunningAppsLayout.availableHeightCap(forVisibleHeight: 800), 576, accuracy: 0.01)
+        XCTAssertEqual(RunningAppsLayout.availableHeightCap(forVisibleHeight: 240), 160, accuracy: 0.01)
+        XCTAssertEqual(RunningAppsLayout.availableHeightCap(forVisibleHeight: 120), RunningAppsLayout.minPlateHeight)
+
+        let twentyThreeSnapshot = RunningAppsSnapshot(
+            noOpenWindows: makeEntries(prefix: "winless", count: 6, section: .noOpenWindows),
+            running: makeEntries(prefix: "run", count: 14, section: .running),
+            background: makeEntries(prefix: "bg", count: 3, section: .background),
+            hasWindowAccess: true
+        )
+        let layout23 = RunningAppsLayout.compute(
+            snapshot: twentyThreeSnapshot,
+            availableHeight: RunningAppsLayout.availableHeightCap(forVisibleHeight: 1000)
+        )
+        XCTAssertEqual(layout23.columns, 2)
+        XCTAssertLessThanOrEqual(layout23.plateHeight, RunningAppsLayout.maxPlateHeightCap)
+        XCTAssertFalse(layout23.needsVerticalScroll)
+
         // Many entries clamps height to cap and enables vertical scrolling.
         let largeSnapshot = RunningAppsSnapshot(
             noOpenWindows: makeEntries(prefix: "winless", count: 16, section: .noOpenWindows),
