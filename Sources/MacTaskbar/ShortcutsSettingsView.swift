@@ -67,7 +67,7 @@ import TaskbarCore
 
     private var appPanelSection: some View {
         Section {
-            Picker("Toggle App Panel", selection: appPanelModeBinding) {
+            Picker(L10n.tr("Toggle App Panel"), selection: appPanelModeBinding) {
                 ForEach(AppPanelShortcutMode.allCases, id: \.self) { mode in
                     Text(mode.title).tag(mode)
                 }
@@ -76,11 +76,11 @@ import TaskbarCore
 
             if shortcutSettings.appPanelMode == .custom {
                 HStack {
-                    Text("Shortcut")
+                    Text(L10n.tr("Shortcut"))
                     Spacer()
                     ShortcutRecorder(
                         value: shortcutSettings.bindings[.toggleAppPanel],
-                        label: "Toggle App Panel",
+                        label: L10n.tr("Toggle App Panel"),
                         identifier: "shortcut-recorder-toggleAppPanel",
                         autoStartToken: appPanelAutoStartToken,
                         onChange: { handleChange($0, for: .toggleAppPanel) },
@@ -98,7 +98,7 @@ import TaskbarCore
 
             appPanelStateNotice
         } header: {
-            Text("App Panel").font(.headline)
+            Text(L10n.tr("App Panel")).font(.headline)
         }
     }
 
@@ -108,7 +108,7 @@ import TaskbarCore
 
     @ViewBuilder private var retryButton: some View {
         if model.controller.canRetryShortcuts {
-            Button("Retry") {
+            Button(L10n.tr("Retry")) {
                 model.controller.retryShortcuts()
                 model.refresh()
             }
@@ -121,7 +121,7 @@ import TaskbarCore
         let state = manager.appPanelState
         if manager.restorationRequired {
             HStack(spacing: 8) {
-                warning(String(localized: "The original system Launchpad shortcut needs restoration."))
+                warning(L10n.tr("The original system Launchpad shortcut needs restoration."))
                 Spacer(minLength: 8)
                 retryButton.accessibilityIdentifier("shortcut-retry-button")
             }
@@ -130,7 +130,7 @@ import TaskbarCore
             HStack(spacing: 8) {
                 warning(message).accessibilityIdentifier("shortcut-app-panel-status")
                 Spacer(minLength: 8)
-                Button("Open \(WindowControlPermission.name) Settings") { SettingsWindow.openAX() }
+                Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) { SettingsWindow.openAX() }
                     .controlSize(.small)
                     .accessibilityIdentifier("shortcut-open-ax")
             }
@@ -146,16 +146,18 @@ import TaskbarCore
     private var runningAppsSection: some View {
         Section {
             if settings.appPanelOnlyMode {
-                Text("Unavailable in App Panel only mode.")
+                Text(L10n.tr("Unavailable in App Panel only mode."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if !settings.runningAppsEnabled {
                 HStack(spacing: 8) {
-                    Text("Running Apps is turned off.")
+                    Text(L10n.tr("Running Apps is turned off."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button("Enable Running Apps") {
+                    Button(L10n.tr("Enable Running Apps")) {
                         settings.runningAppsEnabled = true
                         model.refresh()
                     }
@@ -167,7 +169,7 @@ import TaskbarCore
             shortcutRow(for: .toggleRunningApps)
                 .disabled(settings.appPanelOnlyMode || !settings.runningAppsEnabled)
         } header: {
-            Text("Running Apps").font(.headline)
+            Text(L10n.tr("Running Apps")).font(.headline)
         }
         .disabled(settings.appPanelOnlyMode)
     }
@@ -175,16 +177,18 @@ import TaskbarCore
     private var stickiesSection: some View {
         Section {
             if settings.appPanelOnlyMode {
-                Text("Unavailable in App Panel only mode.")
+                Text(L10n.tr("Unavailable in App Panel only mode."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if !settings.stickiesEnabled {
                 HStack(spacing: 8) {
-                    Text("Stickies is turned off.")
+                    Text(L10n.tr("Stickies is turned off."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button("Enable Stickies") {
+                    Button(L10n.tr("Enable Stickies")) {
                         settings.stickiesEnabled = true
                         model.refresh()
                     }
@@ -198,7 +202,7 @@ import TaskbarCore
                     .disabled(settings.appPanelOnlyMode || !settings.stickiesEnabled)
             }
         } header: {
-            Text("Stickies").font(.headline)
+            Text(L10n.tr("Stickies")).font(.headline)
         }
         .disabled(settings.appPanelOnlyMode)
     }
@@ -206,12 +210,13 @@ import TaskbarCore
     private var taskbarSection: some View {
         Section {
             if settings.appPanelOnlyMode {
-                Text("Unavailable in App Panel only mode.")
+                Text(L10n.tr("Unavailable in App Panel only mode."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Picker("Switch to items 1–9", selection: taskbarSlotModifierBinding) {
+            Picker(L10n.tr("Switch to items 1–9"), selection: taskbarSlotModifierBinding) {
                 ForEach(TaskbarSlotModifier.allCases, id: \.self) { modifier in
                     Text(modifier.pickerTitle).tag(modifier)
                 }
@@ -219,7 +224,7 @@ import TaskbarCore
             .accessibilityIdentifier("shortcut-taskbar-slots-modifier")
 
             if shortcutSettings.taskbarSlotModifier != .off {
-                Text("Hold the modifier key to preview 1–9 badges on the taskbar.")
+                Text(L10n.tr("Hold the modifier key to preview 1–9 badges on the taskbar."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -242,7 +247,7 @@ import TaskbarCore
                 shortcutRow(for: action)
             }
         } header: {
-            Text("Taskbar").font(.headline)
+            Text(L10n.tr("Taskbar")).font(.headline)
         }
         .disabled(settings.appPanelOnlyMode)
     }
@@ -251,19 +256,19 @@ import TaskbarCore
         Section {
             shortcutRow(for: .openSettings)
         } header: {
-            Text("Application").font(.headline)
+            Text(L10n.tr("Application")).font(.headline)
         }
     }
 
     private var resetSection: some View {
         Section {
             HStack {
-                Text("App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset.")
+                Text(L10n.tr("App Panel defaults to Double-tap Right ⌘; all other shortcuts are unset."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
-                Button("Reset to Defaults") {
+                Button(L10n.tr("Reset to Defaults")) {
                     model.owner?.confirmShortcutReset()
                 }
                 .disabled(shortcutSettings.isDefault)
@@ -274,28 +279,28 @@ import TaskbarCore
 
     private var builtInSection: some View {
         Section {
-            SettingsDisclosure(title: "Built-in shortcuts", symbol: "keyboard") {
+            SettingsDisclosure(title: L10n.tr("Built-in shortcuts"), symbol: "keyboard") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("App Panel (when open)")
+                    Text(L10n.tr("App Panel (when open)"))
                         .font(.subheadline.weight(.medium))
-                    builtInRow("Close panel", "⎋")
-                    builtInRow("Search apps", "⌘F")
-                    builtInRow("Navigate grid", "← ↑ ↓ →")
-                    builtInRow("Switch pages", "⌘← / ⌘→ or ⇞ / ⇟")
-                    builtInRow("Launch selected app", "↩ or Space")
-                    builtInRow("Move focus", "⇥")
+                    builtInRow(L10n.tr("Close panel"), "⎋")
+                    builtInRow(L10n.tr("Search apps"), "⌘F")
+                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
+                    builtInRow(L10n.tr("Switch pages"), L10n.tr("⌘← / ⌘→ or ⇞ / ⇟"))
+                    builtInRow(L10n.tr("Launch selected app"), L10n.tr("↩ or Space"))
+                    builtInRow(L10n.tr("Move focus"), "⇥")
 
                     Divider().padding(.vertical, 2)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Stickies (when editing)")
+                        Text(L10n.tr("Stickies (when editing)"))
                             .font(.subheadline.weight(.medium))
-                        builtInRow("New sticky", "⌘N")
-                        builtInRow("Search stickies", "⌘F")
-                        builtInRow("Bold / Italic / Code", "⌘B / ⌘I / ⌘E")
-                        builtInRow("Strikethrough", "⌘⇧X")
-                        builtInRow("Font size", "⌘+ / ⌘− / ⌘0")
-                        builtInRow("Dock floating sticky / Exit", "⌘W / ⎋")
+                        builtInRow(L10n.tr("New sticky"), "⌘N")
+                        builtInRow(L10n.tr("Search stickies"), "⌘F")
+                        builtInRow(L10n.tr("Bold / Italic / Code"), "⌘B / ⌘I / ⌘E")
+                        builtInRow(L10n.tr("Strikethrough"), "⌘⇧X")
+                        builtInRow(L10n.tr("Font size"), "⌘+ / ⌘− / ⌘0")
+                        builtInRow(L10n.tr("Dock floating sticky / Exit"), "⌘W / ⎋")
                     }
                     .opacity(settings.appPanelOnlyMode ? 0.5 : 1)
                 }
@@ -360,12 +365,12 @@ import TaskbarCore
         switch conflict {
         case .singleOverSingle(let target, let combo, let existing):
             HStack(spacing: 8) {
-                Text("\(combo.title) is already used by \(existing.title).")
+                Text(L10n.fmt("%1$@ is already used by %2$@.", combo.title, existing.title))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button("Replace") {
+                Button(L10n.tr("Replace")) {
                     var updated = shortcutSettings
                     updated.assign(combo, to: target, replacingConflicts: true)
                     settings.shortcutSettings = updated
@@ -374,7 +379,7 @@ import TaskbarCore
                 }
                 .controlSize(.small)
                 .accessibilityIdentifier("shortcut-conflict-replace")
-                Button("Cancel") {
+                Button(L10n.tr("Cancel")) {
                     pendingConflict = nil
                     model.refresh()
                 }
@@ -382,12 +387,12 @@ import TaskbarCore
             }
         case .singleOverSlots(_, let combo, let modifier):
             HStack(spacing: 8) {
-                Text("\(combo.title) conflicts with Switch to items 1–9 (\(modifier.summaryTitle)).")
+                Text(L10n.fmt("%1$@ conflicts with Switch to items 1–9 (%2$@).", combo.title, modifier.summaryTitle))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button("Dismiss") {
+                Button(L10n.tr("Dismiss")) {
                     pendingConflict = nil
                     model.refresh()
                 }
@@ -396,12 +401,12 @@ import TaskbarCore
         case .slotsOverSingle(let modifier, let conflicting):
             let names = conflicting.map(\.title).joined(separator: ", ")
             HStack(spacing: 8) {
-                Text("\(modifier.summaryTitle) conflicts with \(names).")
+                Text(L10n.fmt("%1$@ conflicts with %2$@.", modifier.summaryTitle, names))
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button("Clear Conflicting & Enable") {
+                Button(L10n.tr("Clear Conflicting & Enable")) {
                     var updated = shortcutSettings
                     updated.setTaskbarSlotModifier(modifier, clearingConflicts: true)
                     settings.shortcutSettings = updated
@@ -410,7 +415,7 @@ import TaskbarCore
                 }
                 .controlSize(.small)
                 .accessibilityIdentifier("shortcut-conflict-clear-slots")
-                Button("Cancel") {
+                Button(L10n.tr("Cancel")) {
                     pendingConflict = nil
                     model.refresh()
                 }

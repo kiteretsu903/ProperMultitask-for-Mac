@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor final class SettingsNavigation: ObservableObject {
     @Published private(set) var page = SettingsPage.general
@@ -207,23 +208,23 @@ private struct SettingsSidebarIcon: View {
             switch prompt {
             case .resetCategories:
                 Alert(
-                    title: Text("Reset custom categories?"),
-                    message: Text("Custom categories and app assignments will be replaced with the default categories."),
+                    title: Text(L10n.tr("Reset custom categories?")),
+                    message: Text(L10n.tr("Custom categories and app assignments will be replaced with the default categories.")),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
-                    secondaryButton: .destructive(Text("Reset Categories")) { navigation.answer?(prompt, true) }
+                    secondaryButton: .destructive(Text(L10n.tr("Reset Categories"))) { navigation.answer?(prompt, true) }
                 )
             case .resetShortcuts:
                 Alert(
-                    title: Text("Reset keyboard shortcuts?"),
-                    message: Text("App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared."),
+                    title: Text(L10n.tr("Reset keyboard shortcuts?")),
+                    message: Text(L10n.tr("App Panel will reset to Double-tap Right ⌘ and all other shortcuts will be cleared.")),
                     primaryButton: .cancel { navigation.answer?(prompt, false) },
-                    secondaryButton: .destructive(Text("Reset Shortcuts")) { navigation.answer?(prompt, true) }
+                    secondaryButton: .destructive(Text(L10n.tr("Reset Shortcuts"))) { navigation.answer?(prompt, true) }
                 )
             case .enableAppPanelOnly:
                 Alert(
-                    title: Text("Enable App Panel Only Mode?"),
-                    message: Text("Turns off the Taskbar, Window Previews, Stickies, Taskbar shortcuts, and Work Area / Rectangle bottom gap. App Panel (via shortcut, pinch gesture, or app icon), Window Gestures, and the menu bar icon stay active. Your existing settings are preserved and restored when you turn this off."),
-                    primaryButton: .default(Text("Enable")) { navigation.answer?(prompt, true) },
+                    title: Text(L10n.tr("Enable App Panel Only Mode?")),
+                    message: Text(L10n.tr("Turns off the Taskbar, Window Previews, Stickies, Taskbar shortcuts, and Work Area / Rectangle bottom gap. App Panel (via shortcut, pinch gesture, or app icon), Window Gestures, and the menu bar icon stay active. Your existing settings are preserved and restored when you turn this off.")),
+                    primaryButton: .default(Text(L10n.tr("Enable"))) { navigation.answer?(prompt, true) },
                     secondaryButton: .cancel { navigation.answer?(prompt, false) }
                 )
             }
@@ -277,7 +278,7 @@ private struct SettingsSidebarIcon: View {
                             .focusEffectDisabled()
                             .accessibilityIdentifier("settings-tab-" + page.rawValue)
                             .accessibilityLabel(page.title)
-                            .accessibilityValue(hasWarning ? "Attention needed" : "")
+                            .accessibilityValue(hasWarning ? L10n.tr("Attention needed") : "")
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
@@ -291,7 +292,7 @@ private struct SettingsSidebarIcon: View {
         .frame(maxHeight: .infinity)
         .background(SettingsSidebarBackdrop())
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Settings pages")
+        .accessibilityLabel(L10n.tr("Settings pages"))
     }
 
     private var detailPane: some View {

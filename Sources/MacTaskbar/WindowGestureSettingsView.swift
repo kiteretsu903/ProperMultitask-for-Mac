@@ -79,7 +79,7 @@ import TaskbarCore
 
     var body: some View {
         Section {
-            Toggle("Window swipe gestures", isOn: enabledBinding)
+            Toggle(L10n.tr("Window swipe gestures"), isOn: enabledBinding)
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("window-gesture-enabled")
 
@@ -96,7 +96,7 @@ import TaskbarCore
             .accessibilityIdentifier("window-gesture-example")
 
             Group {
-                Picker("Snap with", selection: snapModeBinding) {
+                Picker(L10n.tr("Snap with"), selection: snapModeBinding) {
                     ForEach(WindowGestureSnapMode.availableModes(supportsMacOSTiling: supportsMacOSTiling), id: \.self) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -115,7 +115,7 @@ import TaskbarCore
                        !model.settings.autoHideTaskbar,
                        model.controller.rectangle.installed,
                        !model.controller.rectangle.enabled {
-                        Button("Match Taskbar Bottom Gap…") {
+                        Button(L10n.tr("Match Taskbar Bottom Gap…")) {
                             model.owner?.navigation.select(.advanced)
                         }
                         .controlSize(.small)
@@ -126,7 +126,7 @@ import TaskbarCore
                 if wg.resolvedEngine == .rectangle || !model.rectangleLayoutHelperError.isEmpty || model.rectangleRestarting {
                     VStack(alignment: .leading, spacing: 6) {
                         if wg.resolvedEngine == .rectangle {
-                            Toggle("Trigger Rectangle's Layout Helper", isOn: model.rectangleLayoutHelperUrl)
+                            Toggle(L10n.tr("Trigger Rectangle's Layout Helper"), isOn: model.rectangleLayoutHelperUrl)
                                 .toggleStyle(.switch)
                                 .disabled(!model.rectangleLayoutHelperAvailable)
                                 .accessibilityIdentifier("window-gesture-rectangle-layout-helper")
@@ -140,7 +140,7 @@ import TaskbarCore
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("window-gesture-rectangle-layout-helper-error")
                                 if model.controller.rectangle.installed && model.controller.rectangle.running == nil {
-                                    Button("Open Rectangle") {
+                                    Button(L10n.tr("Open Rectangle")) {
                                         model.controller.launchRectangleInBackground()
                                         model.refresh()
                                     }
@@ -149,11 +149,12 @@ import TaskbarCore
                                 }
                             }
                         } else if model.rectangleRestarting {
-                            Text("Restarting Rectangle…")
+                            Text(L10n.tr("Restarting Rectangle…"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperNeedsMaster {
-                            Text("Turn on Layout Helper in Rectangle Settings first.")
+                            Text(L10n.tr("Turn on Layout Helper in Rectangle Settings first."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -162,10 +163,11 @@ import TaskbarCore
 
                         if wg.resolvedEngine == .rectangle && model.rectangleLayoutHelperRestartAvailable {
                             HStack(spacing: 8) {
-                                Text("Restart Rectangle to apply.")
+                                Text(L10n.tr("Restart Rectangle to apply."))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Button("Restart Rectangle") {
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button(L10n.tr("Restart Rectangle")) {
                                     model.restartRectangleNow()
                                 }
                                 .controlSize(.small)
@@ -175,13 +177,13 @@ import TaskbarCore
                     }
                 }
 
-                Picker("Fingers", selection: fingersBinding) {
-                    Text("Three fingers").tag(3)
-                    Text("Four fingers").tag(4)
+                Picker(L10n.tr("Fingers"), selection: fingersBinding) {
+                    Text(L10n.tr("Three fingers")).tag(3)
+                    Text(L10n.tr("Four fingers")).tag(4)
                 }
                 .accessibilityIdentifier("window-gesture-fingers")
 
-                Picker("Sensitivity", selection: sensitivityBinding) {
+                Picker(L10n.tr("Sensitivity"), selection: sensitivityBinding) {
                     ForEach(WindowGestureSensitivity.allCases, id: \.self) { sensitivity in
                         Text(sensitivity.title).tag(sensitivity)
                     }
@@ -194,12 +196,12 @@ import TaskbarCore
             }
             .disabled(!config.enabled)
 
-            Text("Applies to the window under the pointer when the gesture starts.")
+            Text(L10n.tr("Applies to the window under the pointer when the gesture starts."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } header: {
-            Text("Window Swipes").font(.headline)
+            Text(L10n.tr("Window Swipes")).font(.headline)
         }
     }
 
@@ -207,7 +209,7 @@ import TaskbarCore
         let action = config[direction]
         let rectangleActive = wg.resolvedEngine == .rectangle
         let title = (action.requiresRectangle && !rectangleActive)
-            ? "\(action.title) (Requires Rectangle)"
+            ? L10n.fmt("%@ (Requires Rectangle)", action.title)
             : action.title
         let choice = WindowGestureChoiceButton(
             selection: actionBinding(for: direction),
@@ -245,7 +247,7 @@ import TaskbarCore
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 if wg.systemConflict {
-                    Text("Conflict with system gestures detected")
+                    Text(L10n.tr("Conflict with system gestures detected"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                 }
@@ -257,19 +259,19 @@ import TaskbarCore
 
                 HStack(spacing: 8) {
                     if wg.awaitingPermission {
-                        Button("Open \(WindowControlPermission.name) Settings") {
+                        Button(L10n.fmt("Open %@ Settings", WindowControlPermission.name)) {
                             SettingsWindow.openAX()
                         }
                         .accessibilityIdentifier("window-gesture-permission")
                     }
                     if wg.systemConflict {
-                        Button("Open Trackpad Settings") {
+                        Button(L10n.tr("Open Trackpad Settings")) {
                             SettingsWindow.openTrackpadSettings()
                         }
                         .accessibilityIdentifier("window-gesture-trackpad-settings")
                     }
                     if wg.needsRectangleLaunch {
-                        Button("Open Rectangle") {
+                        Button(L10n.tr("Open Rectangle")) {
                             model.controller.launchRectangleInBackground()
                         }
                         .accessibilityIdentifier("window-gesture-open-rectangle")
@@ -279,7 +281,7 @@ import TaskbarCore
                        !wg.awaitingPermission,
                        !wg.systemConflict,
                        !wg.needsEngineAlert {
-                        Button("Reconnect Gestures") {
+                        Button(L10n.tr("Reconnect Gestures")) {
                             model.controller.retryWindowGesture()
                             model.refresh()
                         }
@@ -302,7 +304,7 @@ import TaskbarCore
 
         var moreChildren: [WindowGestureChoiceEntry] = []
         if !rectangleActive {
-            moreChildren.append(.header("Start Rectangle to enable"))
+            moreChildren.append(.header(L10n.tr("Start Rectangle to enable")))
             moreChildren.append(.separator)
         }
         for category in WindowGestureActionCategory.allCases {
@@ -314,7 +316,7 @@ import TaskbarCore
             ))
         }
         entries.append(.separator)
-        entries.append(.submenu("More (Rectangle)", moreChildren))
+        entries.append(.submenu(L10n.tr("More (Rectangle)"), moreChildren))
         return entries
     }
 }
@@ -691,14 +693,17 @@ private struct WindowGestureStageView: View {
                     .foregroundStyle(Color.accentColor)
                 let suffix = activeStep.action.isExecutable(with: resolvedEngine) || activeStep.action == .none
                     ? activeStep.action.title
-                    : "\(activeStep.action.title) (Requires Rectangle)"
-                Text("\(activeStep.direction.title): \(suffix)")
+                    : L10n.fmt("%@ (Requires Rectangle)", activeStep.action.title)
+                Text(L10n.fmt("%1$@: %2$@", activeStep.direction.title, suffix))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else {
-                let fingerLabel = settings.fingers == 3 ? "Three-finger" : "Four-finger"
-                Text("\(fingerLabel) swipe over any window to arrange it")
+                Text(
+                    settings.fingers == 3
+                        ? L10n.tr("Three-finger swipe over any window to arrange it")
+                        : L10n.tr("Four-finger swipe over any window to arrange it")
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -710,11 +715,12 @@ private struct WindowGestureStageView: View {
     }
 
     private var accessibilitySummary: String {
-        let fingerLabel = settings.fingers == 3 ? "Three-finger" : "Four-finger"
         let mapped = WindowGestureDirection.allCases
-            .map { "\($0.title): \(settings[$0].title)" }
+            .map { L10n.fmt("%1$@: %2$@", $0.title, settings[$0].title) }
             .joined(separator: ", ")
-        return "\(fingerLabel) window swipe preview. \(mapped)"
+        return settings.fingers == 3
+            ? L10n.fmt("Three-finger window swipe preview. %@", mapped)
+            : L10n.fmt("Four-finger window swipe preview. %@", mapped)
     }
 
     private func stepOrder() -> [(direction: WindowGestureDirection, action: WindowGestureAction)] {

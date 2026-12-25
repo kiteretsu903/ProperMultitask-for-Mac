@@ -8,11 +8,11 @@ enum SettingsSidebarSection: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .basics: return "Basics"
-        case .barAndWindows: return "Bar & Windows"
-        case .features: return "Features"
-        case .controls: return "Controls"
-        case .system: return "System"
+        case .basics: return L10n.tr("Basics")
+        case .barAndWindows: return L10n.tr("Bar & Windows")
+        case .features: return L10n.tr("Features")
+        case .controls: return L10n.tr("Controls")
+        case .system: return L10n.tr("System")
         }
     }
 
@@ -42,17 +42,17 @@ enum SettingsPage: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .general: return "General"
-        case .taskbar: return "Taskbar"
-        case .windows: return "Windows"
-        case .previews: return "Previews"
-        case .launchpad: return "App Panel"
-        case .runningApps: return "Running Apps"
-        case .stickies: return "Stickies"
-        case .shortcuts: return "Shortcuts"
-        case .gestures: return "Gestures"
-        case .exclusions: return "Exclusions"
-        case .advanced: return "Advanced"
+        case .general: return L10n.tr("General")
+        case .taskbar: return L10n.tr("Taskbar")
+        case .windows: return L10n.tr("Windows")
+        case .previews: return L10n.tr("Previews")
+        case .launchpad: return L10n.tr("App Panel")
+        case .runningApps: return L10n.tr("Running Apps")
+        case .stickies: return L10n.tr("Stickies")
+        case .shortcuts: return L10n.tr("Shortcuts")
+        case .gestures: return L10n.tr("Gestures")
+        case .exclusions: return L10n.tr("Exclusions")
+        case .advanced: return L10n.tr("Advanced")
         }
     }
 

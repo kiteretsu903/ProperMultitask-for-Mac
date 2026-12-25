@@ -35,7 +35,7 @@ import TaskbarCore
             .disabled(!enabled)
             .accessibilityIdentifier(identifier)
             .accessibilityLabel(label)
-            .accessibilityValue(recording ? "Recording" : (boundTitle ?? "Not set"))
+            .accessibilityValue(recording ? L10n.tr("Recording") : (boundTitle ?? L10n.tr("Not set")))
 
             if boundTitle != nil && !recording {
                 Button(action: clear) {
@@ -49,8 +49,8 @@ import TaskbarCore
                 .disabled(!enabled)
                 .onHover { hovered = $0 }
                 .padding(.trailing, 4)
-                .help("Clear shortcut")
-                .accessibilityLabel("Clear shortcut")
+                .help(L10n.tr("Clear shortcut"))
+                .accessibilityLabel(L10n.tr("Clear shortcut"))
             }
         }
         .frame(height: 26)
@@ -125,15 +125,15 @@ import TaskbarCore
         var message: String? {
             switch self {
             case .none: return nil
-            case .useModifierOrFunctionKey: return "Use a modifier or F-key"
-            case .reservedBySystem: return "Reserved by macOS"
+            case .useModifierOrFunctionKey: return L10n.tr("Use a modifier or F-key")
+            case .reservedBySystem: return L10n.tr("Reserved by macOS")
             }
         }
     }
 
     private let host: ShortcutRecorderHost
     private var currentValue: KeyCombo?
-    private var label = "Shortcut"
+    private var label = L10n.tr("Shortcut")
     private var enabled = true
     private var feedback: ValidationFeedback = .none
     private var liveModifiers = ""
@@ -152,8 +152,8 @@ import TaskbarCore
     override init(frame: NSRect) {
         host = ShortcutRecorderHost(
             rootView: ShortcutRecorderContent(
-                title: "Record Shortcut",
-                label: "Shortcut",
+                title: L10n.tr("Record Shortcut"),
+                label: L10n.tr("Shortcut"),
                 identifier: "shortcut-recorder",
                 boundTitle: nil,
                 recording: false,
@@ -183,10 +183,10 @@ import TaskbarCore
             title = message
             isWarning = true
         } else if recording {
-            title = liveModifiers.isEmpty ? "Press Shortcut…" : "\(liveModifiers)…"
+            title = liveModifiers.isEmpty ? L10n.tr("Press Shortcut…") : "\(liveModifiers)…"
             isWarning = false
         } else {
-            title = currentValue?.title ?? "Record Shortcut"
+            title = currentValue?.title ?? L10n.tr("Record Shortcut")
             isWarning = false
         }
         host.rootView = ShortcutRecorderContent(

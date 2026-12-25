@@ -143,7 +143,7 @@ import TaskbarCore
             }
             let ok = await self.settle(c, parentWindow: nil)
             if !ok, !self.stopped, !self.error.isEmpty, !self.isSettingsOpen(c) {
-                _ = await AppDialogController.run(AppDialog(title: "Rectangle could not be restarted", message: self.error, actions: [.init(id: 0, title: "OK")]))
+                _ = await AppDialogController.run(AppDialog(title: L10n.tr("Rectangle could not be restarted"), message: self.error, actions: [.init(id: 0, title: L10n.tr("OK"))]))
             }
         }
         if delayed { delayedSettlement = task }
@@ -297,7 +297,7 @@ import TaskbarCore
                     try journal.save(nil)
                 }
                 if after.urlEnabled != enabled {
-                    errorMessage = "Rectangle's Layout Helper setting could not be confirmed. Try again."
+                    errorMessage = L10n.tr("Rectangle's Layout Helper setting could not be confirmed. Try again.")
                 }
             } catch {
                 errorMessage = error.localizedDescription
@@ -331,17 +331,17 @@ import TaskbarCore
         }
     }
     static func restartDialog(forLayoutHelper: Bool = false) -> AppDialog {
-        let title = forLayoutHelper ? "Restart Rectangle to apply changes?" : "Restart Rectangle to apply the gap?"
+        let title = forLayoutHelper ? L10n.tr("Restart Rectangle to apply changes?") : L10n.tr("Restart Rectangle to apply the gap?")
         let message = forLayoutHelper
-            ? "Your updated Rectangle settings are saved. Restart Rectangle to apply them."
-            : "Your updated gap is saved. Restart Rectangle to use it for new window arrangements."
+            ? L10n.tr("Your updated Rectangle settings are saved. Restart Rectangle to apply them.")
+            : L10n.tr("Your updated gap is saved. Restart Rectangle to use it for new window arrangements.")
         return AppDialog(
             title: title,
             message: message,
             actions: [
-                .init(id: RectangleRestartChoice.alwaysRestart.rawValue, title: "Always Restart"),
-                .init(id: RectangleRestartChoice.restartOnce.rawValue, title: "Restart Once"),
-                .init(id: RectangleRestartChoice.later.rawValue, title: "Later", cancel: true),
+                .init(id: RectangleRestartChoice.alwaysRestart.rawValue, title: L10n.tr("Always Restart")),
+                .init(id: RectangleRestartChoice.restartOnce.rawValue, title: L10n.tr("Restart Once")),
+                .init(id: RectangleRestartChoice.later.rawValue, title: L10n.tr("Later"), cancel: true),
             ]
         )
     }
@@ -490,19 +490,31 @@ import TaskbarCore
         await drainLayoutHelper()
     }
     func summary(_ c: TaskbarController) -> String {
-        if !allowed { return "Unavailable" }
+        if !allowed { return L10n.tr("Unavailable") }
         if !error.isEmpty { return error }
-        if restarting { return "Restarting Rectangle…" }
-        if !snapshot.ready { return "Loading Rectangle settings…" }
-        if !installed { return "Rectangle is not installed." }
-        let restart = gapNeedsRestart ? " Restart Rectangle to apply." : ""
-        if !enabled { return "Off" + restart }
-        let scope = snapshot.mainScreenOnly ? "main display only" : "all displays"
-        if c.settings.appPanelOnlyMode { return "Paused in App Panel only mode.\(restart)" }
-        if c.settings.autoHideTaskbar { return "Paused during auto-hide.\(restart)" }
+        if restarting { return L10n.tr("Restarting Rectangle…") }
+        if !snapshot.ready { return L10n.tr("Loading Rectangle settings…") }
+        if !installed { return L10n.tr("Rectangle is not installed.") }
+        if !enabled {
+            return gapNeedsRestart ? L10n.tr("Off. Restart Rectangle to apply.") : L10n.tr("Off")
+        }
+        if c.settings.appPanelOnlyMode {
+            return gapNeedsRestart
+                ? L10n.tr("Paused in App Panel only mode. Restart Rectangle to apply.")
+                : L10n.tr("Paused in App Panel only mode.")
+        }
+        if c.settings.autoHideTaskbar {
+            return gapNeedsRestart
+                ? L10n.tr("Paused during auto-hide. Restart Rectangle to apply.")
+                : L10n.tr("Paused during auto-hide.")
+        }
+        let scope = snapshot.mainScreenOnly ? L10n.tr("main display only") : L10n.tr("all displays")
         let gap = snapshot.state?.lastApplied.number ?? 0
         let gapText = gap.formatted(.number.precision(.fractionLength(0)))
-        return "\(gapText) pt bottom gap, \(scope).\(restart)"
+        if gapNeedsRestart {
+            return L10n.fmt("%1$@ pt bottom gap, %2$@. Restart Rectangle to apply.", gapText, scope)
+        }
+        return L10n.fmt("%1$@ pt bottom gap, %2$@.", gapText, scope)
     }
     @discardableResult func restart(_ c: TaskbarController, abortIfSettingsOpen: Bool) async -> Bool {
         if let existing = restartTask {
@@ -546,7 +558,7 @@ import TaskbarCore
               let bundle = Bundle(url: url),
               let executableURL = bundle.executableURL,
               FileManager.default.isExecutableFile(atPath: executableURL.path) else {
-            processError = "Rectangle could not be reopened because its app bundle is missing. Restart it manually."
+            processError = L10n.tr("Rectangle could not be reopened because its app bundle is missing. Restart it manually.")
             finishRestart(c, succeeded: false)
             return false
         }
@@ -554,7 +566,7 @@ import TaskbarCore
         deferredRestart = nil
         layoutHelperDeferredRestart = nil
         guard app.terminate() else {
-            processError = "Could not quit Rectangle. Reopen it manually."
+            processError = L10n.tr("Could not quit Rectangle. Reopen it manually.")
             finishRestart(c, succeeded: false)
             return false
         }
@@ -563,7 +575,7 @@ import TaskbarCore
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         guard app.isTerminated else {
-            processError = "Rectangle did not quit. Quit and reopen it manually."
+            processError = L10n.tr("Rectangle did not quit. Quit and reopen it manually.")
             finishRestart(c, succeeded: false)
             return false
         }
@@ -580,7 +592,7 @@ import TaskbarCore
             finishRestart(c, succeeded: ok)
             return ok
         } catch {
-            processError = "Could not reopen Rectangle: \(error.localizedDescription)"
+            processError = L10n.fmt("Could not reopen Rectangle: %@", error.localizedDescription)
             finishRestart(c, succeeded: false)
             return false
         }

@@ -34,9 +34,9 @@ enum ShortcutRegistrationState: Equatable {
 
     var message: String {
         switch self {
-        case .off: return "Off"
-        case .paused: return "Paused"
-        case .recording: return "Recording shortcut…"
+        case .off: return L10n.tr("Off")
+        case .paused: return L10n.tr("Paused")
+        case .recording: return L10n.tr("Recording shortcut…")
         case .ready(let value),
              .awaitingPermission(let value),
              .failed(let value),
@@ -205,44 +205,44 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     var summaryStatus: String {
         if leaseReleaseError || restorationRequired {
-            return "Launchpad shortcut needs restoration."
+            return L10n.tr("Launchpad shortcut needs restoration.")
         }
-        if paused { return "Paused" }
-        if recording { return "Recording shortcut…" }
-        if hasRegistrationFailure { return "Attention needed" }
-        if awaitingPermission { return "\(WindowControlPermission.name) permission required." }
+        if paused { return L10n.tr("Paused") }
+        if recording { return L10n.tr("Recording shortcut…") }
+        if hasRegistrationFailure { return L10n.tr("Attention needed") }
+        if awaitingPermission { return L10n.fmt("%@ permission required.", WindowControlPermission.name) }
         let count = activeRegisteredCount
-        if count == 0 { return "Off" }
+        if count == 0 { return L10n.tr("Off") }
         if count == 1, appPanelRegistered {
             return appPanelState.message
         }
-        return "\(count) active"
+        return L10n.fmt("%lld active", count)
     }
 
     var appPanelSummaryStatus: String {
         if leaseReleaseError && requestedSettings.appPanelMode == .custom {
-            return "Launchpad shortcut needs restoration."
+            return L10n.tr("Launchpad shortcut needs restoration.")
         }
         switch requestedSettings.appPanelMode {
         case .off:
-            return "Off"
+            return L10n.tr("Off")
         case .doubleTapRightCommand:
             return appPanelState.message
         case .custom:
-            if requestedSettings.bindings[.toggleAppPanel] == nil { return "Not set" }
+            if requestedSettings.bindings[.toggleAppPanel] == nil { return L10n.tr("Not set") }
             return appPanelState.message
         }
     }
 
     var stickiesSummaryStatus: String {
         let configured = ShortcutAction.stickiesActions.filter { requestedSettings.bindings[$0] != nil }
-        if configured.isEmpty { return "None configured" }
-        return configured.map { "\($0.title): \(requestedSettings.bindings[$0]!.title)" }.joined(separator: ", ")
+        if configured.isEmpty { return L10n.tr("None configured") }
+        return configured.map { L10n.fmt("%1$@: %2$@", $0.title, requestedSettings.bindings[$0]!.title) }.joined(separator: ", ")
     }
 
     var runningAppsSummaryStatus: String {
         guard let combo = requestedSettings.bindings[.toggleRunningApps] else {
-            return "Not set"
+            return L10n.tr("Not set")
         }
         return combo.title
     }
@@ -350,7 +350,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
                 // External edits to the system Launchpad hotkey stay intact until
                 // the user re-assigns the binding or explicitly retries.
             } else if lease.pending {
-                leaseAcquisitionError = "Launchpad shortcut needs restoration."
+                leaseAcquisitionError = L10n.tr("Launchpad shortcut needs restoration.")
             } else {
                 if allowSystemOverride, currentSystemHotKey?.enabled == true {
                     onWillAcquireSystemHotKeyLease?()
@@ -374,10 +374,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
         if !appPanelOnly {
             for action in ShortcutAction.stickiesActions where !stickiesEnabled && normalized.bindings[action] != nil {
-                actionStates[action] = .unavailable("Stickies is turned off.")
+                actionStates[action] = .unavailable(L10n.tr("Stickies is turned off."))
             }
             if !runningAppsEnabled && normalized.bindings[.toggleRunningApps] != nil {
-                actionStates[.toggleRunningApps] = .unavailable("Running Apps is turned off.")
+                actionStates[.toggleRunningApps] = .unavailable(L10n.tr("Running Apps is turned off."))
             }
         }
 
@@ -421,7 +421,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             triggerByID[entry.id] = entry.trigger
             switch entry.trigger {
             case .action(let action):
-                actionStates[action] = .ready("Ready (\(entry.combo.title))")
+                actionStates[action] = .ready(L10n.fmt("Ready (%@)", entry.combo.title))
             case .taskbarSlot(let slot):
                 registeredSlotNumbers.insert(slot)
             }
@@ -429,12 +429,12 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
         if taskbarSlotsEnabled {
             if failedSlots.isEmpty && registeredSlotNumbers.count == 9 {
-                taskbarSlotsState = .ready("Ready (\(normalized.taskbarSlotModifier.summaryTitle))")
+                taskbarSlotsState = .ready(L10n.fmt("Ready (%@)", normalized.taskbarSlotModifier.summaryTitle))
             } else if !registeredSlotNumbers.isEmpty {
                 let failedList = failedSlots.sorted().map(String.init).joined(separator: ", ")
-                taskbarSlotsState = .failed("Slots \(failedList) are already in use by macOS or another app.")
+                taskbarSlotsState = .failed(L10n.fmt("Slots %@ are already in use by macOS or another app.", failedList))
             } else {
-                taskbarSlotsState = .failed("Already in use by macOS or another app.")
+                taskbarSlotsState = .failed(L10n.tr("Already in use by macOS or another app."))
             }
         }
 
@@ -445,18 +445,18 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
                 slotOverlayMonitorPendingPermission = false
                 if !installEventMonitors() {
                     if needsDoubleTap {
-                        actionStates[.toggleAppPanel] = .failed("Shortcut monitor unavailable.")
+                        actionStates[.toggleAppPanel] = .failed(L10n.tr("Shortcut monitor unavailable."))
                     }
                     if needsModifierHold {
                         slotOverlayMonitorFailed = true
                         if !taskbarSlotsState.isFailure {
-                            taskbarSlotsState = .failed("Modifier preview monitor unavailable.")
+                            taskbarSlotsState = .failed(L10n.tr("Modifier preview monitor unavailable."))
                         }
                     }
                 } else {
                     slotOverlayMonitorFailed = false
                     if needsDoubleTap {
-                        actionStates[.toggleAppPanel] = .ready("Ready (Double-tap Right ⌘)")
+                        actionStates[.toggleAppPanel] = .ready(L10n.tr("Ready (Double-tap Right ⌘)"))
                     }
                 }
             } else {
@@ -464,7 +464,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
                     slotOverlayMonitorPendingPermission = true
                 }
                 if needsDoubleTap {
-                    actionStates[.toggleAppPanel] = .awaitingPermission("\(WindowControlPermission.name) permission required.")
+                    actionStates[.toggleAppPanel] = .awaitingPermission(L10n.fmt("%@ permission required.", WindowControlPermission.name))
                 }
             }
         }
@@ -506,10 +506,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             (actionStates[action] != nil ||
             (action == .toggleAppPanel && requestedSettings.appPanelMode != .off) ||
             requestedSettings.bindings[action] != nil) {
-            actionStates[action] = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
+            actionStates[action] = paused ? .paused : .failed(L10n.tr("Launchpad shortcut needs restoration."))
         }
         if !requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off {
-            taskbarSlotsState = paused ? .paused : .failed("Launchpad shortcut needs restoration.")
+            taskbarSlotsState = paused ? .paused : .failed(L10n.tr("Launchpad shortcut needs restoration."))
         }
         changed?()
     }
@@ -846,8 +846,8 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     private static func errorDescription(for status: OSStatus) -> String {
         if status == OSStatus(eventHotKeyExistsErr) {
-            return "Already in use by macOS or another app."
+            return L10n.tr("Already in use by macOS or another app.")
         }
-        return "Shortcut unavailable (error \(status))."
+        return L10n.fmt("Shortcut unavailable (error %lld).", Int(status))
     }
 }

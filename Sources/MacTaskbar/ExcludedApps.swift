@@ -153,7 +153,7 @@ extension SettingsPanelModel {
                 ids.append(id)
             }
             if let scope {
-                self.setExclusionError(invalid ? "Choose an application with a bundle identifier." : "", for: scope)
+                self.setExclusionError(invalid ? L10n.tr("Choose an application with a bundle identifier.") : "", for: scope)
             }
             if !ids.isEmpty { onPick(ids) }
         }
@@ -205,7 +205,7 @@ extension SettingsPanelModel {
     }
 
     func chooseExcludedApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from the taskbar", prompt: "Exclude", scope: .taskbar) { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Exclude apps from the taskbar"), prompt: L10n.tr("Exclude"), scope: .taskbar) { [weak self] ids in
             self?.excludeTaskbarAppIDs(ids)
         }
     }
@@ -215,7 +215,7 @@ extension SettingsPanelModel {
         let valid = ids.filter { catalogIDs.contains($0) && !controller.shelf.hiddenApplications.contains($0) }
         guard !valid.isEmpty else {
             if !ids.isEmpty {
-                setExclusionError("Selected app was not found in the App Panel list.", for: .shelf)
+                setExclusionError(L10n.tr("Selected app was not found in the App Panel list."), for: .shelf)
             }
             return
         }
@@ -230,7 +230,7 @@ extension SettingsPanelModel {
     }
 
     func chooseHiddenShelfApps() {
-        pickApplicationBundleIDs(title: "Hide apps from App Panel", prompt: "Hide", scope: .shelf) { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Hide apps from App Panel"), prompt: L10n.tr("Hide"), scope: .shelf) { [weak self] ids in
             self?.hideShelfAppIDs(ids)
         }
     }
@@ -246,7 +246,7 @@ extension SettingsPanelModel {
     }
 
     func chooseUnifiedExcludedApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from Taskbar and App Panel", prompt: "Exclude", scope: .taskbar) { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Exclude apps from Taskbar and App Panel"), prompt: L10n.tr("Exclude"), scope: .taskbar) { [weak self] ids in
             self?.excludeTaskbarAppIDs(ids)
         }
     }
@@ -272,7 +272,7 @@ extension SettingsPanelModel {
     }
 
     func chooseExcludedWindowGestureApps() {
-        pickApplicationBundleIDs(title: "Exclude apps from Window Gestures", prompt: "Exclude", scope: .windowGesture) { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Exclude apps from Window Gestures"), prompt: L10n.tr("Exclude"), scope: .windowGesture) { [weak self] ids in
             self?.excludeWindowGestureAppIDs(ids)
         }
     }
@@ -304,7 +304,7 @@ extension SettingsPanelModel {
     }
 
     func choosePinnedApps() {
-        pickApplicationBundleIDs(title: "Pin apps to the taskbar", prompt: "Pin") { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Pin apps to the taskbar"), prompt: L10n.tr("Pin")) { [weak self] ids in
             self?.addPinnedApps(ids)
         }
     }
@@ -324,7 +324,7 @@ extension SettingsPanelModel {
     }
 
     func chooseDisplayOverrideApps() {
-        pickApplicationBundleIDs(title: "Add per-app display override", prompt: "Add") { [weak self] ids in
+        pickApplicationBundleIDs(title: L10n.tr("Add per-app display override"), prompt: L10n.tr("Add")) { [weak self] ids in
             guard let self else { return }
             for id in ids where self.settings.taskbarAppDisplayOverrides[id] == nil {
                 self.controller.setAppDisplayOverride(.alwaysMerge, for: id)
@@ -346,7 +346,7 @@ extension SettingsPanelModel {
         let nonFinder = trimmed.filter { !RunningAppsGrouping.isFinderBundleID($0) }
         guard !nonFinder.isEmpty else {
             if trimmed.contains(where: RunningAppsGrouping.isFinderBundleID) {
-                setExclusionError("Finder is never quit by Quit Windowless.", for: .quitWindowless)
+                setExclusionError(L10n.tr("Finder is never quit by Quit Windowless."), for: .quitWindowless)
             }
             return
         }
@@ -371,8 +371,8 @@ extension SettingsPanelModel {
 
     func chooseKeptOnQuitWindowlessApps() {
         pickApplicationBundleIDs(
-            title: "Keep apps on Quit Windowless",
-            prompt: "Add",
+            title: L10n.tr("Keep apps on Quit Windowless"),
+            prompt: L10n.tr("Add"),
             scope: .quitWindowless
         ) { [weak self] ids in
             self?.addKeptOnQuitWindowlessApps(ids, clearError: false)
@@ -446,7 +446,7 @@ extension SettingsPanelModel {
         let quickApps = model.runningRegularApps(excluding: Set(model.settings.pinnedTaskbarApps))
         VStack(alignment: .leading, spacing: 10) {
             if pinned.isEmpty {
-                Text("No pinned apps").foregroundStyle(.secondary)
+                Text(L10n.tr("No pinned apps")).foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 6) {
                     ForEach(Array(pinned.enumerated()), id: \.element.id) { index, app in
@@ -463,7 +463,7 @@ extension SettingsPanelModel {
                             }
                             .buttonStyle(.borderless)
                             .disabled(index == 0)
-                            .help("Move up")
+                            .help(L10n.tr("Move up"))
                             .accessibilityIdentifier("pin-move-up-" + app.id)
 
                             Button { model.movePinnedApp(app.id, offset: 1) } label: {
@@ -471,15 +471,15 @@ extension SettingsPanelModel {
                             }
                             .buttonStyle(.borderless)
                             .disabled(index == pinned.count - 1)
-                            .help("Move down")
+                            .help(L10n.tr("Move down"))
                             .accessibilityIdentifier("pin-move-down-" + app.id)
 
                             Button { model.unpinApp(app.id) } label: {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.borderless)
-                            .help("Unpin \(app.name)")
-                            .accessibilityLabel("Unpin \(app.name)")
+                            .help(L10n.fmt("Unpin %@", app.name))
+                            .accessibilityLabel(L10n.fmt("Unpin %@", app.name))
                             .accessibilityIdentifier("remove-pinned-" + app.id)
                         }
                         .frame(height: 26)
@@ -488,11 +488,11 @@ extension SettingsPanelModel {
                 .accessibilityIdentifier("pinned-apps-list")
             }
             HStack(spacing: 8) {
-                Button("Add Apps…") { model.choosePinnedApps() }
+                Button(L10n.tr("Add Apps…")) { model.choosePinnedApps() }
                     .accessibilityIdentifier("add-pinned-apps")
                 QuickAddRunningAppsMenu(
                     runningApps: quickApps,
-                    buttonTitle: "Pin Running App…",
+                    buttonTitle: L10n.tr("Pin Running App…"),
                     accessibilityID: "pin-running-app",
                     onSelect: { model.addPinnedApps([$0]) }
                 )
@@ -510,7 +510,7 @@ extension SettingsPanelModel {
         let quickApps = model.runningRegularApps(excluding: Set(model.settings.taskbarAppDisplayOverrides.keys))
         VStack(alignment: .leading, spacing: 10) {
             if overrides.isEmpty {
-                Text("No per-app overrides").foregroundStyle(.secondary)
+                Text(L10n.tr("No per-app overrides")).foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 8) {
                     ForEach(overrides, id: \.app.id) { entry in
@@ -523,7 +523,7 @@ extension SettingsPanelModel {
                             Text(entry.app.name).lineLimit(1).help(entry.app.id)
                             Spacer()
                             Picker(
-                                "Style",
+                                L10n.tr("Style"),
                                 selection: Binding(
                                     get: { entry.mode },
                                     set: { model.setDisplayOverride($0, for: entry.app.id) }
@@ -541,7 +541,7 @@ extension SettingsPanelModel {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.borderless)
-                            .help("Use global display style for \(entry.app.name)")
+                            .help(L10n.fmt("Use global display style for %@", entry.app.name))
                             .accessibilityIdentifier("remove-override-" + entry.app.id)
                         }
                         .frame(height: 26)
@@ -550,11 +550,11 @@ extension SettingsPanelModel {
                 .accessibilityIdentifier("per-app-override-list")
             }
             HStack(spacing: 8) {
-                Button("Add App…") { model.chooseDisplayOverrideApps() }
+                Button(L10n.tr("Add App…")) { model.chooseDisplayOverrideApps() }
                     .accessibilityIdentifier("add-override-app")
                 QuickAddRunningAppsMenu(
                     runningApps: quickApps,
-                    buttonTitle: "Add Running App…",
+                    buttonTitle: L10n.tr("Add Running App…"),
                     accessibilityID: "override-running-app",
                     onSelect: { model.setDisplayOverride(.alwaysMerge, for: $0) }
                 )
@@ -575,13 +575,13 @@ extension SettingsPanelModel {
         let error = model.exclusionError(for: .quitWindowless)
 
         VStack(alignment: .leading, spacing: 10) {
-            Text("These apps stay running when you use Quit Windowless.")
+            Text(L10n.tr("These apps stay running when you use Quit Windowless."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if kept.isEmpty {
-                Text("No apps kept on Quit Windowless")
+                Text(L10n.tr("No apps kept on Quit Windowless"))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("kept-quit-windowless-empty")
             } else {
@@ -590,8 +590,8 @@ extension SettingsPanelModel {
                         AppEntryRow(
                             app: app,
                             actionSymbol: "minus.circle",
-                            actionHelp: "Remove \(app.name) from Kept on Quit Windowless",
-                            accessibilityLabel: "Remove \(app.name) from kept on quit windowless",
+                            actionHelp: L10n.fmt("Remove %@ from Kept on Quit Windowless", app.name),
+                            accessibilityLabel: L10n.fmt("Remove %@ from kept on quit windowless", app.name),
                             accessibilityID: "remove-kept-quit-windowless-" + app.id
                         ) {
                             model.removeKeptOnQuitWindowlessApp(app.id)
@@ -602,11 +602,11 @@ extension SettingsPanelModel {
             }
 
             HStack(spacing: 8) {
-                Button("Add App…") { model.chooseKeptOnQuitWindowlessApps() }
+                Button(L10n.tr("Add App…")) { model.chooseKeptOnQuitWindowlessApps() }
                     .accessibilityIdentifier("add-kept-quit-windowless-app")
                 QuickAddRunningAppsMenu(
                     runningApps: quickApps,
-                    buttonTitle: "Add Running App…",
+                    buttonTitle: L10n.tr("Add Running App…"),
                     accessibilityID: "add-running-kept-quit-windowless-app",
                     onSelect: { model.addKeptOnQuitWindowlessApps([$0]) }
                 )
@@ -630,16 +630,16 @@ extension SettingsPanelModel {
     var body: some View {
         Group {
             Section {
-                Toggle("Use one list for Taskbar and App Panel", isOn: model.unifyExclusions)
+                Toggle(L10n.tr("Use one list for Taskbar and App Panel"), isOn: model.unifyExclusions)
                     .toggleStyle(.switch)
                     .disabled(model.settings.appPanelOnlyMode)
                     .accessibilityIdentifier("exclusions-unify-toggle")
                 Text(
                     model.settings.appPanelOnlyMode
-                        ? "Applies in Full Mode. In App Panel only mode, manage App Panel hidden apps directly below."
+                        ? L10n.tr("Applies in Full Mode. In App Panel only mode, manage App Panel hidden apps directly below.")
                         : (model.settings.unifyExclusions
-                            ? "Excluded apps are hidden from both the Taskbar and the App Panel."
-                            : "Manage Taskbar exclusions and App Panel hidden apps separately.")
+                            ? L10n.tr("Excluded apps are hidden from both the Taskbar and the App Panel.")
+                            : L10n.tr("Manage Taskbar exclusions and App Panel hidden apps separately."))
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -664,16 +664,16 @@ extension SettingsPanelModel {
         let excluded = model.unifiedExcludedApps
         let excludedIDs = Set(excluded.map(\.id))
         let running = model.runningRegularApps(excluding: excludedIDs)
-        return Section("Excluded from Taskbar & App Panel") {
+        return Section(L10n.tr("Excluded from Taskbar & App Panel")) {
             if excluded.isEmpty {
-                Text("No excluded apps").foregroundStyle(.secondary)
+                Text(L10n.tr("No excluded apps")).foregroundStyle(.secondary)
             } else {
                 ForEach(excluded) { app in
                     AppEntryRow(
                         app: app,
                         actionSymbol: "minus.circle",
-                        actionHelp: "Show \(app.name) in Taskbar and App Panel",
-                        accessibilityLabel: "Remove \(app.name) from unified exclusions",
+                        actionHelp: L10n.fmt("Show %@ in Taskbar and App Panel", app.name),
+                        accessibilityLabel: L10n.fmt("Remove %@ from unified exclusions", app.name),
                         accessibilityID: "remove-unified-excluded-" + app.id
                     ) {
                         model.removeUnifiedExcludedApp(app.id)
@@ -681,7 +681,7 @@ extension SettingsPanelModel {
                 }
             }
 
-            Button("Add Apps…") { model.chooseUnifiedExcludedApps() }
+            Button(L10n.tr("Add Apps…")) { model.chooseUnifiedExcludedApps() }
                 .accessibilityIdentifier("add-unified-excluded-apps")
 
             runningAppsSubsection(running: running, accessibilityPrefix: "quick-exclude-unified-") { id in
@@ -699,16 +699,16 @@ extension SettingsPanelModel {
         let excluded = model.excludedApps
         let excludedIDs = Set(model.settings.excludedTaskbarApps)
         let running = model.runningRegularApps(excluding: excludedIDs)
-        return Section("Taskbar Exclusions") {
+        return Section(L10n.tr("Taskbar Exclusions")) {
             if excluded.isEmpty {
-                Text("No apps excluded from the taskbar").foregroundStyle(.secondary)
+                Text(L10n.tr("No apps excluded from the taskbar")).foregroundStyle(.secondary)
             } else {
                 ForEach(excluded) { app in
                     AppEntryRow(
                         app: app,
                         actionSymbol: "minus.circle",
-                        actionHelp: "Show \(app.name) in the taskbar",
-                        accessibilityLabel: "Remove \(app.name) from excluded apps",
+                        actionHelp: L10n.fmt("Show %@ in the taskbar", app.name),
+                        accessibilityLabel: L10n.fmt("Remove %@ from excluded apps", app.name),
                         accessibilityID: "remove-excluded-" + app.id
                     ) {
                         model.removeExcludedApp(app.id)
@@ -716,7 +716,7 @@ extension SettingsPanelModel {
                 }
             }
 
-            Button("Add Apps…") { model.chooseExcludedApps() }
+            Button(L10n.tr("Add Apps…")) { model.chooseExcludedApps() }
                 .accessibilityIdentifier("add-excluded-apps")
 
             runningAppsSubsection(running: running, accessibilityPrefix: "quick-exclude-taskbar-") { id in
@@ -735,16 +735,16 @@ extension SettingsPanelModel {
         let hiddenIDs = model.controller.shelf.hiddenApplications
         let catalogIDs = Set(model.controller.shelf.categoryApplications.map(\.id))
         let running = model.runningRegularApps(excluding: hiddenIDs).filter { catalogIDs.contains($0.id) }
-        return Section("App Panel Hidden Apps") {
+        return Section(L10n.tr("App Panel Hidden Apps")) {
             if hidden.isEmpty {
-                Text("No hidden apps in App Panel").foregroundStyle(.secondary)
+                Text(L10n.tr("No hidden apps in App Panel")).foregroundStyle(.secondary)
             } else {
                 ForEach(hidden) { app in
                     AppEntryRow(
                         app: app,
                         actionSymbol: "minus.circle",
-                        actionHelp: "Show \(app.name) in the App Panel",
-                        accessibilityLabel: "Unhide \(app.name) in the App Panel",
+                        actionHelp: L10n.fmt("Show %@ in the App Panel", app.name),
+                        accessibilityLabel: L10n.fmt("Unhide %@ in the App Panel", app.name),
                         accessibilityID: "remove-shelf-hidden-" + app.id
                     ) {
                         model.unhideShelfApp(app.id)
@@ -753,7 +753,7 @@ extension SettingsPanelModel {
                 }
             }
 
-            Button("Add Apps…") { model.chooseHiddenShelfApps() }
+            Button(L10n.tr("Add Apps…")) { model.chooseHiddenShelfApps() }
                 .disabled(!model.categoryControlsReady)
                 .accessibilityIdentifier("add-shelf-hidden-apps")
 
@@ -779,15 +779,15 @@ extension SettingsPanelModel {
         Group {
             if !running.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Running Apps")
+                    Text(L10n.tr("Running Apps"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     ForEach(running) { app in
                         AppEntryRow(
                             app: app,
                             actionSymbol: "plus.circle",
-                            actionHelp: "Exclude \(app.name)",
-                            accessibilityLabel: "Exclude \(app.name)",
+                            actionHelp: L10n.fmt("Exclude %@", app.name),
+                            accessibilityLabel: L10n.fmt("Exclude %@", app.name),
                             accessibilityID: accessibilityPrefix + app.id,
                             muted: true
                         ) {
@@ -817,23 +817,23 @@ extension SettingsPanelModel {
         let excluded = model.excludedWindowGestureApps
         let excludedIDs = Set(model.settings.excludedWindowGestureApps)
         let running = model.runningRegularApps(excluding: excludedIDs)
-        let title = excluded.isEmpty ? "Excluded apps" : "Excluded apps (\(excluded.count))"
+        let title = excluded.isEmpty ? L10n.tr("Excluded apps") : L10n.fmt("Excluded apps (%lld)", excluded.count)
         return Section {
             SettingsDisclosure(title: title, symbol: "hand.raised.slash", autoExpand: !excluded.isEmpty) {
-                Text("Swipes over windows from these apps will not trigger window snapping or minimizing.")
+                Text(L10n.tr("Swipes over windows from these apps will not trigger window snapping or minimizing."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if excluded.isEmpty {
-                    Text("No apps excluded from window gestures").foregroundStyle(.secondary)
+                    Text(L10n.tr("No apps excluded from window gestures")).foregroundStyle(.secondary)
                 } else {
                     ForEach(excluded) { app in
                         AppEntryRow(
                             app: app,
                             actionSymbol: "minus.circle",
-                            actionHelp: "Allow window gestures for \(app.name)",
-                            accessibilityLabel: "Remove \(app.name) from window gesture exclusions",
+                            actionHelp: L10n.fmt("Allow window gestures for %@", app.name),
+                            accessibilityLabel: L10n.fmt("Remove %@ from window gesture exclusions", app.name),
                             accessibilityID: "remove-window-gesture-excluded-" + app.id
                         ) {
                             model.removeExcludedWindowGestureApp(app.id)
@@ -841,7 +841,7 @@ extension SettingsPanelModel {
                     }
                 }
 
-                Button("Add Apps…") { model.chooseExcludedWindowGestureApps() }
+                Button(L10n.tr("Add Apps…")) { model.chooseExcludedWindowGestureApps() }
                     .accessibilityIdentifier("add-window-gesture-excluded-apps")
 
                 let error = model.exclusionError(for: .windowGesture)

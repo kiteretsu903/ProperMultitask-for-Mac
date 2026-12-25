@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import TaskbarCore
 
 /// The system service is the source of truth. Never register during startup or
 /// restore a cached preference over a change made in System Settings.
@@ -18,12 +19,12 @@ import ServiceManagement
     var canRetry: Bool { allowed && error != nil && attemptedEnabled != nil }
     var status: String {
         if let error { return error }
-        guard allowed else { return "Unavailable" }
+        guard allowed else { return L10n.tr("Unavailable") }
         switch state {
-        case .notRegistered, .notFound: return "Off"
-        case .enabled: return "Enabled"
-        case .requiresApproval: return "Approval required in System Settings"
-        @unknown default: return "Unavailable"
+        case .notRegistered, .notFound: return L10n.tr("Off")
+        case .enabled: return L10n.tr("Enabled")
+        case .requiresApproval: return L10n.tr("Approval required in System Settings")
+        @unknown default: return L10n.tr("Unavailable")
         }
     }
     func refresh() {
@@ -39,7 +40,9 @@ import ServiceManagement
                 if !enabled { try SMAppService.mainApp.register() }
             } else if enabled { try SMAppService.mainApp.unregister() }
         } catch {
-            self.error = "Could not \(value ? "enable" : "disable") login startup: \(error.localizedDescription)"
+            self.error = value
+                ? L10n.fmt("Could not enable login startup: %@", error.localizedDescription)
+                : L10n.fmt("Could not disable login startup: %@", error.localizedDescription)
         }
         // A successful registration may still require approval. Even a throwing
         // call can change state; show the actual result alongside any failure.
