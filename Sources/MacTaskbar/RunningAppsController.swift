@@ -67,6 +67,7 @@ import TaskbarCore
     var onQuitApp: ((RunningAppEntry, Bool) -> Void)?
     var onStopBackgroundApp: ((RunningAppEntry, Bool) -> Void)?
     var onQuitAllWindowless: (([RunningAppEntry]) -> Void)?
+    var onOpenBackgroundActivitySettings: (() -> Void)?
 
     private var chrome: RunningAppsChrome?
     private(set) var sceneModel: RunningAppsSceneModel?
@@ -74,6 +75,7 @@ import TaskbarCore
     private var generation = UUID()
     private var presentationCompletionWork: DispatchWorkItem?
     private var idleReleaseWork: DispatchWorkItem?
+    private var noticeDismissWork: DispatchWorkItem?
     private var isAnimatingOut = false
     private var targetPanelFrame: NSRect?
     private var lastVisibleDisplayID: UInt32?
@@ -105,6 +107,7 @@ import TaskbarCore
             hoverDismissWork?.cancel()
             presentationCompletionWork?.cancel()
             idleReleaseWork?.cancel()
+            noticeDismissWork?.cancel()
             removeModifierMonitors()
             panel?.orderOut(nil)
             panel = nil
@@ -129,6 +132,8 @@ import TaskbarCore
         handoffMotionDestination = nil
         idleReleaseWork?.cancel()
         idleReleaseWork = nil
+        noticeDismissWork?.cancel()
+        noticeDismissWork = nil
         generation = UUID()
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
@@ -352,6 +357,8 @@ import TaskbarCore
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
         idleReleaseWork = nil
+        noticeDismissWork?.cancel()
+        noticeDismissWork = nil
         isAnimatingOut = false
         postActionGraceUntil = 0
         anchorRect = anchor
@@ -683,6 +690,8 @@ import TaskbarCore
         presentationCompletionWork = nil
         idleReleaseWork?.cancel()
         idleReleaseWork = nil
+        noticeDismissWork?.cancel()
+        noticeDismissWork = nil
         isAnimatingOut = false
         removeModifierMonitors()
         if orderOut {
@@ -717,8 +726,52 @@ import TaskbarCore
 
     func updateSnapshot(_ snapshot: RunningAppsSnapshot) {
         currentSnapshot = snapshot
+        if let notice = sceneModel?.backgroundStopNotice,
+           !snapshot.background.contains(where: { $0.id == notice.entryID }) {
+            clearBackgroundStopNotice(reposition: false)
+        }
         guard isVisible else { return }
         repositionPanel()
+    }
+
+    func handleBackgroundStopStateChanged(_ entry: RunningAppEntry, state: BackgroundStopState) {
+        switch state {
+        case .stopping:
+            sceneModel?.stoppingEntryIDs.insert(entry.id)
+            if sceneModel?.backgroundStopNotice?.entryID == entry.id {
+                clearBackgroundStopNotice(reposition: isVisible)
+            }
+        case .stopped:
+            sceneModel?.stoppingEntryIDs.remove(entry.id)
+            if sceneModel?.backgroundStopNotice?.entryID == entry.id {
+                clearBackgroundStopNotice(reposition: isVisible)
+            }
+        case .failed:
+            sceneModel?.stoppingEntryIDs.remove(entry.id)
+            guard isVisible, let sceneModel else { return }
+            sceneModel.backgroundStopNotice = BackgroundStopNotice(entryID: entry.id, appName: entry.name)
+            repositionPanel()
+            noticeDismissWork?.cancel()
+            let entryID = entry.id
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.sceneModel?.backgroundStopNotice?.entryID == entryID else { return }
+                    self.clearBackgroundStopNotice(reposition: self.isVisible)
+                }
+            }
+            noticeDismissWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
+        }
+    }
+
+    private func clearBackgroundStopNotice(reposition: Bool) {
+        noticeDismissWork?.cancel()
+        noticeDismissWork = nil
+        guard sceneModel?.backgroundStopNotice != nil else { return }
+        sceneModel?.backgroundStopNotice = nil
+        if reposition, isVisible {
+            repositionPanel()
+        }
     }
 
     func updateAnchor(_ anchor: NSRect, on display: UInt32) {
@@ -926,6 +979,14 @@ import TaskbarCore
             self.recordInteractiveAction()
             self.onQuitAllWindowless?(targets)
         }
+        model.onOpenBackgroundActivitySettings = { [weak self] in
+            guard let self else { return }
+            self.hide(animated: true)
+            self.onOpenBackgroundActivitySettings?()
+        }
+        model.onDismissBackgroundStopNotice = { [weak self] in
+            self?.clearBackgroundStopNotice(reposition: true)
+        }
         return model
     }
 
@@ -935,7 +996,11 @@ import TaskbarCore
         snapshot: RunningAppsSnapshot
     ) -> (frame: NSRect, layout: RunningAppsLayout) {
         let availableHeight = RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
-        let layout = RunningAppsLayout.compute(snapshot: snapshot, availableHeight: availableHeight)
+        let layout = RunningAppsLayout.compute(
+            snapshot: snapshot,
+            availableHeight: availableHeight,
+            hasNotice: sceneModel?.backgroundStopNotice != nil
+        )
         let plateWidth = layout.plateWidth
         let plateHeight = layout.plateHeight
 

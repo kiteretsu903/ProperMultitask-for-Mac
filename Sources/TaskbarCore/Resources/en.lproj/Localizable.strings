@@ -206,6 +206,7 @@
 "Could not save categories." = "Could not save categories.";
 "Could not save stickies: %@" = "Could not save stickies: %@";
 "Could not save taskbar order: %@" = "Could not save taskbar order: %@";
+"Could not stop “%@”" = "Could not stop “%@”";
 "Could not synchronize Rectangle preferences. Try again." = "Could not synchronize Rectangle preferences. Try again.";
 "Could not verify the application in your Trash." = "Could not verify the application in your Trash.";
 "Could not verify the application was moved to your Trash." = "Could not verify the application was moved to your Trash.";
@@ -800,6 +801,7 @@
 "Stop %@" = "Stop %@";
 "Stop Running in Background" = "Stop Running in Background";
 "Stop background activity when quitting" = "Stop background activity when quitting";
+"Stopping…" = "Stopping…";
 "Strikethrough" = "Strikethrough";
 "Style" = "Style";
 "Swipe down" = "Swipe down";

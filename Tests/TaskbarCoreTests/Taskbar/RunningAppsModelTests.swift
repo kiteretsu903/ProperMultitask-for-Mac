@@ -384,4 +384,199 @@ final class RunningAppsModelTests: XCTestCase {
         )
         XCTAssertFalse(appStop.matchesExitedBackgroundApp(matchingCandidate, liveRegularApps: [liveCoalitionForeground]))
     }
+
+    func testBackgroundLaunchdJobParsingAndSafetyGuards() {
+        let listOutput = """
+        PID\tStatus\tLabel
+        -\t0\tcom.apple.SafariHistoryServiceAgent
+        -\t0\tcom.anthropic.claudefordesktop.ShipIt
+        -\t0\tcom.tinyspeck.slackmacgap.ShipIt
+        27727\t0\tapplication.eu.exelban.Stats.439742370.439742550
+        -\t0\tapp.mactaskbar.local.helper
+        -\t0\tcom.anthropic.claudefordesktop.ShipIt
+        """
+        let parsedLabels = BackgroundLaunchdJobs.parseListLabels(listOutput)
+        XCTAssertEqual(parsedLabels, [
+            "com.apple.SafariHistoryServiceAgent",
+            "com.anthropic.claudefordesktop.ShipIt",
+            "com.tinyspeck.slackmacgap.ShipIt",
+            "application.eu.exelban.Stats.439742370.439742550",
+            "app.mactaskbar.local.helper",
+        ])
+
+        // Protected label checks reject Apple, application.*, own bundle, whitespace, slash, and empty labels.
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("com.apple.Dock.agent", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("application.com.example.App.123", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("app.mactaskbar.local.helper", ownBundleID: "app.mactaskbar.local"))
+        XCTAssertTrue(BackgroundLaunchdJobs.isProtectedLabel("gui/501/com.example.foo", ownBundleID: nil))
+        XCTAssertFalse(BackgroundLaunchdJobs.isProtectedLabel("com.anthropic.claudefordesktop.ShipIt", ownBundleID: "app.mactaskbar.local"))
+
+        // Related coalition candidate discovery matches bundleID prefix and skips explicit jobs and protected labels.
+        let claudeCandidates = BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(
+            from: parsedLabels,
+            bundleID: "com.anthropic.claudefordesktop",
+            explicitLoadedJobs: [],
+            ownBundleID: "app.mactaskbar.local"
+        )
+        XCTAssertEqual(claudeCandidates, ["com.anthropic.claudefordesktop.ShipIt"])
+
+        let slackDeduped = BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(
+            from: parsedLabels,
+            bundleID: "com.tinyspeck.slackmacgap",
+            explicitLoadedJobs: ["com.tinyspeck.slackmacgap.ShipIt"],
+            ownBundleID: "app.mactaskbar.local"
+        )
+        XCTAssertTrue(slackDeduped.isEmpty)
+
+        // Submitted Squirrel ShipIt print output parses cleanly and passes all safety gates.
+        let shipItPrint = """
+        gui/501/com.anthropic.claudefordesktop.ShipIt = {
+        \tactive count = 0
+        \tpath = (submitted by Claude[37152])
+        \ttype = Submitted
+        \tstate = not running
+
+        \tprogram = /Applications/Claude.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt
+        \targuments = {
+        \t\t/Applications/Claude.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt
+        \t\tcom.anthropic.claudefordesktop.ShipIt
+        \t}
+        \tdomain = gui/501 [100025]
+        \tresource coalition = {
+        \t\tID = 55713
+        \t\ttype = resource
+        \t}
+        }
+        """
+        let shipItDetails = BackgroundLaunchdJobs.parsePrintOutput(
+            shipItPrint,
+            label: "com.anthropic.claudefordesktop.ShipIt"
+        )
+        XCTAssertEqual(shipItDetails.domain, "gui/501 [100025]")
+        XCTAssertEqual(shipItDetails.type, "Submitted")
+        XCTAssertEqual(shipItDetails.program, "/Applications/Claude.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt")
+        XCTAssertNil(shipItDetails.pid)
+        XCTAssertEqual(shipItDetails.submitterPID, 37152)
+        XCTAssertTrue(shipItDetails.isSubmitted)
+        XCTAssertTrue(shipItDetails.matchesGUIDomain(uid: 501))
+        XCTAssertFalse(shipItDetails.matchesGUIDomain(uid: 50))
+
+        XCTAssertTrue(BackgroundLaunchdJobs.isSafeToBootout(
+            details: shipItDetails,
+            uid: 501,
+            appBundlePath: "/Applications/Claude.app",
+            requireProgramInsideBundle: true,
+            ownBundleID: "app.mactaskbar.local",
+            liveForegroundPIDs: [900],
+            ownPID: 100,
+            isSubmitterAlive: false
+        ))
+
+        // If the submitting process is still alive (e.g. relaunched app), refuse bootout.
+        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(
+            details: shipItDetails,
+            uid: 501,
+            appBundlePath: "/Applications/Claude.app",
+            requireProgramInsideBundle: true,
+            ownBundleID: "app.mactaskbar.local",
+            liveForegroundPIDs: [900],
+            ownPID: 100,
+            isSubmitterAlive: true
+        ))
+
+        // Competing exited instance of the same bundle blocks inferred related-coalition bootout.
+        let claudeA = ExitedBackgroundApp(
+            asn: 0x1001,
+            exitedPID: 5043,
+            bundleID: "com.anthropic.claudefordesktop",
+            name: "Claude",
+            bundlePath: "/Applications/Claude.app",
+            coalitionPIDs: [],
+            loadedJobs: [],
+            relatedCoalitionIDs: [9674]
+        )
+        let claudeB = ExitedBackgroundApp(
+            asn: 0x1002,
+            exitedPID: 6000,
+            bundleID: "com.anthropic.claudefordesktop",
+            name: "Claude",
+            bundlePath: "/Applications/Claude.app",
+            coalitionPIDs: [],
+            loadedJobs: [],
+            relatedCoalitionIDs: [9999]
+        )
+        XCTAssertFalse(BackgroundLaunchdJobs.hasCompetingExitedInstance(
+            for: claudeA,
+            candidateLabel: "com.anthropic.claudefordesktop.ShipIt",
+            in: [claudeA]
+        ))
+        XCTAssertTrue(BackgroundLaunchdJobs.hasCompetingExitedInstance(
+            for: claudeA,
+            candidateLabel: "com.anthropic.claudefordesktop.ShipIt",
+            in: [claudeA, claudeB]
+        ))
+
+        // Bundle-path prefix collision (/Applications/Claude.app vs /Applications/Claude.app-other) is rejected.
+        let evilProgramDetails = LaunchdJobDetails(
+            label: "com.anthropic.claudefordesktop.ShipIt",
+            domain: "gui/501 [100025]",
+            type: "Submitted",
+            program: "/Applications/Claude.app-other/ShipIt",
+            pid: nil
+        )
+        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(
+            details: evilProgramDetails,
+            uid: 501,
+            appBundlePath: "/Applications/Claude.app",
+            requireProgramInsideBundle: true,
+            ownBundleID: "app.mactaskbar.local",
+            liveForegroundPIDs: [],
+            ownPID: 100,
+            isSubmitterAlive: false
+        ))
+
+        // Persistent LaunchAgents / Login Items and live foreground PIDs are never booted out.
+        let launchAgentPrint = """
+        gui/501/com.example.Agent = {
+        \tpath = /Users/test/Library/LaunchAgents/com.example.Agent.plist
+        \ttype = LaunchAgent
+        \tstate = running
+        \tprogram = /Applications/Example.app/Contents/MacOS/Agent
+        \tdomain = gui/501 [100025]
+        \tpid = 915
+        }
+        """
+        let agentDetails = BackgroundLaunchdJobs.parsePrintOutput(launchAgentPrint, label: "com.example.Agent")
+        XCTAssertFalse(agentDetails.isSubmitted)
+        XCTAssertEqual(agentDetails.pid, 915)
+        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(
+            details: agentDetails,
+            uid: 501,
+            appBundlePath: "/Applications/Example.app",
+            requireProgramInsideBundle: false,
+            ownBundleID: nil,
+            liveForegroundPIDs: [],
+            ownPID: 100,
+            isSubmitterAlive: false
+        ))
+
+        let runningForegroundSubmitted = LaunchdJobDetails(
+            label: "com.example.Helper",
+            domain: "gui/501 [100025]",
+            type: "Submitted",
+            program: "/Applications/Example.app/Contents/MacOS/Helper",
+            pid: 915
+        )
+        XCTAssertFalse(BackgroundLaunchdJobs.isSafeToBootout(
+            details: runningForegroundSubmitted,
+            uid: 501,
+            appBundlePath: "/Applications/Example.app",
+            requireProgramInsideBundle: true,
+            ownBundleID: nil,
+            liveForegroundPIDs: [915],
+            ownPID: 100,
+            isSubmitterAlive: false
+        ))
+    }
 }

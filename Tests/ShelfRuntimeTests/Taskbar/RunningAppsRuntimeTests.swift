@@ -961,4 +961,99 @@ import XCTest
         let contentView = try XCTUnwrap(popover.panel?.contentView)
         contentView.layoutSubtreeIfNeeded()
     }
+
+    func testBackgroundStopNoticeLayoutStateTransitionsAndHoverStopClickDelivery() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let liveMouse = NSEvent.mouseLocation
+        let anchorX = liveMouse.x < screen.frame.midX ? (screen.frame.maxX - 180) : (screen.frame.minX + 120)
+        let anchor = NSRect(x: anchorX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let style = TaskbarStyle(renderingMode: .liquidGlass)
+
+        let bgEntry = RunningAppEntry(
+            id: "asn:9001",
+            pid: nil,
+            processStartTime: nil,
+            bundleID: "com.tinyspeck.slackmacgap",
+            name: "Slack",
+            bundlePath: "/Applications/Slack.app",
+            section: .background,
+            windowCount: 0,
+            isHidden: false,
+            isMinimizedOnly: false,
+            isFrontmost: false,
+            isFinder: false,
+            canQuit: true,
+            isSkippedOnQuitAll: false,
+            coalitionPIDs: []
+        )
+        let snapshotWithBG = RunningAppsSnapshot(
+            noOpenWindows: [],
+            running: [],
+            background: [bgEntry],
+            hasWindowAccess: true
+        )
+
+        // Layout accounts for the failure notice height cleanly.
+        let availableHeight = RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
+        let layoutWithoutNotice = RunningAppsLayout.compute(snapshot: snapshotWithBG, availableHeight: availableHeight, hasNotice: false)
+        let layoutWithNotice = RunningAppsLayout.compute(snapshot: snapshotWithBG, availableHeight: availableHeight, hasNotice: true)
+        XCTAssertEqual(
+            layoutWithNotice.plateHeight - layoutWithoutNotice.plateHeight,
+            RunningAppsLayout.noticeTopSpacing + RunningAppsLayout.noticeHeight,
+            accuracy: 0.5
+        )
+
+        let controller = RunningAppsController()
+        defer { controller.hide(animated: false) }
+        var stoppedCalls: [(String, Bool)] = []
+        var openedSettingsCount = 0
+        controller.snapshotProvider = { snapshotWithBG }
+        controller.onStopBackgroundApp = { entry, force in stoppedCalls.append((entry.id, force)) }
+        controller.onOpenBackgroundActivitySettings = { openedSettingsCount += 1 }
+
+        // Open in hover mode (nonactivatingPanel, canBecomeKey == false).
+        controller.open(at: anchor, on: screen, style: style, mode: .hover)
+        try await Task.sleep(for: .milliseconds(80))
+        let panel = try XCTUnwrap(controller.panel)
+        let model = try XCTUnwrap(controller.sceneModel)
+        XCTAssertEqual(controller.mode, .hover)
+        XCTAssertFalse(panel.canBecomeKey)
+
+        // Stopping -> Failed shows notice and grows panel frame; Settings action opens settings & hides panel.
+        let initialPanelHeight = panel.frame.height
+        controller.handleBackgroundStopStateChanged(bgEntry, state: .stopping)
+        XCTAssertTrue(model.stoppingEntryIDs.contains(bgEntry.id))
+        XCTAssertNil(model.backgroundStopNotice)
+
+        controller.handleBackgroundStopStateChanged(bgEntry, state: .failed)
+        XCTAssertFalse(model.stoppingEntryIDs.contains(bgEntry.id))
+        XCTAssertEqual(model.backgroundStopNotice, BackgroundStopNotice(entryID: bgEntry.id, appName: "Slack"))
+        XCTAssertEqual(
+            panel.frame.height - initialPanelHeight,
+            RunningAppsLayout.noticeTopSpacing + RunningAppsLayout.noticeHeight,
+            accuracy: 1.0
+        )
+
+        // Removing the stopped app from the snapshot automatically dismisses its failure notice and restores panel height.
+        let clearedSnapshot = RunningAppsSnapshot(noOpenWindows: [], running: [], background: [], hasWindowAccess: true)
+        controller.updateSnapshot(clearedSnapshot)
+        XCTAssertNil(model.backgroundStopNotice)
+
+        // Restore background entry, show notice again, and verify notice settings button invokes callback & hides panel.
+        controller.updateSnapshot(snapshotWithBG)
+        controller.handleBackgroundStopStateChanged(bgEntry, state: .failed)
+        XCTAssertNotNil(model.backgroundStopNotice)
+        model.onOpenBackgroundActivitySettings?()
+        XCTAssertEqual(openedSettingsCount, 1)
+        XCTAssertEqual(controller.mode, .hidden)
+
+        // Verify direct Stop action invocation in hover mode keeps panel visible and forwards force flag.
+        controller.open(at: anchor, on: screen, style: style, mode: .hover)
+        model.onStopBackgroundApp?(bgEntry, false)
+        XCTAssertEqual(stoppedCalls.count, 1)
+        XCTAssertEqual(stoppedCalls[0].0, bgEntry.id)
+        XCTAssertEqual(stoppedCalls[0].1, false)
+        XCTAssertTrue(controller.isVisible)
+    }
 }

@@ -23,10 +23,14 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
     private static let includeExitedKey = "LSApplicationCopyMatchingApplicationsIncludeExitedApplicationsKey"
     private static let exitedWithSubordinatesKey = "LSApplicationExitedButHasRemainingCoalitionPIDsOrNonForegroundChildrenApplicationsKey"
     private static let coalitionPIDsKey = "LSApplicationCoalitionPIDsKey"
+    private static let coalitionNonAppPIDsKey = "LSApplicationCoalitionNonApplicationPIDsKey"
+    private static let coalitionNonForegroundAppPIDsKey = "LSApplicationCoalitionNonForegroundApplicationPIDsKey"
     private static let childASNsKey = "LSApplicationChildApplicationASNsArrayKey"
     private static let relatedASNsKey = "LSApplicationRelatedApplicationASNsArrayKey"
+    private static let relatedCoalitionIDsKey = "LSApplicationRelatedCoalitionsIDsArrayKey"
     private static let relatedCoalitionPIDsKey = "LSApplicationRelatedApplicationCoalitionPIDsArrayKey"
     private static let allRelatedCoalitionPIDsKey = "LSApplicationAllRelatedApplicationCoalitionPIDsArrayKey"
+    private static let loadedJobsKey = "LSApplicationLoadedJobsArrayKey"
 
     private static let requestedInfoKeys: [CFString] = [
         "ApplicationType" as CFString,
@@ -36,17 +40,24 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
         "pid" as CFString,
         exitedWithSubordinatesKey as CFString,
         coalitionPIDsKey as CFString,
+        coalitionNonAppPIDsKey as CFString,
+        coalitionNonForegroundAppPIDsKey as CFString,
         childASNsKey as CFString,
         relatedASNsKey as CFString,
+        relatedCoalitionIDsKey as CFString,
         relatedCoalitionPIDsKey as CFString,
         allRelatedCoalitionPIDsKey as CFString,
+        loadedJobsKey as CFString,
     ]
     private static let pidOnlyKeys: [CFString] = ["pid" as CFString]
 
-    // Verified on macOS 27.3 via lsappinfo and live unentitled test:
-    // 0x02 = hard, 0x04 = force, 0x08 = childapps, 0x10 = coalition.
-    private static let killSubordinatesFlags: UInt32 = 0x08 | 0x10
-    private static let forceKillSubordinatesFlags: UInt32 = 0x02 | 0x04 | 0x08 | 0x10
+    // Verified on macOS 27.3 LaunchServices disassembly:
+    // 0x02 = hard (SIGKILL), 0x04 = force (_LSApplicationQuitting),
+    // 0x08 = childapps, 0x10 = coalition, 0x20 = launchdjobs (fails unentitled
+    // with OSLaunchdErrorDomain 144, so submitted jobs are unloaded via launchctl),
+    // 0x40 = skipMainPID (main app already exited), 0x80 = nonForegroundOnly.
+    private static let killSubordinatesFlags: UInt32 = 0x08 | 0x10 | 0x40 | 0x80
+    private static let forceKillSubordinatesFlags: UInt32 = 0x02 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80
 
     private let handle: UnsafeMutableRawPointer?
     private let copyMatchingApplications: CopyMatchingApplicationsFn?
@@ -113,7 +124,13 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
 
             let exitedPID = (info["pid"] as? NSNumber)?.int32Value
             var subordinatePIDs: Set<Int32> = []
-            for key in [Self.coalitionPIDsKey, Self.allRelatedCoalitionPIDsKey, Self.relatedCoalitionPIDsKey] {
+            for key in [
+                Self.coalitionPIDsKey,
+                Self.coalitionNonForegroundAppPIDsKey,
+                Self.coalitionNonAppPIDsKey,
+                Self.allRelatedCoalitionPIDsKey,
+                Self.relatedCoalitionPIDsKey,
+            ] {
                 if let numbers = info[key] as? [NSNumber] {
                     for number in numbers {
                         let pid = number.int32Value
@@ -135,6 +152,26 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
                 }
             }
 
+            var loadedJobsSet: Set<String> = []
+            if let jobs = info[Self.loadedJobsKey] as? [String] {
+                for job in jobs {
+                    let trimmed = job.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        loadedJobsSet.insert(trimmed)
+                    }
+                }
+            }
+
+            var relatedCoalitionSet: Set<UInt64> = []
+            if let numbers = info[Self.relatedCoalitionIDsKey] as? [NSNumber] {
+                for number in numbers {
+                    let value = number.uint64Value
+                    if value > 0 {
+                        relatedCoalitionSet.insert(value)
+                    }
+                }
+            }
+
             let asnValue = asnToUInt64(asn)
             let record = ExitedBackgroundApp(
                 asn: asnValue,
@@ -142,7 +179,9 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
                 bundleID: bundleID,
                 name: displayName,
                 bundlePath: bundlePath,
-                coalitionPIDs: Array(subordinatePIDs).sorted()
+                coalitionPIDs: Array(subordinatePIDs).sorted(),
+                loadedJobs: Array(loadedJobsSet).sorted(),
+                relatedCoalitionIDs: Array(relatedCoalitionSet).sorted()
             )
             results.append(QueriedBackgroundApp(record: record, asnRef: asn))
         }
@@ -157,9 +196,16 @@ private final class LaunchServicesBackgroundAPI: @unchecked Sendable {
     }
 }
 
+enum BackgroundStopState: Equatable, Sendable {
+    case stopping
+    case stopped
+    case failed
+}
+
 @MainActor
 final class RunningAppsMonitor {
     var onChange: (() -> Void)?
+    var onBackgroundStopStateChanged: ((RunningAppEntry, BackgroundStopState) -> Void)?
 
     private static let backgroundActivitySettingsURL = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
     private let backgroundQueue = DispatchQueue(label: "app.mactaskbar.running-apps.background", qos: .utility)
@@ -171,6 +217,8 @@ final class RunningAppsMonitor {
     private var postExitStopWorkItems: [UUID: DispatchWorkItem] = [:]
     private var backgroundApps: [ExitedBackgroundApp] = []
     private var backgroundASNRefs: [String: AnyObject] = [:]
+    private var stoppingBackgroundIDs: Set<String> = []
+    private var stopVerificationWorkItems: [String: DispatchWorkItem] = [:]
     private var backgroundRefreshInFlight = false
     private var backgroundRefreshPending = false
     private var followUpWorkItems: [DispatchWorkItem] = []
@@ -195,6 +243,9 @@ final class RunningAppsMonitor {
         for workItem in postExitStopWorkItems.values {
             workItem.cancel()
         }
+        for workItem in stopVerificationWorkItems.values {
+            workItem.cancel()
+        }
     }
 
     func setActive(_ isActive: Bool) {
@@ -209,6 +260,11 @@ final class RunningAppsMonitor {
                 workItem.cancel()
             }
             followUpWorkItems.removeAll()
+            for workItem in stopVerificationWorkItems.values {
+                workItem.cancel()
+            }
+            stopVerificationWorkItems.removeAll()
+            stoppingBackgroundIDs.removeAll()
             backgroundRefreshPending = false
             backgroundApps.removeAll()
             backgroundASNRefs.removeAll()
@@ -235,6 +291,11 @@ final class RunningAppsMonitor {
             workItem.cancel()
         }
         postExitStopWorkItems.removeAll()
+        for workItem in stopVerificationWorkItems.values {
+            workItem.cancel()
+        }
+        stopVerificationWorkItems.removeAll()
+        stoppingBackgroundIDs.removeAll()
     }
 
     private func installWorkspaceObservers() {
@@ -456,25 +517,19 @@ final class RunningAppsMonitor {
     }
 
     func stopBackgroundApp(_ entry: RunningAppEntry, force: Bool) {
-        guard !entry.isFinder, entry.section == .background else { return }
+        guard !stopped, !entry.isFinder, entry.section == .background else { return }
+        guard !stoppingBackgroundIDs.contains(entry.id) else { return }
         guard backgroundASNRefs[entry.id] != nil else {
             refreshBackgroundApps()
             return
         }
         let targetID = entry.id
         let targetBundleID = entry.bundleID
-        let liveRegularSnapshot: [LiveRunningApp] = NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular, !app.isTerminated, app.processIdentifier > 0 else {
-                return nil
-            }
-            return LiveRunningApp(
-                pid: app.processIdentifier,
-                processStartTime: nil,
-                bundleID: app.bundleIdentifier ?? "",
-                name: Self.displayName(for: app),
-                bundlePath: app.bundleURL?.path
-            )
-        }
+        stoppingBackgroundIDs.insert(targetID)
+        stopVerificationWorkItems.removeValue(forKey: targetID)?.cancel()
+        onBackgroundStopStateChanged?(entry, .stopping)
+
+        let liveRegularSnapshot = Self.liveRegularAppsSnapshot()
 
         backgroundQueue.async { [weak self] in
             // Revalidate live LaunchServices membership and live foreground overlap
@@ -488,7 +543,7 @@ final class RunningAppsMonitor {
             }) else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.applyBackgroundRefreshResult(liveBackground)
+                        self?.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
                     }
                 }
                 return
@@ -508,28 +563,36 @@ final class RunningAppsMonitor {
                 }
                 return runningApp.activationPolicy == .regular
             }
-            guard eligibilityCheck.background.contains(where: { $0.id == targetID }),
-                  !coalitionContainsForegroundApp else {
+            guard eligibilityCheck.background.contains(where: { $0.id == targetID }) else {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.applyBackgroundRefreshResult(liveBackground)
+                        self?.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
+                    }
+                }
+                return
+            }
+            guard !coalitionContainsForegroundApp else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: liveBackground)
                     }
                 }
                 return
             }
 
-            let verifiedTargets: [(pid: Int32, startTime: TimeInterval)] = liveTarget.record.coalitionPIDs.compactMap { pid in
-                guard let startTime = ProcessLaunch.kernelTime(pid) else { return nil }
-                return (pid, startTime)
-            }
-
-            let stoppedViaLS = LaunchServicesBackgroundAPI.shared.killExitedApp(asnRef: liveTarget.asnRef, force: force)
-            if !stoppedViaLS {
-                Self.terminateVerifiedSameUIDProcesses(verifiedTargets, force: force)
-            }
+            let dispatchedStop = Self.stopLiveBackgroundTarget(
+                liveTarget,
+                allExitedBackground: liveBackground.map(\.record),
+                force: force
+            )
+            let verifyDelays: [TimeInterval] = dispatchedStop ? [0.25, 0.40, 0.55, 0.80] : [0.15]
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.scheduleBackgroundFollowUpRefresh()
+                    self?.scheduleBackgroundStopVerification(
+                        entry: entry,
+                        targetBundleID: targetBundleID,
+                        delays: verifyDelays
+                    )
                 }
             }
         }
@@ -727,18 +790,11 @@ final class RunningAppsMonitor {
             }
             guard !coalitionContainsForegroundApp else { return }
 
-            let verifiedTargets: [(pid: Int32, startTime: TimeInterval)] = liveTarget.record.coalitionPIDs.compactMap { pid in
-                guard let startTime = ProcessLaunch.kernelTime(pid) else { return nil }
-                return (pid, startTime)
-            }
-
-            let stoppedViaLS = LaunchServicesBackgroundAPI.shared.killExitedApp(
-                asnRef: liveTarget.asnRef,
+            _ = Self.stopLiveBackgroundTarget(
+                liveTarget,
+                allExitedBackground: liveBackground.map(\.record),
                 force: pending.force
             )
-            if !stoppedViaLS {
-                Self.terminateVerifiedSameUIDProcesses(verifiedTargets, force: pending.force)
-            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, !self.stopped, self.active else { return }
@@ -780,6 +836,73 @@ final class RunningAppsMonitor {
         if changed {
             onChange?()
         }
+    }
+
+    private func scheduleBackgroundStopVerification(
+        entry: RunningAppEntry,
+        targetBundleID: String,
+        delays: [TimeInterval]
+    ) {
+        guard !stopped, active, stoppingBackgroundIDs.contains(entry.id) else { return }
+        guard let delay = delays.first else {
+            finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: nil)
+            return
+        }
+        let remainingDelays = Array(delays.dropFirst())
+        let targetID = entry.id
+        stopVerificationWorkItems.removeValue(forKey: targetID)?.cancel()
+
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.stopVerificationWorkItems.removeValue(forKey: targetID)
+                guard !self.stopped, self.active, self.stoppingBackgroundIDs.contains(targetID) else { return }
+                self.backgroundQueue.async { [weak self] in
+                    let liveBackground = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps()
+                    let stillPresent = liveBackground.contains {
+                        $0.record.asn != 0 &&
+                            "asn:\($0.record.asn)" == targetID &&
+                            $0.record.bundleID == targetBundleID
+                    }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, !self.stopped, self.active, self.stoppingBackgroundIDs.contains(targetID) else {
+                                return
+                            }
+                            if !stillPresent {
+                                self.finishBackgroundStop(entry: entry, state: .stopped, refreshedBackground: liveBackground)
+                            } else if !remainingDelays.isEmpty {
+                                self.applyBackgroundRefreshResult(liveBackground)
+                                self.scheduleBackgroundStopVerification(
+                                    entry: entry,
+                                    targetBundleID: targetBundleID,
+                                    delays: remainingDelays
+                                )
+                            } else {
+                                self.finishBackgroundStop(entry: entry, state: .failed, refreshedBackground: liveBackground)
+                                self.scheduleBackgroundFollowUpRefresh()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        stopVerificationWorkItems[targetID] = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func finishBackgroundStop(
+        entry: RunningAppEntry,
+        state: BackgroundStopState,
+        refreshedBackground: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]?
+    ) {
+        stopVerificationWorkItems.removeValue(forKey: entry.id)?.cancel()
+        let wasStopping = stoppingBackgroundIDs.remove(entry.id) != nil
+        if let refreshedBackground {
+            applyBackgroundRefreshResult(refreshedBackground)
+        }
+        guard !stopped, active, wasStopping else { return }
+        onBackgroundStopStateChanged?(entry, state)
     }
 
     private func scheduleBackgroundFollowUpRefresh() {
@@ -849,13 +972,239 @@ final class RunningAppsMonitor {
         return app.bundleIdentifier ?? L10n.tr("Unknown App")
     }
 
+    private nonisolated static func stopLiveBackgroundTarget(
+        _ liveTarget: LaunchServicesBackgroundAPI.QueriedBackgroundApp,
+        allExitedBackground: [ExitedBackgroundApp],
+        force: Bool
+    ) -> Bool {
+        let verifiedTargets: [(pid: Int32, startTime: TimeInterval)] = liveTarget.record.coalitionPIDs.compactMap { pid in
+            guard let startTime = ProcessLaunch.kernelTime(pid) else { return nil }
+            return (pid, startTime)
+        }
+
+        var dispatchedAny = false
+        if !verifiedTargets.isEmpty || force {
+            if LaunchServicesBackgroundAPI.shared.killExitedApp(asnRef: liveTarget.asnRef, force: force),
+               !verifiedTargets.isEmpty {
+                dispatchedAny = true
+            }
+        }
+        if !verifiedTargets.isEmpty {
+            if terminateVerifiedSameUIDProcesses(verifiedTargets, force: force) {
+                dispatchedAny = true
+            }
+        }
+        if !liveTarget.record.loadedJobs.isEmpty || !liveTarget.record.relatedCoalitionIDs.isEmpty {
+            if bootoutVerifiedSubmittedLaunchdJobs(
+                for: liveTarget.record,
+                allExitedBackground: allExitedBackground
+            ) {
+                dispatchedAny = true
+            }
+        }
+        return dispatchedAny
+    }
+
+    private nonisolated static func liveRegularAppsSnapshot() -> [LiveRunningApp] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, !app.isTerminated, app.processIdentifier > 0 else {
+                return nil
+            }
+            return LiveRunningApp(
+                pid: app.processIdentifier,
+                processStartTime: nil,
+                bundleID: app.bundleIdentifier ?? "",
+                name: Self.displayName(for: app),
+                bundlePath: app.bundleURL?.path
+            )
+        }
+    }
+
+    private nonisolated static func bootoutVerifiedSubmittedLaunchdJobs(
+        for record: ExitedBackgroundApp,
+        allExitedBackground: [ExitedBackgroundApp]
+    ) -> Bool {
+        let uid = getuid()
+        let ownPID = getpid()
+        let ownBundleID = Bundle.main.bundleIdentifier
+        var candidatePairs: [(label: String, requireProgramInsideBundle: Bool)] = []
+        var seenLabels: Set<String> = []
+
+        for rawLabel in record.loadedJobs {
+            let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !BackgroundLaunchdJobs.isProtectedLabel(label, ownBundleID: ownBundleID) else { continue }
+            if seenLabels.insert(label.lowercased()).inserted {
+                candidatePairs.append((label, false))
+            }
+        }
+
+        if !record.relatedCoalitionIDs.isEmpty,
+           !record.bundleID.isEmpty,
+           !BackgroundLaunchdJobs.hasCompetingExitedInstance(
+               for: record,
+               candidateLabel: "",
+               in: allExitedBackground
+           ),
+           let listResult = runLaunchctl(arguments: ["list"], timeout: 2.0),
+           listResult.status == 0 {
+            let listLabels = BackgroundLaunchdJobs.parseListLabels(listResult.output)
+            let relatedCandidates = BackgroundLaunchdJobs.relatedCoalitionCandidateLabels(
+                from: listLabels,
+                bundleID: record.bundleID,
+                explicitLoadedJobs: record.loadedJobs,
+                ownBundleID: ownBundleID
+            )
+            for label in relatedCandidates where seenLabels.insert(label.lowercased()).inserted {
+                candidatePairs.append((label, true))
+            }
+        }
+
+        var bootedAny = false
+        for candidate in candidatePairs {
+            let serviceTarget = "gui/\(uid)/\(candidate.label)"
+            guard let printResult = runLaunchctl(arguments: ["print", serviceTarget], timeout: 2.0),
+                  printResult.status == 0 else {
+                continue
+            }
+            let details = BackgroundLaunchdJobs.parsePrintOutput(printResult.output, label: candidate.label)
+            let isSubmitterConfirmedExited = details.submitterPID.map(Self.isProcessConfirmedAbsent) ?? false
+
+            // Revalidate parent app eligibility, LaunchServices ownership, and live
+            // foreground apps immediately before bootout so a relaunched app or
+            // competing exited instance cannot have its job unloaded.
+            let freshBackground = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps()
+            guard let freshTarget = freshBackground.first(where: {
+                $0.record.asn == record.asn && $0.record.bundleID == record.bundleID
+            }) else {
+                return bootedAny
+            }
+            let freshLiveRegular = liveRegularAppsSnapshot()
+            let freshEligibility = RunningAppsGrouping.build(
+                liveApps: freshLiveRegular,
+                windowsByPID: [:],
+                verifiedWindowPIDs: [],
+                backgroundApps: [freshTarget.record],
+                hasWindowAccess: false,
+                excludedQuitAllBundleIDs: []
+            )
+            let freshForegroundPIDs = Set(freshLiveRegular.map(\.pid))
+            let freshCoalitionHasForeground = freshTarget.record.coalitionPIDs.contains { freshForegroundPIDs.contains($0) }
+            guard freshEligibility.background.contains(where: { $0.id == "asn:\(record.asn)" }),
+                  !freshCoalitionHasForeground else {
+                return bootedAny
+            }
+            if candidate.requireProgramInsideBundle {
+                guard !freshTarget.record.relatedCoalitionIDs.isEmpty,
+                      !BackgroundLaunchdJobs.hasCompetingExitedInstance(
+                          for: freshTarget.record,
+                          candidateLabel: candidate.label,
+                          in: freshBackground.map(\.record)
+                      ) else {
+                    continue
+                }
+            } else {
+                let loweredLabel = candidate.label.lowercased()
+                guard freshTarget.record.loadedJobs.contains(where: {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == loweredLabel
+                }) else {
+                    continue
+                }
+            }
+
+            if let jobPID = details.pid,
+               let runningApp = NSRunningApplication(processIdentifier: jobPID),
+               !runningApp.isTerminated,
+               runningApp.activationPolicy == .regular {
+                continue
+            }
+            guard BackgroundLaunchdJobs.isSafeToBootout(
+                details: details,
+                uid: uid,
+                appBundlePath: freshTarget.record.bundlePath,
+                requireProgramInsideBundle: candidate.requireProgramInsideBundle,
+                ownBundleID: ownBundleID,
+                liveForegroundPIDs: freshForegroundPIDs,
+                ownPID: ownPID,
+                isSubmitterAlive: !isSubmitterConfirmedExited
+            ) else {
+                continue
+            }
+            if let bootoutResult = runLaunchctl(arguments: ["bootout", serviceTarget], timeout: 2.0),
+               bootoutResult.status == 0 {
+                bootedAny = true
+            }
+        }
+        return bootedAny
+    }
+
+    private nonisolated static func runLaunchctl(
+        arguments: [String],
+        timeout: TimeInterval
+    ) -> (status: Int32, output: String)? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exited.signal()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+
+        let readerDone = DispatchSemaphore(value: 0)
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let box = DataBox()
+        let readHandle = stdoutPipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            box.data = readHandle.readDataToEndOfFile()
+            readerDone.signal()
+        }
+
+        let waitResult = exited.wait(timeout: .now() + timeout)
+        if waitResult == .timedOut {
+            process.terminate()
+            _ = exited.wait(timeout: .now() + 0.5)
+            try? readHandle.close()
+            _ = readerDone.wait(timeout: .now() + 0.5)
+            return nil
+        }
+
+        guard readerDone.wait(timeout: .now() + 1.0) == .success else {
+            try? readHandle.close()
+            return nil
+        }
+        let output = String(data: box.data, encoding: .utf8) ?? ""
+        return (process.terminationStatus, output)
+    }
+
+    private nonisolated static func isProcessConfirmedAbsent(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        if kill(pid, 0) == 0 {
+            return false
+        }
+        return errno == ESRCH
+    }
+
+    @discardableResult
     private nonisolated static func terminateVerifiedSameUIDProcesses(
         _ targets: [(pid: Int32, startTime: TimeInterval)],
         force: Bool
-    ) {
+    ) -> Bool {
         let currentUID = getuid()
         let currentPID = getpid()
         let signalToSend: Int32 = force ? SIGKILL : SIGTERM
+        var signaledAny = false
 
         for target in targets where target.pid > 0 && target.pid != currentPID {
             guard isVerifiedCurrentUserProcess(
@@ -868,6 +1217,9 @@ final class RunningAppsMonitor {
                 guard runningApp.activationPolicy != .regular,
                       !RunningAppsGrouping.isFinderBundleID(runningApp.bundleIdentifier ?? "") else { continue }
                 handledByAppKit = force ? runningApp.forceTerminate() : runningApp.terminate()
+                if handledByAppKit {
+                    signaledAny = true
+                }
             }
             if !handledByAppKit {
                 // Re-verify process start time immediately before signaling.
@@ -876,9 +1228,12 @@ final class RunningAppsMonitor {
                     expectedUID: currentUID,
                     expectedStartTime: target.startTime
                 ) else { continue }
-                _ = kill(target.pid, signalToSend)
+                if kill(target.pid, signalToSend) == 0 {
+                    signaledAny = true
+                }
             }
         }
+        return signaledAny
     }
 
     private nonisolated static func isVerifiedCurrentUserProcess(

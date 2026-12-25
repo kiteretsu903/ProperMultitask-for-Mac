@@ -323,6 +323,10 @@ import TaskbarCore
             )
         }
         runningApps.onStopBackgroundApp = { [weak self] entry, force in self?.runningAppsMonitor.stopBackgroundApp(entry, force: force) }
+        runningApps.onOpenBackgroundActivitySettings = { [weak self] in self?.runningAppsMonitor.openBackgroundActivitySettings() }
+        runningAppsMonitor.onBackgroundStopStateChanged = { [weak self] entry, state in
+            self?.runningApps.handleBackgroundStopStateChanged(entry, state: state)
+        }
         runningApps.onQuitAllWindowless = { [weak self] presentedTargets in
             self?.quitAllPresentedWindowless(presentedTargets)
         }

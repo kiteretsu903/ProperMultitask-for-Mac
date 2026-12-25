@@ -206,6 +206,7 @@
 "Could not save categories." = "无法保存分类。";
 "Could not save stickies: %@" = "无法保存便签：%@";
 "Could not save taskbar order: %@" = "无法保存任务栏顺序：%@";
+"Could not stop “%@”" = "无法停止“%@”";
 "Could not synchronize Rectangle preferences. Try again." = "无法同步 Rectangle 偏好设置，请重试。";
 "Could not verify the application in your Trash." = "无法在废纸篓中验证该应用。";
 "Could not verify the application was moved to your Trash." = "无法确认该应用是否已移到废纸篓。";
@@ -800,6 +801,7 @@
 "Stop %@" = "停止 %@";
 "Stop Running in Background" = "停止在后台运行";
 "Stop background activity when quitting" = "退出应用时停止后台活动";
+"Stopping…" = "正在停止…";
 "Strikethrough" = "删除线";
 "Style" = "样式";
 "Swipe down" = "向下轻扫";

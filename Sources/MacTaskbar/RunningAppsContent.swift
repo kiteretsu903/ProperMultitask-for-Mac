@@ -9,6 +9,8 @@ struct RunningAppsLayout: Equatable {
     static let twoColumnThreshold: Int = 6
     static let topChromeInset: CGFloat = 10
     static let headerHeight: CGFloat = 28
+    static let noticeTopSpacing: CGFloat = 6
+    static let noticeHeight: CGFloat = 52
     static let scrollTopInset: CGFloat = 8
     static let scrollBottomInset: CGFloat = 10
     static let contentLeadingInset: CGFloat = 10
@@ -41,7 +43,11 @@ struct RunningAppsLayout: Equatable {
     let columns: Int
     let needsVerticalScroll: Bool
 
-    static func compute(snapshot: RunningAppsSnapshot, availableHeight: CGFloat) -> Self {
+    static func compute(
+        snapshot: RunningAppsSnapshot,
+        availableHeight: CGFloat,
+        hasNotice: Bool = false
+    ) -> Self {
         let sections = visibleSectionRowCounts(for: snapshot)
         let totalVisibleEntries = sections.reduce(0, +)
         let columns = totalVisibleEntries > twoColumnThreshold ? 2 : 1
@@ -61,7 +67,8 @@ struct RunningAppsLayout: Equatable {
             bodyHeight = scrollTopInset + cardsHeight + scrollBottomInset
         }
 
-        let desiredPlateHeight = ceil(topChromeInset + headerHeight + bodyHeight)
+        let noticeBlockHeight = hasNotice ? (noticeTopSpacing + noticeHeight) : 0
+        let desiredPlateHeight = ceil(topChromeInset + headerHeight + noticeBlockHeight + bodyHeight)
         let maxPlateHeight = max(minPlateHeight, floor(availableHeight))
         let clampedPlateHeight = min(desiredPlateHeight, maxPlateHeight)
         return Self(
@@ -88,6 +95,11 @@ struct RunningAppsLayout: Equatable {
     }
 }
 
+struct BackgroundStopNotice: Equatable, Sendable {
+    let entryID: String
+    let appName: String
+}
+
 @MainActor final class RunningAppsSceneModel: ObservableObject {
     @Published private(set) var snapshot: RunningAppsSnapshot
     @Published var style: TaskbarStyle
@@ -96,6 +108,8 @@ struct RunningAppsLayout: Equatable {
     @Published var optionKeyPressed = false
     @Published var confirmingQuitAll = false
     @Published private(set) var armedQuitAllTargets: [RunningAppEntry] = []
+    @Published var stoppingEntryIDs: Set<String> = []
+    @Published var backgroundStopNotice: BackgroundStopNotice?
     @Published private(set) var interactionResetToken = UUID()
 
     var iconProvider: ((RunningAppEntry) -> NSImage)?
@@ -104,6 +118,8 @@ struct RunningAppsLayout: Equatable {
     var onQuitApp: ((RunningAppEntry, Bool) -> Void)?
     var onStopBackgroundApp: ((RunningAppEntry, Bool) -> Void)?
     var onQuitAllWindowless: (([RunningAppEntry]) -> Void)?
+    var onOpenBackgroundActivitySettings: (() -> Void)?
+    var onDismissBackgroundStopNotice: (() -> Void)?
 
     private var quitAllConfirmResetWork: DispatchWorkItem?
 
@@ -139,6 +155,14 @@ struct RunningAppsLayout: Equatable {
         }
         if self.needsVerticalScroll != needsVerticalScroll {
             self.needsVerticalScroll = needsVerticalScroll
+        }
+        let backgroundIDs = Set(next.background.map(\.id))
+        let prunedStopping = stoppingEntryIDs.intersection(backgroundIDs)
+        if prunedStopping != stoppingEntryIDs {
+            stoppingEntryIDs = prunedStopping
+        }
+        if let notice = backgroundStopNotice, !backgroundIDs.contains(notice.entryID) {
+            backgroundStopNotice = nil
         }
         if confirmingQuitAll {
             let armedKeys = Set(armedQuitAllTargets.compactMap(Self.processKey(for:)))
@@ -200,6 +224,7 @@ struct RunningAppsLayout: Equatable {
 
     func resetTransientPresentationState() {
         cancelQuitAllConfirmation()
+        backgroundStopNotice = nil
         optionKeyPressed = false
         interactionResetToken = UUID()
     }
@@ -292,6 +317,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     let icon: NSImage
     let style: TaskbarStyle
     let optionKeyPressed: Bool
+    let isStopping: Bool
     let resetToken: UUID
     let onOpen: () -> Void
     let onAction: (Bool) -> Void
@@ -367,7 +393,20 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .accessibilityIdentifier("running-apps-row-\(entry.id)")
             .modifier(RowQuitAccessibilityActions(entry: entry, onAction: onAction))
 
-            if rowHovered && entry.canQuit {
+            if isStopping && isBackground {
+                Text(L10n.tr("Stopping…"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 9)
+                    .frame(height: RunningAppsLayout.actionPillHeight)
+                    .background(pillShape.fill(Color.primary.opacity(dark ? 0.10 : 0.06)))
+                    .overlay(pillShape.strokeBorder(Color.primary.opacity(dark ? 0.12 : 0.08), lineWidth: 0.5))
+                    .transition(.opacity)
+                    .accessibilityLabel(L10n.tr("Stopping…"))
+                    .accessibilityIdentifier("running-apps-stopping-\(entry.id)")
+            } else if rowHovered && entry.canQuit {
                 Button {
                     onAction(optionKeyPressed)
                 } label: {
@@ -509,6 +548,12 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 .padding(.top, RunningAppsLayout.topChromeInset)
                 .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
 
+            if let notice = model.backgroundStopNotice {
+                backgroundStopNoticeView(notice)
+                    .padding(.top, RunningAppsLayout.noticeTopSpacing)
+                    .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
+            }
+
             if isEmpty {
                 emptyState
                     .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
@@ -578,6 +623,67 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         }
         .padding(.horizontal, 4)
         .frame(height: RunningAppsLayout.headerHeight)
+    }
+
+    private func backgroundStopNoticeView(_ notice: BackgroundStopNotice) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let fill = Color(nsColor: .systemOrange).opacity(dark ? 0.16 : 0.11)
+        let border = Color(nsColor: .systemOrange).opacity(increasedContrast ? 0.70 : (dark ? 0.36 : 0.30))
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .accessibilityHidden(true)
+
+                Text(L10n.fmt("Could not stop “%@”", notice.appName))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    model.onDismissBackgroundStopNotice?()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.tr("Dismiss"))
+                .accessibilityIdentifier("running-apps-stop-notice-dismiss")
+            }
+
+            Button {
+                model.onOpenBackgroundActivitySettings?()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 10, weight: .medium))
+                    Text(L10n.tr("Background Activity Settings…"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(Color(nsColor: .controlAccentColor))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("running-apps-stop-notice-settings")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: RunningAppsLayout.noticeHeight)
+        .background(shape.fill(fill))
+        .overlay(shape.strokeBorder(border, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("running-apps-stop-notice")
     }
 
     private var emptyState: some View {
@@ -686,6 +792,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             icon: model.icon(for: entry),
             style: model.style,
             optionKeyPressed: model.optionKeyPressed,
+            isStopping: model.stoppingEntryIDs.contains(entry.id),
             resetToken: model.interactionResetToken,
             onOpen: { model.onOpenApp?(entry) },
             onAction: { force in

@@ -158,6 +158,8 @@ public struct ExitedBackgroundApp: Equatable, Sendable {
     public let name: String
     public let bundlePath: String?
     public let coalitionPIDs: [Int32]
+    public let loadedJobs: [String]
+    public let relatedCoalitionIDs: [UInt64]
 
     public init(
         asn: UInt64,
@@ -165,7 +167,9 @@ public struct ExitedBackgroundApp: Equatable, Sendable {
         bundleID: String,
         name: String,
         bundlePath: String?,
-        coalitionPIDs: [Int32]
+        coalitionPIDs: [Int32],
+        loadedJobs: [String] = [],
+        relatedCoalitionIDs: [UInt64] = []
     ) {
         self.asn = asn
         self.exitedPID = exitedPID
@@ -173,6 +177,249 @@ public struct ExitedBackgroundApp: Equatable, Sendable {
         self.name = name
         self.bundlePath = bundlePath
         self.coalitionPIDs = coalitionPIDs
+        self.loadedJobs = loadedJobs
+        self.relatedCoalitionIDs = relatedCoalitionIDs
+    }
+}
+
+public struct LaunchdJobDetails: Equatable, Sendable {
+    public let label: String
+    public let domain: String?
+    public let type: String?
+    public let program: String?
+    public let pid: Int32?
+    public let submitterPID: Int32?
+
+    public init(
+        label: String,
+        domain: String?,
+        type: String?,
+        program: String?,
+        pid: Int32?,
+        submitterPID: Int32? = nil
+    ) {
+        self.label = label
+        self.domain = domain
+        self.type = type
+        self.program = program
+        self.pid = pid
+        self.submitterPID = submitterPID
+    }
+
+    public var isSubmitted: Bool {
+        type?.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare("Submitted") == .orderedSame
+    }
+
+    public func matchesGUIDomain(uid: uid_t) -> Bool {
+        guard let domain = domain?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        let expectedPrefix = "gui/\(uid)"
+        guard domain.hasPrefix(expectedPrefix) else { return false }
+        let suffixIndex = domain.index(domain.startIndex, offsetBy: expectedPrefix.count)
+        return suffixIndex == domain.endIndex || domain[suffixIndex].isWhitespace
+    }
+}
+
+public enum BackgroundLaunchdJobs {
+    public static func isProtectedLabel(_ label: String, ownBundleID: String?) -> Bool {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("/"),
+              !trimmed.contains(where: \.isWhitespace) else {
+            return true
+        }
+        let lowered = trimmed.lowercased()
+        if lowered.hasPrefix("com.apple.") || lowered.hasPrefix("application.") {
+            return true
+        }
+        if let own = ownBundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !own.isEmpty,
+           (lowered == own || lowered.hasPrefix(own + ".")) {
+            return true
+        }
+        return false
+    }
+
+    public static func parseListLabels(_ output: String) -> [String] {
+        var labels: [String] = []
+        var seen: Set<String> = []
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let parts = rawLine.split(separator: "\t", omittingEmptySubsequences: false)
+            guard parts.count >= 3 else { continue }
+            let label = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty, label != "Label", seen.insert(label).inserted else { continue }
+            labels.append(label)
+        }
+        return labels
+    }
+
+    public static func parsePrintOutput(_ output: String, label: String) -> LaunchdJobDetails {
+        var domain: String?
+        var type: String?
+        var program: String?
+        var firstArgument: String?
+        var pid: Int32?
+        var submitterPID: Int32?
+        var inArgumentsBlock = false
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            if inArgumentsBlock {
+                if line == "\t}" || line.trimmingCharacters(in: .whitespaces) == "}" {
+                    inArgumentsBlock = false
+                    continue
+                }
+                if firstArgument == nil, line.hasPrefix("\t\t") {
+                    let trimmedArg = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedArg.isEmpty {
+                        firstArgument = trimmedArg
+                    }
+                }
+                continue
+            }
+
+            guard line.hasPrefix("\t"), !line.hasPrefix("\t\t") else { continue }
+            let body = line.dropFirst()
+            if body.trimmingCharacters(in: .whitespaces) == "arguments = {" {
+                inArgumentsBlock = true
+                continue
+            }
+            guard let sep = body.range(of: " = ") else { continue }
+            let key = body[..<sep.lowerBound].trimmingCharacters(in: .whitespaces)
+            let value = body[sep.upperBound...].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "domain":
+                domain = value
+            case "type":
+                type = value
+            case "program":
+                program = value
+            case "path":
+                submitterPID = parseSubmitterPID(from: value)
+            case "pid":
+                if let parsed = Int32(value), parsed > 0 {
+                    pid = parsed
+                }
+            default:
+                break
+            }
+        }
+
+        return LaunchdJobDetails(
+            label: label,
+            domain: domain,
+            type: type,
+            program: program ?? firstArgument,
+            pid: pid,
+            submitterPID: submitterPID
+        )
+    }
+
+    private static func parseSubmitterPID(from pathValue: String) -> Int32? {
+        // Format: "(submitted by AppName[12345])"
+        guard pathValue.hasPrefix("(submitted by "),
+              let openBracket = pathValue.lastIndex(of: "["),
+              let closeBracket = pathValue.lastIndex(of: "]"),
+              openBracket < closeBracket else {
+            return nil
+        }
+        let pidSlice = pathValue[pathValue.index(after: openBracket)..<closeBracket]
+        guard let parsed = Int32(pidSlice), parsed > 0 else { return nil }
+        return parsed
+    }
+
+    public static func relatedCoalitionCandidateLabels(
+        from listLabels: [String],
+        bundleID: String,
+        explicitLoadedJobs: [String],
+        ownBundleID: String?
+    ) -> [String] {
+        let normalizedBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedBundleID.isEmpty else { return [] }
+        let explicitSet = Set(explicitLoadedJobs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var results: [String] = []
+        var seen: Set<String> = []
+        for rawLabel in listLabels {
+            let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !isProtectedLabel(label, ownBundleID: ownBundleID) else { continue }
+            let lowered = label.lowercased()
+            guard !explicitSet.contains(lowered) else { continue }
+            guard lowered == normalizedBundleID || lowered.hasPrefix(normalizedBundleID + ".") else { continue }
+            if seen.insert(lowered).inserted {
+                results.append(label)
+            }
+        }
+        return results
+    }
+
+    public static func hasCompetingExitedInstance(
+        for target: ExitedBackgroundApp,
+        candidateLabel: String,
+        in allExited: [ExitedBackgroundApp]
+    ) -> Bool {
+        let targetBundleID = target.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let targetPath = normalizedPath(target.bundlePath)
+        let loweredLabel = candidateLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for other in allExited where other.asn != target.asn {
+            if other.loadedJobs.contains(where: {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == loweredLabel
+            }) {
+                return true
+            }
+            let otherBundleID = other.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let otherPath = normalizedPath(other.bundlePath)
+            if let targetPath, let otherPath, targetPath == otherPath {
+                return true
+            }
+            if !targetBundleID.isEmpty, targetBundleID == otherBundleID,
+               targetPath == nil || otherPath == nil || targetPath == otherPath {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func isSafeToBootout(
+        details: LaunchdJobDetails,
+        uid: uid_t,
+        appBundlePath: String?,
+        requireProgramInsideBundle: Bool,
+        ownBundleID: String?,
+        liveForegroundPIDs: Set<Int32>,
+        ownPID: Int32,
+        isSubmitterAlive: Bool
+    ) -> Bool {
+        guard !isProtectedLabel(details.label, ownBundleID: ownBundleID),
+              details.matchesGUIDomain(uid: uid),
+              details.isSubmitted,
+              !isSubmitterAlive else {
+            return false
+        }
+        if let pid = details.pid {
+            guard pid > 0, pid != ownPID, !liveForegroundPIDs.contains(pid) else {
+                return false
+            }
+        }
+        if requireProgramInsideBundle {
+            guard let bundlePath = normalizedPath(appBundlePath),
+                  let programPath = normalizedPath(details.program) else {
+                return false
+            }
+            let prefix = bundlePath.hasSuffix("/") ? bundlePath : bundlePath + "/"
+            guard programPath.hasPrefix(prefix) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func normalizedPath(_ path: String?) -> String? {
+        guard let path else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(fileURLWithPath: trimmed).standardizedFileURL.path.lowercased()
     }
 }
 
