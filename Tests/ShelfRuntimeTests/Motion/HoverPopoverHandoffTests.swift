@@ -186,7 +186,7 @@ import XCTest
             snapshots: snapshots,
             style: style,
             previewHeight: 180,
-            handoffFrom: secondStickiesPose,
+            consumeHandoff: { secondStickiesPose },
             isStillValid: { true },
             canCreateWindow: { _ in false },
             choose: { _ in },

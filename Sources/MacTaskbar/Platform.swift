@@ -124,6 +124,7 @@ struct WindowScan {
     var scannedPIDs: Set<Int32>? = nil // nil is a complete inventory, never an empty local result.
     var excludedCandidates: [WindowIdentity:String] = [:]
     var pendingAXPIDs: Set<Int32> = []
+    var withheldWindowPIDs: Set<Int32> = []
 }
 
 struct DisplayState {
@@ -356,7 +357,7 @@ final class WindowService {
             let visibleOrdinaryPIDs = Set((surfaces ?? []).compactMap { surface in
                 surface.ordinary && WindowEligibility.hasMinimumSize(surface.frame.size) ? surface.pid : nil
             })
-            var successful = Set<Int32>(), all: [TrackedWindow] = [], observed: [(WindowIdentity, AXUIElement)] = []
+            var successful = Set<Int32>(), withheld = Set<Int32>(), all: [TrackedWindow] = [], observed: [(WindowIdentity, AXUIElement)] = []
             var launches: [Int32:TimeInterval] = [:], seen = Set<WindowIdentity>()
             var excluded: [WindowIdentity:String] = [:]
             var scannedFiltered = Set<WindowIdentity>()
@@ -443,6 +444,7 @@ final class WindowService {
                     }
                     guard self.eligibilityHistory.includes(eligibility,identity:identity,
                         now:ProcessInfo.processInfo.systemUptime) else {
+                        withheld.insert(pid)
                         eligibilityFollowup = true
                         self.elements[identity] = w
                         observed.append((identity,w))
@@ -455,7 +457,10 @@ final class WindowService {
                     let minimized = AX.bool(w,kAXMinimizedAttribute)
                     guard self.admission.includes(identity,evidence: serverEvidence[NativeWindowKey(identity)],
                                                   minimized: minimized,appHidden: app.isHidden,
-                                                  now: ProcessInfo.processInfo.systemUptime) else { continue }
+                                                  now: ProcessInfo.processInfo.systemUptime) else {
+                        withheld.insert(pid)
+                        continue
+                    }
                     switch self.contentAdmission.inspection(for: identity) {
                     case .exclude:
                         continue
@@ -483,7 +488,10 @@ final class WindowService {
                             onScreen: serverEvidence[NativeWindowKey(identity)]?.onScreen,hidden: app.isHidden,
                             minimized: minimized,now: ProcessInfo.processInfo.systemUptime)
                         if let token = decision.request { self.enqueueContentCapture(identity,token: token) }
-                        if !decision.include { continue }
+                        if !decision.include {
+                            withheld.insert(pid)
+                            continue
+                        }
                     }
                     all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? "Application", bundleID: app.bundleIdentifier ?? "pid:\(pid)",
                                              title: AX.value(w, kAXTitleAttribute) as? String ?? "", frame: frame,
@@ -548,7 +556,7 @@ final class WindowService {
                                     presentingPID: presenting && frontPID == frontAtStart ? frontPID : nil,spaceStates: spaceStates,appIcons: appIcons,
                                     desktopSpaces: spaceSnapshot.desktops,needsAdmissionFollowup: self.admission.needsFollowup || eligibilityFollowup,
                                     processLaunches: launches,scannedPIDs: requestedPIDs,excludedCandidates: excluded,
-                                    pendingAXPIDs: pendingAX)
+                                    pendingAXPIDs: pendingAX,withheldWindowPIDs: withheld)
             DispatchQueue.main.async {
                 self.scanPublication.submit {
                     RefreshDiagnostics.shared.record("ax.scan-finished",fields: ["apps":apps.count,"windows":all.count,
@@ -565,6 +573,109 @@ final class WindowService {
                     completion(result)
                 }
             }
+        }
+    }
+
+    /// Freshly verify off-main-actor that each candidate PID still matches its
+    /// launch generation and has zero open, minimized, hidden, or pending ordinary windows
+    /// in both WindowServer and Accessibility before dispatching bulk quits.
+    func confirmWindowlessPIDs(
+        _ targets: [(pid: Int32, processStartTime: TimeInterval)],
+        completion: @escaping @Sendable (Set<Int32>) -> Void
+    ) {
+        guard !targets.isEmpty, AXIsProcessTrusted() else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        queue.async {
+            func queryOrdinaryWindowServerState() -> (rows: [UInt32: [String: Any]], ordinaryPIDs: Set<Int32>)? {
+                guard let serverRows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+                    return nil
+                }
+                var rowsByID: [UInt32: [String: Any]] = [:]
+                var ordinaryPIDs = Set<Int32>()
+                for row in serverRows {
+                    guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                          let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
+                    rowsByID[id] = row
+                    guard (row[kCGWindowLayer as String] as? Int ?? 0) == 0,
+                          (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                          let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                          let frame = CGRect(dictionaryRepresentation: bounds),
+                          WindowEligibility.hasMinimumSize(frame.size) else { continue }
+                    ordinaryPIDs.insert(owner)
+                }
+                return (rowsByID, ordinaryPIDs)
+            }
+
+            guard let initialServer = queryOrdinaryWindowServerState() else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+
+            var confirmedTargets: [(pid: Int32, expectedLaunch: TimeInterval)] = []
+            for (pid, expectedLaunch) in targets {
+                guard pid > 0,
+                      !initialServer.ordinaryPIDs.contains(pid),
+                      ProcessLaunch.kernelTime(pid) == expectedLaunch,
+                      let app = NSRunningApplication(processIdentifier: pid),
+                      !app.isTerminated,
+                      app.activationPolicy == .regular,
+                      !RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") else {
+                    continue
+                }
+                let element = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(element, AX.messagingTimeout)
+                guard let axWindows = AX.windows(element) else { continue }
+                var hasLiveOrUnresolvedWindow = false
+                for w in axWindows {
+                    let (roleValue, _) = AX.valueWithError(w, kAXRoleAttribute)
+                    guard let role = roleValue as? String else {
+                        hasLiveOrUnresolvedWindow = true
+                        break
+                    }
+                    guard role == kAXWindowRole else { continue }
+                    let (frame, _) = AX.frameWithError(w)
+                    guard let frame, let id = PrivateWindowAPI.shared.id(w) else {
+                        hasLiveOrUnresolvedWindow = true
+                        break
+                    }
+                    guard WindowEligibility.hasMinimumSize(frame.size) else { continue }
+                    let readSubrole = AX.value(w, kAXSubroleAttribute) as? String
+                    guard WindowEligibility.admitsSubrole(readSubrole, bundleID: app.bundleIdentifier) else { continue }
+                    let serverRow = initialServer.rows[id] ??
+                        (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first {
+                            ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
+                            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                        }
+                    let layer = (serverRow?[kCGWindowLayer as String] as? NSNumber)?.intValue
+                    let native = (AX.value(w, "AXFullScreen") as? NSNumber)?.boolValue
+                    let identity = WindowIdentity(pid: pid, launched: expectedLaunch, windowID: id)
+                    let facts = WindowEligibilityFacts.read(w, layer: layer, fullscreen: native, identity: identity, initialObservation: true)
+                    let eligibility = WindowEligibility.resolve(facts, identity: identity)
+                    if eligibility.excludes { continue }
+                    hasLiveOrUnresolvedWindow = true
+                    break
+                }
+                if !hasLiveOrUnresolvedWindow && ProcessLaunch.kernelTime(pid) == expectedLaunch {
+                    confirmedTargets.append((pid, expectedLaunch))
+                }
+            }
+
+            guard !confirmedTargets.isEmpty,
+                  let finalServer = queryOrdinaryWindowServerState() else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+
+            var confirmed = Set<Int32>()
+            for (pid, expectedLaunch) in confirmedTargets {
+                if !finalServer.ordinaryPIDs.contains(pid),
+                   ProcessLaunch.kernelTime(pid) == expectedLaunch {
+                    confirmed.insert(pid)
+                }
+            }
+            DispatchQueue.main.async { completion(confirmed) }
         }
     }
 

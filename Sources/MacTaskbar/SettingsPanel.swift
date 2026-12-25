@@ -282,7 +282,8 @@ struct ShelfCategoryManagerData {
             "\(s.shortcutSettings.fingerprint)|\(controller.globalShortcut.statusFingerprint)|\(controller.canRetryShortcuts)",
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
-            "\(s.stickiesEnabled)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
+            "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
+            "\(s.runningAppsEnabled)|\(s.runningAppsOpenTrigger.rawValue)|\(s.runningAppsShowCountBadge)|\(s.excludedQuitAllApps.joined(separator: "|"))",
         ]
         let next = values.joined(separator: "\n")
         guard next != fingerprint else { return }
@@ -827,6 +828,30 @@ struct ShelfCategoryManagerData {
                 }
 
                 Section {
+                    toggle(
+                        "Show Running Apps button",
+                        \Settings.runningAppsEnabled,
+                        id: "running-apps-enabled"
+                    )
+
+                    Picker("Open on", selection: model.binding(\Settings.runningAppsOpenTrigger)) {
+                        ForEach(PopoverOpenTrigger.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!settings.runningAppsEnabled)
+                    .accessibilityIdentifier("running-apps-open-trigger")
+
+                    toggle(
+                        "Show running app count",
+                        \Settings.runningAppsShowCountBadge,
+                        id: "running-apps-show-count"
+                    )
+                    .disabled(!settings.runningAppsEnabled)
+                } header: {
+                    sectionTitle("Running Apps")
+                }
+
+                Section {
                     PinnedAppsSettings(model: model)
                 } header: {
                     sectionTitle("Pinned Apps")
@@ -1257,6 +1282,13 @@ struct ShelfCategoryManagerData {
                         subtitle: "Adds a Stickies icon next to Apps on the taskbar. Hover to browse notes or click to edit inline with Markdown.",
                         id: "stickies-enabled"
                     )
+
+                    Picker("Open on", selection: model.binding(\Settings.stickiesOpenTrigger)) {
+                        ForEach(PopoverOpenTrigger.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!settings.stickiesEnabled)
+                    .accessibilityIdentifier("stickies-open-trigger")
                 } header: {
                     sectionTitle("Stickies")
                 }

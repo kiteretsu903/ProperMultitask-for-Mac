@@ -171,9 +171,52 @@ final class RunningAppsMonitor {
     private var backgroundRefreshPending = false
     private var followUpWorkItems: [DispatchWorkItem] = []
     private var iconCache: [String: NSImage] = [:]
+    private var active = false
     private var stopped = false
 
-    init() {
+    init() {}
+
+    deinit {
+        let center = NSWorkspace.shared.notificationCenter
+        for token in workspaceTokens {
+            center.removeObserver(token)
+        }
+        for workItem in followUpWorkItems {
+            workItem.cancel()
+        }
+    }
+
+    func setActive(_ isActive: Bool) {
+        guard !stopped, active != isActive else { return }
+        active = isActive
+        if isActive {
+            installWorkspaceObservers()
+            refreshBackgroundApps()
+        } else {
+            removeWorkspaceObservers()
+            for workItem in followUpWorkItems {
+                workItem.cancel()
+            }
+            followUpWorkItems.removeAll()
+            backgroundRefreshPending = false
+            backgroundApps.removeAll()
+            backgroundASNRefs.removeAll()
+        }
+    }
+
+    func stop() {
+        guard !stopped else { return }
+        stopped = true
+        active = false
+        removeWorkspaceObservers()
+        for workItem in followUpWorkItems {
+            workItem.cancel()
+        }
+        followUpWorkItems.removeAll()
+    }
+
+    private func installWorkspaceObservers() {
+        guard workspaceTokens.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
             NSWorkspace.didLaunchApplicationNotification,
@@ -190,31 +233,14 @@ final class RunningAppsMonitor {
             }
             workspaceTokens.append(token)
         }
-        refreshBackgroundApps()
     }
 
-    deinit {
-        let center = NSWorkspace.shared.notificationCenter
-        for token in workspaceTokens {
-            center.removeObserver(token)
-        }
-        for workItem in followUpWorkItems {
-            workItem.cancel()
-        }
-    }
-
-    func stop() {
-        guard !stopped else { return }
-        stopped = true
+    private func removeWorkspaceObservers() {
         let center = NSWorkspace.shared.notificationCenter
         for token in workspaceTokens {
             center.removeObserver(token)
         }
         workspaceTokens.removeAll()
-        for workItem in followUpWorkItems {
-            workItem.cancel()
-        }
-        followUpWorkItems.removeAll()
     }
 
     func snapshot(
@@ -275,7 +301,7 @@ final class RunningAppsMonitor {
     }
 
     func refreshBackgroundApps() {
-        guard !stopped, LaunchServicesBackgroundAPI.shared.isSupported else { return }
+        guard !stopped, active, LaunchServicesBackgroundAPI.shared.isSupported else { return }
         if backgroundRefreshInFlight {
             backgroundRefreshPending = true
             return
@@ -299,9 +325,9 @@ final class RunningAppsMonitor {
                     !entry.bundleID.isEmpty &&
                     $0.bundleIdentifier == entry.bundleID
             }
-            // For a specific PID of a multi-instance app that already has windows,
-            // target that exact PID rather than letting LaunchServices pick another instance.
-            if matchingInstances.count > 1 && entry.windowCount > 0 {
+            // For a specific PID of a multi-instance app, target that exact PID rather
+            // than letting LaunchServices route reopen to another running instance.
+            if matchingInstances.count > 1 {
                 if app.isHidden { _ = app.unhide() }
                 _ = app.activate(options: [])
                 return
@@ -325,7 +351,31 @@ final class RunningAppsMonitor {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         config.hides = false
+        if entry.section == .background, !entry.bundleID.isEmpty {
+            let normalizedTargetPath = url.standardizedFileURL.path.lowercased()
+            let hasOtherLiveInstance = NSWorkspace.shared.runningApplications.contains {
+                !$0.isTerminated &&
+                    $0.activationPolicy == .regular &&
+                    $0.bundleIdentifier == entry.bundleID &&
+                    $0.bundleURL?.standardizedFileURL.path.lowercased() != normalizedTargetPath
+            }
+            config.createsNewApplicationInstance = hasOtherLiveInstance
+        }
         NSWorkspace.shared.openApplication(at: url, configuration: config)
+    }
+
+    func setAppHidden(_ entry: RunningAppEntry, hidden: Bool) {
+        guard !entry.isFinder, let app = verifiedRunningApp(for: entry) else { return }
+        if hidden {
+            _ = app.hide()
+        } else {
+            _ = app.unhide()
+        }
+    }
+
+    func bundleURL(for entry: RunningAppEntry) -> URL? {
+        let app = verifiedRunningApp(for: entry)
+        return resolvedBundleURL(for: entry, runningApp: app)
     }
 
     func quitApp(_ entry: RunningAppEntry, force: Bool) {
@@ -420,7 +470,7 @@ final class RunningAppsMonitor {
     }
 
     func quitAllWindowless(_ targets: [RunningAppEntry]) {
-        for target in targets where !target.isFinder && target.canQuit && !target.isSkippedOnQuitAll {
+        for target in targets where target.section == .noOpenWindows && !target.isFinder && target.canQuit && !target.isSkippedOnQuitAll {
             guard let app = verifiedRunningApp(for: target),
                   !RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") else { continue }
             _ = app.terminate()
@@ -463,7 +513,7 @@ final class RunningAppsMonitor {
     }
 
     private func handleWorkspaceNotification(_ note: Notification) {
-        guard !stopped else { return }
+        guard !stopped, active else { return }
         if note.name == NSWorkspace.didLaunchApplicationNotification ||
             note.name == NSWorkspace.didTerminateApplicationNotification {
             refreshBackgroundApps()
@@ -473,7 +523,10 @@ final class RunningAppsMonitor {
     }
 
     private func finishBackgroundRefresh(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]) {
-        guard !stopped else { return }
+        guard !stopped, active else {
+            backgroundRefreshInFlight = false
+            return
+        }
         backgroundRefreshInFlight = false
         applyBackgroundRefreshResult(queried)
 
@@ -484,7 +537,7 @@ final class RunningAppsMonitor {
     }
 
     private func applyBackgroundRefreshResult(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]) {
-        guard !stopped else { return }
+        guard !stopped, active else { return }
         var newRecords: [ExitedBackgroundApp] = []
         var newASNRefs: [String: AnyObject] = [:]
         newRecords.reserveCapacity(queried.count)
@@ -504,7 +557,7 @@ final class RunningAppsMonitor {
     }
 
     private func scheduleBackgroundFollowUpRefresh() {
-        guard !stopped, LaunchServicesBackgroundAPI.shared.isSupported else { return }
+        guard !stopped, active, LaunchServicesBackgroundAPI.shared.isSupported else { return }
         for item in followUpWorkItems {
             item.cancel()
         }

@@ -7,6 +7,7 @@ import ObjectiveC.runtime
     static let isInstalled = install(on:BarPanel.self) { $0.background.prefersActiveGlass }
     static let isShelfInstalled = install(on:ShelfPanel.self) { $0.prefersActiveGlass }
     static let isStickiesInstalled = install(on:StickiesPanel.self) { $0.prefersActiveGlass }
+    static let isRunningAppsInstalled = install(on:RunningAppsPanel.self) { $0.prefersActiveGlass }
     static let isPreviewInstalled = install(on:PreviewPanel.self) { $0.prefersActiveGlass }
     static let isAlertPopoverInstalled = install(on:ShelfAlertPopoverPanel.self) { $0.prefersActiveGlass }
 

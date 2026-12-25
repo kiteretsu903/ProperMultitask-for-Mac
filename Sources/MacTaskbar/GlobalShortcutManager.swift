@@ -98,6 +98,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
 
     private(set) var requestedSettings = ShortcutSettings.disabled
     private(set) var requestedStickiesEnabled = true
+    private(set) var requestedRunningAppsEnabled = true
     private(set) var requestedAppPanelOnly = false
     private(set) var actionStates: [ShortcutAction: ShortcutRegistrationState] = [:]
     private(set) var taskbarSlotsState: ShortcutRegistrationState = .off
@@ -178,8 +179,10 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     var hasAnyEnabled: Bool {
         requestedSettings.appPanelMode != .off ||
             (!requestedAppPanelOnly && requestedSettings.taskbarSlotModifier != .off) ||
-            requestedSettings.activeSingleBindings(stickiesEnabled: requestedStickiesEnabled)
-                .contains { Self.allowsAction($0.0, appPanelOnly: requestedAppPanelOnly) }
+            requestedSettings.activeSingleBindings(
+                stickiesEnabled: requestedStickiesEnabled,
+                runningAppsEnabled: requestedRunningAppsEnabled
+            ).contains { Self.allowsAction($0.0, appPanelOnly: requestedAppPanelOnly) }
     }
 
     var hasRegistrationFailure: Bool {
@@ -251,6 +254,7 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
     func configure(
         settings: ShortcutSettings,
         stickiesEnabled: Bool,
+        runningAppsEnabled: Bool = true,
         appPanelOnly: Bool = false,
         forceLaunchpadTakeover: Bool = false
     ) {
@@ -264,24 +268,28 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
             !forceLaunchpadTakeover &&
             requestedSettings == normalized &&
             requestedStickiesEnabled == stickiesEnabled &&
+            requestedRunningAppsEnabled == runningAppsEnabled &&
             requestedAppPanelOnly == appPanelOnly
         if canReuseConfiguration { return }
 
         requestedSettings = normalized
         requestedStickiesEnabled = stickiesEnabled
+        requestedRunningAppsEnabled = runningAppsEnabled
         requestedAppPanelOnly = appPanelOnly
         paused = false
         recording = false
         unregister()
 
-        var configuredCombos = normalized.activeSingleBindings(stickiesEnabled: true).map(\.1)
+        var configuredCombos = normalized.activeSingleBindings(stickiesEnabled: true, runningAppsEnabled: true).map(\.1)
         if normalized.taskbarSlotModifier != .off {
             configuredCombos.append(contentsOf: normalized.taskbarSlotModifier.slotCombos().map(\.1))
         }
 
         var candidates: [(trigger: GlobalShortcutTrigger, id: UInt32, combo: KeyCombo)] = []
-        for (action, combo) in normalized.activeSingleBindings(stickiesEnabled: stickiesEnabled)
-        where Self.allowsAction(action, appPanelOnly: appPanelOnly) {
+        for (action, combo) in normalized.activeSingleBindings(
+            stickiesEnabled: stickiesEnabled,
+            runningAppsEnabled: runningAppsEnabled
+        ) where Self.allowsAction(action, appPanelOnly: appPanelOnly) {
             candidates.append((.action(action), action.hotKeyID, combo))
         }
         let taskbarSlotsEnabled = !appPanelOnly && normalized.taskbarSlotModifier != .off
@@ -360,6 +368,9 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         if !appPanelOnly {
             for action in ShortcutAction.stickiesActions where !stickiesEnabled && normalized.bindings[action] != nil {
                 actionStates[action] = .unavailable("Stickies is turned off.")
+            }
+            if !runningAppsEnabled && normalized.bindings[.toggleRunningApps] != nil {
+                actionStates[.toggleRunningApps] = .unavailable("Running Apps is turned off.")
             }
         }
 

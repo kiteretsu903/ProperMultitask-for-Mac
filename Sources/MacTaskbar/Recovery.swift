@@ -185,9 +185,36 @@ final class Settings {
         get { defaults.object(forKey: "floatingCapsules") as? Bool ?? true }
         set { defaults.set(newValue,forKey: "floatingCapsules"); changed?() }
     }
+    var runningAppsEnabled: Bool {
+        get { defaults.object(forKey: "runningAppsEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "runningAppsEnabled"); changed?() }
+    }
+    var runningAppsOpenTrigger: PopoverOpenTrigger {
+        get { defaults.string(forKey: "runningAppsOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .hover }
+        set { defaults.set(newValue.rawValue, forKey: "runningAppsOpenTrigger"); changed?() }
+    }
+    var runningAppsShowCountBadge: Bool {
+        get { defaults.object(forKey: "runningAppsShowCountBadge") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "runningAppsShowCountBadge"); changed?() }
+    }
+    var excludedQuitAllApps: [String] {
+        get {
+            let raw = defaults.stringArray(forKey: "excludedQuitAllApps") ?? []
+            return Array(Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        }
+        set {
+            let normalized = Array(Set(newValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+            guard normalized != excludedQuitAllApps else { return }
+            defaults.set(normalized, forKey: "excludedQuitAllApps"); changed?()
+        }
+    }
     var stickiesEnabled: Bool {
         get { defaults.object(forKey: "stickiesEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "stickiesEnabled"); changed?() }
+    }
+    var stickiesOpenTrigger: PopoverOpenTrigger {
+        get { defaults.string(forKey: "stickiesOpenTrigger").flatMap(PopoverOpenTrigger.init(rawValue:)) ?? .hover }
+        set { defaults.set(newValue.rawValue, forKey: "stickiesOpenTrigger"); changed?() }
     }
     var stickiesCardSize: StickyCardSize {
         get { defaults.string(forKey: "stickiesCardSize").flatMap(StickyCardSize.init(rawValue:)) ?? .standard }

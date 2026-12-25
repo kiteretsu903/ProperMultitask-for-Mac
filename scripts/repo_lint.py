@@ -62,6 +62,8 @@ SHELF_MOTION_RATE_OWNERS = {
     "Sources/MacTaskbar/VistaLightView.swift",
     "Sources/MacTaskbar/StickiesContent.swift",
     "Sources/MacTaskbar/StickiesController.swift",
+    "Sources/MacTaskbar/RunningAppsContent.swift",
+    "Sources/MacTaskbar/RunningAppsController.swift",
     "Sources/MacTaskbar/StickyFloatingWindow.swift",
     "Sources/MacTaskbar/ShelfAlertPopover.swift",
     "Sources/MacTaskbar/TaskbarControl.swift",

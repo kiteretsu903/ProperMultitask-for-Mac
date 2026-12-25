@@ -352,7 +352,7 @@ enum PreviewAction: CaseIterable, Hashable {
     func show(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               sessionAlreadyStarted: Bool = false,
-              handoffFrom: HoverPopoverPose? = nil,
+              consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               isStillValid: @escaping () -> Bool = { true },
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
@@ -378,7 +378,7 @@ enum PreviewAction: CaseIterable, Hashable {
         guard snapshots.permitted && !missing.isEmpty else {
             guard isStillValid() else { return }
             present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
-                    previewHeight:previewHeight,handoffFrom:handoffFrom,
+                    previewHeight:previewHeight,consumeHandoff:consumeHandoff,
                     canCreateWindow:canCreateWindow,choose:choose,perform:perform)
             return
         }
@@ -399,17 +399,18 @@ enum PreviewAction: CaseIterable, Hashable {
             guard isStillValid() else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                          previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
-                         handoffFrom:handoffFrom,
+                         consumeHandoff:consumeHandoff,
                          canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
     }
     private func present(windows: [TrackedWindow], anchor: NSRect, screen: NSScreen, snapshots: SnapshotService,
               style: TaskbarStyle, previewHeight: CGFloat,
               initialImages: [WindowIdentity:NSImage] = [:], prepared: Set<WindowIdentity> = [],
-              handoffFrom: HoverPopoverPose? = nil,
+              consumeHandoff: (() -> HoverPopoverPose?)? = nil,
               canCreateWindow: @escaping (TrackedWindow) async -> Bool,
               choose: @escaping (TrackedWindow) -> Void,
               perform: @escaping (TrackedWindow,PreviewAction) -> Void) {
+        let handoffFrom = consumeHandoff?()
         let destinationID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         let currentWindows = latestWindows.map { latest in windows.map { latest[$0.identity] ?? $0 } } ?? windows
         let initialClosed = latestWindows.map { latest in Set(windows.map(\.identity).filter { latest[$0] == nil }) } ?? []

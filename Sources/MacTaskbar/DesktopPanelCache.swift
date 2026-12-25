@@ -13,6 +13,9 @@ struct DesktopPanelContent: Equatable {
     let alignment: TaskbarAlignment
     let buttonWidth: Double
     let showAppsLabel: Bool
+    let runningAppsEnabled: Bool
+    let runningAppsShowCountBadge: Bool
+    let runningAppsBadgeCount: Int
     let stickiesEnabled: Bool
     let groupByApp: Bool
     let mergeMode: AppMergeMode
@@ -171,6 +174,9 @@ extension TaskbarController {
                     icons: current.map { appIcons[TaskbarAppIdentity($0.identity)].map(ObjectIdentifier.init) },
                     style: settings.barStyle,alignment: settings.barAlignment,buttonWidth: settings.buttonWidth,
                     showAppsLabel:settings.showAppsLabel,
+                    runningAppsEnabled:settings.runningAppsEnabled,
+                    runningAppsShowCountBadge:settings.runningAppsShowCountBadge,
+                    runningAppsBadgeCount:settings.runningAppsEnabled && settings.runningAppsShowCountBadge ? cachedRunningAppsSnapshot.badgeCount : 0,
                     stickiesEnabled:settings.stickiesEnabled,
                     groupByApp: settings.groupItemsByApp,mergeMode: settings.mergeMode,showAppNames: settings.showMergedAppName,
                     notificationBadgesEnabled: settings.taskbarNotificationBadges,

@@ -53,6 +53,7 @@ import TaskbarCore
     var body: some View {
         Group {
             appPanelSection
+            runningAppsSection
             stickiesSection
             taskbarSection
             applicationSection
@@ -140,6 +141,35 @@ import TaskbarCore
                 retryButton.accessibilityIdentifier("shortcut-retry-button")
             }
         }
+    }
+
+    private var runningAppsSection: some View {
+        Section {
+            if settings.appPanelOnlyMode {
+                Text("Unavailable in App Panel only mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !settings.runningAppsEnabled {
+                HStack(spacing: 8) {
+                    Text("Running Apps is turned off.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Enable Running Apps") {
+                        settings.runningAppsEnabled = true
+                        model.refresh()
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shortcut-enable-running-apps")
+                }
+            }
+
+            shortcutRow(for: .toggleRunningApps)
+                .disabled(settings.appPanelOnlyMode || !settings.runningAppsEnabled)
+        } header: {
+            Text("Running Apps").font(.headline)
+        }
+        .disabled(settings.appPanelOnlyMode)
     }
 
     private var stickiesSection: some View {
