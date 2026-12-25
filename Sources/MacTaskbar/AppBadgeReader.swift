@@ -302,6 +302,13 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
             }
             for item in items {
                 AXUIElementSetMessagingTimeout(item, 0.15)
+                // Resolving a Dock folder as a Bundle can request access to Downloads.
+                var subrole: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(item, kAXSubroleAttribute as CFString, &subrole) == .success else {
+                    complete = false
+                    continue
+                }
+                guard subrole as? String == kAXApplicationDockItemSubrole else { continue }
                 var urlRef: CFTypeRef?
                 var bundleID: String?
                 if AXUIElementCopyAttributeValue(item, kAXURLAttribute as CFString, &urlRef) == .success {

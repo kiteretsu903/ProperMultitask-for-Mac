@@ -793,6 +793,32 @@ final class StickyNotesRuntimeTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstEditLaysOutFallbackGlyphs() throws {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 224),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        let editor = StickyMarkdownTextView(frame: panel.contentLayoutRect)
+        editor.isRichText = false
+        panel.contentView = editor
+        editor.applyMarkdownStyling()
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let text = "验收笔记 · Tahoe\nCafé ☀"
+        func checkInsertion() throws {
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            layout.ensureLayout(for: try XCTUnwrap(editor.textContainer))
+            XCTAssertEqual(editor.string, text)
+            for index in [0, 1, 2, 3, text.utf16.count - 1] {
+                XCTAssertNotEqual(layout.glyph(at: layout.glyphIndexForCharacter(at: index)), 0)
+            }
+        }
+        try checkInsertion()
+        editor.selectAll(nil)
+        editor.setMarkedText("yanshou", selectedRange: NSRange(location: 7, length: 0),
+                             replacementRange: editor.selectedRange())
+        try checkInsertion()
+    }
+
+    @MainActor
     func testIncrementalEditingAndCursorSwitchMatchFreshFullRestyle() {
         _ = NSApplication.shared
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 220),

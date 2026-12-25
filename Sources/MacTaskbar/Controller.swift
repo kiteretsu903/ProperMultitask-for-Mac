@@ -157,6 +157,7 @@ import TaskbarCore
     #endif
     var tokens: [NSObjectProtocol] = []
     var runningAppsObserver: NSKeyValueObservation?
+    private var appearanceObserver: NSKeyValueObservation?
     private var runningBundleIDs = Set<String>()
     var globalMouseMonitor: Any?
     var localMouseMonitor: Any?
@@ -405,15 +406,8 @@ import TaskbarCore
                 for id in Array(self.fullscreenReveal.keys) { self.fullscreenReveal[id]?.resetDwell() }
                 self.updateFullscreenReveal(renderChanges: false)
                 if modeChanged || themeChanged || overlayChanged {
-                    self.cancelPreviewHover(); self.preview.applyStyle(self.settings.style)
-                    // Update inactive desktops and retiring surfaces immediately too;
-                    // inventory/layout reconciliation may be deferred during motion.
-                    let bars = Array(self.panels.values) + Array(self.desktopPanelCache.panels.values)
-                        + Array(self.desktopPanelCache.fullscreen.values) + self.desktopPanelCache.retiring
-                    for bar in bars {
-                        bar.background.configure(self.settings.barStyle)
-                        (bar.buttons + [bar.shelfButton, bar.runningAppsButton, bar.stickiesButton]).forEach { $0.applyStyle(self.settings.barStyle) }
-                    }
+                    self.cancelPreviewHover()
+                    self.applyTaskbarAppearance()
                 } else { self.preview.hide() }
                 self.render()
             }
@@ -497,6 +491,17 @@ import TaskbarCore
             MainActor.assumeIsolated { self?.activeSpaceDidChange() }
         })
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.inventoryStopped, !self.settings.appPanelOnlyMode else { return }
+                let style = self.settings.style
+                guard style.followsSystemAppearance, !style.usesLiquidGlass else { return }
+                self.applyTaskbarAppearance()
+                self.runningApps.applyStyle(style)
+                self.stickies.applyStyle(style, cardSize: self.settings.stickiesCardSize,
+                                         customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
+            }
+        }
         runningAppsObserver = NSWorkspace.shared.observe(\.runningApplications, options: []) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.inventoryStopped else { return }
@@ -568,6 +573,18 @@ import TaskbarCore
         refresh()
         if settings.appPanelOnlyMode { rectangle.refresh(self) }
         if !settings.appPanelOnlyMode && LaunchOrigin.shouldShowPermissionSettings(accessibility:AXIsProcessTrusted(),isolated:shelfProof,atLogin:launchedAtLogin) { showSettings(page:.general) }
+    }
+    private func applyTaskbarAppearance() {
+        preview.applyStyle(settings.style)
+        // Include inactive desktops and retiring surfaces even during deferred layout.
+        let bars = Array(panels.values) + Array(desktopPanelCache.panels.values)
+            + Array(desktopPanelCache.fullscreen.values) + desktopPanelCache.retiring
+        let style = settings.barStyle
+        for bar in bars {
+            bar.background.configure(style)
+            if !bar.pinnedDivider.isHidden { bar.pinnedDivider.configure(style, size: bar.pinnedDivider.bounds.size) }
+            (bar.buttons + [bar.shelfButton, bar.runningAppsButton, bar.stickiesButton]).forEach { $0.applyStyle(style) }
+        }
     }
     private func syncMouseMonitors() {
         guard !inventoryStopped else { removeMouseMonitors(); return }
@@ -1393,6 +1410,7 @@ import TaskbarCore
         for state in pendingAXRetries.values { state.work?.cancel() }
         pendingAXRetries.removeAll()
         runningAppsObserver?.invalidate(); runningAppsObserver = nil
+        appearanceObserver?.invalidate(); appearanceObserver = nil
         service.onInventoryEvent = nil; service.resetObservers(); service.stopContentChecks()
         workArea.reset()
     }

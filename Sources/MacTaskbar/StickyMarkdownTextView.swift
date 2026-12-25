@@ -869,6 +869,8 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
                 Self.applyRunStyling(localRuns, to: storage, totalLength: totalRange.length,
                                      typo: typo, palette: palette, activeLineRange: nextActiveLine,
                                      outHiddenSpans: &localHidden)
+                // During insertion TextKit can lay out the reset fonts before lazy fallback runs.
+                storage.fixFontAttribute(in: dirtyRange)
             }
             var activeToggleDiff: Set<HiddenSpan> = []
             for run in updatedRuns where run.kind == .syntaxMarker && run.range.location + run.range.length <= totalRange.length {
@@ -927,6 +929,8 @@ final class StickyLayoutManagerDelegate: NSObject, NSLayoutManagerDelegate {
         Self.applyRunStyling(runs, to: storage, totalLength: totalRange.length,
                              typo: typo, palette: palette, activeLineRange: nextActiveLine,
                              outHiddenSpans: &newHiddenSpans)
+        // Committing marked text takes the full restyle path.
+        storage.fixFontAttribute(in: totalRange)
         storage.endEditing()
         if textChanged || newHiddenSpans != previousHiddenSpans {
             let changedSpans = textChanged
