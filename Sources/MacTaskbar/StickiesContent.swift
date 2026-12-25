@@ -390,8 +390,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                                 .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                         }
                         .buttonStyle(.plain)
-                        .help(isPinned ? "Unpin Floating Window" : "Float Above Windows")
-                        .accessibilityLabel(isPinned ? "Unpin Sticky" : "Float Sticky Window")
+                        .help(isPinned ? L10n.tr("Unpin Floating Window") : L10n.tr("Float Above Windows"))
+                        .accessibilityLabel(isPinned ? L10n.tr("Unpin Sticky") : L10n.tr("Float Sticky Window"))
                         .accessibilityIdentifier("sticky-float-\(note.id.uuidString)")
                     }
 
@@ -406,8 +406,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canShrink)
-                    .help("Smaller Text (Command--)")
-                    .accessibilityLabel("Smaller Text")
+                    .help(L10n.tr("Smaller Text (Command--)"))
+                    .accessibilityLabel(L10n.tr("Smaller Text"))
 
                     Button {
                         onAdjustFontSize(1)
@@ -420,8 +420,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canGrow)
-                    .help("Larger Text (Command-+)")
-                    .accessibilityLabel("Larger Text")
+                    .help(L10n.tr("Larger Text (Command-+)"))
+                    .accessibilityLabel(L10n.tr("Larger Text"))
 
                     if isFloatingWindow {
                         Button {
@@ -434,8 +434,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                                 .background(Circle().fill(Color.primary.opacity(dark ? 0.14 : 0.08)))
                         }
                         .buttonStyle(.plain)
-                        .help("Unpin (Command-W)")
-                        .accessibilityLabel("Unpin Sticky")
+                        .help(L10n.tr("Unpin (Command-W)"))
+                        .accessibilityLabel(L10n.tr("Unpin Sticky"))
                         .accessibilityIdentifier("sticky-unpin-\(note.id.uuidString)")
                     } else if let onDelete {
                         Button {
@@ -448,8 +448,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                                 .background(Circle().fill(Color.red.opacity(dark ? 0.22 : 0.14)))
                         }
                         .buttonStyle(.plain)
-                        .help("Delete Sticky")
-                        .accessibilityLabel("Delete Sticky")
+                        .help(L10n.tr("Delete Sticky"))
+                        .accessibilityLabel(L10n.tr("Delete Sticky"))
                         .accessibilityIdentifier("sticky-delete-\(note.id.uuidString)")
                     }
                 }
@@ -790,7 +790,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         clipMask.position = CGPoint(x: 0, y: Self.collapsedSize / 2)
         clipMask.bounds = CGRect(x: 0, y: 0, width: 0, height: Self.collapsedSize)
 
-        let searchSymbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Filter Stickies")?
+        let searchSymbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: L10n.tr("Filter Stickies"))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium))
         toggleButton.image = searchSymbol
         toggleButton.imagePosition = .imageOnly
@@ -799,8 +799,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         toggleButton.focusRingType = .none
         toggleButton.target = self
         toggleButton.action = #selector(handleToggleClick)
-        toggleButton.toolTip = "Filter Stickies (⌘F)"
-        toggleButton.setAccessibilityLabel("Filter Stickies")
+        toggleButton.toolTip = L10n.tr("Filter Stickies (⌘F)")
+        toggleButton.setAccessibilityLabel(L10n.tr("Filter Stickies"))
         toggleButton.setAccessibilityIdentifier("stickies-search-toggle")
         toggleButton.frame = CGRect(x: 0, y: 0, width: Self.collapsedSize, height: Self.collapsedSize)
         addSubview(toggleButton)
@@ -813,7 +813,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         searchField.drawsBackground = false
         searchField.focusRingType = .none
         searchField.font = NSFont.systemFont(ofSize: 12.5)
-        searchField.placeholderString = "Filter stickies…"
+        searchField.placeholderString = L10n.tr("Filter stickies…")
         searchField.lineBreakMode = .byTruncatingTail
         searchField.delegate = self
         searchField.setAccessibilityIdentifier("stickies-search-input")
@@ -828,7 +828,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         countLabel.isHidden = true
         contentContainer.addSubview(countLabel)
 
-        let clearSymbol = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close Filter")?
+        let clearSymbol = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L10n.tr("Close Filter"))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
         clearButton.image = clearSymbol
         clearButton.imagePosition = .imageOnly
@@ -935,7 +935,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         if (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true && searchField.stringValue != query {
             searchField.stringValue = query
         }
-        let clearTitle = query.isEmpty ? "Close Filter" : "Clear Filter"
+        let clearTitle = query.isEmpty ? L10n.tr("Close Filter") : L10n.tr("Clear Filter")
         clearButton.toolTip = clearTitle
         clearButton.setAccessibilityLabel(clearTitle)
 
@@ -1447,10 +1447,10 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("No matching stickies")
+            Text(L10n.tr("No matching stickies"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
-            Button("Clear Filter") {
+            Button(L10n.tr("Clear Filter")) {
                 model.onCloseSearch?()
             }
             .buttonStyle(.bordered)
@@ -1515,8 +1515,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     }
                 }
         )
-        .help("Drag vertically to resize card height, double-click to reset")
-        .accessibilityLabel("Resize Sticky Cards")
+        .help(L10n.tr("Drag vertically to resize card height, double-click to reset"))
+        .accessibilityLabel(L10n.tr("Resize Sticky Cards"))
     }
 
     private var emptyState: some View {
@@ -1528,10 +1528,10 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(.orange)
-                    Text("Stickies Unavailable")
+                    Text(L10n.tr("Stickies Unavailable"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
-                    Button("Open Settings…") {
+                    Button(L10n.tr("Open Settings…")) {
                         model.onOpenSettings?()
                     }
                     .buttonStyle(.bordered)
@@ -1554,7 +1554,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                                 .foregroundStyle(emptyHovered ? Color.primary : Color.secondary)
                         }
                         .frame(width: 32, height: 32)
-                        Text("New Sticky")
+                        Text(L10n.tr("New Sticky"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(emptyHovered ? Color.primary : Color.secondary)
                     }
@@ -1576,8 +1576,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                         withAnimation(.easeOut(duration: 0.14)) { emptyHovered = inside }
                     }
                 }
-                .help("New Sticky")
-                .accessibilityLabel("New Sticky")
+                .help(L10n.tr("New Sticky"))
+                .accessibilityLabel(L10n.tr("New Sticky"))
                 .accessibilityIdentifier("stickies-empty-new")
             }
         }
@@ -1708,17 +1708,17 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         .disabled(model.loadError != nil)
         .opacity(model.loadError != nil ? 0.45 : 1)
         .padding(.top, StickyStripLayout.titleBarHeight + StickyStripLayout.titleSpacing)
-        .help("New Sticky (Command-N)")
-        .accessibilityLabel("New Sticky")
+        .help(L10n.tr("New Sticky (Command-N)"))
+        .accessibilityLabel(L10n.tr("New Sticky"))
         .accessibilityIdentifier("stickies-add-button")
     }
 
     private var undoToast: some View {
         let shape = Capsule(style: .continuous)
         return HStack(spacing: 10) {
-            Text("Sticky deleted")
+            Text(L10n.tr("Sticky deleted"))
                 .font(.system(size: 12, weight: .medium))
-            Button("Undo") {
+            Button(L10n.tr("Undo")) {
                 model.onUndoDelete?()
             }
             .buttonStyle(.bordered)
@@ -1750,7 +1750,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
                 .font(.caption)
                 .lineLimit(2)
             Spacer(minLength: 4)
-            Button("Settings…") {
+            Button(L10n.tr("Settings…")) {
                 model.onOpenSettings?()
             }
             .buttonStyle(.bordered)

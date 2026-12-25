@@ -479,7 +479,7 @@ import TaskbarCore
                 backing: .buffered,
                 defer: false
             )
-            p.title = "Stickies"
+            p.title = L10n.tr("Stickies")
             p.level = .popUpMenu
             p.isOpaque = false
             p.backgroundColor = .clear
@@ -1453,7 +1453,7 @@ import TaskbarCore
             sceneModel?.saveError = nil
         } catch {
             if loadError == nil {
-                saveError = "Could not save stickies: \(error.localizedDescription)"
+                saveError = L10n.fmt("Could not save stickies: %@", error.localizedDescription)
                 sceneModel?.saveError = saveError
             }
             onDataChanged?()
@@ -1467,10 +1467,10 @@ import TaskbarCore
             guard let self else { return }
             await self.ensureLoaded()
             guard self.loadError == nil else {
-                self.statusMessage = "Export blocked: the stickies file could not be read."
+                self.statusMessage = L10n.tr("Export blocked: the stickies file could not be read.")
                 self.onDataChanged?()
-                self.presentErrorAlert(title: "Cannot Export Stickies",
-                                       message: self.loadError ?? "The stickies file could not be read.",
+                self.presentErrorAlert(title: L10n.tr("Cannot Export Stickies"),
+                                       message: self.loadError ?? L10n.tr("The stickies file could not be read."),
                                        on: parentWindow)
                 return
             }
@@ -1483,7 +1483,7 @@ import TaskbarCore
             savePanel.allowedContentTypes = [.json]
             savePanel.canCreateDirectories = true
             savePanel.nameFieldStringValue = Self.defaultExportFilename()
-            savePanel.title = "Export Stickies"
+            savePanel.title = L10n.tr("Export Stickies")
 
             let response = await self.runModalPanel(savePanel, on: parentWindow)
             guard response == .OK, let url = savePanel.url else { return }
@@ -1491,12 +1491,14 @@ import TaskbarCore
                 let data = try self.document.encode()
                 try data.write(to: url, options: .atomic)
                 let count = self.document.notes.count
-                self.statusMessage = "Exported \(count) \(count == 1 ? "sticky" : "stickies")."
+                self.statusMessage = count == 1
+                    ? L10n.tr("Exported 1 sticky.")
+                    : L10n.fmt("Exported %lld stickies.", count)
                 self.onDataChanged?()
             } catch {
-                self.statusMessage = "Export failed: \(error.localizedDescription)"
+                self.statusMessage = L10n.fmt("Export failed: %@", error.localizedDescription)
                 self.onDataChanged?()
-                self.presentErrorAlert(title: "Export Failed", message: error.localizedDescription, on: parentWindow)
+                self.presentErrorAlert(title: L10n.tr("Export Failed"), message: error.localizedDescription, on: parentWindow)
             }
         }
     }
@@ -1514,7 +1516,7 @@ import TaskbarCore
             openPanel.allowedContentTypes = [.json]
             openPanel.allowsMultipleSelection = false
             openPanel.canChooseDirectories = false
-            openPanel.title = "Import Stickies"
+            openPanel.title = L10n.tr("Import Stickies")
 
             let response = await self.runModalPanel(openPanel, on: parentWindow)
             guard response == .OK, let url = openPanel.url else { return }
@@ -1524,10 +1526,10 @@ import TaskbarCore
                 let data = try Data(contentsOf: url)
                 incoming = try StickyNotesDocument.decode(data)
             } catch {
-                self.statusMessage = "Import failed: \(error.localizedDescription)"
+                self.statusMessage = L10n.fmt("Import failed: %@", error.localizedDescription)
                 self.onDataChanged?()
-                self.presentErrorAlert(title: "Could Not Import Stickies",
-                                       message: "The selected file is not a valid ProperTaskbar stickies export. \(error.localizedDescription)",
+                self.presentErrorAlert(title: L10n.tr("Could Not Import Stickies"),
+                                       message: L10n.fmt("The selected file is not a valid ProperTaskbar stickies export. %@", error.localizedDescription),
                                        on: parentWindow)
                 return
             }
@@ -1543,15 +1545,19 @@ import TaskbarCore
                 self.clearUndoState()
                 switch mode {
                 case .merge:
-                    self.statusMessage = "Merged \(result.addedCount) \(result.addedCount == 1 ? "sticky" : "stickies") (\(result.skippedDuplicates) skipped)."
+                    self.statusMessage = result.addedCount == 1
+                        ? L10n.fmt("Merged 1 sticky (%lld skipped).", result.skippedDuplicates)
+                        : L10n.fmt("Merged %1$lld stickies (%2$lld skipped).", result.addedCount, result.skippedDuplicates)
                 case .replace:
-                    self.statusMessage = "Replaced stickies with \(result.addedCount) imported \(result.addedCount == 1 ? "sticky" : "stickies")."
+                    self.statusMessage = result.addedCount == 1
+                        ? L10n.tr("Replaced stickies with 1 imported sticky.")
+                        : L10n.fmt("Replaced stickies with %lld imported stickies.", result.addedCount)
                 }
                 self.onDataChanged?()
             } catch {
-                self.statusMessage = "Import failed: \(error.localizedDescription)"
+                self.statusMessage = L10n.fmt("Import failed: %@", error.localizedDescription)
                 self.onDataChanged?()
-                self.presentErrorAlert(title: "Import Failed", message: error.localizedDescription, on: parentWindow)
+                self.presentErrorAlert(title: L10n.tr("Import Failed"), message: error.localizedDescription, on: parentWindow)
             }
         }
     }
@@ -1567,16 +1573,16 @@ import TaskbarCore
     private func promptImportMode(count: Int, allowMerge: Bool, on parentWindow: NSWindow?) async -> StickyNotesDocument.ImportMode? {
         let alert = NSAlert()
         alert.alertStyle = allowMerge ? .informational : .warning
-        alert.messageText = "Import \(count) \(count == 1 ? "sticky" : "stickies")?"
+        alert.messageText = count == 1 ? L10n.tr("Import 1 sticky?") : L10n.fmt("Import %lld stickies?", count)
         if allowMerge {
-            alert.informativeText = "Merge keeps your existing stickies and adds new ones. Replace All replaces your current stickies with the imported file."
-            alert.addButton(withTitle: "Merge")
-            alert.addButton(withTitle: "Replace All")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.tr("Merge keeps your existing stickies and adds new ones. Replace All replaces your current stickies with the imported file.")
+            alert.addButton(withTitle: L10n.tr("Merge"))
+            alert.addButton(withTitle: L10n.tr("Replace All"))
+            alert.addButton(withTitle: L10n.tr("Cancel"))
         } else {
-            alert.informativeText = "Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies."
-            alert.addButton(withTitle: "Replace All")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.tr("Your existing stickies file could not be read, so Merge is unavailable. Replace All overwrites that file with the imported stickies.")
+            alert.addButton(withTitle: L10n.tr("Replace All"))
+            alert.addButton(withTitle: L10n.tr("Cancel"))
         }
 
         NSApp.activate(ignoringOtherApps: true)
@@ -1602,7 +1608,7 @@ import TaskbarCore
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L10n.tr("OK"))
         NSApp.activate(ignoringOtherApps: true)
         if let parentWindow, parentWindow.isVisible {
             alert.beginSheetModal(for: parentWindow)

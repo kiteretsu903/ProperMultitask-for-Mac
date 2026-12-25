@@ -66,7 +66,7 @@ import TaskbarCore
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),withIntermediateDirectories: true)
             try JSONEncoder().encode(order).write(to: url,options: .atomic)
         }
-        writer.onFailure = { [weak self] error in self?.notice = "Could not save taskbar order: \(error.localizedDescription)" }
+        writer.onFailure = { [weak self] error in self?.notice = L10n.fmt("Could not save taskbar order: %@", error.localizedDescription) }
         return writer
     }()
     private var deferredFullscreenCheck = false
@@ -193,7 +193,7 @@ import TaskbarCore
             windowOrder = try JSONDecoder().decode(TaskbarOrder.self, from: Data(contentsOf: orderURL))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
         } catch {
-            notice = "Could not load taskbar order: \(error.localizedDescription)"
+            notice = L10n.fmt("Could not load taskbar order: %@", error.localizedDescription)
         }
     }
     func start(launchedAtLogin: Bool = false) {
@@ -683,7 +683,7 @@ import TaskbarCore
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
             watchdogStarted = false
-            notice = "Crash recovery for the App Panel shortcut could not start."
+            notice = L10n.tr("Crash recovery for the App Panel shortcut could not start.")
         }
     }
     private func startWatchdogIfNeeded() {
@@ -2483,7 +2483,7 @@ import TaskbarCore
         let buttonY = metrics.controlY, buttonHeight = metrics.controlHeight, gap = metrics.spacing
         let showsAppsLabel = !style.isVista && settings.showAppsLabel
         let shelfWidth = style.launcherWidth(showLabel:showsAppsLabel)
-        panel.shelfButton.text = showsAppsLabel ? "Apps" : ""
+        panel.shelfButton.text = showsAppsLabel ? L10n.tr("Apps") : ""
         panel.shelfButton.roundedSquare = !showsAppsLabel
         panel.shelfButton.frame = NSRect(x:metrics.leadingInset,y:style.isVista ? 0 : buttonY,
                                          width:shelfWidth,height:style.launcherHeight)
@@ -2504,8 +2504,8 @@ import TaskbarCore
         panel.runningAppsButton.showsSingleCount = settings.runningAppsShowCountBadge
         panel.runningAppsButton.count = settings.runningAppsShowCountBadge ? runningAppsCount : 0
         panel.runningAppsButton.roundedSquare = !(settings.runningAppsShowCountBadge && runningAppsCount >= 1)
-        panel.runningAppsButton.toolTip = runningAppsCount > 0 ? "Running Apps (\(runningAppsCount))" : "Running Apps"
-        panel.runningAppsButton.setAccessibilityLabel(runningAppsCount > 0 ? "Running Apps, \(runningAppsCount) running" : "Running Apps")
+        panel.runningAppsButton.toolTip = runningAppsCount > 0 ? L10n.fmt("Running Apps (%lld)", runningAppsCount) : L10n.tr("Running Apps")
+        panel.runningAppsButton.setAccessibilityLabel(runningAppsCount > 0 ? L10n.fmt("Running Apps, %lld running", runningAppsCount) : L10n.tr("Running Apps"))
         panel.runningAppsButton.frame = NSRect(x: metrics.leadingInset + shelfSpace, y: buttonY, width: runningAppsWidth, height: buttonHeight)
         panel.runningAppsButton.selected = runningAppsEnabled && !preparing && runningApps.isLockedOpen && runningApps.displayID == display.geometry.id
 
@@ -2578,7 +2578,7 @@ import TaskbarCore
                 b.selected = false
                 let (appName, running) = pinnedAppStatus(for: bundleID)
                 b.showsRunningIndicator = running
-                b.setAccessibilityLabel(running ? "\(appName), running" : appName)
+                b.setAccessibilityLabel(running ? L10n.fmt("%@, running", appName) : appName)
                 b.setAccessibilityIdentifier(key)
                 b.toolTip = appName
                 b.clicked = { [weak self,weak b] in
@@ -2659,11 +2659,11 @@ import TaskbarCore
             b.groupsReorderPreview = isPinned || settings.groupItemsByApp
             configureReorderCallbacks(for: b)
             b.selected = selectedForFeedback(members)
-            let accessibilityLabel = members.count > 1 ? "\(window.appName), \(members.count) windows" :
-                (b.text.isEmpty ? window.appName : "\(window.appName): \(b.text)")
-            b.setAccessibilityLabel(b.showsRunningIndicator && members.count == 1 ? "\(accessibilityLabel), running" : accessibilityLabel)
+            let accessibilityLabel = members.count > 1 ? L10n.fmt("%1$@, %2$lld windows", window.appName, members.count) :
+                (b.text.isEmpty ? window.appName : L10n.fmt("%1$@: %2$@", window.appName, b.text))
+            b.setAccessibilityLabel(b.showsRunningIndicator && members.count == 1 ? L10n.fmt("%@, running", accessibilityLabel) : accessibilityLabel)
             b.setAccessibilityIdentifier(key)
-            b.toolTip = members.count > 1 ? "\(members.count) \(window.appName) windows" : (b.text.isEmpty ? window.appName : b.text)
+            b.toolTip = members.count > 1 ? L10n.fmt("%1$lld %2$@ windows", members.count, window.appName) : (b.text.isEmpty ? window.appName : b.text)
             b.clicked = { [weak self,weak b] in
                 guard let self, let b else { return }
                 if members.count > 1 { self.showPreview(members,button: b,display: display) }
@@ -2701,10 +2701,10 @@ import TaskbarCore
             let b = reusable.removeValue(forKey: "overflow") ?? TaskButton(); b.setAccessibilityIdentifier("overflow")
             let overflowX = min(x, max(metrics.leadingInset + leadingSpace, barRight - overflowWidth))
             b.frame = NSRect(x: overflowX,y: buttonY,width: overflowWidth,height: buttonHeight)
-            b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: "More windows")
+            b.icon = b.icon ?? NSImage(systemSymbolName: "ellipsis",accessibilityDescription: L10n.tr("More windows"))
             b.text = ""; b.count = 1; b.notificationBadge = nil; b.isMergedApp = false; b.compactContent = true; b.roundedSquare = true
             b.pinnedBundleID = nil; b.reorderItem = nil; b.targetTokens = []; b.selected = false
-            b.setAccessibilityLabel("More items")
+            b.setAccessibilityLabel(L10n.tr("More items"))
             let hasOverflowStubs = layout.overflow.contains { $0.windows.isEmpty }
             let overflowPinnedItems = layout.overflow.filter { pinnedSet.contains($0.app) }
             let overflowUnpinnedWindows = layout.overflow.filter { !pinnedSet.contains($0.app) }.flatMap(\.windows).compactMap { windowByToken[$0] }
@@ -2722,7 +2722,7 @@ import TaskbarCore
         if allCurrent.isEmpty && pinnedIDs.isEmpty && !AXIsProcessTrusted() {
             let b = reusable.removeValue(forKey: "empty") ?? TaskButton(); b.setAccessibilityIdentifier("empty")
             b.icon = b.icon ?? NSImage(systemSymbolName: "hand.raised",accessibilityDescription: nil)
-            b.text = "Allow \(WindowControlPermission.name) to show your windows"
+            b.text = L10n.fmt("Allow %@ to show your windows", WindowControlPermission.name)
             b.frame = NSRect(x: metrics.leadingInset+leadingSpace,y: buttonY,
                 width: min(TaskButton.titleWidth(b.text)*scale,settings.buttonWidth*scale,max(0,panel.frame.width-metrics.horizontalInsets-leadingSpace)),height: buttonHeight)
             b.clicked = { [weak self] in self?.showSettings() }
@@ -3288,7 +3288,7 @@ import TaskbarCore
         case .newWindow:
             ok = await withCheckedContinuation { c in service.createWindow(window.identity) { c.resume(returning: $0) } }
         }
-        if !ok { notice = "The app could not perform this preview action." }
+        if !ok { notice = L10n.tr("The app could not perform this preview action.") }
         let eventKind: InventoryEvent.Kind
         switch action {
         case .closeWindow: eventKind = .destroyed
@@ -3694,14 +3694,14 @@ import TaskbarCore
             } else {
                 for token in item.windows {
                     guard let window = windowByToken[token] else { continue }
-                    let title = window.title.isEmpty ? window.appName : "\(window.appName): \(window.title)"
+                    let title = window.title.isEmpty ? window.appName : L10n.fmt("%1$@: %2$@", window.appName, window.title)
                     menu.command(title,checked: window.focused) { [weak self] in self?.activate(window) }
                 }
             }
         }
         if !menu.items.isEmpty && !unpinnedWindows.isEmpty { menu.divider() }
         for window in unpinnedWindows {
-            let title = window.title.isEmpty ? window.appName : "\(window.appName): \(window.title)"
+            let title = window.title.isEmpty ? window.appName : L10n.fmt("%1$@: %2$@", window.appName, window.title)
             menu.command(title,checked: window.focused) { [weak self] in self?.activate(window) }
         }
         overflowMenuPresenter.popUp(menu,at: NSPoint(x: button.bounds.midX,y: button.bounds.midY),for: button)
@@ -3714,10 +3714,10 @@ import TaskbarCore
     }
     private func taskbarStyleSubmenu() -> AppMenu {
         var styles = AppMenu()
-        styles.command("Continuous Bar",symbol:"dock.rectangle",checked: !settings.vistaAero && !settings.floatingCapsules) { [weak self] in
+        styles.command(L10n.tr("Continuous Bar"),symbol:"dock.rectangle",checked: !settings.vistaAero && !settings.floatingCapsules) { [weak self] in
             self?.settings.chooseStandardLayout(.continuous)
         }
-        styles.command("Floating Capsules",symbol:"rectangle.split.3x1",checked: !settings.vistaAero && settings.floatingCapsules) { [weak self] in
+        styles.command(L10n.tr("Floating Capsules"),symbol:"rectangle.split.3x1",checked: !settings.vistaAero && settings.floatingCapsules) { [weak self] in
             self?.settings.chooseStandardLayout(.floating)
         }
         guard SurfaceRenderingMode.supportsLiquidGlass else { return styles }
@@ -3733,10 +3733,10 @@ import TaskbarCore
     }
     private func windowsScopeSubmenu() -> AppMenu {
         var scopes = AppMenu()
-        scopes.command("Current Desktop",checked: !settings.allSpaces) { [weak self] in
+        scopes.command(L10n.tr("Current Desktop"),checked: !settings.allSpaces) { [weak self] in
             self?.settings.allSpaces = false
         }
-        scopes.command("All Desktops",checked: settings.allSpaces) { [weak self] in
+        scopes.command(L10n.tr("All Desktops"),checked: settings.allSpaces) { [weak self] in
             self?.settings.allSpaces = true
         }
         return scopes
@@ -3744,7 +3744,7 @@ import TaskbarCore
     private func displayStyleSubmenu(for bundleID: String) -> AppMenu {
         let current = settings.taskbarAppDisplayOverrides[bundleID]
         var styles = AppMenu()
-        styles.command("Follow Global",checked: current == nil) { [weak self] in
+        styles.command(L10n.tr("Follow Global"),checked: current == nil) { [weak self] in
             self?.setAppDisplayOverride(nil,for: bundleID)
         }
         for mode in TaskbarAppDisplayOverride.allCases {
@@ -3755,14 +3755,14 @@ import TaskbarCore
         return styles
     }
     private func appendTaskbarControls(to menu: inout AppMenu) {
-        menu.submenu("Taskbar Style",symbol:"dock.rectangle",taskbarStyleSubmenu())
-        menu.submenu("Show Windows From",symbol:"macwindow.on.rectangle",windowsScopeSubmenu())
-        menu.command("Auto-hide Taskbar",checked: settings.autoHideTaskbar) { [weak self] in
+        menu.submenu(L10n.tr("Taskbar Style"),symbol:"dock.rectangle",taskbarStyleSubmenu())
+        menu.submenu(L10n.tr("Show Windows From"),symbol:"macwindow.on.rectangle",windowsScopeSubmenu())
+        menu.command(L10n.tr("Auto-hide Taskbar"),checked: settings.autoHideTaskbar) { [weak self] in
             self?.settings.autoHideTaskbar.toggle()
         }
         let alerts = setupHealthSummary.visible
         if !alerts.isEmpty {
-            menu.command("Setup & Permissions (\(alerts.count))…",symbol:"exclamationmark.triangle") { [weak self] in
+            menu.command(L10n.fmt("Setup & Permissions (%lld)…", alerts.count),symbol:"exclamationmark.triangle") { [weak self] in
                 self?.showSettings(page: .general)
             }
         }
@@ -3771,53 +3771,53 @@ import TaskbarCore
     func statusMenu() -> AppMenu {
         var menu = AppMenu()
         if settings.appPanelOnlyMode {
-            menu.command("Open App Panel", symbol: "square.grid.2x2") { [weak self] in
+            menu.command(L10n.tr("Open App Panel"), symbol: "square.grid.2x2") { [weak self] in
                 self?.toggleShelfOnPointerDisplay()
             }
-            menu.command("Manage Apps & Categories…", symbol: "square.grid.2x2", enabled: shelf.categoryControlsReady) { [weak self] in
+            menu.command(L10n.tr("Manage Apps & Categories…"), symbol: "square.grid.2x2", enabled: shelf.categoryControlsReady) { [weak self] in
                 guard let self else { return }
                 self.showSettings(page: .launchpad)
                 self.settingsWindow?.showCategoryManager()
             }
             let alerts = setupHealthSummary.visible
             if !alerts.isEmpty {
-                menu.command("Setup & Permissions (\(alerts.count))…", symbol: "exclamationmark.triangle") { [weak self] in
+                menu.command(L10n.fmt("Setup & Permissions (%lld)…", alerts.count), symbol: "exclamationmark.triangle") { [weak self] in
                     self?.showSettings(page: .general)
                 }
             }
             menu.divider()
-            menu.command("Settings…", symbol: "gearshape") { [weak self] in self?.showSettings() }
+            menu.command(L10n.tr("Settings…"), symbol: "gearshape") { [weak self] in self?.showSettings() }
             menu.divider()
-            menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
+            menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
             return menu
         }
         appendTaskbarControls(to: &menu)
-        menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings() }
+        menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings() }
         menu.divider()
-        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
         return menu
     }
     func taskbarContextMenu() -> AppMenu? {
         guard !settings.barStyle.layout.isFloating else { return nil }
         var menu = AppMenu()
         appendTaskbarControls(to: &menu)
-        menu.command("Taskbar Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }
+        menu.command(L10n.tr("Taskbar Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings(page: .taskbar) }
         menu.divider()
-        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
         return menu
     }
     private func appsContextMenu() -> AppMenu {
         cancelPreviewHover(); preview.hide(animated:false)
         var menu = AppMenu()
-        menu.command("Manage Apps & Categories…",symbol:"square.grid.2x2",enabled: shelf.categoryControlsReady) { [weak self] in
+        menu.command(L10n.tr("Manage Apps & Categories…"),symbol:"square.grid.2x2",enabled: shelf.categoryControlsReady) { [weak self] in
             guard let self else { return }
             self.showSettings(page: .launchpad); self.settingsWindow?.showCategoryManager()
         }
         menu.divider()
         appendTaskbarControls(to: &menu)
-        menu.command("Settings…",symbol:"gearshape") { [weak self] in self?.showSettings(page: .general) }
+        menu.command(L10n.tr("Settings…"),symbol:"gearshape") { [weak self] in self?.showSettings(page: .general) }
         menu.divider()
-        menu.command("Quit ProperTaskbar") { NSApp.terminate(nil) }
+        menu.command(L10n.tr("Quit ProperTaskbar")) { NSApp.terminate(nil) }
         return menu
     }
     private func liveVerifiedWindowPIDs() -> Set<Int32> {
@@ -3882,8 +3882,8 @@ import TaskbarCore
             render()
         } else {
             let count = snapshot.badgeCount
-            let tip = count > 0 ? "Running Apps (\(count))" : "Running Apps"
-            let label = count > 0 ? "Running Apps, \(count) running" : "Running Apps"
+            let tip = count > 0 ? L10n.fmt("Running Apps (%lld)", count) : L10n.tr("Running Apps")
+            let label = count > 0 ? L10n.fmt("Running Apps, %lld running", count) : L10n.tr("Running Apps")
             for bar in panels.values where !bar.runningAppsButton.isHidden {
                 bar.runningAppsButton.count = 0
                 bar.runningAppsButton.toolTip = tip
@@ -3909,32 +3909,32 @@ import TaskbarCore
         let pinned = canPin && settings.pinnedTaskbarApps.contains(entry.bundleID)
 
         if entry.section == .background {
-            menu.command("Open", symbol: "arrow.up.forward.app") { [weak self] in
+            menu.command(L10n.tr("Open"), symbol: "arrow.up.forward.app") { [weak self] in
                 guard let self else { return }
                 self.runningApps.hide(animated: true)
                 self.runningAppsMonitor.openApp(entry)
             }
             menu.divider()
-            menu.command("Stop Running in Background", symbol: "stop.circle") { [weak self] in
+            menu.command(L10n.tr("Stop Running in Background"), symbol: "stop.circle") { [weak self] in
                 self?.runningApps.recordInteractiveAction()
                 self?.runningAppsMonitor.stopBackgroundApp(entry, force: false)
             }
-            menu.command("Force Stop", symbol: "exclamationmark.octagon") { [weak self] in
+            menu.command(L10n.tr("Force Stop"), symbol: "exclamationmark.octagon") { [weak self] in
                 self?.runningApps.recordInteractiveAction()
                 self?.runningAppsMonitor.stopBackgroundApp(entry, force: true)
             }
-            menu.command("Background Activity Settings…", symbol: "gearshape") { [weak self] in
+            menu.command(L10n.tr("Background Activity Settings…"), symbol: "gearshape") { [weak self] in
                 self?.runningApps.hide(animated: true)
                 self?.runningAppsMonitor.openBackgroundActivitySettings()
             }
             menu.divider()
             if canPin {
-                menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar", symbol: pinned ? "pin.slash" : "pin") { [weak self] in
+                menu.command(pinned ? L10n.tr("Unpin from Taskbar") : L10n.tr("Pin to Taskbar"), symbol: pinned ? "pin.slash" : "pin") { [weak self] in
                     self?.runningApps.recordInteractiveAction()
                     self?.togglePinApp(entry.bundleID)
                 }
             }
-            menu.command("Show in Finder", symbol: "folder", enabled: url != nil) { [weak self] in
+            menu.command(L10n.tr("Show in Finder"), symbol: "folder", enabled: url != nil) { [weak self] in
                 self?.runningApps.hide(animated: true)
                 if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
@@ -3942,13 +3942,13 @@ import TaskbarCore
         }
 
         if !entry.isFinder && entry.pid != nil {
-            menu.command(entry.isHidden ? "Show" : "Hide", symbol: entry.isHidden ? "eye" : "eye.slash") { [weak self] in
+            menu.command(entry.isHidden ? L10n.tr("Show") : L10n.tr("Hide"), symbol: entry.isHidden ? "eye" : "eye.slash") { [weak self] in
                 self?.runningApps.recordInteractiveAction()
                 self?.runningAppsMonitor.setAppHidden(entry, hidden: !entry.isHidden)
             }
         }
         if entry.canQuit {
-            menu.command("Quit", symbol: "xmark.circle") { [weak self] in
+            menu.command(L10n.tr("Quit"), symbol: "xmark.circle") { [weak self] in
                 guard let self else { return }
                 self.runningApps.recordInteractiveAction()
                 self.runningAppsMonitor.quitApp(
@@ -3957,7 +3957,7 @@ import TaskbarCore
                     stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
                 )
             }
-            menu.command("Force Quit", symbol: "exclamationmark.octagon") { [weak self] in
+            menu.command(L10n.tr("Force Quit"), symbol: "exclamationmark.octagon") { [weak self] in
                 guard let self else { return }
                 self.runningApps.recordInteractiveAction()
                 self.runningAppsMonitor.quitApp(
@@ -3967,7 +3967,7 @@ import TaskbarCore
                 )
             }
             if canPin {
-                menu.command("Keep on Quit Windowless", checked: entry.isSkippedOnQuitAll) { [weak self] in
+                menu.command(L10n.tr("Keep on Quit Windowless"), checked: entry.isSkippedOnQuitAll) { [weak self] in
                     self?.runningApps.recordInteractiveAction()
                     self?.toggleSkipQuitAll(entry.bundleID)
                 }
@@ -3977,12 +3977,12 @@ import TaskbarCore
             menu.divider()
         }
         if canPin {
-            menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar", symbol: pinned ? "pin.slash" : "pin") { [weak self] in
+            menu.command(pinned ? L10n.tr("Unpin from Taskbar") : L10n.tr("Pin to Taskbar"), symbol: pinned ? "pin.slash" : "pin") { [weak self] in
                 self?.runningApps.recordInteractiveAction()
                 self?.togglePinApp(entry.bundleID)
             }
         }
-        menu.command("Show in Finder", symbol: "folder", enabled: url != nil) { [weak self] in
+        menu.command(L10n.tr("Show in Finder"), symbol: "folder", enabled: url != nil) { [weak self] in
             self?.runningApps.hide(animated: true)
             if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
@@ -3992,44 +3992,44 @@ import TaskbarCore
         var menu = AppMenu()
         let snapshot = currentRunningAppsSnapshot()
         if runningApps.isLockedOpen {
-            menu.command("Close Running Apps", symbol: "xmark") { [weak self] in
+            menu.command(L10n.tr("Close Running Apps"), symbol: "xmark") { [weak self] in
                 self?.runningApps.hide(animated: true)
             }
         } else {
-            menu.command("Open Running Apps", symbol: "square.stack") { [weak self] in
+            menu.command(L10n.tr("Open Running Apps"), symbol: "square.stack") { [weak self] in
                 guard let self else { return }
                 self.runningApps.toggle(at: anchor, on: screen, style: self.settings.style)
             }
         }
         if snapshot.hasWindowAccess && !snapshot.quitAllTargets.isEmpty {
             let presentedTargets = snapshot.quitAllTargets
-            menu.command("Quit Windowless Apps (\(presentedTargets.count))", symbol: "xmark.circle") { [weak self] in
+            menu.command(L10n.fmt("Quit Windowless Apps (%lld)", presentedTargets.count), symbol: "xmark.circle") { [weak self] in
                 self?.quitAllPresentedWindowless(presentedTargets)
             }
         }
         menu.divider()
-        menu.command("Running Apps Settings…", symbol: "gearshape") { [weak self] in
+        menu.command(L10n.tr("Running Apps Settings…"), symbol: "gearshape") { [weak self] in
             self?.showSettings(page: .runningApps)
         }
         return menu
     }
     private func stickiesContextMenu(anchor: NSRect, on screen: NSScreen) -> AppMenu {
         var menu = AppMenu()
-        menu.command("New Sticky", symbol:"square.and.pencil", enabled: stickies.loadError == nil) { [weak self] in
+        menu.command(L10n.tr("New Sticky"), symbol:"square.and.pencil", enabled: stickies.loadError == nil) { [weak self] in
             guard let self else { return }
             self.stickies.openLockedAndCreate(at: anchor, on: screen, style: self.settings.style,
                                               cardSize: self.settings.stickiesCardSize,
                                               customCardHeight: self.settings.stickiesCardHeight.map { CGFloat($0) })
         }
         menu.divider()
-        menu.command("Import…") { [weak self] in
+        menu.command(L10n.tr("Import…")) { [weak self] in
             self?.stickies.importStickies(from: self?.settingsWindow?.window)
         }
-        menu.command("Export…", enabled: stickies.loadError == nil) { [weak self] in
+        menu.command(L10n.tr("Export…"), enabled: stickies.loadError == nil) { [weak self] in
             self?.stickies.exportStickies(from: self?.settingsWindow?.window)
         }
         menu.divider()
-        menu.command("Stickies Settings…", symbol:"gearshape") { [weak self] in
+        menu.command(L10n.tr("Stickies Settings…"), symbol:"gearshape") { [weak self] in
             self?.showSettings(page: .stickies)
         }
         return menu
@@ -4042,18 +4042,18 @@ import TaskbarCore
         var menu = AppMenu()
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        menu.command("Open",enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
+        menu.command(L10n.tr("Open"),enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
         appendAppCommands(to: &menu,bundleID: bundleID,pinned: true,url: url)
         if let app {
             menu.divider()
-            menu.command("Quit \(app.localizedName ?? bundleID)") { [weak self] in
+            menu.command(L10n.fmt("Quit %@", app.localizedName ?? bundleID)) { [weak self] in
                 guard let self, !app.isTerminated else { return }
                 if !self.runningAppsMonitor.quitRunningApplication(
                     app,
                     force: false,
                     stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
                 ) {
-                    self.notice = "The app could not quit."
+                    self.notice = L10n.tr("The app could not quit.")
                 }
             }
         }
@@ -4061,19 +4061,19 @@ import TaskbarCore
     }
     private func appendAppCommands(to menu: inout AppMenu,bundleID: String,pinned: Bool,url: URL?) {
         if pinned {
-            menu.command("Show in Finder",enabled: url != nil) {
+            menu.command(L10n.tr("Show in Finder"),enabled: url != nil) {
                 if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }
         menu.divider()
         if settings.showDisplayStyleMenu {
-            menu.submenu("Display Style",symbol:"rectangle.3.group",displayStyleSubmenu(for: bundleID))
+            menu.submenu(L10n.tr("Display Style"),symbol:"rectangle.3.group",displayStyleSubmenu(for: bundleID))
         }
-        menu.command(pinned ? "Unpin from Taskbar" : "Pin to Taskbar",symbol: pinned ? "pin.slash" : "pin") { [weak self] in
+        menu.command(pinned ? L10n.tr("Unpin from Taskbar") : L10n.tr("Pin to Taskbar"),symbol: pinned ? "pin.slash" : "pin") { [weak self] in
             self?.togglePinApp(bundleID)
         }
         if !pinned {
-            menu.command("Exclude from Taskbar",symbol:"eye.slash") { [weak self] in
+            menu.command(L10n.tr("Exclude from Taskbar"),symbol:"eye.slash") { [weak self] in
                 self?.excludeAppFromTaskbar(bundleID)
             }
         }
@@ -4087,16 +4087,16 @@ import TaskbarCore
         }
         appendAppCommands(to: &menu,bundleID: window.bundleID,pinned: pinned,url: url)
         menu.divider()
-        menu.command("Quit \(window.appName)") { [weak self] in
+        menu.command(L10n.fmt("Quit %@", window.appName)) { [weak self] in
             Task { await self?.performPreviewAction(.quitApp,on: window) }
         }
     }
     func contextMenu(_ window: TrackedWindow, pinned: Bool = false) -> AppMenu {
         var menu = AppMenu()
-        menu.command("Minimize",enabled: !window.minimized) { [weak self] in
+        menu.command(L10n.tr("Minimize"),enabled: !window.minimized) { [weak self] in
             Task { await self?.performPreviewAction(.minimizeWindow,on: window) }
         }
-        menu.command("Close Window") { [weak self] in
+        menu.command(L10n.tr("Close Window")) { [weak self] in
             Task { await self?.performPreviewAction(.closeWindow,on: window) }
         }
         appendWindowAppCommands(to: &menu,window: window,pinned: pinned)
@@ -4112,7 +4112,7 @@ import TaskbarCore
         menu.divider()
         let allMinimized = members.allSatisfy(\.minimized)
         if allMinimized {
-            menu.command("Restore All") { [weak self] in
+            menu.command(L10n.tr("Restore All")) { [weak self] in
                 guard let self, !members.isEmpty else { return }
                 let revision = self.beginCapsuleAction().revision
                 let lastFeedback = self.presentFocusFeedback(members.last.map { .focused($0.identity) })
@@ -4129,7 +4129,7 @@ import TaskbarCore
                 }
             }
         } else {
-            menu.command("Minimize All") { [weak self] in
+            menu.command(L10n.tr("Minimize All")) { [weak self] in
                 guard let self else { return }
                 Task {
                     for window in members where !window.minimized {
@@ -4138,7 +4138,7 @@ import TaskbarCore
                 }
             }
         }
-        menu.command("Close All") { [weak self] in
+        menu.command(L10n.tr("Close All")) { [weak self] in
             guard let self else { return }
             Task {
                 for window in members {
@@ -4156,7 +4156,7 @@ import TaskbarCore
     var gestureNeedsRecovery: Bool {
         settings.shelfGestureEnabled && !globalGesture.registered &&
             (globalGesture.captureFailed || globalGesture.deviceCount > 0) && !openingInputsStopped &&
-            !openingInputSuspended && !shortcutRecording && globalGesture.status != "Paused"
+            !openingInputSuspended && !shortcutRecording && globalGesture.status != L10n.tr("Paused")
     }
     var windowGestureNeedsRecovery: Bool {
         windowGesture.needsRecovery && !openingInputsStopped && !openingInputSuspended && !shortcutRecording

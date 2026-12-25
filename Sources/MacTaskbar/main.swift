@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ApplicationServices
+import TaskbarCore
 
 let arguments = CommandLine.arguments
 if arguments.contains("--help") || arguments.contains("-h") {
@@ -90,16 +91,16 @@ catch { print("ProperTaskbar could not take ownership of this state directory: \
         Task {
             do { try await controller.shelf.stop() }
             catch {
-                _ = await AppDialogController.run(AppDialog(title:"App Panel arrangement could not be saved",message:error.localizedDescription,
-                    actions:[.init(id:0,title:"Keep App Open")]))
+                _ = await AppDialogController.run(AppDialog(title: L10n.tr("App Panel arrangement could not be saved"), message: error.localizedDescription,
+                    actions: [.init(id: 0, title: L10n.tr("Keep App Open"))]))
                 terminating = false; controller.shelf.start()
                 controller.resumeOpeningInputs()
                 NSApp.reply(toApplicationShouldTerminate: false); return
             }
             if let stickiesError = await controller.flushStickiesForTermination() {
-                let choice = await AppDialogController.run(AppDialog(title: "Stickies could not be saved",
+                let choice = await AppDialogController.run(AppDialog(title: L10n.tr("Stickies could not be saved"),
                     message: stickiesError,
-                    actions: [.init(id: 0, title: "Keep App Open"), .init(id: 1, title: "Quit Without Saving", destructive: true)]))
+                    actions: [.init(id: 0, title: L10n.tr("Keep App Open")), .init(id: 1, title: L10n.tr("Quit Without Saving"), destructive: true)]))
                 if choice != .action(1) {
                     terminating = false; controller.shelf.start()
                     controller.resumeOpeningInputs()

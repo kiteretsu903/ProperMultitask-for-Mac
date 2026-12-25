@@ -382,7 +382,7 @@ import TaskbarCore
                 backing: .buffered,
                 defer: false
             )
-            p.title = "Running Apps"
+            p.title = L10n.tr("Running Apps")
             p.level = .popUpMenu
             p.isOpaque = false
             p.backgroundColor = .clear

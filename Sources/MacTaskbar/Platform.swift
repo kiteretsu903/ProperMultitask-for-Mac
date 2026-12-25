@@ -5,8 +5,8 @@ import TaskbarCore
 
 enum WindowControlPermission {
     static var name: String {
-        if #available(macOS 27.0, *) { return "Device Control and Data Access" }
-        return "Accessibility"
+        if #available(macOS 27.0, *) { return L10n.tr("Device Control and Data Access") }
+        return L10n.tr("Accessibility")
     }
 }
 
@@ -493,7 +493,7 @@ final class WindowService {
                             continue
                         }
                     }
-                    all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? "Application", bundleID: app.bundleIdentifier ?? "pid:\(pid)",
+                    all.append(TrackedWindow(identity: identity, appName: app.localizedName ?? L10n.tr("Application"), bundleID: app.bundleIdentifier ?? "pid:\(pid)",
                                              title: AX.value(w, kAXTitleAttribute) as? String ?? "", frame: frame,
                                              spaces: PrivateWindowAPI.shared.spaces(id) ?? [], minimized: minimized,
                                              appHidden: app.isHidden,
@@ -1425,9 +1425,9 @@ final class WindowService {
     }
     private let readServerSize: (WindowIdentity) async -> CGSize?
     func placeholder(_ id: WindowIdentity) -> String {
-        if !permitted { return "Allow Screen Recording for previews" }
-        if protectionActive && rejectedWindows.contains(id) { return "Bring this window to the front once" }
-        return "Preview unavailable"
+        if !permitted { return L10n.tr("Allow Screen Recording for previews") }
+        if protectionActive && rejectedWindows.contains(id) { return L10n.tr("Bring this window to the front once") }
+        return L10n.tr("Preview unavailable")
     }
     var maximumCacheBytes = SnapshotService.defaultMaximumCacheBytes { didSet { trimCache(); updateIdleClear() } }
     var protectedCacheBytesLimit = SnapshotService.defaultProtectedCacheBytes { didSet { trimProtectedPreviews() } }

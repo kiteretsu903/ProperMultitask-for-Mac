@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TaskbarCore
 
 @MainActor struct AppDialog {
     struct Action: Identifiable {
@@ -60,7 +61,7 @@ final class AppDialogScrimHost: NSHostingView<AppDialogScrim> {
                     Text(details).font(.system(size:11)).foregroundStyle(.secondary)
                         .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
-                } label: { Text(state.expanded ? "Hide details" : "Show details").font(.system(size:11)) }
+                } label: { Text(state.expanded ? L10n.tr("Hide details") : L10n.tr("Show details")).font(.system(size:11)) }
                     .accessibilityIdentifier("shelf-removal-details")
             }
             Group {

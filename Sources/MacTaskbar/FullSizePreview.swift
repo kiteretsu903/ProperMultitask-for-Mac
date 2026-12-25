@@ -195,7 +195,7 @@ import TaskbarCore
     }
     private func makeBackdropPanel(for screen: NSScreen) -> NSPanel {
         let backdrop = NSPanel(contentRect:screen.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        backdrop.title = "Full-size preview backdrop"
+        backdrop.title = L10n.tr("Full-size preview backdrop")
         backdrop.setAccessibilityIdentifier("full-size-preview-backdrop")
         // TaskbarPanel runs at .floating (isFloatingPanel = true); stay below it and above normal windows.
         backdrop.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue-1)
@@ -326,14 +326,14 @@ import TaskbarCore
                 if self.revision == token { self.cancel() }; return
             }
             let panel = NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            panel.title = "Full-size window preview"
+            panel.title = L10n.tr("Full-size window preview")
             panel.setAccessibilityIdentifier("full-size-window-preview")
             panel.level = NSWindow.Level(rawValue:NSWindow.Level.popUpMenu.rawValue-1)
             panel.isOpaque = false; panel.backgroundColor = .clear
             panel.hasShadow = true; panel.hidesOnDeactivate = false; panel.ignoresMouseEvents = true
             panel.collectionBehavior = [.canJoinAllSpaces,.transient,.fullScreenAuxiliary,.ignoresCycle]
             panel.animationBehavior = .none
-            let view = FullSizePreviewSurface(image:image,label:"Full-size preview of \(final.title.isEmpty ? final.appName : final.title)",frame:NSRect(origin:.zero,size:frame.size))
+            let view = FullSizePreviewSurface(image:image,label:L10n.fmt("Full-size preview of %@", final.title.isEmpty ? final.appName : final.title),frame:NSRect(origin:.zero,size:frame.size))
             let backdrops = backdrop ? NSScreen.screens.map(self.makeBackdropPanel(for:)) : []
             self.cacheReleases[panel.windowNumber] = release; transferred = true
             self.protectedSize = final.frame.size

@@ -768,25 +768,25 @@ final class BarPanel: NSPanel {
         background.frame = viewport.bounds; background.wantsLayer = true
         viewport.addSubview(background); contentView = viewport
         background.controls.wantsLayer = true
-        shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: "App Panel")
+        shelfButton.icon = NSImage(systemSymbolName: "square.grid.3x3.fill",accessibilityDescription: L10n.tr("App Panel"))
         shelfButton.isLaunchpadGrid = true
-        shelfButton.setAccessibilityLabel("App Panel"); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
-        shelfButton.toolTip = "App Panel"
+        shelfButton.setAccessibilityLabel(L10n.tr("App Panel")); shelfButton.setAccessibilityIdentifier("taskbar-app-shelf")
+        shelfButton.toolTip = L10n.tr("App Panel")
         shelfButton.roundedSquare = true
         background.controls.addSubview(shelfButton)
-        runningAppsButton.icon = NSImage(systemSymbolName: "square.stack", accessibilityDescription: "Running Apps")
+        runningAppsButton.icon = NSImage(systemSymbolName: "square.stack", accessibilityDescription: L10n.tr("Running Apps"))
         runningAppsButton.isLaunchpadGrid = true
-        runningAppsButton.setAccessibilityLabel("Running Apps")
+        runningAppsButton.setAccessibilityLabel(L10n.tr("Running Apps"))
         runningAppsButton.setAccessibilityIdentifier("taskbar-running-apps")
-        runningAppsButton.toolTip = "Running Apps"
+        runningAppsButton.toolTip = L10n.tr("Running Apps")
         runningAppsButton.roundedSquare = true
         runningAppsButton.isHidden = true
         background.controls.addSubview(runningAppsButton)
-        stickiesButton.icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Stickies")
+        stickiesButton.icon = NSImage(systemSymbolName: "note.text", accessibilityDescription: L10n.tr("Stickies"))
         stickiesButton.isLaunchpadGrid = true
-        stickiesButton.setAccessibilityLabel("Stickies")
+        stickiesButton.setAccessibilityLabel(L10n.tr("Stickies"))
         stickiesButton.setAccessibilityIdentifier("taskbar-stickies")
-        stickiesButton.toolTip = "Stickies"
+        stickiesButton.toolTip = L10n.tr("Stickies")
         stickiesButton.roundedSquare = true
         stickiesButton.isHidden = true
         background.controls.addSubview(stickiesButton)

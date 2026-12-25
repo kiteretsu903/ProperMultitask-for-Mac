@@ -266,18 +266,18 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         if entry.canQuit {
             if entry.section == .background {
                 content
-                    .accessibilityAction(named: "Stop Running in Background") {
+                    .accessibilityAction(named: L10n.tr("Stop Running in Background")) {
                         onAction(false)
                     }
-                    .accessibilityAction(named: "Force Stop") {
+                    .accessibilityAction(named: L10n.tr("Force Stop")) {
                         onAction(true)
                     }
             } else {
                 content
-                    .accessibilityAction(named: "Quit \(entry.name)") {
+                    .accessibilityAction(named: L10n.fmt("Quit %@", entry.name)) {
                         onAction(false)
                     }
-                    .accessibilityAction(named: "Force Quit \(entry.name)") {
+                    .accessibilityAction(named: L10n.fmt("Force Quit %@", entry.name)) {
                         onAction(true)
                     }
             }
@@ -309,9 +309,16 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     private var actionTitle: String {
         if isBackground {
-            return optionKeyPressed ? "Force Stop" : "Stop"
+            return optionKeyPressed ? L10n.tr("Force Stop") : L10n.tr("Stop")
         }
-        return optionKeyPressed ? "Force Quit" : "Quit"
+        return optionKeyPressed ? L10n.tr("Force Quit") : L10n.tr("Quit")
+    }
+
+    private var actionAccessibilityLabel: String {
+        if isBackground {
+            return optionKeyPressed ? L10n.fmt("Force Stop %@", entry.name) : L10n.fmt("Stop %@", entry.name)
+        }
+        return optionKeyPressed ? L10n.fmt("Force Quit %@", entry.name) : L10n.fmt("Quit %@", entry.name)
     }
 
     var body: some View {
@@ -402,14 +409,14 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     }
                 }
                 .transition(.opacity)
-                .accessibilityLabel("\(actionTitle) \(entry.name)")
+                .accessibilityLabel(actionAccessibilityLabel)
                 .accessibilityIdentifier("running-apps-action-\(entry.id)")
             } else if showKeptIndicator {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary.opacity(0.70))
                     .padding(.trailing, 4)
-                    .help("Kept on Quit Windowless")
+                    .help(L10n.tr("Kept on Quit Windowless"))
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }
@@ -448,12 +455,12 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     static func accessibilityLabel(for entry: RunningAppEntry) -> String {
         var parts = [entry.name]
         if entry.section == .background {
-            parts.append("running in background")
+            parts.append(L10n.tr("running in background"))
         } else if entry.section == .noOpenWindows && entry.isSkippedOnQuitAll {
-            parts.append("kept on quit windowless")
+            parts.append(L10n.tr("kept on quit windowless"))
         }
         if entry.isFrontmost {
-            parts.append("active")
+            parts.append(L10n.tr("active"))
         }
         return parts.joined(separator: ", ")
     }
@@ -532,7 +539,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             : Color(white: dark ? 0.90 : 0.24)
 
         return HStack(alignment: .center, spacing: 6) {
-            Text("Running Apps")
+            Text(L10n.tr("Running Apps"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -574,7 +581,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     private var emptyState: some View {
-        Text("No running apps")
+        Text(L10n.tr("No running apps"))
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
@@ -593,15 +600,15 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
                 if showWindowless {
-                    sectionCard(title: "No Open Windows", entries: s.noOpenWindows)
+                    sectionCard(title: L10n.tr("No Open Windows"), entries: s.noOpenWindows)
                 }
 
                 if showRunning {
-                    sectionCard(title: "With Windows", entries: s.running)
+                    sectionCard(title: L10n.tr("With Windows"), entries: s.running)
                 }
 
                 if showBackground {
-                    sectionCard(title: "Running in Background", entries: s.background)
+                    sectionCard(title: L10n.tr("Running in Background"), entries: s.background)
                 }
             }
             .padding(.top, RunningAppsLayout.scrollTopInset)
@@ -726,7 +733,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         return Button {
             model.handleQuitAllTap()
         } label: {
-            Text(confirming ? "Confirm (\(displayCount))" : "Quit Windowless")
+            Text(confirming ? L10n.fmt("Confirm (%lld)", displayCount) : L10n.tr("Quit Windowless"))
                 .font(.system(size: 11, weight: confirming ? .semibold : .medium))
                 .foregroundStyle(foreground)
                 .lineLimit(1)
@@ -763,7 +770,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 withAnimation(.easeOut(duration: 0.10)) { quitAllHovered = inside }
             }
         }
-        .accessibilityLabel(confirming ? "Confirm quitting \(displayCount) windowless apps" : "Quit windowless apps")
+        .accessibilityLabel(confirming ? L10n.fmt("Confirm quitting %lld windowless apps", displayCount) : L10n.tr("Quit windowless apps"))
         .accessibilityIdentifier(confirming ? "running-apps-quit-all-confirm" : "running-apps-quit-all")
     }
 }

@@ -494,7 +494,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let finalFrame = plateFrame.insetBy(dx:-PreviewChrome.shadowInset,dy:-PreviewChrome.shadowInset)
         _ = TaskbarGlassAppearance.isPreviewInstalled
         let p = existing ?? PreviewPanel(contentRect: finalFrame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
-        p.title = "Window previews"; p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
+        p.title = L10n.tr("Window previews"); p.level = .popUpMenu; p.isOpaque = false; p.backgroundColor = .clear
         p.prefersActiveGlass = style.usesLiquidGlass
         p.appearance = style.appearance; p.animationBehavior = .none
         p.hasShadow = false; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces,.transient,.ignoresCycle]

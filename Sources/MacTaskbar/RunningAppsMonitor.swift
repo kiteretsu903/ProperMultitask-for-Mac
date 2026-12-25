@@ -846,7 +846,7 @@ final class RunningAppsMonitor {
         if let execName = app.executableURL?.lastPathComponent, !execName.isEmpty {
             return execName
         }
-        return app.bundleIdentifier ?? "Unknown App"
+        return app.bundleIdentifier ?? L10n.tr("Unknown App")
     }
 
     private nonisolated static func terminateVerifiedSameUIDProcesses(

@@ -10,7 +10,7 @@ enum TaskbarSize: Int, CaseIterable {
 
 enum TaskbarLayout: Int, CaseIterable {
     case continuous, floating
-    var title: String { self == .floating ? "Floating capsules" : "Continuous bar" }
+    var title: String { self == .floating ? L10n.tr("Floating capsules") : L10n.tr("Continuous bar") }
     var isFloating: Bool { self == .floating }
     var defaultOuterMargin: Double { isFloating ? 1 : 3 }
     func cornerRadius(for size: CGSize, roundedSquare: Bool = false) -> CGFloat {
@@ -52,7 +52,7 @@ struct TaskbarStyle: Equatable {
     var orbDiameter: CGFloat { launcherHeight * 42/34 }
     @MainActor func launcherWidth(showLabel: Bool) -> CGFloat {
         if isVista { return 68*size.scale }
-        return showLabel ? TaskButton.titleWidth("Apps",fontScale:size.textCompensation)*size.scale : metrics.controlHeight
+        return showLabel ? TaskButton.titleWidth(L10n.tr("Apps"),fontScale:size.textCompensation)*size.scale : metrics.controlHeight
     }
     var usesLiquidGlass: Bool { renderingMode == .liquidGlass }
     var metrics: TaskbarSpacing {

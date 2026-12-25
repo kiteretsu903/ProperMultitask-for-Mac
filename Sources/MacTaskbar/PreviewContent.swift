@@ -72,8 +72,12 @@ struct PreviewCardGeometry {
     var pressCancelled: (() -> Void)?
     var hoverChanged: ((Bool) -> Void)?
     var displayName: String { windowState.title.isEmpty ? windowState.appName : windowState.title }
-    var stateLabel: String? { windowState.minimized ? "Minimized" : windowState.appHidden ? "Hidden" : nil }
-    var selectionLabel: String { stateLabel.map { "Activate \(displayName), \($0.lowercased())" } ?? "Activate \(displayName)" }
+    var stateLabel: String? { windowState.minimized ? L10n.tr("Minimized") : windowState.appHidden ? L10n.tr("Hidden") : nil }
+    var selectionLabel: String {
+        if windowState.minimized { return L10n.fmt("Activate %@, minimized", displayName) }
+        if windowState.appHidden { return L10n.fmt("Activate %@, hidden", displayName) }
+        return L10n.fmt("Activate %@", displayName)
+    }
     var imageScreenRect: CGRect? {
         guard let view = selectionInput, let window = view.window, window.isVisible else { return nil }
         return window.convertToScreen(view.convert(view.bounds,to:nil))
@@ -129,10 +133,10 @@ struct PreviewCardGeometry {
     }
     func actionLabel(_ kind: PreviewAction) -> String {
         switch kind {
-        case .quitApp: return "Quit \(windowState.appName)"
-        case .closeWindow: return "Close \(displayName)"
-        case .minimizeWindow: return "Minimize \(displayName)"
-        case .newWindow: return "New window in \(windowState.appName)"
+        case .quitApp: return L10n.fmt("Quit %@", windowState.appName)
+        case .closeWindow: return L10n.fmt("Close %@", displayName)
+        case .minimizeWindow: return L10n.fmt("Minimize %@", displayName)
+        case .newWindow: return L10n.fmt("New window in %@", windowState.appName)
         }
     }
     @discardableResult
@@ -431,7 +435,7 @@ private struct TrafficLightGlyph: View {
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
-            Text("Quit")
+            Text(L10n.tr("Quit"))
                 .font(.system(size:11.5,weight:.medium))
                 .lineLimit(1)
                 .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
