@@ -5,22 +5,22 @@ import XCTest
 @testable import TaskbarCore
 
 @MainActor final class TaskbarGlassAppearanceTests: XCTestCase {
-    func testGlassInheritsAppearanceUntilEachSurfaceHasAnExplicitChoice() throws {
+    func testDarkDefaultsRespectIndependentAppearanceChoices() throws {
         guard #available(macOS 26, *) else { throw XCTSkip("Native glass requires macOS 26") }
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let settings = Settings(suite:suite)
         defer { settings.defaults.removePersistentDomain(forName:suite) }
-        XCTAssertNil(settings.barStyle.appearance)
-        XCTAssertEqual(settings.shelfAppearance,.system)
+        XCTAssertEqual(settings.barStyle.appearance?.name,.darkAqua)
+        XCTAssertEqual(settings.shelfAppearance,.dark)
         settings.liquidGlassEnabled = false
         XCTAssertTrue(settings.barStyle.dark)
         XCTAssertEqual(settings.shelfAppearance,.dark)
-        settings.theme = "black"
+        settings.theme = "system"
         settings.shelfAppearance = .light
         settings.liquidGlassEnabled = true
         let restored = Settings(suite:suite)
-        XCTAssertEqual(restored.barStyle.appearance?.name,.darkAqua)
+        XCTAssertNil(restored.barStyle.appearance)
         XCTAssertEqual(restored.shelfAppearance,.light)
     }
 

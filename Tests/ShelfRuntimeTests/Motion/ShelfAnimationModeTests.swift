@@ -93,6 +93,17 @@ final class ShelfAnimationModeTests: XCTestCase {
                         XCTAssertFalse(group?.animations?.contains { ($0 as? CAPropertyAnimation)?.keyPath == "opacity" } == true)
                     }
                     if host.canvas.usesLiquidGlass {
+                        let exterior = try XCTUnwrap(host.softShadow.mask as? CAShapeLayer)
+                        let cutout = try XCTUnwrap(exterior.animation(forKey:"shelf-reveal") as? CAAnimationGroup)
+                        let cutouts = try XCTUnwrap((cutout.animations?.first as? CAKeyframeAnimation)?.values as? [CGPath])
+                        let rule:CGPathFillRule = exterior.fillRule == .evenOdd ? .evenOdd : .winding
+                        XCTAssertEqual(cutout.duration,shadow.duration)
+                        XCTAssertEqual(cutouts.count,paths.count)
+                        for (path,mask) in zip(paths,cutouts) {
+                            let rect = path.boundingBoxOfPath
+                            XCTAssertFalse(mask.contains(CGPoint(x:rect.midX,y:rect.midY),using:rule))
+                            XCTAssertTrue(mask.contains(CGPoint(x:rect.midX,y:rect.minY-2),using:rule))
+                        }
                         let plate = try XCTUnwrap(host.subviews.compactMap { $0 as? MaterialSurface }.first)
                         let layer = try XCTUnwrap(plate.layer)
                         let group = try XCTUnwrap(layer.animation(forKey:"shelf-reveal") as? CAAnimationGroup)

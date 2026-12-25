@@ -84,7 +84,7 @@ public struct ShelfPageMotion: Sendable {
     public var settled: Bool { abs(position-target) < 0.0005 && abs(velocity) < 0.01 }
 }
 
-/// Independent of taskbar appearance.
+/// Independent of taskbar appearance; absence of a saved preference means dark.
 public enum ShelfAppearance: String, CaseIterable, Sendable {
     case dark, light, system
     public var title: String {

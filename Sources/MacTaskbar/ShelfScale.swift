@@ -14,7 +14,7 @@ import SwiftUI
     let duration: Double
     let to: CGPoint, transform: CATransform3D, surface: CATransform3D, alpha: Float, contour: CGPath
     let movement, shadow, mask, art: CAAnimationGroup
-    let plate, liveMask: CAAnimationGroup?
+    let plate, liveMask, shadowMask: CAAnimationGroup?
     private let meshValues: [Any], meshTimes: [NSNumber]
     init(_ motion: ShelfRevealMotion, _ geometry: Geometry) {
         self.geometry = geometry
@@ -82,6 +82,7 @@ import SwiftUI
         shadow = group(move + [shadowFade, track("shadowPath", paths)])
         mask = group(move + [track("path", paths)])
         if geometry.glass {
+            shadowMask = group([track("path", paths.map(ShelfReveal.shadowExterior))])
             let projected = frames.map {
                 NSValue(caTransform3D: $0.transform(target.size, anchor, position, art: false))
             }
@@ -101,6 +102,7 @@ import SwiftUI
             }
             liveMask = group([track("path", curves)])
         } else {
+            shadowMask = nil
             surface = CATransform3DIdentity
             plate = nil
             liveMask = nil

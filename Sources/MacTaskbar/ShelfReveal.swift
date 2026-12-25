@@ -8,6 +8,13 @@ enum ShelfReveal {
     // NSWindow rounds its origin and size separately to points. Align both
     // rectangles first so resizing the animation envelope cannot move its top.
     static let shadowInset: CGFloat = 32
+    static func shadowExterior(_ contour: CGPath) -> CGPath {
+        let path = CGMutablePath()
+        path.addRect(contour.boundingBox.insetBy(dx:-shadowInset,dy:-shadowInset))
+        path.addPath(contour)
+        return path
+    }
+
     static func envelope(anchor: NSRect, destination: NSRect) -> NSRect {
         // The artwork scales uniformly even when the launcher is wider than the panel aspect ratio.
         let artworkHeight = destination.height*anchor.width/destination.width
@@ -87,6 +94,7 @@ final class ShelfCenteredRevealMotion {
     let canvas: ShelfCanvas
     let shadowInset: CGFloat
     let softShadow = CALayer()
+    private let shadowMask = CAShapeLayer()
     // A separate parent mask clips the cached plane without invalidating its
     // texture every frame. It is removed before native hit testing resumes.
     private let clipView = ShelfRevealClipView()
@@ -120,7 +128,7 @@ final class ShelfCenteredRevealMotion {
         grid.layer.contentsScale = grid.scale
         grid.layer.rasterizationScale = grid.raster
         movingGrid = nil
-        for layer in [outlineMask,glassMask,softShadow] {
+        for layer in [outlineMask,glassMask,softShadow,shadowMask] {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
         revealPlate?.layer?.mask = nil
@@ -216,7 +224,8 @@ final class ShelfCenteredRevealMotion {
         for layer in [softShadow,outlineMask,plane] {
             layer.anchorPoint = .zero; layer.position = plan.to; layer.transform = plan.transform
         }
-        softShadow.bounds = bounds; softShadow.shadowPath = plan.contour; softShadow.opacity = plan.alpha
+        updateShadowShape(plan.contour)
+        softShadow.opacity = plan.alpha
         outlineMask.bounds = bounds; outlineMask.contentsScale = scale; outlineMask.path = plan.contour
         clipView.layer?.mask = outlineMask
         plane.opacity = 1
@@ -237,6 +246,7 @@ final class ShelfCenteredRevealMotion {
         // Submit every track with the same implicit CA transaction start.
         // A separate clock on the masks or shadow can lead the first visible frame.
         softShadow.add(plan.shadow,forKey:"shelf-reveal")
+        if let exterior = plan.shadowMask { shadowMask.add(exterior,forKey:"shelf-reveal") }
         outlineMask.add(plan.mask,forKey:"shelf-reveal")
         plane.add(plan.movement,forKey:"shelf-reveal")
         if let surface = plan.plate { plate.add(surface,forKey:"shelf-reveal") }
@@ -273,7 +283,7 @@ final class ShelfCenteredRevealMotion {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stopCornerUpdates()
         stopScale()
-        for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,outlineMask].compactMap({ $0 }) {
+        for layer in [motion,canvas.layer,revealPlate?.layer,softShadow,shadowMask,outlineMask].compactMap({ $0 }) {
             layer.removeAnimation(forKey:"shelf-reveal")
         }
         // Match AppKit hit testing (including clipView bounds) to the final CA
@@ -299,6 +309,7 @@ final class ShelfCenteredRevealMotion {
         return true
     }
     private func refreshRetainedMaterial() {
+        softShadow.mask = canvas.usesLiquidGlass ? shadowMask : nil
         if canvas.usesLiquidGlass { canvas.layer?.shouldRasterize = false }
         guard keepsFlatSurface, let plate = revealPlate else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -334,6 +345,9 @@ final class ShelfCenteredRevealMotion {
         softShadow.shadowColor = NSColor(srgbRed:0,green:0,blue:0,alpha:1).cgColor
         softShadow.shadowRadius = 12; softShadow.shadowOffset = CGSize(width:0,height:3)
         softShadow.shadowOpacity = 0.22; softShadow.contentsFormat = .RGBA8Uint
+        // Native glass samples the entire shadow silhouette, including the area under the plate.
+        shadowMask.fillRule = .evenOdd
+        softShadow.mask = canvas.usesLiquidGlass ? shadowMask : nil
         if #available(macOS 26.0, *) { softShadow.preferredDynamicRange = .standard }
         layer?.addSublayer(softShadow)
         clipView.frame = NSRect(origin:.zero,size:logicalSize)
@@ -379,9 +393,14 @@ final class ShelfCenteredRevealMotion {
         // The header leads slightly, but continues fading while the plate moves.
         return min(0.02/max(1,speed),fade)
     }
-    private func updateShadowShape() {
+    private func updateShadowShape(_ contour: CGPath? = nil) {
         softShadow.bounds = NSRect(origin:.zero,size:logicalSize)
-        softShadow.shadowPath = CGPath(roundedRect:softShadow.bounds,cornerWidth:18,cornerHeight:18,transform:nil)
+        let path = contour ?? CGPath(roundedRect:softShadow.bounds,cornerWidth:18,cornerHeight:18,transform:nil)
+        softShadow.shadowPath = path
+        shadowMask.bounds = softShadow.bounds.insetBy(dx:-ShelfReveal.shadowInset,dy:-ShelfReveal.shadowInset)
+        shadowMask.position = CGPoint(x:softShadow.bounds.midX,y:softShadow.bounds.midY)
+        shadowMask.contentsScale = window?.backingScaleFactor ?? 2
+        shadowMask.path = ShelfReveal.shadowExterior(path)
     }
     func cancelDeparture() {
         departure?.cancel(); departure = nil
@@ -496,6 +515,7 @@ final class ShelfCenteredRevealMotion {
         revealPlate?.layer?.removeAnimation(forKey:"shelf-reveal")
         canvas.layer?.removeAnimation(forKey: "shelf-reveal")
         softShadow.removeAnimation(forKey:"shelf-reveal")
+        shadowMask.removeAnimation(forKey:"shelf-reveal")
         if !keepingFlatBackdrop {
             softShadow.transform = CATransform3DIdentity
             softShadow.opacity = 1
@@ -632,7 +652,6 @@ final class ShelfCenteredRevealMotion {
             // only when that cache is released at settlement.
             content.shouldRasterize = !canvas.usesLiquidGlass && !softFocus
         }
-        updateShadowShape()
         // Keep the icons uniform as the aperture changes aspect ratio.
         let widthScale = seed.width/final.width
         let seedScale = glass ? widthScale : max(widthScale,seed.height/final.height)
@@ -676,8 +695,9 @@ final class ShelfCenteredRevealMotion {
             var inverse = CGAffineTransform(scaleX:1/scale,y:1/scale)
             return shape.path(in:rect).copy(using:&inverse)!
         }
-        softShadow.shadowPath = paths[last]
+        updateShadowShape(paths[last])
         shadowTracks.append(track("shadowPath") { paths[$0] })
+        if glass { play(shadowMask,[track("path") { ShelfReveal.shadowExterior(paths[$0]) }]) }
         // Only the foreground crosses this mask in Glass mode. Keep the
         // native highlight outside the clipped subtree throughout playback.
         clipView.layer?.mask = outlineMask

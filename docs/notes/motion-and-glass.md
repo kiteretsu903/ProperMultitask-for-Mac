@@ -13,6 +13,7 @@ Non-derivable Core Animation, Liquid Glass, and `CAMeshTransform` behaviors.
 
 ## Liquid Glass and Calibrated Plates
 
+- On macOS 26 and 27, behind-window glass samples the filled interior of a sibling layer's `shadowPath`. Mask the shadow to the exterior of the moving plate to avoid darkening the backdrop.
 - Native macOS Liquid Glass produces system-managed HDR highlights, whereas Normal mode (`0%` overlay opacity still keeps material blur) renders SDR; keep Settings window appearance independent of taskbar/App Panel appearance.
 - macOS 27.2 exposes no public pure-CA resize animation on `NSGlassEffectView` or SwiftUI `.glassEffect`, and empty-window `CADisplayLink` probes showed ~6–7 ms main-thread wakeup jitter. Interior animated surfaces therefore use calibrated SDR plates and cached 9-slice `CGImage` layers on pure WindowServer CA instead of live `NSGlassEffectView` or `CADisplayLink`.
 - Visually transparent body or glyph holes inside a Liquid Glass backing lose WindowServer hit-testing unless the foreground CA layer keeps a minimum `1/255` alpha without filling the shadow envelope.
