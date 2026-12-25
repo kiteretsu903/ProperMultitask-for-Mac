@@ -2749,6 +2749,20 @@ import TaskbarCore
             if stickiesEnabled {
                 stickies.updateAnchor(screenRect(panel.stickiesButton), on: display.geometry.id)
             }
+            if preview.panel != nil, preview.displayID == display.geometry.id {
+                let anchorButton: TaskButton?
+                if let existing = previewAnchorButton, panel.buttons.contains(where: { $0 === existing }) {
+                    anchorButton = existing
+                } else {
+                    let previewTokens = Set(preview.cards.map(\.windowState.token))
+                    let matched = panel.buttons.first { !previewTokens.isDisjoint(with: $0.targetTokens) }
+                    previewAnchorButton = matched
+                    anchorButton = matched
+                }
+                if let anchorButton {
+                    preview.updateAnchor(screenRect(anchorButton), on: display.geometry.id)
+                }
+            }
         }
         let animateWidth = canAnimate && !discoveryUpdate && !spaceChanged
         let registeredSlots = globalShortcut.registeredSlotNumbers
@@ -3232,7 +3246,12 @@ import TaskbarCore
         }
         preview.contextMenu = { [weak self] w in
             guard let self else { return AppMenu() }
-            return self.contextMenu(w,pinned: self.settings.pinnedTaskbarApps.contains(w.bundleID))
+            return self.contextMenu(w, pinned: self.settings.pinnedTaskbarApps.contains(w.bundleID)) { [weak self] action in
+                guard let self else { return }
+                if !self.preview.triggerAction(action, for: w.identity) {
+                    Task { await self.performPreviewAction(action, on: w) }
+                }
+            }
         }
         preview.show(windows: windows,anchor: screenRect(button),screen: display.screen,snapshots: snapshots,style: settings.style,previewHeight: settings.previewHeight,
                      sessionAlreadyStarted:fromHover,
@@ -3267,6 +3286,9 @@ import TaskbarCore
         schedulePreviewDismiss()
     }
     func performPreviewAction(_ action: PreviewAction, on window: TrackedWindow) async {
+        if action == .quitApp {
+            preview.handleExternalQuit(for: window)
+        }
         let revision = beginCapsuleAction().revision
         let feedback = action == .minimizeWindow ? presentFocusFeedback(.minimized(window.identity)) : nil
         let ok: Bool
@@ -3288,7 +3310,15 @@ import TaskbarCore
         case .newWindow:
             ok = await withCheckedContinuation { c in service.createWindow(window.identity) { c.resume(returning: $0) } }
         }
-        if !ok { notice = L10n.tr("The app could not perform this preview action.") }
+        if !ok {
+            switch action {
+            case .closeWindow: preview.clearPendingClose(for: window.identity)
+            case .minimizeWindow: preview.revertOptimisticMinimize(for: window.identity)
+            case .quitApp: preview.clearPendingQuit(for: window.identity.pid)
+            case .newWindow: break
+            }
+            notice = L10n.tr("The app could not perform this preview action.")
+        }
         let eventKind: InventoryEvent.Kind
         switch action {
         case .closeWindow: eventKind = .destroyed
@@ -3345,6 +3375,10 @@ import TaskbarCore
                 return
             }
             let point = NSEvent.mouseLocation
+            if self.trackingMenu {
+                self.previewOutsideSince = nil
+                return
+            }
             if self.handoffPreviewIfOverUtilityHoverButton(at: point) { return }
             if self.dismissPreviewOverAppPanel(at: point) { return }
             if self.preview.containsHoverPoint(point) || self.panels.values.contains(where: { $0.isVisible && $0.containsBar(at:point) }) {
@@ -3353,7 +3387,7 @@ import TaskbarCore
             }
             let now = ProcessInfo.processInfo.systemUptime
             if self.previewOutsideSince == nil { self.previewOutsideSince = now }
-            if now - self.previewOutsideSince! >= self.settings.previewHideDelay / 1000 {
+            if now >= self.preview.postActionGraceUntil && now - self.previewOutsideSince! >= self.settings.previewHideDelay / 1000 {
                 self.preview.hide(); timer.invalidate(); self.previewDismissTimer = nil; self.previewOutsideSince = nil
             }
             }
@@ -4124,12 +4158,14 @@ import TaskbarCore
             Task { await self?.performPreviewAction(.quitApp,on: window) }
         }
     }
-    func contextMenu(_ window: TrackedWindow, pinned: Bool = false) -> AppMenu {
+    func contextMenu(_ window: TrackedWindow, pinned: Bool = false, onPreviewAction: ((PreviewAction) -> Void)? = nil) -> AppMenu {
         var menu = AppMenu()
         menu.command(L10n.tr("Minimize"),enabled: !window.minimized) { [weak self] in
+            if let onPreviewAction { onPreviewAction(.minimizeWindow); return }
             Task { await self?.performPreviewAction(.minimizeWindow,on: window) }
         }
         menu.command(L10n.tr("Close Window")) { [weak self] in
+            if let onPreviewAction { onPreviewAction(.closeWindow); return }
             Task { await self?.performPreviewAction(.closeWindow,on: window) }
         }
         appendWindowAppCommands(to: &menu,window: window,pinned: pinned)

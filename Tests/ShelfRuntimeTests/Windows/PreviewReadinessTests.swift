@@ -445,4 +445,274 @@ import XCTest
         XCTAssertEqual(counts[closedLater.identity, default: 0], beforeRefresh[closedLater.identity, default: 0], "Closed window must not poll")
     }
 
+    func testMultiWindowActionsKeepPreviewOpenAndReflowWhileSingleWindowHides() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let screenID = try XCTUnwrap((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
+        let anchor = NSRect(x: screen.frame.midX - 50, y: screen.frame.minY + 40, width: 100, height: 30)
+        func appWindow(_ id: UInt32, pid: Int32 = 42, appName: String = "Fixture") -> TrackedWindow {
+            TrackedWindow(identity: .init(pid: pid, launched: 1, windowID: id), appName: appName,
+                          bundleID: "test.preview-keep-open.\(pid)", title: "Window \(id)",
+                          frame: NSRect(x: 100, y: 100, width: 480, height: 320), spaces: [],
+                          minimized: false, appHidden: false, focused: false)
+        }
+
+        let w1 = appWindow(401)
+        let w2 = appWindow(402)
+        let w3 = appWindow(403)
+        let otherApp = appWindow(404, pid: 99, appName: "OtherApp")
+        let allWindows = [w1, w2, w3, otherApp]
+        let image = NSImage(size: w1.frame.size)
+        let snapshots = SnapshotService(captureImage: { _, _ in image }, permission: { true }, stageManagerEnabled: { false })
+        for item in allWindows { _ = await snapshots.capture(item.identity) }
+
+        let preview = PreviewController()
+        defer { preview.hide(animated: false) }
+        var performed: [(WindowIdentity, PreviewAction)] = []
+        var middleClicked: [WindowIdentity] = []
+        var chosen: [WindowIdentity] = []
+
+        func present(_ windows: [TrackedWindow]) async throws {
+            preview.show(windows: windows, anchor: anchor, screen: screen, snapshots: snapshots,
+                         style: TaskbarStyle(layout: .floating), previewHeight: 180,
+                         isStillValid: { true }, canCreateWindow: { _ in true },
+                         choose: { chosen.append($0.identity) },
+                         perform: { performed.append(($0.identity, $1)) })
+            for _ in 0..<80 where preview.isPresenting || preview.isSwitching {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            await settle()
+        }
+
+        // 1. Multi-window preview: red close keeps open, cancels fullSize, sets grace, keeps card if save dialog prevents close, and reflows on confirmed close.
+        try await present([w1, w2, w3])
+        let initialPanel = try XCTUnwrap(preview.panel)
+        let initialWidth = initialPanel.frame.width
+        let card1 = try XCTUnwrap(preview.cards.first { $0.identity == w1.identity })
+        let card2 = try XCTUnwrap(preview.cards.first { $0.identity == w2.identity })
+        let card3 = try XCTUnwrap(preview.cards.first { $0.identity == w3.identity })
+
+        preview.fullSize.schedule(w2, snapshots: snapshots, quality: .native, delay: 0, hovered: { true }, resolve: { w2 })
+        await settle()
+        XCTAssertNotNil(preview.fullSize.panel)
+
+        card2.performAction(.closeWindow)
+        XCTAssertEqual(performed.last?.0, w2.identity)
+        XCTAssertEqual(performed.last?.1, .closeWindow)
+        XCTAssertTrue(preview.panel === initialPanel, "Multi-window close must keep preview open")
+        XCTAssertTrue(card2.active, "Card must stay interactive in case a save dialog cancels close")
+        XCTAssertNil(preview.fullSize.identity, "Close must cancel fullSize hover preview immediately")
+        XCTAssertNil(preview.fullSize.panel)
+        XCTAssertTrue(preview.isWithinPostActionGrace, "Close must arm post-action grace period")
+
+        // Save dialog scenario: window stays in live inventory -> card remains visible.
+        preview.syncWindows([w1, w2, w3])
+        XCTAssertEqual(preview.cards.map(\.identity), [w1.identity, w2.identity, w3.identity])
+
+        // Confirmed close: card2 is removed, surviving cards stay alive, panel smoothly shrinks.
+        preview.syncWindows([w1, w3])
+        for _ in 0..<80 where preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        XCTAssertTrue(preview.panel === initialPanel)
+        XCTAssertEqual(preview.cards.map(\.identity), [w1.identity, w3.identity])
+        XCTAssertTrue(preview.cards[0] === card1 && preview.cards[1] === card3, "Surviving cards must be reused in place")
+        XCTAssertFalse(card2.active)
+        XCTAssertLessThan(initialPanel.frame.width, initialWidth, "Panel must shrink after card removal")
+        XCTAssertEqual(snapshots.displayedThumbnails, [w1.identity, w3.identity])
+
+        // Anchor update aligns reflowed panel cleanly.
+        let shiftedAnchor = anchor.offsetBy(dx: 80, dy: 0)
+        let beforeShiftX = initialPanel.frame.minX
+        preview.updateAnchor(shiftedAnchor, on: screenID)
+        for _ in 0..<80 where preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertGreaterThan(initialPanel.frame.minX, beforeShiftX)
+
+        // 2. Multi-window minimize: keeps open, cancels fullSize, immediately reflects Minimized state, resists stale scan, confirms, and reverts on failure.
+        preview.fullSize.schedule(w1, snapshots: snapshots, quality: .native, delay: 0, hovered: { true }, resolve: { w1 })
+        await settle()
+        XCTAssertNotNil(preview.fullSize.panel)
+
+        card1.performAction(.minimizeWindow)
+        XCTAssertEqual(performed.last?.0, w1.identity)
+        XCTAssertEqual(performed.last?.1, .minimizeWindow)
+        XCTAssertNotNil(preview.panel, "Multi-window minimize must keep preview open")
+        XCTAssertNil(preview.fullSize.identity)
+        XCTAssertTrue(preview.isWithinPostActionGrace)
+        XCTAssertEqual(card1.stateLabel, L10n.tr("Minimized"), "Minimize must reflect optimistic state immediately")
+        XCTAssertTrue(card1.active)
+
+        // Stale in-flight scan before AX confirms must not flicker the badge off.
+        preview.syncWindows([w1, w3])
+        XCTAssertEqual(card1.stateLabel, L10n.tr("Minimized"))
+
+        // Action failure reverts optimistic minimize immediately.
+        preview.revertOptimisticMinimize(for: w1.identity)
+        XCTAssertNil(card1.stateLabel)
+
+        // Re-minimize and confirm via syncWindows.
+        card1.performAction(.minimizeWindow)
+        XCTAssertEqual(card1.stateLabel, L10n.tr("Minimized"))
+        var w1Minimized = w1; w1Minimized.minimized = true
+        preview.syncWindows([w1Minimized, w3])
+        XCTAssertEqual(card1.stateLabel, L10n.tr("Minimized"))
+
+        // 3. Multi-window middle-click close keeps open and reflows when confirmed; last window closing externally hides preview.
+        preview.middleClick = { target in
+            middleClicked.append(target.identity)
+            return true
+        }
+        preview.fullSize.schedule(w3, snapshots: snapshots, quality: .native, delay: 0, hovered: { true }, resolve: { w3 })
+        await settle()
+        card3.middleClick?()
+        XCTAssertEqual(middleClicked, [w3.identity])
+        XCTAssertNotNil(preview.panel, "Multi-window middle-click close must keep preview open")
+        XCTAssertNil(preview.fullSize.identity)
+        XCTAssertTrue(preview.isWithinPostActionGrace)
+
+        preview.syncWindows([w1Minimized])
+        for _ in 0..<80 where preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(preview.cards.map(\.identity), [w1.identity])
+
+        // 4. Single-window preview: minimize hides immediately.
+        let singleCard = try XCTUnwrap(preview.cards.first)
+        singleCard.performAction(.minimizeWindow)
+        XCTAssertNil(preview.panel, "Single-window minimize must hide preview")
+
+        // Single-window preview: middle-click close hides immediately.
+        try await present([w1])
+        preview.cards.first?.middleClick?()
+        XCTAssertNil(preview.panel, "Single-window middle-click close must hide preview")
+
+        // 5. Single-app multi-window Quit hides immediately; Green New Window hides immediately; Left-click activates and hides.
+        try await present([w1, w2])
+        preview.cards.first?.performAction(.quitApp)
+        XCTAssertNil(preview.panel, "Single-app Quit must hide preview immediately")
+
+        try await present([w1, w2])
+        preview.cards.first?.newWindowAvailable = true
+        preview.cards.first?.performAction(.newWindow)
+        XCTAssertNil(preview.panel, "New Window must hide preview immediately")
+
+        try await present([w1, w2])
+        preview.cards.first?.activate()
+        XCTAssertEqual(chosen, [w1.identity])
+        XCTAssertNil(preview.panel, "Thumbnail click must hide preview")
+
+        // 6. Multi-app overflow preview Quit keeps open while another app's windows remain, then removes quit app's cards on syncWindows.
+        try await present([w1, w2, otherApp])
+        preview.fullSize.schedule(w1, snapshots: snapshots, quality: .native, delay: 0, hovered: { true }, resolve: { w1 })
+        await settle()
+        preview.cards.first(where: { $0.identity == w1.identity })?.performAction(.quitApp)
+        XCTAssertNotNil(preview.panel, "Multi-app overflow Quit must keep preview open")
+        XCTAssertNil(preview.fullSize.identity)
+        XCTAssertTrue(preview.isWithinPostActionGrace)
+
+        preview.syncWindows([otherApp])
+        for _ in 0..<80 where preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotNil(preview.panel)
+        XCTAssertEqual(preview.cards.map(\.identity), [otherApp.identity])
+
+        // 0 remaining cards hides preview.
+        preview.syncWindows([])
+        XCTAssertNil(preview.panel, "Closing the last remaining card in syncWindows must hide preview")
+    }
+
+    func testControllerPreviewContextMenuAndPostActionGracePeriod() async throws {
+        _ = NSApplication.shared
+        let display = try XCTUnwrap(DisplayState.read().first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "app.mactaskbar.preview-keep-open-test." + UUID().uuidString
+        let w1 = window(501)
+        let w2 = window(502)
+        let image = NSImage(size: w1.frame.size)
+        let snapshots = SnapshotService(captureImage: { _, _ in image }, permission: { true }, stageManagerEnabled: { false })
+        for item in [w1, w2] { _ = await snapshots.capture(item.identity) }
+
+        let controller = TaskbarController(stateDirectory: directory, e2e: false, settingsSuite: suite,
+                                           readActiveSpaces: { [:] }, snapshotService: snapshots)
+        controller.settings.previewHideDelay = 60
+        let liveMouse = NSEvent.mouseLocation
+        let buttonX = liveMouse.x < display.screen.frame.midX ? (display.screen.frame.maxX - 240) : (display.screen.frame.minX + 120)
+        let hostWindow = NSWindow(contentRect: NSRect(x: buttonX, y: display.screen.frame.minY + 40, width: 120, height: 32),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        let button = TaskButton()
+        button.frame = NSRect(x: 0, y: 0, width: 120, height: 32)
+        hostWindow.contentView = button
+        hostWindow.orderFrontRegardless()
+        defer {
+            snapshots.stopProtectedPreviews()
+            controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+            controller.preview.hide(animated: false)
+            controller.debounce?.cancel(); controller.fullscreenFollowup?.cancel(); controller.admissionFollowup?.cancel()
+            controller.fullscreenPointerTimer?.invalidate(); controller.workArea.stop()
+            hostWindow.orderOut(nil)
+            controller.settings.defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        XCTAssertTrue(controller.acceptScan(WindowScan(
+            windows: [w1, w2], successfulPIDs: [42], runningPIDs: [42], activeSpaces: [:], confirmedClosed: [],
+            serverWindowIDs: Set([w1.identity.windowID, w2.identity.windowID]), fullscreenSurfaces: [], frontPID: 42, presentingPID: nil),
+            spaceRevision: controller.spaceRevision))
+
+        // Multi-window preview right-click Minimize keeps preview open, sets optimistic Minimized state, and grace prevents early hover dismiss.
+        controller.showPreview([w1, w2], button: button, display: display)
+        for _ in 0..<60 where controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        XCTAssertNotNil(controller.preview.panel)
+
+        let multiMenu = try XCTUnwrap(controller.preview.contextMenu?(w2))
+        let minimizeItem = try XCTUnwrap(multiMenu.items.first { $0.title == L10n.tr("Minimize") })
+        XCTAssertTrue(minimizeItem.enabled)
+        minimizeItem.perform()
+        XCTAssertNotNil(controller.preview.panel, "Multi-window right-click Minimize must keep preview open")
+        XCTAssertEqual(controller.preview.cards.first(where: { $0.identity == w2.identity })?.stateLabel, L10n.tr("Minimized"))
+        XCTAssertTrue(controller.preview.isWithinPostActionGrace)
+
+        // With pointer outside preview & bar, hideDelay (60ms) alone must NOT dismiss while within 550ms post-action grace.
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertNotNil(controller.preview.panel, "Post-action grace must prevent premature hover dismissal")
+
+        // Right-click Close Window in multi-window preview keeps open and refreshes grace.
+        let closeItem = try XCTUnwrap(multiMenu.items.first { $0.title == L10n.tr("Close Window") })
+        closeItem.perform()
+        XCTAssertNotNil(controller.preview.panel, "Multi-window right-click Close Window must keep preview open")
+        XCTAssertTrue(controller.preview.isWithinPostActionGrace)
+
+        // Single-window preview right-click Close Window hides immediately.
+        controller.preview.hide(animated: false)
+        controller.showPreview([w1], button: button, display: display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        for _ in 0..<60 where controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        let singleMenu = try XCTUnwrap(controller.preview.contextMenu?(w1))
+        let singleClose = try XCTUnwrap(singleMenu.items.first { $0.title == L10n.tr("Close Window") })
+        singleClose.perform()
+        XCTAssertNil(controller.preview.panel, "Single-window right-click Close Window must hide preview")
+
+        // Single-window preview right-click Minimize hides immediately.
+        controller.showPreview([w1], button: button, display: display)
+        controller.previewDismissTimer?.invalidate(); controller.previewDismissTimer = nil
+        for _ in 0..<60 where controller.preview.isPresenting || controller.preview.isSwitching {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await settle()
+        let singleMenu2 = try XCTUnwrap(controller.preview.contextMenu?(w1))
+        let singleMinimize = try XCTUnwrap(singleMenu2.items.first { $0.title == L10n.tr("Minimize") })
+        singleMinimize.perform()
+        XCTAssertNil(controller.preview.panel, "Single-window right-click Minimize must hide preview")
+    }
+
 }

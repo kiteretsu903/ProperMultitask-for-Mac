@@ -184,7 +184,6 @@ struct PreviewCardGeometry {
     func activate() { if active { choose?() } }
     func performAction(_ kind: PreviewAction) {
         guard active, kind != .newWindow || newWindowAvailable else { return }
-        retire()
         perform?(kind)
     }
     func retire() {
@@ -713,7 +712,7 @@ private struct TrafficLightGlyph: View {
         }
         return nil
     }
-    private func reconcileHoverOnScroll() {
+    func reconcileHover() {
         let point = NSEvent.mouseLocation
         let overViewport = viewportScreenRect?.contains(point) == true
         for card in state.cards where card.active {
@@ -723,14 +722,17 @@ private struct TrafficLightGlyph: View {
         }
         onScrollReconcile?()
     }
-    func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
+    private func reconcileHoverOnScroll() {
+        reconcileHover()
+    }
+    func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize,resetScroll:Bool = true) {
         state.cards.forEach { $0.container = nil }
         self.frame = frame
         plateHost.frame = bounds
         contentHost.frame = bounds
         state.update(cards:cards,documentSize:documentSize,style:style)
         cards.forEach { $0.container = self }
-        if let clipView = observedClipView ?? findScrollView(in: contentHost)?.contentView {
+        if resetScroll, let clipView = observedClipView ?? findScrollView(in: contentHost)?.contentView {
             clipView.scroll(to: .zero)
         }
         needsLayout = true
