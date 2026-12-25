@@ -2997,7 +2997,11 @@ import TaskbarCore
         let point = NSEvent.mouseLocation
         // AppKit can deliver A's exit after B's enter, or rebuild tracking areas
         // under a stationary pointer. Neither should cancel B's first frame.
-        if previewHoverButton === button && !screenRect(button).contains(point) { cancelPreviewHover() }
+        if previewHoverButton === button &&
+            !screenRect(button).contains(point) &&
+            !preview.containsPreparingBridgePoint(point) {
+            cancelPreviewHover()
+        }
         updatePreviewHoverSuppression(at:point)
         schedulePreviewDismiss()
     }
@@ -3114,7 +3118,7 @@ import TaskbarCore
         let button = candidatePanel?.buttons.first { !$0.isHidden && screenRect($0).contains(point) }
         if let button {
             if previewHoverButton !== button { button.enter?() }
-        } else if previewHoverButton != nil { cancelPreviewHover() }
+        } else if previewHoverButton != nil && !preview.containsPreparingBridgePoint(point) { cancelPreviewHover() }
     }
     func scheduleHoverPreview(_ windows: [TrackedWindow],button: TaskButton,display: DisplayState) {
         let point = NSEvent.mouseLocation
@@ -3234,9 +3238,11 @@ import TaskbarCore
                          let point=NSEvent.mouseLocation
                          let overCurrentPreview=self.preview.panel?.isVisible == true &&
                              self.preview.cards.map(\.identity) == windows.map(\.identity) &&
-                             self.preview.containsPoint(point)
+                             self.preview.containsHoverPoint(point)
+                         let overButtonOrBridge = self.previewHoverRevision == hoverRevision &&
+                             (self.screenRect(button).contains(point) || self.preview.containsPreparingBridgePoint(point))
                          return !fromHover || (!self.trackingMenu && self.settings.previews && NSEvent.pressedMouseButtons == 0 &&
-                             ((self.previewHoverRevision == hoverRevision && self.screenRect(button).contains(point)) || overCurrentPreview))
+                             (overButtonOrBridge || overCurrentPreview))
                      },
                      canCreateWindow: { [weak self] w in
                          guard let self else { return false }
@@ -3315,7 +3321,7 @@ import TaskbarCore
             let point = NSEvent.mouseLocation
             if self.handoffPreviewIfOverUtilityHoverButton(at: point) { return }
             if self.dismissPreviewOverAppPanel(at: point) { return }
-            if self.preview.containsMouse || self.panels.values.contains(where: { $0.isVisible && $0.containsBar(at:point) }) {
+            if self.preview.containsHoverPoint(point) || self.panels.values.contains(where: { $0.isVisible && $0.containsBar(at:point) }) {
                 self.previewOutsideSince = nil
                 return
             }

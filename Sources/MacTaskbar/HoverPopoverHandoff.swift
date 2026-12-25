@@ -86,7 +86,75 @@ struct HoverPopoverPose: Equatable {
 
 enum HoverPopoverMotion {
     static let anchorGap: CGFloat = 8
-    static let handoffCurve: PanelMotionCurve = .spring(perceptualDuration: 0.19, bounce: 0.04, fadeDuration: 0.18)
     static let openCurve: PanelMotionCurve = .timing(duration: 0.20, function: CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1))
     static let closeCurve: PanelMotionCurve = .timing(duration: 0.16, function: CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3))
+    static let contentFadeKey = "hover-popover-handoff-content-fade"
+    static let contentFadeFromOpacity: Float = 0.2
+    static let contentFadeDuration: TimeInterval = 0.12
+
+    /// Adaptive spring curve for cross-popover and preview-switch handoffs.
+    /// Small size changes stay crisp (0.19s, 0.04 bounce), while large geometry jumps
+    /// lengthen and damp smoothly (up to 0.30s, 0.0 bounce) to prevent visual whiplash.
+    static func handoffCurve(from sourcePlate: NSRect, to targetPlate: NSRect) -> PanelMotionCurve {
+        let sw = max(1, sourcePlate.width)
+        let sh = max(1, sourcePlate.height)
+        let tw = max(1, targetPlate.width)
+        let th = max(1, targetPlate.height)
+        let ratio = max(max(tw / sw, sw / tw), max(th / sh, sh / th))
+        let t = min(1, max(0, (ratio - 1.3) / 1.4))
+        let perceptualDuration = 0.19 + 0.11 * Double(t)
+        let bounce = 0.04 * (1 - t)
+        let fadeDuration = 0.18 + 0.04 * Double(t)
+        return .spring(
+            perceptualDuration: perceptualDuration,
+            bounce: bounce,
+            fadeDuration: fadeDuration
+        )
+    }
+
+    /// Corridor bridging the vertical gap between a taskbar anchor button and its hover popover plate.
+    static func hoverBridgeRect(plateFrame: NSRect, anchorRect: NSRect) -> NSRect {
+        guard !plateFrame.isEmpty, !anchorRect.isEmpty,
+              plateFrame.minY >= anchorRect.minY,
+              plateFrame.maxY > anchorRect.maxY else {
+            return .zero
+        }
+        let minX = min(anchorRect.minX, plateFrame.minX)
+        let maxX = max(anchorRect.maxX, plateFrame.maxX)
+        let lowY = min(anchorRect.maxY, plateFrame.minY) - 1
+        let highY = max(anchorRect.maxY, plateFrame.minY) + 1
+        return NSRect(x: minX, y: lowY, width: max(0, maxX - minX), height: max(0, highY - lowY))
+    }
+
+    static func containsHoverPoint(_ point: NSPoint, plateFrame: NSRect, anchorRect: NSRect) -> Bool {
+        plateFrame.contains(point) || hoverBridgeRect(plateFrame: plateFrame, anchorRect: anchorRect).contains(point)
+    }
+
+    @MainActor static func animateContentHandoffFadeIn(on layer: CALayer?) {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: contentFadeKey)
+        layer.opacity = 1
+        CATransaction.commit()
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = contentFadeFromOpacity
+        fade.toValue = Float(1)
+        fade.duration = contentFadeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.fillMode = .both
+        fade.isRemovedOnCompletion = true
+        ShelfMotionRate.configure(fade)
+        layer.add(fade, forKey: contentFadeKey)
+    }
+
+    @MainActor static func clearContentHandoffFade(on layer: CALayer?) {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: contentFadeKey)
+        layer.opacity = 1
+        CATransaction.commit()
+    }
 }

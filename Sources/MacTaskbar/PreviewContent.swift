@@ -623,28 +623,34 @@ private struct TrafficLightGlyph: View {
     }
 }
 
+@MainActor private struct PreviewPlateScene: View {
+    @ObservedObject var state: PreviewSceneState
+    var body: some View {
+        PreviewPlate(style:state.style,radius:CGFloat(PreviewLayout.plateCornerRadius))
+            .shadow(color:.black.opacity(state.style.dark ? 0.22 : 0.16),radius:12,y:3)
+            .padding(PreviewChrome.shadowInset)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+}
+
 @MainActor private struct PreviewScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
         let inset = PreviewChrome.shadowInset
-        ZStack {
-            PreviewPlate(style:state.style,radius:CGFloat(PreviewLayout.plateCornerRadius))
-                .shadow(color:.black.opacity(state.style.dark ? 0.22 : 0.16),radius:12,y:3)
-                .padding(inset)
-            ScrollView(.vertical) {
-                VStack(alignment:.leading,spacing:0) {
-                    ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
-                        HStack(alignment:.top,spacing:0) {
-                            ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
-                                PreviewCardContent(card:card).id(card.identity)
-                                    .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
-                            }
-                        }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
-                    }
-                }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
-            }.scrollIndicators(.automatic)
-                .padding(inset+CGFloat(PreviewLayout.chromeInset))
-        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        ScrollView(.vertical) {
+            VStack(alignment:.leading,spacing:0) {
+                ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
+                    HStack(alignment:.top,spacing:0) {
+                        ForEach(Array(row.enumerated()),id:\.element.identity) { index,card in
+                            PreviewCardContent(card:card).id(card.identity)
+                                .padding(.leading,card.frame.minX-(index == 0 ? 0 : row[index-1].frame.maxX))
+                        }
+                    }.padding(.top,rowIndex == 0 ? state.documentSize.height-row[0].frame.maxY : state.rows[rowIndex-1][0].frame.minY-row[0].frame.maxY)
+                }
+            }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
+        }.scrollIndicators(.automatic)
+            .padding(inset+CGFloat(PreviewLayout.chromeInset))
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }
 
@@ -652,7 +658,8 @@ private struct TrafficLightGlyph: View {
 @MainActor final class PreviewChrome: NSView {
     static let shadowInset: CGFloat = 32
     private let state: PreviewSceneState
-    private let host: NSHostingView<PreviewScene>
+    private let plateHost: NSHostingView<PreviewPlateScene>
+    private let contentHost: NSHostingView<PreviewScene>
     private weak var observedClipView: NSClipView?
     private var scrollObserver: NSObjectProtocol?
     var onScrollReconcile: (() -> Void)?
@@ -662,9 +669,12 @@ private struct TrafficLightGlyph: View {
     }
     init(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
         state = PreviewSceneState(cards:cards,documentSize:documentSize,style:style)
-        host = NSHostingView(rootView:PreviewScene(state:state)); host.sizingOptions = []
+        plateHost = NSHostingView(rootView:PreviewPlateScene(state:state)); plateHost.sizingOptions = []
+        contentHost = NSHostingView(rootView:PreviewScene(state:state)); contentHost.sizingOptions = []
         super.init(frame:frame); setAccessibilityElement(false); clipsToBounds = false
-        host.clipsToBounds = false; host.frame = bounds; host.autoresizingMask = [.width,.height]; addSubview(host)
+        plateHost.wantsLayer = true; plateHost.clipsToBounds = false; plateHost.frame = bounds; plateHost.autoresizingMask = [.width,.height]
+        contentHost.wantsLayer = true; contentHost.clipsToBounds = false; contentHost.frame = bounds; contentHost.autoresizingMask = [.width,.height]
+        addSubview(plateHost); addSubview(contentHost)
         cards.forEach { $0.container = self }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -678,7 +688,7 @@ private struct TrafficLightGlyph: View {
         observeScrollViewIfNeeded()
     }
     func observeScrollViewIfNeeded() {
-        guard let clipView = findScrollView(in: host)?.contentView, clipView !== observedClipView else { return }
+        guard let clipView = findScrollView(in: contentHost)?.contentView, clipView !== observedClipView else { return }
         if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
         observedClipView = clipView
         clipView.postsBoundsChangedNotifications = true
@@ -712,13 +722,20 @@ private struct TrafficLightGlyph: View {
     func update(frame:CGRect,style:TaskbarStyle,cards:[PreviewCard],documentSize:CGSize) {
         state.cards.forEach { $0.container = nil }
         self.frame = frame
-        host.frame = bounds
+        plateHost.frame = bounds
+        contentHost.frame = bounds
         state.update(cards:cards,documentSize:documentSize,style:style)
         cards.forEach { $0.container = self }
-        if let clipView = observedClipView ?? findScrollView(in: host)?.contentView {
+        if let clipView = observedClipView ?? findScrollView(in: contentHost)?.contentView {
             clipView.scroll(to: .zero)
         }
         needsLayout = true
+    }
+    func animateCrossHandoffContentFadeIn() {
+        HoverPopoverMotion.animateContentHandoffFadeIn(on: contentHost.layer)
+    }
+    func clearCrossHandoffContentFade() {
+        HoverPopoverMotion.clearContentHandoffFade(on: contentHost.layer)
     }
     func applyStyle(_ style:TaskbarStyle) { state.updateStyle(style); state.cards.forEach { $0.applyStyle(style) } }
 }

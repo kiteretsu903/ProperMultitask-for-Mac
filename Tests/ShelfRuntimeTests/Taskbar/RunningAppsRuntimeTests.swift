@@ -171,12 +171,15 @@ import XCTest
         }
 
         let pose = try XCTUnwrap(controller.visiblePlatePose(on: screenID))
-        XCTAssertEqual(pose.plateFrame.width, RunningAppsLayout.plateWidth, accuracy: 0.5)
+        XCTAssertEqual(pose.plateFrame.width, RunningAppsLayout.singleColumnPlateWidth, accuracy: 0.5)
         XCTAssertEqual(pose.plateFrame.minY, anchor.maxY + HoverPopoverMotion.anchorGap, accuracy: 1)
 
-        // Two-step in-place Quit All confirmation.
+        // Two-step in-place Quit Windowless confirmation and single-total badgeCount header (no middot).
         let model = try XCTUnwrap(controller.sceneModel)
-        XCTAssertEqual(model.countSummary, "3 · 1 background")
+        XCTAssertEqual(model.columns, 1)
+        XCTAssertEqual(model.countSummary, "\(snapshot.badgeCount)")
+        XCTAssertEqual(model.countSummary, "3")
+        XCTAssertFalse(model.countSummary.contains("·"))
         XCTAssertFalse(model.confirmingQuitAll)
         model.handleQuitAllTap()
         XCTAssertTrue(model.confirmingQuitAll)
@@ -251,6 +254,106 @@ import XCTest
 
         try await Task.sleep(for: .milliseconds(450))
         XCTAssertEqual(controller.mode, .hidden, "Hover panel should dismiss once post-action grace expires")
+    }
+
+    func testAdaptiveColumnLayoutHeightCapAndHoverBridgeBehavior() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let screenID = try displayID(for: screen)
+
+        func makeEntries(prefix: String, count: Int, section: RunningAppSectionKind) -> [RunningAppEntry] {
+            (0..<count).map { index in
+                let pid = Int32(2000 + index + (section == .running ? 100 : 0))
+                return RunningAppEntry(
+                    id: "\(prefix):\(index)",
+                    pid: section == .background ? nil : pid,
+                    processStartTime: section == .background ? nil : TimeInterval(1000 + index),
+                    bundleID: "com.example.\(prefix).\(index)",
+                    name: "\(prefix.capitalized) \(index)",
+                    bundlePath: "/Applications/\(prefix.capitalized)\(index).app",
+                    section: section,
+                    windowCount: section == .running ? 1 : 0,
+                    isHidden: false,
+                    isMinimizedOnly: false,
+                    isFrontmost: false,
+                    isFinder: false,
+                    canQuit: true,
+                    isSkippedOnQuitAll: false,
+                    coalitionPIDs: section == .background ? [Int32(9000 + index)] : []
+                )
+            }
+        }
+
+        // 6 visible entries stays in 1-column layout.
+        let sixEntrySnapshot = RunningAppsSnapshot(
+            noOpenWindows: makeEntries(prefix: "winless", count: 2, section: .noOpenWindows),
+            running: makeEntries(prefix: "run", count: 3, section: .running),
+            background: makeEntries(prefix: "bg", count: 1, section: .background),
+            hasWindowAccess: true
+        )
+        let layout6 = RunningAppsLayout.compute(snapshot: sixEntrySnapshot, availableHeight: RunningAppsLayout.maxPlateHeightCap)
+        XCTAssertEqual(layout6.columns, 1)
+        XCTAssertEqual(layout6.plateWidth, RunningAppsLayout.singleColumnPlateWidth)
+        XCTAssertFalse(layout6.needsVerticalScroll)
+
+        // 7 visible entries switches to 2-column layout.
+        let sevenEntrySnapshot = RunningAppsSnapshot(
+            noOpenWindows: makeEntries(prefix: "winless", count: 3, section: .noOpenWindows),
+            running: makeEntries(prefix: "run", count: 3, section: .running),
+            background: makeEntries(prefix: "bg", count: 1, section: .background),
+            hasWindowAccess: true
+        )
+        let layout7 = RunningAppsLayout.compute(snapshot: sevenEntrySnapshot, availableHeight: RunningAppsLayout.maxPlateHeightCap)
+        XCTAssertEqual(layout7.columns, 2)
+        XCTAssertEqual(layout7.plateWidth, RunningAppsLayout.twoColumnPlateWidth)
+        XCTAssertFalse(layout7.needsVerticalScroll)
+
+        // Many entries clamps height to cap and enables vertical scrolling.
+        let largeSnapshot = RunningAppsSnapshot(
+            noOpenWindows: makeEntries(prefix: "winless", count: 16, section: .noOpenWindows),
+            running: makeEntries(prefix: "run", count: 14, section: .running),
+            background: makeEntries(prefix: "bg", count: 4, section: .background),
+            hasWindowAccess: true
+        )
+        let largeLayout = RunningAppsLayout.compute(snapshot: largeSnapshot, availableHeight: RunningAppsLayout.maxPlateHeightCap)
+        XCTAssertEqual(largeLayout.columns, 2)
+        XCTAssertEqual(largeLayout.plateWidth, RunningAppsLayout.twoColumnPlateWidth)
+        XCTAssertEqual(largeLayout.plateHeight, RunningAppsLayout.maxPlateHeightCap)
+        XCTAssertTrue(largeLayout.needsVerticalScroll)
+
+        // Controller presents 2-column plate and keeps hover mode alive in the 8pt bridge while locked outside click dismisses.
+        let liveMouse = NSEvent.mouseLocation
+        let anchorX = liveMouse.x < screen.frame.midX ? (screen.frame.maxX - 280) : (screen.frame.minX + 200)
+        let anchor = NSRect(x: anchorX, y: screen.frame.minY + 40, width: 48, height: 32)
+        let style = TaskbarStyle(layout: .floating)
+
+        let controller = RunningAppsController()
+        defer { controller.hide(animated: false) }
+        controller.snapshotProvider = { largeSnapshot }
+        controller.open(at: anchor, on: screen, style: style, mode: .hover)
+        try await Task.sleep(for: .milliseconds(240))
+
+        let pose = try XCTUnwrap(controller.visiblePlatePose(on: screenID))
+        XCTAssertEqual(pose.plateFrame.width, RunningAppsLayout.twoColumnPlateWidth, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(pose.plateFrame.height, RunningAppsLayout.maxPlateHeightCap + 0.5)
+        XCTAssertEqual(controller.sceneModel?.columns, 2)
+        XCTAssertEqual(controller.sceneModel?.countSummary, "\(largeSnapshot.badgeCount)")
+        XCTAssertFalse(controller.sceneModel?.countSummary.contains("·") ?? true)
+
+        let gapPoint = NSPoint(x: anchor.midX, y: anchor.maxY + HoverPopoverMotion.anchorGap / 2)
+        XCTAssertFalse(controller.containsPoint(gapPoint))
+        XCTAssertTrue(controller.containsHoverPoint(gapPoint))
+
+        // Hover pointer event in the 8pt gap must not schedule dismissal.
+        controller.pointerEvent(.mouseMoved, at: gapPoint, overButton: false, trackingMenu: false, hideDelay: 0.03)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(controller.mode, .hover)
+
+        // Locked mode click in the 8pt gap still dismisses (uses containsPoint, not bridge).
+        controller.promoteToLockedOpen()
+        XCTAssertEqual(controller.mode, .locked)
+        controller.pointerEvent(.leftMouseDown, at: gapPoint, overButton: false, trackingMenu: false, hideDelay: 0.03)
+        XCTAssertEqual(controller.mode, .hidden)
     }
 
     func testThreeWayHoverHandoffAcrossRunningAppsStickiesAndPreview() async throws {

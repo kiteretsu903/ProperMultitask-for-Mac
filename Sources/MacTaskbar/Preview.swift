@@ -71,6 +71,9 @@ enum PreviewAction: CaseIterable, Hashable {
     private var preparation: Task<Void,Never>?
     private var preparationID = UUID()
     private var preparationDisplay: UInt32?
+    private var anchorRect: NSRect = .zero
+    private var preparingAnchorRect: NSRect = .zero
+    private var preparingPlateFrame: NSRect = .zero
     private weak var observedSnapshots: SnapshotService?
     private var stopObservingProtection: (() -> Void)?
     private var replayShow: (() -> Void)?
@@ -122,6 +125,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let wasPreparing = isPreparing
         preparationID = UUID(); preparation?.cancel(); preparation = nil
         preparationDisplay = nil; isPreparing = false
+        preparingAnchorRect = .zero; preparingPlateFrame = .zero
         if wasPreparing { onActivityChanged?() }
     }
     static func firstViewport(_ windows: [TrackedWindow], screen: NSScreen,
@@ -238,7 +242,7 @@ enum PreviewAction: CaseIterable, Hashable {
         guard let old = panel else { return }
         observedSnapshots?.displayedThumbnails = []
         closedIdentities.removeAll()
-        panel = nil; cards.forEach { $0.retire() }; cards = []; cancelMotion(old)
+        panel = nil; anchorRect = .zero; cards.forEach { $0.retire() }; cards = []; cancelMotion(old)
         onActivityChanged?()
         old.ignoresMouseEvents = true
         guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { old.orderOut(nil); return }
@@ -272,7 +276,7 @@ enum PreviewAction: CaseIterable, Hashable {
         retiring.removeAll(); isDismissing = false
         guard let old = panel else { return }
         closedIdentities.removeAll()
-        panel = nil; cards.forEach { $0.retire() }; cards = []
+        panel = nil; anchorRect = .zero; cards.forEach { $0.retire() }; cards = []
         _ = interruptMotion(old)
         old.ignoresMouseEvents = true
         old.orderOut(nil)
@@ -342,6 +346,19 @@ enum PreviewAction: CaseIterable, Hashable {
         return nil
     }
     func containsPoint(_ point: NSPoint) -> Bool { visibleFrame?.contains(point) ?? false }
+    func containsPreparingBridgePoint(_ point: NSPoint) -> Bool {
+        isPreparing && HoverPopoverMotion.hoverBridgeRect(
+            plateFrame: preparingPlateFrame,
+            anchorRect: preparingAnchorRect
+        ).contains(point)
+    }
+    func containsHoverPoint(_ point: NSPoint) -> Bool {
+        if let frame = visibleFrame, panel?.isVisible == true,
+           HoverPopoverMotion.containsHoverPoint(point, plateFrame: frame, anchorRect: anchorRect) {
+            return true
+        }
+        return containsPreparingBridgePoint(point)
+    }
     var containsMouse: Bool { containsPoint(NSEvent.mouseLocation) }
     func updateMousePassthrough(at point: NSPoint) {
         guard let panel, panel.isVisible, NSEvent.pressedMouseButtons == 0 else { return }
@@ -384,6 +401,21 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         let requestID = preparationID
         preparationDisplay = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        let pendingLayout = PreviewLayout(
+            windowSizes: windows.map { snapshots.cached($0.identity)?.size ?? $0.frame.size },
+            height: previewHeight,
+            availableWidth: screen.visibleFrame.width - 16,
+            availableHeight: screen.visibleFrame.height - 80
+        )
+        let pendingWidth = pendingLayout.size.width
+        let pendingHeight = min(pendingLayout.size.height, screen.visibleFrame.height - 80)
+        preparingAnchorRect = anchor
+        preparingPlateFrame = NSRect(
+            x: min(max(anchor.midX - pendingWidth / 2, screen.frame.minX + 8), screen.frame.maxX - pendingWidth - 8).rounded(),
+            y: min(anchor.maxY + HoverPopoverMotion.anchorGap, screen.frame.maxY - pendingHeight - 8).rounded(),
+            width: pendingWidth,
+            height: pendingHeight
+        )
         isPreparing = true
         onActivityChanged?()
         preparation = Task { [weak self] in
@@ -394,9 +426,11 @@ enum PreviewAction: CaseIterable, Hashable {
                 return result
             }
             guard !Task.isCancelled, let self, self.preparationID == requestID else { return }
+            let stillValid = isStillValid()
             self.preparation = nil; self.isPreparing = false; self.preparationDisplay = nil
+            self.preparingAnchorRect = .zero; self.preparingPlateFrame = .zero
             self.onActivityChanged?()
-            guard isStillValid() else { return }
+            guard stillValid else { return }
             self.present(windows:windows,anchor:anchor,screen:screen,snapshots:snapshots,style:style,
                          previewHeight:previewHeight,initialImages:images,prepared:Set(missing.map(\.identity)),
                          consumeHandoff:consumeHandoff,
@@ -415,6 +449,7 @@ enum PreviewAction: CaseIterable, Hashable {
         let currentWindows = latestWindows.map { latest in windows.map { latest[$0.identity] ?? $0 } } ?? windows
         let initialClosed = latestWindows.map { latest in Set(windows.map(\.identity).filter { latest[$0] == nil }) } ?? []
         if panel != nil && displayID == destinationID && cards.map(\.identity) == currentWindows.map(\.identity) {
+            anchorRect = anchor
             snapshots.displayedThumbnails = Set(currentWindows.map(\.identity))
             closedIdentities = initialClosed
             if style != presentationStyle { applyStyle(style) }
@@ -516,23 +551,25 @@ enum PreviewAction: CaseIterable, Hashable {
         }
         chrome.onScrollReconcile = { [weak self] in self?.reconcileFullSizeHover() }
         let wasNil = panel == nil
-        panel = p; displayID = destinationID
+        panel = p; displayID = destinationID; anchorRect = anchor
         if wasNil { onActivityChanged?() }
         startLiveRefresh(snapshots:snapshots)
         p.ignoresMouseEvents = !plateFrame.contains(NSEvent.mouseLocation)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            chrome.clearCrossHandoffContentFade()
             if needsReplacementChrome { p.contentView = chrome }
             p.setFrame(finalFrame,display: true); p.alphaValue = 1
             chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded(); p.orderFrontRegardless(); return
         }
         if existing != nil {
+            chrome.clearCrossHandoffContentFade()
             let fromPose = existingPlatePose.map {
                 (frame: $0.motionSourceWindowFrame(forTargetWindowFrame: finalFrame.integral, shadowInset: PreviewChrome.shadowInset),
                  alpha: $0.alpha)
             }
             isSwitching = true
             animate(p,to: finalFrame,alpha: 1,
-                    curve: HoverPopoverMotion.handoffCurve,
+                    curve: HoverPopoverMotion.handoffCurve(from: existingPlatePose?.plateFrame ?? plateFrame, to: plateFrame),
                     from: fromPose,content: needsReplacementChrome ? chrome : nil) { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.isSwitching = false
@@ -548,16 +585,18 @@ enum PreviewAction: CaseIterable, Hashable {
             )
             isSwitching = true
             animate(p, to: finalFrame, alpha: 1,
-                    curve: HoverPopoverMotion.handoffCurve,
+                    curve: HoverPopoverMotion.handoffCurve(from: handoffFrom.plateFrame, to: plateFrame),
                     from: (frame: sourceFrame, alpha: handoffFrom.alpha),
                     content: chrome) { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.isSwitching = false
                 self.updateMousePassthrough(at: NSEvent.mouseLocation)
             }
+            chrome.animateCrossHandoffContentFadeIn()
             p.orderFrontRegardless()
             return
         }
+        chrome.clearCrossHandoffContentFade()
         p.contentView = chrome
         chrome.needsLayout = true; chrome.layoutSubtreeIfNeeded()
         p.alphaValue = 0; p.setFrame(finalFrame.offsetBy(dx: 0,dy: -10),display: false)

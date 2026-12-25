@@ -282,6 +282,7 @@ import TaskbarCore
             chrome.removeFromSuperview()
             panel.contentView = chrome
         }
+        chrome.clearCrossHandoffContentFade()
         CATransaction.commit()
     }
 
@@ -547,7 +548,7 @@ import TaskbarCore
                 panel: p,
                 to: targetFrame,
                 alpha: 1,
-                curve: HoverPopoverMotion.handoffCurve,
+                curve: HoverPopoverMotion.handoffCurve(from: handoffFrom.plateFrame, to: plateRect),
                 from: (frame: sourceFrame, alpha: handoffFrom.alpha),
                 content: replacement
             ) { [weak self] in
@@ -563,6 +564,7 @@ import TaskbarCore
                     openingFocusRevision: openingFocusRevision
                 )
             }
+            contentChrome.animateCrossHandoffContentFadeIn()
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
@@ -575,6 +577,8 @@ import TaskbarCore
             onPresentationChanged?()
             return
         }
+
+        contentChrome.clearCrossHandoffContentFade()
 
         if !alreadyOnDisplay || !p.frame.equalTo(targetFrame) {
             p.setFrame(targetFrame, display: alreadyOnDisplay)
@@ -956,6 +960,11 @@ import TaskbarCore
         visibleFrame?.contains(point) ?? false
     }
 
+    func containsHoverPoint(_ point: NSPoint) -> Bool {
+        guard let frame = visibleFrame else { return false }
+        return HoverPopoverMotion.containsHoverPoint(point, plateFrame: frame, anchorRect: anchorRect)
+    }
+
     func containsInteraction(at point: NSPoint, on display: UInt32) -> Bool {
         isVisible && displayID == display && panel?.isVisible == true &&
             visibleFrame?.insetBy(dx: -8, dy: -12).contains(point) == true
@@ -977,7 +986,7 @@ import TaskbarCore
             return
         }
 
-        if overButton || containsPoint(point) || trackingMenu {
+        if overButton || containsHoverPoint(point) || trackingMenu {
             stopHoverDismiss()
         } else {
             scheduleHoverDismiss(hideDelay: hideDelay)
@@ -991,7 +1000,7 @@ import TaskbarCore
             self.hoverDismissWork = nil
             guard self.mode == .hover else { return }
             let point = NSEvent.mouseLocation
-            if self.containsPoint(point) || self.anchorRect.contains(point) {
+            if self.containsHoverPoint(point) || self.anchorRect.contains(point) {
                 return
             }
             self.hide(animated: true)

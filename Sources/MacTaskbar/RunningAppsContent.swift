@@ -4,42 +4,63 @@ import SwiftUI
 import TaskbarCore
 
 struct RunningAppsLayout: Equatable {
-    static let plateWidth: CGFloat = 280
-    static let chromeInset: CGFloat = 10
+    static let singleColumnPlateWidth: CGFloat = 304
+    static let twoColumnPlateWidth: CGFloat = 468
+    static let twoColumnThreshold: Int = 6
+    static let topChromeInset: CGFloat = 10
     static let headerHeight: CGFloat = 28
     static let headerDividerHeight: CGFloat = 9
-    static let sectionHeaderHeight: CGFloat = 24
+    static let scrollTopInset: CGFloat = 6
+    static let scrollBottomInset: CGFloat = 10
+    static let contentLeadingInset: CGFloat = 10
+    static let contentTrailingInset: CGFloat = 10
+    static let contentTrailingScrollInset: CGFloat = 14
+    static let cardCornerRadius: CGFloat = 12
+    static let cardPadding: CGFloat = 8
+    static let cardHeaderHeight: CGFloat = 20
+    static let cardHeaderBottomSpacing: CGFloat = 4
     static let rowHeight: CGFloat = 34
+    static let rowVerticalSpacing: CGFloat = 2
+    static let gridHorizontalSpacing: CGFloat = 4
     static let sectionSpacing: CGFloat = 8
     static let emptyStateHeight: CGFloat = 56
     static let minPlateHeight: CGFloat = 110
+    static let maxPlateHeightCap: CGFloat = 560
 
     let plateWidth: CGFloat
     let plateHeight: CGFloat
     let contentHeight: CGFloat
+    let columns: Int
     let needsVerticalScroll: Bool
 
     static func compute(snapshot: RunningAppsSnapshot, availableHeight: CGFloat) -> Self {
         let sections = visibleSectionRowCounts(for: snapshot)
+        let totalVisibleEntries = sections.reduce(0, +)
+        let columns = totalVisibleEntries > twoColumnThreshold ? 2 : 1
+        let plateWidth = columns == 2 ? twoColumnPlateWidth : singleColumnPlateWidth
+
         let bodyHeight: CGFloat
         if sections.isEmpty {
-            bodyHeight = emptyStateHeight
+            bodyHeight = emptyStateHeight + scrollBottomInset
         } else {
-            var total: CGFloat = 0
-            for (index, rowCount) in sections.enumerated() {
-                if index > 0 { total += sectionSpacing }
-                total += sectionHeaderHeight + CGFloat(rowCount) * rowHeight
+            var cardsHeight: CGFloat = 0
+            for (index, entryCount) in sections.enumerated() {
+                if index > 0 { cardsHeight += sectionSpacing }
+                let rows = columns == 2 ? (entryCount + 1) / 2 : entryCount
+                let rowsHeight = CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) * rowVerticalSpacing
+                cardsHeight += cardPadding * 2 + cardHeaderHeight + cardHeaderBottomSpacing + rowsHeight
             }
-            bodyHeight = total
+            bodyHeight = scrollTopInset + cardsHeight + scrollBottomInset
         }
 
-        let desiredPlateHeight = ceil(chromeInset * 2 + headerHeight + headerDividerHeight + bodyHeight)
+        let desiredPlateHeight = ceil(topChromeInset + headerHeight + headerDividerHeight + bodyHeight)
         let maxPlateHeight = max(minPlateHeight, floor(availableHeight))
         let clampedPlateHeight = min(desiredPlateHeight, maxPlateHeight)
         return Self(
             plateWidth: plateWidth,
             plateHeight: clampedPlateHeight,
             contentHeight: bodyHeight,
+            columns: columns,
             needsVerticalScroll: desiredPlateHeight > maxPlateHeight + 0.5
         )
     }
@@ -62,6 +83,7 @@ struct RunningAppsLayout: Equatable {
 @MainActor final class RunningAppsSceneModel: ObservableObject {
     @Published private(set) var snapshot: RunningAppsSnapshot
     @Published var style: TaskbarStyle
+    @Published var columns: Int
     @Published var needsVerticalScroll: Bool
     @Published var optionKeyPressed = false
     @Published var confirmingQuitAll = false
@@ -77,9 +99,10 @@ struct RunningAppsLayout: Equatable {
 
     private var quitAllConfirmResetWork: DispatchWorkItem?
 
-    init(snapshot: RunningAppsSnapshot, style: TaskbarStyle, needsVerticalScroll: Bool) {
+    init(snapshot: RunningAppsSnapshot, style: TaskbarStyle, columns: Int, needsVerticalScroll: Bool) {
         self.snapshot = snapshot
         self.style = style
+        self.columns = columns
         self.needsVerticalScroll = needsVerticalScroll
     }
 
@@ -88,15 +111,7 @@ struct RunningAppsLayout: Equatable {
     }
 
     var countSummary: String {
-        let liveCount = snapshot.noOpenWindows.count + snapshot.running.count
-        let backgroundCount = snapshot.background.count
-        if backgroundCount > 0 {
-            if liveCount > 0 {
-                return "\(liveCount) · \(backgroundCount) background"
-            }
-            return "\(backgroundCount) background"
-        }
-        return "\(liveCount)"
+        "\(snapshot.badgeCount)"
     }
 
     func icon(for entry: RunningAppEntry) -> NSImage {
@@ -107,9 +122,12 @@ struct RunningAppsLayout: Equatable {
         contextMenuProvider?(entry) ?? AppMenu()
     }
 
-    func updateSnapshot(_ next: RunningAppsSnapshot, needsVerticalScroll: Bool) {
+    func updateSnapshot(_ next: RunningAppsSnapshot, columns: Int, needsVerticalScroll: Bool) {
         if snapshot != next {
             snapshot = next
+        }
+        if self.columns != columns {
+            self.columns = columns
         }
         if self.needsVerticalScroll != needsVerticalScroll {
             self.needsVerticalScroll = needsVerticalScroll
@@ -319,18 +337,18 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             Color.primary.opacity(dark ? 0.12 : 0.08)
         }
 
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button(action: onOpen) {
                 HStack(spacing: 8) {
                     appIconView
                     HStack(spacing: 5) {
                         Text(entry.name)
-                            .font(.system(size: 12.5, weight: entry.isFrontmost ? .semibold : .regular))
+                            .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(isBackground ? .secondary : .primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        if let hint = secondaryHint {
+                        if let hint = secondaryHint, !(rowHovered && entry.canQuit) {
                             Text(hint)
                                 .font(.system(size: 10.5, weight: .regular))
                                 .foregroundStyle(.secondary)
@@ -338,7 +356,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -356,6 +374,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                         .font(.system(size: 11, weight: destructive ? .semibold : .medium))
                         .foregroundStyle(pillForeground)
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule(style: .continuous).fill(pillFill))
@@ -373,15 +392,9 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 .transition(.opacity)
                 .accessibilityLabel("\(actionTitle) \(entry.name)")
                 .accessibilityIdentifier("running-apps-action-\(entry.id)")
-            } else if entry.isFrontmost {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 5.5, height: 5.5)
-                    .padding(.trailing, 4)
-                    .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 6)
         .frame(height: RunningAppsLayout.rowHeight)
         .background(
             rowShape.fill(Color.primary.opacity(rowHovered ? (dark ? 0.10 : 0.06) : 0))
@@ -403,23 +416,13 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     private var appIconView: some View {
-        ZStack(alignment: .bottom) {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 20, height: 20)
-                .opacity(isBackground ? 0.72 : 1)
-                .padding(.bottom, isBackground ? 3 : 0)
-
-            if isBackground {
-                Circle()
-                    .fill(Color.primary.opacity(dark ? 0.34 : 0.28))
-                    .frame(width: 4, height: 4)
-            }
-        }
-        .frame(width: 22, height: 24)
-        .accessibilityHidden(true)
+        Image(nsImage: icon)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 24, height: 24)
+            .opacity(isBackground ? 0.72 : 1)
+            .accessibilityHidden(true)
     }
 
     private var rowAccessibilityLabel: String {
@@ -436,7 +439,28 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 }
 
+@MainActor private struct RunningAppsPlateView: View {
+    @ObservedObject var model: RunningAppsSceneModel
+
+    var body: some View {
+        let inset = PreviewChrome.shadowInset
+        PreviewPlate(
+            style: model.style,
+            radius: CGFloat(PreviewLayout.plateCornerRadius),
+            brightenedLightSurface: false
+        )
+        .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
+        .padding(inset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 @MainActor struct RunningAppsPopoverView: View {
+    private static let twoColumnGrid = [
+        GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing),
+        GridItem(.flexible(), spacing: RunningAppsLayout.gridHorizontalSpacing),
+    ]
+
     @ObservedObject var model: RunningAppsSceneModel
     @State private var quitAllHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -447,30 +471,28 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     var body: some View {
         let inset = PreviewChrome.shadowInset
-        ZStack {
-            PreviewPlate(
-                style: model.style,
-                radius: CGFloat(PreviewLayout.plateCornerRadius),
-                brightenedLightSurface: false
-            )
-            .shadow(color: .black.opacity(dark ? 0.24 : 0.16), radius: 12, y: 3)
-            .padding(inset)
+        let plateShape = RoundedRectangle(cornerRadius: CGFloat(PreviewLayout.plateCornerRadius), style: .continuous)
 
-            VStack(spacing: 0) {
-                header
-                Divider()
-                    .opacity(dark ? 0.22 : 0.16)
-                    .padding(.vertical, 4)
+        VStack(spacing: 0) {
+            header
+                .padding(.top, RunningAppsLayout.topChromeInset)
+                .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
+            Divider()
+                .opacity(dark ? 0.22 : 0.16)
+                .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
+                .padding(.vertical, 4)
 
-                if isEmpty {
-                    emptyState
-                } else {
-                    sectionsList
-                }
+            if isEmpty {
+                emptyState
+                    .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
+                    .padding(.bottom, RunningAppsLayout.scrollBottomInset)
+            } else {
+                sectionsList
             }
-            .padding(inset + RunningAppsLayout.chromeInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipShape(plateShape)
+        .padding(inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -480,18 +502,38 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let pillShape = Capsule(style: .continuous)
+        let pillFill = dark ? Color.white.opacity(0.11) : Color.black.opacity(0.065)
+        let pillBorder = increasedContrast
+            ? Color.primary.opacity(0.45)
+            : (dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06))
+        let pillText = increasedContrast
+            ? Color.primary
+            : Color(white: dark ? 0.90 : 0.24)
+
+        return HStack(alignment: .center, spacing: 6) {
             Text("Running Apps")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
-            Spacer(minLength: 4)
-            Text(model.countSummary)
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
                 .lineLimit(1)
+
+            Text(model.countSummary)
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(pillText)
+                .lineLimit(1)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background(pillShape.fill(pillFill))
+                .overlay(pillShape.strokeBorder(pillBorder, lineWidth: 0.5))
                 .accessibilityIdentifier("running-apps-count-summary")
+
+            Spacer(minLength: 6)
+
+            if !model.snapshot.quitAllTargets.isEmpty {
+                quitWindowlessButton(count: model.snapshot.quitAllTargets.count)
+            }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .frame(height: RunningAppsLayout.headerHeight)
     }
 
@@ -508,80 +550,105 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         let showWindowless = s.hasWindowAccess && !s.noOpenWindows.isEmpty
         let showRunning = !s.running.isEmpty
         let showBackground = !s.background.isEmpty
+        let trailingInset = model.needsVerticalScroll
+            ? RunningAppsLayout.contentTrailingScrollInset
+            : RunningAppsLayout.contentTrailingInset
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
                 if showWindowless {
-                    sectionView(
-                        title: "No Open Windows",
-                        entries: s.noOpenWindows,
-                        trailingHeader: {
-                            if !s.quitAllTargets.isEmpty {
-                                quitAllButton(count: s.quitAllTargets.count)
-                            }
-                        }
-                    )
+                    sectionCard(title: "No Open Windows", entries: s.noOpenWindows)
                 }
 
                 if showRunning {
-                    sectionView(title: "Running", entries: s.running, trailingHeader: { EmptyView() })
+                    sectionCard(title: "Running", entries: s.running)
                 }
 
                 if showBackground {
-                    sectionView(title: "Running in Background", entries: s.background, trailingHeader: { EmptyView() })
+                    sectionCard(title: "Running in Background", entries: s.background)
                 }
             }
+            .padding(.top, RunningAppsLayout.scrollTopInset)
+            .padding(.bottom, RunningAppsLayout.scrollBottomInset)
+            .padding(.leading, RunningAppsLayout.contentLeadingInset)
+            .padding(.trailing, trailingInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollDisabled(!model.needsVerticalScroll)
         .scrollIndicators(model.needsVerticalScroll ? .automatic : .hidden)
     }
 
-    private func sectionView<Trailing: View>(
-        title: String,
-        entries: [RunningAppEntry],
-        @ViewBuilder trailingHeader: () -> Trailing
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func sectionCard(title: String, entries: [RunningAppEntry]) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: RunningAppsLayout.cardCornerRadius, style: .continuous)
+        let cardFill = dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035)
+        let cardBorder = increasedContrast
+            ? Color.primary.opacity(0.35)
+            : (dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+
+        return VStack(alignment: .leading, spacing: RunningAppsLayout.cardHeaderBottomSpacing) {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                trailingHeader()
+                Text("\(entries.count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 6)
-            .frame(height: RunningAppsLayout.sectionHeaderHeight)
+            .padding(.horizontal, 4)
+            .frame(height: RunningAppsLayout.cardHeaderHeight)
 
-            ForEach(entries) { entry in
-                RunningAppRowView(
-                    entry: entry,
-                    icon: model.icon(for: entry),
-                    style: model.style,
-                    optionKeyPressed: model.optionKeyPressed,
-                    resetToken: model.interactionResetToken,
-                    onOpen: { model.onOpenApp?(entry) },
-                    onAction: { force in
-                        if entry.section == .background {
-                            model.onStopBackgroundApp?(entry, force)
-                        } else {
-                            model.onQuitApp?(entry, force)
-                        }
-                    },
-                    contextMenu: { model.contextMenu(for: entry) }
-                )
+            if model.columns == 2 {
+                LazyVGrid(
+                    columns: Self.twoColumnGrid,
+                    alignment: .leading,
+                    spacing: RunningAppsLayout.rowVerticalSpacing
+                ) {
+                    ForEach(entries) { entry in
+                        rowView(for: entry)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: RunningAppsLayout.rowVerticalSpacing) {
+                    ForEach(entries) { entry in
+                        rowView(for: entry)
+                    }
+                }
             }
         }
+        .padding(RunningAppsLayout.cardPadding)
+        .background(cardShape.fill(cardFill))
+        .overlay(cardShape.strokeBorder(cardBorder, lineWidth: 0.5))
     }
 
-    private func quitAllButton(count: Int) -> some View {
+    private func rowView(for entry: RunningAppEntry) -> some View {
+        RunningAppRowView(
+            entry: entry,
+            icon: model.icon(for: entry),
+            style: model.style,
+            optionKeyPressed: model.optionKeyPressed,
+            resetToken: model.interactionResetToken,
+            onOpen: { model.onOpenApp?(entry) },
+            onAction: { force in
+                if entry.section == .background {
+                    model.onStopBackgroundApp?(entry, force)
+                } else {
+                    model.onQuitApp?(entry, force)
+                }
+            },
+            contextMenu: { model.contextMenu(for: entry) }
+        )
+    }
+
+    private func quitWindowlessButton(count: Int) -> some View {
         let confirming = model.confirmingQuitAll
         let displayCount = confirming ? model.armedQuitAllTargets.count : count
         let fill: Color = if confirming {
             Color(nsColor: .systemRed).opacity(quitAllHovered ? (dark ? 0.34 : 0.24) : (dark ? 0.24 : 0.16))
         } else {
-            Color.primary.opacity(quitAllHovered ? (dark ? 0.14 : 0.09) : (dark ? 0.08 : 0.05))
+            Color.primary.opacity(quitAllHovered ? (dark ? 0.14 : 0.09) : (dark ? 0.09 : 0.055))
         }
         let foreground: Color = confirming ? Color(nsColor: .systemRed) : (quitAllHovered ? .primary : .secondary)
         let border: Color = if confirming {
@@ -589,18 +656,19 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         } else if increasedContrast {
             Color.primary.opacity(0.45)
         } else {
-            Color.primary.opacity(dark ? 0.10 : 0.07)
+            Color.primary.opacity(dark ? 0.12 : 0.08)
         }
 
         return Button {
             model.handleQuitAllTap()
         } label: {
-            Text(confirming ? "Confirm (\(displayCount))" : "Quit All")
-                .font(.system(size: 10.5, weight: confirming ? .semibold : .medium))
+            Text(confirming ? "Confirm (\(displayCount))" : "Quit Windowless")
+                .font(.system(size: 11, weight: confirming ? .semibold : .medium))
                 .foregroundStyle(foreground)
                 .lineLimit(1)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
                 .background(Capsule(style: .continuous).fill(fill))
                 .overlay(Capsule(style: .continuous).strokeBorder(border, lineWidth: 0.5))
                 .contentShape(Capsule(style: .continuous))
@@ -613,7 +681,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 withAnimation(.easeOut(duration: 0.10)) { quitAllHovered = inside }
             }
         }
-        .accessibilityLabel(confirming ? "Confirm quitting \(displayCount) windowless apps" : "Quit all windowless apps")
+        .accessibilityLabel(confirming ? "Confirm quitting \(displayCount) windowless apps" : "Quit windowless apps")
         .accessibilityIdentifier(confirming ? "running-apps-quit-all-confirm" : "running-apps-quit-all")
     }
 }
@@ -623,21 +691,34 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     static let motionBottomSlack: CGFloat = 10
 
     let model: RunningAppsSceneModel
-    private let host: NSHostingView<RunningAppsPopoverView>
+    private let presentationContainer = NSView()
+    private let plateHost: NSHostingView<RunningAppsPlateView>
+    private let contentHost: NSHostingView<RunningAppsPopoverView>
 
     init(frame: CGRect, model: RunningAppsSceneModel) {
         self.model = model
-        host = NSHostingView(rootView: RunningAppsPopoverView(model: model))
-        host.sizingOptions = []
+        plateHost = NSHostingView(rootView: RunningAppsPlateView(model: model))
+        plateHost.sizingOptions = []
+        contentHost = NSHostingView(rootView: RunningAppsPopoverView(model: model))
+        contentHost.sizingOptions = []
         super.init(frame: frame)
         setAccessibilityElement(false)
         wantsLayer = true
         clipsToBounds = false
-        host.wantsLayer = true
-        host.clipsToBounds = false
-        host.autoresizingMask = []
+        presentationContainer.setAccessibilityElement(false)
+        presentationContainer.wantsLayer = true
+        presentationContainer.clipsToBounds = false
+        presentationContainer.autoresizingMask = []
+        plateHost.wantsLayer = true
+        plateHost.clipsToBounds = false
+        plateHost.autoresizingMask = []
+        contentHost.wantsLayer = true
+        contentHost.clipsToBounds = false
+        contentHost.autoresizingMask = []
+        presentationContainer.addSubview(plateHost)
+        presentationContainer.addSubview(contentHost)
         layoutHost()
-        addSubview(host)
+        addSubview(presentationContainer)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -654,19 +735,26 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             width: bounds.width,
             height: max(0, bounds.height - Self.motionBottomSlack)
         )
-        if host.frame != targetFrame {
-            host.frame = targetFrame
+        if presentationContainer.frame != targetFrame {
+            presentationContainer.frame = targetFrame
+        }
+        let innerBounds = NSRect(origin: .zero, size: targetFrame.size)
+        if plateHost.frame != innerBounds {
+            plateHost.frame = innerBounds
+        }
+        if contentHost.frame != innerBounds {
+            contentHost.frame = innerBounds
         }
     }
 
     var presentationMotionState: (opacity: Float, translationY: CGFloat) {
-        guard let layer = host.layer else { return (1, 0) }
+        guard let layer = presentationContainer.layer else { return (1, 0) }
         let source = layer.presentation() ?? layer
         return (source.opacity, source.transform.m42)
     }
 
     func setPresentationPose(opacity: Float, translationY: CGFloat) {
-        guard let layer = host.layer else { return }
+        guard let layer = presentationContainer.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "running-apps-opacity")
@@ -684,7 +772,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         duration: TimeInterval,
         timing: CAMediaTimingFunction
     ) {
-        guard let layer = host.layer else { return }
+        guard let layer = presentationContainer.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "running-apps-opacity")
@@ -716,6 +804,14 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         }
     }
 
+    func animateCrossHandoffContentFadeIn() {
+        HoverPopoverMotion.animateContentHandoffFadeIn(on: contentHost.layer)
+    }
+
+    func clearCrossHandoffContentFade() {
+        HoverPopoverMotion.clearContentHandoffFade(on: contentHost.layer)
+    }
+
     func applyStyle(_ style: TaskbarStyle) {
         if model.style != style {
             model.style = style
@@ -723,6 +819,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 
     func resetTransientPresentationState() {
+        clearCrossHandoffContentFade()
         model.resetTransientPresentationState()
     }
 }

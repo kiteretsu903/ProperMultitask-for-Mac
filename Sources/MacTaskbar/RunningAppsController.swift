@@ -163,6 +163,7 @@ import TaskbarCore
             chrome.removeFromSuperview()
             panel.contentView = chrome
         }
+        chrome.clearCrossHandoffContentFade()
         CATransaction.commit()
     }
 
@@ -391,9 +392,14 @@ import TaskbarCore
         let model = sceneModel ?? makeSceneModel(
             snapshot: snapshot,
             style: style,
+            columns: computed.layout.columns,
             needsVerticalScroll: computed.layout.needsVerticalScroll
         )
-        model.updateSnapshot(snapshot, needsVerticalScroll: computed.layout.needsVerticalScroll)
+        model.updateSnapshot(
+            snapshot,
+            columns: computed.layout.columns,
+            needsVerticalScroll: computed.layout.needsVerticalScroll
+        )
         if model.style != style { model.style = style }
         model.optionKeyPressed = NSEvent.modifierFlags.contains(.option)
         sceneModel = model
@@ -443,7 +449,7 @@ import TaskbarCore
                 panel: p,
                 to: targetFrame,
                 alpha: 1,
-                curve: HoverPopoverMotion.handoffCurve,
+                curve: HoverPopoverMotion.handoffCurve(from: handoffFrom.plateFrame, to: plateRect),
                 from: (frame: sourceFrame, alpha: handoffFrom.alpha),
                 content: replacement
             ) { [weak self] in
@@ -453,6 +459,7 @@ import TaskbarCore
                 guard self.generation == token else { return }
                 self.updateMousePassthrough(at: NSEvent.mouseLocation)
             }
+            contentChrome.animateCrossHandoffContentFadeIn()
             if targetMode == .locked {
                 NSApp.activate(ignoringOtherApps: true)
                 p.orderFrontRegardless()
@@ -463,6 +470,8 @@ import TaskbarCore
             onPresentationChanged?()
             return
         }
+
+        contentChrome.clearCrossHandoffContentFade()
 
         if !alreadyOnDisplay || !p.frame.equalTo(targetFrame) {
             p.setFrame(targetFrame, display: alreadyOnDisplay)
@@ -796,6 +805,11 @@ import TaskbarCore
         visibleFrame?.contains(point) ?? false
     }
 
+    func containsHoverPoint(_ point: NSPoint) -> Bool {
+        guard let frame = visibleFrame else { return false }
+        return HoverPopoverMotion.containsHoverPoint(point, plateFrame: frame, anchorRect: anchorRect)
+    }
+
     func containsInteraction(at point: NSPoint, on display: UInt32) -> Bool {
         isVisible && displayID == display && panel?.isVisible == true &&
             visibleFrame?.insetBy(dx: -8, dy: -12).contains(point) == true
@@ -826,7 +840,7 @@ import TaskbarCore
             return
         }
 
-        if overButton || containsPoint(point) || trackingMenu {
+        if overButton || containsHoverPoint(point) || trackingMenu {
             stopHoverDismiss()
         } else {
             let remainingGrace = max(0, postActionGraceUntil - now)
@@ -847,7 +861,7 @@ import TaskbarCore
                 return
             }
             let point = NSEvent.mouseLocation
-            if self.containsPoint(point) || self.anchorRect.contains(point) {
+            if self.containsHoverPoint(point) || self.anchorRect.contains(point) {
                 return
             }
             self.hide(animated: true)
@@ -866,11 +880,13 @@ import TaskbarCore
     private func makeSceneModel(
         snapshot: RunningAppsSnapshot,
         style: TaskbarStyle,
+        columns: Int,
         needsVerticalScroll: Bool
     ) -> RunningAppsSceneModel {
         let model = RunningAppsSceneModel(
             snapshot: snapshot,
             style: style,
+            columns: columns,
             needsVerticalScroll: needsVerticalScroll
         )
         model.iconProvider = { [weak self] entry in
@@ -907,7 +923,8 @@ import TaskbarCore
         screen: NSScreen,
         snapshot: RunningAppsSnapshot
     ) -> (frame: NSRect, layout: RunningAppsLayout) {
-        let availableHeight = max(RunningAppsLayout.minPlateHeight, screen.visibleFrame.height - 80)
+        let heightCap = min(screen.visibleFrame.height * 0.62, RunningAppsLayout.maxPlateHeightCap, screen.visibleFrame.height - 80)
+        let availableHeight = max(RunningAppsLayout.minPlateHeight, heightCap)
         let layout = RunningAppsLayout.compute(snapshot: snapshot, availableHeight: availableHeight)
         let plateWidth = layout.plateWidth
         let plateHeight = layout.plateHeight
@@ -928,7 +945,11 @@ import TaskbarCore
     private func repositionPanel() {
         guard let panel, let screen = currentScreen else { return }
         let computed = computePanelLayout(anchor: anchorRect, screen: screen, snapshot: currentSnapshot)
-        sceneModel?.updateSnapshot(currentSnapshot, needsVerticalScroll: computed.layout.needsVerticalScroll)
+        sceneModel?.updateSnapshot(
+            currentSnapshot,
+            columns: computed.layout.columns,
+            needsVerticalScroll: computed.layout.needsVerticalScroll
+        )
 
         let desiredDestination = computed.frame.integral
         if let activeDest = handoffMotionDestination, activeDest.equalTo(desiredDestination) {
@@ -947,7 +968,7 @@ import TaskbarCore
         }
         let point = NSEvent.mouseLocation
         updateMousePassthrough(at: point)
-        if mode == .hover, !lastTrackingMenu, !containsPoint(point), !anchorRect.contains(point) {
+        if mode == .hover, !lastTrackingMenu, !containsHoverPoint(point), !anchorRect.contains(point) {
             let remainingGrace = max(0, postActionGraceUntil - ProcessInfo.processInfo.systemUptime)
             scheduleHoverDismiss(hideDelay: max(lastHideDelay, remainingGrace))
         }

@@ -314,9 +314,9 @@ private struct TaskbarPlateShape: Shape {
                 let badgeForeground: Color = {
                     if contrast == .increased { return .primary }
                     if value.showsSingleCount {
-                        return value.style.dark
-                            ? (value.style.usesLiquidGlass || value.style.isVista ? Color(white:0.84) : .primary)
-                            : Color(white:0.28)
+                        return value.style.usesLiquidGlass || value.style.isVista
+                            ? Color(white: value.style.dark ? 0.94 : 0.16)
+                            : .primary
                     }
                     return value.style.usesLiquidGlass || value.style.isVista
                         ? Color(white:value.style.dark ? 0.84 : 0.36)

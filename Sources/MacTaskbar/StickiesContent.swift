@@ -1244,6 +1244,18 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 }
 
+@MainActor private struct StickiesPlateView: View {
+    @ObservedObject var model: StickiesSceneModel
+
+    var body: some View {
+        let inset = PreviewChrome.shadowInset
+        PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius), brightenedLightSurface: false)
+            .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
+            .padding(inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 @MainActor struct StickiesStripView: View {
     @ObservedObject var model: StickiesSceneModel
     @State private var emptyHovered = false
@@ -1263,10 +1275,6 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         let cardsEmpty = model.orderedCards.isEmpty
         let orderedIDs = model.orderedCards.map(\.id)
         ZStack {
-            PreviewPlate(style: model.style, radius: CGFloat(PreviewLayout.plateCornerRadius), brightenedLightSurface: false)
-                .shadow(color: .black.opacity(model.style.dark ? 0.24 : 0.16), radius: 12, y: 3)
-                .padding(inset)
-
             VStack(spacing: 0) {
                 if !cardsEmpty {
                     topBar
@@ -1824,7 +1832,9 @@ private struct StickyGridLayout: Layout {
     static let motionBottomSlack: CGFloat = 10
 
     let model: StickiesSceneModel
-    private let host: NSHostingView<StickiesStripView>
+    private let presentationContainer = NSView()
+    private let plateHost: NSHostingView<StickiesPlateView>
+    private let contentHost: NSHostingView<StickiesStripView>
 
     var viewportScreenRect: CGRect? {
         guard let window, window.isVisible else { return nil }
@@ -1840,17 +1850,28 @@ private struct StickyGridLayout: Layout {
 
     init(frame: CGRect, model: StickiesSceneModel) {
         self.model = model
-        host = NSHostingView(rootView: StickiesStripView(model: model))
-        host.sizingOptions = []
+        plateHost = NSHostingView(rootView: StickiesPlateView(model: model))
+        plateHost.sizingOptions = []
+        contentHost = NSHostingView(rootView: StickiesStripView(model: model))
+        contentHost.sizingOptions = []
         super.init(frame: frame)
         setAccessibilityElement(false)
         wantsLayer = true
         clipsToBounds = false
-        host.wantsLayer = true
-        host.clipsToBounds = false
-        host.autoresizingMask = []
+        presentationContainer.setAccessibilityElement(false)
+        presentationContainer.wantsLayer = true
+        presentationContainer.clipsToBounds = false
+        presentationContainer.autoresizingMask = []
+        plateHost.wantsLayer = true
+        plateHost.clipsToBounds = false
+        plateHost.autoresizingMask = []
+        contentHost.wantsLayer = true
+        contentHost.clipsToBounds = false
+        contentHost.autoresizingMask = []
+        presentationContainer.addSubview(plateHost)
+        presentationContainer.addSubview(contentHost)
         layoutHost()
-        addSubview(host)
+        addSubview(presentationContainer)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1867,19 +1888,26 @@ private struct StickyGridLayout: Layout {
             width: bounds.width,
             height: max(0, bounds.height - Self.motionBottomSlack)
         )
-        if host.frame != targetFrame {
-            host.frame = targetFrame
+        if presentationContainer.frame != targetFrame {
+            presentationContainer.frame = targetFrame
+        }
+        let innerBounds = NSRect(origin: .zero, size: targetFrame.size)
+        if plateHost.frame != innerBounds {
+            plateHost.frame = innerBounds
+        }
+        if contentHost.frame != innerBounds {
+            contentHost.frame = innerBounds
         }
     }
 
     var presentationMotionState: (opacity: Float, translationY: CGFloat) {
-        guard let layer = host.layer else { return (1, 0) }
+        guard let layer = presentationContainer.layer else { return (1, 0) }
         let source = layer.presentation() ?? layer
         return (source.opacity, source.transform.m42)
     }
 
     func setPresentationPose(opacity: Float, translationY: CGFloat) {
-        guard let layer = host.layer else { return }
+        guard let layer = presentationContainer.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "stickies-opacity")
@@ -1891,7 +1919,7 @@ private struct StickyGridLayout: Layout {
 
     func animatePresentation(fromOpacity: Float, toOpacity: Float, fromY: CGFloat, toY: CGFloat,
                              duration: TimeInterval, timing: CAMediaTimingFunction) {
-        guard let layer = host.layer else { return }
+        guard let layer = presentationContainer.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "stickies-opacity")
@@ -1923,6 +1951,14 @@ private struct StickyGridLayout: Layout {
         }
     }
 
+    func animateCrossHandoffContentFadeIn() {
+        HoverPopoverMotion.animateContentHandoffFadeIn(on: contentHost.layer)
+    }
+
+    func clearCrossHandoffContentFade() {
+        HoverPopoverMotion.clearContentHandoffFade(on: contentHost.layer)
+    }
+
     func applyStyle(_ style: TaskbarStyle, cardSize: StickyCardSize,
                     cardBodyHeight: CGFloat, columns: Int,
                     addButtonOnNewRow: Bool, needsVerticalScroll: Bool) {
@@ -1935,6 +1971,7 @@ private struct StickyGridLayout: Layout {
     }
 
     func resetTransientPresentationState() {
+        clearCrossHandoffContentFade()
         model.resetTransientPresentationState()
         resetVerticalScrollers(in: self)
     }
