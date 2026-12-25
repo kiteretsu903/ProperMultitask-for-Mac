@@ -204,6 +204,7 @@ private struct TaskbarPlateShape: Shape {
     let value: TaskbarControlPresentation
     var dragImage = false
     var width: CGFloat?
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
@@ -225,7 +226,9 @@ private struct TaskbarPlateShape: Shape {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
             } else if style.usesLiquidGlass, #available(macOS 26,*) {
+                // Tahoe can retain the previous glass appearance after the foreground switches schemes.
                 Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:style.selectionColor.withAlphaComponent(style.selectionStrength)) : nil),in:shape)
+                    .id(colorScheme)
             } else if !style.layout.isFloating {
                 // Continuous controls share one material and one opacity overlay on the bar.
                 Color.clear
@@ -696,6 +699,7 @@ private struct TaskbarPlateShape: Shape {
 }
 @MainActor private struct TaskbarBackdropView: View {
     @ObservedObject var state: TaskbarBackdropState
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         ZStack(alignment:.topLeading) {
@@ -706,6 +710,7 @@ private struct TaskbarPlateShape: Shape {
             } else if !state.style.layout.isFloating {
                 if state.style.usesLiquidGlass, #available(macOS 26,*) {
                     Color.clear.glassEffect(.regular,in:Rectangle())
+                        .id(colorScheme)
                 } else if reduceTransparency { Color(nsColor:.windowBackgroundColor) }
                 else { Rectangle().fill(.thinMaterial) }
                 Rectangle().fill(Color(nsColor:state.style.tintColor))
@@ -781,6 +786,7 @@ private struct TaskbarPlateShape: Shape {
 
 @MainActor private struct TaskbarPinnedDividerView: View {
     @ObservedObject var state: TaskbarPinnedDividerState
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
@@ -795,6 +801,7 @@ private struct TaskbarPlateShape: Shape {
                 Group {
                     if state.style.usesLiquidGlass, #available(macOS 26,*) {
                         Color.clear.glassEffect(.regular,in:Capsule())
+                            .id(colorScheme)
                     } else if reduceTransparency {
                         Capsule().fill(Color(nsColor:.windowBackgroundColor))
                     } else {
