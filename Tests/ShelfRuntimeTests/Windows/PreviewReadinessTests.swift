@@ -69,7 +69,8 @@ import XCTest
                                       hovered:{ [weak card] in card?.pointerInside == true },
                                       resolve:{ target })
         }
-        preview.show(windows:[item],anchor:NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30),
+        let anchor = NSRect(x:screen.frame.midX,y:screen.frame.minY+40,width:100,height:30)
+        preview.show(windows:[item],anchor:anchor,
                      screen:screen,snapshots:snapshots,style:TaskbarStyle(layout:.floating),previewHeight:180,
                      isStillValid:{ true },canCreateWindow:{ _ in allowNewWindow },choose:{ _ in },
                      perform:{ performed.append(($0.identity,$1)) })
@@ -80,6 +81,10 @@ import XCTest
         let panel = try XCTUnwrap(preview.panel)
         panel.layoutIfNeeded()
         let card = try XCTUnwrap(preview.cards.first)
+        let input = try XCTUnwrap(card.selectionInput)
+        let host = try XCTUnwrap(card.container?.subviews.first { input.isDescendant(of:$0) })
+        XCTAssertFalse(panel.convertToScreen(host.convert(host.bounds,to:nil)).intersects(anchor),
+                       "The pointer must enter the interactive host after leaving the taskbar button")
         XCTAssertFalse(card.newWindowAvailable)
         let twoDotRect = try XCTUnwrap(card.leftActionsScreenRect)
         let quitRect = try XCTUnwrap(card.quitActionScreenRect)

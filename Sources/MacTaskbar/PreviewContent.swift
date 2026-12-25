@@ -434,17 +434,20 @@ private struct TrafficLightGlyph: View {
 
     var body: some View {
         Button { card.performAction(.quitApp) } label: {
-            Text(L10n.tr("Quit"))
+            let label = Text(L10n.tr("Quit"))
                 .font(.system(size:11.5,weight:.medium))
                 .lineLimit(1)
                 .foregroundStyle(hovered ? Color(nsColor:.systemRed) : .primary)
                 .frame(width:card.geometry.quitAction.width,height:card.geometry.quitAction.height)
-                .background {
-                    PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true)
-                        .overlay(
-                            Capsule().fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0))
-                        )
+            Group {
+                if card.style.usesLiquidGlass, #available(macOS 26,*) {
+                    label.glassEffect(.regular.interactive().tint(Color(nsColor:card.style.tintColor)),in:Capsule())
+                        .environment(\.appearsActive,true)
+                } else {
+                    label.background(PreviewPlate(style:card.style,radius:PreviewCardGeometry.capsuleRadius,interactive:true))
                 }
+            }
+                .overlay(Capsule().fill(Color(nsColor:.systemRed).opacity(hovered ? (card.style.dark ? 0.18 : 0.12) : 0)))
                 .contentShape(Capsule())
                 .allowedDynamicRange(.standard)
                 .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
@@ -639,7 +642,6 @@ private struct TrafficLightGlyph: View {
 @MainActor private struct PreviewScene: View {
     @ObservedObject var state: PreviewSceneState
     var body: some View {
-        let inset = PreviewChrome.shadowInset
         ScrollView(.vertical) {
             VStack(alignment:.leading,spacing:0) {
                 ForEach(Array(state.rows.enumerated()),id:\.offset) { rowIndex,row in
@@ -652,7 +654,7 @@ private struct TrafficLightGlyph: View {
                 }
             }.frame(width:state.documentSize.width,height:state.documentSize.height,alignment:.topLeading)
         }.scrollIndicators(.automatic)
-            .padding(inset+CGFloat(PreviewLayout.chromeInset))
+            .padding(CGFloat(PreviewLayout.chromeInset))
             .frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }
@@ -676,7 +678,7 @@ private struct TrafficLightGlyph: View {
         contentHost = NSHostingView(rootView:PreviewScene(state:state)); contentHost.sizingOptions = []
         super.init(frame:frame); setAccessibilityElement(false); clipsToBounds = false
         plateHost.wantsLayer = true; plateHost.clipsToBounds = false; plateHost.frame = bounds; plateHost.autoresizingMask = [.width,.height]
-        contentHost.wantsLayer = true; contentHost.clipsToBounds = false; contentHost.frame = bounds; contentHost.autoresizingMask = [.width,.height]
+        contentHost.wantsLayer = true; contentHost.clipsToBounds = false; contentHost.frame = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset); contentHost.autoresizingMask = [.width,.height]
         addSubview(plateHost); addSubview(contentHost)
         cards.forEach { $0.container = self }
     }
@@ -729,7 +731,7 @@ private struct TrafficLightGlyph: View {
         state.cards.forEach { $0.container = nil }
         self.frame = frame
         plateHost.frame = bounds
-        contentHost.frame = bounds
+        contentHost.frame = bounds.insetBy(dx:Self.shadowInset,dy:Self.shadowInset)
         state.update(cards:cards,documentSize:documentSize,style:style)
         cards.forEach { $0.container = self }
         if resetScroll, let clipView = observedClipView ?? findScrollView(in: contentHost)?.contentView {

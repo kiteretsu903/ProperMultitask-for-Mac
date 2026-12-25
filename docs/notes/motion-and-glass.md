@@ -17,6 +17,8 @@ Non-derivable Core Animation, Liquid Glass, and `CAMeshTransform` behaviors.
 - macOS 27.2 exposes no public pure-CA resize animation on `NSGlassEffectView` or SwiftUI `.glassEffect`, and empty-window `CADisplayLink` probes showed ~6–7 ms main-thread wakeup jitter. Interior animated surfaces therefore use calibrated SDR plates and cached 9-slice `CGImage` layers on pure WindowServer CA instead of live `NSGlassEffectView` or `CADisplayLink`.
 - Visually transparent body or glyph holes inside a Liquid Glass backing lose WindowServer hit-testing unless the foreground CA layer keeps a minimum `1/255` alpha without filling the shadow envelope.
 - SwiftUI `NSHostingView.visibleRect` can exceed child input view bounds; intersect input bounds with visible viewport for hit testing so title-area clicks do not trigger card image activation.
+- On macOS 26.6.2, a Preview hosting view spanning the mouse-transparent shadow can miss SwiftUI hover entry when the pointer moves up from the taskbar. Keep the shadow on the backing host and the interactive host inside the plate.
+- Tahoe can render light glass over a bright thumbnail even in Dark appearance. Apply the glass effect to the Quit label itself so SwiftUI adapts its foreground to the material.
 - Fresh Liquid Glass openings need key focus before the first visible pose (before search field focus at settlement) for proper Glass appearance handoff.
 - Normal-mode AppKit backing masks require converting into the surface view's local Y-up coordinates.
 

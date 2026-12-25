@@ -95,7 +95,7 @@ final class Settings {
         }
     }
     var shelfAppearance: ShelfAppearance {
-        get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? .dark }
+        get { defaults.string(forKey: "shelfAppearance").flatMap(ShelfAppearance.init(rawValue:)) ?? (liquidGlassEnabled ? .system : .dark) }
         set { defaults.set(newValue.rawValue,forKey: "shelfAppearance"); changed?() }
     }
     var shelfConfiguration: ShelfConfiguration {
@@ -119,7 +119,7 @@ final class Settings {
     var changed: (() -> Void)?
     init(suite: String? = nil) { defaults = suite.map { UserDefaults(suiteName: $0)! } ?? .standard }
     var allSpaces: Bool { get { defaults.bool(forKey: "allSpaces") } set { defaults.set(newValue, forKey: "allSpaces"); changed?() } }
-    var theme: String { get { defaults.string(forKey: "theme") ?? "black" } set { defaults.set(newValue, forKey: "theme"); changed?() } }
+    var theme: String { get { defaults.string(forKey: "theme") ?? (liquidGlassEnabled ? "system" : "black") } set { defaults.set(newValue, forKey: "theme"); changed?() } }
     func bounded(_ key: String, in range: ClosedRange<Double>, fallback: Double) -> Double {
         let value = defaults.object(forKey: key) as? Double ?? fallback
         return value.isFinite ? min(range.upperBound,max(range.lowerBound,value)) : fallback
@@ -440,6 +440,6 @@ final class Settings {
         }
     }
     var dark: Bool {
-        theme == "black" || (theme == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
+        theme == "black" || (theme == "system" && NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua)
     }
 }
