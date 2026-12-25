@@ -71,7 +71,7 @@ final class CoreTests: XCTestCase {
         ]
         // Inherently compact: stub(32) + iconOnly(44) + merged-without-name(48) = 124.
         // Overhead: 4 gaps * 5 = 20, dividerReserve = 10 -> fixedSum = 154.
-        // Room 400 -> (400 - 154) / 2 = 123pt per labeled item (between 104pt and 164pt).
+        // Room 400 -> (400 - 154) / 2 = 123pt per labeled item (between 76pt and 164pt).
         let compressed = LayoutEngine.layout(
             items,
             available: 400,
@@ -123,24 +123,34 @@ final class CoreTests: XCTestCase {
 
     func testButtonWidthBelowMinimumLabeledFloorUsesButtonWidthAsFloor() {
         let items = (0..<5).map { LayoutItem(app: "app\($0)", windows: ["w\($0)"]) }
-        // At 80pt (< 104pt), 5 * 80 + 4 * 3 = 412 fits cleanly at 80pt.
-        let exact = LayoutEngine.layout(items, available: 412, spacing: 3, buttonWidth: 80, mergeMode: .whenFull)
+        // At 64pt (< 76pt), 5 * 64 + 4 * 3 = 332 fits cleanly at 64pt.
+        let exact = LayoutEngine.layout(items, available: 332, spacing: 3, buttonWidth: 64, mergeMode: .whenFull)
         XCTAssertFalse(exact.collapsedToIcons)
         XCTAssertTrue(exact.overflow.isEmpty)
-        XCTAssertEqual(exact.widths, Array(repeating: 80, count: 5))
+        XCTAssertEqual(exact.widths, Array(repeating: 64, count: 5))
 
-        // Dropping below 412 crosses the min(80, 104) = 80pt floor: When Full collapses directly to icons.
-        let collapsed = LayoutEngine.layout(items, available: 400, spacing: 3, buttonWidth: 80, mergeMode: .whenFull)
+        // Dropping below 332 crosses the min(64, 76) = 64pt floor: When Full collapses directly to icons.
+        let collapsed = LayoutEngine.layout(items, available: 320, spacing: 3, buttonWidth: 64, mergeMode: .whenFull)
         XCTAssertTrue(collapsed.collapsedToIcons)
         XCTAssertTrue(collapsed.overflow.isEmpty)
         XCTAssertEqual(collapsed.widths, Array(repeating: 32, count: 5))
 
-        // Under Never, dropping below 80pt holds at 80pt without collapsing to icons and overflows instead.
-        // Budget = 300 - 36 = 264; each item + gap = 88 -> 3 visible, 2 overflow.
-        let neverOverflow = LayoutEngine.layout(items, available: 300, spacing: 8, buttonWidth: 80, mergeMode: .never)
+        // Under Never, dropping below 64pt holds at 64pt without collapsing to icons and overflows instead.
+        // Budget = 260 - 36 = 224; each item + gap = 72 -> 3 visible, 2 overflow.
+        let neverOverflow = LayoutEngine.layout(items, available: 260, spacing: 8, buttonWidth: 64, mergeMode: .never)
         XCTAssertFalse(neverOverflow.collapsedToIcons)
-        XCTAssertEqual(neverOverflow.widths, [80, 80, 80])
+        XCTAssertEqual(neverOverflow.widths, [64, 64, 64])
         XCTAssertEqual(neverOverflow.overflow.count, 2)
+
+        // At 80pt (Settings.buttonWidthRange.lowerBound > 76pt), When Full still compresses down to 76pt before collapsing.
+        let narrowed = LayoutEngine.layout(items, available: 392, spacing: 3, buttonWidth: 80, mergeMode: .whenFull)
+        XCTAssertFalse(narrowed.collapsedToIcons)
+        XCTAssertTrue(narrowed.overflow.isEmpty)
+        XCTAssertEqual(narrowed.widths, Array(repeating: 76, count: 5))
+
+        let belowFloor = LayoutEngine.layout(items, available: 391, spacing: 3, buttonWidth: 80, mergeMode: .whenFull)
+        XCTAssertTrue(belowFloor.collapsedToIcons)
+        XCTAssertEqual(belowFloor.widths, Array(repeating: 32, count: 5))
     }
 
     func testUniformIconCollapseForAlwaysAndWhenFullButNotNeverOrUngrouped() {
@@ -150,11 +160,17 @@ final class CoreTests: XCTestCase {
             LayoutItem(app: "com.test.c", windows: ["c1"]),
             LayoutItem(app: "com.test.d", windows: ["d1"]),
         ]
-        // 4 * 104 + 3 * 3 = 425; available 400 forces compressed = (400 - 9) / 4 = 97.75 < 104.
+        // Available 400 compresses to (400 - 9) / 4 = 97.75pt (between 76pt and 104pt), staying labeled.
+        let narrowed = LayoutEngine.layout(items, available: 400, spacing: 3, buttonWidth: 164, mergeMode: .whenFull)
+        XCTAssertFalse(narrowed.collapsedToIcons)
+        XCTAssertTrue(narrowed.overflow.isEmpty)
+        XCTAssertEqual(narrowed.widths, Array(repeating: 97.75, count: 4))
+
+        // 4 * 76 + 3 * 3 = 313; available 300 forces compressed = (300 - 9) / 4 = 72.75 < 76.
         for mode in [AppMergeMode.whenFull, AppMergeMode.always] {
             let collapsed = LayoutEngine.layout(
                 items,
-                available: 400,
+                available: 300,
                 spacing: 3,
                 buttonWidth: 164,
                 groupByApp: true,
@@ -167,19 +183,19 @@ final class CoreTests: XCTestCase {
             XCTAssertEqual(collapsed.widths, [48, 32, 32, 32])
         }
 
-        // Never and groupByApp == false hold labeled items at 104pt and overflow instead of collapsing to icons.
-        // Budget = 400 - 36 = 364; each item + gap = 107 -> 3 * 107 = 321 <= 364, 4 * 107 = 428 > 364.
+        // Never and groupByApp == false hold labeled items at 76pt and overflow instead of collapsing to icons.
+        // Budget = 300 - 36 = 264; each item + gap = 79 -> 3 * 79 = 237 <= 264, 4 * 79 = 316 > 264.
         for (groupByApp, mode) in [(true, AppMergeMode.never), (false, AppMergeMode.always), (false, AppMergeMode.whenFull)] {
             let held = LayoutEngine.layout(
                 items,
-                available: 400,
+                available: 300,
                 spacing: 3,
                 buttonWidth: 164,
                 groupByApp: groupByApp,
                 mergeMode: mode
             )
             XCTAssertFalse(held.collapsedToIcons)
-            XCTAssertEqual(held.widths, [104, 104, 104])
+            XCTAssertEqual(held.widths, [76, 76, 76])
             XCTAssertEqual(held.items.map(\.app), ["com.test.a", "com.test.b", "com.test.c"])
             XCTAssertEqual(held.overflow.map(\.app), ["com.test.d"])
         }
@@ -201,17 +217,17 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(tiny.items.isEmpty)
         XCTAssertEqual(tiny.overflow.count, 4)
 
-        // Divider reserve is accounted for during overflow: room - 36 = 145, stub(37) + u1(105) = 142,
-        // plus dividerReserve(10) = 152 > 145, so only the pinned stub stays visible.
+        // Divider reserve is accounted for during overflow: room - 36 = 121, stub(37) + u1(81) = 118,
+        // plus dividerReserve(10) = 128 > 121, so only the pinned stub stays visible.
         let pinnedOnly = LayoutEngine.layout(
             [
                 LayoutItem(app: "com.pinned.stub", windows: []),
                 LayoutItem(app: "com.unpinned.one", windows: ["u1"]),
                 LayoutItem(app: "com.unpinned.two", windows: ["u2"]),
             ],
-            available: 181,
+            available: 157,
             spacing: 5,
-            buttonWidth: 100,
+            buttonWidth: 76,
             mergeMode: .never,
             compactWidths: ["com.pinned.stub": 32],
             pinnedApps: ["com.pinned.stub"],
@@ -243,12 +259,12 @@ final class CoreTests: XCTestCase {
                 LayoutItem(app: "com.unpinned.one", windows: ["u1"]),
                 LayoutItem(app: "com.unpinned.two", windows: ["u2"]),
             ],
-            available: 240,
+            available: 192,
             spacing: 0,
-            buttonWidth: 100,
+            buttonWidth: 76,
             mergeMode: .never,
             pinnedApps: ["com.pinned.one"],
-            dividerReserve: -50
+            dividerReserve: -80
         )
         XCTAssertEqual(clampedReserve.items.map(\.app), ["com.pinned.one", "com.unpinned.one"])
         XCTAssertEqual(clampedReserve.overflow.map(\.app), ["com.unpinned.two"])
@@ -256,53 +272,53 @@ final class CoreTests: XCTestCase {
 
     func testFractionalExactFitBoundariesTolerateIEEE754Rounding() {
         let pinnedStubs = (0..<4).map { LayoutItem(app: "com.pinned.\($0)", windows: []) }
-        let labeled = (0..<9).map { LayoutItem(app: "com.unpinned.\($0)", windows: ["w\($0)"]) }
+        let labeled = (0..<6).map { LayoutItem(app: "com.unpinned.\($0)", windows: ["w\($0)"]) }
         let items = pinnedStubs + labeled
         let pinnedApps = Set(pinnedStubs.map(\.app))
 
-        // 4*32 + 9*104 + 12*2.4 + 12.8 = 1105.6 exactly, but IEEE-754 yields 103.99999999999999 < 104.
+        // 4*32 + 6*76 + 9*2.6 + 12.4 = 619.8 exactly, but IEEE-754 yields 75.99999999999999 < 76.
         let exactFloor = LayoutEngine.layout(
             items,
-            available: 1105.6,
-            spacing: 2.4,
+            available: 619.8,
+            spacing: 2.6,
             buttonWidth: 164,
             mergeMode: .whenFull,
             defaultCompactWidth: 32,
             pinnedApps: pinnedApps,
-            dividerReserve: 12.8
+            dividerReserve: 12.4
         )
         XCTAssertFalse(exactFloor.collapsedToIcons)
         XCTAssertTrue(exactFloor.overflow.isEmpty)
-        XCTAssertEqual(exactFloor.widths, Array(repeating: 32, count: 4) + Array(repeating: 104, count: 9))
+        XCTAssertEqual(exactFloor.widths, Array(repeating: 32, count: 4) + Array(repeating: 76, count: 6))
 
         // Genuinely below the exact floor still collapses uniformly to icon-only.
         let belowFloor = LayoutEngine.layout(
             items,
-            available: 1105.5,
-            spacing: 2.4,
+            available: 619.7,
+            spacing: 2.6,
             buttonWidth: 164,
             mergeMode: .whenFull,
             defaultCompactWidth: 32,
             pinnedApps: pinnedApps,
-            dividerReserve: 12.8
+            dividerReserve: 12.4
         )
         XCTAssertTrue(belowFloor.collapsedToIcons)
         XCTAssertTrue(belowFloor.overflow.isEmpty)
-        XCTAssertEqual(belowFloor.widths, Array(repeating: 32, count: 13))
+        XCTAssertEqual(belowFloor.widths, Array(repeating: 32, count: 10))
 
-        // Exact fractional compact fit (13*32 + 12*2.4 + 12.8 = 457.6) does not spuriously overflow.
+        // Exact fractional compact fit (10*32 + 9*2.6 + 12.4 = 355.8) does not spuriously overflow.
         let exactCompact = LayoutEngine.layout(
             items,
-            available: 457.6,
-            spacing: 2.4,
+            available: 355.8,
+            spacing: 2.6,
             buttonWidth: 164,
             mergeMode: .whenFull,
             defaultCompactWidth: 32,
             pinnedApps: pinnedApps,
-            dividerReserve: 12.8
+            dividerReserve: 12.4
         )
         XCTAssertTrue(exactCompact.collapsedToIcons)
         XCTAssertTrue(exactCompact.overflow.isEmpty)
-        XCTAssertEqual(exactCompact.items.count, 13)
+        XCTAssertEqual(exactCompact.items.count, 10)
     }
 }

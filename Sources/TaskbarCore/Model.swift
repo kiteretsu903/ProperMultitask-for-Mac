@@ -69,7 +69,7 @@ public enum TaskbarAppDisplayOverride: String, Codable, CaseIterable, Sendable {
     public var title: String { self == .alwaysMerge ? L10n.tr("Always Merge") : L10n.tr("Icon Only") }
 }
 public enum LayoutEngine {
-    public static let minimumLabeledWidth: CGFloat = 104
+    public static let minimumLabeledWidth: CGFloat = 76
 
     public static func layout(
         _ input: [LayoutItem],

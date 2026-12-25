@@ -534,6 +534,7 @@ final class TaskButtonTrackingTests: XCTestCase {
         controller.settings.autoHideTaskbar = false
         controller.settings.groupItemsByApp = true
         controller.settings.showAppsLabel = true
+        controller.settings.runningAppsEnabled = false
         controller.settings.stickiesEnabled = false
         controller.settings.floatingCapsules = false
         controller.settings.barSize = .s
@@ -571,22 +572,23 @@ final class TaskButtonTrackingTests: XCTestCase {
         }
 
         // Stage 2: Uniform elastic compression between buttonWidth and minimumLabeledWidth without overflow.
-        let compressedCount = fullCapacity + 1
-        controller.settings.mergeMode = .whenFull
-        controller.windows = makeWindows(compressedCount)
-        controller.renderPanel(panel, on: display, space: 1, preparing: true)
-        XCTAssertEqual(panel.buttons.count, compressedCount)
-        XCTAssertTrue(panel.buttons.allSatisfy { $0.accessibilityIdentifier() != "overflow" })
-        let compressedWidth = try XCTUnwrap(panel.buttons.first).frame.width
-        XCTAssertLessThan(compressedWidth, 200 * scale)
-        XCTAssertGreaterThanOrEqual(compressedWidth, LayoutEngine.minimumLabeledWidth * scale - 0.5)
-        for button in panel.buttons {
-            XCTAssertFalse(button.compactContent)
-            XCTAssertFalse(button.text.isEmpty)
-            XCTAssertEqual(button.frame.width, compressedWidth, accuracy: 0.5)
+        for compressedCount in [fullCapacity + 1, floorCapacity] {
+            controller.settings.mergeMode = .whenFull
+            controller.windows = makeWindows(compressedCount)
+            controller.renderPanel(panel, on: display, space: 1, preparing: true)
+            XCTAssertEqual(panel.buttons.count, compressedCount)
+            XCTAssertTrue(panel.buttons.allSatisfy { $0.accessibilityIdentifier() != "overflow" })
+            let compressedWidth = try XCTUnwrap(panel.buttons.first).frame.width
+            XCTAssertLessThan(compressedWidth, 200 * scale)
+            XCTAssertGreaterThanOrEqual(compressedWidth, LayoutEngine.minimumLabeledWidth * scale - 0.5)
+            for button in panel.buttons {
+                XCTAssertFalse(button.compactContent)
+                XCTAssertFalse(button.text.isEmpty)
+                XCTAssertEqual(button.frame.width, compressedWidth, accuracy: 0.5)
+            }
         }
 
-        // Stage 3: Below 104pt floor, When Full and Always collapse uniformly to icon-only while preserving Apps label.
+        // Stage 3: Below 76pt floor, When Full and Always collapse uniformly to icon-only while preserving Apps label.
         let collapsedCount = floorCapacity + 1
         controller.windows = makeWindows(collapsedCount)
         let compactWidth = TaskButton.compactCapsuleWidth(style: style) * scale
@@ -605,7 +607,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertFalse(panel.shelfButton.roundedSquare)
         }
 
-        // Never holds labeled capsules at min(buttonWidth, 104) and overflows instead of collapsing to icon-only.
+        // Never holds labeled capsules at min(buttonWidth, 76) and overflows instead of collapsing to icon-only.
         controller.settings.mergeMode = .never
         controller.renderPanel(panel, on: display, space: 1, preparing: true)
         XCTAssertEqual(panel.buttons.last?.accessibilityIdentifier(), "overflow")
@@ -960,6 +962,138 @@ final class TaskButtonTrackingTests: XCTestCase {
         let reusedButton = try XCTUnwrap(panel.buttons.first { $0.accessibilityIdentifier() == "window-21" })
         XCTAssertTrue(reusedButton === stub)
         XCTAssertNil(controller.preview.panel, "Reusing a pinned stub must cancel and hide its stale other-desktop preview")
+    }
+
+    @MainActor func testMinimumLabeledWidthCapsuleGeometryStaysValidAcrossSizesAndBadges() throws {
+        let cases: [(label: String, text: String, count: Int, notif: String?)] = [
+            ("title", "Mail", 1, nil),
+            ("count-single", "Mail", 2, nil),
+            ("count-double", "Mail", 12, nil),
+            ("notif-single", "Mail", 1, "1"),
+            ("notif-wide", "Mail", 1, "6841"),
+            ("both-single", "Mail", 2, "1"),
+            ("both-wide", "Mail", 12, "99+"),
+        ]
+        for size in TaskbarSize.allCases {
+            for edgeToEdge in [false, true] {
+                var style = TaskbarStyle()
+                style.size = size
+                style.edgeToEdgeAppIcons = edgeToEdge
+                let scale = style.size.scale
+                let capsuleSize = CGSize(width: LayoutEngine.minimumLabeledWidth * scale, height: style.metrics.controlHeight)
+                let bounds = CGRect(origin: .zero, size: capsuleSize)
+
+                for item in cases {
+                    let context = "\(size.title) edge=\(edgeToEdge) \(item.label)"
+                    let g = TaskbarControlGeometry(
+                        size: capsuleSize,
+                        style: style,
+                        text: item.text,
+                        count: item.count,
+                        notificationBadge: item.notif,
+                        compact: false,
+                        launcher: false,
+                        appIcon: true,
+                        roundedSquare: false,
+                        displayScale: 2
+                    )
+                    XCTAssertGreaterThan(g.icon.width, 0, context)
+                    XCTAssertGreaterThan(g.icon.height, 0, context)
+                    XCTAssertTrue(bounds.insetBy(dx: -0.01, dy: -0.01).contains(g.icon), context)
+                    XCTAssertGreaterThanOrEqual(g.title.width, 0, context)
+                    XCTAssertGreaterThanOrEqual(g.title.height, 0, context)
+                    if g.title.width > 0 {
+                        XCTAssertGreaterThanOrEqual(g.title.minX, g.icon.maxX - 0.01, context)
+                        XCTAssertLessThanOrEqual(g.title.maxX, capsuleSize.width + 0.01, context)
+                    }
+                    if !g.badge.isEmpty {
+                        XCTAssertGreaterThan(g.badge.width, 0, context)
+                        XCTAssertGreaterThan(g.badge.height, 0, context)
+                        XCTAssertTrue(bounds.insetBy(dx: -0.01, dy: -0.01).contains(g.badge), context)
+                        XCTAssertGreaterThanOrEqual(g.badge.minX, g.icon.maxX - 0.01, context)
+                        XCTAssertFalse(g.badge.intersects(g.icon), context)
+                        if g.title.width > 0 {
+                            XCTAssertLessThanOrEqual(g.title.maxX, g.badge.minX + 0.01, context)
+                        }
+                    }
+                    if !g.notificationBadge.isEmpty {
+                        XCTAssertGreaterThan(g.notificationBadge.width, 0, context)
+                        XCTAssertGreaterThan(g.notificationBadge.height, 0, context)
+                        XCTAssertTrue(bounds.insetBy(dx: -0.01, dy: -0.01).contains(g.notificationBadge), context)
+                        XCTAssertGreaterThanOrEqual(g.notificationBadge.minX, g.icon.maxX - 0.01, context)
+                        XCTAssertFalse(g.notificationBadge.intersects(g.icon), context)
+                        if !g.badge.isEmpty {
+                            XCTAssertLessThanOrEqual(g.badge.maxX, g.notificationBadge.minX + 0.01, context)
+                        }
+                        if g.title.width > 0 {
+                            XCTAssertLessThanOrEqual(g.title.maxX, g.notificationBadge.minX + 0.01, context)
+                        }
+                    }
+                    if item.label == "title" {
+                        XCTAssertGreaterThan(g.title.width, 0, context)
+                    }
+                    if item.label == "count-single" || item.label == "both-single" {
+                        XCTAssertFalse(g.badge.isEmpty, context)
+                    }
+                    if item.label == "notif-single" || item.label == "notif-wide" {
+                        XCTAssertFalse(g.notificationBadge.isEmpty, context)
+                    }
+                }
+            }
+        }
+
+        // Clamping a tight notification badge rounds down to half-points so a reserved count badge is never evicted.
+        var xlStyle = TaskbarStyle()
+        xlStyle.size = .xl
+        let xlBoth = TaskbarControlGeometry(
+            size: CGSize(width: Settings.buttonWidthRange.lowerBound * xlStyle.size.scale, height: xlStyle.metrics.controlHeight),
+            style: xlStyle,
+            text: "Mail",
+            count: 2,
+            notificationBadge: "1",
+            compact: false,
+            launcher: false,
+            appIcon: true,
+            roundedSquare: false,
+            displayScale: 2
+        )
+        XCTAssertFalse(xlBoth.notificationBadge.isEmpty)
+        XCTAssertFalse(xlBoth.badge.isEmpty)
+        XCTAssertLessThanOrEqual(xlBoth.badge.maxX, xlBoth.notificationBadge.minX)
+
+        // Rendered narrow capsules with a badge must not bleed title ink into the badge rect.
+        for size in [TaskbarSize.xs, .s, .xl] {
+            for (count, notif) in [(2, nil as String?), (1, "1" as String?)] {
+                var style = TaskbarStyle()
+                style.size = size
+                style.dark = true
+                style.edgeToEdgeAppIcons = true
+                let button = TaskButton()
+                button.reorderItem = LayoutItem(app: "test.narrow", windows: ["w1"])
+                button.text = "Safari"
+                button.count = count
+                button.notificationBadge = notif
+                button.frame = NSRect(x: 0, y: 0, width: LayoutEngine.minimumLabeledWidth * style.size.scale, height: style.metrics.controlHeight)
+                button.applyStyle(style)
+                let value = try XCTUnwrap(button.controlPresentation)
+                let drag = try XCTUnwrap(TaskbarDragArtwork.render([(button.bounds, value)], grabbed: value.identifier, scale: 2))
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(drag.single.tiffRepresentation)))
+                let badgeMinX = !value.geometry.badge.isEmpty ? value.geometry.badge.minX : value.geometry.notificationBadge.minX
+                let gapStart = Int(ceil((value.geometry.title.maxX + 1) * 2))
+                let gapEnd = Int(floor((badgeMinX - 1) * 2))
+                if gapStart < gapEnd {
+                    var brightPixelsInGap = 0
+                    for y in 4..<(bitmap.pixelsHigh - 4) {
+                        for x in gapStart..<gapEnd {
+                            if let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent > 0.45 {
+                                brightPixelsInGap += 1
+                            }
+                        }
+                    }
+                    XCTAssertEqual(brightPixelsInGap, 0, "Title ink bled into title-badge gap at \(size.title)")
+                }
+            }
+        }
     }
 
 }

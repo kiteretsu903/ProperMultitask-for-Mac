@@ -78,7 +78,7 @@ struct TaskbarControlGeometry: Equatable {
             }
             let availableNotifWidth = farRight-minTrailingX-badgeReserve
             if availableNotifWidth >= 14*scale {
-                let w = NotificationBadgeStyle.roundedHalfPoint(min(naturalNotifWidth, availableNotifWidth))
+                let w = floor(min(naturalNotifWidth, availableNotifWidth) * 2) / 2
                 let badgeY = NotificationBadgeStyle.roundedHalfPoint((h - hBadge) / 2)
                 self.notificationBadge = CGRect(x:farRight-w,y:badgeY,width:w,height:hBadge)
                 rightEdge = self.notificationBadge.minX-4*scale
