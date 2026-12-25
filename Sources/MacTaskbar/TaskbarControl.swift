@@ -148,6 +148,14 @@ struct TaskbarControlPresentation: Equatable {
     let hovered: Bool
     var isOrb: Bool { style.isVista && identifier == "taskbar-app-shelf" }
     var selectionVisible: Bool { selected && !launcher && style.selectionStrength > 0 }
+    // The two hosts can change schemes while the last button snapshot is still on screen.
+    fileprivate func effectiveStyle(in scheme: ColorScheme) -> TaskbarStyle {
+        guard #available(macOS 26,*), style.usesLiquidGlass, style.followsSystemAppearance else { return style }
+        guard #unavailable(macOS 27) else { return style }
+        var resolved = style
+        resolved.dark = scheme == .dark
+        return resolved
+    }
     var showsCountBadge: Bool { Self.showsCountBadge(count: count, showsSingleCount: showsSingleCount) }
     static func showsCountBadge(count: Int, showsSingleCount: Bool) -> Bool {
         showsSingleCount ? count >= 1 : count > 1
@@ -200,6 +208,20 @@ private struct TaskbarPlateShape: Shape {
     }
 }
 
+@available(macOS 26, *)
+@MainActor private struct TahoeButtonGlass: NSViewRepresentable {
+    let makeGlass: @MainActor () -> NSGlassEffectView
+    let value: TaskbarControlPresentation
+
+    func makeNSView(context: Context) -> NSGlassEffectView { makeGlass() }
+
+    func updateNSView(_ glass: NSGlassEffectView, context: Context) {
+        glass.appearance = value.style.appearance
+        glass.cornerRadius = value.geometry.contour.effectiveRadius
+        glass.tintColor = value.selectionVisible ? value.style.selectionColor.withAlphaComponent(value.style.selectionStrength) : nil
+    }
+}
+
 @MainActor private struct TaskbarControlPlate: View {
     let value: TaskbarControlPresentation
     var dragImage = false
@@ -221,14 +243,17 @@ private struct TaskbarPlateShape: Shape {
 
     private var standardPlate: some View {
         let shape = TaskbarPlateShape(geometry:value.geometry)
-        let style = value.style
+        let style = value.effectiveStyle(in:colorScheme)
         return Group {
             if dragImage {
                 shape.fill(Color(nsColor:.windowBackgroundColor).opacity(0.96))
             } else if style.usesLiquidGlass, #available(macOS 26,*) {
-                // Tahoe can retain the previous glass appearance after the foreground switches schemes.
-                Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:style.selectionColor.withAlphaComponent(style.selectionStrength)) : nil),in:shape)
-                    .id(colorScheme)
+                if let makeGlass = TaskbarGlassAppearance.makeTahoeButtonGlass {
+                    TahoeButtonGlass(makeGlass:makeGlass,value:value).id(colorScheme)
+                } else {
+                    Color.clear.glassEffect(.regular.tint(value.selectionVisible ? Color(nsColor:style.selectionColor.withAlphaComponent(style.selectionStrength)) : nil),in:shape)
+                        .id(colorScheme)
+                }
             } else if !style.layout.isFloating {
                 // Continuous controls share one material and one opacity overlay on the bar.
                 Color.clear
@@ -266,6 +291,7 @@ private struct TaskbarPlateShape: Shape {
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         let geometry = value.geometry
+        let style = value.effectiveStyle(in:colorScheme)
         ZStack(alignment:.topLeading) {
             if value.isOrb, let mark = value.style.vistaMark {
                 let diameter = value.style.orbDiameter
@@ -286,14 +312,14 @@ private struct TaskbarPlateShape: Shape {
                                         .padding(1)
                                 }
                                 if value.pressed || value.hovered {
-                                    Color(nsColor:value.style.interactionFill(pressed:value.pressed,hovered:value.hovered))
+                                    Color(nsColor:style.interactionFill(pressed:value.pressed,hovered:value.hovered))
                                         .mask(image.aspectRatio(contentMode:.fit))
                                 }
                             }
                     } else {
                         image.aspectRatio(contentMode:.fit)
                     }
-                }.foregroundStyle(value.style.dark ? Color.white : .black)
+                }.foregroundStyle(style.dark ? Color.white : .black)
                     .frame(width:geometry.icon.width,height:geometry.icon.height)
                     .position(x:geometry.icon.midX,y:geometry.icon.midY)
             }
@@ -312,17 +338,17 @@ private struct TaskbarPlateShape: Shape {
             if value.showsCountBadge, !geometry.badge.isEmpty {
                 let chipShape = RoundedRectangle(cornerRadius:geometry.badgeRadius,style:.continuous)
                 let badgeFill: Color = value.showsSingleCount
-                    ? (value.style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
-                    : (value.style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                    ? (style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
+                    : (style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
                 let badgeForeground: Color = {
                     if contrast == .increased { return .primary }
                     if value.showsSingleCount {
                         return value.style.usesLiquidGlass || value.style.isVista
-                            ? Color(white: value.style.dark ? 0.94 : 0.16)
+                            ? Color(white: style.dark ? 0.94 : 0.16)
                             : .primary
                     }
                     return value.style.usesLiquidGlass || value.style.isVista
-                        ? Color(white:value.style.dark ? 0.84 : 0.36)
+                        ? Color(white:style.dark ? 0.84 : 0.36)
                         : .primary
                 }()
                 BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
@@ -335,7 +361,7 @@ private struct TaskbarPlateShape: Shape {
             if let notif = value.notificationBadge, !notif.isEmpty, !geometry.notificationBadge.isEmpty {
                 ZStack {
                     Capsule()
-                        .fill(NotificationBadgeStyle.fill(dark: value.style.dark))
+                        .fill(NotificationBadgeStyle.fill(dark: style.dark))
                         .shadow(color: NotificationBadgeStyle.inlineShadowColor, radius: NotificationBadgeStyle.inlineShadowRadius, y: NotificationBadgeStyle.inlineShadowY)
                     BadgeText(text:notif,fontSize:geometry.notificationBadgeFont)
                         .foregroundStyle(.white)

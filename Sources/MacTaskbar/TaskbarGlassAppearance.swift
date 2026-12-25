@@ -2,8 +2,28 @@ import AppKit
 import ObjectiveC.runtime
 
 /// Keep Apple's glass optics active without making a taskbar the key window.
-/// This private AppKit hook is optional: unsupported signatures inherit AppKit.
+/// Unsupported private signatures leave native behavior intact.
 @MainActor enum TaskbarGlassAppearance {
+    // Tahoe can flip the glass independently of the taskbar's separate foreground.
+    @available(macOS 26, *)
+    static let makeTahoeButtonGlass: (@MainActor () -> NSGlassEffectView)? = {
+        guard #unavailable(macOS 27) else { return nil }
+        let selector = NSSelectorFromString("set_adaptiveAppearance:")
+        guard let method = class_getInstanceMethod(NSGlassEffectView.self,selector),
+              let integerSetter = class_getInstanceMethod(NSControl.self,#selector(setter: NSControl.integerValue)),
+              let encoding = method_getTypeEncoding(method),
+              let expected = method_getTypeEncoding(integerSetter),
+              strcmp(encoding,expected) == 0 else { return nil }
+        typealias Setter = @convention(c) (NSGlassEffectView,Selector,Int) -> Void
+        let setAdaptation = unsafeBitCast(method_getImplementation(method),to:Setter.self)
+        return {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            setAdaptation(glass,selector,1) // Tahoe's adaptiveAppearance.off
+            return glass
+        }
+    }()
+
     static let isInstalled = install(on:BarPanel.self) { $0.background.prefersActiveGlass }
     static let isShelfInstalled = install(on:ShelfPanel.self) { $0.prefersActiveGlass }
     static let isStickiesInstalled = install(on:StickiesPanel.self) { $0.prefersActiveGlass }

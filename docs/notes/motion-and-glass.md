@@ -20,6 +20,7 @@ Non-derivable Core Animation, Liquid Glass, and `CAMeshTransform` behaviors.
 - SwiftUI `NSHostingView.visibleRect` can exceed child input view bounds; intersect input bounds with visible viewport for hit testing so title-area clicks do not trigger card image activation.
 - On macOS 26.6.2, a Preview hosting view spanning the mouse-transparent shadow can miss SwiftUI hover entry when the pointer moves up from the taskbar. Keep the shadow on the backing host and the interactive host inside the plate.
 - Tahoe can render light glass over a bright thumbnail even in Dark appearance. Apply the glass effect to the Quit label itself so SwiftUI adapts its foreground to the material.
+- On macOS 26, small Regular plates can switch between light and dark independently of an explicit appearance. Taskbar labels live in a separate host, so disable backdrop-driven appearance changes on the button glass while retaining the selected or inherited appearance.
 - Fresh Liquid Glass openings need key focus before the first visible pose (before search field focus at settlement) for proper Glass appearance handoff.
 - Normal-mode AppKit backing masks require converting into the surface view's local Y-up coordinates.
 

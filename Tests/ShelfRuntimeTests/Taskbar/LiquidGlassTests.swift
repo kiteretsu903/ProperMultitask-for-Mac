@@ -6,6 +6,37 @@ import TaskbarCore
 @MainActor final class LiquidGlassTests: XCTestCase {
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
+    func testTahoeButtonGlassFollowsAppearanceAndClearsSelectionTint() throws {
+        guard #available(macOS 26, *), TaskbarGlassAppearance.makeTahoeButtonGlass != nil else {
+            throw XCTSkip("Requires Tahoe button glass")
+        }
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:160,height:44),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        let button = TaskButton()
+        button.frame = NSRect(x:0,y:0,width:140,height:32)
+        button.text = "Window"
+        panel.contentView?.addSubview(button)
+        defer { panel.orderOut(nil) }
+        func material() throws -> NSGlassEffectView {
+            panel.layoutIfNeeded()
+            return try XCTUnwrap(descendants(button).compactMap { $0 as? NSGlassEffectView }.first)
+        }
+        var style = TaskbarStyle(layout:.floating,renderingMode:.liquidGlass,followsSystemAppearance:false)
+        panel.appearance = NSAppearance(named:.aqua)
+        button.applyStyle(style)
+        XCTAssertEqual(try material().effectiveAppearance.name,.darkAqua)
+        XCTAssertNil(try material().tintColor)
+        button.setWindowStateFeedback(selected:true)
+        XCTAssertNotNil(try material().tintColor)
+        button.setWindowStateFeedback(selected:false)
+        XCTAssertNil(try material().tintColor)
+        style.followsSystemAppearance = true
+        button.applyStyle(style)
+        XCTAssertEqual(try material().effectiveAppearance.name,.aqua)
+        panel.appearance = NSAppearance(named:.darkAqua)
+        XCTAssertEqual(try material().effectiveAppearance.name,.darkAqua)
+    }
+
     func testFolderFlightsReverseAndRestoreAcrossMaterialChanges() async throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Native glass needs macOS 26") }
         _ = NSApplication.shared

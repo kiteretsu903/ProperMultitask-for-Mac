@@ -203,6 +203,13 @@
       "last_verified_macos": "27.2"
     },
     {
+      "symbol": "set_adaptiveAppearance:",
+      "kind": "objc",
+      "owner": ["Sources/MacTaskbar/TaskbarGlassAppearance.swift"],
+      "failure_behavior": "Only used for taskbar button glass on macOS 26 with an NSInteger setter signature. Otherwise keep SwiftUI glass.",
+      "last_verified_macos": "26.6.2"
+    },
+    {
       "symbol": "_hasActiveAppearance",
       "kind": "objc",
       "owner": ["Sources/MacTaskbar/TaskbarGlassAppearance.swift"],
