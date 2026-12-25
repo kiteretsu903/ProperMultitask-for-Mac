@@ -3333,11 +3333,13 @@ import TaskbarCore
               ProcessLaunch.matches(window.identity, app: app) else {
             return
         }
+        preview.handleExternalQuit(for: window)
         if !runningAppsMonitor.quitRunningApplication(
             app,
             force: true,
             stopBackgroundAfterExit: settings.stopBackgroundOnQuit
         ) {
+            preview.clearPendingQuit(for: window.identity.pid)
             notice = L10n.tr("The app could not quit.")
         }
         scheduleRefresh(.init(.state, pid: window.identity.pid))
