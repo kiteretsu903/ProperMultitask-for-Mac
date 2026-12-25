@@ -739,7 +739,6 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
 
 @MainActor private final class StickySearchPillControl: NSView, NSTextFieldDelegate {
     private static let collapsedSize: CGFloat = StickyStripLayout.topBarHeight
-    private static let cornerRadius: CGFloat = StickyStripLayout.topBarHeight / 2
 
     private let pillLayer = CALayer()
     private let clipMask = CALayer()
@@ -1025,17 +1024,10 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         CATransaction.setDisableActions(true)
         if style.usesLiquidGlass {
             let dark = style.dark
-            let fillAlpha: CGFloat = isExpanded
-                ? (dark ? 0.14 : 0.075)
-                : (hoveredRest ? (dark ? 0.17 : 0.10) : (dark ? 0.10 : 0.055))
-            let borderAlpha: CGFloat = isExpanded
-                ? (dark ? 0.18 : 0.12)
-                : (hoveredRest ? (dark ? 0.22 : 0.15) : (dark ? 0.14 : 0.09))
-            let baseColor = dark ? NSColor.white : NSColor.black
-            pillLayer.cornerRadius = Self.cornerRadius
-            pillLayer.borderWidth = 0.5
-            pillLayer.backgroundColor = baseColor.withAlphaComponent(fillAlpha).cgColor
-            pillLayer.borderColor = baseColor.withAlphaComponent(borderAlpha).cgColor
+            pillLayer.isHidden = true
+            pillLayer.borderWidth = 0
+            pillLayer.backgroundColor = nil
+            pillLayer.borderColor = nil
             toggleButton.contentTintColor = isExpanded
                 ? .controlAccentColor
                 : NSColor.labelColor.withAlphaComponent(hoveredRest ? 0.88 : 0.68)
@@ -1043,6 +1035,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         } else {
             let visible = isHovered || contentContainer.superview === self
             let fill = reduceTransparency ? NSColor.textBackgroundColor : NSColor.labelColor.withAlphaComponent(0.075)
+            pillLayer.isHidden = false
             pillLayer.cornerRadius = 7
             pillLayer.borderWidth = visible ? (increasedContrast ? 1 : reduceTransparency ? 0.5 : 0) : 0
             effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1194,7 +1187,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 }
 
-@MainActor private struct StickySearchPill: NSViewRepresentable {
+@MainActor private struct StickySearchPillRepresentable: NSViewRepresentable {
     let isExpanded: Bool
     let expandedWidth: CGFloat
     let query: String
@@ -1241,6 +1234,73 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             matchCount: matchCount,
             totalCount: totalCount
         )
+    }
+}
+
+@MainActor private struct StickySearchPill: View {
+    let isExpanded: Bool
+    let expandedWidth: CGFloat
+    let query: String
+    let focusToken: UUID
+    let resetToken: UUID
+    let style: TaskbarStyle
+    let isFiltering: Bool
+    let matchCount: Int
+    let totalCount: Int
+    let onOpenSearch: () -> Void
+    let onCloseSearch: () -> Void
+    let onRequestEditFocus: () -> Void
+    let onQueryChanged: (String) -> Void
+    let onSubmit: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var clampedExpandedWidth: CGFloat {
+        max(StickyStripLayout.topBarHeight + 40, expandedWidth.rounded())
+    }
+
+    private var glassAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        return isExpanded
+            ? .timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.22)
+            : .timingCurve(0.4, 0.0, 0.8, 0.4, duration: 0.18)
+    }
+
+    var body: some View {
+        let collapsedSize = StickyStripLayout.topBarHeight
+        let targetWidth = isExpanded ? clampedExpandedWidth : collapsedSize
+
+        ZStack(alignment: .leading) {
+            if style.usesLiquidGlass {
+                PreviewPlate(
+                    style: style,
+                    radius: collapsedSize / 2,
+                    interactive: true
+                )
+                .frame(width: targetWidth, height: collapsedSize)
+                .animation(glassAnimation, value: isExpanded)
+                .id(resetToken)
+            }
+
+            StickySearchPillRepresentable(
+                isExpanded: isExpanded,
+                expandedWidth: clampedExpandedWidth,
+                query: query,
+                focusToken: focusToken,
+                resetToken: resetToken,
+                style: style,
+                isFiltering: isFiltering,
+                matchCount: matchCount,
+                totalCount: totalCount,
+                onOpenSearch: onOpenSearch,
+                onCloseSearch: onCloseSearch,
+                onRequestEditFocus: onRequestEditFocus,
+                onQueryChanged: onQueryChanged,
+                onSubmit: onSubmit
+            )
+            .frame(width: clampedExpandedWidth, height: collapsedSize, alignment: .leading)
+        }
+        .frame(width: clampedExpandedWidth, height: collapsedSize, alignment: .leading)
     }
 }
 
@@ -1646,7 +1706,8 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private var undoToast: some View {
-        HStack(spacing: 10) {
+        let shape = Capsule(style: .continuous)
+        return HStack(spacing: 10) {
             Text("Sticky deleted")
                 .font(.system(size: 12, weight: .medium))
             Button("Undo") {
@@ -1659,11 +1720,17 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background {
-            let shape = Capsule(style: .continuous)
-            if model.style.usesLiquidGlass { shape.fill(.regularMaterial) }
-            else { shape.fill(Color(nsColor: .controlBackgroundColor)) }
+            if model.style.usesLiquidGlass {
+                PreviewPlate(style: model.style, radius: 16, brightenedLightSurface: false)
+            } else {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+            }
         }
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(increasedContrast ? 0.55 : 0.14), lineWidth: increasedContrast ? 1 : 0.5))
+        .overlay {
+            if !model.style.usesLiquidGlass {
+                shape.strokeBorder(Color.primary.opacity(increasedContrast ? 0.55 : 0.14), lineWidth: increasedContrast ? 1 : 0.5)
+            }
+        }
         .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
     }
 

@@ -3943,7 +3943,7 @@ import TaskbarCore
                 self?.runningAppsMonitor.quitApp(entry, force: true)
             }
             if canPin {
-                menu.command("Skip on Quit All", checked: entry.isSkippedOnQuitAll) { [weak self] in
+                menu.command("Keep on Quit Windowless", checked: entry.isSkippedOnQuitAll) { [weak self] in
                     self?.runningApps.recordInteractiveAction()
                     self?.toggleSkipQuitAll(entry.bundleID)
                 }

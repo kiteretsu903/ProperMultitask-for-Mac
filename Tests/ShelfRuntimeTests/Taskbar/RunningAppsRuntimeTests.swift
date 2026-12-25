@@ -294,6 +294,10 @@ import XCTest
         let layout6 = RunningAppsLayout.compute(snapshot: sixEntrySnapshot, availableHeight: RunningAppsLayout.maxPlateHeightCap)
         XCTAssertEqual(layout6.columns, 1)
         XCTAssertEqual(layout6.plateWidth, RunningAppsLayout.singleColumnPlateWidth)
+        XCTAssertEqual(
+            layout6.plateHeight,
+            ceil(RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight + layout6.contentHeight)
+        )
         XCTAssertFalse(layout6.needsVerticalScroll)
 
         // 7 visible entries switches to 2-column layout.
@@ -603,7 +607,7 @@ import XCTest
         XCTAssertTrue(liveTitles.contains("Hide"))
         XCTAssertTrue(liveTitles.contains("Quit"))
         XCTAssertTrue(liveTitles.contains("Force Quit"))
-        XCTAssertTrue(liveTitles.contains("Skip on Quit All"))
+        XCTAssertTrue(liveTitles.contains("Keep on Quit Windowless"))
         XCTAssertTrue(liveTitles.contains("Pin to Taskbar"))
         XCTAssertTrue(liveTitles.contains("Show in Finder"))
 
@@ -615,7 +619,7 @@ import XCTest
         XCTAssertFalse(finderTitles.contains("Hide"))
         XCTAssertFalse(finderTitles.contains("Quit"))
         XCTAssertFalse(finderTitles.contains("Force Quit"))
-        XCTAssertFalse(finderTitles.contains("Skip on Quit All"))
+        XCTAssertFalse(finderTitles.contains("Keep on Quit Windowless"))
         XCTAssertTrue(finderTitles.contains("Show in Finder"))
 
         let bgMenu = controller.runningAppsEntryContextMenu(background)
@@ -627,7 +631,7 @@ import XCTest
         XCTAssertTrue(bgTitles.contains("Pin to Taskbar"))
         XCTAssertTrue(bgTitles.contains("Show in Finder"))
 
-        // Toggling Skip on Quit All persists to settings.
+        // Toggling Keep on Quit Windowless persists to settings.
         controller.toggleSkipQuitAll(windowless.bundleID)
         XCTAssertEqual(controller.settings.excludedQuitAllApps, [windowless.bundleID])
         controller.toggleSkipQuitAll(windowless.bundleID)

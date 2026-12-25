@@ -286,6 +286,28 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
         XCTAssertNotNil(findView(withIdentifier: "sticky-editor-\(controller.document.notes[2].id.uuidString)", in: stripPanel.contentView))
 
+        // Liquid Glass mode hides the Normal CALayer pill while preserving hit-testing and search controls.
+        controller.applyStyle(TaskbarStyle(renderingMode: .liquidGlass), cardSize: .standard)
+        try await Task.sleep(for: .milliseconds(80))
+        contentView.layoutSubtreeIfNeeded()
+        let glassToggle = try XCTUnwrap(findView(withIdentifier: "stickies-search-toggle", in: stripPanel.contentView))
+        let searchControl = try XCTUnwrap(glassToggle.superview)
+        let expandedRegionPoint = NSPoint(x: StickyStripLayout.topBarHeight + 24, y: StickyStripLayout.topBarHeight / 2)
+        XCTAssertNil(searchControl.hitTest(searchControl.convert(expandedRegionPoint, to: searchControl.superview)),
+                     "Collapsed Liquid Glass search pill must not steal hits outside the circular button")
+        XCTAssertTrue((searchControl.layer?.sublayers ?? []).contains(where: \.isHidden),
+                      "Liquid Glass search pill hides the Normal-mode CALayer backing")
+        controller.openSearch()
+        try await Task.sleep(for: .milliseconds(280))
+        XCTAssertNotNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
+        XCTAssertNotNil(findView(withIdentifier: "stickies-search-clear", in: stripPanel.contentView))
+        XCTAssertNotNil(searchControl.hitTest(searchControl.convert(expandedRegionPoint, to: searchControl.superview)),
+                        "Expanded Liquid Glass search pill accepts hits across its expanded width")
+        controller.closeSearch()
+        try await Task.sleep(for: .milliseconds(240))
+        XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
+        controller.applyStyle(style, cardSize: .standard)
+
         // Pinning Alpha opens the floating window and hides the large strip panel.
         controller.toggleFloating(noteID: alphaID)
         XCTAssertFalse(controller.isVisible)

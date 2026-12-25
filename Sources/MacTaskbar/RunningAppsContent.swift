@@ -9,7 +9,6 @@ struct RunningAppsLayout: Equatable {
     static let twoColumnThreshold: Int = 6
     static let topChromeInset: CGFloat = 10
     static let headerHeight: CGFloat = 28
-    static let headerDividerHeight: CGFloat = 9
     static let scrollTopInset: CGFloat = 8
     static let scrollBottomInset: CGFloat = 10
     static let contentLeadingInset: CGFloat = 10
@@ -62,7 +61,7 @@ struct RunningAppsLayout: Equatable {
             bodyHeight = scrollTopInset + cardsHeight + scrollBottomInset
         }
 
-        let desiredPlateHeight = ceil(topChromeInset + headerHeight + headerDividerHeight + bodyHeight)
+        let desiredPlateHeight = ceil(topChromeInset + headerHeight + bodyHeight)
         let maxPlateHeight = max(minPlateHeight, floor(availableHeight))
         let clampedPlateHeight = min(desiredPlateHeight, maxPlateHeight)
         return Self(
@@ -314,7 +313,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             if entry.isMinimizedOnly { return "Minimized" }
             return nil
         case .noOpenWindows:
-            return entry.isSkippedOnQuitAll ? "Skipped" : nil
+            return entry.isSkippedOnQuitAll ? "Kept" : nil
         case .background:
             return nil
         }
@@ -464,6 +463,8 @@ private struct RowQuitAccessibilityActions: ViewModifier {
         var parts = [entry.name]
         if isBackground {
             parts.append("running in background")
+        } else if entry.section == .noOpenWindows && entry.isSkippedOnQuitAll {
+            parts.append("kept on quit windowless")
         } else if let hint = secondaryHint {
             parts.append(hint.lowercased())
         }
@@ -512,10 +513,6 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             header
                 .padding(.top, RunningAppsLayout.topChromeInset)
                 .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
-            Divider()
-                .opacity(dark ? 0.22 : 0.16)
-                .padding(.horizontal, RunningAppsLayout.contentLeadingInset)
-                .padding(.vertical, 4)
 
             if isEmpty {
                 emptyState
@@ -554,12 +551,28 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
             Text(model.countSummary)
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(pillText)
+                .foregroundStyle(model.style.usesLiquidGlass ? Color.primary : pillText)
                 .lineLimit(1)
                 .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(pillShape.fill(pillFill))
-                .overlay(pillShape.strokeBorder(pillBorder, lineWidth: 0.5))
+                .frame(minWidth: 20)
+                .frame(height: 20)
+                .background {
+                    if model.style.usesLiquidGlass {
+                        PreviewPlate(
+                            style: model.style,
+                            radius: 10,
+                            brightenedLightSurface: false
+                        )
+                    } else {
+                        pillShape.fill(pillFill)
+                    }
+                }
+                .overlay {
+                    if !model.style.usesLiquidGlass {
+                        pillShape.strokeBorder(pillBorder, lineWidth: 0.5)
+                    }
+                }
+                .allowedDynamicRange(.standard)
                 .accessibilityIdentifier("running-apps-count-summary")
 
             Spacer(minLength: 6)
