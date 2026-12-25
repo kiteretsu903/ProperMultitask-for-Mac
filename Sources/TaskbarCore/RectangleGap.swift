@@ -47,8 +47,8 @@ public enum RectangleGapError: Error, LocalizedError {
     case externalChange, invalidGap
     public var errorDescription: String? {
         switch self {
-        case .externalChange: return "Rectangle’s gap was changed externally. Compatibility paused."
-        case .invalidGap: return "Rectangle’s gap setting is invalid."
+        case .externalChange: return L10n.tr("Rectangle’s gap was changed externally. Compatibility paused.")
+        case .invalidGap: return L10n.tr("Rectangle’s gap setting is invalid.")
         }
     }
 }

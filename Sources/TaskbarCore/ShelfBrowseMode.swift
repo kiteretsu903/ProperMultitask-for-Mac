@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ShelfBrowseMode: String, Codable, CaseIterable, Sendable { case custom, categories, list
-    public var title: String { switch self { case .custom: return "Home"; case .categories: return "Categories"; case .list: return "List" } }
+    public var title: String { switch self { case .custom: return L10n.tr("Home"); case .categories: return L10n.tr("Categories"); case .list: return L10n.tr("List") } }
     public func neighbor(step: Int) -> ShelfBrowseMode? {
         guard step != 0 else { return nil }
         let modes = Self.allCases, index = modes.firstIndex(of: self)! + (step > 0 ? 1 : -1)

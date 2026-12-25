@@ -6,12 +6,12 @@ public enum StickyColor: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .yellow: return "Yellow"
-        case .cyan: return "Cyan"
-        case .pink: return "Pink"
-        case .blue: return "Blue"
-        case .green: return "Green"
-        case .purple: return "Purple"
+        case .yellow: return L10n.tr("Yellow")
+        case .cyan: return L10n.tr("Cyan")
+        case .pink: return L10n.tr("Pink")
+        case .blue: return L10n.tr("Blue")
+        case .green: return L10n.tr("Green")
+        case .purple: return L10n.tr("Purple")
         }
     }
 }
@@ -21,9 +21,9 @@ public enum StickyCardSize: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .compact: return "Compact"
-        case .standard: return "Standard"
-        case .large: return "Large"
+        case .compact: return L10n.tr("Compact")
+        case .standard: return L10n.tr("Standard")
+        case .large: return L10n.tr("Large")
         }
     }
 
@@ -166,13 +166,13 @@ public struct StickyNote: Identifiable, Equatable, Codable, Sendable {
     public var derivedTitle: String {
         let lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let first = lines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
-            return "New Sticky"
+            return L10n.tr("New Sticky")
         }
         var line = String(first).trimmingCharacters(in: .whitespaces)
         line = stripLeadingBlockPrefix(line)
         line = stripInlineMarkdown(line)
         line = line.trimmingCharacters(in: .whitespaces)
-        return line.isEmpty ? "New Sticky" : line
+        return line.isEmpty ? L10n.tr("New Sticky") : line
     }
 
     private func stripLeadingBlockPrefix(_ raw: String) -> String {
@@ -224,18 +224,18 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
 
     public func validate() throws {
         guard version == Self.currentVersion else {
-            throw StickyNotesDataError.invalid("Unsupported stickies version \(version).")
+            throw StickyNotesDataError.invalid(L10n.fmt("Unsupported stickies version %d.", version))
         }
         var seen = Set<UUID>()
         for note in notes {
             guard seen.insert(note.id).inserted else {
-                throw StickyNotesDataError.invalid("Stickies file contains duplicate note IDs.")
+                throw StickyNotesDataError.invalid(L10n.tr("Stickies file contains duplicate note IDs."))
             }
             if let fs = note.fontSize, (!fs.isFinite || !StickyNote.fontSizeRange.contains(fs)) {
-                throw StickyNotesDataError.invalid("Stickies file contains an invalid font size.")
+                throw StickyNotesDataError.invalid(L10n.tr("Stickies file contains an invalid font size."))
             }
             if let frame = note.floatingFrame, !frame.isValid {
-                throw StickyNotesDataError.invalid("Stickies file contains an invalid floating window frame.")
+                throw StickyNotesDataError.invalid(L10n.tr("Stickies file contains an invalid floating window frame."))
             }
         }
     }

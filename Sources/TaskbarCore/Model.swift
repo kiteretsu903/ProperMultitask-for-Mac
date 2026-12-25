@@ -58,15 +58,15 @@ public enum AppMergeMode: String, CaseIterable {
     case always, whenFull, never
     public var title: String {
         switch self {
-        case .always: return "Always"
-        case .whenFull: return "When Full"
-        case .never: return "Never"
+        case .always: return L10n.tr("Always")
+        case .whenFull: return L10n.tr("When Full")
+        case .never: return L10n.tr("Never")
         }
     }
 }
 public enum TaskbarAppDisplayOverride: String, Codable, CaseIterable, Sendable {
     case alwaysMerge, iconOnly
-    public var title: String { self == .alwaysMerge ? "Always Merge" : "Icon Only" }
+    public var title: String { self == .alwaysMerge ? L10n.tr("Always Merge") : L10n.tr("Icon Only") }
 }
 public enum LayoutEngine {
     public static let minimumLabeledWidth: CGFloat = 104

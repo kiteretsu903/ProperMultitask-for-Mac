@@ -6,8 +6,8 @@ public enum PopoverOpenTrigger: String, CaseIterable, Codable, Sendable {
 
     public var title: String {
         switch self {
-        case .hover: return "Hover"
-        case .click: return "Click"
+        case .hover: return L10n.tr("Hover")
+        case .click: return L10n.tr("Click")
         }
     }
 }
@@ -364,7 +364,7 @@ public enum RunningAppsGrouping {
             if !fallback.isEmpty { return fallback }
         }
         let trimmedID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedID.isEmpty ? "Unknown App" : trimmedID
+        return trimmedID.isEmpty ? L10n.tr("Unknown App") : trimmedID
     }
 
     private static func sortEntries(_ entries: [RunningAppEntry]) -> [RunningAppEntry] {

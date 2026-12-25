@@ -51,7 +51,7 @@ public struct RectanglePreferences: RectangleGapPreferences, Sendable {
     public init(domain: String = Self.domain) { self.domain = domain }
     private func synchronize() throws {
         guard CFPreferencesSynchronize(domain as CFString,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) else {
-            throw NSError(domain: "RectangleCompatibility",code: 1,userInfo: [NSLocalizedDescriptionKey: "Could not synchronize Rectangle preferences. Try again."])
+            throw NSError(domain: "RectangleCompatibility",code: 1,userInfo: [NSLocalizedDescriptionKey: L10n.tr("Could not synchronize Rectangle preferences. Try again.")])
         }
     }
     public func read() throws -> RectangleGapValue {

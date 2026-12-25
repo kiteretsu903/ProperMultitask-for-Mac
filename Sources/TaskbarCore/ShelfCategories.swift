@@ -2,16 +2,16 @@ import Foundation
 
 public enum ShelfCategoryGrouping: String, Codable, CaseIterable, Sendable {
     case automatic, custom
-    public var title: String { self == .automatic ? "Automatic" : "Custom" }
+    public var title: String { self == .automatic ? L10n.tr("Automatic") : L10n.tr("Custom") }
 }
 
 public enum ShelfNewApplicationGrouping: String, Codable, CaseIterable, Sendable {
     case appleIntelligence, metadata, other
     public var title: String {
         switch self {
-        case .appleIntelligence: return "Apple Intelligence"
-        case .metadata: return "App metadata"
-        case .other: return "Put in Other"
+        case .appleIntelligence: return L10n.tr("Apple Intelligence")
+        case .metadata: return L10n.tr("App metadata")
+        case .other: return L10n.tr("Put in Other")
         }
     }
 }
@@ -27,7 +27,7 @@ public struct ShelfCategoryApplication: Equatable, Sendable {
 
 public enum ShelfCategoryAppSort: String, Codable, CaseIterable, Sendable {
     case name, custom
-    public var title: String { self == .name ? "Name" : "Manual" }
+    public var title: String { self == .name ? L10n.tr("Name") : L10n.tr("Manual") }
 }
 
 public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
@@ -38,6 +38,9 @@ public struct ShelfCategoryGroup: Codable, Equatable, Identifiable, Sendable {
     public var appOrder: [String] = []
     public init(id: String, name: String, sourceCategoryID: String? = nil) {
         self.id = id; self.name = name; self.sourceCategoryID = sourceCategoryID
+    }
+    public var displayName: String {
+        id == ShelfCategoryLayout.otherID ? L10n.tr("Other") : name
     }
 }
 
@@ -137,17 +140,17 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
               groups.filter({ $0.id == Self.otherID && $0.name == "Other" && $0.sourceCategoryID == Self.otherID }).count == 1,
               !deletedSources.contains(Self.otherID), Set(sources).isDisjoint(with:deletedSources),
               assignments.allSatisfy({ !$0.key.isEmpty && ids.contains($0.value) }) else {
-            throw ShelfDataError.invalid("Invalid category membership. The original file was kept.")
+            throw ShelfDataError.invalid(L10n.tr("Invalid category membership. The original file was kept."))
         }
         var names = Set<String>()
         for group in groups {
             let name = try Self.checkedName(group.name)
             guard names.insert(Self.nameKey(name)).inserted else {
-                throw ShelfDataError.invalid("A category with that name already exists.")
+                throw ShelfDataError.invalid(L10n.tr("A category with that name already exists."))
             }
             guard Set(group.appOrder).count == group.appOrder.count,
                   group.appOrder.allSatisfy({ assignments[$0] == group.id }) else {
-                throw ShelfDataError.invalid("Invalid application order. The original file was kept.")
+                throw ShelfDataError.invalid(L10n.tr("Invalid application order. The original file was kept."))
             }
         }
         if let placement {
@@ -157,14 +160,14 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
                   placement.positions.values.allSatisfy({ $0.page >= 0 && $0.page <= max(1024,groups.count) &&
                       $0.column >= 0 && $0.row >= 0 &&
                       $0.column <= placement.columns-placement.size.footprint.columns && $0.row <= placement.rows-placement.size.footprint.rows }) else {
-                throw ShelfDataError.invalid("Invalid category positions. The original file was kept.")
+                throw ShelfDataError.invalid(L10n.tr("Invalid category positions. The original file was kept."))
             }
             var occupied = Set<String>()
             for position in placement.positions.values {
                 for row in position.row..<(position.row+placement.size.footprint.rows) {
                     for column in position.column..<(position.column+placement.size.footprint.columns) {
                         guard occupied.insert("\(position.page):\(column):\(row)").inserted else {
-                            throw ShelfDataError.invalid("Overlapping category positions. The original file was kept.")
+                            throw ShelfDataError.invalid(L10n.tr("Overlapping category positions. The original file was kept."))
                         }
                     }
                 }
@@ -225,7 +228,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         // available in the manager but doesn't add a card to the initial copy.
         let visible = groups.filter { $0.id != Self.otherID || !(members[$0.id] ?? []).isEmpty }
         return ShelfArrangement(root:visible.map(\.id),folders:Dictionary(uniqueKeysWithValues:visible.map {
-            ($0.id,ShelfFolder(name:$0.name,apps:orderedApplications(members[$0.id] ?? [],in:$0.id),size:size))
+            ($0.id,ShelfFolder(name:$0.displayName,apps:orderedApplications(members[$0.id] ?? [],in:$0.id),size:size))
         }))
     }
 
@@ -260,7 +263,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         guard groups.contains(where:{ $0.id == to }), !ids.isEmpty,
               Set(ids).count == ids.count,
               ids.allSatisfy({ available.contains($0) && assignments[$0] != nil }) else {
-            throw ShelfDataError.invalid("The selected apps or destination category changed.")
+            throw ShelfDataError.invalid(L10n.tr("The selected apps or destination category changed."))
         }
         for id in ids where assignments[id] != to {
             for index in groups.indices { groups[index].appOrder.removeAll { $0 == id } }
@@ -272,7 +275,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         guard let index = groups.firstIndex(where:{ $0.id == id }), groups[index].appSort == .custom,
               Set(order).count == order.count,
               Set(order) == Set(installed.map(\.id).filter { assignments[$0] == id }) else {
-            throw ShelfDataError.invalid("The category or its applications changed. Nothing was reordered.")
+            throw ShelfDataError.invalid(L10n.tr("The category or its applications changed. Nothing was reordered."))
         }
         // Absent identities keep their slots when present apps are rearranged.
         let present = Set(order)
@@ -291,18 +294,18 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case let .create(raw, id):
             let name = try checkedUniqueName(raw)
             guard id.hasPrefix("category:"), !groups.contains(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("This category already exists.")
+                throw ShelfDataError.invalid(L10n.tr("This category already exists."))
             }
             next.groups.insert(.init(id:id,name:name),at:groups.firstIndex(where:{ $0.id == Self.otherID }) ?? groups.count)
             next.placement = nil
         case let .rename(id, raw):
             guard id != Self.otherID, let index = groups.firstIndex(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("Other is the catch-all category and cannot be renamed.")
+                throw ShelfDataError.invalid(L10n.tr("Other is the catch-all category and cannot be renamed."))
             }
             next.groups[index].name = try checkedUniqueName(raw,excluding:id)
         case let .delete(id):
             guard id != Self.otherID, let group = groups.first(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("Other is the catch-all category and cannot be deleted.")
+                throw ShelfDataError.invalid(L10n.tr("Other is the catch-all category and cannot be deleted."))
             }
             next.groups.removeAll { $0.id == id }
             if let source = group.sourceCategoryID { next.deletedSources.insert(source) }
@@ -319,12 +322,12 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             let displayed = orderedApplications(sourceOrder,in:to)
             guard let target = groups.first(where:{ $0.id == to }),
                   index == nil || target.appSort == .custom else {
-                throw ShelfDataError.invalid("Choose Manual app order before rearranging this category.")
+                throw ShelfDataError.invalid(L10n.tr("Choose Manual app order before rearranging this category."))
             }
             try next.moveAppsUnchecked(ids,to:to,installed:installed)
             if let index {
                 guard index >= 0, index <= displayed.count else {
-                    throw ShelfDataError.invalid("The insertion position changed.")
+                    throw ShelfDataError.invalid(L10n.tr("The insertion position changed."))
                 }
                 let moving = Set(ids)
                 let insertion = displayed.prefix(index).filter { !moving.contains($0) }.count
@@ -334,7 +337,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
             }
         case let .sortApps(id, sort):
             guard let index = next.groups.firstIndex(where:{ $0.id == id }) else {
-                throw ShelfDataError.invalid("The category no longer exists.")
+                throw ShelfDataError.invalid(L10n.tr("The category no longer exists."))
             }
             if sort == .custom && next.groups[index].appOrder.isEmpty {
                 next.groups[index].appOrder = installed.map(\.id).filter { assignments[$0] == id }
@@ -349,7 +352,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case let .reorderGroups(ordered):
             let visible = projection(installed,size:.nine).root
             guard ordered.count == visible.count, Set(ordered) == Set(visible) else {
-                throw ShelfDataError.invalid("The category grid changed during the drag.")
+                throw ShelfDataError.invalid(L10n.tr("The category grid changed during the drag."))
             }
             let definitions = Dictionary(uniqueKeysWithValues:groups.map { ($0.id,$0) })
             next.groups = (ordered+groups.map(\.id).filter { !ordered.contains($0) }).compactMap { definitions[$0] }
@@ -357,12 +360,12 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
         case let .place(placement):
             let root = projection(installed,size:placement.size).root
             guard Set(placement.positions.keys) == Set(root), placement.size != .small, placement.size.footprint.fits(columns:placement.columns,rows:placement.rows) else {
-                throw ShelfDataError.invalid("The category grid changed during the drag.")
+                throw ShelfDataError.invalid(L10n.tr("The category grid changed during the drag."))
             }
             let grid = ShelfGrid(footprints:root.map { _ in placement.size.footprint },columns:placement.columns,rows:placement.rows,
                                  anchors:root.map { placement.positions[$0] })
             guard zip(root,grid.placements).allSatisfy({ placement.positions[$0.0] == $0.1.position }) else {
-                throw ShelfDataError.invalid("The destination is occupied.")
+                throw ShelfDataError.invalid(L10n.tr("The destination is occupied."))
             }
             let ordered = root.sorted { a,b in
                 let x = placement.positions[a]!, y = placement.positions[b]!
@@ -380,7 +383,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
     public static func checkedName(_ raw: String) throws -> String {
         let name = raw.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 80, !name.contains(where:{ $0.isNewline }) else {
-            throw ShelfDataError.invalid("Enter a category name of 1 to 80 characters on one line.")
+            throw ShelfDataError.invalid(L10n.tr("Enter a category name of 1 to 80 characters on one line."))
         }
         return name
     }
@@ -390,7 +393,7 @@ public struct ShelfCategoryLayout: Codable, Equatable, Sendable {
     private func checkedUniqueName(_ raw: String, excluding: String? = nil) throws -> String {
         let name = try Self.checkedName(raw)
         guard !groups.contains(where:{ $0.id != excluding && Self.nameKey($0.name) == Self.nameKey(name) }) else {
-            throw ShelfDataError.invalid("A category with that name already exists.")
+            throw ShelfDataError.invalid(L10n.tr("A category with that name already exists."))
         }
         return name
     }
@@ -410,7 +413,7 @@ public struct ShelfCategoryState: Codable, Equatable, Sendable {
     public init() {}
     public func validate() throws {
         guard grouping != .custom || custom != nil, hiddenApplications.allSatisfy({ !$0.isEmpty }) else {
-            throw ShelfDataError.invalid("Unsupported category grouping data. The original file was kept.")
+            throw ShelfDataError.invalid(L10n.tr("Unsupported category grouping data. The original file was kept."))
         }
         try custom?.validate()
     }

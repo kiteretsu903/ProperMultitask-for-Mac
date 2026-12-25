@@ -10,7 +10,7 @@ public struct TrashFileIdentity: Codable, Equatable, Sendable {
     public static func read(_ url: URL) throws -> Self {
         var value = stat()
         guard lstat(url.path,&value) == 0, value.st_mode & S_IFMT == S_IFDIR else {
-            throw AuthorizedTrashError("The application is missing or is no longer a directory.")
+            throw AuthorizedTrashError(L10n.tr("The application is missing or is no longer a directory."))
         }
         return Self(device:UInt64(value.st_dev),inode:value.st_ino,
                     modifiedSeconds:Int64(value.st_mtimespec.tv_sec),modifiedNanoseconds:Int64(value.st_mtimespec.tv_nsec))
@@ -35,7 +35,7 @@ public struct AuthorizedTrashRequest: Codable, Sendable {
               }),
               try TrashFileIdentity.read(canonical) == identity,
               (try canonical.resourceValues(forKeys:[.volumeIsReadOnlyKey])).volumeIsReadOnly != true else {
-            throw AuthorizedTrashError("The application changed or is outside the authorized Applications folders. Nothing was removed.")
+            throw AuthorizedTrashError(L10n.tr("The application changed or is outside the authorized Applications folders. Nothing was removed."))
         }
         return canonical
     }
@@ -65,14 +65,14 @@ public enum AuthorizedTrashOperation {
             guard destination.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path == trashDirectory.resolvingSymlinksInPath().standardizedFileURL.path,
                   try TrashFileIdentity.read(destination) == request.identity,
                   !FileManager.default.fileExists(atPath:source.path) else {
-                throw AuthorizedTrashError("Could not verify the application in your Trash.")
+                throw AuthorizedTrashError(L10n.tr("Could not verify the application in your Trash."))
             }
             return AuthorizedTrashResult(source:source,destination:destination)
         } catch {
             // A changed copy or an unexpected Trash must not be left removed.
             if !FileManager.default.fileExists(atPath:source.path) {
                 do { try FileManager.default.moveItem(at:destination,to:source) }
-                catch { throw AuthorizedTrashError("Could not finish moving the app. Its retained copy is at \(destination.path).") }
+                catch { throw AuthorizedTrashError(L10n.fmt("Could not finish moving the app. Its retained copy is at %@.", destination.path)) }
             }
             throw error
         }

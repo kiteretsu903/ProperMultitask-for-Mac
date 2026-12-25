@@ -65,7 +65,7 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
                     coordinator = try RectangleGapCoordinator(preferences: preferences,journal: journal)
                     snapshot.ready = true
                 } catch {
-                    snapshot.error = "Rectangle backup could not be read. \(error.localizedDescription)"
+                    snapshot.error = L10n.fmt("Rectangle backup could not be read. %@", error.localizedDescription)
                     return snapshot
                 }
             }
@@ -152,7 +152,7 @@ public struct RectangleGapSnapshot: Equatable, Sendable {
             latest = await flush(requestedContext)
             if requestedRevision == revision(), requestedContext == context() { return latest }
         }
-        latest.error = "Rectangle settings are still changing. Finish changing them before restarting."
+        latest.error = L10n.tr("Rectangle settings are still changing. Finish changing them before restarting.")
         return latest
     }
     public func observeProcess(_ token: String?) async -> RectangleGapSnapshot {

@@ -18,11 +18,11 @@ public enum ShelfFolderSize: Int, Codable, CaseIterable, Sendable {
     public var previewCapacity: Int { previewColumns*previewRows }
     public var title: String {
         switch self {
-        case .small: return "Small folder"
-        case .four: return "Four-grid"
-        case .nine: return "Nine-grid"
-        case .eighteen: return "Eighteen-grid"
-        case .twentySeven: return "Twenty-seven-grid"
+        case .small: return L10n.tr("Small folder")
+        case .four: return L10n.tr("Four-grid")
+        case .nine: return L10n.tr("Nine-grid")
+        case .eighteen: return L10n.tr("Eighteen-grid")
+        case .twentySeven: return L10n.tr("Twenty-seven-grid")
         }
     }
 }
@@ -87,29 +87,29 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
               placementContext.folderSizes.values.allSatisfy({
                   ShelfFolderSize.homeSizes.contains($0) && $0.footprint.fits(columns:placementContext.columns,rows:placementContext.rows)
               }) else {
-            throw ShelfDataError.invalid("Saved grid information is invalid. Original layout preserved.")
+            throw ShelfDataError.invalid(L10n.tr("Saved grid information is invalid. Original layout preserved."))
         }
         if let pendingApplications {
             guard Set(pendingApplications).count == pendingApplications.count,
                   pendingApplications.allSatisfy({ root.contains($0) && folders[$0] == nil }) else {
-                throw ShelfDataError.invalid("Invalid pending application placement. Original layout preserved.")
+                throw ShelfDataError.invalid(L10n.tr("Invalid pending application placement. Original layout preserved."))
             }
         }
         var active = Set<String>()
         for id in root {
-            guard !id.isEmpty, active.insert(id).inserted else { throw ShelfDataError.invalid("Duplicate or empty root identity. Original layout preserved.") }
-            if id.hasPrefix("folder:"), folders[id] == nil { throw ShelfDataError.invalid("Missing folder definition. Original layout preserved.") }
+            guard !id.isEmpty, active.insert(id).inserted else { throw ShelfDataError.invalid(L10n.tr("Duplicate or empty root identity. Original layout preserved.")) }
+            if id.hasPrefix("folder:"), folders[id] == nil { throw ShelfDataError.invalid(L10n.tr("Missing folder definition. Original layout preserved.")) }
         }
         for (id, folder) in folders {
             guard id.hasPrefix("folder:"), ShelfFolderSize.homeSizes.contains(folder.size),
                   !folder.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   Set(folder.apps).count == folder.apps.count,
                   folder.apps.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("folder:") && folders[$0] == nil }) else {
-                throw ShelfDataError.invalid("Invalid folder definition. Original layout preserved.")
+                throw ShelfDataError.invalid(L10n.tr("Invalid folder definition. Original layout preserved."))
             }
             if root.contains(id) {
                 for child in folder.apps where !active.insert(child).inserted {
-                    throw ShelfDataError.invalid("Conflicting membership for \(child). Original layout preserved.")
+                    throw ShelfDataError.invalid(L10n.fmt("Conflicting membership for %@. Original layout preserved.", child))
                 }
             }
         }
@@ -149,12 +149,12 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         case placeRoot([String: ShelfGrid.Position], columns: Int, rows: Int)
     }
     private mutating func moveUnchecked(_ id: String, folder: String?, index: Int) throws {
-        guard root.contains(id) || parent(of: id) != nil else { throw ShelfDataError.invalid("The source no longer exists.") }
+        guard root.contains(id) || parent(of: id) != nil else { throw ShelfDataError.invalid(L10n.tr("The source no longer exists.")) }
         if let folder {
-            guard root.contains(folder), folders[folder] != nil, folders[id] == nil else { throw ShelfDataError.invalid("Folders cannot be nested.") }
+            guard root.contains(folder), folders[folder] != nil, folders[id] == nil else { throw ShelfDataError.invalid(L10n.tr("Folders cannot be nested.")) }
         }
         let destination = items(in: folder)
-        guard (0...destination.count).contains(index) else { throw ShelfDataError.invalid("The destination changed.") }
+        guard (0...destination.count).contains(index) else { throw ShelfDataError.invalid(L10n.tr("The destination changed.")) }
         let oldIndex = destination.firstIndex(of: id)
         let adjusted = index - ((oldIndex != nil && oldIndex! < index) ? 1 : 0)
         positions?.removeValue(forKey: id)
@@ -174,29 +174,29 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
         switch change {
         case let .placeRoot(positions, columns, rows):
             guard columns > 0, rows > 0, Set(positions.keys) == Set(root),
-                  root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else { throw ShelfDataError.invalid("The grid changed during the drag.") }
+                  root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else { throw ShelfDataError.invalid(L10n.tr("The grid changed during the drag.")) }
             let grid = ShelfGrid(footprints: root.map { folders[$0]?.size.footprint ?? .unit },columns: columns,rows: rows,anchors: root.map { positions[$0] })
-            guard zip(root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { throw ShelfDataError.invalid("The destination is occupied.") }
+            guard zip(root,grid.placements).allSatisfy({ positions[$0.0] == $0.1.position }) else { throw ShelfDataError.invalid(L10n.tr("The destination is occupied.")) }
             next.recordPlacement(positions,columns:columns,rows:rows)
         case let .move(id, folder, index):
             try next.moveUnchecked(id, folder: folder, index: index)
         case let .extractToRoot(id, destination, columns, rows):
-            guard parent(of:id) != nil else { throw ShelfDataError.invalid("The source folder changed.") }
+            guard parent(of:id) != nil else { throw ShelfDataError.invalid(L10n.tr("The source folder changed.")) }
             guard columns > 0, rows > 0, root.allSatisfy({ (folders[$0]?.size.footprint ?? .unit).fits(columns:columns,rows:rows) }) else {
-                throw ShelfDataError.invalid("The grid cannot fit its folder sizes.")
+                throw ShelfDataError.invalid(L10n.tr("The grid cannot fit its folder sizes."))
             }
             try next.moveUnchecked(id, folder: nil, index: root.count)
             let grid = ShelfGrid(footprints:next.root.map{next.folders[$0]?.size.footprint ?? .unit},columns:columns,rows:rows,anchors:next.root.map{next.positions?[$0]})
             let target = grid.indices(on:destination.page).first { next.root[$0] != id && grid.placements[$0].row*columns+grid.placements[$0].column >= destination.row*columns+destination.column }
             guard let source = next.root.firstIndex(of:id), let positions = grid.inserting(source,relativeTo:target,after:false,onPage:destination.page) else {
-                throw ShelfDataError.invalid("The destination cannot fit this application.")
+                throw ShelfDataError.invalid(L10n.tr("The destination cannot fit this application."))
             }
             next.recordPlacement(Dictionary(uniqueKeysWithValues:zip(next.root,positions)),columns:columns,rows:rows)
         case let .combine(source, target, folderID, name):
             guard source != target, folders[source] == nil, folders[target] == nil,
                   root.contains(source) || parent(of: source) != nil, root.contains(target),
                   folderID.hasPrefix("folder:"), folders[folderID] == nil, !root.contains(folderID),
-                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ShelfDataError.invalid("Cannot create this folder.") }
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ShelfDataError.invalid(L10n.tr("Cannot create this folder.")) }
             next.root.removeAll { $0 == source }
             if let old = parent(of: source) {
                 next.folders[old]?.apps.removeAll { $0 == source }
@@ -208,13 +208,13 @@ public struct ShelfArrangement: Codable, Equatable, Sendable {
             next.root[slot] = folderID
             next.folders[folderID] = ShelfFolder(name: name,apps: [target,source])
         case let .rename(id, name):
-            guard next.folders[id] != nil, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ShelfDataError.invalid("Enter a nonempty folder name.") }
+            guard next.folders[id] != nil, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ShelfDataError.invalid(L10n.tr("Enter a nonempty folder name.")) }
             next.folders[id]!.name = name
         case let .resize(id, size):
-            guard next.folders[id] != nil else { throw ShelfDataError.invalid("The folder no longer exists.") }
+            guard next.folders[id] != nil else { throw ShelfDataError.invalid(L10n.tr("The folder no longer exists.")) }
             next.folders[id]!.size = size
         case let .dissolve(id):
-            guard let folder = folders[id], let index = root.firstIndex(of: id) else { throw ShelfDataError.invalid("The folder no longer exists.") }
+            guard let folder = folders[id], let index = root.firstIndex(of: id) else { throw ShelfDataError.invalid(L10n.tr("The folder no longer exists.")) }
             next.root.replaceSubrange(index...index,with: folder.apps); next.folders.removeValue(forKey: id)
         }
         next.positions = next.positions.map { $0.filter { next.root.contains($0.key) } }

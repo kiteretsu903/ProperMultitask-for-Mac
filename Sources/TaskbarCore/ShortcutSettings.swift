@@ -57,11 +57,12 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     }
 
     public var title: String {
-        ((modifiers & Self.controlBit) != 0 ? "⌃" : "") +
+        let displayKey = keyName == "Space" ? L10n.tr("Space") : keyName
+        return ((modifiers & Self.controlBit) != 0 ? "⌃" : "") +
             ((modifiers & Self.optionBit) != 0 ? "⌥" : "") +
             ((modifiers & Self.shiftBit) != 0 ? "⇧" : "") +
             ((modifiers & Self.commandBit) != 0 ? "⌘" : "") +
-            keyName
+            displayKey
     }
 
     public func sameBinding(_ other: Self) -> Bool {
@@ -89,16 +90,16 @@ public enum ShortcutAction: String, Codable, CaseIterable, Hashable, Sendable, I
 
     public var title: String {
         switch self {
-        case .toggleAppPanel: return "Toggle App Panel"
-        case .toggleRunningApps: return "Toggle Running Apps"
-        case .toggleStickies: return "Toggle Stickies"
-        case .newSticky: return "New Sticky"
-        case .newFloatingSticky: return "New Floating Sticky"
-        case .previousTaskbarWindow: return "Previous Window"
-        case .nextTaskbarWindow: return "Next Window"
-        case .toggleAutoHideTaskbar: return "Toggle Auto-Hide Taskbar"
-        case .toggleDesktopScope: return "Toggle Desktop Scope"
-        case .openSettings: return "Open Settings"
+        case .toggleAppPanel: return L10n.tr("Toggle App Panel")
+        case .toggleRunningApps: return L10n.tr("Toggle Running Apps")
+        case .toggleStickies: return L10n.tr("Toggle Stickies")
+        case .newSticky: return L10n.tr("New Sticky")
+        case .newFloatingSticky: return L10n.tr("New Floating Sticky")
+        case .previousTaskbarWindow: return L10n.tr("Previous Window")
+        case .nextTaskbarWindow: return L10n.tr("Next Window")
+        case .toggleAutoHideTaskbar: return L10n.tr("Toggle Auto-Hide Taskbar")
+        case .toggleDesktopScope: return L10n.tr("Toggle Desktop Scope")
+        case .openSettings: return L10n.tr("Open Settings")
         }
     }
 
@@ -141,9 +142,9 @@ public enum AppPanelShortcutMode: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .off: return "Off"
-        case .doubleTapRightCommand: return "Double-tap Right ⌘"
-        case .custom: return "Custom Shortcut"
+        case .off: return L10n.tr("Off")
+        case .doubleTapRightCommand: return L10n.tr("Double-tap Right ⌘")
+        case .custom: return L10n.tr("Custom Shortcut")
         }
     }
 }
@@ -183,18 +184,18 @@ public enum TaskbarSlotModifier: String, Codable, CaseIterable, Sendable {
 
     public var pickerTitle: String {
         switch self {
-        case .off: return "Off"
-        case .option: return "⌥  Option + 1–9"
-        case .control: return "⌃  Control + 1–9"
-        case .controlOption: return "⌃⌥  Control + Option + 1–9"
-        case .optionShift: return "⌥⇧  Option + Shift + 1–9"
-        case .controlShift: return "⌃⇧  Control + Shift + 1–9"
-        case .controlOptionCommand: return "⌃⌥⌘  Control + Option + Command + 1–9"
+        case .off: return L10n.tr("Off")
+        case .option: return L10n.tr("⌥  Option + 1–9")
+        case .control: return L10n.tr("⌃  Control + 1–9")
+        case .controlOption: return L10n.tr("⌃⌥  Control + Option + 1–9")
+        case .optionShift: return L10n.tr("⌥⇧  Option + Shift + 1–9")
+        case .controlShift: return L10n.tr("⌃⇧  Control + Shift + 1–9")
+        case .controlOptionCommand: return L10n.tr("⌃⌥⌘  Control + Option + Command + 1–9")
         }
     }
 
     public var summaryTitle: String {
-        self == .off ? "Off" : "\(symbolTitle)1–9"
+        self == .off ? L10n.tr("Off") : "\(symbolTitle)1–9"
     }
 
     public static func hotKeyID(forSlot slot: Int) -> UInt32 {

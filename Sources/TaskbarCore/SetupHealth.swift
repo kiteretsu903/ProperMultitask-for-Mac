@@ -17,8 +17,8 @@ public enum SetupAlertSeverity: Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .required: return "Required"
-        case .optional: return "Optional"
+        case .required: return L10n.tr("Required")
+        case .optional: return L10n.tr("Optional")
         }
     }
 }

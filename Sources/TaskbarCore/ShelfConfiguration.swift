@@ -5,9 +5,9 @@ public enum ShelfDensity: String, Codable, CaseIterable, Sendable {
     case compact, standard, spacious
     public var title: String {
         switch self {
-        case .compact: return "Compact"
-        case .standard: return "Standard"
-        case .spacious: return "Spacious"
+        case .compact: return L10n.tr("Compact")
+        case .standard: return L10n.tr("Standard")
+        case .spacious: return L10n.tr("Spacious")
         }
     }
     public var targetPitch: Double {
@@ -88,7 +88,7 @@ public struct ShelfPageMotion: Sendable {
 public enum ShelfAppearance: String, CaseIterable, Sendable {
     case dark, light, system
     public var title: String {
-        switch self { case .dark: return "Dark"; case .light: return "Light"; case .system: return "Follow System" }
+        switch self { case .dark: return L10n.tr("Dark"); case .light: return L10n.tr("Light"); case .system: return L10n.tr("Follow System") }
     }
 }
 
@@ -105,6 +105,6 @@ public enum ShelfAnimation: String, CaseIterable, Sendable {
         }
     }
     public var title: String {
-        switch self { case .genie: return "Genie"; case .genieFast: return "Genie Fast"; case .scale: return "Scale"; case .scaleFast: return "Scale Fast"; case .softFocus: return "Soft Focus"; case .softFocusFast: return "Soft Focus Fast" }
+        switch self { case .genie: return L10n.tr("Genie"); case .genieFast: return L10n.tr("Genie Fast"); case .scale: return L10n.tr("Scale"); case .scaleFast: return L10n.tr("Scale Fast"); case .softFocus: return L10n.tr("Soft Focus"); case .softFocusFast: return L10n.tr("Soft Focus Fast") }
     }
 }

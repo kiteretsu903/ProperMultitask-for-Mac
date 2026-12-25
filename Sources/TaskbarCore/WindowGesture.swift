@@ -8,9 +8,9 @@ public enum WindowGestureSnapMode: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .automatic: return "Automatic"
-        case .macOS: return "macOS Window Tiling"
-        case .rectangle: return "Rectangle"
+        case .automatic: return L10n.tr("Automatic")
+        case .macOS: return L10n.tr("macOS Window Tiling")
+        case .rectangle: return L10n.tr("Rectangle")
         }
     }
 
@@ -35,16 +35,16 @@ public enum WindowSnapResolvedEngine: Equatable, Sendable {
             if rectangleRunning { return .rectangle }
             if supportsMacOSTiling { return .macOS }
             return .unavailable(rectangleInstalled
-                ? "Rectangle is not running. Open Rectangle or upgrade to macOS 15 or later."
-                : "Requires macOS 15 Window Tiling or Rectangle.")
+                ? L10n.tr("Rectangle is not running. Open Rectangle or upgrade to macOS 15 or later.")
+                : L10n.tr("Requires macOS 15 Window Tiling or Rectangle."))
         case .macOS:
             if supportsMacOSTiling { return .macOS }
-            return .unavailable("macOS Window Tiling requires macOS 15 or later.")
+            return .unavailable(L10n.tr("macOS Window Tiling requires macOS 15 or later."))
         case .rectangle:
             if rectangleRunning { return .rectangle }
             return .unavailable(rectangleInstalled
-                ? "Rectangle is not running."
-                : "Rectangle is not installed.")
+                ? L10n.tr("Rectangle is not running.")
+                : L10n.tr("Rectangle is not installed."))
         }
     }
 }
@@ -54,10 +54,10 @@ public enum WindowGestureDirection: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .up: return "Swipe up"
-        case .down: return "Swipe down"
-        case .left: return "Swipe left"
-        case .right: return "Swipe right"
+        case .up: return L10n.tr("Swipe up")
+        case .down: return L10n.tr("Swipe down")
+        case .left: return L10n.tr("Swipe left")
+        case .right: return L10n.tr("Swipe right")
         }
     }
 
@@ -69,9 +69,9 @@ public enum WindowGestureSensitivity: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .low: return "Low"
-        case .medium: return "Medium"
-        case .high: return "High"
+        case .low: return L10n.tr("Low")
+        case .medium: return L10n.tr("Medium")
+        case .high: return L10n.tr("High")
         }
     }
 
@@ -103,18 +103,18 @@ public enum WindowGestureActionCategory: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .halves: return "Sides"
-        case .thirds: return "Thirds"
-        case .fourths: return "Fourths"
-        case .sixths: return "Sixths"
-        case .eighths: return "Eighths"
-        case .ninths: return "Ninths"
-        case .twelfths: return "Twelfths"
-        case .sixteenths: return "Sixteenths"
-        case .size: return "Size"
-        case .display: return "Display"
-        case .move: return "Move to Edge"
-        case .other: return "Other"
+        case .halves: return L10n.tr("Sides")
+        case .thirds: return L10n.tr("Thirds")
+        case .fourths: return L10n.tr("Fourths")
+        case .sixths: return L10n.tr("Sixths")
+        case .eighths: return L10n.tr("Eighths")
+        case .ninths: return L10n.tr("Ninths")
+        case .twelfths: return L10n.tr("Twelfths")
+        case .sixteenths: return L10n.tr("Sixteenths")
+        case .size: return L10n.tr("Size")
+        case .display: return L10n.tr("Display")
+        case .move: return L10n.tr("Move to Edge")
+        case .other: return L10n.tr("Other")
         }
     }
 }
@@ -408,50 +408,50 @@ public enum WindowGestureAction: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .none: return "None"
-        case .maximize: return "Maximize (Fill)"
-        case .minimize: return "Minimize"
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .restore: return "Restore"
-        case .center: return "Center"
-        case .topLeft: return "Top Left"
-        case .topRight: return "Top Right"
-        case .bottomLeft: return "Bottom Left"
-        case .bottomRight: return "Bottom Right"
-        case .nextDisplay: return "Next Display"
-        case .previousDisplay: return "Previous Display"
-        case .centerHalf: return "Center Half"
-        case .almostMaximize: return "Almost Maximize"
-        case .maximizeHeight: return "Maximize Height"
-        case .larger: return "Make Larger"
-        case .smaller: return "Make Smaller"
-        case .displayOne: return "Display 1"
-        case .displayTwo: return "Display 2"
-        case .displayThree: return "Display 3"
-        case .displayFour: return "Display 4"
-        case .displayFive: return "Display 5"
-        case .displaySix: return "Display 6"
-        case .displaySeven: return "Display 7"
-        case .displayEight: return "Display 8"
-        case .displayNine: return "Display 9"
-        case .topLeftEighth: return "Top Left 8th"
-        case .topCenterLeftEighth: return "Top Center Left 8th"
-        case .topCenterRightEighth: return "Top Center Right 8th"
-        case .topRightEighth: return "Top Right 8th"
-        case .bottomLeftEighth: return "Bottom Left 8th"
-        case .bottomCenterLeftEighth: return "Bottom Center Left 8th"
-        case .bottomCenterRightEighth: return "Bottom Center Right 8th"
-        case .bottomRightEighth: return "Bottom Right 8th"
-        case .topVerticalThird: return "Top Third"
-        case .middleVerticalThird: return "Middle Third"
-        case .bottomVerticalThird: return "Bottom Third"
-        case .topVerticalTwoThirds: return "Top Two Thirds"
-        case .bottomVerticalTwoThirds: return "Bottom Two Thirds"
-        case .specified: return "Specified Size"
-        default: return Self.titleFromCamelCase(rawValue)
+        case .none: return L10n.tr("None")
+        case .maximize: return L10n.tr("Maximize (Fill)")
+        case .minimize: return L10n.tr("Minimize")
+        case .leftHalf: return L10n.tr("Left Half")
+        case .rightHalf: return L10n.tr("Right Half")
+        case .topHalf: return L10n.tr("Top Half")
+        case .bottomHalf: return L10n.tr("Bottom Half")
+        case .restore: return L10n.tr("Restore")
+        case .center: return L10n.tr("Center")
+        case .topLeft: return L10n.tr("Top Left")
+        case .topRight: return L10n.tr("Top Right")
+        case .bottomLeft: return L10n.tr("Bottom Left")
+        case .bottomRight: return L10n.tr("Bottom Right")
+        case .nextDisplay: return L10n.tr("Next Display")
+        case .previousDisplay: return L10n.tr("Previous Display")
+        case .centerHalf: return L10n.tr("Center Half")
+        case .almostMaximize: return L10n.tr("Almost Maximize")
+        case .maximizeHeight: return L10n.tr("Maximize Height")
+        case .larger: return L10n.tr("Make Larger")
+        case .smaller: return L10n.tr("Make Smaller")
+        case .displayOne: return L10n.tr("Display 1")
+        case .displayTwo: return L10n.tr("Display 2")
+        case .displayThree: return L10n.tr("Display 3")
+        case .displayFour: return L10n.tr("Display 4")
+        case .displayFive: return L10n.tr("Display 5")
+        case .displaySix: return L10n.tr("Display 6")
+        case .displaySeven: return L10n.tr("Display 7")
+        case .displayEight: return L10n.tr("Display 8")
+        case .displayNine: return L10n.tr("Display 9")
+        case .topLeftEighth: return L10n.tr("Top Left 8th")
+        case .topCenterLeftEighth: return L10n.tr("Top Center Left 8th")
+        case .topCenterRightEighth: return L10n.tr("Top Center Right 8th")
+        case .topRightEighth: return L10n.tr("Top Right 8th")
+        case .bottomLeftEighth: return L10n.tr("Bottom Left 8th")
+        case .bottomCenterLeftEighth: return L10n.tr("Bottom Center Left 8th")
+        case .bottomCenterRightEighth: return L10n.tr("Bottom Center Right 8th")
+        case .bottomRightEighth: return L10n.tr("Bottom Right 8th")
+        case .topVerticalThird: return L10n.tr("Top Third")
+        case .middleVerticalThird: return L10n.tr("Middle Third")
+        case .bottomVerticalThird: return L10n.tr("Bottom Third")
+        case .topVerticalTwoThirds: return L10n.tr("Top Two Thirds")
+        case .bottomVerticalTwoThirds: return L10n.tr("Bottom Two Thirds")
+        case .specified: return L10n.tr("Specified Size")
+        default: return L10n.tr(Self.titleFromCamelCase(rawValue))
         }
     }
 

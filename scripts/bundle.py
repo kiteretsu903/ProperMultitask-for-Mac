@@ -13,6 +13,8 @@ def application_info(name, executable, bundle_id, accessory):
                 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac=True,
                 NSScreenCaptureUsageDescription='Capture window snapshots for taskbar previews.')
     if executable == 'ProperTaskbar':
+        info['CFBundleDevelopmentRegion'] = 'en'
+        info['CFBundleLocalizations'] = ['en', 'zh-Hans']
         info['UTExportedTypeDeclarations'] = [dict(
             UTTypeIdentifier='app.mactaskbar.category-apps', UTTypeConformsTo=['public.data'],
             UTTypeDescription='ProperTaskbar category app selection')]
@@ -45,4 +47,9 @@ if __name__ == '__main__':
             resources.mkdir()
             info.update(compile_icon(resources, info['LSMinimumSystemVersion']))
             shutil.copy2("Vendor/GenieWarpMesh/LICENSE", resources / "GenieWarpMesh-LICENSE.txt")
+            for locale in ('en', 'zh-Hans'):
+                shutil.copytree(
+                    Path('Sources/TaskbarCore/Resources') / f'{locale}.lproj',
+                    resources / f'{locale}.lproj',
+                )
         path.write_bytes(plistlib.dumps(info))

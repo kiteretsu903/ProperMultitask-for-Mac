@@ -68,7 +68,7 @@ public enum ShelfApplePreset {
                 id = "\(otherID):\(suffix)"
                 suffix += 1
             }
-            result.folders[id] = ShelfFolder(name: "Other", apps: utilities)
+            result.folders[id] = ShelfFolder(name: L10n.tr("Other"), apps: utilities)
             prefix.append(id)
         }
 
