@@ -2,21 +2,43 @@ import AppKit
 import SwiftUI
 
 /// A current command snapshot shared by menu presentation and command tests.
-/// SwiftUI authors the controls, checks, submenus and accessibility tree.
+/// SwiftUI authors status/header menus while `AppContextMenuPresenter` builds native `NSMenu`s.
 @MainActor struct AppMenu {
     struct Item {
+        struct Alternate {
+            let title: String
+            var symbol: String? = nil
+            var enabled = true
+            let action: () -> Void
+            func perform() { if enabled { action() } }
+        }
         let title: String
         var symbol: String? = nil
         var enabled = true
         var checked: Bool?
         var children: AppMenu?
+        var alternate: Alternate? = nil
         var action: (() -> Void)?
         var separator: Bool { title.isEmpty && action == nil && children == nil }
         func perform() { if enabled { action?() } }
     }
     var items: [Item] = []
-    mutating func command(_ title: String, symbol: String? = nil, enabled: Bool = true, checked: Bool? = nil, action: @escaping () -> Void) {
-        items.append(Item(title:title,symbol:symbol,enabled:enabled,checked:checked,action:action))
+    mutating func command(
+        _ title: String,
+        symbol: String? = nil,
+        enabled: Bool = true,
+        checked: Bool? = nil,
+        alternate: Item.Alternate? = nil,
+        action: @escaping () -> Void
+    ) {
+        items.append(Item(
+            title: title,
+            symbol: symbol,
+            enabled: enabled,
+            checked: checked,
+            alternate: alternate,
+            action: action
+        ))
     }
     mutating func divider() { items.append(Item(title:"")) }
     mutating func submenu(_ title: String, symbol: String? = nil, enabled: Bool = true, _ children: AppMenu) {
@@ -67,33 +89,108 @@ import SwiftUI
     var body: some View { AppMenuContent(menu: model.menu) }
 }
 
-@MainActor private struct AppContextMenuContent: View {
-    let menu: AppMenu
-    var body: some View {
-        Color.clear.contentShape(Rectangle()).contextMenu { AppMenuContent(menu:menu) }
+@MainActor private final class AppMenuActionTarget: NSObject {
+    private let perform: () -> Void
+    init(_ perform: @escaping () -> Void) {
+        self.perform = perform
+    }
+    @objc func invoke(_ sender: Any?) {
+        perform()
     }
 }
 
-/// A temporary public SwiftUI context-menu anchor in the existing input owner.
-/// No native menu items or private SwiftUI view/layer traversal are involved.
+/// Presents `AppMenu` snapshots as native `NSMenu` context menus so
+/// `NSMenuItem.isAlternate` responds live to Option-key presses while open.
 @MainActor final class AppContextMenuPresenter {
-    func popUp(_ menu: AppMenu, with event: NSEvent, for owner: NSView) {
-        guard !menu.items.isEmpty else { return }
-        let host = NSHostingView(rootView:AppContextMenuContent(menu:menu))
-        host.sizingOptions = []; host.frame = owner.bounds
-        owner.addSubview(host)
-        defer { host.removeFromSuperview() }
-        host.layoutSubtreeIfNeeded()
-        // The native input adapter owns primary presses. Forward only this
-        // secondary event through the public hit-testing/responder API.
-        let point = owner.convert(event.locationInWindow,from:nil)
-        host.hitTest(point)?.rightMouseDown(with:event)
+    func makeMenu(_ menu: AppMenu, title: String = "") -> NSMenu {
+        let nsMenu = NSMenu(title: title)
+        nsMenu.autoenablesItems = false
+        for item in menu.items {
+            if item.separator {
+                nsMenu.addItem(.separator())
+                continue
+            }
+            if let children = item.children {
+                let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+                menuItem.keyEquivalentModifierMask = []
+                menuItem.isEnabled = item.enabled
+                applySymbol(item.symbol, to: menuItem)
+                menuItem.submenu = makeMenu(children, title: item.title)
+                nsMenu.addItem(menuItem)
+                continue
+            }
+            let primaryPerform: (() -> Void)?
+            if item.action != nil {
+                primaryPerform = { item.perform() }
+            } else {
+                primaryPerform = nil
+            }
+            let menuItem = makeCommandItem(
+                title: item.title,
+                symbol: item.symbol,
+                enabled: item.enabled,
+                checked: item.checked == true,
+                modifierMask: [],
+                isAlternate: false,
+                perform: primaryPerform
+            )
+            nsMenu.addItem(menuItem)
+            if let alternate = item.alternate {
+                let alternateItem = makeCommandItem(
+                    title: alternate.title,
+                    symbol: alternate.symbol,
+                    enabled: alternate.enabled,
+                    checked: false,
+                    modifierMask: [.option],
+                    isAlternate: true,
+                    perform: { alternate.perform() }
+                )
+                nsMenu.addItem(alternateItem)
+            }
+        }
+        return nsMenu
     }
+
+    func popUp(_ menu: AppMenu, with event: NSEvent, for owner: NSView) {
+        guard !menu.items.isEmpty, owner.window != nil else { return }
+        NSMenu.popUpContextMenu(makeMenu(menu), with: event, for: owner)
+    }
+
     func popUp(_ menu: AppMenu, at point: NSPoint, for owner: NSView) {
-        guard let window = owner.window,
-              let event = NSEvent.mouseEvent(with:.rightMouseDown,location:owner.convert(point,to:nil),
-                modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
-                windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) else { return }
-        popUp(menu,with:event,for:owner)
+        guard !menu.items.isEmpty, owner.window != nil else { return }
+        makeMenu(menu).popUp(positioning: nil, at: point, in: owner)
+    }
+
+    private func makeCommandItem(
+        title: String,
+        symbol: String?,
+        enabled: Bool,
+        checked: Bool,
+        modifierMask: NSEvent.ModifierFlags,
+        isAlternate: Bool,
+        perform: (() -> Void)?
+    ) -> NSMenuItem {
+        let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        menuItem.keyEquivalentModifierMask = modifierMask
+        menuItem.isAlternate = isAlternate
+        menuItem.isEnabled = enabled
+        menuItem.state = checked ? .on : .off
+        applySymbol(symbol, to: menuItem)
+        if let perform {
+            let target = AppMenuActionTarget(perform)
+            menuItem.representedObject = target
+            menuItem.target = target
+            menuItem.action = #selector(AppMenuActionTarget.invoke(_:))
+        }
+        return menuItem
+    }
+
+    private func applySymbol(_ symbol: String?, to menuItem: NSMenuItem) {
+        guard let symbol,
+              let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return }
+        menuItem.image = image
+        if #available(macOS 27.0, *) {
+            menuItem.preferredImageVisibility = .visible
+        }
     }
 }

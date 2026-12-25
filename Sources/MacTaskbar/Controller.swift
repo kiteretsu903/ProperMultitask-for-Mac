@@ -3297,6 +3297,21 @@ import TaskbarCore
         }
         scheduleRefresh(.init(eventKind, pid: window.identity.pid))
     }
+    func forceQuitWindowApp(_ window: TrackedWindow) {
+        _ = beginCapsuleAction()
+        guard let app = NSRunningApplication(processIdentifier: window.identity.pid),
+              ProcessLaunch.matches(window.identity, app: app) else {
+            return
+        }
+        if !runningAppsMonitor.quitRunningApplication(
+            app,
+            force: true,
+            stopBackgroundAfterExit: settings.stopBackgroundOnQuit
+        ) {
+            notice = L10n.tr("The app could not quit.")
+        }
+        scheduleRefresh(.init(.state, pid: window.identity.pid))
+    }
     private func handoffPreviewIfOverUtilityHoverButton(at point: NSPoint) -> Bool {
         guard !shelf.occupied, !stickies.isLockedOpen, !runningApps.isLockedOpen,
               !trackingMenu, reorderDisplayID == nil,
@@ -4045,19 +4060,32 @@ import TaskbarCore
         menu.command(L10n.tr("Open"),enabled: url != nil) { [weak self] in self?.openPinnedApp(bundleID) }
         appendAppCommands(to: &menu,bundleID: bundleID,pinned: true,url: url)
         if let app {
+            let expectedLaunch = ProcessLaunch.kernelTime(app.processIdentifier)
+            let appName = app.localizedName ?? bundleID
             menu.divider()
-            menu.command(L10n.fmt("Quit %@", app.localizedName ?? bundleID)) { [weak self] in
-                guard let self, !app.isTerminated else { return }
-                if !self.runningAppsMonitor.quitRunningApplication(
-                    app,
-                    force: false,
-                    stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
-                ) {
-                    self.notice = L10n.tr("The app could not quit.")
+            menu.command(
+                L10n.fmt("Quit %@", appName),
+                alternate: .init(title: L10n.fmt("Force Quit %@", appName)) { [weak self] in
+                    self?.quitPinnedApplication(app, expectedLaunch: expectedLaunch, force: true)
                 }
+            ) { [weak self] in
+                self?.quitPinnedApplication(app, expectedLaunch: expectedLaunch, force: false)
             }
         }
         return menu
+    }
+    private func quitPinnedApplication(_ app: NSRunningApplication, expectedLaunch: TimeInterval?, force: Bool) {
+        guard !app.isTerminated,
+              expectedLaunch == nil || ProcessLaunch.kernelTime(app.processIdentifier) == expectedLaunch else {
+            return
+        }
+        if !runningAppsMonitor.quitRunningApplication(
+            app,
+            force: force,
+            stopBackgroundAfterExit: settings.stopBackgroundOnQuit
+        ) {
+            notice = L10n.tr("The app could not quit.")
+        }
     }
     private func appendAppCommands(to menu: inout AppMenu,bundleID: String,pinned: Bool,url: URL?) {
         if pinned {
@@ -4087,7 +4115,12 @@ import TaskbarCore
         }
         appendAppCommands(to: &menu,bundleID: window.bundleID,pinned: pinned,url: url)
         menu.divider()
-        menu.command(L10n.fmt("Quit %@", window.appName)) { [weak self] in
+        menu.command(
+            L10n.fmt("Quit %@", window.appName),
+            alternate: .init(title: L10n.fmt("Force Quit %@", window.appName)) { [weak self] in
+                self?.forceQuitWindowApp(window)
+            }
+        ) { [weak self] in
             Task { await self?.performPreviewAction(.quitApp,on: window) }
         }
     }
