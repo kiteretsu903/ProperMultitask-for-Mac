@@ -103,9 +103,9 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.globalShortcut.state(for: .toggleStickies).isRegistered)
 
         let fullMenuTitles = controller.statusMenu().items.map(\.title)
-        XCTAssertTrue(fullMenuTitles.contains("Taskbar Style"))
-        XCTAssertTrue(fullMenuTitles.contains("Auto-hide Taskbar"))
-        XCTAssertFalse(fullMenuTitles.contains("Open App Panel"))
+        XCTAssertTrue(fullMenuTitles.contains(L10n.tr("Taskbar Style")))
+        XCTAssertTrue(fullMenuTitles.contains(L10n.tr("Auto-hide Taskbar")))
+        XCTAssertFalse(fullMenuTitles.contains(L10n.tr("Open App Panel")))
 
         if let display = controller.displays.first, let bar = controller.panels[display.geometry.id] {
             controller.shelf.toggle(at: controller.screenRect(bar.shelfButton), on: display.screen, style: controller.settings.style)
@@ -165,12 +165,12 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertEqual(controller.settings.pinnedTaskbarApps, ["com.example.kept", "com.example.hidden"])
 
         let onlyMenuTitles = controller.statusMenu().items.map(\.title)
-        XCTAssertEqual(onlyMenuTitles.first, "Open App Panel")
-        XCTAssertTrue(onlyMenuTitles.contains("Manage Apps & Categories…"))
-        XCTAssertTrue(onlyMenuTitles.contains("Settings…"))
-        XCTAssertTrue(onlyMenuTitles.contains("Quit ProperTaskbar"))
-        XCTAssertFalse(onlyMenuTitles.contains("Taskbar Style"))
-        XCTAssertFalse(onlyMenuTitles.contains("Auto-hide Taskbar"))
+        XCTAssertEqual(onlyMenuTitles.first, L10n.tr("Open App Panel"))
+        XCTAssertTrue(onlyMenuTitles.contains(L10n.tr("Manage Apps & Categories…")))
+        XCTAssertTrue(onlyMenuTitles.contains(L10n.tr("Settings…")))
+        XCTAssertTrue(onlyMenuTitles.contains(L10n.tr("Quit ProperTaskbar")))
+        XCTAssertFalse(onlyMenuTitles.contains(L10n.tr("Taskbar Style")))
+        XCTAssertFalse(onlyMenuTitles.contains(L10n.tr("Auto-hide Taskbar")))
 
         // Space switch while in App Panel Only mode stays lightweight, and
         // hot-toggling back to Full Mode restores space classifications, content
@@ -203,7 +203,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertFalse(controller.globalShortcut.requestedAppPanelOnly)
         XCTAssertTrue(controller.globalShortcut.state(for: .toggleAutoHideTaskbar).isRegistered)
         XCTAssertTrue(controller.globalShortcut.state(for: .toggleStickies).isRegistered)
-        XCTAssertTrue(controller.statusMenu().items.map(\.title).contains("Taskbar Style"))
+        XCTAssertTrue(controller.statusMenu().items.map(\.title).contains(L10n.tr("Taskbar Style")))
     }
 
     func testAppIconReopenAndOutsideDismissDebounce() async throws {
@@ -276,7 +276,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         if !AXIsProcessTrusted() {
             XCTAssertTrue(controller.setupHealthSummary.visible.contains(.accessibility))
             let axAlert = controller.setupAlertItems().first { $0.id == .accessibility }
-            XCTAssertEqual(axAlert?.summary, "Required for shortcuts, gestures, and badges.")
+            XCTAssertEqual(axAlert?.summary, L10n.tr("Required for shortcuts, gestures, and badges."))
         }
 
         controller.settings.shelfNotificationBadges = false

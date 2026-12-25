@@ -622,7 +622,7 @@ import XCTest
         shortcutSettings.assign(KeyCombo(keyCode: 15, modifiers: KeyCombo.optionBit, keyName: "R"), to: .toggleRunningApps)
 
         global.configure(settings: shortcutSettings, stickiesEnabled: true, runningAppsEnabled: false)
-        XCTAssertEqual(global.state(for: .toggleRunningApps), .unavailable("Running Apps is turned off."))
+        XCTAssertEqual(global.state(for: .toggleRunningApps), .unavailable(L10n.tr("Running Apps is turned off.")))
         XCTAssertEqual(global.runningAppsSummaryStatus, "⌥R")
         XCTAssertFalse(registeredIDs.contains(ShortcutAction.toggleRunningApps.hotKeyID))
 
@@ -634,7 +634,7 @@ import XCTest
 
         let clearedShortcuts = ShortcutSettings(appPanelMode: .off)
         global.configure(settings: clearedShortcuts, stickiesEnabled: true, runningAppsEnabled: true)
-        XCTAssertEqual(global.runningAppsSummaryStatus, "Not set")
+        XCTAssertEqual(global.runningAppsSummaryStatus, L10n.tr("Not set"))
 
         let controller = TaskbarController(stateDirectory: dir, e2e: false, settingsSuite: suite)
         defer { controller.stopInventoryRefresh() }
@@ -647,32 +647,32 @@ import XCTest
 
         let liveMenu = controller.runningAppsEntryContextMenu(windowless)
         let liveTitles = liveMenu.items.map(\.title)
-        XCTAssertTrue(liveTitles.contains("Hide"))
-        XCTAssertTrue(liveTitles.contains("Quit"))
-        XCTAssertTrue(liveTitles.contains("Force Quit"))
-        XCTAssertTrue(liveTitles.contains("Keep on Quit Windowless"))
-        XCTAssertTrue(liveTitles.contains("Pin to Taskbar"))
-        XCTAssertTrue(liveTitles.contains("Show in Finder"))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Hide")))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Quit")))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Force Quit")))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Keep on Quit Windowless")))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Pin to Taskbar")))
+        XCTAssertTrue(liveTitles.contains(L10n.tr("Show in Finder")))
 
         let hiddenMenu = controller.runningAppsEntryContextMenu(hiddenBrowser)
-        XCTAssertTrue(hiddenMenu.items.map(\.title).contains("Show"))
+        XCTAssertTrue(hiddenMenu.items.map(\.title).contains(L10n.tr("Show")))
 
         let finderMenu = controller.runningAppsEntryContextMenu(finder)
         let finderTitles = finderMenu.items.map(\.title)
-        XCTAssertFalse(finderTitles.contains("Hide"))
-        XCTAssertFalse(finderTitles.contains("Quit"))
-        XCTAssertFalse(finderTitles.contains("Force Quit"))
-        XCTAssertFalse(finderTitles.contains("Keep on Quit Windowless"))
-        XCTAssertTrue(finderTitles.contains("Show in Finder"))
+        XCTAssertFalse(finderTitles.contains(L10n.tr("Hide")))
+        XCTAssertFalse(finderTitles.contains(L10n.tr("Quit")))
+        XCTAssertFalse(finderTitles.contains(L10n.tr("Force Quit")))
+        XCTAssertFalse(finderTitles.contains(L10n.tr("Keep on Quit Windowless")))
+        XCTAssertTrue(finderTitles.contains(L10n.tr("Show in Finder")))
 
         let bgMenu = controller.runningAppsEntryContextMenu(background)
         let bgTitles = bgMenu.items.map(\.title)
-        XCTAssertTrue(bgTitles.contains("Open"))
-        XCTAssertTrue(bgTitles.contains("Stop Running in Background"))
-        XCTAssertTrue(bgTitles.contains("Force Stop"))
-        XCTAssertTrue(bgTitles.contains("Background Activity Settings…"))
-        XCTAssertTrue(bgTitles.contains("Pin to Taskbar"))
-        XCTAssertTrue(bgTitles.contains("Show in Finder"))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Open")))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Stop Running in Background")))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Force Stop")))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Background Activity Settings…")))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Pin to Taskbar")))
+        XCTAssertTrue(bgTitles.contains(L10n.tr("Show in Finder")))
 
         // Toggling Keep on Quit Windowless persists to settings.
         controller.toggleSkipQuitAll(windowless.bundleID)
@@ -830,7 +830,7 @@ import XCTest
         XCTAssertEqual(panel.runningAppsButton.count, 0)
         XCTAssertEqual(panel.runningAppsButton.controlPresentation?.showsCountBadge, false)
         XCTAssertTrue(panel.runningAppsButton.roundedSquare)
-        XCTAssertEqual(panel.runningAppsButton.toolTip, "Running Apps (\(liveSnapshot.badgeCount))")
+        XCTAssertEqual(panel.runningAppsButton.toolTip, L10n.fmt("Running Apps (%lld)", liveSnapshot.badgeCount))
     }
 
     func testRunningAppsSettingsPageKeptManagerRowHintsAndFinderQuitGuard() async throws {
@@ -845,7 +845,7 @@ import XCTest
 
         // Dedicated Running Apps settings page sits under Features between App Panel and Stickies.
         XCTAssertEqual(SettingsSidebarSection.features.pages, [.launchpad, .runningApps, .stickies])
-        XCTAssertEqual(SettingsPage.runningApps.title, "Running Apps")
+        XCTAssertEqual(SettingsPage.runningApps.title, L10n.tr("Running Apps"))
 
         let controller = TaskbarController(stateDirectory: dir, e2e: false, settingsSuite: suite)
         defer { controller.stopInventoryRefresh() }
@@ -940,7 +940,7 @@ import XCTest
 
         // Row accessibility labels omit Minimized/Hidden hints and keep "kept on quit windowless" for Kept entries.
         let keptLabel = RunningAppRowView.accessibilityLabel(for: snapshot.noOpenWindows[0])
-        XCTAssertEqual(keptLabel, "KeptApp, kept on quit windowless")
+        XCTAssertEqual(keptLabel, "KeptApp, \(L10n.tr("kept on quit windowless"))")
 
         let hiddenLabel = RunningAppRowView.accessibilityLabel(for: snapshot.running[0])
         XCTAssertEqual(hiddenLabel, "Notes")

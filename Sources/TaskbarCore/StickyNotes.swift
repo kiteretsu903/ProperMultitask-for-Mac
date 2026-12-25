@@ -224,7 +224,7 @@ public struct StickyNotesDocument: Equatable, Codable, Sendable {
 
     public func validate() throws {
         guard version == Self.currentVersion else {
-            throw StickyNotesDataError.invalid(L10n.fmt("Unsupported stickies version %d.", version))
+            throw StickyNotesDataError.invalid(L10n.fmt("Unsupported stickies version %lld.", version))
         }
         var seen = Set<UUID>()
         for note in notes {

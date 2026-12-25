@@ -415,14 +415,14 @@ import XCTest
         let minimizedCard = try XCTUnwrap(preview.cards.first { $0.identity == minimizedLater.identity })
         let restoredCard = try XCTUnwrap(preview.cards.first { $0.identity == restoredLater.identity })
         let hiddenCard = try XCTUnwrap(preview.cards.first { $0.identity == hidden.identity })
-        XCTAssertEqual(restoredCard.stateLabel, "Minimized")
-        XCTAssertEqual(hiddenCard.stateLabel, "Hidden")
+        XCTAssertEqual(restoredCard.stateLabel, L10n.tr("Minimized"))
+        XCTAssertEqual(hiddenCard.stateLabel, L10n.tr("Hidden"))
 
         // Mutate live inventory while the preview stays open: minimize one, restore one, close one.
         var nowMinimized = minimizedLater; nowMinimized.minimized = true
         var nowRestored = restoredLater; nowRestored.minimized = false
         preview.syncWindows([active, nowMinimized, nowRestored, hidden])
-        XCTAssertEqual(minimizedCard.stateLabel, "Minimized")
+        XCTAssertEqual(minimizedCard.stateLabel, L10n.tr("Minimized"))
         XCTAssertNil(restoredCard.stateLabel)
 
         nextImages[active.identity] = refreshedActive

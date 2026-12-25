@@ -28,12 +28,12 @@ final class RectangleCompatibilityRuntimeTests: XCTestCase {
         defer { parent.orderOut(nil) }
 
         let dialog = RectangleCompatibility.restartDialog()
-        XCTAssertEqual(dialog.title, "Restart Rectangle to apply the gap?")
-        XCTAssertEqual(dialog.actions.map(\.title), ["Always Restart", "Restart Once", "Later"])
+        XCTAssertEqual(dialog.title, L10n.tr("Restart Rectangle to apply the gap?"))
+        XCTAssertEqual(dialog.actions.map(\.title), [L10n.tr("Always Restart"), L10n.tr("Restart Once"), L10n.tr("Later")])
 
         let layoutDialog = RectangleCompatibility.restartDialog(forLayoutHelper: true)
-        XCTAssertEqual(layoutDialog.title, "Restart Rectangle to apply changes?")
-        XCTAssertEqual(layoutDialog.actions.map(\.title), ["Always Restart", "Restart Once", "Later"])
+        XCTAssertEqual(layoutDialog.title, L10n.tr("Restart Rectangle to apply changes?"))
+        XCTAssertEqual(layoutDialog.actions.map(\.title), [L10n.tr("Always Restart"), L10n.tr("Restart Once"), L10n.tr("Later")])
 
         let expected: [(AppDialogResponse, RectangleRestartChoice)] = [
             (.action(RectangleRestartChoice.alwaysRestart.rawValue), .alwaysRestart),

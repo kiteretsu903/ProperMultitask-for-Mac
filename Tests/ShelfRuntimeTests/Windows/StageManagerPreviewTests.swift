@@ -33,7 +33,7 @@ import XCTest
                     XCTAssertEqual(reads,0,"Stage Manager disabled must execute zero readServerSize checks")
                     XCTAssertTrue(result === good)
                     XCTAssertEqual(service.protectedPreviewCount,0)
-                    XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
+                    XCTAssertEqual(service.placeholder(identity),L10n.tr("Preview unavailable"))
                     // Unverified captures taken while Stage Manager was off are not inherited on enable.
                     enabled = true; service.beginPreviewSession()
                     XCTAssertEqual(service.cacheEntryCount,0)
@@ -44,12 +44,12 @@ import XCTest
                     XCTAssertTrue(service.cached(identity,fullSize:fullSize) === good)
                     XCTAssertEqual(service.protectedPreviewCount, fullSize ? 0 : 1)
                     XCTAssertEqual(captures,1)
-                    XCTAssertEqual(service.placeholder(identity),"Preview unavailable")
+                    XCTAssertEqual(service.placeholder(identity),L10n.tr("Preview unavailable"))
                 } else {
                     XCTAssertNil(result,scenario)
                     XCTAssertEqual(service.cacheEntryCount,0,scenario)
                     XCTAssertEqual(service.protectedPreviewCount,0,scenario)
-                    XCTAssertEqual(service.placeholder(identity),"Bring this window to the front once",scenario)
+                    XCTAssertEqual(service.placeholder(identity),L10n.tr("Bring this window to the front once"),scenario)
                 }
             }
         }

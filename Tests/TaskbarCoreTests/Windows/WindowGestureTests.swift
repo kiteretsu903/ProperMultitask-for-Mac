@@ -160,8 +160,8 @@ final class WindowGestureTests: XCTestCase {
             XCTFail("Expected unavailable on macOS 14 without Rectangle")
         }
 
-        XCTAssertEqual(WindowGestureAction.maximize.title, "Maximize (Fill)")
-        XCTAssertEqual(WindowGestureAction.restore.title, "Restore")
+        XCTAssertEqual(WindowGestureAction.maximize.title, L10n.tr("Maximize (Fill)"))
+        XCTAssertEqual(WindowGestureAction.restore.title, L10n.tr("Restore"))
         XCTAssertEqual(WindowGestureAction.leftHalf.rectangleURLName, "left-half")
         XCTAssertEqual(WindowGestureAction.firstTwoThirds.rectangleURLName, "first-two-thirds")
 

@@ -46,18 +46,18 @@ final class ShelfServiceTests: XCTestCase {
 
         portal.isPinnedToTaskbar = { _ in false }
         let unpinnedItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
-        XCTAssertTrue(unpinnedItems.contains { $0.title == "Pin to Taskbar" })
+        XCTAssertTrue(unpinnedItems.contains { $0.title == L10n.tr("Pin to Taskbar") })
 
         portal.isPinnedToTaskbar = { _ in true }
         let pinnedItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
-        XCTAssertTrue(pinnedItems.contains { $0.title == "Unpin from Taskbar" })
+        XCTAssertTrue(pinnedItems.contains { $0.title == L10n.tr("Unpin from Taskbar") })
 
         portal.configure(.init(), alignment: .center, animation: .scale, centeredPresentation: true, allowTaskbarPinning: false)
         let hiddenPinItems = try XCTUnwrap(canvas.contextMenuForItem?("com.example.demo").items)
-        XCTAssertFalse(hiddenPinItems.contains { $0.title == "Pin to Taskbar" || $0.title == "Unpin from Taskbar" })
-        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Open" })
-        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Show in Finder" })
-        XCTAssertTrue(hiddenPinItems.contains { $0.title == "Edit Apps…" })
+        XCTAssertFalse(hiddenPinItems.contains { $0.title == L10n.tr("Pin to Taskbar") || $0.title == L10n.tr("Unpin from Taskbar") })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == L10n.tr("Open") })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == L10n.tr("Show in Finder") })
+        XCTAssertTrue(hiddenPinItems.contains { $0.title == L10n.tr("Edit Apps…") })
 
         try await portal.stop()
     }
@@ -93,10 +93,10 @@ final class ShelfServiceTests: XCTestCase {
 
     func testSetupAlertItemBuildUsesAppPanelOnlyAccessibilitySummary() {
         let standard = SetupAlertItem.build(from: [.accessibility])
-        XCTAssertEqual(standard.first?.summary, "Required for windows, shortcuts, and gestures.")
+        XCTAssertEqual(standard.first?.summary, L10n.tr("Required for windows, shortcuts, and gestures."))
 
         let appPanelOnly = SetupAlertItem.build(from: [.accessibility], appPanelOnly: true)
-        XCTAssertEqual(appPanelOnly.first?.summary, "Required for shortcuts, gestures, and badges.")
+        XCTAssertEqual(appPanelOnly.first?.summary, L10n.tr("Required for shortcuts, gestures, and badges."))
     }
 }
 private final class RuntimeSaveFault: @unchecked Sendable {

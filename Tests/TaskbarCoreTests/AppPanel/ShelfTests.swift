@@ -182,7 +182,7 @@ final class ShelfTests: XCTestCase {
             let encoded = try JSONEncoder().encode(density)
             XCTAssertEqual(try JSONDecoder().decode(ShelfDensity.self, from: encoded), density)
         }
-        XCTAssertEqual(ShelfDensity.allCases.map(\.title), ["Compact", "Standard", "Spacious"])
+        XCTAssertEqual(ShelfDensity.allCases.map(\.title), [L10n.tr("Compact"), L10n.tr("Standard"), L10n.tr("Spacious")])
     }
 
     func testProjectedGridPreservesExactSameGridAndMergesOverflow() {

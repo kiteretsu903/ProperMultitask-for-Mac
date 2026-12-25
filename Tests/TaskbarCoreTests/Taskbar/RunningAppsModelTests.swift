@@ -3,8 +3,8 @@ import XCTest
 
 final class RunningAppsModelTests: XCTestCase {
     func testPopoverOpenTriggerTitlesAndCodable() throws {
-        XCTAssertEqual(PopoverOpenTrigger.hover.title, "Hover")
-        XCTAssertEqual(PopoverOpenTrigger.click.title, "Click")
+        XCTAssertEqual(PopoverOpenTrigger.hover.title, L10n.tr("Hover"))
+        XCTAssertEqual(PopoverOpenTrigger.click.title, L10n.tr("Click"))
 
         let encoded = try JSONEncoder().encode(PopoverOpenTrigger.click)
         let decoded = try JSONDecoder().decode(PopoverOpenTrigger.self, from: encoded)
@@ -209,7 +209,7 @@ final class RunningAppsModelTests: XCTestCase {
     }
 
     func testToggleRunningAppsShortcutActionGating() throws {
-        XCTAssertEqual(ShortcutAction.toggleRunningApps.title, "Toggle Running Apps")
+        XCTAssertEqual(ShortcutAction.toggleRunningApps.title, L10n.tr("Toggle Running Apps"))
         XCTAssertTrue(ShortcutAction.toggleRunningApps.requiresRunningAppsEnabled)
         XCTAssertFalse(ShortcutAction.toggleRunningApps.requiresStickiesEnabled)
         XCTAssertEqual(ShortcutAction.toggleRunningApps.hotKeyID, 10)

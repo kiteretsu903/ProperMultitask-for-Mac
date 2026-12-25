@@ -234,7 +234,7 @@ final class ShelfGlobalGestureTests: XCTestCase {
         service.configure(enabled: true)
         XCTAssertTrue(service.registered)
         XCTAssertFalse(service.needsAttention)
-        XCTAssertEqual(service.status, "Ready")
+        XCTAssertEqual(service.status, L10n.tr("Ready"))
         XCTAssertEqual(capture.starts, 1)
         XCTAssertEqual(monitor.starts, 1)
 

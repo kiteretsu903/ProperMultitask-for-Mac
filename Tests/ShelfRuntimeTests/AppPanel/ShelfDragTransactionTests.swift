@@ -48,7 +48,7 @@ final class ShelfDragTransactionTests: XCTestCase {
         }
         try hoverDrop(ids[0],ids[1])
         let folder = try XCTUnwrap(canvas.items.first(where:{$0.folder})?.id)
-        XCTAssertEqual(canvas.items.first(where:{$0.id == folder})?.name,"Utilities")
+        XCTAssertEqual(canvas.items.first(where:{$0.id == folder})?.name,L10n.tr("Utilities"))
         try hoverDrop(ids[2],folder)
         XCTAssertTrue(portal.change(.rename(folder,"My tools")))
         try hoverDrop(ids[3],folder)
@@ -133,7 +133,7 @@ final class ShelfDragTransactionTests: XCTestCase {
             canvas.activate?(folderID)
             try await waitForFolder(canvas)
             let member = try XCTUnwrap(canvas.items.first)
-            let move = try XCTUnwrap(canvas.contextMenuForItem?(member.id).items.first { $0.title == "Move Out of Folder" })
+            let move = try XCTUnwrap(canvas.contextMenuForItem?(member.id).items.first { $0.title == L10n.tr("Move Out of Folder") })
             move.perform()
             XCTAssertEqual(canvas.items.count,7)
             let columns = canvas.pageLayout.geometry.columns

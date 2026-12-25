@@ -190,7 +190,7 @@ final class WindowGlobalGestureRuntimeTests: XCTestCase {
             canLaunchRectangle: service.needsRectangleLaunch,
             rectangleOnlyInMacOSMode: true
         )
-        XCTAssertEqual(macOSAlert.first?.actionTitle, "Gesture Settings")
+        XCTAssertEqual(macOSAlert.first?.actionTitle, L10n.tr("Gesture Settings"))
 
         rectInstalled = false
         rectRunning = false

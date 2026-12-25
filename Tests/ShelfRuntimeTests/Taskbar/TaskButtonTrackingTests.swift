@@ -601,7 +601,7 @@ final class TaskButtonTrackingTests: XCTestCase {
                 XCTAssertTrue(button.icon === TaskbarIconCache.fallbackApplicationIcon)
                 XCTAssertEqual(button.frame.width, compactWidth, accuracy: 0.5)
             }
-            XCTAssertEqual(panel.shelfButton.text, "Apps")
+            XCTAssertEqual(panel.shelfButton.text, L10n.tr("Apps"))
             XCTAssertFalse(panel.shelfButton.roundedSquare)
         }
 
@@ -616,7 +616,7 @@ final class TaskButtonTrackingTests: XCTestCase {
             XCTAssertFalse(button.text.isEmpty)
             XCTAssertEqual(button.frame.width, LayoutEngine.minimumLabeledWidth * scale, accuracy: 0.5)
         }
-        XCTAssertEqual(panel.shelfButton.text, "Apps")
+        XCTAssertEqual(panel.shelfButton.text, L10n.tr("Apps"))
     }
 
     func testTaskbarIconCachePreservesIdentityForIdenticalPixelsAndReplacesOnChange() throws {

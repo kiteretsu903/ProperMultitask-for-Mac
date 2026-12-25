@@ -169,14 +169,14 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
 
         // Stickies disabled: Stickies actions stay unregistered and unavailable, while Taskbar actions + slots register.
         global.configure(settings: settings, stickiesEnabled: false)
-        XCTAssertEqual(global.state(for: .toggleStickies), .unavailable("Stickies is turned off."))
-        XCTAssertEqual(global.state(for: .newSticky), .unavailable("Stickies is turned off."))
+        XCTAssertEqual(global.state(for: .toggleStickies), .unavailable(L10n.tr("Stickies is turned off.")))
+        XCTAssertEqual(global.state(for: .newSticky), .unavailable(L10n.tr("Stickies is turned off.")))
         XCTAssertTrue(global.state(for: .toggleAutoHideTaskbar).isRegistered)
         XCTAssertFalse(registeredIDs.contains(ShortcutAction.toggleStickies.hotKeyID))
         XCTAssertTrue(registeredIDs.contains(ShortcutAction.toggleAutoHideTaskbar.hotKeyID))
         // Slot 3 failed while slots 1,2,4..9 registered.
         XCTAssertEqual(global.registeredSlotNumbers, Set([1, 2, 4, 5, 6, 7, 8, 9]))
-        XCTAssertEqual(global.taskbarSlotsState, .failed("Slots 3 are already in use by macOS or another app."))
+        XCTAssertEqual(global.taskbarSlotsState, .failed(L10n.fmt("Slots %@ are already in use by macOS or another app.", "3")))
         XCTAssertTrue(global.hasRegistrationFailure)
 
         // Dispatching pressed + repeat + release fires once per press.
@@ -260,7 +260,7 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
 
         global.pause()
         XCTAssertFalse(global.appPanelRegistered)
-        XCTAssertEqual(global.summaryStatus, "Paused")
+        XCTAssertEqual(global.summaryStatus, L10n.tr("Paused"))
         XCTAssertFalse(global.restorationRequired)
         XCTAssertEqual(unregistered, 1)
         XCTAssertEqual(fixture.writes, [false])
@@ -275,7 +275,7 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
 
         global.pause()
         global.stop()
-        XCTAssertEqual(global.summaryStatus, "Off")
+        XCTAssertEqual(global.summaryStatus, L10n.tr("Off"))
         XCTAssertFalse(global.restorationRequired)
         XCTAssertTrue(fixture.state.enabled)
         XCTAssertFalse(ShelfSystemHotKeyLease(directory: dir, control: fixture).pending)
@@ -610,7 +610,7 @@ final class SystemHotKeyFixture: ShelfSystemHotKeyControlling {
         XCTAssertFalse(global.hasRegistrationFailure)
         XCTAssertFalse(global.awaitingPermission)
         XCTAssertFalse(global.needsPermissionRetry)
-        XCTAssertEqual(global.summaryStatus, "2 active")
+        XCTAssertEqual(global.summaryStatus, L10n.fmt("%lld active", 2))
         XCTAssertNotEqual(global.statusFingerprint, fullFingerprint)
         XCTAssertFalse(global.receiveHotKey(id: ShortcutAction.toggleAutoHideTaskbar.hotKeyID, kind: UInt32(kEventHotKeyPressed)))
         XCTAssertFalse(global.receiveHotKey(id: TaskbarSlotModifier.hotKeyID(forSlot: 1), kind: UInt32(kEventHotKeyPressed)))

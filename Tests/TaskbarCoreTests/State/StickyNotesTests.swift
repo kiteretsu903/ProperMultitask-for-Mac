@@ -54,7 +54,7 @@ final class StickyNotesTests: XCTestCase {
         XCTAssertEqual(StickyNote(content: "\n  # **Project Plan** _draft_ [link](https://example.com)\nmore").derivedTitle, "Project Plan draft link")
         XCTAssertEqual(StickyNote(content: "- [x] Ship stickies").derivedTitle, "Ship stickies")
         XCTAssertEqual(StickyNote(content: "12. Ordered item").derivedTitle, "Ordered item")
-        XCTAssertEqual(StickyNote(content: "   \n\t  ").derivedTitle, "New Sticky")
+        XCTAssertEqual(StickyNote(content: "   \n\t  ").derivedTitle, L10n.tr("New Sticky"))
         XCTAssertTrue(StickyNote(content: " \n ").isEmpty)
         XCTAssertFalse(StickyNote(content: "hi").isEmpty)
     }

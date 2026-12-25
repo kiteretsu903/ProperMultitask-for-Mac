@@ -31,10 +31,10 @@ import XCTest
         defer { cleanup() }
 
         let closed = controller.pinnedContextMenu("test.closed.\(UUID())").items
-        for title in ["Open", "Show in Finder"] {
+        for title in [L10n.tr("Open"), L10n.tr("Show in Finder")] {
             XCTAssertFalse(try XCTUnwrap(closed.first { $0.title == title }).enabled)
         }
-        XCTAssertFalse(closed.contains { $0.title.hasPrefix("Quit ") })
+        XCTAssertFalse(closed.contains { $0.title == L10n.fmt("Quit %@", "Finder") })
 
         let id = "com.apple.finder"
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else {
@@ -42,8 +42,8 @@ import XCTest
         }
         func titles() -> Set<String> { Set(controller.pinnedContextMenu(id).items.filter(\.enabled).map(\.title)) }
         let running = titles()
-        XCTAssertTrue(["Open", "Show in Finder", "Quit \(finder.localizedName ?? id)"].allSatisfy(running.contains))
-        XCTAssertFalse(running.contains("Close Window"))
+        XCTAssertTrue([L10n.tr("Open"), L10n.tr("Show in Finder"), L10n.fmt("Quit %@", finder.localizedName ?? id)].allSatisfy(running.contains))
+        XCTAssertFalse(running.contains(L10n.tr("Close Window")))
 
         for number in 1...2 {
             controller.windows.append(TrackedWindow(
@@ -52,9 +52,9 @@ import XCTest
                 frame: NSRect(x: 100, y: 100, width: 480, height: 320), spaces: [2],
                 minimized: false, appHidden: false, focused: false))
             let menu = titles()
-            XCTAssertFalse(menu.contains("Open"))
-            XCTAssertTrue(menu.contains("Show in Finder"))
-            XCTAssertTrue(menu.contains(number == 1 ? "Close Window" : "Close All"))
+            XCTAssertFalse(menu.contains(L10n.tr("Open")))
+            XCTAssertTrue(menu.contains(L10n.tr("Show in Finder")))
+            XCTAssertTrue(menu.contains(number == 1 ? L10n.tr("Close Window") : L10n.tr("Close All")))
         }
     }
 
@@ -79,14 +79,14 @@ import XCTest
         let windowMenu = NSHostingMenu(rootView: AppMenuContent(menu: controller.contextMenu(window, pinned: false)))
         windowMenu.update()
 
-        for title in ["Display Style", "Pin to Taskbar", "Exclude from Taskbar"] {
+        for title in [L10n.tr("Display Style"), L10n.tr("Pin to Taskbar"), L10n.tr("Exclude from Taskbar")] {
             let item = try XCTUnwrap(windowMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNotNil(item.image, "Expected image on \(title)")
             if #available(macOS 27.0, *) {
                 XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
             }
         }
-        for title in ["Minimize", "Close Window", "Quit Fixture"] {
+        for title in [L10n.tr("Minimize"), L10n.tr("Close Window"), L10n.fmt("Quit %@", "Fixture")] {
             let item = try XCTUnwrap(windowMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
@@ -94,22 +94,22 @@ import XCTest
         let statusMenu = NSHostingMenu(rootView: AppMenuContent(menu: controller.statusMenu()))
         statusMenu.update()
 
-        for title in ["Taskbar Style", "Show Windows From", "Settings…"] {
+        for title in [L10n.tr("Taskbar Style"), L10n.tr("Show Windows From"), L10n.tr("Settings…")] {
             let item = try XCTUnwrap(statusMenu.items.first { $0.title == title })
             XCTAssertNotNil(item.image, "Expected image on \(title)")
             if #available(macOS 27.0, *) {
                 XCTAssertEqual(item.preferredImageVisibility, .visible, "Expected .visible on \(title)")
             }
         }
-        for title in ["Auto-hide Taskbar", "Quit ProperTaskbar"] {
+        for title in [L10n.tr("Auto-hide Taskbar"), L10n.tr("Quit ProperTaskbar")] {
             let item = try XCTUnwrap(statusMenu.items.first { $0.title == title }, "Missing item \(title)")
             XCTAssertNil(item.image, "Expected no image on \(title)")
         }
 
-        let styleSubmenu = try XCTUnwrap(statusMenu.items.first { $0.title == "Taskbar Style" }?.submenu)
+        let styleSubmenu = try XCTUnwrap(statusMenu.items.first { $0.title == L10n.tr("Taskbar Style") }?.submenu)
         styleSubmenu.delegate?.menuNeedsUpdate?(styleSubmenu)
         styleSubmenu.update()
-        for title in ["Continuous Bar", "Floating Capsules"] {
+        for title in [L10n.tr("Continuous Bar"), L10n.tr("Floating Capsules")] {
             let item = try XCTUnwrap(styleSubmenu.items.first { $0.title == title }, "Missing style item \(title)")
             XCTAssertNotNil(item.image, "Expected image on \(title)")
             if #available(macOS 27.0, *) {
@@ -117,11 +117,11 @@ import XCTest
             }
         }
 
-        let scopeSubmenu = try XCTUnwrap(statusMenu.items.first { $0.title == "Show Windows From" }?.submenu)
+        let scopeSubmenu = try XCTUnwrap(statusMenu.items.first { $0.title == L10n.tr("Show Windows From") }?.submenu)
         scopeSubmenu.delegate?.menuNeedsUpdate?(scopeSubmenu)
         scopeSubmenu.update()
-        let currentDesktopItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == "Current Desktop" })
-        let allDesktopsItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == "All Desktops" })
+        let currentDesktopItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == L10n.tr("Current Desktop") })
+        let allDesktopsItem = try XCTUnwrap(scopeSubmenu.items.first { $0.title == L10n.tr("All Desktops") })
         XCTAssertEqual(currentDesktopItem.state, .on)
         XCTAssertEqual(allDesktopsItem.state, .off)
         XCTAssertNil(currentDesktopItem.image)
@@ -151,7 +151,7 @@ import XCTest
 
         hosted.delegate?.menuNeedsUpdate?(hosted)
         hosted.update()
-        for title in ["Taskbar Style", "Show Windows From", "Auto-hide Taskbar", "Settings…", "Quit ProperTaskbar"] {
+        for title in [L10n.tr("Taskbar Style"), L10n.tr("Show Windows From"), L10n.tr("Auto-hide Taskbar"), L10n.tr("Settings…"), L10n.tr("Quit ProperTaskbar")] {
             XCTAssertTrue(hosted.items.contains { $0.title == title }, "Missing status menu item \(title)")
         }
 
@@ -163,12 +163,12 @@ import XCTest
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         hosted.delegate?.menuNeedsUpdate?(hosted)
         hosted.update()
-        let autoHideItem = try XCTUnwrap(hosted.items.first { $0.title == "Auto-hide Taskbar" })
+        let autoHideItem = try XCTUnwrap(hosted.items.first { $0.title == L10n.tr("Auto-hide Taskbar") })
         XCTAssertEqual(autoHideItem.state, .on)
-        let scopeSubmenu = try XCTUnwrap(hosted.items.first { $0.title == "Show Windows From" }?.submenu)
+        let scopeSubmenu = try XCTUnwrap(hosted.items.first { $0.title == L10n.tr("Show Windows From") }?.submenu)
         scopeSubmenu.delegate?.menuNeedsUpdate?(scopeSubmenu)
         scopeSubmenu.update()
-        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == "Current Desktop" }).state, .off)
-        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == "All Desktops" }).state, .on)
+        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == L10n.tr("Current Desktop") }).state, .off)
+        XCTAssertEqual(try XCTUnwrap(scopeSubmenu.items.first { $0.title == L10n.tr("All Desktops") }).state, .on)
     }
 }

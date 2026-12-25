@@ -233,7 +233,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertFalse(portal.reorderCategories(["category:Music":.init(page:0,column:0,row:0)],columns:10,rows:6))
         XCTAssertFalse(portal.reorderCategories(["category:Music":.init(page:0,column:0,row:0),"category:Utilities":.init(page:0,column:0,row:0)],columns:10,rows:6))
         XCTAssertFalse(portal.change(.dissolve("category:Music")))
-        XCTAssertFalse(canvas.contextMenuForItem?("category:Music").items.contains(where:{$0.title == "Rename Folder…"}) ?? true)
+        XCTAssertFalse(canvas.contextMenuForItem?("category:Music").items.contains(where:{$0.title == L10n.tr("Rename Folder…")}) ?? true)
         portal.setCategorySize(.four)
         XCTAssertTrue(canvas.items.allSatisfy { $0.size == .four })
         let crossPage: [String:ShelfGrid.Position] = ["category:Utilities":.init(page:0,column:0,row:0),"category:Music":.init(page:1,column:0,row:0)]
@@ -394,7 +394,7 @@ final class ShelfBrowseTests: XCTestCase {
         XCTAssertTrue(portal.reorderCategories(ninePlacement,columns:10,rows:6))
 
         let menu = try XCTUnwrap(canvas.densityPicker.popupMenu)
-        XCTAssertEqual(menu.items.map(\.title),["Four-grid","Nine-grid","Adaptive wide"])
+        XCTAssertEqual(menu.items.map(\.title),[L10n.tr("Four-grid"),L10n.tr("Nine-grid"),L10n.tr("Adaptive wide")])
         XCTAssertEqual(menu.items.map(\.checked),[false,true,false])
         let eighteenItem = try XCTUnwrap(menu.items.last)
         XCTAssertTrue(eighteenItem.enabled)
@@ -1343,9 +1343,9 @@ final class ShelfBrowseTests: XCTestCase {
 
         // Right-click menu on frequent row includes "Remove from Most used"; A-Z row does not.
         let frequentMenu = try XCTUnwrap(canvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: "test.most.0")))
-        let removeItem = try XCTUnwrap(frequentMenu.items.first(where: { $0.title == "Remove from Most used" }))
+        let removeItem = try XCTUnwrap(frequentMenu.items.first(where: { $0.title == L10n.tr("Remove from Most used") }))
         let normalMenu = try XCTUnwrap(canvas.contextMenuForItem?("test.most.0"))
-        XCTAssertFalse(normalMenu.items.contains(where: { $0.title == "Remove from Most used" }))
+        XCTAssertFalse(normalMenu.items.contains(where: { $0.title == L10n.tr("Remove from Most used") }))
         removeItem.perform()
         await portal.drainSaves()
         let expectedAfterRemove = (1..<7).map { ShelfLibrary.mostUsedRowID(for: "test.most.\($0)") }
@@ -1377,7 +1377,7 @@ final class ShelfBrowseTests: XCTestCase {
 
         // Sparse state (2 apps) shows only those 2 rows under Most used.
         for id in [liveBundleID, "test.most.1", "test.most.4", "test.most.5", "test.most.6"] {
-            if let item = canvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: id)).items.first(where: { $0.title == "Remove from Most used" }) {
+            if let item = canvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: id)).items.first(where: { $0.title == L10n.tr("Remove from Most used") }) {
                 item.perform()
             }
         }
@@ -1461,7 +1461,7 @@ final class ShelfBrowseTests: XCTestCase {
         // Spotlight can seed even a freshly created fixture before its first launch.
         if recovered.entries["test.most.0"] != nil {
             let menu = try XCTUnwrap(corruptCanvas.contextMenuForItem?(ShelfLibrary.mostUsedRowID(for: "test.most.0")))
-            try XCTUnwrap(menu.items.first { $0.title == "Remove from Most used" }).perform()
+            try XCTUnwrap(menu.items.first { $0.title == L10n.tr("Remove from Most used") }).perform()
             await corruptPortal.drainSaves()
             XCTAssertNil(try ShelfUsageHistory.load(from: usageURL)?.entries["test.most.0"])
         }
