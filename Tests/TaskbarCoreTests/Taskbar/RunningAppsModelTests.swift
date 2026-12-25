@@ -232,4 +232,156 @@ final class RunningAppsModelTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ShortcutSettings.self, from: encoded)
         XCTAssertEqual(decoded.bindings[.toggleRunningApps], optR)
     }
+
+    func testPendingBackgroundStopQueueExpiryFinderGuardAndExactPIDMatching() {
+        var queue = PendingBackgroundStopQueue()
+        let baseNow: TimeInterval = 1000
+
+        // Finder and non-positive PIDs are rejected.
+        let finderStop = PendingBackgroundStop(
+            pid: 50,
+            processStartTime: 900,
+            bundleID: RunningAppsGrouping.finderBundleID,
+            bundlePath: "/System/Library/CoreServices/Finder.app",
+            force: false,
+            expiresAt: baseNow + PendingBackgroundStopQueue.expiryWindow
+        )
+        XCTAssertFalse(queue.register(finderStop, now: baseNow))
+        let invalidPIDStop = PendingBackgroundStop(
+            pid: 0,
+            processStartTime: 900,
+            bundleID: "com.example.app",
+            bundlePath: "/Applications/Example.app",
+            force: false,
+            expiresAt: baseNow + PendingBackgroundStopQueue.expiryWindow
+        )
+        XCTAssertFalse(queue.register(invalidPIDStop, now: baseNow))
+        XCTAssertTrue(queue.isEmpty)
+
+        // Register a valid pending stop and verify force escalation merges only when start times match.
+        let appStop = PendingBackgroundStop(
+            pid: 4200,
+            processStartTime: 950.25,
+            bundleID: "com.example.HelperHost",
+            bundlePath: "/Applications/HelperHost.app",
+            force: false,
+            expiresAt: baseNow + PendingBackgroundStopQueue.expiryWindow
+        )
+        XCTAssertTrue(queue.register(appStop, now: baseNow))
+        XCTAssertEqual(queue.earliestExpiry, baseNow + 15)
+
+        let escalated = PendingBackgroundStop(
+            pid: 4200,
+            processStartTime: 950.25,
+            bundleID: "com.example.HelperHost",
+            bundlePath: "/Applications/HelperHost.app",
+            force: true,
+            expiresAt: baseNow + 18
+        )
+        XCTAssertTrue(queue.register(escalated, now: baseNow + 3))
+        XCTAssertEqual(queue.entriesByPID[4200]?.force, true)
+
+        // A recycled PID with a different start time replaces the prior record instead of inheriting force=true.
+        let reusedPIDStop = PendingBackgroundStop(
+            pid: 4200,
+            processStartTime: 1004.0,
+            bundleID: "com.example.Reused",
+            bundlePath: "/Applications/Reused.app",
+            force: false,
+            expiresAt: baseNow + 20
+        )
+        XCTAssertTrue(queue.register(reusedPIDStop, now: baseNow + 4))
+        XCTAssertEqual(queue.entriesByPID[4200]?.force, false)
+        XCTAssertEqual(queue.entriesByPID[4200]?.bundleID, "com.example.Reused")
+        queue.remove(pid: 4200)
+        XCTAssertTrue(queue.isEmpty)
+
+        // Restore escalated stop for termination consumption checks.
+        XCTAssertTrue(queue.register(escalated, now: baseNow + 4))
+
+        // Mismatched bundle ID or path must not consume the pending entry.
+        XCTAssertNil(queue.consumeTermination(
+            pid: 4200,
+            bundleID: "com.example.Other",
+            bundlePath: "/Applications/Other.app",
+            at: baseNow + 4
+        ))
+        XCTAssertFalse(queue.isEmpty)
+
+        // Exact PID + bundle identity consumes the entry cleanly.
+        let consumed = queue.consumeTermination(
+            pid: 4200,
+            bundleID: "com.example.helperhost",
+            bundlePath: "/Applications/HelperHost.app",
+            at: baseNow + 5
+        )
+        XCTAssertEqual(consumed?.pid, 4200)
+        XCTAssertEqual(consumed?.force, true)
+        XCTAssertTrue(queue.isEmpty)
+
+        // Expiry prunes entries once the 15s window elapses.
+        XCTAssertTrue(queue.register(appStop, now: baseNow))
+        queue.pruneExpired(at: baseNow + 14.9)
+        XCTAssertFalse(queue.isEmpty)
+        queue.pruneExpired(at: baseNow + 15.0)
+        XCTAssertTrue(queue.isEmpty)
+
+        // Exact-PID and identity matching against LaunchServices exited records.
+        let matchingCandidate = ExitedBackgroundApp(
+            asn: 0x9001,
+            exitedPID: 4200,
+            bundleID: "com.example.HelperHost",
+            name: "HelperHost",
+            bundlePath: "/Applications/HelperHost.app",
+            coalitionPIDs: [4201, 4202]
+        )
+        XCTAssertTrue(appStop.matchesExitedBackgroundApp(matchingCandidate, liveRegularApps: []))
+
+        // Wrong exitedPID must not match even with identical bundle ID.
+        let wrongPIDCandidate = ExitedBackgroundApp(
+            asn: 0x9002,
+            exitedPID: 4299,
+            bundleID: "com.example.HelperHost",
+            name: "HelperHost",
+            bundlePath: "/Applications/HelperHost.app",
+            coalitionPIDs: [4300]
+        )
+        XCTAssertFalse(appStop.matchesExitedBackgroundApp(wrongPIDCandidate, liveRegularApps: []))
+
+        // Wrong bundle ID on same PID must not match.
+        let wrongBundleCandidate = ExitedBackgroundApp(
+            asn: 0x9003,
+            exitedPID: 4200,
+            bundleID: "com.example.Recycled",
+            name: "Recycled",
+            bundlePath: "/Applications/Recycled.app",
+            coalitionPIDs: [4201]
+        )
+        XCTAssertFalse(appStop.matchesExitedBackgroundApp(wrongBundleCandidate, liveRegularApps: []))
+
+        // Live foreground app sharing the exited PID, relaunched app, or coalition PID blocks matching.
+        let reusedForeground = LiveRunningApp(
+            pid: 4200,
+            bundleID: "com.example.NewProcess",
+            name: "NewProcess",
+            bundlePath: "/Applications/NewProcess.app"
+        )
+        XCTAssertFalse(appStop.matchesExitedBackgroundApp(matchingCandidate, liveRegularApps: [reusedForeground]))
+
+        let relaunchedApp = LiveRunningApp(
+            pid: 5100,
+            bundleID: "com.example.HelperHost",
+            name: "HelperHost",
+            bundlePath: "/Applications/HelperHost.app"
+        )
+        XCTAssertFalse(appStop.matchesExitedBackgroundApp(matchingCandidate, liveRegularApps: [relaunchedApp]))
+
+        let liveCoalitionForeground = LiveRunningApp(
+            pid: 4201,
+            bundleID: "com.example.ChildApp",
+            name: "ChildApp",
+            bundlePath: "/Applications/ChildApp.app"
+        )
+        XCTAssertFalse(appStop.matchesExitedBackgroundApp(matchingCandidate, liveRegularApps: [liveCoalitionForeground]))
+    }
 }

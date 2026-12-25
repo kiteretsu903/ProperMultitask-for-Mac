@@ -287,7 +287,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     }
 }
 
-@MainActor private struct RunningAppRowView: View {
+@MainActor struct RunningAppRowView: View {
     let entry: RunningAppEntry
     let icon: NSImage
     let style: TaskbarStyle
@@ -305,19 +305,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
     private var dark: Bool { style.dark }
     private var increasedContrast: Bool { !style.usesLiquidGlass && contrast == .increased }
     private var isBackground: Bool { entry.section == .background }
-
-    private var secondaryHint: String? {
-        switch entry.section {
-        case .running:
-            if entry.isHidden { return "Hidden" }
-            if entry.isMinimizedOnly { return "Minimized" }
-            return nil
-        case .noOpenWindows:
-            return entry.isSkippedOnQuitAll ? "Kept" : nil
-        case .background:
-            return nil
-        }
-    }
+    private var showKeptIndicator: Bool { entry.section == .noOpenWindows && entry.isSkippedOnQuitAll }
 
     private var actionTitle: String {
         if isBackground {
@@ -357,21 +345,11 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             Button(action: onOpen) {
                 HStack(spacing: 8) {
                     appIconView
-                    HStack(spacing: 5) {
-                        Text(entry.name)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(isBackground ? .secondary : .primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if let hint = secondaryHint, !(rowHovered && entry.canQuit) {
-                            Text(hint)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
+                    Text(entry.name)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(isBackground ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Spacer(minLength: 2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -426,6 +404,14 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                 .transition(.opacity)
                 .accessibilityLabel("\(actionTitle) \(entry.name)")
                 .accessibilityIdentifier("running-apps-action-\(entry.id)")
+            } else if showKeptIndicator {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary.opacity(0.70))
+                    .padding(.trailing, 4)
+                    .help("Kept on Quit Windowless")
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 6)
@@ -459,19 +445,21 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             .accessibilityHidden(true)
     }
 
-    private var rowAccessibilityLabel: String {
+    static func accessibilityLabel(for entry: RunningAppEntry) -> String {
         var parts = [entry.name]
-        if isBackground {
+        if entry.section == .background {
             parts.append("running in background")
         } else if entry.section == .noOpenWindows && entry.isSkippedOnQuitAll {
             parts.append("kept on quit windowless")
-        } else if let hint = secondaryHint {
-            parts.append(hint.lowercased())
         }
         if entry.isFrontmost {
             parts.append("active")
         }
         return parts.joined(separator: ", ")
+    }
+
+    private var rowAccessibilityLabel: String {
+        Self.accessibilityLabel(for: entry)
     }
 }
 

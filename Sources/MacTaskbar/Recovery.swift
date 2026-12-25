@@ -197,6 +197,13 @@ final class Settings {
         get { defaults.object(forKey: "runningAppsShowCountBadge") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "runningAppsShowCountBadge"); changed?() }
     }
+    var stopBackgroundOnQuit: Bool {
+        get { defaults.object(forKey: "stopBackgroundOnQuit") as? Bool ?? false }
+        set {
+            guard newValue != stopBackgroundOnQuit else { return }
+            defaults.set(newValue, forKey: "stopBackgroundOnQuit"); changed?()
+        }
+    }
     var excludedQuitAllApps: [String] {
         get {
             let raw = defaults.stringArray(forKey: "excludedQuitAllApps") ?? []

@@ -286,23 +286,32 @@ final class StickyNotesRuntimeTests: XCTestCase {
         XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
         XCTAssertNotNil(findView(withIdentifier: "sticky-editor-\(controller.document.notes[2].id.uuidString)", in: stripPanel.contentView))
 
-        // Liquid Glass mode hides the Normal CALayer pill while preserving hit-testing and search controls.
+        // Liquid Glass mode hides the Normal CALayer pill while preserving hit-testing, crisp glyph contrast, and search controls.
         controller.applyStyle(TaskbarStyle(renderingMode: .liquidGlass), cardSize: .standard)
         try await Task.sleep(for: .milliseconds(80))
         contentView.layoutSubtreeIfNeeded()
-        let glassToggle = try XCTUnwrap(findView(withIdentifier: "stickies-search-toggle", in: stripPanel.contentView))
+        let glassToggle = try XCTUnwrap(findView(withIdentifier: "stickies-search-toggle", in: stripPanel.contentView) as? NSButton)
         let searchControl = try XCTUnwrap(glassToggle.superview)
+        XCTAssertEqual(glassToggle.contentTintColor?.alphaComponent ?? 0, 1.0, accuracy: 0.01,
+                       "Liquid Glass magnifying glass icon should use crisp full-contrast tint")
+        let collapsedToggleCenter = glassToggle.convert(NSPoint(x: glassToggle.bounds.midX, y: glassToggle.bounds.midY), to: contentView)
+        XCTAssertTrue(contentView.hitTest(collapsedToggleCenter) === glassToggle,
+                      "Collapsed Liquid Glass search button must receive hits through panel contentView")
         let expandedRegionPoint = NSPoint(x: StickyStripLayout.topBarHeight + 24, y: StickyStripLayout.topBarHeight / 2)
-        XCTAssertNil(searchControl.hitTest(searchControl.convert(expandedRegionPoint, to: searchControl.superview)),
-                     "Collapsed Liquid Glass search pill must not steal hits outside the circular button")
+        let expandedPointInContent = searchControl.convert(expandedRegionPoint, to: contentView)
+        let collapsedOutsideHit = contentView.hitTest(expandedPointInContent)
+        XCTAssertFalse(collapsedOutsideHit === searchControl || collapsedOutsideHit?.isDescendant(of: searchControl) == true,
+                       "Collapsed Liquid Glass search pill must not steal hits outside the circular button")
         XCTAssertTrue((searchControl.layer?.sublayers ?? []).contains(where: \.isHidden),
                       "Liquid Glass search pill hides the Normal-mode CALayer backing")
         controller.openSearch()
         try await Task.sleep(for: .milliseconds(280))
-        XCTAssertNotNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
+        let glassSearchInput = try XCTUnwrap(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))
         XCTAssertNotNil(findView(withIdentifier: "stickies-search-clear", in: stripPanel.contentView))
-        XCTAssertNotNil(searchControl.hitTest(searchControl.convert(expandedRegionPoint, to: searchControl.superview)),
-                        "Expanded Liquid Glass search pill accepts hits across its expanded width")
+        let expandedHit = contentView.hitTest(expandedPointInContent)
+        XCTAssertTrue(expandedHit === searchControl || expandedHit?.isDescendant(of: searchControl) == true,
+                      "Expanded Liquid Glass search pill accepts hits across its expanded width")
+        XCTAssertTrue((stripPanel.firstResponder as? NSView)?.isDescendant(of: glassSearchInput) == true || stripPanel.firstResponder === glassSearchInput)
         controller.closeSearch()
         try await Task.sleep(for: .milliseconds(240))
         XCTAssertNil(findView(withIdentifier: "stickies-search-input", in: stripPanel.contentView))

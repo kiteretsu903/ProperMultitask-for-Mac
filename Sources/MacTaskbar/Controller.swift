@@ -314,7 +314,14 @@ import TaskbarCore
             self.updateRunningAppsButtonSelection()
         }
         runningApps.onOpenApp = { [weak self] entry in self?.runningAppsMonitor.openApp(entry) }
-        runningApps.onQuitApp = { [weak self] entry, force in self?.runningAppsMonitor.quitApp(entry, force: force) }
+        runningApps.onQuitApp = { [weak self] entry, force in
+            guard let self else { return }
+            self.runningAppsMonitor.quitApp(
+                entry,
+                force: force,
+                stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
+            )
+        }
         runningApps.onStopBackgroundApp = { [weak self] entry, force in self?.runningAppsMonitor.stopBackgroundApp(entry, force: force) }
         runningApps.onQuitAllWindowless = { [weak self] presentedTargets in
             self?.quitAllPresentedWindowless(presentedTargets)
@@ -3271,7 +3278,11 @@ import TaskbarCore
                 return
             }
             app.unhide(); app.activate(options: [])
-            ok = app.terminate() // Cooperative quit preserves the app's save/cancel dialogs.
+            ok = runningAppsMonitor.quitRunningApplication(
+                app,
+                force: false,
+                stopBackgroundAfterExit: settings.stopBackgroundOnQuit
+            ) // Cooperative quit preserves the app's save/cancel dialogs.
         case .closeWindow: ok = await self.action(window.identity,"close")
         case .minimizeWindow: ok = await self.action(window.identity,"minimize",feedbackRevision: feedback)
         case .newWindow:
@@ -3851,7 +3862,10 @@ import TaskbarCore
                 guard let self, !self.inventoryStopped, !confirmedPIDs.isEmpty else { return }
                 let finalTargets = self.currentEligibleQuitAllTargets(restrictedTo: eligible)
                     .filter { entry in entry.pid.map(confirmedPIDs.contains) == true }
-                self.runningAppsMonitor.quitAllWindowless(finalTargets)
+                self.runningAppsMonitor.quitAllWindowless(
+                    finalTargets,
+                    stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
+                )
             }
         }
     }
@@ -3935,12 +3949,22 @@ import TaskbarCore
         }
         if entry.canQuit {
             menu.command("Quit", symbol: "xmark.circle") { [weak self] in
-                self?.runningApps.recordInteractiveAction()
-                self?.runningAppsMonitor.quitApp(entry, force: false)
+                guard let self else { return }
+                self.runningApps.recordInteractiveAction()
+                self.runningAppsMonitor.quitApp(
+                    entry,
+                    force: false,
+                    stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
+                )
             }
             menu.command("Force Quit", symbol: "exclamationmark.octagon") { [weak self] in
-                self?.runningApps.recordInteractiveAction()
-                self?.runningAppsMonitor.quitApp(entry, force: true)
+                guard let self else { return }
+                self.runningApps.recordInteractiveAction()
+                self.runningAppsMonitor.quitApp(
+                    entry,
+                    force: true,
+                    stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
+                )
             }
             if canPin {
                 menu.command("Keep on Quit Windowless", checked: entry.isSkippedOnQuitAll) { [weak self] in
@@ -3984,8 +4008,8 @@ import TaskbarCore
             }
         }
         menu.divider()
-        menu.command("Taskbar Settings…", symbol: "gearshape") { [weak self] in
-            self?.showSettings(page: .taskbar)
+        menu.command("Running Apps Settings…", symbol: "gearshape") { [weak self] in
+            self?.showSettings(page: .runningApps)
         }
         return menu
     }
@@ -4023,8 +4047,14 @@ import TaskbarCore
         if let app {
             menu.divider()
             menu.command("Quit \(app.localizedName ?? bundleID)") { [weak self] in
-                guard !app.isTerminated else { return }
-                if !app.terminate() { self?.notice = "The app could not quit." }
+                guard let self, !app.isTerminated else { return }
+                if !self.runningAppsMonitor.quitRunningApplication(
+                    app,
+                    force: false,
+                    stopBackgroundAfterExit: self.settings.stopBackgroundOnQuit
+                ) {
+                    self.notice = "The app could not quit."
+                }
             }
         }
         return menu

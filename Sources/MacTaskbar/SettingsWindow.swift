@@ -20,7 +20,7 @@ enum SettingsSidebarSection: String, CaseIterable {
         switch self {
         case .basics: return [.general, .exclusions]
         case .barAndWindows: return [.taskbar, .windows, .previews]
-        case .features: return [.launchpad, .stickies]
+        case .features: return [.launchpad, .runningApps, .stickies]
         case .controls: return [.shortcuts, .gestures]
         case .system: return [.advanced]
         }
@@ -32,12 +32,13 @@ enum SettingsIconStyle {
     case graphite(symbol: String, weight: Font.Weight = .semibold, size: CGFloat = 13.5)
     case systemBlue(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 13)
     case softIndigo(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 12.5)
+    case teal(symbol: String, weight: Font.Weight = .medium, size: CGFloat = 12.5)
     case whiteGlass(symbol: String, foregroundTop: Color, foregroundBottom: Color, weight: Font.Weight = .medium, size: CGFloat = 12.5)
     case stickiesNote
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, exclusions, taskbar, windows, previews, launchpad, stickies, shortcuts, gestures, advanced
+    case general, exclusions, taskbar, windows, previews, launchpad, runningApps, stickies, shortcuts, gestures, advanced
 
     var title: String {
         switch self {
@@ -46,6 +47,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return "Windows"
         case .previews: return "Previews"
         case .launchpad: return "App Panel"
+        case .runningApps: return "Running Apps"
         case .stickies: return "Stickies"
         case .shortcuts: return "Shortcuts"
         case .gestures: return "Gestures"
@@ -73,6 +75,8 @@ enum SettingsPage: String, CaseIterable {
             return .systemBlue(symbol: "rectangle.stack.fill", size: 12.5)
         case .launchpad:
             return .softIndigo(symbol: "square.grid.2x2.fill", size: 12.5)
+        case .runningApps:
+            return .teal(symbol: "square.stack.fill", size: 12.5)
         case .stickies:
             return .stickiesNote
         case .shortcuts:

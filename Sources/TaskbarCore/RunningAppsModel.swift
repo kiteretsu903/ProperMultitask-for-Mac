@@ -377,3 +377,158 @@ public enum RunningAppsGrouping {
         }
     }
 }
+
+public struct PendingBackgroundStop: Equatable, Sendable {
+    public let pid: Int32
+    public let processStartTime: TimeInterval?
+    public let bundleID: String
+    public let bundlePath: String?
+    public let force: Bool
+    public let expiresAt: TimeInterval
+
+    public init(
+        pid: Int32,
+        processStartTime: TimeInterval?,
+        bundleID: String,
+        bundlePath: String?,
+        force: Bool,
+        expiresAt: TimeInterval
+    ) {
+        self.pid = pid
+        self.processStartTime = processStartTime
+        self.bundleID = bundleID
+        self.bundlePath = bundlePath
+        self.force = force
+        self.expiresAt = expiresAt
+    }
+
+    public func isExpired(at now: TimeInterval) -> Bool {
+        now >= expiresAt
+    }
+
+    public func matchesExitedBackgroundApp(
+        _ candidate: ExitedBackgroundApp,
+        liveRegularApps: [LiveRunningApp]
+    ) -> Bool {
+        guard pid > 0,
+              candidate.exitedPID == pid,
+              !RunningAppsGrouping.isFinderBundleID(bundleID),
+              !RunningAppsGrouping.isFinderBundleID(candidate.bundleID),
+              !RunningAppsGrouping.isExcludedSystemBundleID(candidate.bundleID) else {
+            return false
+        }
+
+        if liveRegularApps.contains(where: { $0.pid == pid }) {
+            return false
+        }
+
+        let targetBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let candidateBundleID = candidate.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let targetPath = Self.normalizedPath(bundlePath)
+        let candidatePath = Self.normalizedPath(candidate.bundlePath)
+
+        if !targetBundleID.isEmpty && !candidateBundleID.isEmpty {
+            guard targetBundleID == candidateBundleID else { return false }
+            if let targetPath, let candidatePath, targetPath != candidatePath {
+                return false
+            }
+        } else if let targetPath, let candidatePath {
+            guard targetPath == candidatePath else { return false }
+        } else {
+            return false
+        }
+
+        let eligibility = RunningAppsGrouping.build(
+            liveApps: liveRegularApps,
+            windowsByPID: [:],
+            verifiedWindowPIDs: [],
+            backgroundApps: [candidate],
+            hasWindowAccess: false,
+            excludedQuitAllBundleIDs: []
+        )
+        return !eligibility.background.isEmpty
+    }
+
+    private static func normalizedPath(_ path: String?) -> String? {
+        guard let path else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return URL(fileURLWithPath: trimmed).standardizedFileURL.path.lowercased()
+    }
+}
+
+public struct PendingBackgroundStopQueue: Equatable, Sendable {
+    public static let expiryWindow: TimeInterval = 15
+
+    public private(set) var entriesByPID: [Int32: PendingBackgroundStop] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { entriesByPID.isEmpty }
+
+    public var earliestExpiry: TimeInterval? {
+        entriesByPID.values.map(\.expiresAt).min()
+    }
+
+    @discardableResult
+    public mutating func register(_ stop: PendingBackgroundStop, now: TimeInterval) -> Bool {
+        pruneExpired(at: now)
+        guard stop.pid > 0,
+              !stop.isExpired(at: now),
+              !RunningAppsGrouping.isFinderBundleID(stop.bundleID) else {
+            return false
+        }
+        if let existing = entriesByPID[stop.pid],
+           existing.processStartTime == stop.processStartTime {
+            entriesByPID[stop.pid] = PendingBackgroundStop(
+                pid: stop.pid,
+                processStartTime: stop.processStartTime ?? existing.processStartTime,
+                bundleID: stop.bundleID.isEmpty ? existing.bundleID : stop.bundleID,
+                bundlePath: stop.bundlePath ?? existing.bundlePath,
+                force: stop.force || existing.force,
+                expiresAt: max(stop.expiresAt, existing.expiresAt)
+            )
+        } else {
+            entriesByPID[stop.pid] = stop
+        }
+        return true
+    }
+
+    public mutating func remove(pid: Int32) {
+        entriesByPID.removeValue(forKey: pid)
+    }
+
+    public mutating func pruneExpired(at now: TimeInterval) {
+        entriesByPID = entriesByPID.filter { !$0.value.isExpired(at: now) }
+    }
+
+    public mutating func consumeTermination(
+        pid: Int32,
+        bundleID: String,
+        bundlePath: String?,
+        at now: TimeInterval
+    ) -> PendingBackgroundStop? {
+        pruneExpired(at: now)
+        guard let pending = entriesByPID[pid] else { return nil }
+
+        let expectedID = pending.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let actualID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !expectedID.isEmpty, !actualID.isEmpty, expectedID != actualID {
+            return nil
+        }
+        if let expectedPath = pending.bundlePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let actualPath = bundlePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !expectedPath.isEmpty, !actualPath.isEmpty,
+           URL(fileURLWithPath: expectedPath).standardizedFileURL.path.lowercased() !=
+               URL(fileURLWithPath: actualPath).standardizedFileURL.path.lowercased() {
+            return nil
+        }
+
+        entriesByPID.removeValue(forKey: pid)
+        return pending
+    }
+
+    public mutating func removeAll() {
+        entriesByPID.removeAll()
+    }
+}

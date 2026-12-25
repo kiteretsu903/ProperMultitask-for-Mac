@@ -165,6 +165,10 @@ final class RunningAppsMonitor {
     private let backgroundQueue = DispatchQueue(label: "app.mactaskbar.running-apps.background", qos: .utility)
 
     private var workspaceTokens: [NSObjectProtocol] = []
+    private var pendingQuitObserver: NSObjectProtocol?
+    private var pendingBackgroundStops = PendingBackgroundStopQueue()
+    private var pendingExpiryWork: DispatchWorkItem?
+    private var postExitStopWorkItems: [UUID: DispatchWorkItem] = [:]
     private var backgroundApps: [ExitedBackgroundApp] = []
     private var backgroundASNRefs: [String: AnyObject] = [:]
     private var backgroundRefreshInFlight = false
@@ -181,7 +185,14 @@ final class RunningAppsMonitor {
         for token in workspaceTokens {
             center.removeObserver(token)
         }
+        if let pendingQuitObserver {
+            center.removeObserver(pendingQuitObserver)
+        }
+        pendingExpiryWork?.cancel()
         for workItem in followUpWorkItems {
+            workItem.cancel()
+        }
+        for workItem in postExitStopWorkItems.values {
             workItem.cancel()
         }
     }
@@ -209,10 +220,21 @@ final class RunningAppsMonitor {
         stopped = true
         active = false
         removeWorkspaceObservers()
+        if let pendingQuitObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(pendingQuitObserver)
+            self.pendingQuitObserver = nil
+        }
+        pendingExpiryWork?.cancel()
+        pendingExpiryWork = nil
+        pendingBackgroundStops.removeAll()
         for workItem in followUpWorkItems {
             workItem.cancel()
         }
         followUpWorkItems.removeAll()
+        for workItem in postExitStopWorkItems.values {
+            workItem.cancel()
+        }
+        postExitStopWorkItems.removeAll()
     }
 
     private func installWorkspaceObservers() {
@@ -378,15 +400,59 @@ final class RunningAppsMonitor {
         return resolvedBundleURL(for: entry, runningApp: app)
     }
 
-    func quitApp(_ entry: RunningAppEntry, force: Bool) {
-        guard !entry.isFinder, entry.canQuit,
-              let app = verifiedRunningApp(for: entry),
-              !RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") else { return }
-        if force {
-            _ = app.forceTerminate()
-        } else {
-            _ = app.terminate()
+    @discardableResult
+    func quitRunningApplication(
+        _ app: NSRunningApplication,
+        force: Bool,
+        stopBackgroundAfterExit: Bool
+    ) -> Bool {
+        let bundleID = app.bundleIdentifier ?? ""
+        let pid = app.processIdentifier
+        guard !RunningAppsGrouping.isFinderBundleID(bundleID),
+              pid > 0,
+              pid != getpid(),
+              !app.isTerminated else {
+            return false
         }
+
+        let processStartTime = ProcessLaunch.kernelTime(pid)
+        let bundlePath = app.bundleURL?.path
+        let ok = force ? app.forceTerminate() : app.terminate()
+        guard ok else { return false }
+
+        if !stopBackgroundAfterExit {
+            pendingBackgroundStops.remove(pid: pid)
+            syncPendingQuitObserverAndExpiry()
+            return true
+        }
+
+        if !stopped,
+           #available(macOS 27.0, *),
+           LaunchServicesBackgroundAPI.shared.isSupported {
+            let now = ProcessInfo.processInfo.systemUptime
+            let pending = PendingBackgroundStop(
+                pid: pid,
+                processStartTime: processStartTime,
+                bundleID: bundleID,
+                bundlePath: bundlePath,
+                force: force,
+                expiresAt: now + PendingBackgroundStopQueue.expiryWindow
+            )
+            if app.isTerminated {
+                pendingBackgroundStops.remove(pid: pid)
+                syncPendingQuitObserverAndExpiry()
+                schedulePostExitBackgroundStopChecks(for: pending)
+            } else if pendingBackgroundStops.register(pending, now: now) {
+                syncPendingQuitObserverAndExpiry()
+            }
+        }
+        return true
+    }
+
+    func quitApp(_ entry: RunningAppEntry, force: Bool, stopBackgroundAfterExit: Bool) {
+        guard !entry.isFinder, entry.canQuit,
+              let app = verifiedRunningApp(for: entry) else { return }
+        _ = quitRunningApplication(app, force: force, stopBackgroundAfterExit: stopBackgroundAfterExit)
     }
 
     func stopBackgroundApp(_ entry: RunningAppEntry, force: Bool) {
@@ -469,11 +535,10 @@ final class RunningAppsMonitor {
         }
     }
 
-    func quitAllWindowless(_ targets: [RunningAppEntry]) {
+    func quitAllWindowless(_ targets: [RunningAppEntry], stopBackgroundAfterExit: Bool) {
         for target in targets where target.section == .noOpenWindows && !target.isFinder && target.canQuit && !target.isSkippedOnQuitAll {
-            guard let app = verifiedRunningApp(for: target),
-                  !RunningAppsGrouping.isFinderBundleID(app.bundleIdentifier ?? "") else { continue }
-            _ = app.terminate()
+            guard let app = verifiedRunningApp(for: target) else { continue }
+            _ = quitRunningApplication(app, force: false, stopBackgroundAfterExit: stopBackgroundAfterExit)
         }
     }
 
@@ -520,6 +585,167 @@ final class RunningAppsMonitor {
             scheduleBackgroundFollowUpRefresh()
         }
         onChange?()
+    }
+
+    private func syncPendingQuitObserverAndExpiry() {
+        let now = ProcessInfo.processInfo.systemUptime
+        pendingBackgroundStops.pruneExpired(at: now)
+        pendingExpiryWork?.cancel()
+        pendingExpiryWork = nil
+
+        if pendingBackgroundStops.isEmpty {
+            if let token = pendingQuitObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(token)
+                pendingQuitObserver = nil
+            }
+            return
+        }
+
+        if pendingQuitObserver == nil {
+            pendingQuitObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didTerminateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    self?.handlePendingQuitTermination(note)
+                }
+            }
+        }
+
+        if let earliestExpiry = pendingBackgroundStops.earliestExpiry {
+            let delay = max(0.05, earliestExpiry - now)
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.syncPendingQuitObserverAndExpiry()
+                }
+            }
+            pendingExpiryWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func handlePendingQuitTermination(_ note: Notification) {
+        guard !stopped else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.isTerminated else {
+            syncPendingQuitObserverAndExpiry()
+            return
+        }
+        let pid = app.processIdentifier
+        let matched = pendingBackgroundStops.consumeTermination(
+            pid: pid,
+            bundleID: app.bundleIdentifier ?? "",
+            bundlePath: app.bundleURL?.path,
+            at: now
+        )
+        syncPendingQuitObserverAndExpiry()
+        if let matched {
+            schedulePostExitBackgroundStopChecks(for: matched)
+        }
+    }
+
+    private func schedulePostExitBackgroundStopChecks(
+        for pending: PendingBackgroundStop,
+        delays: [TimeInterval] = [0.20, 0.60]
+    ) {
+        guard !stopped,
+              let delay = delays.first,
+              #available(macOS 27.0, *),
+              LaunchServicesBackgroundAPI.shared.isSupported else {
+            return
+        }
+        let remainingDelays = Array(delays.dropFirst())
+        let token = UUID()
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.postExitStopWorkItems.removeValue(forKey: token)
+                guard !self.stopped else { return }
+                self.performPostExitBackgroundStopCheck(for: pending, remainingDelays: remainingDelays)
+            }
+        }
+        postExitStopWorkItems[token] = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func performPostExitBackgroundStopCheck(
+        for pending: PendingBackgroundStop,
+        remainingDelays: [TimeInterval]
+    ) {
+        guard !stopped else { return }
+        if let expectedStartTime = pending.processStartTime,
+           ProcessLaunch.kernelTime(pending.pid) == expectedStartTime {
+            return
+        }
+
+        backgroundQueue.async { [weak self] in
+            if let expectedStartTime = pending.processStartTime,
+               ProcessLaunch.kernelTime(pending.pid) == expectedStartTime {
+                return
+            }
+            if let runningSamePID = NSRunningApplication(processIdentifier: pending.pid),
+               !runningSamePID.isTerminated,
+               runningSamePID.activationPolicy == .regular {
+                return
+            }
+
+            let liveBackground = LaunchServicesBackgroundAPI.shared.queryExitedForegroundApps()
+            // Capture fresh live regular apps after LaunchServices IPC completes so a
+            // newly relaunched foreground instance is never matched against stale state.
+            let liveRegularSnapshot: [LiveRunningApp] = NSWorkspace.shared.runningApplications.compactMap { app in
+                guard app.activationPolicy == .regular, !app.isTerminated, app.processIdentifier > 0 else {
+                    return nil
+                }
+                return LiveRunningApp(
+                    pid: app.processIdentifier,
+                    processStartTime: nil,
+                    bundleID: app.bundleIdentifier ?? "",
+                    name: Self.displayName(for: app),
+                    bundlePath: app.bundleURL?.path
+                )
+            }
+            guard let liveTarget = liveBackground.first(where: {
+                pending.matchesExitedBackgroundApp($0.record, liveRegularApps: liveRegularSnapshot)
+            }) else {
+                if !remainingDelays.isEmpty {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            self?.schedulePostExitBackgroundStopChecks(for: pending, delays: remainingDelays)
+                        }
+                    }
+                }
+                return
+            }
+
+            let coalitionContainsForegroundApp = liveTarget.record.coalitionPIDs.contains { pid in
+                guard let runningApp = NSRunningApplication(processIdentifier: pid), !runningApp.isTerminated else {
+                    return false
+                }
+                return runningApp.activationPolicy == .regular
+            }
+            guard !coalitionContainsForegroundApp else { return }
+
+            let verifiedTargets: [(pid: Int32, startTime: TimeInterval)] = liveTarget.record.coalitionPIDs.compactMap { pid in
+                guard let startTime = ProcessLaunch.kernelTime(pid) else { return nil }
+                return (pid, startTime)
+            }
+
+            let stoppedViaLS = LaunchServicesBackgroundAPI.shared.killExitedApp(
+                asnRef: liveTarget.asnRef,
+                force: pending.force
+            )
+            if !stoppedViaLS {
+                Self.terminateVerifiedSameUIDProcesses(verifiedTargets, force: pending.force)
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.stopped, self.active else { return }
+                    self.scheduleBackgroundFollowUpRefresh()
+                }
+            }
+        }
     }
 
     private func finishBackgroundRefresh(_ queried: [LaunchServicesBackgroundAPI.QueriedBackgroundApp]) {
@@ -610,7 +836,7 @@ final class RunningAppsMonitor {
         return entry.id
     }
 
-    private static func displayName(for app: NSRunningApplication) -> String {
+    private nonisolated static func displayName(for app: NSRunningApplication) -> String {
         if let localized = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines), !localized.isEmpty {
             return localized
         }

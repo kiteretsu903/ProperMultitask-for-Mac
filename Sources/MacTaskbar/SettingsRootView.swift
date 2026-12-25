@@ -86,6 +86,14 @@ private struct SettingsSidebarIcon: View {
                 weight: weight,
                 size: size
             )
+        case .teal(let symbol, let weight, let size):
+            tintedTile(
+                top: Color(red: 0.16, green: 0.78, blue: 0.80),
+                bottom: Color(red: 0.05, green: 0.60, blue: 0.66),
+                symbol: symbol,
+                weight: weight,
+                size: size
+            )
         case .whiteGlass(let symbol, let foregroundTop, let foregroundBottom, let weight, let size):
             ZStack {
                 tileShape

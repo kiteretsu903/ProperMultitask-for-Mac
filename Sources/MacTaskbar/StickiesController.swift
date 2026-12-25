@@ -242,6 +242,7 @@ import TaskbarCore
     }
 
     private func releasePanel() {
+        panel?.orderOut(nil)
         _ = handoffMotion?.interrupt()
         handoffMotion = nil
         handoffMotionDestination = nil
@@ -254,7 +255,6 @@ import TaskbarCore
         pendingKeyFocusToken = nil
         targetPanelFrame = nil
         lastVisibleDisplayID = nil
-        panel?.orderOut(nil)
         panel = nil
         chrome = nil
         sceneModel = nil
@@ -262,12 +262,16 @@ import TaskbarCore
 
     private func stopHandoffMotion(restoreContent: Bool) {
         let hadMotion = handoffMotion != nil || handoffMotionDestination != nil
+        let restoredFrame = handoffMotionDestination ?? targetPanelFrame
         if let motion = handoffMotion {
             _ = motion.interrupt()
             handoffMotion = nil
         }
         handoffMotionDestination = nil
         guard hadMotion, restoreContent, let panel, let chrome else { return }
+        if panel.isVisible {
+            panel.disableScreenUpdatesUntilFlush()
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let layer = chrome.layer {
@@ -278,10 +282,14 @@ import TaskbarCore
             layer.anchorPoint = .zero
             layer.position = .zero
         }
+        if let restoredFrame, !panel.frame.equalTo(restoredFrame) {
+            panel.setFrame(restoredFrame, display: false)
+        }
         if panel.contentView !== chrome {
             chrome.removeFromSuperview()
             panel.contentView = chrome
         }
+        chrome.frame = NSRect(origin: .zero, size: panel.frame.size)
         chrome.clearCrossHandoffContentFade()
         CATransaction.commit()
     }
@@ -793,6 +801,16 @@ import TaskbarCore
     }
 
     private func finalizeHiddenState(orderOut: Bool) {
+        if let panel {
+            panel.allowKeyFocus = false
+            panel.ignoresMouseEvents = true
+            if panel.firstResponder != nil {
+                panel.makeFirstResponder(nil)
+            }
+            if orderOut {
+                panel.orderOut(nil)
+            }
+        }
         stopHandoffMotion(restoreContent: true)
         presentationCompletionWork?.cancel()
         presentationCompletionWork = nil
@@ -809,16 +827,6 @@ import TaskbarCore
         sceneModel?.searchQuery = ""
         sceneModel?.activeSearchEditNoteID = nil
         chrome?.resetTransientPresentationState()
-        if let panel {
-            panel.allowKeyFocus = false
-            panel.ignoresMouseEvents = true
-            if panel.firstResponder != nil {
-                panel.makeFirstResponder(nil)
-            }
-            if orderOut {
-                panel.orderOut(nil)
-            }
-        }
         chrome?.setPresentationPose(opacity: 1, translationY: 0)
         if orderOut, mode == .hidden, !isAnimatingOut, enabled {
             idleReleaseWork?.cancel()

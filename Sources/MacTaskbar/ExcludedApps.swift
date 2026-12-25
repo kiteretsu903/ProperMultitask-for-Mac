@@ -84,6 +84,7 @@ enum ExclusionErrorScope: Hashable {
     case taskbar
     case shelf
     case windowGesture
+    case quitWindowless
 }
 
 extension SettingsPanelModel {
@@ -331,6 +332,52 @@ extension SettingsPanelModel {
             self.refresh()
         }
     }
+
+    // MARK: Kept on Quit Windowless
+
+    var keptOnQuitWindowlessApps: [ExcludedTaskbarApp] {
+        resolvedApps(for: settings.excludedQuitAllApps)
+    }
+
+    func addKeptOnQuitWindowlessApps(_ ids: [String], clearError: Bool = true) {
+        let trimmed = ids
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let nonFinder = trimmed.filter { !RunningAppsGrouping.isFinderBundleID($0) }
+        guard !nonFinder.isEmpty else {
+            if trimmed.contains(where: RunningAppsGrouping.isFinderBundleID) {
+                setExclusionError("Finder is never quit by Quit Windowless.", for: .quitWindowless)
+            }
+            return
+        }
+        var updated = settings.excludedQuitAllApps
+        var seenLower = Set(updated.map { $0.lowercased() })
+        for id in nonFinder where seenLower.insert(id.lowercased()).inserted {
+            updated.append(id)
+        }
+        settings.excludedQuitAllApps = updated
+        if clearError {
+            setExclusionError("", for: .quitWindowless)
+        }
+        refresh()
+    }
+
+    func removeKeptOnQuitWindowlessApp(_ id: String) {
+        let lower = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        settings.excludedQuitAllApps.removeAll { $0.lowercased() == lower }
+        setExclusionError("", for: .quitWindowless)
+        refresh()
+    }
+
+    func chooseKeptOnQuitWindowlessApps() {
+        pickApplicationBundleIDs(
+            title: "Keep apps on Quit Windowless",
+            prompt: "Add",
+            scope: .quitWindowless
+        ) { [weak self] ids in
+            self?.addKeptOnQuitWindowlessApps(ids, clearError: false)
+        }
+    }
 }
 
 @MainActor private struct AppEntryRow: View {
@@ -514,6 +561,66 @@ extension SettingsPanelModel {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor struct KeptOnQuitWindowlessSettings: View {
+    @ObservedObject var model: SettingsPanelModel
+
+    var body: some View {
+        let kept = model.keptOnQuitWindowlessApps
+        let excludedLower = Set(model.settings.excludedQuitAllApps.map { $0.lowercased() })
+        let quickApps = model.runningRegularApps(excluding: Set(model.settings.excludedQuitAllApps))
+            .filter { !RunningAppsGrouping.isFinderBundleID($0.id) && !excludedLower.contains($0.id.lowercased()) }
+        let error = model.exclusionError(for: .quitWindowless)
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("These apps stay running when you use Quit Windowless.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if kept.isEmpty {
+                Text("No apps kept on Quit Windowless")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("kept-quit-windowless-empty")
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(kept) { app in
+                        AppEntryRow(
+                            app: app,
+                            actionSymbol: "minus.circle",
+                            actionHelp: "Remove \(app.name) from Kept on Quit Windowless",
+                            accessibilityLabel: "Remove \(app.name) from kept on quit windowless",
+                            accessibilityID: "remove-kept-quit-windowless-" + app.id
+                        ) {
+                            model.removeKeptOnQuitWindowlessApp(app.id)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("kept-quit-windowless-list")
+            }
+
+            HStack(spacing: 8) {
+                Button("Add App…") { model.chooseKeptOnQuitWindowlessApps() }
+                    .accessibilityIdentifier("add-kept-quit-windowless-app")
+                QuickAddRunningAppsMenu(
+                    runningApps: quickApps,
+                    buttonTitle: "Add Running App…",
+                    accessibilityID: "add-running-kept-quit-windowless-app",
+                    onSelect: { model.addKeptOnQuitWindowlessApps([$0]) }
+                )
+            }
+
+            if !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("kept-quit-windowless-error")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { model.refresh() }
     }
 }
 

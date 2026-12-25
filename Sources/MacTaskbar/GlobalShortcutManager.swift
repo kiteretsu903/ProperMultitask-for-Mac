@@ -240,6 +240,13 @@ private let globalHotKeyHandler: EventHandlerUPP = { _, event, context in
         return configured.map { "\($0.title): \(requestedSettings.bindings[$0]!.title)" }.joined(separator: ", ")
     }
 
+    var runningAppsSummaryStatus: String {
+        guard let combo = requestedSettings.bindings[.toggleRunningApps] else {
+            return "Not set"
+        }
+        return combo.title
+    }
+
     var statusFingerprint: String {
         let actionPart = ShortcutAction.allCases
             .map { "\($0.rawValue)=\(actionStates[$0]?.message ?? "Off")" }

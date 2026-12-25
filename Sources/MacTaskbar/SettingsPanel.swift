@@ -249,6 +249,7 @@ struct ShelfCategoryManagerData {
         let metadataIDs = Array(
             Set(s.excludedTaskbarApps)
                 .union(s.excludedWindowGestureApps)
+                .union(s.excludedQuitAllApps)
                 .union(s.pinnedTaskbarApps)
                 .union(s.taskbarAppDisplayOverrides.keys)
                 .union(hiddenIDs)
@@ -283,7 +284,7 @@ struct ShelfCategoryManagerData {
             "\(s.shelfGestureEnabled)|\(s.shelfGestureDisplay)|\(controller.globalGesture.status)|\(controller.globalGesture.registered)|\(controller.globalGesture.needsAttention)|\(controller.canRetryOpeningGesture)",
             "\(s.windowGestureSettings)|\(controller.windowGesture.status)|\(controller.windowGesture.engineSummary)|\(controller.windowGesture.registered)|\(controller.windowGesture.needsAttention)|\(controller.windowGesture.systemConflict)|\(controller.windowGesture.systemSettings.occupiedSwipeFingers.sorted().map(String.init).joined(separator: ","))",
             "\(s.stickiesEnabled)|\(s.stickiesOpenTrigger.rawValue)|\(s.stickiesCardSize.rawValue)|\(controller.stickies.noteCount)|\(controller.stickies.loadError ?? "")|\(controller.stickies.saveError ?? "")|\(controller.stickies.statusMessage)",
-            "\(s.runningAppsEnabled)|\(s.runningAppsOpenTrigger.rawValue)|\(s.runningAppsShowCountBadge)|\(s.excludedQuitAllApps.joined(separator: "|"))",
+            "\(s.runningAppsEnabled)|\(s.runningAppsOpenTrigger.rawValue)|\(s.runningAppsShowCountBadge)|\(s.stopBackgroundOnQuit)|\(s.excludedQuitAllApps.joined(separator: "|"))",
         ]
         let next = values.joined(separator: "\n")
         guard next != fingerprint else { return }
@@ -447,6 +448,7 @@ struct ShelfCategoryManagerData {
             case .windows: windows
             case .previews: previews
             case .launchpad: launchpad
+            case .runningApps: runningApps
             case .stickies: stickies
             case .shortcuts: ShortcutsSettingsSections(model: model)
             case .gestures: gestures
@@ -825,30 +827,6 @@ struct ShelfCategoryManagerData {
                     )
                 } header: {
                     sectionTitle("Capsules")
-                }
-
-                Section {
-                    toggle(
-                        "Show Running Apps button",
-                        \Settings.runningAppsEnabled,
-                        id: "running-apps-enabled"
-                    )
-
-                    Picker("Open on", selection: model.binding(\Settings.runningAppsOpenTrigger)) {
-                        ForEach(PopoverOpenTrigger.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(!settings.runningAppsEnabled)
-                    .accessibilityIdentifier("running-apps-open-trigger")
-
-                    toggle(
-                        "Show running app count",
-                        \Settings.runningAppsShowCountBadge,
-                        id: "running-apps-show-count"
-                    )
-                    .disabled(!settings.runningAppsEnabled)
-                } header: {
-                    sectionTitle("Running Apps")
                 }
 
                 Section {
@@ -1264,6 +1242,80 @@ struct ShelfCategoryManagerData {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var runningApps: some View {
+        Group {
+            if settings.appPanelOnlyMode {
+                AppPanelOnlyBanner(title: "Running Apps is unavailable in App Panel only mode.") {
+                    model.appPanelOnlyMode.wrappedValue = false
+                }
+            }
+
+            Group {
+                Section {
+                    toggle(
+                        "Show Running Apps button",
+                        \Settings.runningAppsEnabled,
+                        id: "running-apps-enabled"
+                    )
+
+                    Picker("Open on", selection: model.binding(\Settings.runningAppsOpenTrigger)) {
+                        ForEach(PopoverOpenTrigger.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!settings.runningAppsEnabled)
+                    .accessibilityIdentifier("running-apps-open-trigger")
+
+                    toggle(
+                        "Show running app count",
+                        \Settings.runningAppsShowCountBadge,
+                        id: "running-apps-show-count"
+                    )
+                    .disabled(!settings.runningAppsEnabled)
+                } header: {
+                    sectionTitle("Running Apps")
+                }
+
+                if #available(macOS 27.0, *) {
+                    Section {
+                        toggle(
+                            "Stop background activity when quitting",
+                            \Settings.stopBackgroundOnQuit,
+                            subtitle: "Quitting an app from Running Apps, the taskbar, or window previews also stops any background helper processes it leaves running.",
+                            id: "stop-background-on-quit"
+                        )
+                    } header: {
+                        sectionTitle("Quitting")
+                    }
+                }
+
+                Section {
+                    KeptOnQuitWindowlessSettings(model: model)
+                } header: {
+                    sectionTitle("Kept on Quit Windowless")
+                }
+
+                Section {
+                    HStack {
+                        Text("Toggle Running Apps")
+                        Spacer()
+                        Text(model.controller.globalShortcut.runningAppsSummaryStatus)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityIdentifier("running-apps-shortcuts-status")
+
+                    Button("Configure in Shortcuts…") {
+                        model.owner?.navigation.select(.shortcuts)
+                    }
+                    .accessibilityIdentifier("running-apps-open-shortcuts-tab")
+                } header: {
+                    sectionTitle("Shortcuts")
+                }
+            }
+            .disabled(settings.appPanelOnlyMode)
+        }
     }
 
     private var stickies: some View {

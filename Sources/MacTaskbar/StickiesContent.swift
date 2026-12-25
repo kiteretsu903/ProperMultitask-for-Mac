@@ -1019,7 +1019,6 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
     }
 
     private func applySurfaceColors() {
-        let hoveredRest = !isExpanded && isHovered
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if style.usesLiquidGlass {
@@ -1030,7 +1029,7 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
             pillLayer.borderColor = nil
             toggleButton.contentTintColor = isExpanded
                 ? .controlAccentColor
-                : NSColor.labelColor.withAlphaComponent(hoveredRest ? 0.88 : 0.68)
+                : (dark ? .white : .labelColor)
             searchField.textColor = dark ? .white : .labelColor
         } else {
             let visible = isHovered || contentContainer.superview === self
@@ -1271,12 +1270,21 @@ private struct OuterGridScrollMinYKey: PreferenceKey {
         let targetWidth = isExpanded ? clampedExpandedWidth : collapsedSize
 
         ZStack(alignment: .leading) {
-            if style.usesLiquidGlass {
-                PreviewPlate(
-                    style: style,
-                    radius: collapsedSize / 2,
-                    interactive: true
-                )
+            if style.usesLiquidGlass, #available(macOS 26.0, *) {
+                ZStack {
+                    ShelfExteriorShadow(
+                        shape: Capsule(),
+                        opacity: style.dark ? 0.25 : 0.14,
+                        radius: 8,
+                        y: 3
+                    )
+                    .allowsHitTesting(false)
+
+                    Color.clear
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .environment(\.appearsActive, true)
+                }
+                .accessibilityHidden(true)
                 .frame(width: targetWidth, height: collapsedSize)
                 .animation(glassAnimation, value: isExpanded)
                 .id(resetToken)

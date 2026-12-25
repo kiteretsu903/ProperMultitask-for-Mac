@@ -104,12 +104,14 @@ import XCTest
         XCTAssertTrue(settings.runningAppsEnabled)
         XCTAssertEqual(settings.runningAppsOpenTrigger, .hover)
         XCTAssertTrue(settings.runningAppsShowCountBadge)
+        XCTAssertFalse(settings.stopBackgroundOnQuit)
         XCTAssertEqual(settings.excludedQuitAllApps, [])
         XCTAssertEqual(settings.stickiesOpenTrigger, .hover)
 
         settings.runningAppsEnabled = false
         settings.runningAppsOpenTrigger = .click
         settings.runningAppsShowCountBadge = false
+        settings.stopBackgroundOnQuit = true
         settings.excludedQuitAllApps = [" com.b.app ", "", "com.a.app", "com.b.app"]
         settings.stickiesOpenTrigger = .click
 
@@ -117,6 +119,7 @@ import XCTest
         XCTAssertFalse(reloaded.runningAppsEnabled)
         XCTAssertEqual(reloaded.runningAppsOpenTrigger, .click)
         XCTAssertFalse(reloaded.runningAppsShowCountBadge)
+        XCTAssertTrue(reloaded.stopBackgroundOnQuit)
         XCTAssertEqual(reloaded.excludedQuitAllApps, ["com.a.app", "com.b.app"])
         XCTAssertEqual(reloaded.stickiesOpenTrigger, .click)
     }
@@ -545,7 +548,12 @@ import XCTest
                            "Unchanged anchor update must keep active PanelMotion running")
         }
 
-        // Mid-handoff hide restores RunningAppsChrome cleanly after close.
+        // Mid-handoff hide restores RunningAppsChrome cleanly and restores resting frame (not giant envelope).
+        let restingPlateSize = RunningAppsLayout.compute(
+            snapshot: snapshot,
+            availableHeight: RunningAppsLayout.availableHeightCap(forVisibleHeight: screen.visibleFrame.height)
+        )
+        let expectedRestingWidth = restingPlateSize.plateWidth + PreviewChrome.shadowInset * 2
         runningApps.hide(animated: true)
         XCTAssertEqual(runningApps.mode, .hidden)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -553,6 +561,36 @@ import XCTest
         }
         XCTAssertFalse(runningPanel.isVisible)
         XCTAssertTrue(runningPanel.contentView is RunningAppsChrome)
+        XCTAssertEqual(runningPanel.frame.width, expectedRestingWidth, accuracy: 1)
+
+        // Same interrupted-handoff hide protection on StickiesController: capture baseline resting frame first.
+        stickies.toggle(at: stickiesAnchor, on: screen, style: style, cardSize: .standard)
+        let stickiesPanel = try XCTUnwrap(stickies.panel)
+        let expectedStickiesRestingFrame = stickiesPanel.frame
+        stickies.hide(animated: false)
+
+        let widePose = HoverPopoverPose(
+            plateFrame: NSRect(x: runningAnchor.minX, y: runningAnchor.maxY + HoverPopoverMotion.anchorGap, width: 468, height: 220),
+            alpha: 1
+        )
+        stickies.scheduleHover(
+            anchor: stickiesAnchor,
+            screen: screen,
+            style: style,
+            cardSize: .standard,
+            showDelay: 0.5,
+            handoffFrom: widePose
+        )
+        let stickiesEnvelopeWidth = stickiesPanel.frame.width
+        stickies.hide(animated: true)
+        XCTAssertEqual(stickies.mode, .hidden)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            try await Task.sleep(for: .milliseconds(220))
+            XCTAssertGreaterThan(stickiesEnvelopeWidth, expectedStickiesRestingFrame.width + 1)
+        }
+        XCTAssertFalse(stickiesPanel.isVisible)
+        XCTAssertTrue(stickiesPanel.contentView is StickiesChrome)
+        XCTAssertEqual(stickiesPanel.frame.width, expectedStickiesRestingFrame.width, accuracy: 1)
     }
 
     func testShortcutGatingContextMenusAndControllerIntegration() {
@@ -585,6 +623,7 @@ import XCTest
 
         global.configure(settings: shortcutSettings, stickiesEnabled: true, runningAppsEnabled: false)
         XCTAssertEqual(global.state(for: .toggleRunningApps), .unavailable("Running Apps is turned off."))
+        XCTAssertEqual(global.runningAppsSummaryStatus, "⌥R")
         XCTAssertFalse(registeredIDs.contains(ShortcutAction.toggleRunningApps.hotKeyID))
 
         global.configure(settings: shortcutSettings, stickiesEnabled: true, runningAppsEnabled: true)
@@ -592,6 +631,10 @@ import XCTest
         XCTAssertTrue(registeredIDs.contains(ShortcutAction.toggleRunningApps.hotKeyID))
         XCTAssertTrue(global.receiveHotKey(id: ShortcutAction.toggleRunningApps.hotKeyID, kind: UInt32(kEventHotKeyPressed)))
         XCTAssertEqual(fired, [.action(.toggleRunningApps)])
+
+        let clearedShortcuts = ShortcutSettings(appPanelMode: .off)
+        global.configure(settings: clearedShortcuts, stickiesEnabled: true, runningAppsEnabled: true)
+        XCTAssertEqual(global.runningAppsSummaryStatus, "Not set")
 
         let controller = TaskbarController(stateDirectory: dir, e2e: false, settingsSuite: suite)
         defer { controller.stopInventoryRefresh() }
@@ -788,5 +831,134 @@ import XCTest
         XCTAssertEqual(panel.runningAppsButton.controlPresentation?.showsCountBadge, false)
         XCTAssertTrue(panel.runningAppsButton.roundedSquare)
         XCTAssertEqual(panel.runningAppsButton.toolTip, "Running Apps (\(liveSnapshot.badgeCount))")
+    }
+
+    func testRunningAppsSettingsPageKeptManagerRowHintsAndFinderQuitGuard() async throws {
+        _ = NSApplication.shared
+        let dir = tempDir("running-apps-settings")
+        let suite = "app.mactaskbar.running-apps-settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        // Dedicated Running Apps settings page sits under Features between App Panel and Stickies.
+        XCTAssertEqual(SettingsSidebarSection.features.pages, [.launchpad, .runningApps, .stickies])
+        XCTAssertEqual(SettingsPage.runningApps.title, "Running Apps")
+
+        let controller = TaskbarController(stateDirectory: dir, e2e: false, settingsSuite: suite)
+        defer { controller.stopInventoryRefresh() }
+
+        let model = SettingsPanelModel(settings: controller.settings, controller: controller)
+        model.refresh()
+        let revBeforeStopBg = model.revision
+        controller.settings.stopBackgroundOnQuit = true
+        model.refresh()
+        XCTAssertNotEqual(model.revision, revBeforeStopBg)
+
+        // Kept on Quit Windowless manager adds/removes bundle IDs and refuses Finder.
+        model.addKeptOnQuitWindowlessApps([RunningAppsGrouping.finderBundleID])
+        XCTAssertEqual(controller.settings.excludedQuitAllApps, [])
+        XCTAssertFalse(model.exclusionError(for: .quitWindowless).isEmpty)
+
+        model.addKeptOnQuitWindowlessApps(["com.example.kept", "COM.EXAMPLE.KEPT", RunningAppsGrouping.finderBundleID])
+        XCTAssertEqual(controller.settings.excludedQuitAllApps, ["com.example.kept"])
+        XCTAssertEqual(model.keptOnQuitWindowlessApps.map(\.id), ["com.example.kept"])
+        XCTAssertTrue(model.exclusionError(for: .quitWindowless).isEmpty)
+
+        model.removeKeptOnQuitWindowlessApp("com.example.kept")
+        XCTAssertEqual(controller.settings.excludedQuitAllApps, [])
+
+        // Finder guard in RunningAppsMonitor.quitRunningApplication refuses to quit Finder.
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: RunningAppsGrouping.finderBundleID).first {
+            let monitor = RunningAppsMonitor()
+            defer { monitor.stop() }
+            XCTAssertFalse(monitor.quitRunningApplication(finder, force: false, stopBackgroundAfterExit: true))
+        }
+
+        // Rendered RunningAppsPopoverView omits Minimized/Hidden hints and keeps accessible Kept label.
+        let snapshot = RunningAppsSnapshot(
+            noOpenWindows: [
+                RunningAppEntry(
+                    id: "pid:301",
+                    pid: 301,
+                    processStartTime: 1000,
+                    bundleID: "com.example.kept",
+                    name: "KeptApp",
+                    bundlePath: "/Applications/KeptApp.app",
+                    section: .noOpenWindows,
+                    windowCount: 0,
+                    isHidden: false,
+                    isMinimizedOnly: false,
+                    isFrontmost: false,
+                    isFinder: false,
+                    canQuit: true,
+                    isSkippedOnQuitAll: true,
+                    coalitionPIDs: []
+                ),
+            ],
+            running: [
+                RunningAppEntry(
+                    id: "pid:302",
+                    pid: 302,
+                    processStartTime: 1001,
+                    bundleID: "com.example.hidden",
+                    name: "Notes",
+                    bundlePath: "/Applications/Notes.app",
+                    section: .running,
+                    windowCount: 1,
+                    isHidden: true,
+                    isMinimizedOnly: false,
+                    isFrontmost: false,
+                    isFinder: false,
+                    canQuit: true,
+                    isSkippedOnQuitAll: false,
+                    coalitionPIDs: []
+                ),
+                RunningAppEntry(
+                    id: "pid:303",
+                    pid: 303,
+                    processStartTime: 1002,
+                    bundleID: "com.example.minimized",
+                    name: "Safari",
+                    bundlePath: "/Applications/Safari.app",
+                    section: .running,
+                    windowCount: 1,
+                    isHidden: false,
+                    isMinimizedOnly: true,
+                    isFrontmost: false,
+                    isFinder: false,
+                    canQuit: true,
+                    isSkippedOnQuitAll: false,
+                    coalitionPIDs: []
+                ),
+            ],
+            background: [],
+            hasWindowAccess: true
+        )
+
+        // Row accessibility labels omit Minimized/Hidden hints and keep "kept on quit windowless" for Kept entries.
+        let keptLabel = RunningAppRowView.accessibilityLabel(for: snapshot.noOpenWindows[0])
+        XCTAssertEqual(keptLabel, "KeptApp, kept on quit windowless")
+
+        let hiddenLabel = RunningAppRowView.accessibilityLabel(for: snapshot.running[0])
+        XCTAssertEqual(hiddenLabel, "Notes")
+        XCTAssertFalse(hiddenLabel.localizedCaseInsensitiveContains("hidden"))
+
+        let minimizedLabel = RunningAppRowView.accessibilityLabel(for: snapshot.running[1])
+        XCTAssertEqual(minimizedLabel, "Safari")
+        XCTAssertFalse(minimizedLabel.localizedCaseInsensitiveContains("minimized"))
+
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let anchor = NSRect(x: screen.frame.minX + 80, y: screen.frame.minY + 40, width: 48, height: 32)
+        let popover = RunningAppsController()
+        defer { popover.hide(animated: false) }
+        popover.snapshotProvider = { snapshot }
+        popover.open(at: anchor, on: screen, style: TaskbarStyle(renderingMode: .liquidGlass), mode: .locked)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(popover.isVisible)
+        let contentView = try XCTUnwrap(popover.panel?.contentView)
+        contentView.layoutSubtreeIfNeeded()
     }
 }
