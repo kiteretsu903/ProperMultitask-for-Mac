@@ -438,9 +438,10 @@ import XCTest
         let panel = try XCTUnwrap(NSApp.windows.first { $0 is PreviewPanel && $0.isVisible && !$0.ignoresMouseEvents })
         let scroll = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSScrollView }.first)
         let document = try XCTUnwrap(scroll.documentView)
-        let images = document.subviews.flatMap(\.subviews).compactMap { $0 as? NSImageView }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let images = descendants(document).compactMap { $0 as? NSImageView }
         func missingLabels() -> [NSTextField] {
-            document.subviews.flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? NSTextField }
+            descendants(document).compactMap { $0 as? NSTextField }
                 .filter { $0.stringValue == L10n.tr("No Preview") }
         }
         XCTAssertTrue(images.contains { $0.image === image && $0.alphaValue == 1 })
@@ -456,7 +457,7 @@ import XCTest
         let message = missing.convert(missing.bounds,to:document)
         XCTAssertTrue(card.contains(message))
         let capsules = try statuses.map { status in
-            let view = try XCTUnwrap(document.subviews.flatMap(\.subviews).first { view in
+            let view = try XCTUnwrap(descendants(document).first { view in
                 view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == status }
             })
             return view.convert(view.bounds,to:document)

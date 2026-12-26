@@ -15,22 +15,30 @@ struct SwitcherItem {
     let statuses: [String]
     let canPreview: Bool
 
+    enum Group: Hashable {
+        case windows(String)
+        case application(NSRunningApplication)
+    }
+
+    var group: Group {
+        switch id {
+        case .window: return .windows(bundle)
+        case .application(let app): return .application(app)
+        }
+    }
+
     var applicationLabel: String { ([appName]+statuses).joined(separator:"\u{2002}") }
 }
 
-/// Frames are in flipped document coordinates. Row segments share one plate.
+/// Frames are in flipped document coordinates. Each tile is independently selectable.
 struct SwitcherLayout {
     static let margin: CGFloat = 16
-    static let iconSize: CGFloat = 22
-    static let iconInset: CGFloat = 12
-    static let cardInset: CGFloat = 7
-    static let imageInset = iconInset - cardInset
-    static let plateRadius = iconInset + 8
-    static let selectionRadius = plateRadius - cardInset
-    static let thumbnailRadius = selectionRadius - imageInset
-    static let titleHeight: CGFloat = 29
-    static let capsuleIcon: CGFloat = 20
-    static let capsuleInset: CGFloat = 10
+    static let iconSize: CGFloat = 20
+    static let imageInset: CGFloat = 5
+    static let cardContour = ConcentricCapsule(iconSide:iconSize,padding:7)
+    static let selectionContour = cardContour.inset(by:-imageInset)
+    static let capsuleContour = ConcentricCapsule(iconSide:20,padding:6)
+    static let capsuleTrailing: CGFloat = 10
     static let labelGap: CGFloat = 7
 
     struct Plate {
@@ -46,80 +54,10 @@ struct SwitcherLayout {
     let document: CGSize
     let viewport: CGSize
 
-    // Minimize row count, then squared widths (equivalent to variance for a fixed count).
-    // Bound the search on the shortcut path. Large inventories use decreasing-width packing.
-    private static func balanced(_ groups: [Plate], width: CGFloat, gap: CGFloat) -> [[Plate]] {
-        if groups.isEmpty { return [] }
-        let sorted = groups.sorted { $0.frame.width > $1.frame.width }
-        var rows: [[Plate]] = [], spans: [CGFloat] = []
-        for group in sorted {
-            if let r = spans.firstIndex(where:{ $0 + gap + group.frame.width <= width }) {
-                rows[r].append(group)
-                spans[r] += gap + group.frame.width
-            } else {
-                rows.append([group])
-                spans.append(group.frame.width)
-            }
-        }
-        var best = rows
-        var cost = spans.reduce(CGFloat.zero) { $0 + $1 * $1 }
-        if rows.count > 1 {
-            rows.removeAll()
-            spans.removeAll()
-            func consider() {
-                let score = spans.reduce(CGFloat.zero) { $0 + $1 * $1 }
-                if rows.count < best.count || score < cost {
-                    best = rows
-                    cost = score
-                }
-            }
-            func place(_ i: Int) {
-                if i == sorted.count { consider(); return }
-                let group = sorted[i]
-                var tried = Set<CGFloat>()
-                for r in spans.indices {
-                    let old = spans[r]
-                    let next = old + gap + group.frame.width
-                    if next > width || !tried.insert(old).inserted { continue }
-                    spans[r] = next
-                    rows[r].append(group)
-                    place(i+1)
-                    rows[r].removeLast()
-                    spans[r] = old
-                }
-                if rows.count < best.count {
-                    rows.append([group])
-                    spans.append(group.frame.width)
-                    place(i+1)
-                    rows.removeLast()
-                    spans.removeLast()
-                }
-            }
-            if groups.count <= 10 {
-                place(0)
-            } else {
-                // Try the same row count with the widest groups spread across rows.
-                rows = Array(repeating:[],count:best.count)
-                spans = Array(repeating:0,count:best.count)
-                for group in sorted {
-                    let r = spans.indices.min { spans[$0] < spans[$1] }!
-                    let next = spans[r] + (rows[r].isEmpty ? 0 : gap) + group.frame.width
-                    if next > width { break }
-                    rows[r].append(group)
-                    spans[r] = next
-                }
-                if rows.reduce(0,{ $0 + $1.count }) == groups.count { consider() }
-            }
-        }
-        return best.map { $0.sorted { $0.range.lowerBound < $1.range.lowerBound } }
-            .sorted { $0[0].range.lowerBound < $1[0].range.lowerBound }
-    }
-
     init(items: [SwitcherItem], screen: CGSize, previewHeight: CGFloat) {
         let width = floor(screen.width * 0.9) - 2 * Self.margin
         let height = floor(screen.height * 0.92) - 2 * Self.margin
-        let inset = Self.cardInset, gap: CGFloat = 14
-        let header = Self.iconInset + Self.iconSize + Self.imageInset, line: CGFloat = 36
+        let gap: CGFloat = 12, cardGap: CGFloat = 2, line: CGFloat = 38
         let rowGap: CGFloat = 2, columnGap: CGFloat = 4
         var groups: [(range: Range<Int>, kind: Plate.Kind)] = []
         var footer: [[Plate]] = []
@@ -130,21 +68,18 @@ struct SwitcherLayout {
                 let text = items[start].applicationLabel as NSString
                 let measured = text.size(withAttributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium)])
                 // Include the label cell's horizontal insets.
-                let span = min(width,ceil(measured.width)+6+Self.capsuleIcon+Self.labelGap+2*Self.capsuleInset)
+                let span = min(width,ceil(measured.width)+6+Self.capsuleContour.iconSide+Self.labelGap+Self.capsuleContour.padding+Self.capsuleTrailing)
                 if footer.isEmpty || footerWidth + gap + span > width {
                     footer.append([])
                     footerWidth = 0
                 }
-                footer[footer.count-1].append(Plate(frame:CGRect(x:0,y:0,width:span,height:32),
+                footer[footer.count-1].append(Plate(frame:CGRect(x:0,y:0,width:span,height:Self.capsuleContour.span),
                     range:start..<(start+1),columns:1,kind:.application))
                 footerWidth += (footerWidth == 0 ? 0 : gap) + span
                 start += 1
                 continue
             }
-            let end = items[start...].firstIndex {
-                if case .application = $0.id { return true }
-                return $0.bundle != items[start].bundle
-            } ?? items.count
+            let end = items[start...].firstIndex { $0.group != items[start].group } ?? items.count
             let range = start..<end
             groups.append((range,items[range].contains(where: \.canPreview) ? .tiles : .grid))
             start = end
@@ -153,22 +88,17 @@ struct SwitcherLayout {
         var cards: [CGRect] = [], panels: [Plate] = []
         var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
         var bestVisibleCount = -1
-        let chrome = header + inset + Self.imageInset + Self.titleHeight
+        let chrome = 2*Self.imageInset + Self.cardContour.span
         let target = min(previewHeight, max(90, height - chrome))
         for h in stride(from: target, through: max(90, target-20), by: -10) {
-            let widths = items.map { item in
-                let ratio = item.size.width / item.size.height
-                let imageWidth = max(92, floor(h * min(ratio,2.8)))
-                return min(width - 2*inset, imageWidth + 2*Self.imageInset)
-            }
-            let tileHeight = h + Self.imageInset + Self.titleHeight
-            let maxLines = max(4,Int((tileHeight+rowGap)/(line+rowGap)))
-            var rows: [[Plate]] = [], whole: [Plate] = []
+            let tileHeight = h + chrome
+            let maxLines = max(1,Int((tileHeight+rowGap)/(line+rowGap)))
+            var rows: [[Plate]] = []
+            var rowWidths: [CGFloat] = []
             for (group,kind) in groups {
                 var first = group.lowerBound
                 while first < group.upperBound {
-                    var last = first, span = 2*inset, columns = 1
-                    var contentHeight = tileHeight
+                    let last: Int, columns: Int, span: CGFloat, contentHeight: CGFloat
                     if kind == .grid {
                         columns = min(2,group.count)
                         last = min(group.upperBound,first+columns*maxLines)
@@ -176,27 +106,29 @@ struct SwitcherLayout {
                         let lines = (last - first + columns - 1) / columns
                         contentHeight = CGFloat(lines)*(line+rowGap)-rowGap
                     } else {
-                        while last < group.upperBound && span + widths[last] <= width {
-                            span += widths[last]
-                            last += 1
-                        }
+                        columns = 1
+                        last = first+1
+                        let size = items[first].size
+                        let imageWidth = max(92,floor(h * min(size.width/size.height,2.8)))
+                        span = min(width,imageWidth + 2*Self.imageInset)
+                        contentHeight = tileHeight
                     }
-                    let frame = CGRect(x:0,y:0,width:span,height:header+contentHeight+inset)
-                    let plate = Plate(frame:frame,range:first..<last,columns:columns,kind:kind)
-                    if last == group.upperBound {
-                        whole.append(plate)
-                    } else {
-                        // Keep segments of an oversized application adjacent and in window order.
-                        rows += Self.balanced(whole,width:width,gap:gap)
-                        whole.removeAll()
-                        rows.append([plate])
+                    // Flow across group boundaries. A continued text grid starts on the next row.
+                    if rows.isEmpty || (kind == .grid && first > group.lowerBound) ||
+                        rowWidths.last! + cardGap + span > width {
+                        rows.append([])
+                        rowWidths.append(0)
                     }
+                    let r = rows.count-1
+                    let x = rowWidths[r] + (rows[r].isEmpty ? 0 : cardGap)
+                    let frame = CGRect(x:x,y:0,width:span,height:contentHeight)
+                    rows[r].append(Plate(frame:frame,range:first..<last,columns:columns,kind:kind))
+                    rowWidths[r] = frame.maxX
                     first = last
                 }
             }
-            rows += Self.balanced(whole,width:width,gap:gap)
             rows += footer
-            let rowWidths = rows.map { row in row.reduce(-gap) { $0 + gap + $1.frame.width } }
+            rowWidths += footer.map { row in row.reduce(-gap) { $0 + gap + $1.frame.width } }
             let heights = rows.map { $0.map(\.frame.height).max()! }
             let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
             // Use vertical space first. Shrink only to expose more windows in complete rows.
@@ -221,28 +153,21 @@ struct SwitcherLayout {
                 var offset = floor((usedWidth-rowWidths[r])/2)
                 for plate in row {
                     var frame = plate.frame.offsetBy(dx:offset,dy:y)
-                    offset += frame.width + gap
-                    var x = frame.minX + inset
-                    switch plate.kind {
-                    case .application:
-                        cards.append(frame)
-                    case .grid:
+                    if plate.kind == .application { offset += frame.width + gap }
+                    if plate.kind == .grid {
                         frame.size.height = heights[r]
                         let lines = CGFloat((plate.range.count + plate.columns - 1) / plate.columns)
-                        let area = frame.height-header-inset+rowGap
+                        let area = frame.height+rowGap
                         let step = min(56,floor(area/lines))
-                        let top = frame.minY + header + floor((area-step*lines)/2)
-                        let column = (frame.width-2*inset+columnGap)/CGFloat(plate.columns)
+                        let top = frame.minY + (area-step*lines)/2
+                        let column = (frame.width+columnGap)/CGFloat(plate.columns)
                         for i in 0..<plate.range.count {
                             let (row,col) = i.quotientAndRemainder(dividingBy:plate.columns)
-                            cards.append(CGRect(x:x+CGFloat(col)*column,y:top+CGFloat(row)*step,
+                            cards.append(CGRect(x:frame.minX+CGFloat(col)*column,y:top+CGFloat(row)*step,
                                                 width:column-columnGap,height:step-rowGap))
                         }
-                    case .tiles:
-                        for i in plate.range {
-                            cards.append(CGRect(x:x,y:y+header,width:widths[i],height:tileHeight))
-                            x += widths[i]
-                        }
+                    } else {
+                        cards.append(frame)
                     }
                     let first = ordered.count
                     ordered.append(contentsOf:items[plate.range])
@@ -295,9 +220,9 @@ struct SwitcherSession {
 
     init?(recent: [SwitcherItem], current: SwitcherID?, direction: Int, screen: CGSize, previewHeight: CGFloat) {
         guard !recent.isEmpty else { return nil }
-        let grouped = Dictionary(grouping:recent,by: \.bundle)
-        var seen = Set<String>()
-        let ordered = recent.filter { seen.insert($0.bundle).inserted }.flatMap { grouped[$0.bundle]! }
+        let grouped = Dictionary(grouping:recent,by: \.group)
+        var seen = Set<SwitcherItem.Group>()
+        let ordered = recent.filter { seen.insert($0.group).inserted }.flatMap { grouped[$0.group]! }
         layout = SwitcherLayout(items:ordered,screen:screen,previewHeight:previewHeight)
         if direction > 0 {
             let previous = recent.first { $0.id != current } ?? recent[0]
@@ -309,16 +234,15 @@ struct SwitcherSession {
     }
 
     mutating func navigate(_ command: SwitcherCommand) {
-        let bundle = items[selected].bundle
         switch command {
         case .step(let delta):
             selected = (selected + delta + items.count) % items.count
         case .group(let delta):
-            let starts = items.indices.filter { $0 == 0 || items[$0-1].bundle != items[$0].bundle }
-            let group = starts.firstIndex { items[$0].bundle == bundle }!
+            let starts = items.indices.filter { $0 == 0 || items[$0-1].group != items[$0].group }
+            let group = starts.lastIndex { $0 <= selected }!
             selected = starts[(group + delta + starts.count) % starts.count]
         case .within(let delta):
-            let members = items.indices.filter { items[$0].bundle == bundle }
+            let members = items.indices.filter { items[$0].group == items[selected].group }
             selected = members[(members.firstIndex(of:selected)! + delta + members.count) % members.count]
         case .arrow(let dx,let dy):
             selected = layout.neighbor(of:selected,dx:dx,dy:dy)

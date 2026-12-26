@@ -112,13 +112,18 @@ import TaskbarCore
                                           previewHeight:controller.settings.switcherPreviewHeight) else { return }
         session = start
         controller.prepareForWindowSwitcher()
+        let delay = controller.settings.switcherShowDelay
         let work = DispatchWorkItem { [weak self] in
             guard let self, let session = self.session else { return }
-            self.overlay = SwitcherPanel(session:session,screen:screen,controller:self.controller)
             self.pending = nil
+            self.overlay = SwitcherPanel(session:session,screen:screen,controller:self.controller)
         }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.1,execute:work)
+        if delay == 0 {
+            work.perform()
+        } else {
+            pending = work
+            DispatchQueue.main.asyncAfter(deadline:.now()+delay/1000,execute:work)
+        }
     }
 
     func pointer(_ event: NSEvent.EventType?) {
@@ -167,7 +172,13 @@ import TaskbarCore
         default:
             session.navigate(command)
             self.session = session
-            overlay?.select(session.selected)
+            // Show the new selection directly, without flashing the first target.
+            if let pending {
+                pending.perform()
+                pending.cancel()
+            } else {
+                overlay?.select(session.selected)
+            }
         }
     }
 

@@ -610,6 +610,7 @@
 "Prevents maximized windows from overlapping the taskbar." = "Prevents maximized windows from overlapping the taskbar.";
 "Preview Behavior" = "Preview Behavior";
 "Preview height" = "Preview height";
+"Press Tab again to show the switcher immediately." = "Press Tab again to show the switcher immediately.";
 "Preview image caching" = "Preview image caching";
 "Preview unavailable" = "Preview unavailable";
 "Previews" = "Previews";
@@ -686,6 +687,7 @@
 "Reset custom categories?" = "Reset custom categories?";
 "Reset keyboard shortcuts?" = "Reset keyboard shortcuts?";
 "Reset preview height" = "Reset preview height";
+"Reset show delay" = "Reset show delay";
 "Reset to Defaults" = "Reset to Defaults";
 "Resize Sticky Cards" = "Resize Sticky Cards";
 "Restart Once" = "Restart Once";

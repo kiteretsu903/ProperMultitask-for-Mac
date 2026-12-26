@@ -610,6 +610,7 @@
 "Prevents maximized windows from overlapping the taskbar." = "防止最大化窗口遮挡任务栏。";
 "Preview Behavior" = "预览行为";
 "Preview height" = "预览高度";
+"Press Tab again to show the switcher immediately." = "再次按下Tab键，立即显示窗口切换器。";
 "Preview image caching" = "缓存预览图像";
 "Preview unavailable" = "预览不可用";
 "Previews" = "窗口预览";
@@ -686,6 +687,7 @@
 "Reset custom categories?" = "重置自定义分类？";
 "Reset keyboard shortcuts?" = "重置键盘快捷键？";
 "Reset preview height" = "恢复默认预览高度";
+"Reset show delay" = "恢复默认显示延迟";
 "Reset to Defaults" = "恢复默认设置";
 "Resize Sticky Cards" = "调整便签卡片高度";
 "Restart Once" = "仅重启一次";

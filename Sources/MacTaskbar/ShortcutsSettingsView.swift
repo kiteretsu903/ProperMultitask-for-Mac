@@ -453,14 +453,48 @@ import TaskbarCore
 @MainActor struct SwitcherSettingsSections: View {
     @ObservedObject var model: SettingsPanelModel
 
+    private func slider(_ title: String, key: ReferenceWritableKeyPath<Settings,Double>,
+                        range: ClosedRange<Double>, initial: Double, unit: String,
+                        reset: String, id: String, resetID: String) -> some View {
+        let value = Binding<Double>(get: { model.settings[keyPath:key] }, set: { newValue in
+            model.objectWillChange.send()
+            model.settings[keyPath:key] = newValue.rounded()
+        })
+        let amount = "\(Int(value.wrappedValue)) \(unit)"
+        return HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 8)
+            Slider(value:value,in:range)
+                .labelsHidden()
+                .frame(width:200)
+                .overlay(alignment:.bottom) {
+                    let fraction = (initial - range.lowerBound) / (range.upperBound - range.lowerBound)
+                    // The thumb center travels 180 pt on this 200 pt slider.
+                    Capsule().fill(.secondary).frame(width:2,height:4)
+                        .offset(x:(fraction - 0.5) * 180,y:6)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityLabel(title)
+                .accessibilityValue(amount)
+                .accessibilityIdentifier(id)
+            Text(amount)
+                .monospacedDigit().foregroundStyle(.secondary)
+                .frame(width:52,alignment:.trailing)
+            Button {
+                value.wrappedValue = initial
+            } label: {
+                Image(systemName:"arrow.counterclockwise")
+            }
+            .buttonStyle(.borderless)
+            .help(reset)
+            .accessibilityLabel(reset)
+            .accessibilityIdentifier(resetID)
+        }
+    }
+
     var body: some View {
         let settings = model.settings
         let shortcuts = model.binding(\Settings.shortcutSettings)
-        let height = Binding<Double>(get: { settings.switcherPreviewHeight }, set: { value in
-            // Only this illustration and the next switcher session consume the size.
-            model.objectWillChange.send()
-            settings.switcherPreviewHeight = value.rounded()
-        })
         Section {
             Toggle(L10n.tr("Replace system ⌘Tab"), isOn: shortcuts.replaceCommandTab)
                 .accessibilityIdentifier("switcher-enabled")
@@ -471,38 +505,17 @@ import TaskbarCore
                 Text(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
                     .font(.caption).foregroundStyle(.orange)
             }
+            slider(L10n.tr("Show delay"),key:\Settings.switcherShowDelay,
+                   range:Settings.switcherDelayRange,initial:Settings.defaultSwitcherDelay,unit:"ms",
+                   reset:L10n.tr("Reset show delay"),id:"switcher-show-delay",resetID:"switcher-delay-reset")
+            Text(L10n.tr("Press Tab again to show the switcher immediately."))
+                .font(.caption).foregroundStyle(.secondary)
         }
         Section {
-            SwitcherSizeSample(height: height.wrappedValue, style: settings.style)
-            HStack(spacing: 12) {
-                Text(L10n.tr("Preview height"))
-                Spacer(minLength: 8)
-                Slider(value: height, in: Settings.switcherHeightRange)
-                    .labelsHidden()
-                    .frame(width: 200)
-                    .overlay(alignment: .bottom) {
-                        let range = Settings.switcherHeightRange
-                        let fraction = (Settings.defaultSwitcherHeight - range.lowerBound) / (range.upperBound - range.lowerBound)
-                        // The thumb center travels 180 pt on this 200 pt slider.
-                        Capsule().fill(.secondary).frame(width: 2, height: 4)
-                            .offset(x: (fraction - 0.5) * 180, y: 6)
-                            .allowsHitTesting(false)
-                    }
-                    .accessibilityLabel(L10n.tr("Preview height"))
-                    .accessibilityValue("\(Int(height.wrappedValue)) pt")
-                    .accessibilityIdentifier("switcher-preview-height")
-                Text("\(Int(height.wrappedValue)) pt")
-                    .monospacedDigit().foregroundStyle(.secondary)
-                Button {
-                    height.wrappedValue = Settings.defaultSwitcherHeight
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                }
-                .buttonStyle(.borderless)
-                .help(L10n.tr("Reset preview height"))
-                .accessibilityLabel(L10n.tr("Reset preview height"))
-                .accessibilityIdentifier("switcher-height-reset")
-            }
+            SwitcherSizeSample(height: settings.switcherPreviewHeight, style: settings.style)
+            slider(L10n.tr("Preview height"),key:\Settings.switcherPreviewHeight,
+                   range:Settings.switcherHeightRange,initial:Settings.defaultSwitcherHeight,unit:"pt",
+                   reset:L10n.tr("Reset preview height"),id:"switcher-preview-height",resetID:"switcher-height-reset")
         } header: {
             Text(L10n.tr("Appearance")).font(.headline)
         }
@@ -536,25 +549,18 @@ private struct SwitcherSizeSample: View {
 
     var body: some View {
         let h = height * 0.36
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(nsImage: Self.finder).resizable().frame(width: 14, height: 14)
-                Text(L10n.tr("Finder")).font(.caption.weight(.medium))
-            }
-            .padding(.leading, 4)
-            HStack(spacing: 2) {
-                sampleWindow(height: h, folders: true)
-                    .background {
-                        if style.usesLiquidGlass, #available(macOS 26, *) {
-                            let glass = style.dark ? Glass.regular : .clear
-                            Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)),
-                                                    in: RoundedRectangle(cornerRadius: 9))
-                        } else {
-                            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(style.dark ? 0.28 : 0.76))
-                        }
+        HStack(spacing: 2) {
+            sampleWindow(height: h, folders: true)
+                .background {
+                    if style.usesLiquidGlass, #available(macOS 26, *) {
+                        let glass = style.dark ? Glass.regular : .clear
+                        Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)),
+                                                in: RoundedRectangle(cornerRadius: 9))
+                    } else {
+                        RoundedRectangle(cornerRadius: 9).fill(.white.opacity(style.dark ? 0.28 : 0.76))
                     }
-                sampleWindow(height: h, folders: false)
-            }
+                }
+            sampleWindow(height: h, folders: false)
         }
         .padding(9)
         .background(PreviewPlate(style: style, radius: 18))
@@ -565,7 +571,14 @@ private struct SwitcherSizeSample: View {
     }
 
     private func sampleWindow(height: CGFloat, folders: Bool) -> some View {
-        VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 2) {
+                Image(nsImage: Self.finder).resizable().frame(width: 13, height: 13)
+                Text(folders ? L10n.tr("Documents") : L10n.tr("Downloads"))
+                    .font(.system(size: 10, weight: folders ? .semibold : .medium))
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 5).frame(height: 22)
             VStack(spacing: 0) {
                 HStack(spacing: 2) {
                     ForEach([Color.red, .yellow, .green], id: \.self) { color in
@@ -593,10 +606,10 @@ private struct SwitcherSizeSample: View {
             }
             .frame(width: height * (folders ? 1.6 : 1.35), height: height)
             .background(Color(nsColor: .windowBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            Text(folders ? L10n.tr("Documents") : L10n.tr("Downloads"))
-                .font(.system(size: 10, weight: folders ? .semibold : .regular))
         }
+        .frame(width: height * (folders ? 1.6 : 1.35))
+        .background(.white.opacity(style.dark ? 0.11 : 0.42))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .padding(4)
     }
 }

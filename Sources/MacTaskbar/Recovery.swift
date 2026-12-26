@@ -268,6 +268,12 @@ final class Settings {
         get { defaults.bool(forKey: "edgeToEdgeAppIcons") }
         set { defaults.set(newValue,forKey: "edgeToEdgeAppIcons"); changed?() }
     }
+    static let switcherDelayRange = 0.0...400.0
+    static let defaultSwitcherDelay = 180.0
+    var switcherShowDelay: Double {
+        get { bounded("switcherShowDelay",in: Self.switcherDelayRange,fallback: Self.defaultSwitcherDelay) }
+        set { defaults.set(newValue,forKey: "switcherShowDelay") }
+    }
     static let switcherHeightRange = 140.0...300.0
     static let defaultSwitcherHeight = 170.0
     var switcherPreviewHeight: Double {

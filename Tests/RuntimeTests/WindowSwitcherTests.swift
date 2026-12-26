@@ -70,7 +70,7 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(session.items[session.selected].id,c.id)
     }
 
-    @MainActor func testBalancedGroupsAndApplicationFooterFollowVisualOrder() throws {
+    @MainActor func testWindowCardsAndApplicationFooterFollowVisualOrder() throws {
         let app = SwitcherItem(id:.application(.current),bundle:"Recorder",appName:"Screenflick",
             title:"Screenflick",size:CGSize(width:1,height:1),statuses:[],canPreview:false)
         let recent = [item(1,"A"),app,item(2,"A"),item(3,"B"),item(4,"B"),item(5,"C"),item(6,"D")]
@@ -85,10 +85,9 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertGreaterThan(footer.minY,layout.frames[5].maxY)
         let rows = Dictionary(grouping:layout.plates.dropLast(),by:{ $0.frame.minY })
         XCTAssertEqual(rows.count,2)
+        XCTAssertEqual(rows[0]?.count,4)
         for row in rows.values {
-            XCTAssertEqual(row.flatMap(\.range).count,3)
-            XCTAssertEqual(row.first?.frame.minX,0)
-            XCTAssertEqual(row.last?.frame.maxX,layout.document.width)
+            XCTAssertEqual(row.first!.frame.minX,layout.document.width-row.last!.frame.maxX,accuracy:1)
         }
         XCTAssertEqual(Set(session.items.map(\.id)),Set(recent.map(\.id)))
         for i in session.items.indices {
@@ -123,6 +122,74 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(mixed.plates[0].kind,.grid)
         XCTAssertTrue(mixed.plates.dropFirst().allSatisfy { $0.kind == .application })
         XCTAssertGreaterThan(mixed.frames[1].minY,mixed.plates[0].frame.maxY)
+    }
+
+    func testSplitGroupSharesAvailableRowWithoutSeparatingSegments() {
+        let items = [item(1,"Browser")] + (2...12).map { item(UInt32($0),"Terminal",canPreview:false) }
+        let wide = SwitcherLayout(items:items,screen:CGSize(width:1440,height:600),previewHeight:170)
+        XCTAssertEqual(wide.viewport.height,wide.document.height)
+        XCTAssertEqual(wide.plate(for:0).minY,wide.plate(for:1).minY)
+        XCTAssertLessThan(wide.plate(for:0).maxX,wide.plate(for:1).minX)
+        XCTAssertGreaterThan(wide.plate(for:11).minY,wide.plate(for:1).minY)
+        XCTAssertEqual(wide.items.map(\.id),items.map(\.id))
+        let narrow = SwitcherLayout(items:items,screen:CGSize(width:640,height:600),previewHeight:170)
+        XCTAssertGreaterThan(narrow.plate(for:1).minY,narrow.plate(for:0).minY)
+        XCTAssertLessThanOrEqual(narrow.document.width,640)
+    }
+
+    @MainActor func testWindowlessInstanceIsItsOwnNavigationGroup() throws {
+        let app = SwitcherItem(id:.application(.current),bundle:"A",appName:"A",title:"A",
+            size:CGSize(width:1,height:1),statuses:[],canPreview:false)
+        let a = item(1,"A"), second = item(2,"A"), b = item(3,"B")
+        var session = try XCTUnwrap(SwitcherSession(recent:[a,app,b,second],current:a.id,direction:1,
+            screen:CGSize(width:1440,height:900),previewHeight:170))
+        XCTAssertEqual(session.items.map(\.id),[a.id,second.id,b.id,app.id])
+        XCTAssertEqual(session.items[session.selected].id,app.id)
+        session.navigate(.within(1))
+        XCTAssertEqual(session.items[session.selected].id,app.id)
+        for expected in [a,b,app] {
+            session.navigate(.group(1))
+            XCTAssertEqual(session.items[session.selected].id,expected.id)
+        }
+        session.navigate(.group(-1))
+        XCTAssertEqual(session.items[session.selected].id,b.id)
+        session.navigate(.group(-1))
+        session.navigate(.within(-1))
+        XCTAssertEqual(session.items[session.selected].id,second.id)
+        session.navigate(.group(-1))
+        XCTAssertEqual(session.items[session.selected].id,app.id)
+    }
+
+    func testWindowsFillRowBeforeWrappingInsideNextApp() throws {
+        let recent = (1...6).map { item(UInt32($0),$0 < 4 ? "A" : "B") }
+        var session = try XCTUnwrap(SwitcherSession(recent:recent,current:recent[0].id,direction:1,
+            screen:CGSize(width:1440,height:900),previewHeight:170))
+        let frames = session.layout.frames
+        XCTAssertEqual(frames[3].minY,frames[0].minY)
+        XCTAssertGreaterThan(frames[4].minY,frames[3].maxY)
+        XCTAssertEqual(session.items.map(\.id),recent.map(\.id))
+        session.navigate(.group(1))
+        XCTAssertEqual(session.selected,3)
+        session.navigate(.within(1))
+        XCTAssertEqual(session.selected,4)
+        session.navigate(.group(1))
+        XCTAssertEqual(session.selected,0)
+    }
+
+    func testShowDelayPersistsIndependentlyOfHoverAndSize() {
+        let suite = "app.mactaskbar.delay." + UUID().uuidString
+        let settings = Settings(suite:suite)
+        defer { settings.defaults.removePersistentDomain(forName:suite) }
+        settings.previewShowDelay = 320
+        settings.switcherPreviewHeight = 171
+        XCTAssertEqual(settings.switcherShowDelay,180)
+        for delay in [0.0,120,400] {
+            settings.switcherShowDelay = delay
+            let restored = Settings(suite:suite)
+            XCTAssertEqual(restored.switcherShowDelay,delay)
+            XCTAssertEqual(restored.previewShowDelay,320)
+            XCTAssertEqual(restored.switcherPreviewHeight,171)
+        }
     }
 
     func testLargeInventoryPreservesEveryWindowAndCentersRows() {
@@ -176,7 +243,7 @@ final class WindowSwitcherTests: XCTestCase {
         for id in ids { _ = await snapshots.capture(id) }
         XCTAssertTrue(cold.layout.plates.allSatisfy { $0.kind == .tiles })
         var next = try openSession()
-        XCTAssertEqual(next.layout.plates.map(\.kind),[.tiles,.grid])
+        XCTAssertEqual(next.layout.plates.map(\.kind),[.tiles,.tiles,.tiles,.grid])
         let frames = next.layout.frames
         XCTAssertEqual(frames[0].height,frames[1].height)
         XCTAssertLessThan(frames[1].width,frames[0].width)
@@ -231,7 +298,7 @@ final class WindowSwitcherTests: XCTestCase {
         defer { settings.defaults.removePersistentDomain(forName:suite) }
         settings.previewHeight = 200
         let screen = CGSize(width:1440,height:900)
-        let windows = (1...24).map { item(UInt32($0),"Browser") }
+        let windows = (1...40).map { item(UInt32($0),"Browser") }
         let initial = settings.switcherPreviewHeight
         XCTAssertEqual(initial,170)
         var lastHeight: CGFloat = 0
@@ -254,12 +321,12 @@ final class WindowSwitcherTests: XCTestCase {
         let screen = CGSize(width:1440,height:900)
         let single = SwitcherLayout(items:[items[0]],screen:screen,previewHeight:170)
         let expanded = SwitcherLayout(items:items,screen:screen,previewHeight:170)
-        XCTAssertEqual(expanded.plates.count,3)
+        XCTAssertEqual(Set(expanded.frames.map(\.minY)).count,3)
         XCTAssertEqual(expanded.viewport.height,expanded.document.height)
         XCTAssertEqual(expanded.frames[0].height,single.frames[0].height)
         let crowded = SwitcherLayout(items:(1...24).map { item(UInt32($0),"Browser") },screen:CGSize(width:1440,height:840),previewHeight:170)
         XCTAssertGreaterThan(crowded.document.height,crowded.viewport.height)
-        XCTAssertEqual(crowded.viewport.height,crowded.plates[2].frame.maxY)
+        XCTAssertEqual(crowded.viewport.height,crowded.frames[14].maxY)
         XCTAssertLessThan(crowded.frames[0].height,single.frames[0].height)
     }
 
@@ -269,15 +336,15 @@ final class WindowSwitcherTests: XCTestCase {
         let tall = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:900),previewHeight:180)
         XCTAssertLessThan(tall.plate(for:0).maxY,tall.plate(for:4).minY)
         let layout = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:420),previewHeight:180)
-        XCTAssertEqual(layout.plates.map(\.kind),[.tiles,.grid])
+        XCTAssertEqual(layout.plates.map(\.kind),[.tiles,.tiles,.tiles,.tiles,.grid])
         XCTAssertEqual(layout.plate(for:0).minY,layout.plate(for:4).minY)
-        XCTAssertLessThan(layout.plate(for:0).maxX,layout.plate(for:4).minX)
+        XCTAssertLessThan(layout.plate(for:3).maxX,layout.plate(for:4).minX)
     }
 
     func testShortScreenFitsTallSelectionAfterCompactRow() {
         let items = [item(1,"A",canPreview:false),item(2,"A",canPreview:false),
                      item(3,"B",canPreview:false),item(4,"B",canPreview:false),item(5,"C")]
-        let layout = SwitcherLayout(items:items,screen:CGSize(width:640,height:360),previewHeight:Settings.defaultSwitcherHeight)
+        let layout = SwitcherLayout(items:items,screen:CGSize(width:640,height:320),previewHeight:Settings.defaultSwitcherHeight)
         XCTAssertGreaterThan(layout.document.height,layout.viewport.height)
         XCTAssertLessThanOrEqual(layout.plate(for:4).height,layout.viewport.height)
     }
