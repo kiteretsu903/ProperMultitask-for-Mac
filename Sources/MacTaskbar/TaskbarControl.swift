@@ -334,20 +334,16 @@ struct TaskbarPlateShape: Shape {
             }
             if value.showsCountBadge, !geometry.badge.isEmpty {
                 let chipShape = RoundedRectangle(cornerRadius:geometry.badgeRadius,style:.continuous)
-                let badgeFill: Color = value.showsSingleCount
-                    ? (style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
-                    : (style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
-                let badgeForeground: Color = {
-                    if contrast == .increased { return .primary }
-                    if value.showsSingleCount {
-                        return value.style.usesLiquidGlass || value.style.isVista
-                            ? Color(white: style.dark ? 0.94 : 0.16)
-                            : .primary
+                let glassBadge = style.usesLiquidGlass || style.isVista
+                let badgeFill: Color = {
+                    if glassBadge {
+                        return (style.dark ? Color.black : Color.white).opacity(contrast == .increased ? 1 : 0.60)
                     }
-                    return value.style.usesLiquidGlass || value.style.isVista
-                        ? Color(white:style.dark ? 0.84 : 0.36)
-                        : .primary
+                    return value.showsSingleCount
+                        ? (style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
+                        : (style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
                 }()
+                let badgeForeground: Color = glassBadge ? (style.dark ? .white : .black) : .primary
                 BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
                     .foregroundStyle(badgeForeground)
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
