@@ -132,6 +132,10 @@ private final class SwitcherThumbnail: NSView {
     private let snapshots: SnapshotService
     private let style: TaskbarStyle
     private var dark: Bool { style.dark }
+    private var shadowMargin: CGFloat { style.usesLiquidGlass ? SwitcherLayout.margin : 0 }
+    private var visibleTiles: CGRect {
+        document.convert(scroll.contentView.bounds,from:scroll.contentView).insetBy(dx:shadowMargin,dy:shadowMargin)
+    }
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
     private var highlightShape: CAShapeLayer?
@@ -183,13 +187,34 @@ private final class SwitcherThumbnail: NSView {
             .padding(PreviewChrome.shadowInset))
         glass.frame = content.bounds
         content.addSubview(glass)
-        scroll.frame = content.bounds.insetBy(dx:margin,dy:margin)
+        // Give glass shadows the panel margin without changing the tile coordinates.
+        let bleed = shadowMargin
+        scroll.frame = content.bounds.insetBy(dx:margin-bleed,dy:margin-bleed)
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = layout.document.height > layout.viewport.height
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
-        document.frame = CGRect(origin:.zero,size:layout.document)
+        if style.usesLiquidGlass {
+            scroll.wantsLayer = true
+            scroll.layer!.cornerCurve = .continuous
+            scroll.layer!.cornerRadius = radius
+            scroll.layer!.masksToBounds = true
+            if scroll.hasVerticalScroller {
+                scroll.scrollerInsets = NSEdgeInsets(top:bleed,left:0,bottom:bleed,right:0)
+                // Fade only the shadow beyond the selection, before the next row starts.
+                let mask = CAGradientLayer()
+                mask.frame = scroll.bounds
+                let edge = bleed / scroll.bounds.height
+                let end = (bleed-SwitcherLayout.selectionInset) / scroll.bounds.height
+                mask.colors = [NSColor.clear.cgColor,NSColor.black.cgColor,NSColor.black.cgColor,NSColor.clear.cgColor]
+                mask.locations = [end,edge,1-edge,1-end].map { NSNumber(value:Double($0)) }
+                scroll.layer!.mask = mask
+            }
+        }
+        let bounds = CGRect(origin:.zero,size:layout.document).insetBy(dx:-bleed,dy:-bleed)
+        document.frame = CGRect(origin:.zero,size:bounds.size)
+        document.bounds = bounds
         document.wantsLayer = true
         scroll.documentView = document
         content.addSubview(scroll)
@@ -325,7 +350,7 @@ private final class SwitcherThumbnail: NSView {
 
     private func loadVisible() {
         guard snapshots.permitted else { return }
-        let visible = document.visibleRect
+        let visible = visibleTiles
         let indices = layout.frames.indices.filter {
             captures[$0] == nil && visible.intersects(layout.frames[$0]) && images[$0]?.hasImage != true
         }
@@ -377,7 +402,8 @@ private final class SwitcherThumbnail: NSView {
             refreshSelection(thumbnail,id:id)
         }
         let plate = layout.plate(for:index)
-        document.scrollToVisible(plate.height <= layout.viewport.height ? plate : frame)
+        let target = plate.height <= layout.viewport.height ? plate : frame
+        document.scrollToVisible(target.insetBy(dx:0,dy:-shadowMargin))
         let contour: ConcentricCapsule
         if case .application = items[index].id { contour = SwitcherLayout.capsuleContour }
         else { contour = SwitcherLayout.selectionContour }
@@ -437,7 +463,7 @@ private final class SwitcherThumbnail: NSView {
         guard click || point != pointer else { return nil }
         pointer = point
         let local = document.convert(panel.convertPoint(fromScreen:point),from:nil)
-        guard document.visibleRect.contains(local) else { return nil }
+        guard visibleTiles.contains(local) else { return nil }
         return layout.frames.firstIndex { $0.contains(local) }
     }
 
