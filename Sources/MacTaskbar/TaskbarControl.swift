@@ -337,7 +337,8 @@ struct TaskbarPlateShape: Shape {
                 let glassBadge = style.usesLiquidGlass || style.isVista
                 let badgeFill: Color = {
                     if glassBadge {
-                        return (style.dark ? Color.black : Color.white).opacity(contrast == .increased ? 1 : 0.60)
+                        if contrast == .increased { return style.dark ? .black : .white }
+                        return style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
                     }
                     return value.showsSingleCount
                         ? (style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
@@ -346,6 +347,7 @@ struct TaskbarPlateShape: Shape {
                 let badgeForeground: Color = glassBadge ? (style.dark ? .white : .black) : .primary
                 BadgeText(text:String(value.count),fontSize:geometry.badgeFont,weight:.semibold)
                     .foregroundStyle(badgeForeground)
+                    .shadow(color:glassBadge && style.dark && contrast != .increased ? .black.opacity(0.55) : .clear,radius:0.65,y:0.5)
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
                     .background(badgeFill,in:chipShape)
                     .overlay(chipShape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
