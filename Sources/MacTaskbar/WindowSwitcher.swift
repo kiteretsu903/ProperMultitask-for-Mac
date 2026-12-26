@@ -116,11 +116,13 @@ import TaskbarCore
         let work = DispatchWorkItem { [weak self] in
             guard let self, let session = self.session else { return }
             self.pending = nil
+            self.controller.snapshots.endSwitcherPreparation()
             self.overlay = SwitcherPanel(session:session,screen:screen,controller:self.controller)
         }
         if delay == 0 {
             work.perform()
         } else {
+            if permitted { controller.snapshots.prioritizeSwitcherFrames(start.openingPreviews) }
             pending = work
             DispatchQueue.main.asyncAfter(deadline:.now()+delay/1000,execute:work)
         }
@@ -183,6 +185,7 @@ import TaskbarCore
     }
 
     private func dismiss() {
+        controller.snapshots.endSwitcherPreparation()
         pending?.cancel()
         pending = nil
         overlay?.dismiss()

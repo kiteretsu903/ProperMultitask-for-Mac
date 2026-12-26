@@ -154,6 +154,7 @@ import TaskbarCore
     var missing: [WindowIdentity: Int] = [:]
     var scanCount = 0
     var tokens: [NSObjectProtocol] = []
+    private var unlockObserver: NSObjectProtocol?
     var runningAppsObserver: NSKeyValueObservation?
     private var appearanceObserver: NSKeyValueObservation?
     private var runningBundleIDs = Set<String>()
@@ -543,6 +544,11 @@ import TaskbarCore
             self.screenParametersDidChange(DisplayState.read())
             }
         })
+        unlockObserver = DistributedNotificationCenter.default().addObserver(
+            forName:Notification.Name("com.apple.screenIsUnlocked"),object:nil,queue:.main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.snapshots.recoverFirstFrames() }
+        }
         for (sleep,wake) in [(NSWorkspace.willSleepNotification,NSWorkspace.didWakeNotification),
                              (NSWorkspace.screensDidSleepNotification,NSWorkspace.screensDidWakeNotification),
                              (NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.sessionDidBecomeActiveNotification)] {
@@ -563,6 +569,7 @@ import TaskbarCore
                     self.resumeOpeningInputs(sleep)
                     guard !self.openingInputSuspended else { return }
                     self.systemAsleep = false
+                    self.snapshots.recoverFirstFrames()
                     self.recordActivity()
                     self.scheduleCalibrationTimer()
                     self.scheduleBadgeTimerIfNeeded()
@@ -1416,6 +1423,10 @@ import TaskbarCore
         runningApps.hide(animated:false)
         runningAppsMonitor.stop()
         fileDragProbe.reset(); fileDragProbe.changed = nil
+        if let unlockObserver {
+            DistributedNotificationCenter.default().removeObserver(unlockObserver)
+            self.unlockObserver = nil
+        }
         inventoryStopped = true; inventoryRevision &+= 1
         capsuleActionPermit.cancel(); capsuleActionRevision &+= 1
         service.scanPublication.stop(); motionWork.stop(); scanInFlight = false

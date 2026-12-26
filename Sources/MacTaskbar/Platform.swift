@@ -1310,6 +1310,9 @@ final class WindowService {
     private var pendingFrames: [WindowIdentity:ContinuousClock.Instant] = [:]
     private var preparation: Task<Void,Never>?
     private var keepsFirstFrames = false
+    private var underPressure = false
+    private var switcherFrames: [WindowIdentity] = []
+    private var waitingForResize = false
 
     func configureFirstFrames(enabled: Bool, windows: [TrackedWindow]) {
         guard enabled != keepsFirstFrames else { return }
@@ -1330,29 +1333,73 @@ final class WindowService {
         }
     }
 
-    private func discardFirstFrames() {
+    func recoverFirstFrames() {
+        guard keepsFirstFrames, !underPressure else { return }
+        for id in windowSizes.keys where !deferredFrames.contains(id) && firstFrames[id] == nil &&
+            pendingFrames[id] == nil && requests[Key(id:id,quality:.low,fullSize:false,size:nil)] == nil &&
+            requests[Key(id:id,quality:smallQuality,fullSize:false,size:nil)] == nil {
+            pendingFrames[id] = .now
+        }
+        prepareFirstFrames()
+    }
+
+    func prioritizeSwitcherFrames(_ ids: [WindowIdentity]) {
+        guard keepsFirstFrames, !underPressure else { return }
+        switcherFrames = ids.reversed().filter { cachedThumbnail($0) == nil }
+        if !switcherFrames.isEmpty {
+            if waitingForResize {
+                preparation?.cancel()
+                preparation = nil
+                waitingForResize = false
+            }
+            prepareFirstFrames()
+        }
+    }
+
+    func endSwitcherPreparation() {
+        switcherFrames.removeAll()
+    }
+
+    private func stopPreparation() {
+        waitingForResize = false
         preparation?.cancel()
         preparation = nil
         pendingFrames.removeAll()
-        firstFrames.removeAll()
+        endSwitcherPreparation()
         for request in requests.values where request.preparing { retire(request) }
     }
 
+    private func discardFirstFrames() {
+        stopPreparation()
+        firstFrames.removeAll()
+    }
+
     private func prepareFirstFrames() {
-        guard preparation == nil, !pendingFrames.isEmpty, maximumCacheBytes > 0 else { return }
+        guard preparation == nil, !underPressure, maximumCacheBytes > 0,
+              !pendingFrames.isEmpty || !switcherFrames.isEmpty else { return }
         // One background waiter leaves a capture slot for foreground requests.
         preparation = Task(priority:.utility) { [weak self] in
-            // A running capture predates the change. Leave its refresh pending until it finishes.
-            while !Task.isCancelled, let self, let next = self.pendingFrames.lazy.filter({
-                self.requests[Key(id:$0.key,quality:self.smallQuality,fullSize:false,size:nil)] == nil
-            }).min(by:{ $0.value < $1.value }) {
-                if next.value > .now {
-                    do { try await Task.sleep(until:next.value,clock:.continuous) } catch { return }
-                    continue
+            while !Task.isCancelled, let self {
+                let id: WindowIdentity
+                if let visible = self.switcherFrames.popLast() {
+                    guard self.cachedThumbnail(visible) == nil,
+                          self.requests[Key(id:visible,quality:self.smallQuality,fullSize:false,size:nil)] == nil else { continue }
+                    id = visible
+                } else {
+                    // A running capture predates the change. Leave its refresh pending until it finishes.
+                    guard let next = self.pendingFrames.lazy.filter({
+                        self.requests[Key(id:$0.key,quality:self.smallQuality,fullSize:false,size:nil)] == nil
+                    }).min(by:{ $0.value < $1.value }) else { break }
+                    if next.value > .now {
+                        self.waitingForResize = true
+                        do { try await Task.sleep(until:next.value,clock:.continuous) } catch { return }
+                        self.waitingForResize = false
+                        continue
+                    }
+                    id = next.key
                 }
-                let id = next.key
                 self.pendingFrames[id] = nil
-                guard self.permitted else { self.pendingFrames.removeAll(); break }
+                guard self.permitted else { self.pendingFrames.removeAll(); self.endSwitcherPreparation(); break }
                 let key = Key(id:id,quality:self.smallQuality,fullSize:false,size:nil)
                 if self.firstFrames[id] == nil, let cached = self.cache[key] {
                     self.storeFirstFrame(cached.image,for:id)
@@ -1630,7 +1677,7 @@ final class WindowService {
         self.captureImage = captureImage; self.permission = permission; self.readServerSize = serverSize; self.now = now
         self.systemStageManagerEnabled=stageManagerEnabled
         self.captureTimeout = captureTimeout
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.normal,.warning,.critical],queue:.main)
         pressure.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -1729,10 +1776,15 @@ final class WindowService {
         updateIdleClear()
     }
     func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
-        discardFirstFrames()
+        underPressure = !event.contains(.normal)
+        if !underPressure {
+            recoverFirstFrames()
+            return
+        }
+        stopPreparation()
         releaseUnusedImages()
         guard event.contains(.critical) else { return }
-        content = nil; contentDate = .distantPast
+        firstFrames.removeAll()
         protectedPreviews = protectedPreviews.filter { id, _ in
             displayedThumbnails.contains(id) || protections.values.contains { $0.id == id }
         }
@@ -1901,7 +1953,7 @@ final class WindowService {
                     // retain() removes retired requests, so closed windows cannot
                     // be resurrected by this completion.
                     if let image, maximumCacheBytes > 0 {
-                        if !request.key.fullSize && keepsFirstFrames {
+                        if !request.key.fullSize && keepsFirstFrames && !underPressure {
                             storeFirstFrame(image,for:request.id)
                         }
                         if request.preparing {
@@ -1988,6 +2040,7 @@ final class WindowService {
     }
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
+        switcherFrames.removeAll { !ids.contains($0) }
         deferredFrames.formIntersection(ids)
         pendingFrames = pendingFrames.filter { ids.contains($0.key) }
         recentWindows.removeAll { !ids.contains($0) }

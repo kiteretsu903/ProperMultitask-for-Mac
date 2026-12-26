@@ -237,6 +237,21 @@ struct SwitcherSession {
         }
     }
 
+    var openingPreviews: [WindowIdentity] {
+        let plate = layout.plate(for:selected)
+        let target = plate.height <= layout.viewport.height ? plate : layout.frames[selected]
+        let top = max(0,target.maxY-layout.viewport.height)
+        let visible = CGRect(origin:CGPoint(x:0,y:top),size:layout.viewport)
+        var ids: [WindowIdentity] = []
+        for plate in layout.plates where plate.kind == .tiles && visible.intersects(plate.frame) {
+            let index = plate.range.lowerBound
+            if items[index].canPreview, case .window(let id) = items[index].id {
+                if index == selected { ids.insert(id,at:0) } else { ids.append(id) }
+            }
+        }
+        return ids
+    }
+
     mutating func navigate(_ command: SwitcherCommand) {
         switch command {
         case .step(let delta):

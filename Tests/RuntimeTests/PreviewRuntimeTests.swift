@@ -183,11 +183,88 @@ import XCTest
         XCTAssertLessThanOrEqual(service.cachedBytes,24*1024*1024)
         service.maximumCacheBytes = 1024*1024
         XCTAssertLessThanOrEqual(service.cachedBytes,service.maximumCacheBytes)
+        let retained = service.cachedBytes
+        XCTAssertGreaterThan(retained,0)
         service.handleMemoryPressure(.warning)
+        XCTAssertEqual(service.cachedBytes,retained)
+        service.handleMemoryPressure(.critical)
         XCTAssertEqual(service.cachedBytes,0)
         service.updateWindowStates(windows)
         await settle()
         XCTAssertEqual(calls,100)
+    }
+
+    func testPressureAndWakeOnlyRestoreMissingEligibleFrames() async throws {
+        let image = try solidImage()
+        var calls: [WindowIdentity] = []
+        let service = SnapshotService(captureImage:{ id,_ in calls.append(id); return image },permission:{ true })
+        var windows = (1...4).map { makeWindow(UInt32($0)) }
+        windows[2].minimized = true
+        windows[3].appHidden = true
+        let first = windows[0].identity, second = windows[1].identity
+        service.updateWindowStates(windows)
+        service.configureFirstFrames(enabled:true,windows:windows)
+        await settle()
+        XCTAssertEqual(Set(calls),[first,second])
+        _ = await service.capture(first,fullSize:true)
+        XCTAssertNotNil(service.cached(first,fullSize:true))
+        service.handleMemoryPressure(.warning)
+        XCTAssertNil(service.cached(first,fullSize:true))
+        XCTAssertTrue(service.cachedThumbnail(first) === image)
+        service.handleMemoryPressure(.normal)
+        await settle()
+        XCTAssertEqual(calls.count,3)
+        service.handleMemoryPressure(.critical)
+        service.recoverFirstFrames()
+        await settle()
+        XCTAssertEqual(calls.count,3)
+        XCTAssertNil(service.cachedThumbnail(first))
+        service.retain(Set(windows.dropFirst().map(\.identity)))
+        service.handleMemoryPressure(.normal)
+        await settle()
+        XCTAssertEqual(calls.count,4)
+        XCTAssertEqual(calls.last,second)
+        service.clearCachedImages()
+        service.recoverFirstFrames()
+        service.recoverFirstFrames()
+        await settle()
+        XCTAssertEqual(calls.count,5)
+        XCTAssertTrue(service.cachedThumbnail(second) === image)
+        service.configureFirstFrames(enabled:false,windows:[])
+        service.recoverFirstFrames()
+        await settle()
+        XCTAssertEqual(calls.count,5)
+    }
+
+    func testDelayedSwitcherPrioritizesSelectionAndStopsAtDismissal() async throws {
+        let source = Captures()
+        let service = SnapshotService(captureImage:source.capture,permission:{ true })
+        defer { service.configureFirstFrames(enabled:false,windows:[]); source.finishAll() }
+        let windows = (1...12).map { makeWindow(UInt32($0)) }
+        service.updateWindowStates(windows)
+        service.configureFirstFrames(enabled:true,windows:windows)
+        service.clearCachedImages()
+        let items = windows.map { SwitcherItem(id:.window($0.identity),bundle:$0.bundleID,appName:$0.appName,
+            title:$0.title,size:$0.frame.size,statuses:[],canPreview:true) }
+        let session = try XCTUnwrap(SwitcherSession(recent:items,current:items[0].id,direction:1,
+            screen:CGSize(width:720,height:360),previewHeight:170))
+        let selected = windows[1].identity
+        XCTAssertEqual(session.openingPreviews,[selected,windows[0].identity])
+        service.prioritizeSwitcherFrames(session.openingPreviews)
+        await settle()
+        XCTAssertEqual(source.started,[selected])
+        service.endSwitcherPreparation()
+        let opening = Task { await service.captureMissingThumbnail(selected) }
+        await settle()
+        let image = try solidImage()
+        source.finish(selected,image)
+        let shown = await opening.value
+        XCTAssertTrue(shown.image === image)
+        await settle()
+        XCTAssertEqual(source.started,[selected])
+        service.prioritizeSwitcherFrames(session.openingPreviews)
+        await settle()
+        XCTAssertEqual(source.started,[selected,windows[0].identity])
     }
 
     func testRetiredPreparationLeavesRoomForForegroundCapture() async throws {

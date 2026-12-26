@@ -32,9 +32,16 @@ Keep each application's windows consecutive across row breaks. Wrap at the next 
 
 When both the switcher and preview caching are enabled, keep small in-memory snapshots across the 30-second idle purge. Allow 24 MiB inside the existing 128 MiB budget. Keep the long side at most 480 pixels for eight recent windows and 320 pixels otherwise. The taskbar and switcher use the same first frames. The taskbar can still upgrade to the configured thumbnail quality. Full-size previews remain on demand. Stage Manager keeps its separate verified-image policy.
 
-Prepare ordinary windows serially in the background on enable and after opening, resizing or losing focus. Preserve the last good snapshot while minimized or hidden. Drop closed windows, stop preparing when disabled and release snapshots on memory pressure. Avoid periodic enumeration or capture. Display available images immediately, fill only visible misses and refresh the selected image at the configured quality after a 150 ms dwell. Crossfade updates over 120 ms. The first frame may show earlier window content.
+Prepare ordinary windows serially in the background on enable and after opening, resizing or losing focus. Preserve the last good snapshot while minimized or hidden. Drop closed windows and stop preparing when disabled. Avoid periodic enumeration or capture.
+
+On a memory warning, pause preparation and release unused high-resolution images while retaining compact first frames. Critical pressure also drops the first frames. When pressure returns to normal, on wake, or on unlock, queue only missing eligible first frames from the current inventory. Skip hidden and minimized windows until restored. Keep the existing Stage Manager protections.
+
+During the show delay, prioritize missing previews for the opening viewport, starting with the selected window. Stop prioritizing the queue on release, cancellation or presentation. A submitted capture can finish and supply the visible panel. Display available images immediately, fill only visible misses and refresh the selected image at the configured quality after a 150 ms dwell. Crossfade updates over 120 ms. The first frame may show earlier window content.
 
 ### Cache verification
+
+- [x] Verify warning retention, critical eviction, recovery, repeated recovery events, disabled caching, closed windows and deferred windows.
+- [x] Check first-screen priority, selection-first capture, cancellation and reuse of an in-flight capture.
 
 - [x] Checked the budget with 50 and 100 simulated windows, retirement during a blocked capture, memory pressure and disabling the cache.
 - [x] Opened a 170 pt panel with 50 same-process AppKit windows after 31 seconds idle. The final run retained all 50 snapshots (14.65 MiB of image data), with no captures at 80 ms and one selected refresh after dwell. An earlier run prepared only 48, all of which survived idle clearing.
