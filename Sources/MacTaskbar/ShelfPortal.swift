@@ -287,7 +287,6 @@ enum ShelfDismissal { case outsideInteraction, escape, appLaunch, settings, task
     private var rescanWork: DispatchWorkItem?
     private var idleReclaimWork: DispatchWorkItem?
     private var memoryPressure: DispatchSourceMemoryPressure?
-    var allBundleIDs: Set<String> { Set(apps.keys) }
     private var appRootStream: FSEventStreamRef?
     func cachedCategoryIcon(for app: ShelfApplication) -> NSImage? {
         guard let cg = artwork.cachedCGImage(for: app) else { return nil }

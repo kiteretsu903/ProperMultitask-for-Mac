@@ -53,6 +53,11 @@ import SwiftUI
         guard state.face?.matches(presentation) != true else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = !animated
+        if animated, !presentation.reduced, !changedIdentity, let previous = state.face?.item,
+           previous.presentation == presentation.item.presentation,
+           (previous.notificationBadge == nil) != (presentation.item.notificationBadge == nil) {
+            transaction.animation = .easeOut(duration:presentation.item.notificationBadge == nil ? 0.10 : 0.12)
+        }
         withTransaction(transaction) { state.face = presentation }
         state.faceChanged?()
     }

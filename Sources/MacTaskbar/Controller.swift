@@ -241,6 +241,10 @@ import TaskbarCore
             if !self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges { self.render() }
         }
         shelf.configureNotificationBadges(enabled:settings.shelfNotificationBadges,badges:badgeReader.badges)
+        if settings.shelfNotificationBadges {
+            lastBadgeRefreshAt = ProcessInfo.processInfo.systemUptime
+            badgeReader.refresh()
+        }
         scheduleBadgeTimerIfNeeded()
         shelf.onVisibilityChange = { [weak self] visible, displayID in
             guard let self else { return }
@@ -372,7 +376,7 @@ import TaskbarCore
             self.shelf.configureNotificationBadges(enabled:self.settings.shelfNotificationBadges,badges:self.badgeReader.badges)
             if (!self.settings.appPanelOnlyMode && self.settings.taskbarNotificationBadges) || (self.settings.shelfNotificationBadges && self.shelf.intent.wantsVisible) {
                 self.refreshNotificationBadges()
-            } else if !self.settings.appPanelOnlyMode || !self.settings.shelfNotificationBadges || !self.shelf.occupied {
+            } else if !self.settings.shelfNotificationBadges {
                 self.clearNotificationBadges()
             }
             self.scheduleBadgeTimerIfNeeded()
@@ -1887,17 +1891,6 @@ import TaskbarCore
     private func recordActivity() {
         lastActivityAt = ProcessInfo.processInfo.systemUptime
     }
-    private func displayedBadgeBundleIDs() -> Set<String> {
-        var ids = Set<String>()
-        if !settings.appPanelOnlyMode {
-            ids.formUnion(settings.pinnedTaskbarApps)
-            for window in windows { ids.insert(window.bundleID) }
-        }
-        if settings.shelfNotificationBadges && shelf.intent.wantsVisible {
-            ids.formUnion(shelf.allBundleIDs)
-        }
-        return ids
-    }
     private func clearNotificationBadges() {
         lastBadgeRefreshAt = 0
         badgeReader.clear()
@@ -1908,7 +1901,13 @@ import TaskbarCore
         let shelfActive = settings.shelfNotificationBadges && shelf.intent.wantsVisible
         guard taskbarActive || shelfActive else { return }
         lastBadgeRefreshAt = ProcessInfo.processInfo.systemUptime
-        badgeReader.refresh(for: displayedBadgeBundleIDs())
+        if shelfActive {
+            badgeReader.refresh()
+        } else {
+            var ids = Set(settings.pinnedTaskbarApps)
+            for window in windows { ids.insert(window.bundleID) }
+            badgeReader.refresh(for: ids)
+        }
     }
     private func scheduleBadgeTimerIfNeeded() {
         guard !inventoryStopped, !systemAsleep else {
@@ -1921,7 +1920,7 @@ import TaskbarCore
         )
         guard shelfActive || taskbarActive else {
             badgeTimer?.invalidate(); badgeTimer = nil; badgeTimerInterval = 0
-            if settings.appPanelOnlyMode && (!settings.shelfNotificationBadges || !shelf.occupied) {
+            if settings.appPanelOnlyMode && !settings.shelfNotificationBadges {
                 clearNotificationBadges()
             }
             return

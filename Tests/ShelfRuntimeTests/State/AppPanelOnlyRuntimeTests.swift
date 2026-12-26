@@ -290,7 +290,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.accessibilityRequired)
     }
 
-    func testAppPanelOnlyBadgeRetentionAcrossCloseReversalAndClearOnDismiss() throws {
+    func testAppPanelOnlyBadgeRetentionAcrossCloseReversalAndReopen() throws {
         let (controller, suite, dir) = try makeController(appPanelOnly: true)
         defer { tearDownController(controller, suite: suite, dir: dir) }
 
@@ -303,6 +303,7 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.shelf.occupied)
 
         controller.badgeReader.badges = ["com.example.mail": "3"]
+        controller.badgeReader.changed?()
 
         // Starting an animated close keeps badges intact while the shelf is still occupied.
         controller.shelf.dismiss(.escape)
@@ -315,15 +316,16 @@ final class AppPanelOnlyRuntimeTests: XCTestCase {
         XCTAssertTrue(controller.shelf.intent.wantsVisible)
         XCTAssertEqual(controller.badgeReader.badges, ["com.example.mail": "3"])
 
-        // Full dismissal clears badges once the shelf is no longer occupied.
+        // Keep the next opening ready without polling while hidden.
         controller.shelf.dismiss(.taskbarRebuild)
         XCTAssertFalse(controller.shelf.occupied)
-        XCTAssertTrue(controller.badgeReader.badges.isEmpty)
+        XCTAssertEqual(controller.badgeReader.badges, ["com.example.mail": "3"])
+        XCTAssertNil(controller.badgeTimer)
 
         // Disabling shelf badges clears immediately even while occupied.
         controller.openShelfForManualLaunch()
         XCTAssertTrue(controller.shelf.occupied)
-        controller.badgeReader.badges = ["com.example.mail": "5"]
+        XCTAssertEqual(controller.shelf.notificationBadges, ["com.example.mail": "3"])
         controller.settings.shelfNotificationBadges = false
         XCTAssertTrue(controller.shelf.occupied)
         XCTAssertTrue(controller.badgeReader.badges.isEmpty)

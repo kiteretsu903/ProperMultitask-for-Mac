@@ -129,7 +129,8 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
                 }
                 let next: [String: String]
                 if let targetIDs {
-                    var merged = self.badges.filter { targetIDs.contains($0.key) }
+                    // A taskbar-only scan leaves hidden App Panel badges untouched.
+                    var merged = self.badges
                     for id in targetIDs { merged[id] = scan.badges[id] }
                     next = merged
                 } else {
@@ -229,10 +230,10 @@ private final class DockBadgeCacheBox: @unchecked Sendable {
         if cache.dockPID != dockPID || cache.generation != generation || cache.lists.isEmpty {
             rebuildDockCache(dockPID: dockPID, runningApps: runningApps, generation: generation, cache: cache)
         }
-        if let targetBundleIDs {
+        do {
             var result: [String: String] = [:]
             var needsRebuild = false
-            for bundleID in targetBundleIDs {
+            for bundleID in targetBundleIDs ?? Set(cache.itemsByBundle.keys) {
                 guard let items = cache.itemsByBundle[bundleID] else { continue }
                 for item in items {
                     var statusRef: CFTypeRef?
