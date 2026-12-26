@@ -280,9 +280,9 @@ struct TaskbarPlateShape: Shape {
     let value: TaskbarControlPresentation
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    private func badgeText(_ text: String) -> some View {
+    private func badgeText(_ text: String, weight: NSFont.Weight) -> some View {
         let metrics = value.geometry.badgeMetrics
-        return BadgeText(text:text,fontSize:metrics.fontSize)
+        return BadgeText(text:text,fontSize:metrics.fontSize,weight:weight)
             .padding(.horizontal, text.count > 1 ? 3 * metrics.scale : 0)
     }
 
@@ -338,16 +338,15 @@ struct TaskbarPlateShape: Shape {
                 let badgeFill: Color = {
                     if glassBadge {
                         if contrast == .increased { return style.dark ? .black : .white }
-                        return style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
+                        return Color.black.opacity(style.dark ? 0.35 : 0.06)
                     }
                     return value.showsSingleCount
                         ? (style.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
                         : (style.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
                 }()
                 let badgeForeground: Color = glassBadge ? (style.dark ? .white : .black) : .primary
-                badgeText(String(value.count))
+                badgeText(String(value.count),weight:glassBadge && style.dark ? .semibold : .medium)
                     .foregroundStyle(badgeForeground)
-                    .shadow(color:glassBadge && style.dark && contrast != .increased ? .black.opacity(0.55) : .clear,radius:0.65,y:0.5)
                     .frame(width:geometry.badge.width,height:geometry.badge.height)
                     .background(badgeFill,in:chipShape)
                     .overlay(chipShape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0),lineWidth:1))
@@ -358,7 +357,7 @@ struct TaskbarPlateShape: Shape {
                     Capsule()
                         .fill(NotificationBadgeStyle.fill(dark: style.dark))
                         .shadow(color: NotificationBadgeStyle.inlineShadowColor, radius: NotificationBadgeStyle.inlineShadowRadius, y: NotificationBadgeStyle.inlineShadowY)
-                    badgeText(notif)
+                    badgeText(notif,weight:.medium)
                         .foregroundStyle(.white)
                 }
                 .frame(width: geometry.notificationBadge.width, height: geometry.notificationBadge.height)
