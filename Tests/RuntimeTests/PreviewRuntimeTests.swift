@@ -157,6 +157,16 @@ import XCTest
         preview.syncWindows([]); XCTAssertNil(preview.panel)
     }
 
+    private enum CaptureWaitError: Error { case timedOut(String) }
+
+    private func waitForCapture(_ event: String, until ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !ready() {
+            guard ContinuousClock.now < deadline else { throw CaptureWaitError.timedOut(event) }
+            try await Task.sleep(for:.milliseconds(5))
+        }
+    }
+
     func testFirstFramesSurviveIdleAndShareTheBudget() async throws {
         let windows = (1...100).map { makeWindow(UInt32($0)) }
         var calls = 0
@@ -168,8 +178,7 @@ import XCTest
         },permission:{ true })
         service.updateWindowStates(Array(windows.prefix(50)))
         service.configureFirstFrames(enabled:true,windows:Array(windows.prefix(50)))
-        for _ in 0..<500 where calls < 50 { await settle() }
-        await settle()
+        try await waitForCapture("50 first frames") { calls >= 50 && service.activeCaptureCount == 0 }
         XCTAssertEqual(calls,50)
         service.releaseUnusedImages()
         let warm = windows.prefix(50).compactMap { service.cachedThumbnail($0.identity) }
@@ -177,8 +186,7 @@ import XCTest
         XCTAssertTrue(warm.allSatisfy { $0.size == CGSize(width:1280,height:800) })
         XCTAssertLessThan(service.cachedBytes,16*1024*1024)
         service.updateWindowStates(windows)
-        for _ in 0..<100 where calls < 100 { try await Task.sleep(for:.milliseconds(10)) }
-        await settle()
+        try await waitForCapture("100 first frames") { calls >= 100 && service.activeCaptureCount == 0 }
         XCTAssertEqual(calls,100)
         XCTAssertLessThanOrEqual(service.cachedBytes,24*1024*1024)
         service.maximumCacheBytes = 1024*1024
@@ -204,7 +212,9 @@ import XCTest
         let first = windows[0].identity, second = windows[1].identity
         service.updateWindowStates(windows)
         service.configureFirstFrames(enabled:true,windows:windows)
-        await settle()
+        try await waitForCapture("both eligible thumbnails") {
+            service.cachedThumbnail(first) != nil && service.cachedThumbnail(second) != nil
+        }
         XCTAssertEqual(Set(calls),[first,second])
         _ = await service.capture(first,fullSize:true)
         XCTAssertNotNil(service.cached(first,fullSize:true))
@@ -221,13 +231,13 @@ import XCTest
         XCTAssertNil(service.cachedThumbnail(first))
         service.retain(Set(windows.dropFirst().map(\.identity)))
         service.handleMemoryPressure(.normal)
-        await settle()
+        try await waitForCapture("recovery after critical pressure") { service.cachedThumbnail(second) != nil }
         XCTAssertEqual(calls.count,4)
         XCTAssertEqual(calls.last,second)
         service.clearCachedImages()
         service.recoverFirstFrames()
         service.recoverFirstFrames()
-        await settle()
+        try await waitForCapture("wake recovery") { service.cachedThumbnail(second) != nil }
         XCTAssertEqual(calls.count,5)
         XCTAssertTrue(service.cachedThumbnail(second) === image)
         service.configureFirstFrames(enabled:false,windows:[])
@@ -251,19 +261,17 @@ import XCTest
         let selected = windows[1].identity
         XCTAssertEqual(session.openingPreviews,[selected,windows[0].identity])
         service.prioritizeSwitcherFrames(session.openingPreviews)
-        await settle()
+        try await waitForCapture("selected window") { !source.started.isEmpty }
         XCTAssertEqual(source.started,[selected])
         service.endSwitcherPreparation()
-        let opening = Task { await service.captureMissingThumbnail(selected) }
-        await settle()
         let image = try solidImage()
-        source.finish(selected,image)
-        let shown = await opening.value
+        Task { source.finish(selected,image) }
+        let shown = await service.captureMissingThumbnail(selected)
         XCTAssertTrue(shown.image === image)
         await settle()
         XCTAssertEqual(source.started,[selected])
         service.prioritizeSwitcherFrames(session.openingPreviews)
-        await settle()
+        try await waitForCapture("next opening preview") { source.started.count >= 2 }
         XCTAssertEqual(source.started,[selected,windows[0].identity])
     }
 
@@ -275,23 +283,20 @@ import XCTest
         let ids = (1...4).map { makeWindow(UInt32($0)).identity }
         let first = Task { await service.capture(ids[0]) }
         let second = Task { await service.capture(ids[1]) }
-        await settle()
+        try await waitForCapture("both foreground slots") { source.pending.count == 2 }
         XCTAssertEqual(service.activeCaptureCount,2)
         service.prioritizeSwitcherFrames([ids[2]])
-        await settle()
-        XCTAssertEqual(service.waitingCaptureCount,1)
+        try await waitForCapture("queued switcher preview") { service.waitingCaptureCount == 1 }
         let hover = Task { await service.capture(ids[3]) }
-        await settle()
+        try await waitForCapture("queued hover") { service.waitingCaptureCount == 2 }
         service.endSwitcherPreparation()
         XCTAssertEqual(service.waitingCaptureCount,1)
         source.finish(ids[0],nil)
         _ = await first.value
-        await settle()
+        try await waitForCapture("hover after dismissal") { source.started.count >= 3 }
         XCTAssertEqual(source.started.last,ids[3])
         source.finishAll()
         _ = await second.value
-        await settle()
-        source.finishAll()
         _ = await hover.value
         XCTAssertFalse(source.started.contains(ids[2]))
     }
@@ -306,26 +311,26 @@ import XCTest
         }
         service.updateWindowStates(windows)
         service.configureFirstFrames(enabled:true,windows:windows)
-        for _ in 0..<100 where source.started.isEmpty { await settle() }
+        try await waitForCapture("initial preparation") { !source.started.isEmpty }
         let first = try XCTUnwrap(source.started.first)
         let remaining = windows.map(\.identity).filter { $0 != first }
         let target = makeWindow(3).identity
         service.retain(Set(remaining + [target]))
-        for _ in 0..<100 where service.waitingCaptureCount == 0 { await settle() }
+        try await waitForCapture("remaining preparation") { service.waitingCaptureCount > 0 }
         XCTAssertEqual(source.started,[first])
         XCTAssertEqual(service.waitingCaptureCount,1)
         let hover = Task { await service.capture(target) }
-        await settle()
+        try await waitForCapture("capture of foreground target") { source.started.count >= 2 }
         XCTAssertEqual(source.started,[first,target])
         source.finish(target,try solidImage())
         let result = await hover.value
         XCTAssertNotNil(result)
         let queued = try XCTUnwrap(remaining.first)
         let visible = Task { await service.captureMissingThumbnail(queued) }
-        await settle()
+        try await waitForCapture("capture of promoted preview") { source.started.count >= 3 }
         XCTAssertEqual(source.started,[first,target,queued])
         source.finish(first,nil)
-        await settle()
+        try await waitForCapture("retired slot released") { service.activeCaptureCount == 1 }
         source.finish(queued,try solidImage())
         _ = await visible.value
         XCTAssertEqual(source.started.count,3)
@@ -354,7 +359,7 @@ import XCTest
         let window = makeWindow(1)
         service.updateWindowStates([window])
         service.configureFirstFrames(enabled:true,windows:[window])
-        await settle()
+        try await waitForCapture("low-quality preview") { source.pending[window.identity] != nil }
         let item = SwitcherItem(id:.window(window.identity),bundle:window.bundleID,appName:window.appName,
             title:window.title,size:window.frame.size,statuses:[],canPreview:true)
         let session = try XCTUnwrap(SwitcherSession(recent:[item],current:nil,direction:1,
@@ -365,7 +370,7 @@ import XCTest
         XCTAssertEqual(qualities,[.low])
         service.handleMemoryPressure(.warning)
         source.finish(window.identity,try solidImage())
-        for _ in 0..<50 where qualities.count < 2 { try await Task.sleep(for:.milliseconds(20)) }
+        try await waitForCapture("dwell upgrade") { service.cached(window.identity) === image }
         XCTAssertEqual(qualities,[.low,.high])
         XCTAssertTrue(service.cached(window.identity) === image)
     }
@@ -379,22 +384,20 @@ import XCTest
         let id = window.identity
         service.updateWindowStates([window])
         let hover = Task { await service.capture(id) }
-        await settle()
+        try await waitForCapture("foreground preview") { source.pending[id] != nil }
         service.configureFirstFrames(enabled:true,windows:[window])
         window.focused = false
         service.updateWindowStates([window])
-        await settle()
-        let joined = Task { await service.capture(id) }
-        await settle()
-        XCTAssertEqual(source.started,[id])
-        source.finish(id,try solidImage())
+        let initial = try solidImage()
+        Task { source.finish(id,initial) }
+        let joined = await service.capture(id)
+        XCTAssertTrue(joined === initial)
         _ = await hover.value
-        _ = await joined.value
-        await settle()
+        try await waitForCapture("refresh after focus loss") { source.started.count >= 2 }
         XCTAssertEqual(source.started,[id,id])
         let updated = try solidImage()
         source.finish(id,updated)
-        await settle()
+        try await waitForCapture("refresh completed") { service.activeCaptureCount == 0 }
         service.releaseUnusedImages()
         XCTAssertTrue(service.cachedThumbnail(id) === updated)
     }
@@ -406,21 +409,20 @@ import XCTest
         defer { service.configureFirstFrames(enabled:false,windows:[]); source.finishAll() }
         service.updateWindowStates(windows)
         service.configureFirstFrames(enabled:true,windows:windows)
-        await settle()
+        try await waitForCapture("first prewarm") { !source.started.isEmpty }
         let first = try XCTUnwrap(source.started.first)
         source.finish(first,nil)
-        await settle()
+        try await waitForCapture("second prewarm after background failure") { source.started.count >= 2 }
         XCTAssertTrue(service.canPreview(first))
         let visible = try XCTUnwrap(source.started.last)
         XCTAssertNotEqual(first,visible)
-        let opening = Task { await service.captureMissingThumbnail(visible) }
-        await settle()
-        source.finish(visible,nil)
-        let result = await opening.value
+        // Join the in-flight prewarm on the main actor before handing it the failure.
+        Task { source.finish(visible,nil) }
+        let result = await service.captureMissingThumbnail(visible)
         XCTAssertNil(result.image)
         XCTAssertFalse(service.canPreview(visible))
         let retry = Task { await service.captureMissingThumbnail(visible) }
-        await settle()
+        try await waitForCapture("retry of visible preview") { source.pending[visible] != nil }
         source.finish(visible,try solidImage())
         _ = await retry.value
         XCTAssertTrue(service.canPreview(visible))
@@ -435,24 +437,22 @@ import XCTest
         window.focused = true
         service.updateWindowStates([window])
         service.configureFirstFrames(enabled:true,windows:[window])
-        await settle()
-        let opening = Task { await service.captureMissingThumbnail(id) }
-        await settle()
-        XCTAssertEqual(source.started,[id])
+        try await waitForCapture("initial prewarm") { source.pending[id] != nil }
         let image = try solidImage()
-        source.finish(id,image)
-        let first = await opening.value.image
+        Task { source.finish(id,image) }
+        let first = await service.captureMissingThumbnail(id).image
+        XCTAssertEqual(source.started,[id])
         XCTAssertTrue(first === image)
         window.focused = false
         service.updateWindowStates([window])
-        await settle()
+        try await waitForCapture("focus-loss refresh") { source.started.count >= 2 }
         XCTAssertEqual(source.started.count,2)
         source.finish(id,nil)
-        await settle()
+        try await waitForCapture("failed refresh completed") { service.activeCaptureCount == 0 }
         XCTAssertTrue(service.cachedThumbnail(id) === image)
         let fresh = try solidImage()
         let hover = Task { await service.capture(id,fresh:true) }
-        await settle()
+        try await waitForCapture("fresh hover") { source.pending[id] != nil }
         source.finish(id,fresh)
         _ = await hover.value
         service.releaseUnusedImages()
