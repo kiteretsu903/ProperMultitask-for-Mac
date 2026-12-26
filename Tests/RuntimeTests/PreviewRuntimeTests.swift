@@ -232,7 +232,7 @@ import XCTest
         let items = windows.map { SwitcherItem(id:.window($0.identity),bundle:$0.bundleID,appName:$0.appName,
                                                title:$0.title,size:$0.frame.size,
                                                statuses:$0.identity == windows.last!.identity ? statuses : [],canPreview:true) }
-        let session = try XCTUnwrap(SwitcherSession(recent:items,current:items[0].id,direction:-1,screen:screen.visibleFrame.size))
+        let session = try XCTUnwrap(SwitcherSession(recent:items,current:items[0].id,direction:-1,screen:screen.visibleFrame.size,previewHeight:controller.settings.switcherPreviewHeight))
         let overlay = SwitcherPanel(session:session,screen:screen,controller:controller)
         let panel = try XCTUnwrap(NSApp.windows.first { $0 is PreviewPanel && $0.isVisible && !$0.ignoresMouseEvents })
         let scroll = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSScrollView }.first)

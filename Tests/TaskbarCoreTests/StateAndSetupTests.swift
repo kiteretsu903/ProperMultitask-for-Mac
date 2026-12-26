@@ -55,13 +55,17 @@ final class StateAndSetupTests: XCTestCase {
         settings.switcherMinimized = false
         settings.switcherHidden = false
         settings.switcherCurrentDesktop = true
-        XCTAssertFalse(settings.isDefault)
+        XCTAssertTrue(settings.hasDefaultShortcuts)
+        let switcherOnly = settings
         settings.appPanelMode = .custom
         settings.assign(.defaultAppPanelCustom, to: .toggleAppPanel)
         settings.assign(optR, to: .toggleRunningApps)
         settings.setTaskbarSlotModifier(.controlOption)
         let decoded = try JSONDecoder().decode(ShortcutSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(decoded, settings)
+        XCTAssertFalse(settings.hasDefaultShortcuts)
+        settings.resetShortcuts()
+        XCTAssertEqual(settings,switcherOnly)
         XCTAssertEqual(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: true), optR)
         XCTAssertNil(decoded.activeBinding(for: .toggleRunningApps, runningAppsEnabled: false))
 
@@ -89,7 +93,7 @@ final class StateAndSetupTests: XCTestCase {
 
         var remembered = ShortcutSettings.defaults
         remembered.bindings[.toggleAppPanel] = optS
-        XCTAssertTrue(remembered.isDefault)
+        XCTAssertTrue(remembered.hasDefaultShortcuts)
         remembered.bindings[.toggleStickies] = optS
         XCTAssertNil(remembered.normalized.bindings[.toggleAppPanel])
     }

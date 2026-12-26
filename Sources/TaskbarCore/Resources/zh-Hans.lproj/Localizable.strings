@@ -254,6 +254,7 @@
 "Display Scope" = "显示范围";
 "Display Style" = "显示样式";
 "Dock floating sticky / Exit" = "收回悬浮便签 / 退出";
+"Documents" = "文稿";
 "Done" = "完成";
 "Done editing" = "完成编辑";
 "Double Height Down" = "向下加倍高度";
@@ -261,6 +262,7 @@
 "Double Width Left" = "向左加倍宽度";
 "Double Width Right" = "向右加倍宽度";
 "Double-tap Right ⌘" = "双击右 ⌘ 键";
+"Downloads" = "下载";
 "Drag vertically to resize card height, double-click to reset" = "上下拖动可调整卡片高度，双击恢复默认";
 "Duplicate or empty root identity. Original layout preserved." = "根项目标识符重复或为空，已保留原布局。";
 "Edit Apps…" = "编辑应用…";
@@ -303,6 +305,7 @@
 "Filter apps" = "筛选应用";
 "Filter stickies…" = "筛选便签…";
 "Finance" = "财务";
+"Finder" = "访达";
 "Finder is never quit by Quit Windowless." = "“退出无窗口应用”不会退出访达。";
 "Fingers" = "手指数";
 "Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management." = "请在访达中完成此应用的移除。\n\n您也可以在“系统设置”→“隐私与安全性”→“App 管理”中允许 ProperTaskbar。";
@@ -683,6 +686,7 @@
 "Reset Size & Grid" = "重置尺寸与网格";
 "Reset custom categories?" = "重置自定义分类？";
 "Reset keyboard shortcuts?" = "重置键盘快捷键？";
+"Reset preview height" = "恢复默认预览高度";
 "Reset to Defaults" = "恢复默认设置";
 "Resize Sticky Cards" = "调整便签卡片高度";
 "Restart Once" = "仅重启一次";
@@ -962,6 +966,7 @@
 "Window swipe gesture capture needs reconnection." = "窗口轻扫手势监听需要重新连接。";
 "Window swipe gestures" = "窗口轻扫手势";
 "Windows" = "窗口";
+"Windows to show" = "窗口范围";
 "With Windows" = "有打开窗口";
 "Yellow" = "黄色";
 "Your existing settings are preserved and restored when you turn off App Panel only mode." = "您现有的设置将会保留，关闭仅应用面板模式后自动恢复。";

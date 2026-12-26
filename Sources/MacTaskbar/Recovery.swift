@@ -268,6 +268,12 @@ final class Settings {
         get { defaults.bool(forKey: "edgeToEdgeAppIcons") }
         set { defaults.set(newValue,forKey: "edgeToEdgeAppIcons"); changed?() }
     }
+    static let switcherHeightRange = 140.0...300.0
+    static let defaultSwitcherHeight = 220.0
+    var switcherPreviewHeight: Double {
+        get { bounded("switcherPreviewHeight",in: Self.switcherHeightRange,fallback: Self.defaultSwitcherHeight) }
+        set { defaults.set(newValue,forKey: "switcherPreviewHeight") }
+    }
     var previewHeight: Double {
         get { PreviewLayout.normalizedHeight(defaults.object(forKey: "previewHeight") as? Double ?? PreviewLayout.defaultHeight) }
         set { defaults.set(newValue,forKey: "previewHeight"); changed?() }

@@ -254,6 +254,7 @@
 "Display Scope" = "Display Scope";
 "Display Style" = "Display Style";
 "Dock floating sticky / Exit" = "Dock floating sticky / Exit";
+"Documents" = "Documents";
 "Done" = "Done";
 "Done editing" = "Done editing";
 "Double Height Down" = "Double Height Down";
@@ -261,6 +262,7 @@
 "Double Width Left" = "Double Width Left";
 "Double Width Right" = "Double Width Right";
 "Double-tap Right ⌘" = "Double-tap Right ⌘";
+"Downloads" = "Downloads";
 "Drag vertically to resize card height, double-click to reset" = "Drag vertically to resize card height, double-click to reset";
 "Duplicate or empty root identity. Original layout preserved." = "Duplicate or empty root identity. Original layout preserved.";
 "Edit Apps…" = "Edit Apps…";
@@ -303,6 +305,7 @@
 "Filter apps" = "Filter apps";
 "Filter stickies…" = "Filter stickies…";
 "Finance" = "Finance";
+"Finder" = "Finder";
 "Finder is never quit by Quit Windowless." = "Finder is never quit by Quit Windowless.";
 "Fingers" = "Fingers";
 "Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management." = "Finish removing this app in Finder.\n\nOr allow ProperTaskbar in System Settings → Privacy & Security → App Management.";
@@ -683,6 +686,7 @@
 "Reset Size & Grid" = "Reset Size & Grid";
 "Reset custom categories?" = "Reset custom categories?";
 "Reset keyboard shortcuts?" = "Reset keyboard shortcuts?";
+"Reset preview height" = "Reset preview height";
 "Reset to Defaults" = "Reset to Defaults";
 "Resize Sticky Cards" = "Resize Sticky Cards";
 "Restart Once" = "Restart Once";
@@ -962,6 +966,7 @@
 "Window swipe gesture capture needs reconnection." = "Window swipe gesture capture needs reconnection.";
 "Window swipe gestures" = "Window swipe gestures";
 "Windows" = "Windows";
+"Windows to show" = "Windows to show";
 "With Windows" = "With Windows";
 "Yellow" = "Yellow";
 "Your existing settings are preserved and restored when you turn off App Panel only mode." = "Your existing settings are preserved and restored when you turn off App Panel only mode.";

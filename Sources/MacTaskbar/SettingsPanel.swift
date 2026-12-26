@@ -226,6 +226,8 @@ struct ShelfCategoryManagerData {
         case .general:
             return (accessibilityRequired && !accessibilityGranted)
                 || (!settings.appPanelOnlyMode && settings.previews && !screenRecordingGranted)
+        case .switcher:
+            return controller.windowSwitcher.failed
         case .shortcuts:
             return shortcutNeedsRecovery || controller.globalShortcut.awaitingPermission
         case .gestures:
@@ -451,6 +453,7 @@ struct ShelfCategoryManagerData {
             case .launchpad: launchpad
             case .runningApps: runningApps
             case .stickies: stickies
+            case .switcher: SwitcherSettingsSections(model: model)
             case .shortcuts: ShortcutsSettingsSections(model: model)
             case .gestures: gestures
             case .exclusions: ExclusionsTabSections(model: model)

@@ -53,7 +53,6 @@ import TaskbarCore
     var body: some View {
         Group {
             appPanelSection
-            switcherSection
             runningAppsSection
             stickiesSection
             taskbarSection
@@ -64,27 +63,6 @@ import TaskbarCore
         .onChange(of: shortcutSettings) { _, _ in
             pendingConflict = nil
         }
-    }
-
-    private var switcherSection: some View {
-        let shortcuts = model.binding(\Settings.shortcutSettings)
-        return Section {
-            Toggle(L10n.tr("Replace system ⌘Tab"), isOn: shortcuts.replaceCommandTab)
-                .accessibilityIdentifier("switcher-enabled")
-            if settings.appPanelOnlyMode {
-                Text(L10n.tr("Unavailable in App Panel only mode.")).font(.caption).foregroundStyle(.secondary)
-            } else if shortcutSettings.replaceCommandTab {
-                if model.controller.windowSwitcher.failed {
-                    warning(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
-                }
-                Toggle(L10n.tr("Show windows from current desktop only"), isOn: shortcuts.switcherCurrentDesktop)
-                Toggle(L10n.tr("Include minimized windows"), isOn: shortcuts.switcherMinimized)
-                Toggle(L10n.tr("Include hidden apps"), isOn: shortcuts.switcherHidden)
-            }
-        } header: {
-            Text(L10n.tr("Window Switcher")).font(.headline)
-        }
-        .disabled(settings.appPanelOnlyMode)
     }
 
     private var appPanelSection: some View {
@@ -293,7 +271,7 @@ import TaskbarCore
                 Button(L10n.tr("Reset to Defaults")) {
                     model.owner?.confirmShortcutReset()
                 }
-                .disabled(shortcutSettings.isDefault)
+                .disabled(shortcutSettings.hasDefaultShortcuts)
                 .accessibilityIdentifier("shortcut-reset-defaults")
             }
         }
@@ -303,14 +281,6 @@ import TaskbarCore
         Section {
             SettingsDisclosure(title: L10n.tr("Built-in shortcuts"), symbol: "keyboard") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(L10n.tr("Window Switcher")).font(.subheadline.weight(.medium))
-                    builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
-                    builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
-                    builtInRow(L10n.tr("Cycle within group"), "⌘`")
-                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
-                    builtInRow(L10n.tr("Close window"), "⌘W")
-                    builtInRow(L10n.tr("Quit app"), "⌘Q")
-                    builtInRow(L10n.tr("Close panel"), "⎋")
                     Text(L10n.tr("App Panel (when open)"))
                         .font(.subheadline.weight(.medium))
                     builtInRow(L10n.tr("Close panel"), "⎋")
@@ -335,21 +305,6 @@ import TaskbarCore
                     .opacity(settings.appPanelOnlyMode ? 0.5 : 1)
                 }
             }
-        }
-    }
-
-    private func builtInRow(_ title: String, _ keys: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            Text(keys)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
         }
     }
 
@@ -477,5 +432,167 @@ import TaskbarCore
         updated.assign(combo, to: action)
         settings.shortcutSettings = updated
         model.refresh()
+    }
+}
+
+@MainActor private func builtInRow(_ title: String, _ keys: String) -> some View {
+    HStack {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        Spacer(minLength: 12)
+        Text(keys)
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
+    }
+}
+
+@MainActor struct SwitcherSettingsSections: View {
+    @ObservedObject var model: SettingsPanelModel
+
+    var body: some View {
+        let settings = model.settings
+        let shortcuts = model.binding(\Settings.shortcutSettings)
+        let height = Binding<Double>(get: { settings.switcherPreviewHeight }, set: { value in
+            // Only this illustration and the next switcher session consume the size.
+            model.objectWillChange.send()
+            settings.switcherPreviewHeight = value.rounded()
+        })
+        Section {
+            Toggle(L10n.tr("Replace system ⌘Tab"), isOn: shortcuts.replaceCommandTab)
+                .accessibilityIdentifier("switcher-enabled")
+                .disabled(settings.appPanelOnlyMode)
+            if settings.appPanelOnlyMode {
+                Text(L10n.tr("Unavailable in App Panel only mode.")).font(.caption).foregroundStyle(.secondary)
+            } else if model.controller.windowSwitcher.failed {
+                Text(L10n.tr("Could not capture ⌘Tab. Check Accessibility access."))
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+        Section {
+            SwitcherSizeSample(height: height.wrappedValue, style: settings.style)
+            HStack(spacing: 12) {
+                Text(L10n.tr("Preview height"))
+                Spacer(minLength: 8)
+                Slider(value: height, in: Settings.switcherHeightRange)
+                    .labelsHidden()
+                    .frame(width: 200)
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(.secondary).frame(width: 2, height: 4).offset(y: 6)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityLabel(L10n.tr("Preview height"))
+                    .accessibilityValue("\(Int(height.wrappedValue)) pt")
+                    .accessibilityIdentifier("switcher-preview-height")
+                Text("\(Int(height.wrappedValue)) pt")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Button {
+                    height.wrappedValue = Settings.defaultSwitcherHeight
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.tr("Reset preview height"))
+                .accessibilityLabel(L10n.tr("Reset preview height"))
+                .accessibilityIdentifier("switcher-height-reset")
+            }
+        } header: {
+            Text(L10n.tr("Appearance")).font(.headline)
+        }
+        Section {
+            Toggle(L10n.tr("Show windows from current desktop only"), isOn: shortcuts.switcherCurrentDesktop)
+            Toggle(L10n.tr("Include minimized windows"), isOn: shortcuts.switcherMinimized)
+            Toggle(L10n.tr("Include hidden apps"), isOn: shortcuts.switcherHidden)
+        } header: {
+            Text(L10n.tr("Windows to show")).font(.headline)
+        }
+        Section {
+            SettingsDisclosure(title: L10n.tr("Keyboard shortcuts"), symbol: "keyboard") {
+                VStack(alignment: .leading, spacing: 10) {
+                    builtInRow(L10n.tr("Switch windows"), "⌘Tab / ⇧⌘Tab")
+                    builtInRow(L10n.tr("Switch app groups"), "⌥⌘← / ⌥⌘→")
+                    builtInRow(L10n.tr("Cycle within group"), "⌘`")
+                    builtInRow(L10n.tr("Navigate grid"), "← ↑ ↓ →")
+                    builtInRow(L10n.tr("Close window"), "⌘W")
+                    builtInRow(L10n.tr("Quit app"), "⌘Q")
+                    builtInRow(L10n.tr("Close panel"), "⎋")
+                }
+            }
+        }
+    }
+}
+
+private struct SwitcherSizeSample: View {
+    let height: CGFloat
+    let style: TaskbarStyle
+    private static let finder = NSWorkspace.shared.icon(forFile: "/System/Library/CoreServices/Finder.app")
+
+    var body: some View {
+        let h = height * 0.36
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(nsImage: Self.finder).resizable().frame(width: 14, height: 14)
+                Text(L10n.tr("Finder")).font(.caption.weight(.medium))
+            }
+            .padding(.leading, 4)
+            HStack(spacing: 2) {
+                sampleWindow(height: h, folders: true)
+                    .background {
+                        if style.usesLiquidGlass, #available(macOS 26, *) {
+                            let glass = style.dark ? Glass.regular : .clear
+                            Color.clear.glassEffect(glass.tint(.white.opacity(style.dark ? 0.18 : 0.48)),
+                                                    in: RoundedRectangle(cornerRadius: 9))
+                        } else {
+                            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(style.dark ? 0.28 : 0.76))
+                        }
+                    }
+                sampleWindow(height: h, folders: false)
+            }
+        }
+        .padding(9)
+        .background(PreviewPlate(style: style, radius: 18))
+        .shadow(color: .black.opacity(0.09), radius: 5, y: 2)
+        .environment(\.colorScheme, style.dark ? .dark : .light)
+        .frame(maxWidth: .infinity).frame(height: 184)
+        .accessibilityHidden(true)
+    }
+
+    private func sampleWindow(height: CGFloat, folders: Bool) -> some View {
+        VStack(spacing: 4) {
+            VStack(spacing: 0) {
+                HStack(spacing: 2) {
+                    ForEach([Color.red, .yellow, .green], id: \.self) { color in
+                        Circle().fill(color).frame(width: 4, height: 4)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 6).frame(height: height * 0.19)
+                .background(.primary.opacity(0.06))
+                HStack(spacing: 0) {
+                    Rectangle().fill(.primary.opacity(0.035)).frame(width: height * 0.3)
+                    Grid(horizontalSpacing: height * 0.08, verticalSpacing: height * 0.06) {
+                        ForEach(0..<2) { _ in
+                            GridRow {
+                                ForEach(0..<3) { _ in
+                                    Image(systemName: folders ? "folder.fill" : "doc.text.fill")
+                                        .foregroundStyle(folders ? Color.cyan : .secondary)
+                                        .font(.system(size: height * 0.21))
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(width: height * (folders ? 1.6 : 1.35), height: height)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            Text(folders ? L10n.tr("Documents") : L10n.tr("Downloads"))
+                .font(.system(size: 10, weight: folders ? .semibold : .regular))
+        }
+        .padding(4)
     }
 }

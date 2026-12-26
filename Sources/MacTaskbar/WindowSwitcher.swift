@@ -107,7 +107,8 @@ import TaskbarCore
         }
         let ranks = Dictionary(uniqueKeysWithValues:recent.enumerated().map { ($1,$0) })
         candidates.sort { ranks[$0.id,default:Int.max] < ranks[$1.id,default:Int.max] }
-        guard let start = SwitcherSession(recent:candidates,current:current,direction:direction,screen:screen.visibleFrame.size) else { return }
+        guard let start = SwitcherSession(recent:candidates,current:current,direction:direction,screen:screen.visibleFrame.size,
+                                          previewHeight:controller.settings.switcherPreviewHeight) else { return }
         session = start
         controller.prepareForWindowSwitcher()
         let work = DispatchWorkItem { [weak self] in

@@ -294,11 +294,16 @@ public struct ShortcutSettings: Codable, Equatable, Sendable {
         try container.encode(rawBindings, forKey: .bindings)
     }
 
-    public var isDefault: Bool {
+    public mutating func resetShortcuts() {
+        appPanelMode = Self.defaults.appPanelMode
+        taskbarSlotModifier = Self.defaults.taskbarSlotModifier
+        bindings = Self.defaults.bindings
+    }
+
+    public var hasDefaultShortcuts: Bool {
         let norm = normalized
         return norm.appPanelMode == .doubleTapRightCommand &&
             norm.taskbarSlotModifier == .off &&
-            !replaceCommandTab && !switcherCurrentDesktop && switcherMinimized && switcherHidden &&
             norm.bindings.keys.allSatisfy { $0 == .toggleAppPanel }
     }
 

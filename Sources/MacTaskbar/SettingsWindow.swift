@@ -20,7 +20,7 @@ enum SettingsSidebarSection: String, CaseIterable {
         switch self {
         case .basics: return [.general, .exclusions]
         case .barAndWindows: return [.taskbar, .windows, .previews]
-        case .features: return [.launchpad, .runningApps, .stickies]
+        case .features: return [.launchpad, .switcher, .runningApps, .stickies]
         case .controls: return [.shortcuts, .gestures]
         case .system: return [.advanced]
         }
@@ -38,7 +38,7 @@ enum SettingsIconStyle {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, exclusions, taskbar, windows, previews, launchpad, runningApps, stickies, shortcuts, gestures, advanced
+    case general, exclusions, taskbar, windows, previews, launchpad, switcher, runningApps, stickies, shortcuts, gestures, advanced
 
     var title: String {
         switch self {
@@ -47,6 +47,7 @@ enum SettingsPage: String, CaseIterable {
         case .windows: return L10n.tr("Windows")
         case .previews: return L10n.tr("Previews")
         case .launchpad: return L10n.tr("App Panel")
+        case .switcher: return L10n.tr("Window Switcher")
         case .runningApps: return L10n.tr("Running Apps")
         case .stickies: return L10n.tr("Stickies")
         case .shortcuts: return L10n.tr("Shortcuts")
@@ -75,6 +76,8 @@ enum SettingsPage: String, CaseIterable {
             return .systemBlue(symbol: "rectangle.stack.fill", size: 12.5)
         case .launchpad:
             return .softIndigo(symbol: "square.grid.2x2.fill", size: 12.5)
+        case .switcher:
+            return .softIndigo(symbol: "rectangle.3.group.fill", size: 12)
         case .runningApps:
             return .teal(symbol: "square.stack.fill", size: 12.5)
         case .stickies:
@@ -205,7 +208,7 @@ enum SettingsPage: String, CaseIterable {
     }
 
     func confirmShortcutReset() {
-        guard !controller.settings.shortcutSettings.isDefault, window.attachedSheet == nil,
+        guard !controller.settings.shortcutSettings.hasDefaultShortcuts, window.attachedSheet == nil,
               navigation.prompt == nil, !controller.rectangle.isSettling else { return }
         navigation.prompt = .resetShortcuts
     }
@@ -223,7 +226,7 @@ enum SettingsPage: String, CaseIterable {
             if accepted { model.changeCategories(.reset) }
         case .resetShortcuts:
             if accepted {
-                controller.settings.shortcutSettings = .defaults
+                controller.settings.shortcutSettings.resetShortcuts()
                 updateStatus()
             }
         case .enableAppPanelOnly:

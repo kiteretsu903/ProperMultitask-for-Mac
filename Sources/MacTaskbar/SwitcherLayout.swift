@@ -40,7 +40,7 @@ struct SwitcherLayout {
     let document: CGSize
     let viewport: CGSize
 
-    init(items: [SwitcherItem], screen: CGSize) {
+    init(items: [SwitcherItem], screen: CGSize, previewHeight: CGFloat) {
         let width = floor(screen.width * 0.9) - 2 * Self.margin
         let height = floor(screen.height * 0.8) - 2 * Self.margin
         let inset = Self.cardInset, gap: CGFloat = 14
@@ -61,9 +61,9 @@ struct SwitcherLayout {
         var cards: [CGRect] = [], panels: [Plate] = []
         var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
         var bestRows = Int.max
-        var minimumHeight: CGFloat = 90
-        for h in stride(from: CGFloat(180), through: 90, by: -10) {
-            if h < minimumHeight { break }
+        let chrome = header + inset + Self.imageInset + Self.titleHeight
+        let target = min(previewHeight, max(90, height - chrome))
+        for h in stride(from: target, through: max(90, target-20), by: -10) {
             let widths = items.map { item in
                 let ratio = item.size.width / item.size.height
                 let imageWidth = max(92, floor(h * min(ratio,2.8)))
@@ -111,10 +111,8 @@ struct SwitcherLayout {
                 }
             }
             let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
-            if h > 90 && (totalHeight > height || (items.count <= 4 && rows.count > 1)) { continue }
-            // Try up to two smaller sizes, keeping the largest previews that save a row.
-            if rows.count >= bestRows { continue }
-            if cards.isEmpty { minimumHeight = h - 20 }
+            // Keep the requested size unless a small reduction saves a row or avoids scrolling.
+            if rows.count >= bestRows && !(usedHeight > height && totalHeight <= height) { continue }
             bestRows = rows.count
             cards.removeAll(keepingCapacity:true)
             panels.removeAll(keepingCapacity:true)
@@ -196,13 +194,13 @@ struct SwitcherSession {
     let layout: SwitcherLayout
     var selected: Int
 
-    init?(recent: [SwitcherItem], current: SwitcherID?, direction: Int, screen: CGSize) {
+    init?(recent: [SwitcherItem], current: SwitcherID?, direction: Int, screen: CGSize, previewHeight: CGFloat) {
         guard !recent.isEmpty else { return nil }
         let grouped = Dictionary(grouping:recent,by: \.bundle)
         var seen = Set<String>()
         let ordered = recent.filter { seen.insert($0.bundle).inserted }.flatMap { grouped[$0.bundle]! }
         items = ordered
-        layout = SwitcherLayout(items:ordered,screen:screen)
+        layout = SwitcherLayout(items:ordered,screen:screen,previewHeight:previewHeight)
         if direction > 0 {
             let previous = recent.first { $0.id != current } ?? recent[0]
             selected = ordered.firstIndex { $0.id == previous.id }!

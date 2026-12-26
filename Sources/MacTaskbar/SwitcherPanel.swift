@@ -12,7 +12,7 @@ private final class SwitcherThumbnail: NSView {
     private let image = NSImageView()
     private var messageCenter: CGFloat
 
-    init(frame: CGRect, size: CGSize, dark: Bool, cached: NSImage?, statuses: [String]) {
+    init(frame: CGRect, size: CGSize, style: TaskbarStyle, cached: NSImage?, statuses: [String]) {
         messageCenter = frame.height/2
         super.init(frame:frame)
         wantsLayer = true
@@ -26,6 +26,7 @@ private final class SwitcherThumbnail: NSView {
             addSubview(view)
         }
         let shell = outline.layer!
+        let dark = style.dark
         let ink = dark ? NSColor.white : .black
         shell.backgroundColor = NSColor(white:dark ? 0.22 : 0.83,alpha:dark ? 0.24 : 0.18).cgColor
         shell.borderWidth = 0.5
@@ -79,7 +80,15 @@ private final class SwitcherThumbnail: NSView {
                     let capsule = NSView(frame:CGRect(x:x,y:y,width:badge.frame.width,height:height))
                     capsule.wantsLayer = true
                     capsule.layer!.cornerRadius = height/2
-                    capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+                    if style.usesLiquidGlass, #available(macOS 26, *) {
+                        let glass = NSGlassEffectView(frame:capsule.bounds)
+                        glass.style = .clear
+                        glass.cornerRadius = height/2
+                        glass.tintColor = NSColor.black.withAlphaComponent(0.68)
+                        capsule.addSubview(glass)
+                    } else {
+                        capsule.layer!.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+                    }
                     badge.frame.origin = CGPoint(x:0,y:(height-badge.frame.height)/2)
                     capsule.addSubview(badge)
                     addSubview(capsule)
@@ -141,7 +150,8 @@ private final class SwitcherThumbnail: NSView {
     private let layout: SwitcherLayout
     private let items: [SwitcherItem]
     private let snapshots: SnapshotService
-    private let dark: Bool
+    private let style: TaskbarStyle
+    private var dark: Bool { style.dark }
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private var highlight = NSView()
     private var selection: Int?
@@ -153,8 +163,7 @@ private final class SwitcherThumbnail: NSView {
     private var pointer = NSEvent.mouseLocation
 
     init(session: SwitcherSession, screen: NSScreen, controller: TaskbarController) {
-        let style = controller.settings.style
-        dark = style.dark
+        style = controller.settings.style
         snapshots = controller.snapshots
         layout = session.layout
         items = session.items
@@ -180,6 +189,7 @@ private final class SwitcherThumbnail: NSView {
         content.wantsLayer = true
         panel.contentView = content
         let radius = SwitcherLayout.plateRadius+SwitcherLayout.margin
+        let style = self.style
         let glass = NSHostingView(rootView:PreviewPlate(style:style,radius:radius)
             .overlay {
                 if !style.usesLiquidGlass {
@@ -225,7 +235,7 @@ private final class SwitcherThumbnail: NSView {
             let name = plate.kind == .application ? ([first.appName]+first.statuses).joined(separator:"\u{2002}") : first.appName
             let header = label(name,frame:CGRect(x:logo.frame.maxX+7,y:logo.frame.midY-9,
                                                  width:plate.frame.maxX-inset-logo.frame.maxX-7,height:18))
-            header.font = .systemFont(ofSize:13,weight:.medium)
+            header.font = .systemFont(ofSize:14,weight:.medium)
             if plate.kind == .application { continue }
             for i in plate.range {
                 let item = items[i], card = layout.frames[i]
@@ -246,7 +256,7 @@ private final class SwitcherThumbnail: NSView {
                                  height:card.height-pad-SwitcherLayout.titleHeight)
                 windowTitle(i,frame:CGRect(x:box.minX,y:box.maxY+6,width:box.width,height:18))
                 if case .window(let id) = item.id {
-                    let thumbnail = SwitcherThumbnail(frame:box,size:item.size,dark:dark,
+                    let thumbnail = SwitcherThumbnail(frame:box,size:item.size,style:style,
                                                       cached:snapshots.cachedThumbnail(id),statuses:item.statuses)
                     thumbnail.setAccessibilityLabel(item.title)
                     document.addSubview(thumbnail)
@@ -289,7 +299,7 @@ private final class SwitcherThumbnail: NSView {
 
     @discardableResult private func windowTitle(_ index: Int, frame: CGRect) -> NSTextField {
         let title = label(items[index].title,frame:frame)
-        title.font = .systemFont(ofSize:12)
+        title.font = .systemFont(ofSize:13)
         title.alphaValue = dark ? 0.87 : 0.8
         title.alignment = .center
         title.toolTip = items[index].title
@@ -329,10 +339,10 @@ private final class SwitcherThumbnail: NSView {
         let sameGroup = selection.map { items[$0].bundle == items[index].bundle } ?? false
         let animated = selection != nil && !reduceMotion
         if let selection, let previous = titles[selection] {
-            previous.font = .systemFont(ofSize:12)
+            previous.font = .systemFont(ofSize:13)
             previous.alphaValue = dark ? 0.87 : 0.8
         }
-        titles[index]?.font = .systemFont(ofSize:12,weight:.semibold)
+        titles[index]?.font = .systemFont(ofSize:13,weight:.semibold)
         titles[index]?.alphaValue = 1
         selection = index
         let plate = layout.plate(for:index)
@@ -340,11 +350,13 @@ private final class SwitcherThumbnail: NSView {
         if sameGroup {
             let layer = highlight.layer!
             let start = layer.presentation() ?? layer
-            let position = start.position, bounds = start.bounds
+            let position = start.position, size = start.frame.size
             highlight.frame = frame
             if animated {
+                // Lay out the glass at its destination once, then animate its container.
+                let scale = CATransform3DMakeScale(size.width/frame.width,size.height/frame.height,1)
                 animate(layer,"position",from:position,duration:0.09)
-                animate(layer,"bounds",from:bounds,duration:0.09)
+                animate(layer,"transform",from:scale,duration:0.09)
             }
             return
         }
@@ -354,7 +366,19 @@ private final class SwitcherThumbnail: NSView {
         let layer = highlight.layer!
         layer.cornerRadius = SwitcherLayout.selectionRadius
         layer.cornerCurve = .continuous
-        layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.76).cgColor
+        if style.usesLiquidGlass, #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame:highlight.bounds)
+            glass.style = dark ? .regular : .clear
+            glass.cornerRadius = SwitcherLayout.selectionRadius
+            glass.tintColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.48)
+            glass.autoresizingMask = [.width,.height]
+            highlight.addSubview(glass)
+            layer.shadowOpacity = dark ? 0.20 : 0.12
+            layer.shadowRadius = 5
+            layer.shadowOffset = CGSize(width:0,height:-2)
+        } else {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.28 : 0.76).cgColor
+        }
         layer.borderColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.38).cgColor
         layer.borderWidth = 0.5
         document.addSubview(highlight,positioned:.below,relativeTo:nil)
