@@ -600,7 +600,7 @@ private struct TrafficLightGlyph: View {
                         if card.windowState.minimized {
                             Image(systemName:"minus").foregroundStyle(.secondary)
                         } else if card.windowState.focused {
-                            Image(systemName:"checkmark")
+                            Circle().fill(Color.accentColor).frame(width:6,height:6)
                         }
                     }.font(.system(size:12,weight:.semibold)).frame(width:14)
                 }
@@ -744,9 +744,9 @@ private struct TrafficLightGlyph: View {
                 }
                 .padding(12)
                 .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-                .background(.primary.opacity(state.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:16))
-                .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(.primary.opacity(0.14),lineWidth:0.5))
-                .padding(.horizontal,3).padding(.top,5).padding(.bottom,3)
+                .background(.primary.opacity(state.style.dark ? 0.10 : 0.06),in:RoundedRectangle(cornerRadius:18))
+                .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(.primary.opacity(0.14),lineWidth:0.5))
+                .padding(.top,5)
                 .frame(height:list.footerHeight)
             }
         }
