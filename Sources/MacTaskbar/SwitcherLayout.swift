@@ -14,6 +14,8 @@ struct SwitcherItem {
     let size: CGSize
     let statuses: [String]
     let canPreview: Bool
+
+    var applicationLabel: String { ([appName]+statuses).joined(separator:"\u{2002}") }
 }
 
 /// Frames are in flipped document coordinates. Row segments share one plate.
@@ -27,18 +29,91 @@ struct SwitcherLayout {
     static let selectionRadius = plateRadius - cardInset
     static let thumbnailRadius = selectionRadius - imageInset
     static let titleHeight: CGFloat = 29
+    static let capsuleIcon: CGFloat = 20
+    static let capsuleInset: CGFloat = 10
+    static let labelGap: CGFloat = 7
 
     struct Plate {
-        var frame: CGRect
+        let frame: CGRect
         let range: Range<Int>
         let columns: Int
         enum Kind { case tiles, grid, application }
         let kind: Kind
     }
+    let items: [SwitcherItem]
     let plates: [Plate]
     let frames: [CGRect]
     let document: CGSize
     let viewport: CGSize
+
+    // Minimize row count, then squared widths (equivalent to variance for a fixed count).
+    // Bound the search on the shortcut path. Large inventories use decreasing-width packing.
+    private static func balanced(_ groups: [Plate], width: CGFloat, gap: CGFloat) -> [[Plate]] {
+        if groups.isEmpty { return [] }
+        let sorted = groups.sorted { $0.frame.width > $1.frame.width }
+        var rows: [[Plate]] = [], spans: [CGFloat] = []
+        for group in sorted {
+            if let r = spans.firstIndex(where:{ $0 + gap + group.frame.width <= width }) {
+                rows[r].append(group)
+                spans[r] += gap + group.frame.width
+            } else {
+                rows.append([group])
+                spans.append(group.frame.width)
+            }
+        }
+        var best = rows
+        var cost = spans.reduce(CGFloat.zero) { $0 + $1 * $1 }
+        if rows.count > 1 {
+            rows.removeAll()
+            spans.removeAll()
+            func consider() {
+                let score = spans.reduce(CGFloat.zero) { $0 + $1 * $1 }
+                if rows.count < best.count || score < cost {
+                    best = rows
+                    cost = score
+                }
+            }
+            func place(_ i: Int) {
+                if i == sorted.count { consider(); return }
+                let group = sorted[i]
+                var tried = Set<CGFloat>()
+                for r in spans.indices {
+                    let old = spans[r]
+                    let next = old + gap + group.frame.width
+                    if next > width || !tried.insert(old).inserted { continue }
+                    spans[r] = next
+                    rows[r].append(group)
+                    place(i+1)
+                    rows[r].removeLast()
+                    spans[r] = old
+                }
+                if rows.count < best.count {
+                    rows.append([group])
+                    spans.append(group.frame.width)
+                    place(i+1)
+                    rows.removeLast()
+                    spans.removeLast()
+                }
+            }
+            if groups.count <= 10 {
+                place(0)
+            } else {
+                // Try the same row count with the widest groups spread across rows.
+                rows = Array(repeating:[],count:best.count)
+                spans = Array(repeating:0,count:best.count)
+                for group in sorted {
+                    let r = spans.indices.min { spans[$0] < spans[$1] }!
+                    let next = spans[r] + (rows[r].isEmpty ? 0 : gap) + group.frame.width
+                    if next > width { break }
+                    rows[r].append(group)
+                    spans[r] = next
+                }
+                if rows.reduce(0,{ $0 + $1.count }) == groups.count { consider() }
+            }
+        }
+        return best.map { $0.sorted { $0.range.lowerBound < $1.range.lowerBound } }
+            .sorted { $0[0].range.lowerBound < $1[0].range.lowerBound }
+    }
 
     init(items: [SwitcherItem], screen: CGSize, previewHeight: CGFloat) {
         let width = floor(screen.width * 0.9) - 2 * Self.margin
@@ -47,17 +122,34 @@ struct SwitcherLayout {
         let header = Self.iconInset + Self.iconSize + Self.imageInset, line: CGFloat = 36
         let rowGap: CGFloat = 2, columnGap: CGFloat = 4
         var groups: [(range: Range<Int>, kind: Plate.Kind)] = []
+        var footer: [[Plate]] = []
+        var footerWidth: CGFloat = 0
         var start = 0
         while start < items.count {
-            let end = items[start...].firstIndex { $0.bundle != items[start].bundle } ?? items.count
-            let range = start..<end
-            if range.count == 1, case .application = items[start].id {
-                groups.append((range,.application))
-            } else {
-                groups.append((range,items[range].contains(where: \.canPreview) ? .tiles : .grid))
+            if case .application = items[start].id {
+                let text = items[start].applicationLabel as NSString
+                let measured = text.size(withAttributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium)])
+                // Include the label cell's horizontal insets.
+                let span = min(width,ceil(measured.width)+6+Self.capsuleIcon+Self.labelGap+2*Self.capsuleInset)
+                if footer.isEmpty || footerWidth + gap + span > width {
+                    footer.append([])
+                    footerWidth = 0
+                }
+                footer[footer.count-1].append(Plate(frame:CGRect(x:0,y:0,width:span,height:32),
+                    range:start..<(start+1),columns:1,kind:.application))
+                footerWidth += (footerWidth == 0 ? 0 : gap) + span
+                start += 1
+                continue
             }
+            let end = items[start...].firstIndex {
+                if case .application = $0.id { return true }
+                return $0.bundle != items[start].bundle
+            } ?? items.count
+            let range = start..<end
+            groups.append((range,items[range].contains(where: \.canPreview) ? .tiles : .grid))
             start = end
         }
+        var ordered: [SwitcherItem] = []
         var cards: [CGRect] = [], panels: [Plate] = []
         var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
         var bestVisibleCount = -1
@@ -71,45 +163,41 @@ struct SwitcherLayout {
             }
             let tileHeight = h + Self.imageInset + Self.titleHeight
             let maxLines = max(4,Int((tileHeight+rowGap)/(line+rowGap)))
-            var rows: [[Plate]] = [[]]
-            var rowWidths: [CGFloat] = [0]
-            var heights: [CGFloat] = [0]
+            var rows: [[Plate]] = [], whole: [Plate] = []
             for (group,kind) in groups {
                 var first = group.lowerBound
                 while first < group.upperBound {
                     var last = first, span = 2*inset, columns = 1
                     var contentHeight = tileHeight
-                    switch kind {
-                    case .application:
-                        last = group.upperBound
-                        span = min(width,220)
-                        contentHeight = 0
-                    case .grid:
+                    if kind == .grid {
                         columns = min(2,group.count)
                         last = min(group.upperBound,first+columns*maxLines)
                         span = min(width,CGFloat(columns)*156)
                         let lines = (last - first + columns - 1) / columns
                         contentHeight = CGFloat(lines)*(line+rowGap)-rowGap
-                    case .tiles:
+                    } else {
                         while last < group.upperBound && span + widths[last] <= width {
                             span += widths[last]
                             last += 1
                         }
                     }
-                    if first > group.lowerBound || (rowWidths.last! > 0 && rowWidths.last! + gap + span > width) {
-                        rows.append([])
-                        rowWidths.append(0)
-                        heights.append(0)
+                    let frame = CGRect(x:0,y:0,width:span,height:header+contentHeight+inset)
+                    let plate = Plate(frame:frame,range:first..<last,columns:columns,kind:kind)
+                    if last == group.upperBound {
+                        whole.append(plate)
+                    } else {
+                        // Keep segments of an oversized application adjacent and in window order.
+                        rows += Self.balanced(whole,width:width,gap:gap)
+                        whole.removeAll()
+                        rows.append([plate])
                     }
-                    let row = rows.count-1
-                    let x = rowWidths[row] + (rows[row].isEmpty ? 0 : gap)
-                    let frame = CGRect(x:x,y:0,width:span,height:header+contentHeight+inset)
-                    rows[row].append(Plate(frame:frame,range:first..<last,columns:columns,kind:kind))
-                    rowWidths[row] = frame.maxX
-                    heights[row] = max(heights[row],frame.height)
                     first = last
                 }
             }
+            rows += Self.balanced(whole,width:width,gap:gap)
+            rows += footer
+            let rowWidths = rows.map { row in row.reduce(-gap) { $0 + gap + $1.frame.width } }
+            let heights = rows.map { $0.map(\.frame.height).max()! }
             let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
             // Use vertical space first. Shrink only to expose more windows in complete rows.
             var completeHeight: CGFloat = 0
@@ -117,11 +205,12 @@ struct SwitcherLayout {
             for r in rows.indices {
                 let bottom = completeHeight + (r == 0 ? 0 : gap) + heights[r]
                 if bottom > height { break }
-                visibleCount = rows[r].last!.range.upperBound
+                visibleCount += rows[r].reduce(0) { $0 + $1.range.count }
                 completeHeight = bottom
             }
             if visibleCount <= bestVisibleCount { continue }
             bestVisibleCount = visibleCount
+            ordered.removeAll(keepingCapacity:true)
             cards.removeAll(keepingCapacity:true)
             panels.removeAll(keepingCapacity:true)
             usedHeight = totalHeight
@@ -129,13 +218,14 @@ struct SwitcherLayout {
             visible = max(completeHeight,min(height,heights.max()!))
             var y: CGFloat = 0
             for (r,row) in rows.enumerated() {
-                let offset = floor((usedWidth-rowWidths[r])/2)
-                for var plate in row {
+                var offset = floor((usedWidth-rowWidths[r])/2)
+                for plate in row {
                     var frame = plate.frame.offsetBy(dx:offset,dy:y)
+                    offset += frame.width + gap
                     var x = frame.minX + inset
                     switch plate.kind {
                     case .application:
-                        cards.append(frame.insetBy(dx:inset,dy:inset))
+                        cards.append(frame)
                     case .grid:
                         frame.size.height = heights[r]
                         let lines = CGFloat((plate.range.count + plate.columns - 1) / plate.columns)
@@ -154,14 +244,16 @@ struct SwitcherLayout {
                             x += widths[i]
                         }
                     }
-                    plate.frame = frame
-                    panels.append(plate)
+                    let first = ordered.count
+                    ordered.append(contentsOf:items[plate.range])
+                    panels.append(Plate(frame:frame,range:first..<ordered.count,columns:plate.columns,kind:plate.kind))
                 }
                 y += heights[r]
                 y += gap
             }
             if totalHeight <= height { break }
         }
+        self.items = ordered
         plates = panels
         frames = cards
         document = CGSize(width:usedWidth,height:usedHeight)
@@ -197,7 +289,7 @@ struct SwitcherLayout {
 }
 
 struct SwitcherSession {
-    let items: [SwitcherItem]
+    var items: [SwitcherItem] { layout.items }
     let layout: SwitcherLayout
     var selected: Int
 
@@ -206,13 +298,12 @@ struct SwitcherSession {
         let grouped = Dictionary(grouping:recent,by: \.bundle)
         var seen = Set<String>()
         let ordered = recent.filter { seen.insert($0.bundle).inserted }.flatMap { grouped[$0.bundle]! }
-        items = ordered
         layout = SwitcherLayout(items:ordered,screen:screen,previewHeight:previewHeight)
         if direction > 0 {
             let previous = recent.first { $0.id != current } ?? recent[0]
-            selected = ordered.firstIndex { $0.id == previous.id }!
+            selected = layout.items.firstIndex { $0.id == previous.id }!
         } else {
-            let index = ordered.firstIndex { $0.id == current } ?? 0
+            let index = layout.items.firstIndex { $0.id == current } ?? 0
             selected = (index + ordered.count - 1) % ordered.count
         }
     }

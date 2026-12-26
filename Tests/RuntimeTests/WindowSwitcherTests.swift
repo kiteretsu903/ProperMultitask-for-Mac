@@ -70,6 +70,72 @@ final class WindowSwitcherTests: XCTestCase {
         XCTAssertEqual(session.items[session.selected].id,c.id)
     }
 
+    @MainActor func testBalancedGroupsAndApplicationFooterFollowVisualOrder() throws {
+        let app = SwitcherItem(id:.application(.current),bundle:"Recorder",appName:"Screenflick",
+            title:"Screenflick",size:CGSize(width:1,height:1),statuses:[],canPreview:false)
+        let recent = [item(1,"A"),app,item(2,"A"),item(3,"B"),item(4,"B"),item(5,"C"),item(6,"D")]
+        var session = try XCTUnwrap(SwitcherSession(recent:recent,current:recent[0].id,direction:1,
+            screen:CGSize(width:1440,height:903),previewHeight:170))
+        let layout = session.layout
+        XCTAssertEqual(session.items[session.selected].id,app.id)
+        XCTAssertEqual(layout.plates.last?.kind,.application)
+        let footer = try XCTUnwrap(layout.frames.last)
+        XCTAssertEqual(footer.midX,layout.document.width/2,accuracy:0.5)
+        XCTAssertLessThan(footer.height,layout.frames[0].height)
+        XCTAssertGreaterThan(footer.minY,layout.frames[5].maxY)
+        let rows = Dictionary(grouping:layout.plates.dropLast(),by:{ $0.frame.minY })
+        XCTAssertEqual(rows.count,2)
+        for row in rows.values {
+            XCTAssertEqual(row.flatMap(\.range).count,3)
+            XCTAssertEqual(row.first?.frame.minX,0)
+            XCTAssertEqual(row.last?.frame.maxX,layout.document.width)
+        }
+        XCTAssertEqual(Set(session.items.map(\.id)),Set(recent.map(\.id)))
+        for i in session.items.indices {
+            session.navigate(.step(1))
+            XCTAssertEqual(session.selected,i)
+        }
+        session.navigate(.arrow(dx:0,dy:-1))
+        XCTAssertTrue((3...5).contains(session.selected))
+        session.navigate(.arrow(dx:0,dy:1))
+        XCTAssertEqual(session.items[session.selected].id,app.id)
+        session.navigate(.group(1))
+        XCTAssertEqual(session.selected,0)
+        session.navigate(.within(1))
+        XCTAssertEqual(session.items[session.selected].id,recent[2].id)
+    }
+
+    @MainActor func testFooterWrapsWithoutPreviewRowsAndKeepsUnavailableWindowsInGrid() {
+        let apps = (1...12).map { i in
+            SwitcherItem(id:.application(.current),bundle:"app\(i)",appName:"Application \(i)",
+                title:"",size:CGSize(width:1,height:1),statuses:["Hidden"],canPreview:false)
+        }
+        let screen = CGSize(width:640,height:480)
+        let footer = SwitcherLayout(items:apps,screen:screen,previewHeight:170)
+        XCTAssertEqual(footer.frames.count,apps.count)
+        XCTAssertEqual(footer.frames[0].minY,0)
+        XCTAssertGreaterThan(footer.frames.last!.minY,0)
+        for i in apps.indices {
+            XCTAssertTrue(CGRect(origin:.zero,size:footer.document).contains(footer.frames[i]))
+            XCTAssertFalse(footer.frames[..<i].contains { $0.intersects(footer.frames[i]) })
+        }
+        let mixed = SwitcherLayout(items:apps+[item(1,"Terminal",canPreview:false)],screen:screen,previewHeight:170)
+        XCTAssertEqual(mixed.plates[0].kind,.grid)
+        XCTAssertTrue(mixed.plates.dropFirst().allSatisfy { $0.kind == .application })
+        XCTAssertGreaterThan(mixed.frames[1].minY,mixed.plates[0].frame.maxY)
+    }
+
+    func testLargeInventoryPreservesEveryWindowAndCentersRows() {
+        let items = (1...50).map { item(UInt32($0),"App \($0)") }
+        let layout = SwitcherLayout(items:items,screen:CGSize(width:1440,height:900),previewHeight:170)
+        XCTAssertEqual(Set(layout.items.map(\.id)),Set(items.map(\.id)))
+        XCTAssertEqual(layout.plates.flatMap(\.range),Array(items.indices))
+        for row in Dictionary(grouping:layout.plates,by:{ $0.frame.minY }).values {
+            XCTAssertEqual(row.first!.frame.minX,layout.document.width-row.last!.frame.maxX,accuracy:1)
+            XCTAssertTrue(zip(row,row.dropFirst()).allSatisfy { $0.frame.maxX < $1.frame.minX })
+        }
+    }
+
     func testOversizedGroupWrapsWithoutDroppingWindowsAndSupportsVerticalNavigation() throws {
         let items = (0..<40).map { item(UInt32($0),$0 < 36 ? "Editor" : "Browser") }
         var session = try XCTUnwrap(SwitcherSession(recent:items,current:nil,direction:1,screen:CGSize(width:1024,height:768),previewHeight:Settings.defaultSwitcherHeight))

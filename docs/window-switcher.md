@@ -2,7 +2,7 @@
 
 ## Interaction
 
-Replace Command-Tab while enabled. A quick press returns to the previous eligible window without flashing UI. Holding Command for 100 ms after Tab shows a centered, nonactivating panel. Use WindowServer stacking order at launch, then track focused windows. Freeze order for the session. Group windows by application in recent-use order, but select the actual previous window first even when it belongs to another group. Subsequent Tab and Shift-Tab follow visual order. Command-Option-Left/Right jumps to the most recent window of the adjacent application. Command-grave cycles within the group. Arrows navigate spatially.
+Replace Command-Tab while enabled. A quick press returns to the previous eligible window without flashing UI. Holding Command for 100 ms after Tab shows a centered, nonactivating panel. Use WindowServer stacking order at launch, then track focused windows. Freeze order for the session. Keep windows within each application in recent-use order. Select the actual previous window first, even if balancing moved its application to a different row. Subsequent Tab and Shift-Tab follow visual order. Command-Option-Left/Right jumps to the most recent window of the adjacent application. Command-grave cycles within the group. Arrows navigate spatially.
 
 Only actual mouse movement changes hover selection. A stationary pointer cannot override the keyboard. Leaving the panel retains selection. Click commits immediately. Releasing the final Command key always dismisses and commits, even over a card. Escape cancels. Command-W closes the selected window and Command-Q requests normal application termination.
 
@@ -16,7 +16,15 @@ Arrange windows at a common preview height with widths derived from their real a
 
 Show cached images immediately, including the last verified Stage Manager thumbnail when the regular cache is empty. While waiting for a first image, leave the inside of the placeholder blank. Use a neutral mist gray at 18% opacity in light mode and graphite at 24% in dark mode, with a faint title bar and three dots. Keep the window title below the preview throughout. Fade in the image in place, prioritizing the selection. If capture finishes without a usable image, center the localized “No Preview” message in 11 pt regular secondary text inside the placeholder. When status capsules are present, center the message between the title bar and the top row of capsules. A failed refresh must leave a usable image visible.
 
-Only an entirely unavailable application uses the compact text grid (C). Center the titles in two columns under one app header, reading left to right and then down. A single window uses one cell. Place status text below the title and separate status labels with whitespace. Highlight only the selected cell. Omit per-window icons, outlines and empty targets. Center each row of groups without stretching the grid into spare space. Decide the presentation before splitting a group into rows. Failures discovered while open affect the group layout on the next invocation, with recovery on successful capture. Keep geometry fixed throughout each session. Represent an app without windows once by its icon and name.
+Only an entirely unavailable application uses the compact text grid (C). Center the titles in two columns under one app header, reading left to right and then down. A single window uses one cell. Place status text below the title and separate status labels with whitespace. Highlight only the selected cell. Omit per-window icons, outlines and empty targets. Center each row of groups without stretching the grid into spare space. Decide the presentation before splitting a group into rows. Failures discovered while open affect the group layout on the next invocation, with recovery on successful capture. Keep geometry fixed throughout each session. Represent each running application without windows as a centered 32 pt capsule in the final row, with a 20 pt icon and 13 pt name. Wrap capsules when needed. Leave no empty footer when every application has windows.
+
+## Balanced rows and application capsules
+
+Pack whole application groups by actual width, minimizing row count and then the variation in row widths. Preserve recent order within a row and order the rows by their earliest group. Keep split segments of oversized groups together. For more than ten groups in a run, use decreasing-width packing and try a more balanced distribution at the same row count to bound keyboard latency. The footer scrolls with the document. It shares selection, hit testing and spatial navigation with window cards.
+
+- [x] Check recent-window selection, forward and reverse traversal, group cycling, arrow keys and footer wrapping.
+- [x] Check an all-capsule session, a mixed text grid and footer, a split group, and fifty applications.
+- [x] Compare a native panel using the video’s eleven window previews and one windowless app in both appearances. Check pointer targeting for every item.
 
 ## Shared preview cache
 

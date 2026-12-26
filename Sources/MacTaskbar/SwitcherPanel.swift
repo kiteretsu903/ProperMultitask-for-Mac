@@ -216,11 +216,12 @@ private final class SwitcherThumbnail: NSView {
         content.addSubview(scroll)
         snapshots.beginPreviewSession()
         for plate in layout.plates {
+            let capsule = plate.kind == .application
             let group = NSView(frame:plate.frame)
             group.wantsLayer = true
-            group.layer?.cornerRadius = SwitcherLayout.plateRadius
+            group.layer?.cornerRadius = capsule ? plate.frame.height/2 : SwitcherLayout.plateRadius
             group.layer?.cornerCurve = .continuous
-            group.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.035 : 0.07).cgColor
+            group.layer?.backgroundColor = NSColor.white.withAlphaComponent(capsule ? (dark ? 0.10 : 0.20) : (dark ? 0.035 : 0.07)).cgColor
             document.addSubview(group)
             let first = items[plate.range.lowerBound]
             let icon: NSImage?
@@ -229,17 +230,21 @@ private final class SwitcherThumbnail: NSView {
             case .application(let app): icon = app.icon
             }
             let image = icon ?? TaskbarIconCache.fallbackApplicationIcon
-            let inset = SwitcherLayout.iconInset
+            let inset = capsule ? SwitcherLayout.capsuleInset : SwitcherLayout.iconInset
+            let side = capsule ? SwitcherLayout.capsuleIcon : SwitcherLayout.iconSize
             let logo = NSImageView(image:image)
-            logo.frame = CGRect(x:plate.frame.minX+inset,y:plate.frame.minY+inset,
-                                width:SwitcherLayout.iconSize,height:SwitcherLayout.iconSize)
+            logo.frame = CGRect(x:plate.frame.minX+inset,y:capsule ? plate.frame.midY-side/2 : plate.frame.minY+inset,
+                                width:side,height:side)
             logo.imageScaling = .scaleProportionallyUpOrDown
             document.addSubview(logo)
-            let name = plate.kind == .application ? ([first.appName]+first.statuses).joined(separator:"\u{2002}") : first.appName
-            let header = label(name,frame:CGRect(x:logo.frame.maxX+7,y:logo.frame.midY-9,
-                                                 width:plate.frame.maxX-inset-logo.frame.maxX-7,height:18))
-            header.font = .systemFont(ofSize:14,weight:.medium)
-            if plate.kind == .application { continue }
+            let name = capsule ? first.applicationLabel : first.appName
+            let header = label(name,frame:CGRect(x:logo.frame.maxX+SwitcherLayout.labelGap,y:logo.frame.midY-9,
+                                                 width:plate.frame.maxX-inset-logo.frame.maxX-SwitcherLayout.labelGap,height:18))
+            header.font = .systemFont(ofSize:capsule ? 13 : 14,weight:.medium)
+            if capsule {
+                header.toolTip = name
+                continue
+            }
             for i in plate.range {
                 let item = items[i], card = layout.frames[i]
                 if plate.kind == .grid {
@@ -382,12 +387,13 @@ private final class SwitcherThumbnail: NSView {
         highlight = NSView(frame:frame)
         highlight.wantsLayer = true
         let layer = highlight.layer!
-        layer.cornerRadius = SwitcherLayout.selectionRadius
+        if case .application = items[index].id { layer.cornerRadius = frame.height/2 }
+        else { layer.cornerRadius = SwitcherLayout.selectionRadius }
         layer.cornerCurve = .continuous
         if style.usesLiquidGlass, #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame:highlight.bounds)
             glass.style = dark ? .regular : .clear
-            glass.cornerRadius = SwitcherLayout.selectionRadius
+            glass.cornerRadius = layer.cornerRadius
             glass.tintColor = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.48)
             glass.autoresizingMask = [.width,.height]
             highlight.addSubview(glass)
