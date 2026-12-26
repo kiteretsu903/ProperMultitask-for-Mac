@@ -853,6 +853,8 @@ import TaskbarCore
     private func configureSwitcher() {
         windowSwitcher.configure(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
             !openingInputsStopped && !openingInputSuspended && !shortcutRecording && settings.shortcutSettings.replaceCommandTab)
+        snapshots.configureFirstFrames(enabled:allowSystemIntegration && !settings.appPanelOnlyMode &&
+            settings.shortcutSettings.replaceCommandTab && settings.previewImageCaching,windows:windows)
     }
     func prepareForWindowSwitcher() {
         globalShortcut.cancelModifierShortcuts()

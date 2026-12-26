@@ -167,7 +167,7 @@ final class WindowSwitcherTests: XCTestCase {
         let screen = CGSize(width:1440,height:900)
         let windows = (1...24).map { item(UInt32($0),"Browser") }
         let initial = settings.switcherPreviewHeight
-        XCTAssertEqual(initial,220)
+        XCTAssertEqual(initial,170)
         var lastHeight: CGFloat = 0
         for size in [140,initial,300] {
             settings.switcherPreviewHeight = size

@@ -1298,14 +1298,105 @@ final class WindowService {
     }
     private struct Cached { let image: NSImage; let captured: Date; var accessed: Date; let bytes: Int; let generation: UInt64; let guardApproved: Bool; let focusRevision: UInt64 }
     private var cache: [Key:Cached] = [:]
-    private struct ProtectedThumbnail {
+    private struct Thumbnail {
         let image: NSImage
         let bytes: Int
         var accessed: Date
     }
+    // Small first frames live inside the ordinary byte budget, across idle clears.
+    private var firstFrames: [WindowIdentity:Thumbnail] = [:]
+    private var recentWindows: [WindowIdentity] = []
+    private var deferredFrames: Set<WindowIdentity> = []
+    private var pendingFrames: [WindowIdentity:ContinuousClock.Instant] = [:]
+    private var preparation: Task<Void,Never>?
+    private var keepsFirstFrames = false
+
+    func configureFirstFrames(enabled: Bool, windows: [TrackedWindow]) {
+        guard enabled != keepsFirstFrames else { return }
+        keepsFirstFrames = enabled
+        if enabled {
+            recentWindows = windows.prefix(8).map(\.identity)
+            for window in windows {
+                if window.minimized || window.appHidden { deferredFrames.insert(window.identity) }
+                else if requests[Key(id:window.identity,quality:smallQuality,fullSize:false,size:nil)] == nil {
+                    pendingFrames[window.identity] = .now
+                }
+            }
+            prepareFirstFrames()
+        } else {
+            discardFirstFrames()
+            recentWindows.removeAll()
+            deferredFrames.removeAll()
+        }
+    }
+
+    private func discardFirstFrames() {
+        preparation?.cancel()
+        preparation = nil
+        pendingFrames.removeAll()
+        firstFrames.removeAll()
+        for request in requests.values where request.preparing { retire(request) }
+    }
+
+    private func prepareFirstFrames() {
+        guard preparation == nil, !pendingFrames.isEmpty, maximumCacheBytes > 0 else { return }
+        // One background waiter leaves a capture slot for foreground requests.
+        preparation = Task(priority:.utility) { [weak self] in
+            // A running capture predates the change. Leave its refresh pending until it finishes.
+            while !Task.isCancelled, let self, let next = self.pendingFrames.lazy.filter({
+                self.requests[Key(id:$0.key,quality:self.smallQuality,fullSize:false,size:nil)] == nil
+            }).min(by:{ $0.value < $1.value }) {
+                if next.value > .now {
+                    do { try await Task.sleep(until:next.value,clock:.continuous) } catch { return }
+                    continue
+                }
+                let id = next.key
+                self.pendingFrames[id] = nil
+                guard self.permitted else { self.pendingFrames.removeAll(); break }
+                let key = Key(id:id,quality:self.smallQuality,fullSize:false,size:nil)
+                if self.firstFrames[id] == nil, let cached = self.cache[key] {
+                    self.storeFirstFrame(cached.image,for:id)
+                    self.trimCache()
+                    await Task.yield()
+                } else {
+                    _ = await self.capture(id,fresh:true,quality:.low,preparing:true)
+                }
+            }
+            if !Task.isCancelled { self?.preparation = nil }
+        }
+    }
+
+    private func rememberFocus(_ id: WindowIdentity) {
+        recentWindows.removeAll { $0 == id }
+        recentWindows.insert(id,at:0)
+        guard recentWindows.count > 8 else { return }
+        let old = recentWindows.removeLast()
+        if let entry = firstFrames[old], let smaller = compactImage(entry.image,limit:320) {
+            firstFrames[old] = Thumbnail(image:smaller,bytes:Self.imageBytes(smaller),accessed:entry.accessed)
+        }
+    }
+
+    private func compactImage(_ image: NSImage, limit: Int) -> NSImage? {
+        guard let cg = image.cgImage(forProposedRect:nil,context:nil,hints:nil) else { return nil }
+        let longest = max(cg.width,cg.height)
+        guard longest > limit else { return image }
+        let w = max(1,cg.width * limit / longest), h = max(1,cg.height * limit / longest)
+        guard let context = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(cg,in:CGRect(x:0,y:0,width:w,height:h))
+        guard let result = context.makeImage() else { return nil }
+        return NSImage(cgImage:result,size:image.size)
+    }
+
+    private func storeFirstFrame(_ image: NSImage, for id: WindowIdentity) {
+        guard let small = compactImage(image,limit:recentWindows.contains(id) ? 480 : 320) else { return }
+        firstFrames[id] = Thumbnail(image:small,bytes:Self.imageBytes(small),accessed:now())
+    }
+
     // Latest verified thumbnail per live window under Stage Manager protection.
     // Bounded independently (64 MiB by default) so disabling regular caching or idle eviction preserves it.
-    private var protectedPreviews: [WindowIdentity:ProtectedThumbnail] = [:]
+    private var protectedPreviews: [WindowIdentity:Thumbnail] = [:]
     var displayedThumbnails: Set<WindowIdentity> = [] { didSet { updateIdleClear() } }
     var preferredThumbnailHeight: CGFloat? = nil {
         didSet {
@@ -1342,7 +1433,7 @@ final class WindowService {
     }
     private func storeProtectedThumbnail(_ image: NSImage, for id: WindowIdentity) {
         guard protectionActive else { return }
-        protectedPreviews[id] = ProtectedThumbnail(image: image, bytes: Self.imageBytes(image), accessed: now())
+        protectedPreviews[id] = Thumbnail(image: image, bytes: Self.imageBytes(image), accessed: now())
         trimProtectedPreviews()
     }
     private func trimProtectedPreviews() {
@@ -1392,7 +1483,7 @@ final class WindowService {
             // Verified regular images can predate Stage Manager activation.
             // Protect its reference before a fresh cache hit or trim bypasses capture.
             for (key,entry) in cache.sorted(by:{ $0.value.generation < $1.value.generation }) where !key.fullSize {
-                protectedPreviews[key.id] = ProtectedThumbnail(image: entry.image, bytes: entry.bytes, accessed: entry.accessed)
+                protectedPreviews[key.id] = Thumbnail(image: entry.image, bytes: entry.bytes, accessed: entry.accessed)
             }
             trimProtectedPreviews()
             queueFocusedRefresh(focusedWindows)
@@ -1404,6 +1495,17 @@ final class WindowService {
     private var missingThumbnails: Set<WindowIdentity> = []
     func canPreview(_ id: WindowIdentity) -> Bool {
         !missingThumbnails.contains(id) || cachedThumbnail(id) != nil
+    }
+    func captureMissingThumbnail(_ id: WindowIdentity) async -> (image: NSImage?, needsUpgrade: Bool) {
+        let low = Key(id:id,quality:.low,fullSize:false,size:nil)
+        if let request = requests[low], request.preparing {
+            if request.running {
+                return (await capture(id,quality:.low,preparing:true),smallQuality != .low)
+            }
+            // Replace unsubmitted work with a foreground request at the requested quality.
+            retire(request)
+        }
+        return (await capture(id),false)
     }
     func cachedThumbnail(_ id: WindowIdentity) -> NSImage? {
         fallback(Key(id:id,quality:smallQuality,fullSize:false,size:nil))
@@ -1445,12 +1547,29 @@ final class WindowService {
     func updateWindowStates(_ windows: [TrackedWindow]) {
         let focused=Set(windows.filter(\.focused).map(\.identity))
         let newlyFocused=focused.subtracting(focusedWindows)
+        let lostFocus = focusedWindows.subtracting(focused)
         if focused != focusedWindows { focusRefreshTask?.cancel(); focusRefreshTask=nil }
         focusedWindows=focused
         minimizedWindows = Set(windows.filter(\.minimized).map(\.identity))
         nativeFullscreenWindows = Set(windows.filter { $0.nativeFullscreen == true }.map(\.identity))
         for window in windows {
-            windowSizes[window.identity] = window.frame.size
+            let id = window.identity
+            if keepsFirstFrames {
+                if newlyFocused.contains(id) { rememberFocus(id) }
+                else if recentWindows.count < 8 && !recentWindows.contains(id) { recentWindows.append(id) }
+                if window.minimized || window.appHidden {
+                    pendingFrames[id] = nil
+                    deferredFrames.insert(id)
+                } else {
+                    let restored = deferredFrames.remove(id) != nil
+                    if lostFocus.contains(id) {
+                        pendingFrames[id] = .now
+                    } else if restored || windowSizes[id] != window.frame.size {
+                        pendingFrames[id] = .now.advanced(by:.milliseconds(200))
+                    }
+                }
+            }
+            windowSizes[id] = window.frame.size
         }
         if !newlyFocused.isEmpty, stageManagerProtection {
             // Focus is another demand event: seed a normal image even when the
@@ -1459,6 +1578,7 @@ final class WindowService {
             beginPreviewSession()
             if protectionActive, revision == protectionRevision { queueFocusedRefresh(newlyFocused) }
         }
+        if keepsFirstFrames { prepareFirstFrames() }
         trimCache()
     }
     private var protections: [UUID:Key] = [:]
@@ -1468,7 +1588,12 @@ final class WindowService {
     private var previewSessionActive = false
     private var idleClearWork: DispatchWorkItem?
     private var isActivityHeld: Bool { previewSessionActive || !displayedThumbnails.isEmpty || !protections.isEmpty }
-    var cachedBytes: Int { cache.values.reduce(0) { $0 + $1.bytes } }
+    private var firstFrameBytes: Int { firstFrames.values.reduce(0) { $0 + $1.bytes } }
+    var cachedBytes: Int {
+        cache.reduce(firstFrameBytes) { bytes,pair in
+            bytes + (firstFrames[pair.key.id]?.image === pair.value.image ? 0 : pair.value.bytes)
+        }
+    }
     var fullSizeCacheBytes: Int { cache.filter { $0.key.fullSize }.values.reduce(0) { $0 + $1.bytes } }
     var cacheEntryCount: Int { cache.count }
     private let captureImage: ((WindowIdentity,PreviewCaptureQuality) async -> NSImage?)?
@@ -1481,6 +1606,7 @@ final class WindowService {
         let key: Key
         var id: WindowIdentity { key.id }
         var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
+        var preparing = true
         var running = false
         var deadline: DispatchWorkItem?
         var task: Task<Void,Never>?
@@ -1489,6 +1615,7 @@ final class WindowService {
     private var requests: [Key:Request] = [:]
     private var waiting: [Request] = []
     private var active = 0
+    private var activePreparation: Request?
     private static let maximumWaiting = 64
     private let captureTimeout: TimeInterval
     var activeCaptureCount: Int { active }
@@ -1511,7 +1638,7 @@ final class WindowService {
         }
         memoryPressure = pressure; pressure.resume()
     }
-    deinit { memoryPressure?.cancel(); focusRefreshTask?.cancel(); idleClearWork?.cancel() }
+    deinit { preparation?.cancel(); memoryPressure?.cancel(); focusRefreshTask?.cancel(); idleClearWork?.cancel() }
     var permitted: Bool { permission() }
     func requestPermission() async {
         _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly: true)
@@ -1553,6 +1680,10 @@ final class WindowService {
     }
     func trimCache() {
         let limit = maximumCacheBytes, protected = Set(protections.values)
+        while firstFrameBytes > min(limit,24 * 1024 * 1024), !firstFrames.isEmpty {
+            let oldest = firstFrames.min { $0.value.accessed < $1.value.accessed }!
+            firstFrames[oldest.key] = nil
+        }
         // Reserve 1/8 for thumbnails; either class can borrow all unused capacity.
         // Evict from the class over its share before touching the other class.
         while cachedBytes > limit || cache.filter({ !$0.key.fullSize }).count > 128 || cache.filter({ $0.key.fullSize }).count > 128 {
@@ -1582,6 +1713,7 @@ final class WindowService {
     }
     func clearCachedImages() {
         focusRefreshTask?.cancel(); focusRefreshTask=nil
+        discardFirstFrames()
         missingThumbnails.removeAll()
         cancelIdleClear()
         cache.removeAll(); reclaimOnRelease.removeAll()
@@ -1595,6 +1727,7 @@ final class WindowService {
         updateIdleClear()
     }
     func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        discardFirstFrames()
         releaseUnusedImages()
         guard event.contains(.critical) else { return }
         content = nil; contentDate = .distantPast
@@ -1635,7 +1768,7 @@ final class WindowService {
         DispatchQueue.main.asyncAfter(deadline: .now() + idleClearDelay, execute: work)
     }
     func capture(_ id: WindowIdentity, fresh: Bool = false, quality: PreviewCaptureQuality? = nil,
-                 fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil) async -> NSImage? {
+                 fullSize: Bool = false, allowStale: Bool = true, size: CGSize? = nil, preparing: Bool = false) async -> NSImage? {
         let key = Key(id:id,quality:quality ?? smallQuality,fullSize:fullSize,size:size)
         guard !Task.isCancelled else { return nil }
         if !fresh, isFresh(id,quality:key.quality,fullSize:fullSize,size:size), var entry = cache[key] {
@@ -1653,7 +1786,8 @@ final class WindowService {
                     // hover over an older capture that has not been submitted.
                     if active >= 2 && waiting.count >= Self.maximumWaiting {
                         RefreshDiagnostics.shared.record("snapshot.queue-limit",fields:["pid":id.pid,"window":id.windowID])
-                        retire(waiting[0])
+                        if preparing { continuation.resume(returning:nil); return }
+                        retire(waiting.first(where:{ $0.preparing }) ?? waiting[0])
                     }
                     requests[key] = request; waiting.append(request)
                     let deadline = DispatchWorkItem { [weak self,weak request] in
@@ -1665,6 +1799,7 @@ final class WindowService {
                     request.deadline = deadline
                     DispatchQueue.main.asyncAfter(deadline:.now()+captureTimeout,execute:deadline)
                 }
+                if !preparing { request.preparing = false }
                 request.waiters[waiter] = continuation
                 startWaiting()
             }
@@ -1676,6 +1811,11 @@ final class WindowService {
     }
     private func fallback(_ key: Key) -> NSImage? {
         if let image=cached(key.id,quality:key.quality,fullSize:key.fullSize,size:key.size) { return image }
+        if !key.fullSize, var first = firstFrames[key.id] {
+            first.accessed = now()
+            firstFrames[key.id] = first
+            return first.image
+        }
         guard protectionActive, !key.fullSize, var protected = protectedPreviews[key.id] else { return nil }
         protected.accessed = now()
         protectedPreviews[key.id] = protected
@@ -1701,16 +1841,21 @@ final class WindowService {
         requests[request.key] = nil
         waiting.removeAll { $0 === request }
         finishRetiredRequest(request)
+        if pendingFrames[request.id] != nil { prepareFirstFrames() }
         // A timeout only completes the UI wait. An unresponsive system call
         // keeps its physical slot until its callback actually returns.
     }
     private func startWaiting() {
-        while active < 2 && !waiting.isEmpty {
-            let request = waiting.removeFirst()
+        // Timing out a waiter cannot release a physical background slot.
+        while active < 2, let index = waiting.firstIndex(where:{ !$0.preparing || activePreparation == nil }) {
+            let request = waiting.remove(at:index)
             guard requests[request.key] === request, !request.waiters.isEmpty else { continue }
+            if request.preparing { activePreparation = request }
+            else if !request.key.fullSize { pendingFrames[request.id] = nil }
             request.running = true; active += 1
             request.task = Task { [self] in
                 let guarded = protectionActive, focusRevision = focusRevisions[request.id] ?? 0
+                let startGeneration = cacheGeneration
                 var image: NSImage?, rejected = false, approved = false
                 let normalBefore: Bool
                 if guarded, let size=windowSizes[request.id] {
@@ -1728,10 +1873,16 @@ final class WindowService {
                         if !approved { image=nil }
                     }
                 }
+                // A foreground capture may have overtaken this smaller background request.
+                let regular = Key(id:request.id,quality:smallQuality,fullSize:false,size:nil)
+                if request.preparing, let newer = cache[regular], newer.generation > startGeneration {
+                    image = newer.image
+                }
                 if guarded && image == nil { rejected=true }
                 if guarded, !request.key.fullSize, let image, requests[request.key] === request {
                     storeProtectedThumbnail(image, for: request.id)
                 }
+                if activePreparation === request { activePreparation = nil }
                 active -= 1
                 request.task = nil
                 if requests[request.key] === request {
@@ -1740,17 +1891,26 @@ final class WindowService {
                     if rejected { rejectedWindows.insert(request.id) }
                     if image != nil { rejectedWindows.remove(request.id) }
                     if !request.key.fullSize {
-                        if image == nil { missingThumbnails.insert(request.id) }
-                        else { missingThumbnails.remove(request.id) }
+                        if image != nil { missingThumbnails.remove(request.id) }
+                        else if !request.preparing { missingThumbnails.insert(request.id) }
                     }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.
                     // retain() removes retired requests, so closed windows cannot
                     // be resurrected by this completion.
                     if let image, maximumCacheBytes > 0 {
-                        cacheGeneration &+= 1
-                        cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:Self.imageBytes(image),generation:cacheGeneration,guardApproved:approved,focusRevision:focusRevision)
-                        if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
+                        if !request.key.fullSize && keepsFirstFrames {
+                            storeFirstFrame(image,for:request.id)
+                        }
+                        if request.preparing {
+                            if let existing = cache[regular], existing.generation <= startGeneration {
+                                cache[regular] = nil
+                            }
+                        } else {
+                            cacheGeneration &+= 1
+                            cache[request.key] = Cached(image:image,captured:now(),accessed:now(),bytes:Self.imageBytes(image),generation:cacheGeneration,guardApproved:approved,focusRevision:focusRevision)
+                            if request.key.fullSize { removeSupersededFullSizes(for:request.id) }
+                        }
                         trimCache()
                     }
                     let result = image
@@ -1758,6 +1918,7 @@ final class WindowService {
                     for waiter in waiters.values { waiter.resume(returning:result) }
                 }
                 startWaiting()
+                if pendingFrames[request.id] != nil { prepareFirstFrames() }
             }
         }
     }
@@ -1825,6 +1986,10 @@ final class WindowService {
     }
     func retain(_ ids: Set<WindowIdentity>) {
         minimizedWindows.formIntersection(ids); nativeFullscreenWindows.formIntersection(ids)
+        deferredFrames.formIntersection(ids)
+        pendingFrames = pendingFrames.filter { ids.contains($0.key) }
+        recentWindows.removeAll { !ids.contains($0) }
+        firstFrames = firstFrames.filter { ids.contains($0.key) }
         missingThumbnails.formIntersection(ids)
         windowSizes = windowSizes.filter { ids.contains($0.key) }
         rejectedWindows.formIntersection(ids); focusedWindows.formIntersection(ids)

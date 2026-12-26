@@ -18,9 +18,22 @@ Show cached images immediately, including the last verified Stage Manager thumbn
 
 Only an entirely unavailable application uses the compact text grid (C). Center the titles in two columns under one app header, reading left to right and then down. A single window uses one cell. Place status text below the title and separate status labels with whitespace. Highlight only the selected cell. Omit per-window icons, outlines and empty targets. Center each row of groups without stretching the grid into spare space. Decide the presentation before splitting a group into rows. Failures discovered while open affect the group layout on the next invocation, with recovery on successful capture. Keep geometry fixed throughout each session. Represent an app without windows once by its icon and name.
 
+## Shared preview cache
+
+When both the switcher and preview caching are enabled, keep small in-memory snapshots across the 30-second idle purge. Allow 24 MiB inside the existing 128 MiB budget. Keep the long side at most 480 pixels for eight recent windows and 320 pixels otherwise. The taskbar and switcher use the same first frames. The taskbar can still upgrade to the configured thumbnail quality. Full-size previews remain on demand. Stage Manager keeps its separate verified-image policy.
+
+Prepare ordinary windows serially in the background on enable and after opening, resizing or losing focus. Preserve the last good snapshot while minimized or hidden. Drop closed windows, stop preparing when disabled and release snapshots on memory pressure. Avoid periodic enumeration or capture. Display available images immediately, fill only visible misses and refresh the selected image at the configured quality after a 150 ms dwell. Crossfade updates over 120 ms. The first frame may show earlier window content.
+
+### Cache verification
+
+- [x] Checked the budget with 50 and 100 simulated windows, retirement during a blocked capture, memory pressure and disabling the cache.
+- [x] Opened a 170 pt panel with 50 same-process AppKit windows after 31 seconds idle. The final run retained all 50 snapshots (14.65 MiB of image data), with no captures at 80 ms and one selected refresh after dwell. An earlier run prepared only 48, all of which survived idle clearing.
+- [x] Reproduced and checked three capture races. A selected tile upgrades after joining a running prewarm. A queued prewarm yields to foreground demand for the same window. A focus change during capture schedules a fresh first frame after the old capture completes.
+- [ ] Verify with multiple applications across Spaces and Stage Manager.
+
 ## Window Switcher settings
 
-Under Features, give Window Switcher its own page with the takeover switch, a live size illustration, scope filters and expandable keyboard help. Keep takeover off by default for new installations. Include all desktops, minimized windows and hidden applications by default. The preview size slider spans 140 to 300 pt, with a default mark and reset at 220 pt. It does not resize taskbar hover previews. Resetting keyboard shortcuts must preserve switcher preferences.
+Under Features, give Window Switcher its own page with the takeover switch, a live size illustration, scope filters and expandable keyboard help. Keep takeover off by default for new installations. Include all desktops, minimized windows and hidden applications by default. The preview size slider spans 140 to 300 pt, with a default mark and reset at 170 pt. It does not resize taskbar hover previews. Resetting keyboard shortcuts must preserve switcher preferences.
 
 ## Floating selection checklist (C)
 

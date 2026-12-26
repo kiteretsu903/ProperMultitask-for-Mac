@@ -138,7 +138,6 @@
 "Browsers" = "Browsers";
 "Built-in shortcuts" = "Built-in shortcuts";
 "Business" = "Business";
-"Caches up to 128 MB of recent previews for faster hovering and clears automatically 30 seconds after leaving. Does not affect Stage Manager compatibility." = "Caches up to 128 MB of recent previews for faster hovering and clears automatically 30 seconds after leaving. Does not affect Stage Manager compatibility.";
 "Cancel" = "Cancel";
 "Cannot Export Stickies" = "Cannot Export Stickies";
 "Cannot create this folder." = "Cannot create this folder.";
@@ -946,6 +945,7 @@
 "Use global display style for %@" = "Use global display style for %@";
 "Use one list for Taskbar and App Panel" = "Use one list for Taskbar and App Panel";
 "Uses a centered zoom and fade animation in App Panel only mode." = "Uses a centered zoom and fade animation in App Panel only mode.";
+"Uses up to 128 MB. After 30 seconds of inactivity, only small snapshots for the enabled Window Switcher remain (up to 24 MB). Stage Manager protection is separate." = "Uses up to 128 MB. After 30 seconds of inactivity, only small snapshots for the enabled Window Switcher remain (up to 24 MB). Stage Manager protection is separate.";
 "Using Rectangle (inherits Rectangle gaps, cycling, and restore history)." = "Using Rectangle (inherits Rectangle gaps, cycling, and restore history).";
 "Using macOS Window Tiling." = "Using macOS Window Tiling.";
 "Utilities" = "Utilities";

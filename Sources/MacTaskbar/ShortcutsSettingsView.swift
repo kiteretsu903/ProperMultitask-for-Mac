@@ -481,7 +481,11 @@ import TaskbarCore
                     .labelsHidden()
                     .frame(width: 200)
                     .overlay(alignment: .bottom) {
-                        Capsule().fill(.secondary).frame(width: 2, height: 4).offset(y: 6)
+                        let range = Settings.switcherHeightRange
+                        let fraction = (Settings.defaultSwitcherHeight - range.lowerBound) / (range.upperBound - range.lowerBound)
+                        // The thumb center travels 180 pt on this 200 pt slider.
+                        Capsule().fill(.secondary).frame(width: 2, height: 4)
+                            .offset(x: (fraction - 0.5) * 180, y: 6)
                             .allowsHitTesting(false)
                     }
                     .accessibilityLabel(L10n.tr("Preview height"))

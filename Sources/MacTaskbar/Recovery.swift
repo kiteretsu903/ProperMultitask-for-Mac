@@ -269,7 +269,7 @@ final class Settings {
         set { defaults.set(newValue,forKey: "edgeToEdgeAppIcons"); changed?() }
     }
     static let switcherHeightRange = 140.0...300.0
-    static let defaultSwitcherHeight = 220.0
+    static let defaultSwitcherHeight = 170.0
     var switcherPreviewHeight: Double {
         get { bounded("switcherPreviewHeight",in: Self.switcherHeightRange,fallback: Self.defaultSwitcherHeight) }
         set { defaults.set(newValue,forKey: "switcherPreviewHeight") }

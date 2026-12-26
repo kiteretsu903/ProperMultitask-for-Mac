@@ -138,7 +138,6 @@
 "Browsers" = "浏览器";
 "Built-in shortcuts" = "内置快捷键";
 "Business" = "商务";
-"Caches up to 128 MB of recent previews for faster hovering and clears automatically 30 seconds after leaving. Does not affect Stage Manager compatibility." = "最多缓存 128 MB 的近期窗口预览以加快悬停显示速度，移开指针 30 秒后自动清理。不影响台前调度兼容性。";
 "Cancel" = "取消";
 "Cannot Export Stickies" = "无法导出便签";
 "Cannot create this folder." = "无法创建此文件夹。";
@@ -946,6 +945,7 @@
 "Use global display style for %@" = "对 %@ 恢复使用全局显示样式";
 "Use one list for Taskbar and App Panel" = "任务栏与应用面板共用同一排除列表";
 "Uses a centered zoom and fade animation in App Panel only mode." = "在仅应用面板模式下使用居中缩放淡入动画。";
+"Uses up to 128 MB. After 30 seconds of inactivity, only small snapshots for the enabled Window Switcher remain (up to 24 MB). Stage Manager protection is separate." = "最多使用128 MB。闲置30秒后，仅在启用窗口切换器时保留最多24 MB的小图。台前调度保护独立生效。";
 "Using Rectangle (inherits Rectangle gaps, cycling, and restore history)." = "正在使用 Rectangle（继承其边距、循环切换与历史恢复功能）。";
 "Using macOS Window Tiling." = "正在使用 macOS 窗口拼贴。";
 "Utilities" = "工具";

@@ -77,6 +77,7 @@ import TaskbarCore
         let inventory = Dictionary(grouping:controller.windows,by: { $0.identity.pid })
         let displays = controller.displays
         let geometry = displays.map(\.geometry)
+        controller.snapshots.beginPreviewSession()
         let permitted = controller.snapshots.permitted
         var candidates: [SwitcherItem] = []
         for app in workspace.runningApplications where app.activationPolicy == .regular && app.processIdentifier != getpid() {

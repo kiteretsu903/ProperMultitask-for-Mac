@@ -1019,7 +1019,7 @@ struct ShelfCategoryManagerData {
                 toggle(
                     L10n.tr("Preview image caching"),
                     \Settings.previewImageCaching,
-                    subtitle: L10n.tr("Caches up to 128 MB of recent previews for faster hovering and clears automatically 30 seconds after leaving. Does not affect Stage Manager compatibility."),
+                    subtitle: L10n.tr("Uses up to 128 MB. After 30 seconds of inactivity, only small snapshots for the enabled Window Switcher remain (up to 24 MB). Stage Manager protection is separate."),
                     id: "preview-image-caching"
                 )
                 .disabled(!settings.previews)

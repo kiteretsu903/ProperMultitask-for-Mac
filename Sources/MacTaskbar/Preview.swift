@@ -749,7 +749,7 @@ enum PreviewAction: CaseIterable, Hashable {
                       canCreateWindow:canCreateWindow,choose:choose,perform:perform)
         }
         let missing = snapshots.permitted ? Self.firstViewport(windows,screen:screen,snapshots:snapshots,height:previewHeight).filter {
-            snapshots.cached($0.identity) == nil
+            snapshots.cachedThumbnail($0.identity) == nil
         } : []
         guard !missing.isEmpty else {
             guard isStillValid() else { return }
@@ -837,7 +837,7 @@ enum PreviewAction: CaseIterable, Hashable {
             for (window,card) in zip(currentWindows,cards) {
                 card.updateWindowState(resolvedWindowState(for: window))
                 if list != nil { continue }
-                if let image=initialImages[window.identity] ?? snapshots.cached(window.identity) { card.thumbnail=image }
+                if let image=initialImages[window.identity] ?? snapshots.cachedThumbnail(window.identity) { card.thumbnail=image }
                 card.placeholder=snapshots.placeholder(window.identity)
                 refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
             }
@@ -935,7 +935,7 @@ enum PreviewAction: CaseIterable, Hashable {
             }
             cards.append(card)
             if list != nil { continue }
-            card.thumbnail = initialImages[window.identity] ?? snapshots.cached(window.identity)
+            card.thumbnail = initialImages[window.identity] ?? snapshots.cachedThumbnail(window.identity)
             refresh(card:card,window:window,snapshots:snapshots,prepared:prepared,canCreateWindow:canCreateWindow)
         }
         let chrome: PreviewChrome

@@ -157,6 +157,180 @@ import XCTest
         preview.syncWindows([]); XCTAssertNil(preview.panel)
     }
 
+    func testFirstFramesSurviveIdleAndShareTheBudget() async throws {
+        let windows = (1...100).map { makeWindow(UInt32($0)) }
+        var calls = 0
+        let service = SnapshotService(captureImage:{ _,_ in
+            calls += 1
+            let ctx = CGContext(data:nil,width:480,height:300,bitsPerComponent:8,bytesPerRow:0,
+                                space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return NSImage(cgImage:ctx.makeImage()!,size:CGSize(width:1280,height:800))
+        },permission:{ true })
+        service.updateWindowStates(Array(windows.prefix(50)))
+        service.configureFirstFrames(enabled:true,windows:Array(windows.prefix(50)))
+        for _ in 0..<500 where calls < 50 { await settle() }
+        await settle()
+        XCTAssertEqual(calls,50)
+        service.releaseUnusedImages()
+        let warm = windows.prefix(50).compactMap { service.cachedThumbnail($0.identity) }
+        XCTAssertEqual(warm.count,50)
+        XCTAssertTrue(warm.allSatisfy { $0.size == CGSize(width:1280,height:800) })
+        XCTAssertLessThan(service.cachedBytes,16*1024*1024)
+        service.updateWindowStates(windows)
+        for _ in 0..<100 where calls < 100 { try await Task.sleep(for:.milliseconds(10)) }
+        await settle()
+        XCTAssertEqual(calls,100)
+        XCTAssertLessThanOrEqual(service.cachedBytes,24*1024*1024)
+        service.maximumCacheBytes = 1024*1024
+        XCTAssertLessThanOrEqual(service.cachedBytes,service.maximumCacheBytes)
+        service.handleMemoryPressure(.warning)
+        XCTAssertEqual(service.cachedBytes,0)
+        service.updateWindowStates(windows)
+        await settle()
+        XCTAssertEqual(calls,100)
+    }
+
+    func testRetiredPreparationLeavesRoomForForegroundCapture() async throws {
+        let source = Captures()
+        let service = SnapshotService(captureImage:source.capture,permission:{ true })
+        let windows = [makeWindow(1),makeWindow(2)]
+        defer {
+            service.configureFirstFrames(enabled:false,windows:[])
+            source.finishAll()
+        }
+        service.updateWindowStates(windows)
+        service.configureFirstFrames(enabled:true,windows:windows)
+        for _ in 0..<100 where source.started.isEmpty { await settle() }
+        let first = try XCTUnwrap(source.started.first)
+        let remaining = windows.map(\.identity).filter { $0 != first }
+        let target = makeWindow(3).identity
+        service.retain(Set(remaining + [target]))
+        for _ in 0..<100 where service.waitingCaptureCount == 0 { await settle() }
+        XCTAssertEqual(source.started,[first])
+        XCTAssertEqual(service.waitingCaptureCount,1)
+        let hover = Task { await service.capture(target) }
+        await settle()
+        XCTAssertEqual(source.started,[first,target])
+        source.finish(target,try solidImage())
+        let result = await hover.value
+        XCTAssertNotNil(result)
+        let queued = try XCTUnwrap(remaining.first)
+        let visible = Task { await service.captureMissingThumbnail(queued) }
+        await settle()
+        XCTAssertEqual(source.started,[first,target,queued])
+        source.finish(first,nil)
+        await settle()
+        source.finish(queued,try solidImage())
+        _ = await visible.value
+        XCTAssertEqual(source.started.count,3)
+    }
+
+    func testSelectedPrewarmUpgradesAfterDwell() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let suite = "app.mactaskbar.prewarm." + UUID().uuidString
+        let image = try solidImage()
+        var qualities: [PreviewCaptureQuality] = []
+        let source = Captures()
+        let service = SnapshotService(captureImage:{ id,quality in
+            qualities.append(quality)
+            if quality == .low { return await source.capture(id,quality) }
+            return image
+        },permission:{ true })
+        let controller = TaskbarController(stateDirectory:FileManager.default.temporaryDirectory.appendingPathComponent(suite),
+            settingsSuite:suite,readActiveSpaces:{[:]},snapshotService:service)
+        defer {
+            controller.stopInventoryRefresh(); controller.workArea.stop(); controller.debounce?.cancel()
+            controller.settings.defaults.removePersistentDomain(forName:suite)
+            service.configureFirstFrames(enabled:false,windows:[])
+            source.finishAll()
+        }
+        let window = makeWindow(1)
+        service.updateWindowStates([window])
+        service.configureFirstFrames(enabled:true,windows:[window])
+        await settle()
+        let item = SwitcherItem(id:.window(window.identity),bundle:window.bundleID,appName:window.appName,
+            title:window.title,size:window.frame.size,statuses:[],canPreview:true)
+        let session = try XCTUnwrap(SwitcherSession(recent:[item],current:nil,direction:1,
+            screen:screen.visibleFrame.size,previewHeight:Settings.defaultSwitcherHeight))
+        let panel = SwitcherPanel(session:session,screen:screen,controller:controller)
+        defer { panel.dismiss() }
+        await settle()
+        XCTAssertEqual(qualities,[.low])
+        source.finish(window.identity,try solidImage())
+        for _ in 0..<50 where qualities.count < 2 { try await Task.sleep(for:.milliseconds(20)) }
+        XCTAssertEqual(qualities,[.low,.high])
+        XCTAssertTrue(service.cached(window.identity) === image)
+    }
+
+    func testFocusLossDuringForegroundCaptureRefreshesFirstFrame() async throws {
+        var window = makeWindow(1)
+        window.focused = true
+        let source = Captures()
+        let service = SnapshotService(captureImage:source.capture,permission:{ true })
+        defer { service.configureFirstFrames(enabled:false,windows:[]); source.finishAll() }
+        let id = window.identity
+        service.updateWindowStates([window])
+        let hover = Task { await service.capture(id) }
+        await settle()
+        service.configureFirstFrames(enabled:true,windows:[window])
+        window.focused = false
+        service.updateWindowStates([window])
+        await settle()
+        let joined = Task { await service.capture(id) }
+        await settle()
+        XCTAssertEqual(source.started,[id])
+        source.finish(id,try solidImage())
+        _ = await hover.value
+        _ = await joined.value
+        await settle()
+        XCTAssertEqual(source.started,[id,id])
+        let updated = try solidImage()
+        source.finish(id,updated)
+        await settle()
+        service.releaseUnusedImages()
+        XCTAssertTrue(service.cachedThumbnail(id) === updated)
+    }
+
+    func testFirstFrameRefreshReuseAndRetirement() async throws {
+        let source = Captures()
+        let service = SnapshotService(captureImage:{ await source.capture($0,$1) },permission:{ true })
+        defer { source.finishAll() }
+        var window = makeWindow(1)
+        let id = window.identity
+        window.focused = true
+        service.updateWindowStates([window])
+        service.configureFirstFrames(enabled:true,windows:[window])
+        await settle()
+        let opening = Task { await service.captureMissingThumbnail(id) }
+        await settle()
+        XCTAssertEqual(source.started,[id])
+        let image = try solidImage()
+        source.finish(id,image)
+        let first = await opening.value.image
+        XCTAssertTrue(first === image)
+        window.focused = false
+        service.updateWindowStates([window])
+        await settle()
+        XCTAssertEqual(source.started.count,2)
+        source.finish(id,nil)
+        await settle()
+        XCTAssertTrue(service.cachedThumbnail(id) === image)
+        let fresh = try solidImage()
+        let hover = Task { await service.capture(id,fresh:true) }
+        await settle()
+        source.finish(id,fresh)
+        _ = await hover.value
+        service.releaseUnusedImages()
+        XCTAssertTrue(service.cachedThumbnail(id) === fresh)
+        service.retain([])
+        XCTAssertNil(service.cachedThumbnail(id))
+        service.configureFirstFrames(enabled:false,windows:[])
+        service.updateWindowStates([window])
+        await settle()
+        XCTAssertEqual(source.started.count,3)
+    }
+
     func testStageManagerGuardAndProtectedCache() async throws {
         let tracked = TrackedWindow(identity: .init(pid: 42, launched: 1, windowID: 10), appName: "Fixture", bundleID: "fixture",
                                     title: "Window", frame: CGRect(x: 0, y: 0, width: 800, height: 600),

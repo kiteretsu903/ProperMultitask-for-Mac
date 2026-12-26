@@ -105,6 +105,8 @@ private final class SwitcherThumbnail: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    var hasImage: Bool { image.image != nil }
+
     func showUnavailable() {
         guard image.image == nil else { return }
         let message = NSTextField(labelWithString:L10n.tr("No Preview"))
@@ -136,7 +138,7 @@ private final class SwitcherThumbnail: NSView {
         } else {
             let fade = CATransition()
             fade.type = .fade
-            fade.duration = 0.16
+            fade.duration = 0.12
             ShelfMotionRate.configure(fade)
             image.layer!.add(fade,forKey:"contents")
         }
@@ -157,6 +159,7 @@ private final class SwitcherThumbnail: NSView {
     private var selection: Int?
     private var titles: [Int:NSTextField] = [:]
     private var images: [Int:SwitcherThumbnail] = [:]
+    private var selectionRefresh: Task<Void,Never>?
     private var nextReveal: CFTimeInterval = 0
     private var captures: [Int:Task<Void,Never>] = [:]
     private var observer: NSObjectProtocol?
@@ -257,7 +260,7 @@ private final class SwitcherThumbnail: NSView {
                 windowTitle(i,frame:CGRect(x:box.minX,y:box.maxY+6,width:box.width,height:18))
                 if case .window(let id) = item.id {
                     let thumbnail = SwitcherThumbnail(frame:box,size:item.size,style:style,
-                                                      cached:snapshots.cachedThumbnail(id),statuses:item.statuses)
+                                                      cached:item.canPreview ? snapshots.cachedThumbnail(id) : nil,statuses:item.statuses)
                     thumbnail.setAccessibilityLabel(item.title)
                     document.addSubview(thumbnail)
                     images[i] = thumbnail
@@ -310,7 +313,9 @@ private final class SwitcherThumbnail: NSView {
     private func loadVisible() {
         guard snapshots.permitted else { return }
         let visible = document.visibleRect
-        let indices = layout.frames.indices.filter { captures[$0] == nil && visible.intersects(layout.frames[$0]) }
+        let indices = layout.frames.indices.filter {
+            captures[$0] == nil && visible.intersects(layout.frames[$0]) && images[$0]?.hasImage != true
+        }
         // Retry grid entries after the tiles so they can recover on the next invocation.
         let ordered = indices.sorted { a,b in
             if (images[a] == nil) != (images[b] == nil) { return images[a] != nil }
@@ -319,7 +324,7 @@ private final class SwitcherThumbnail: NSView {
         for i in ordered {
             guard case .window(let id) = items[i].id else { continue }
             captures[i] = Task { [weak self,snapshots] in
-                let image = await snapshots.capture(id)
+                let (image,needsUpgrade) = await snapshots.captureMissingThumbnail(id)
                 guard !Task.isCancelled, let self, let thumbnail = self.images[i] else { return }
                 guard let image else {
                     thumbnail.showUnavailable()
@@ -329,7 +334,16 @@ private final class SwitcherThumbnail: NSView {
                 let delay = i == self.selection ? 0 : min(0.14,max(0,self.nextReveal-now))
                 self.nextReveal = max(self.nextReveal,now + delay + 0.018)
                 thumbnail.show(image,animated:!self.reduceMotion,delay:delay)
+                if needsUpgrade && i == self.selection { self.refreshSelection(thumbnail,id:id) }
             }
+        }
+    }
+
+    private func refreshSelection(_ thumbnail: SwitcherThumbnail, id: WindowIdentity) {
+        selectionRefresh = Task { [weak self,weak thumbnail,snapshots] in
+            do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+            guard let image = await snapshots.capture(id), !Task.isCancelled, let self else { return }
+            thumbnail?.show(image,animated:!self.reduceMotion,delay:0)
         }
     }
 
@@ -345,6 +359,10 @@ private final class SwitcherThumbnail: NSView {
         titles[index]?.font = .systemFont(ofSize:13,weight:.semibold)
         titles[index]?.alphaValue = 1
         selection = index
+        selectionRefresh?.cancel()
+        if let thumbnail = images[index], thumbnail.hasImage, case .window(let id) = items[index].id {
+            refreshSelection(thumbnail,id:id)
+        }
         let plate = layout.plate(for:index)
         document.scrollToVisible(plate.height <= layout.viewport.height ? plate : frame)
         if sameGroup {
@@ -404,6 +422,7 @@ private final class SwitcherThumbnail: NSView {
 
     func dismiss() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        selectionRefresh?.cancel()
         for task in captures.values { task.cancel() }
         panel.ignoresMouseEvents = true
         if reduceMotion { panel.orderOut(nil); return }
