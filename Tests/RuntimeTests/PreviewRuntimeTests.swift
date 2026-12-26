@@ -292,6 +292,33 @@ import XCTest
         XCTAssertTrue(service.cachedThumbnail(id) === updated)
     }
 
+    func testFailedPrewarmOnlyMarksVisibleMissesAndRecovers() async throws {
+        let source = Captures()
+        let service = SnapshotService(captureImage:source.capture,permission:{ true })
+        let windows = [makeWindow(1),makeWindow(2)]
+        defer { service.configureFirstFrames(enabled:false,windows:[]); source.finishAll() }
+        service.updateWindowStates(windows)
+        service.configureFirstFrames(enabled:true,windows:windows)
+        await settle()
+        let first = try XCTUnwrap(source.started.first)
+        source.finish(first,nil)
+        await settle()
+        XCTAssertTrue(service.canPreview(first))
+        let visible = try XCTUnwrap(source.started.last)
+        XCTAssertNotEqual(first,visible)
+        let opening = Task { await service.captureMissingThumbnail(visible) }
+        await settle()
+        source.finish(visible,nil)
+        let result = await opening.value
+        XCTAssertNil(result.image)
+        XCTAssertFalse(service.canPreview(visible))
+        let retry = Task { await service.captureMissingThumbnail(visible) }
+        await settle()
+        source.finish(visible,try solidImage())
+        _ = await retry.value
+        XCTAssertTrue(service.canPreview(visible))
+    }
+
     func testFirstFrameRefreshReuseAndRetirement() async throws {
         let source = Captures()
         let service = SnapshotService(captureImage:{ await source.capture($0,$1) },permission:{ true })

@@ -1500,6 +1500,7 @@ final class WindowService {
         let low = Key(id:id,quality:.low,fullSize:false,size:nil)
         if let request = requests[low], request.preparing {
             if request.running {
+                request.requestedBySwitcher = true
                 return (await capture(id,quality:.low,preparing:true),smallQuality != .low)
             }
             // Replace unsubmitted work with a foreground request at the requested quality.
@@ -1607,6 +1608,7 @@ final class WindowService {
         var id: WindowIdentity { key.id }
         var waiters: [UUID:CheckedContinuation<NSImage?,Never>] = [:]
         var preparing = true
+        var requestedBySwitcher = false
         var running = false
         var deadline: DispatchWorkItem?
         var task: Task<Void,Never>?
@@ -1892,7 +1894,7 @@ final class WindowService {
                     if image != nil { rejectedWindows.remove(request.id) }
                     if !request.key.fullSize {
                         if image != nil { missingThumbnails.remove(request.id) }
-                        else if !request.preparing { missingThumbnails.insert(request.id) }
+                        else if !request.preparing || request.requestedBySwitcher { missingThumbnails.insert(request.id) }
                     }
                     // Submitted captures cannot be recalled. Keep their result for
                     // a quick return hover even if its original waiter moved away.

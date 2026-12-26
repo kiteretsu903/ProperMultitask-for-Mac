@@ -42,7 +42,7 @@ struct SwitcherLayout {
 
     init(items: [SwitcherItem], screen: CGSize, previewHeight: CGFloat) {
         let width = floor(screen.width * 0.9) - 2 * Self.margin
-        let height = floor(screen.height * 0.8) - 2 * Self.margin
+        let height = floor(screen.height * 0.92) - 2 * Self.margin
         let inset = Self.cardInset, gap: CGFloat = 14
         let header = Self.iconInset + Self.iconSize + Self.imageInset, line: CGFloat = 36
         let rowGap: CGFloat = 2, columnGap: CGFloat = 4
@@ -60,7 +60,7 @@ struct SwitcherLayout {
         }
         var cards: [CGRect] = [], panels: [Plate] = []
         var usedWidth: CGFloat = 0, usedHeight: CGFloat = 0, visible: CGFloat = 0
-        var bestRows = Int.max
+        var bestVisibleCount = -1
         let chrome = header + inset + Self.imageInset + Self.titleHeight
         let target = min(previewHeight, max(90, height - chrome))
         for h in stride(from: target, through: max(90, target-20), by: -10) {
@@ -111,14 +111,22 @@ struct SwitcherLayout {
                 }
             }
             let totalHeight = heights.reduce(0,+) + CGFloat(rows.count-1)*gap
-            // Keep the requested size unless a small reduction saves a row or avoids scrolling.
-            if rows.count >= bestRows && !(usedHeight > height && totalHeight <= height) { continue }
-            bestRows = rows.count
+            // Use vertical space first. Shrink only to expose more windows in complete rows.
+            var completeHeight: CGFloat = 0
+            var visibleCount = 0
+            for r in rows.indices {
+                let bottom = completeHeight + (r == 0 ? 0 : gap) + heights[r]
+                if bottom > height { break }
+                visibleCount = rows[r].last!.range.upperBound
+                completeHeight = bottom
+            }
+            if visibleCount <= bestVisibleCount { continue }
+            bestVisibleCount = visibleCount
             cards.removeAll(keepingCapacity:true)
             panels.removeAll(keepingCapacity:true)
             usedHeight = totalHeight
             usedWidth = rowWidths.max()!
-            visible = min(height,heights.max()!)
+            visible = max(completeHeight,min(height,heights.max()!))
             var y: CGFloat = 0
             for (r,row) in rows.enumerated() {
                 let offset = floor((usedWidth-rowWidths[r])/2)
@@ -150,10 +158,9 @@ struct SwitcherLayout {
                     panels.append(plate)
                 }
                 y += heights[r]
-                if y <= height { visible = max(visible,y) }
                 y += gap
             }
-            if rows.count == 1 { break }
+            if totalHeight <= height { break }
         }
         plates = panels
         frames = cards

@@ -183,10 +183,26 @@ final class WindowSwitcherTests: XCTestCase {
         }
     }
 
-    func testSmallPreviewReductionKeepsTextGridOnTheSameRow() {
+    func testPanelExpandsBeforeReducingPreviews() {
+        let items = (1...12).map { item(UInt32($0),"Browser") }
+        let screen = CGSize(width:1440,height:900)
+        let single = SwitcherLayout(items:[items[0]],screen:screen,previewHeight:170)
+        let expanded = SwitcherLayout(items:items,screen:screen,previewHeight:170)
+        XCTAssertEqual(expanded.plates.count,3)
+        XCTAssertEqual(expanded.viewport.height,expanded.document.height)
+        XCTAssertEqual(expanded.frames[0].height,single.frames[0].height)
+        let crowded = SwitcherLayout(items:(1...24).map { item(UInt32($0),"Browser") },screen:CGSize(width:1440,height:840),previewHeight:170)
+        XCTAssertGreaterThan(crowded.document.height,crowded.viewport.height)
+        XCTAssertEqual(crowded.viewport.height,crowded.plates[2].frame.maxY)
+        XCTAssertLessThan(crowded.frames[0].height,single.frames[0].height)
+    }
+
+    func testSmallPreviewReductionOnlyWhenTextGridWouldRequireScrolling() {
         let browser = (1...4).map { item(UInt32($0),"Browser") }
         let terminal = (5...11).map { item(UInt32($0),"Terminal",canPreview:false) }
-        let layout = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:900),previewHeight:180)
+        let tall = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:900),previewHeight:180)
+        XCTAssertLessThan(tall.plate(for:0).maxY,tall.plate(for:4).minY)
+        let layout = SwitcherLayout(items:browser+terminal,screen:CGSize(width:1620,height:420),previewHeight:180)
         XCTAssertEqual(layout.plates.map(\.kind),[.tiles,.grid])
         XCTAssertEqual(layout.plate(for:0).minY,layout.plate(for:4).minY)
         XCTAssertLessThan(layout.plate(for:0).maxX,layout.plate(for:4).minX)
