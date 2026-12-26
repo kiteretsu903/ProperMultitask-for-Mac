@@ -533,6 +533,7 @@ private struct RowQuitAccessibilityActions: ViewModifier {
 
     @ObservedObject var model: RunningAppsSceneModel
     @State private var quitAllHovered = false
+    @State private var shadowFraction: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -703,10 +704,8 @@ private struct RowQuitAccessibilityActions: ViewModifier {
             ? RunningAppsLayout.contentTrailingScrollInset
             : RunningAppsLayout.contentTrailingInset
 
-        // Let glass shadows extend behind the header without letting scrolling rows cover it.
-        let shadowRoom = model.style.usesLiquidGlass && !model.needsVerticalScroll
-            ? RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
-            : 0
+        let shadowRoom = RunningAppsLayout.topChromeInset + RunningAppsLayout.headerHeight
+        let glass = model.style.usesLiquidGlass
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: RunningAppsLayout.sectionSpacing) {
@@ -722,16 +721,23 @@ private struct RowQuitAccessibilityActions: ViewModifier {
                     sectionCard(title: L10n.tr("Running in Background"), entries: s.background)
                 }
             }
-            .padding(.top, RunningAppsLayout.scrollTopInset + shadowRoom)
+            .padding(.top, RunningAppsLayout.scrollTopInset)
             .padding(.bottom, RunningAppsLayout.scrollBottomInset)
             .padding(.leading, RunningAppsLayout.contentLeadingInset)
             .padding(.trailing, trailingInset)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Close the shadow allowance as the first card crosses its top inset.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let offset = -proxy.frame(in: .scrollView).minY
+                return 1 - min(max(offset / RunningAppsLayout.scrollTopInset, 0), 1)
+            } action: { fraction in
+                shadowFraction = fraction
+            }
         }
         .scrollDisabled(!model.needsVerticalScroll)
-        .padding(.top, -shadowRoom)
         .scrollIndicators(model.needsVerticalScroll ? .automatic : .hidden)
-        .zIndex(-1)
+        .scrollClipDisabled(glass)
+        .clipShape(Rectangle().inset(by: glass ? -shadowRoom * shadowFraction : 0))
     }
 
     private func sectionCard(title: String, entries: [RunningAppEntry]) -> some View {
